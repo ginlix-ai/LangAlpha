@@ -207,7 +207,8 @@ async def test_a_feed_event_is_addressed_from_the_database_when_published(
     from types import SimpleNamespace
 
     from src.server.database.conversation import thread_reach
-    from src.server.services import thread_lifecycle_feed
+    from src.server.ports import thread_lifecycle_feed
+    from src.server.services import thread_feed
     from src.server.services.shared_workspaces import feed
     from src.server.services.shared_workspaces.feed import Reach, SharedFeed
 
@@ -230,7 +231,7 @@ async def test_a_feed_event_is_addressed_from_the_database_when_published(
 
     async def told(who: str) -> int:
         sent.clear()
-        await thread_lifecycle_feed.publish_thread_title(
+        await thread_feed.publish_thread_title(
             user_id=None, thread_id=s["private"], workspace_id=s["ws"], title="t", shared_org="org"
         )
         return len(await (await SharedFeed.open(who)).on_event(sent[0]))

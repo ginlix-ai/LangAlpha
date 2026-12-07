@@ -65,7 +65,7 @@ async def _listen(client) -> None:
 
 
 async def _follow() -> None:
-    from src.server.services.workspace_status_pubsub import get_shared_pubsub_client
+    from src.utils.cache.pubsub_pool import get_shared_pubsub_client
 
     while True:
         try:

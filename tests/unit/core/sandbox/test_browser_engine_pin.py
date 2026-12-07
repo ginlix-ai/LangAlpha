@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.core.sandbox.browser_runtime import (
+from harness.core.sandbox.browser_runtime import (
     care,
     daemon,
     engine,
@@ -28,8 +28,8 @@ from ptc_agent.core.sandbox.browser_runtime import (
     system,
     wrapper,
 )
-from ptc_agent.core.sandbox.browser_runtime.host import Host
-from ptc_agent.core.sandbox.browser_runtime.launch import Launch
+from harness.core.sandbox.browser_runtime.host import Host
+from harness.core.sandbox.browser_runtime.launch import Launch
 
 _OUR_PROXY = f"--proxy-server=http://127.0.0.1:{protocol.PROXY_PORT}"
 

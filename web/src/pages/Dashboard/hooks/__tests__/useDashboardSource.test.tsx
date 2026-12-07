@@ -33,8 +33,8 @@ vi.mock('@/pages/ChatAgent/utils/api/artifacts', () => ({
     return Promise.resolve(mocks.record);
   },
 }));
-vi.mock('@/pages/Dashboard/utils/api', async (actual) => ({
-  ...(await actual<typeof import('@/pages/Dashboard/utils/api')>()),
+vi.mock('@/api/user', async (actual) => ({
+  ...(await actual<typeof import('@/api/user')>()),
   getPreferences: () =>
     Promise.resolve({ other_preference: { custom_dashboards: { current: null, list: mocks.listed ? [page] : [] } } }),
 }));

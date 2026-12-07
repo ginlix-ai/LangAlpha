@@ -1,6 +1,3 @@
-import { api } from '@/api/client';
-import type { CatalogServer } from './mcp';
-
 /**
  * One shipped brokerage connector, as the backend describes it.
  *
@@ -62,21 +59,4 @@ export interface CapabilityGroup {
    * Absent on a backend that predates it, which links nothing.
    */
   requires?: string[];
-}
-
-export async function getBrokerages(): Promise<Brokerage[]> {
-  const { data } = await api.get<{ brokerages: Brokerage[] }>('/api/v1/mcp/brokerages');
-  return data.brokerages ?? [];
-}
-
-/** Turn one on or off; the backend creates its catalog row the first time. */
-export async function setBrokerageEnabled(
-  name: string,
-  enabled: boolean,
-): Promise<CatalogServer> {
-  const { data } = await api.patch<CatalogServer>(
-    `/api/v1/mcp/brokerages/${name}/enabled`,
-    { enabled },
-  );
-  return data;
 }

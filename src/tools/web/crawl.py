@@ -1,6 +1,6 @@
 """Site crawl tools: WebCrawl (dump-first async crawl) and WebMap (URL discovery).
 
-PTC-only: the tools are built per-session bound to the agent's filesystem
+Only the agent has them: the tools are built per-session bound to its filesystem
 backend so crawled pages dump into the sandbox workspace instead of the
 context window. Crawl bills per delivered page (the manifest level's ``credits``)
 through the dynamic tool tracker as pages arrive — a cancelled crawl bills
@@ -17,10 +17,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 
+from harness.agent.tools.turn_tool import turn_tool
 from src.config.tool_settings import get_crawl_provider
 from src.observability import TOOL_PROVIDER, stamp_run, stamp_tool_provider
-from src.tools.decorators import create_logged_tool, get_tool_tracker
-from src.tools.turn_tool import turn_tool
+from src.utils.tracking.tool_usage import create_logged_tool, get_tool_tracker
 from src.tools.web.providers._shared import mark_web_outcome
 from src.tools.web.manifest import (
     CAPABILITY_CRAWL,

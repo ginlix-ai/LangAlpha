@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import MetricSample
+from harness.core.sandbox.runtime import MetricSample
 from src.server.services.computer_usage.metrics import (
     CPU_BUCKETS,
     RunMetrics,

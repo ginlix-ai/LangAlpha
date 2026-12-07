@@ -29,8 +29,8 @@ from src.server.database.conversation.replay_rows import ThreadRows
 from src.server.database.shared_workspaces import is_holder
 from src.server.services.forks.model import Borrowing, ForkLineage
 from src.server.services.forks.segments import READS_AT_ONCE, SegmentState, read_segment
-from src.server.services.history import replay
-from src.server.services.history.replay import PageBudget, ReplayPage, _wire_bytes
+from src.server.services.history.replay import pages as replay
+from src.server.services.history.replay.pages import PageBudget, ReplayPage, _wire_bytes
 from src.server.services.history.replay.lines import Line, line_of
 from src.server.services.shared_workspaces.access import thread_access
 

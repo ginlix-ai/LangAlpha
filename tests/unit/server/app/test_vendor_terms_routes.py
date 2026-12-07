@@ -12,8 +12,9 @@ from httpx import ASGITransport, AsyncClient
 
 from src.server.app import vendor_terms as terms_app
 from src.server.services import vendor_terms
-from src.server.services.egress import AccountUnavailable, RelayError, RelayRejection
-from src.server.services.egress.platform_accounts import PLATFORM_ACCOUNTS
+from src.server.services.egress import builtin_parts
+from src.server.services.egress.errors import AccountUnavailable, RelayError, RelayRejection
+from src.server.services.egress.platform_accounts import account_kind, platform_accounts
 from tests.conftest import create_test_app
 from tests.unit.server.dependencies.reach_world import act_as_computer
 from tests.unit.server.vendor_terms_fakes import FakeRedis, fake_cache
@@ -32,8 +33,10 @@ def world(monkeypatch):
     async def publish(user_id, event):
         published.append(event)
 
-    account = dataclasses.replace(PLATFORM_ACCOUNTS["firecrawl_account"], provision=provision)
-    monkeypatch.setitem(PLATFORM_ACCOUNTS, "firecrawl_account", account)
+    account = dataclasses.replace(platform_accounts()["firecrawl_account"], provision=provision)
+    monkeypatch.setattr(
+        builtin_parts, "credential_kinds", lambda: {"firecrawl_account": account_kind(account)}
+    )
     monkeypatch.setattr(vendor_terms, "get_cache_client", fake_cache(redis))
     monkeypatch.setattr(vendor_terms, "publish_user_event", publish)
     redis.values[PENDING_KEY] = int(time.time() * 1000)

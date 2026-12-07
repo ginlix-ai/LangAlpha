@@ -13,7 +13,7 @@ from typing import Any, Callable, TypeVar
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.backends import (
+from harness.agent.backends import (
     InvalidStoreKeyError,
     validate_store_key,
 )

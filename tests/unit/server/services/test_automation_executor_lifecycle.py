@@ -170,7 +170,7 @@ def _firing(turns, *, runs=None, busy=(), fresh=None, is_byok=(False,), away=())
         patch(f"{_MOD}._thread_busy", new=AsyncMock(side_effect=lambda _: next(busy_answers, False))),
         patch(f"{_MOD}._WAIT_POLL_SECONDS", new=0),
         patch("src.server.database.runs.lifecycle.get_run", new=AsyncMock(side_effect=get_run)),
-        patch("src.server.handlers.chat.astream_ptc_workflow", new=fx.astream),
+        patch("src.server.handlers.chat.astream_agent_workflow", new=fx.astream),
     ):
         yield fx
 
@@ -231,7 +231,7 @@ async def test_a_turn_that_loses_its_thread_runs_as_the_automation_now_stands(lo
 @pytest.mark.asyncio
 async def test_a_home_turn_that_waited_for_its_thread_is_placed_again():
     """The wait can outlast where Home's turn was placed: Home back, or gone."""
-    from ptc_agent.agent.middleware.runtime_context import HomeAway
+    from harness.agent.middleware.runtime_context import HomeAway
 
     away = HomeAway("stand-in", "mac-1", "Mac", "cloud-1", "Cloud", at="t")
     lost = HTTPException(status_code=409, detail=admission_conflict_detail("running"))
@@ -1113,7 +1113,7 @@ async def test_a_firing_released_after_a_night_for_its_computer_still_waits_out_
 async def test_a_turn_whose_computer_did_not_answer_is_skipped_not_struck():
     """Before its turn reached the ledger: three nights of a machine asleep
     must not switch the automation off."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 
     try:
         raise RuntimeError("could not start") from SSHConnectError("not_connected", "asleep")
@@ -1134,7 +1134,7 @@ async def test_the_tunnel_gateway_down_is_not_the_users_computer_unreachable():
     """Our gateway's outage says nothing of the machine: the firing does not
     record that the user's computer could not be reached, and fails as an
     outage of ours, which never counts toward turning the automation off."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 
     try:
         raise RuntimeError("could not start") from SSHConnectError(
@@ -1152,7 +1152,7 @@ async def test_the_tunnel_gateway_down_is_not_the_users_computer_unreachable():
 
 @pytest.mark.asyncio
 async def test_a_machine_that_answered_and_refused_is_the_automations_failure():
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 
     with _firing([_loses(SSHConnectError("auth_failed", "refused"))], runs={0: None}) as fx:
         await AutomationExecutor().execute(_automation(), _EXEC)

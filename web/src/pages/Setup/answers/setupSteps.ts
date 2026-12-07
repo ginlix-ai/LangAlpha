@@ -10,7 +10,6 @@
  * deployment's own models), then the default model.
  */
 import type { OnboardingModels, OnboardingProgress, OnboardingProgressPatch, OnboardingRunsOn, OnboardingSetupStep } from '@/api/onboarding';
-import { WELCOME_PATH } from '@/pages/Onboarding/welcome/paths';
 
 export type ModelsAnswer = OnboardingModels;
 export type RunsOnAnswer = OnboardingRunsOn;
@@ -51,9 +50,9 @@ export const SETUP_STEP_PATHS: Readonly<Record<SetupStep, string>> = {
   default: '/setup/default',
 };
 
-/** The page a resume goes to: the step's own, or /welcome once setup is done. */
-export function nextSetupPath(next: SetupStep | 'done'): string {
-  return next === 'done' ? WELCOME_PATH : SETUP_STEP_PATHS[next];
+/** The page a resume goes to: the step's own. Once setup is done it goes to `AFTER_SETUP_PATH` (afterSetup.ts). */
+export function nextSetupPath(next: SetupStep): string {
+  return SETUP_STEP_PATHS[next];
 }
 
 /** Both answers, or null while either is missing. */

@@ -15,14 +15,15 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
 
-from ptc_agent.core.sandbox.providers import provider_class
-from ptc_agent.core.sandbox.providers.local import NoFreeRootFolder
-from ptc_agent.core.sandbox.providers.ssh_errors import (
+from harness.core.sandbox.providers import provider_class
+from harness.core.sandbox.providers.local import NoFreeRootFolder
+from harness.core.sandbox.providers.ssh_errors import (
     SSHConnectError,
     SSHFolderMarked,
     connect_failure,
 )
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from src.config.product import get_product
 from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services import activity, browser_settings
 from src.server.services.activity import Action
@@ -100,7 +101,7 @@ from src.server.services.computer_start_failure import (
     record_start_failure,
     start_failure_from_row,
 )
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     ComputerBusyError,
     ComputerRemovalRefused,
     ComputerRepairRefused,
@@ -136,7 +137,7 @@ from src.server.services.workspace_move import (
     move_error_detail,
     move_from_row,
 )
-from src.server.services.workspace_status_pubsub import (
+from src.server.ports.workspace_status_pubsub import (
     publish_computer_status_change,
     subscribe_to_computer_status,
 )
@@ -821,7 +822,7 @@ async def remove_computer(
     delete_files: bool = Query(
         False,
         description=(
-            "On an ssh computer, also delete LangAlpha's files from its machine: "
+            f"On an ssh computer, also delete {get_product().name}'s files from its machine: "
             "the folders of the workspaces deleted with it, its folders in the root, "
             "and the runtime in ~/.langalpha when no other computer uses it"
         ),

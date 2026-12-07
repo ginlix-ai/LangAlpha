@@ -644,7 +644,7 @@ function returnLabel(t: Translate, place: ComputersReturn): string {
 /** A refused remove request: a 409 the route names, in this app's words, else the server's sentence. */
 function removeErrorMessage(err: unknown, t: Translate, placement: HomePlacement | undefined): string {
   const code = apiErrorStatus(err) === 409 ? apiErrorObject(err)?.code : undefined;
-  return removeRefusalMessage(typeof code === 'string' ? code : undefined, apiErrorReason(err), t, placement?.computer_name);
+  return removeRefusalMessage(typeof code === 'string' ? code : undefined, apiErrorReason(err, t), t, placement?.computer_name);
 }
 
 export default ComputersDialog;

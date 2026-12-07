@@ -28,7 +28,7 @@ export function useConnectorScope(name: string | null) {
       toast({
         variant: 'destructive',
         title: t('plugins:servers.toggleFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     } finally {
       setBusy(false);

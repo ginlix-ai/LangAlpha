@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from ptc_agent.config.core import E2BConfig, SandboxConfig
+from harness.config.core import E2BConfig, SandboxConfig
 from src.config import env
 from src.server.services.preview_base import (
     artifact_base,

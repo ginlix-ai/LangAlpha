@@ -29,7 +29,7 @@ from market_protocol.calendars import (
 )
 from market_protocol.enums import AssetClass, MarketPhase
 from market_protocol.symbology import UNKNOWN_MIC
-from src.utils.market_hours import LEGACY_PHASE, interval_seconds
+from src.packs.finance.market_hours import LEGACY_PHASE, interval_seconds
 
 logger = logging.getLogger(__name__)
 

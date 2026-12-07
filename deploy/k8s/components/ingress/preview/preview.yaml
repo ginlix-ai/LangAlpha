@@ -1,0 +1,24 @@
+# Every path on the wildcard host goes to the backend, which picks the preview
+# by the Host header before any of its routes and serves the app for any other
+# host. So this belongs on the app's entry point, unless the controller
+# forwards the host it routed by (README.md, "Which providers need a public
+# address").
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: langalpha-preview
+  labels:
+    app.kubernetes.io/component: router
+spec:
+  rules:
+    # An overlay replaces this with its own base's wildcard.
+    - host: "*.preview.example.net"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: backend
+                port:
+                  name: http

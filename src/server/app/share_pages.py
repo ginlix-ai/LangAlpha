@@ -6,8 +6,12 @@ it without either importing the other.
 
 from __future__ import annotations
 
+from html import escape
+
 from fastapi import Request
 from fastapi.responses import Response
+
+from src.config.product import get_product
 
 
 def wants_html(request: Request) -> bool:
@@ -44,6 +48,7 @@ def unavailable_response(request: Request, status_code: int) -> Response | None:
 def unavailable_page(status_code: int, *, chinese: bool) -> str:
     """Self-contained, theme-aware HTML page shown when a browser opens a shared
     report link that has been revoked (404) or lacks file access (403)."""
+    product = escape(get_product().name)
     if chinese:
         lang = "zh-CN"
         heading = "此分享报告不可用"
@@ -52,7 +57,7 @@ def unavailable_page(status_code: int, *, chinese: bool) -> str:
             if status_code == 403
             else "该链接可能已被创建者关闭，或报告已不存在。"
         )
-        link_text = "前往 LangAlpha"
+        link_text = f"前往 {product}"
     else:
         lang = "en"
         heading = "This shared report isn’t available"
@@ -61,7 +66,7 @@ def unavailable_page(status_code: int, *, chinese: bool) -> str:
             if status_code == 403
             else "The link may have been turned off by its owner, or the report no longer exists."
         )
-        link_text = "Go to LangAlpha"
+        link_text = f"Go to {product}"
     return f"""<!DOCTYPE html>
 <html lang="{lang}">
 <head>
@@ -110,7 +115,7 @@ def unavailable_page(status_code: int, *, chinese: bool) -> str:
 </head>
 <body>
   <div class="card">
-    <div class="badge">LangAlpha</div>
+    <div class="badge">{product}</div>
     <h1>{heading}</h1>
     <p>{detail}</p>
     <a href="/">{link_text}</a>

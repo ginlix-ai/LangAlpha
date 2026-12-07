@@ -14,7 +14,7 @@ from typing import Any, Dict, Optional
 from psycopg.rows import dict_row
 
 from src.server.database.pool import get_db_connection
-from src.server.database.encryption import get_encryption_key
+from src.config.encryption import get_encryption_key
 from src.server.database.sql_fences import advisory_key
 
 logger = logging.getLogger(__name__)

@@ -10,13 +10,13 @@ from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.compaction.compact import Compaction
-from ptc_agent.agent.middleware.compaction.fitting import Fit
-from ptc_agent.agent.middleware.compaction.measure import Estimate
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.offloading import offload_view
-from ptc_agent.agent.middleware.compaction.summarize import Summary
-from ptc_agent.agent.middleware.compaction.utils import (
+from harness.agent.middleware.compaction.compact import Compaction
+from harness.agent.middleware.compaction.fitting import Fit
+from harness.agent.middleware.compaction.measure import Estimate
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.offloading import offload_view
+from harness.agent.middleware.compaction.summarize import Summary
+from harness.agent.middleware.compaction.utils import (
     PDF_PAGE_TOKENS,
     build_summary_message,
     find_group_safe_cutoff,
@@ -376,7 +376,7 @@ async def test_a_removed_pdf_with_no_stamp_is_parsed_off_the_event_loop(monkeypa
 
     import pypdf
 
-    from ptc_agent.agent.middleware.compaction import utils
+    from harness.agent.middleware.compaction import utils
 
     writer = pypdf.PdfWriter()
     for _ in range(3):
@@ -431,7 +431,7 @@ async def test_a_later_summary_drops_the_ones_it_summarized():
     ],
 )
 async def test_a_pdf_page_counts_at_what_the_target_is_charged(manifest_model, kept):
-    from ptc_agent.agent.middleware.file_operations.multimodal_strip import (
+    from harness.agent.middleware.file_operations.multimodal_strip import (
         MultimodalStripMiddleware,
     )
 

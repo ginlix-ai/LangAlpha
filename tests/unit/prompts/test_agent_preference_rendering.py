@@ -12,17 +12,21 @@ import re
 
 import pytest
 
-from ptc_agent.agent.middleware.runtime_context.baseline import (
+from harness.agent.middleware.runtime_context.baseline import (
     BaselineContextMiddleware,
 )
-from ptc_agent.agent.middleware.runtime_context.profile import render_user_profile
-from ptc_agent.agent.middleware.skills.registry import SKILL_REGISTRY
-from ptc_agent.agent.prompts import reset_loader
+from harness.agent.middleware.runtime_context.profile import render_user_profile
+from harness.agent.middleware.skills.registry import builtin_skills
+from harness.agent.prompts import reset_loader
 from src.server.models.profile_vocabulary import (
     STRUCTURED_PREFERENCES,
     structured_preferences,
 )
+from src.packs import get_packs
 
+# The example a running pack gives of work a user asks for outright, and the
+# base's own where none does.
+ASKED_WORK = "a valuation or a report" if "finance" in get_packs() else "a report"
 LEAD = "You MUST follow these user preferences when responding:"
 RANKED = "Fit how you hand back an answer to the work behind it."
 
@@ -101,10 +105,11 @@ class TestEachValueSelectsGuidance:
             in section
         )
         assert (
-            "When they ask outright for that work, such as a valuation or a report, do it."
+            f"When they ask outright for that work, such as {ASKED_WORK}, do it."
             in section
         )
 
+    @pytest.mark.pack("finance")
     def test_thorough_research_is_for_market_questions(self):
         section = _section(_render({"research_depth": "thorough"}))
         assert (
@@ -126,7 +131,7 @@ class TestEachValueSelectsGuidance:
             "skills/html-report/SKILL.md",
             "skills/ui-design/SKILL.md",
         }
-        assert named <= {skill.skill_md_path for skill in SKILL_REGISTRY.values()}
+        assert named <= {skill.skill_md_path for skill in builtin_skills().values()}
 
     def test_the_template_knows_every_value_the_server_accepts(self):
         """The vocabulary is code and the guidance is template text. A value
@@ -200,7 +205,7 @@ class TestChiefOfStaff:
             in section
         )
         assert (
-            "such as a valuation or a report, do it or hand it off as `<role>` says."
+            f"such as {ASKED_WORK}, do it or hand it off as `<role>` says."
             in section
         )
 

@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import WorkspaceLayout
+from harness.core.paths import WorkspaceLayout
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 

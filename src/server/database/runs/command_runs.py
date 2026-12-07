@@ -8,7 +8,7 @@ transaction or not at all. Every end is told but a stop by the agent itself,
 or by an archive or a delete, which leave no turn to tell. A notice due now is a ``command_report_back``
 on the thread's own chain, posted as a turn of its own when no live turn
 takes it in; one for the thread's next turn is a ``command_notice``, an
-alert that never wakes the thread (``outbox._ALERTS``). Whether either is
+alert that never wakes the thread (``alerts.BASE_ALERTS``). Whether either is
 still owed is read against this row (``COMMAND_OWED_SQL``, ``read_notice``):
 the job carries pointers, never the outcome's text.
 
@@ -32,6 +32,7 @@ from typing import (
     Optional,
     Sequence,
     Tuple,
+    TYPE_CHECKING,
     get_args,
 )
 
@@ -40,9 +41,11 @@ from psycopg.rows import dict_row
 from src.server.database import pool
 from src.server.database.runs.thread_activity import TURN_END_SQL
 from src.server.database.shared_workspaces import former_member_sql
-from src.server.models.chart_layer import CommandOutbox
 from src.server.models.command import CommandStatus, FailureReason, StopMark
 from src.server.utils.pg_sanitize import SafeJson, normalize_uuid, strip_pg_nul_str
+
+if TYPE_CHECKING:
+    from src.server.services.commands.outbox import OutboxStore, StagedOutbox
 
 logger = logging.getLogger(__name__)
 
@@ -359,7 +362,7 @@ async def finalize(
     *,
     tail: Optional[str] = None,
     trace: Optional[List[Dict[str, Any]]] = None,
-    outbox: Optional[CommandOutbox] = None,
+    outbox: Optional[StagedOutbox] = None,
     oom_kill_on: Optional[Tuple[str, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """The one move from ``running`` to ``outcome``; None when the row is
@@ -377,23 +380,21 @@ async def finalize(
     in and never starts one of its own.
 
     ``trace`` follows what the call's earlier attempts recorded at hand-off;
-    none keeps the row's. ``outbox`` is the chart layers the job published:
-    their rows are stored here, inside the move, so only the finalize that
-    wins stores them, once, and a retried or losing one stores nothing (a
-    layer the user deleted meanwhile stays deleted). The row keeps their
-    read-back, which the notice carries, and their entries, which its caption
-    draws as the chat's chart-layer card; a store that fails leaves the end
-    to commit with the read-back saying so and no entries. ``oom_kill_on``
+    none keeps the row's. ``outbox`` is what the job published
+    (``services.commands.outbox``): it is stored here, inside the move, so
+    only the finalize that wins stores it, once, and a retried or losing one
+    stores nothing (what the user deleted meanwhile stays deleted). The
+    row keeps its report, which the notice carries, and its entries, which
+    its caption draws; a store that fails leaves the end to commit with the
+    report saying so and no entries. ``oom_kill_on``
     names the computer's (provider kind, sandbox id) for a job that exited
     137: the kill is counted against
     that sandbox's open usage run inside the move, so a retried finalize,
     which moves nothing, never counts it twice."""
-    from src.server.database.chart_annotation import encode_layers
-
     command_id = str(judged["command_id"])
     mark = judged.get("stopped_by")
-    # Encoded before the row is locked: it can take a while.
-    layer_rows = await encode_layers(outbox.rows) if outbox is not None and outbox.rows else []
+    # Prepared before the row is locked: it can take a while.
+    store = await outbox.prepare() if outbox is not None else None
     async with pool.get_db_connection() as conn:
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:
@@ -421,7 +422,7 @@ async def finalize(
                         outcome.failure_reason,
                         _tail(tail),
                         strip_pg_nul_str(outbox.report if outbox else None),
-                        SafeJson(list(outbox.layers)) if outbox and outbox.layers else None,
+                        SafeJson(list(outbox.entries)) if outbox and outbox.entries else None,
                         SafeJson(trace) if trace is not None else None,
                         SafeJson(trace) if trace is not None else None,
                         outcome.stopped_by,
@@ -437,8 +438,8 @@ async def finalize(
                 )
                 return None
             row = dict(row)
-            if layer_rows:
-                await _store_layers(conn, row, outbox, layer_rows)
+            if store is not None:
+                await _store_outbox(conn, row, outbox, store)
             if oom_kill_on is not None:
                 await _count_oom_kill(conn, oom_kill_on, command_id)
             if outcome.report != "none":
@@ -451,22 +452,20 @@ async def finalize(
     return row
 
 
-async def _store_layers(
-    conn, row: Dict[str, Any], outbox: CommandOutbox, layer_rows: List[Tuple[Any, ...]]
+async def _store_outbox(
+    conn, row: Dict[str, Any], outbox: StagedOutbox, store: OutboxStore
 ) -> None:
-    """Store the job's chart layers on the finalize transaction, in a
-    savepoint of their own: a failed store never holds back the command's
-    end, which then commits with the read-back that says the layers were not
-    saved (and ``row`` is changed to match)."""
-    from src.server.database.chart_annotation import insert_layers
-
+    """Store what the job published on the finalize transaction, in a
+    savepoint of its own: a failed store never holds back the command's end,
+    which then commits with the report that says it was not saved (and
+    ``row`` is changed to match)."""
     try:
         async with conn.transaction():
-            await insert_layers(conn, layer_rows)
+            await store(conn)
         return
     except Exception:
         logger.warning(
-            f"[command_runs] storing the chart layers of {row['command_id']} failed",
+            f"[command_runs] storing the {outbox.label} of {row['command_id']} failed",
             exc_info=True,
         )
     row["outbox_report"] = outbox.unsaved_report
@@ -506,11 +505,11 @@ async def _enqueue_report_back_job(conn, row: Dict[str, Any], report: Report) ->
     launching turn may be gone (an edit drops it, and the outbox's foreign
     key would fail the finalize), and the command is owed to its thread
     either way."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import notification_parking as parking_db
 
     thread_id = str(row["conversation_thread_id"])
     next_turn = report == "next_turn"
-    await outbox_db.enqueue_compensation_job(
+    await parking_db.enqueue_compensation_job(
         run_id=None,
         thread_id=thread_id,
         hook_type=NOTICE_HOOK_TYPE if next_turn else HOOK_TYPE,
@@ -695,11 +694,11 @@ async def read_notice(command_id: str) -> Optional[Dict[str, Any]]:
     row is gone (its thread went with it).
 
     ``owed``: ``COMMAND_OWED_SQL``. ``no_turn``: no turn will come to its
-    thread (``outbox.NO_TURN_SQL``). ``thread_workspace_id``: the workspace
+    thread (``outbox_alerts.NO_TURN_SQL``). ``thread_workspace_id``: the workspace
     its thread is in now, which a notice turn posts to. ``outbox_report``:
     what the job's outbox came to, which the notice carries, and
     ``outbox_layers`` the layers it stored, which its caption draws."""
-    from src.server.database.runs.outbox import NO_TURN_SQL
+    from src.server.database.runs.outbox_alerts import NO_TURN_SQL
 
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:

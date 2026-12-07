@@ -24,7 +24,8 @@ from src.server.database.drive.records import (
 )
 from src.server.database.drive.writes import refuse_conflict
 from src.server.database.drive import reads
-from src.server.services.drive import changing, note_of, texts
+from src.server.services.drive import texts
+from src.server.services.drive.service import changing, note_of
 
 logger = logging.getLogger(__name__)
 

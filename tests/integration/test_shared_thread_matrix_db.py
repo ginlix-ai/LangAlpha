@@ -298,7 +298,7 @@ def _served_on_computer(workspace_id: str, layout, owner: str):
 async def test_a_threads_transcript(patched_get_db_connection, cleanup_tables, seats):
     """The computer's agents read the shared thread's transcript and none
     kept private; a turn in the private thread reads it only as Maya's."""
-    from ptc_agent.core.paths import SandboxLayout
+    from harness.core.paths import SandboxLayout
     from src.server.services.livefs.history_files import private_thread_history
 
     async with patched_get_db_connection() as conn:
@@ -333,7 +333,7 @@ async def test_a_threads_transcript(patched_get_db_connection, cleanup_tables, s
 def published(monkeypatch):
     """Every event put on a Redis channel, as each feed connection would
     receive it."""
-    from src.server.services import thread_lifecycle_feed
+    from src.server.ports import thread_lifecycle_feed
 
     sent: list[dict] = []
 
@@ -350,7 +350,7 @@ async def test_a_feed_event(patched_get_db_connection, cleanup_tables, seats, pu
     everyone the workspace reaches and names the thread only to them."""
     from src.server.services.artifacts.events import publish_comment_change
     from src.server.services.shared_workspaces.feed import SharedFeed
-    from src.server.services.thread_lifecycle_feed import publish_thread_title
+    from src.server.services.thread_feed import publish_thread_title
 
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)

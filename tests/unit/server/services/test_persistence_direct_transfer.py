@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
+from harness.core.paths import SandboxLayout
 from src.server.database.workspace_file import datetime_to_micros, micros_to_datetime
 from src.server.services.persistence import backup, blobs, resolve, restore
 from src.server.services.persistence._rows import (
@@ -613,7 +613,7 @@ async def test_transfer_op_without_a_result_line_is_a_runtime_error():
 async def test_transfer_op_on_an_unattached_runtime_is_a_sandbox_error():
     """A lazy start names its sandbox before attaching the runtime; reaching
     it then raised an AttributeError, which the error funnel calls a bug."""
-    from ptc_agent.core.sandbox.runtime import SandboxTransientError
+    from harness.core.sandbox.runtime import SandboxTransientError
     from src.server.services.persistence import transfer
 
     sandbox = _exec_sandbox()

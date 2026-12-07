@@ -18,14 +18,15 @@ from unittest.mock import call as mock_call
 
 import pytest
 
-from ptc_agent.config.core import DaytonaConfig, FilesystemConfig
-from ptc_agent.core.sandbox.asset_gate import AssetGate
-from ptc_agent.core.sandbox.runtime import RuntimeState, SandboxTransientError
+from harness.config.core import DaytonaConfig, FilesystemConfig
+from harness.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox.runtime import RuntimeState, SandboxTransientError
 from src.server.database.workspace_folders import WorkspaceFolderMoving
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     NeedsComputer,
     ProviderNotOffered,
     UnknownResourceTier,
+    WorkspaceNotOnComputer,
 )
 from src.server.services.computer_manager import (
     ComputerBinding,
@@ -34,7 +35,6 @@ from src.server.services.computer_manager import (
     SessionMetadata,
     attach_only,
 )
-from src.server.services.computer_manager._types import WorkspaceNotOnComputer
 from src.server.services.workspace_manager import WorkspaceManager
 from tests.computer_manager_patch import cm_patch
 
@@ -605,7 +605,7 @@ class TestMintingAComputer(_Base):
     ):
         """Nothing is built for a user who chose their own machine, or where
         the deployment builds none: they are told to add one."""
-        from src.server.services.computer_errors import NeedsComputer
+        from src.server.contracts.computer_errors import NeedsComputer
 
         manager = _make_manager()
         manager.config.sandbox.creatable_providers = lambda: kinds
@@ -1756,7 +1756,7 @@ class TestRemovingAComputer(_Base):
 
     @staticmethod
     async def _refused(manager, code):
-        from src.server.services.computer_errors import ComputerRemovalRefused
+        from src.server.contracts.computer_errors import ComputerRemovalRefused
 
         with pytest.raises(ComputerRemovalRefused) as refused:
             await manager.remove_computer("comp-1")
@@ -2622,8 +2622,8 @@ class TestProviderAddressing(_Base):
         )
 
         with (
-            patch("ptc_agent.core.sandbox.providers.build_provider") as mock_build,
-            patch("ptc_agent.core.sandbox.providers.create_provider") as mock_create,
+            patch("harness.core.sandbox.providers.build_provider") as mock_build,
+            patch("harness.core.sandbox.providers.create_provider") as mock_create,
         ):
             manager._provider_for(binding)
 
@@ -2636,8 +2636,8 @@ class TestProviderAddressing(_Base):
         manager = _make_manager()
 
         with (
-            patch("ptc_agent.core.sandbox.providers.build_provider") as mock_build,
-            patch("ptc_agent.core.sandbox.providers.create_provider") as mock_create,
+            patch("harness.core.sandbox.providers.build_provider") as mock_build,
+            patch("harness.core.sandbox.providers.create_provider") as mock_create,
         ):
             manager._provider_for(None)
 
@@ -3455,7 +3455,7 @@ def _make_real_config(provider="daytona", working_directory="/home/workspace"):
     ``_provider_settings`` validates a row's overrides against the model's own
     fields, so a SimpleNamespace stand-in would not exercise it.
     """
-    from ptc_agent.config.core import DaytonaConfig, DockerConfig
+    from harness.config.core import DaytonaConfig, DockerConfig
 
     config = MagicMock()
     config.sandbox = _fake_sandbox(provider)
@@ -3513,7 +3513,7 @@ class TestProviderPerRow(_Base):
             provider_config={"auto_stop_interval": 60},
         )
 
-        with patch("ptc_agent.core.sandbox.providers.build_provider") as mock_build:
+        with patch("harness.core.sandbox.providers.build_provider") as mock_build:
             manager._provider_for(binding)
 
         settings = mock_build.call_args.args[1]
@@ -3542,7 +3542,7 @@ class TestProviderPerRow(_Base):
 
     def test_an_ssh_row_names_its_target_and_nothing_the_deployment_decides(self):
         # A row is written per computer; the trust switch is the operator's.
-        from ptc_agent.config.core import SSHConfig
+        from harness.config.core import SSHConfig
 
         config = _make_real_config()
         config.to_core_config.side_effect = lambda: SimpleNamespace(
@@ -3563,7 +3563,7 @@ class TestProviderPerRow(_Base):
             workspace_id="ws-a", computer_id="comp-1", kind="docker"
         )
 
-        with patch("ptc_agent.core.sandbox.providers.build_provider") as mock_build:
+        with patch("harness.core.sandbox.providers.build_provider") as mock_build:
             manager._provider_for(binding)
 
         assert mock_build.call_args.args[0] == "docker"
@@ -5217,7 +5217,7 @@ async def test_a_workspace_the_bring_up_drops_during_its_attach_is_queued_again(
 
 @pytest.mark.asyncio
 async def test_layout_failure_is_not_downgraded_to_best_effort_asset_sync():
-    from ptc_agent.core.sandbox.migration import LayoutMigrationError
+    from harness.core.sandbox.migration import LayoutMigrationError
 
     manager = _make_manager()
     binding = _make_binding(dir_name="project-ab12")
@@ -5236,7 +5236,7 @@ async def test_layout_failure_is_not_downgraded_to_best_effort_asset_sync():
 
 @pytest.mark.asyncio
 async def test_overlay_repair_does_not_hide_a_layout_failure():
-    from ptc_agent.core.sandbox.migration import LayoutMigrationError
+    from harness.core.sandbox.migration import LayoutMigrationError
 
     manager = _make_manager()
     binding = _make_binding(dir_name="project-ab12")
@@ -5359,10 +5359,10 @@ async def test_machine_asset_sync_matches_the_sandbox_signature():
     every bare start, always-on start and resize with a TypeError."""
     from unittest.mock import create_autospec
 
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     manager = _make_manager()
-    sandbox = create_autospec(PTCSandbox, instance=True)
+    sandbox = create_autospec(Sandbox, instance=True)
     manager._root_owner_folder = AsyncMock(return_value="proj")
     manager._stamp_layout_version = AsyncMock()
     with (
@@ -5532,7 +5532,7 @@ async def test_stopped_replacement_drops_the_reading_of_the_sandbox_it_replaced(
     """The row keeps naming the old sandbox until the next start, so its
     reading (the old tier's total, its fullness) would still read as the
     machine's. Dropped once the sandbox is destroyed, or found already gone."""
-    from ptc_agent.core.sandbox.runtime import SandboxGoneError
+    from harness.core.sandbox.runtime import SandboxGoneError
 
     manager = _make_manager()
     binding = _make_binding(provider_ref="original")

@@ -29,7 +29,7 @@ import { WizardFooter, WizardShell, WizardStepHeader, type WizardFooterProps } f
 import { queryKeys } from '@/lib/queryKeys';
 import type { Computer, ComputerChoice } from '@/types/api';
 
-import { updateCurrentUser } from '@/pages/Dashboard/utils/api';
+import { updateCurrentUser } from '@/api/user';
 import { providerIsOwnMachine } from '@/pages/ChatAgent/components/providerUi';
 import { CreateRefusal, createRefusalMessage } from '@/pages/ChatAgent/components/addComputer';
 import { useAddThisMac } from '@/pages/ChatAgent/components/addThisMac';

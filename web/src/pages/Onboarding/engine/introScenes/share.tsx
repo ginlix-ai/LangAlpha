@@ -2,10 +2,10 @@ import { Camera, CLOSE, REST, type Shot, VIEW, shot, wide } from './camera';
 import { Finished, PAST, ease, useSceneTime } from './clock';
 import { pointerScript } from './kit';
 import type { IntroScene } from './types';
-import type { IntroVisualId } from '../../registry';
+import type { BaseIntroVisualId } from '../../registry';
 import { Dashboard } from './chatDashboard';
 import { HEADER_H } from './transcriptParts';
-import { CapexThread, PTC_CHAT } from './capexThread';
+import { CapexThread, ANALYST_CHAT } from './capexThread';
 import { POPOVER_W, SharedFileBar, ShareDialog, SharePopover } from './shareParts';
 
 /* The thread intro's last step: share the conversation, or the one file. It
@@ -33,8 +33,8 @@ const SHARE = {
 
 /** The header's share button, and where the popover hangs from it: its
     right edge on the button's, just under the header. */
-const SHARE_BUTTON = { x: PTC_CHAT - 9 - 8, y: HEADER_H / 2 };
-const SHARE_POPOVER = { right: PTC_CHAT - 9, top: HEADER_H + 1 };
+const SHARE_BUTTON = { x: ANALYST_CHAT - 9 - 8, y: HEADER_H / 2 };
+const SHARE_POPOVER = { right: ANALYST_CHAT - 9, top: HEADER_H + 1 };
 
 /** The file header's share link button (`Link2`), second of the four in
     `HTML_FILE_ACTIONS`. */
@@ -124,4 +124,4 @@ function ShareThread() {
 
 export const shareScenes = {
   shareThread: { Scene: ShareThread, length: SHARE.length, anchor: 'right' },
-} satisfies Partial<Record<IntroVisualId, IntroScene>>;
+} satisfies Partial<Record<BaseIntroVisualId, IntroScene>>;

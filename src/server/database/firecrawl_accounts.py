@@ -6,7 +6,7 @@ only the egress relay ever reads it back.
 
 from psycopg.rows import dict_row
 
-from src.server.database.encryption import get_encryption_key
+from src.config.encryption import get_encryption_key
 from src.server.database.pool import get_db_connection
 
 

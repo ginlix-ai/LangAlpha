@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.core.paths import CLAUDE_CODE_TOKEN_DIR
-from ptc_agent.core.project_context import MachinePaths, ProjectContext, project_bound
-from ptc_agent.core.sandbox.files import aglob_files, agrep_content
+from harness.core.paths import CLAUDE_CODE_TOKEN_DIR
+from harness.core.project_context import MachinePaths, ProjectContext, project_bound
+from harness.core.sandbox.files import aglob_files, agrep_content
 
 CID = "0b9e6a7c-3f0e-4c47-9a53-2f4b1d1c8e21"
 SECRET = "sk-ant-oat01-not-a-real-token"

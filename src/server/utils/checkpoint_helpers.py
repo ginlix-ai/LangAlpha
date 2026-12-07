@@ -18,21 +18,12 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
+from src.server import runtime
+
 if TYPE_CHECKING:
     from src.server.database.runs.lifecycle import NewestCheckpoint
 
 _logger = logging.getLogger(__name__)
-
-
-def _setup():
-    """The app's setup module, read at call time.
-
-    Importing it at module load builds the whole app, and the app's routers
-    import history, which imports this module: a cold import of history
-    then fails on the half-built cycle."""
-    from src.server.app import setup
-
-    return setup
 
 # Type variable for decorated functions
 F = TypeVar("F", bound=Callable[..., Any])
@@ -87,7 +78,7 @@ def require_checkpointer(func: F) -> F:
     """
     @wraps(func)
     async def wrapper(*args: Any, **kwargs: Any) -> Any:
-        if not _setup().checkpointer:
+        if not runtime.checkpointer:
             raise HTTPException(
                 status_code=500,
                 detail="Checkpointer not initialized"
@@ -106,7 +97,7 @@ def get_checkpointer():
     Raises:
         HTTPException: If checkpointer is not initialized
     """
-    checkpointer = _setup().checkpointer
+    checkpointer = runtime.checkpointer
     if not checkpointer:
         raise HTTPException(
             status_code=500,
@@ -122,8 +113,8 @@ async def read_claude_session(
     in ``checkpoint_ns``, the thread's or a task lane's, replayed from the
     checkpoints' writes: the channel keeps no value of its own in a
     checkpoint, so a raw read of one has none."""
-    from ptc_agent.agent.claude_code.session import SessionState
-    from ptc_agent.agent.middleware.background_subagent.workflow.ui_snapshot import (
+    from harness.agent.claude_code.session import SessionState
+    from harness.agent.middleware.background_subagent.workflow.ui_snapshot import (
         task_namespace_graph,
     )
 
@@ -175,7 +166,7 @@ async def write_fork_root(thread_id: str, conn: Any) -> None:
     from src.server.services import writer_guard
 
     if not writer_guard.guard_enabled():
-        await ensure_fork_root(_setup().checkpointer, thread_id)
+        await ensure_fork_root(runtime.checkpointer, thread_id)
         return
     # A saver of its own, whose lock is not the session's: START holds that
     # one for the whole transaction.
@@ -631,7 +622,7 @@ async def checkpoint_on_branch(
     """
     if checkpoint_id == FORK_ROOT_CHECKPOINT_ID:
         return True
-    checkpointer = checkpointer or _setup().checkpointer
+    checkpointer = checkpointer or runtime.checkpointer
     if checkpointer is None:
         return False
     if isinstance(checkpointer, AsyncPostgresSaver):

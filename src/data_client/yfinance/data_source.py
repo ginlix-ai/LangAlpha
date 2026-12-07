@@ -27,7 +27,7 @@ from market_protocol import InstrumentRef, Series, to_canonical, to_major_units
 from market_protocol.calendars import get_calendar, session_bounds
 from market_protocol.enums import AssetClass
 from market_protocol.symbology import ALWAYS_24_7, FUTURES_MIC, WEEKDAYS_24_5
-from src.utils.market_hours import interval_seconds
+from src.packs.finance.market_hours import interval_seconds
 
 from .yahoo import yahoo_symbol, yahoo_ticker
 
@@ -421,7 +421,7 @@ class YFinanceDataSource:
         self,
         user_id: str | None = None,
     ) -> dict[str, Any]:
-        from src.utils.market_hours import current_market_phase
+        from src.packs.finance.market_hours import current_market_phase
 
         phase = current_market_phase()
         return {

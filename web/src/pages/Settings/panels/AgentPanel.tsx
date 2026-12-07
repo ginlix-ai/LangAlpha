@@ -10,7 +10,7 @@ import { ownContextPatch, readOwnContext } from '@/lib/ownContext';
 import { readSubagentsDefault, subagentsDefaultPatch } from '@/lib/subagentsDefault';
 import { searchDepthPatch } from '@/lib/searchPreferences';
 import { OUTPUT_FORMATS, readOutputFormats } from '@/lib/outputFormat';
-import { PROACTIVITY, RESEARCH_DEPTHS, isOneOf } from '@/pages/Onboarding/welcome/profile';
+import { PROACTIVITY, RESEARCH_DEPTHS, isOneOf } from '@/lib/agentPreference';
 import { useSearchPreference } from '@/hooks/useSearchPreference';
 import { SearchProviderSelect } from '../components/SearchProviderSelect';
 import { SettingRow, SettingsCardBody, SettingsGroup, ToggleRow } from '../components/SettingsLayout';

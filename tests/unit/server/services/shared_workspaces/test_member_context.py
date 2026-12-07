@@ -17,8 +17,8 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from ptc_agent.agent.transcript.sender import MemberSender
-from src.config.features import FEATURES, FeatureGate
+from harness.agent.transcript.sender import MemberSender
+from src.config.features import FeatureGate, feature_catalog
 from src.config.models import FeatureFlagOverride, InfrastructureConfig
 from src.server.database.shared_workspaces import SharedRow
 from src.server.models.shared_workspace import MemberContextView, SharingUpdate
@@ -205,7 +205,7 @@ class TestTheMembersOwnSwitch:
 
 class TestTheFeature:
     def test_an_organizations_grant_on_by_default_in_a_deployment(self):
-        spec = FEATURES[member_context.FEATURE]
+        spec = feature_catalog()[member_context.FEATURE]
         assert spec.gate is FeatureGate.GRANT and spec.enabled is True
         assert spec.requires == ("shared_workspaces",)
 

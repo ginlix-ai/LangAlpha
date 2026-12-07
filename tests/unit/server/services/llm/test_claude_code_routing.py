@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.config.agent import Admitted, AgentConfig, CredentialSource, LLMConfig
-from ptc_agent.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
+from harness.config.agent import Admitted, AgentConfig, CredentialSource, LLMConfig
+from harness.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
 from src.llms.claude_code import ClaudeCodeTarget, ClaudeTurnFailed
 from src.server.services.claude_code.launchers import HostedCredential
 from src.server.services.claude_code.saved import token_check_key

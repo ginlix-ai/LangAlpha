@@ -1,9 +1,5 @@
 import type { ReactNode } from 'react';
 import { Ellipsis } from 'lucide-react';
-import { TickerLogo } from '@/components/TickerLogo';
-import { useLocale } from '@/hooks/useLocale';
-import { grouped2, signedFixed2 } from '@/lib/format';
-import { snapshotToStockPrice, type QuoteRow } from '@/lib/quotes';
 import { cn } from '@/lib/utils';
 import type { PaletteItem } from './types';
 
@@ -13,7 +9,9 @@ interface RowProps {
   active: boolean;
   icon: PaletteItem['icon'];
   accent?: boolean;
-  symbol?: string;
+  /** Drawn in the icon's column in place of the icon: a pack's mark for a row of its kind. */
+  mark?: ReactNode;
+  lead?: string;
   title: string;
   spans?: [number, number][];
   meta?: string;
@@ -33,7 +31,8 @@ export function PaletteRow({
   active,
   icon: Icon,
   accent,
-  symbol,
+  mark,
+  lead,
   title,
   spans,
   meta,
@@ -56,15 +55,10 @@ export function PaletteRow({
       onMouseDown={(e) => e.preventDefault()}
       onClick={onPick}
     >
-      {/* A ticker's row leads with its logo, in the icon's column. */}
-      {symbol ? (
-        <TickerLogo symbol={symbol} className="command-palette-row-icon" />
-      ) : (
-        <Icon className={cn('command-palette-row-icon', accent && 'is-accent')} aria-hidden />
-      )}
+      {mark ?? <Icon className={cn('command-palette-row-icon', accent && 'is-accent')} aria-hidden />}
       <span className="command-palette-row-body">
         <span className="command-palette-row-line">
-          {symbol && <span className="command-palette-symbol">{symbol}</span>}
+          {lead && <span className="command-palette-symbol">{lead}</span>}
           {title && (
             <span className="command-palette-title">
               <Highlighted text={title} spans={spans} />
@@ -120,36 +114,4 @@ export function Highlighted({ text, spans }: { text: string; spans?: [number, nu
   });
   if (at < text.length) parts.push(text.slice(at));
   return <>{parts}</>;
-}
-
-/**
- * A ticker's price and day's change, as a row shows it (the change in
- * percent) or the preview does (the change and its percent), else `fallback`
- * while there is no quote.
- */
-export function QuoteFigures({
-  symbol,
-  quote,
-  className,
-  full = false,
-  fallback = null,
-}: {
-  symbol: string;
-  quote: QuoteRow | undefined;
-  className: string;
-  full?: boolean;
-  fallback?: ReactNode;
-}) {
-  const locale = useLocale();
-  const price = quote ? snapshotToStockPrice(symbol, quote) : null;
-  if (!price?.quoteAvailable) return fallback;
-  const percent = `${signedFixed2(price.changePercent, locale)}%`;
-  return (
-    <span className={className}>
-      <span>{grouped2(price.price, locale)}</span>
-      <span className={cn(price.change > 0 && 'is-up', price.change < 0 && 'is-down')}>
-        {full ? `${signedFixed2(price.change, locale)} (${percent})` : percent}
-      </span>
-    </span>
-  );
 }

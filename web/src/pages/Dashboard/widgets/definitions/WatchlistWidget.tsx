@@ -5,12 +5,12 @@ import { Eye } from 'lucide-react';
 import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
 import { WatchlistConfigSchema } from '../framework/configSchemas';
-import { useWidgetContextExport } from '../framework/contextSnapshot';
+import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
 import {
   serializeQuoteRowsToMarkdown,
   serializeQuoteRowToMarkdown,
-  wrapWidgetContext,
 } from '../framework/snapshotSerializers';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { RowAttachButton } from '../../components/RowAttachButton';
 import type { WidgetRenderProps } from '../types';
 import { watchlistQuoteRow } from '../../hooks/useWatchlistData';

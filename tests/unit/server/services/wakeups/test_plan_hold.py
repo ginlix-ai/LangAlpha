@@ -12,10 +12,11 @@ from src.server.database import conversation as conv_db
 from src.server.database import workspace as ws_db
 from src.server.database.runs import lifecycle as tl_db
 from src.server.database.runs import outbox as outbox_db
+from src.server.database.runs import outbox_alerts as outbox_alerts_db
 from src.server.database.wakeups import fire as fire_db
 from src.server.database.wakeups import riders as riders_db
 from src.server.services import features
-from src.server.services.hook_outbox import MAX_ATTEMPTS
+from src.server.ports.outbox import MAX_ATTEMPTS
 from src.server.services.report_back import notify_turn
 from src.server.services.wakeups import delivery
 from tests.unit.server.services.wakeups.rows import THREAD_ID, UTC, WAKEUP_ID
@@ -80,7 +81,7 @@ def refused(monkeypatch):
     )
     monkeypatch.setattr(notify_turn, "post_notification_turn", post)
     hold = AsyncMock(return_value=True)
-    monkeypatch.setattr(outbox_db, "hold_alert_for_plan", hold)
+    monkeypatch.setattr(outbox_alerts_db, "hold_alert_for_plan", hold)
     return hold
 
 
@@ -144,8 +145,8 @@ async def test_a_held_wake_that_came_due_gets_a_fresh_wake_s_retries(
     # however many tries it took before the hold.
     ended = AsyncMock(return_value=True)
     exhaust = AsyncMock(return_value=True)
-    monkeypatch.setattr(outbox_db, "end_plan_hold", ended)
-    monkeypatch.setattr(outbox_db, "exhaust_alert", exhaust)
+    monkeypatch.setattr(outbox_alerts_db, "end_plan_hold", ended)
+    monkeypatch.setattr(outbox_alerts_db, "exhaust_alert", exhaust)
 
     async def capped(**kw):
         return "cap", None
@@ -172,8 +173,8 @@ async def test_a_wake_with_no_room_for_another_claude_code_turn_asks_again_by_th
     exhaust = AsyncMock(return_value=True)
     unfreeze = AsyncMock()
     rider = {**JOB, "hook_outbox_id": "88888888-8888-8888-8888-888888888888"}
-    monkeypatch.setattr(outbox_db, "wait_for_room", room)
-    monkeypatch.setattr(outbox_db, "exhaust_alert", exhaust)
+    monkeypatch.setattr(outbox_alerts_db, "wait_for_room", room)
+    monkeypatch.setattr(outbox_alerts_db, "exhaust_alert", exhaust)
     monkeypatch.setattr(riders_db, "gather_wakeup_riders", AsyncMock(return_value=[rider]))
     monkeypatch.setattr(riders_db, "unfreeze_wakeup_riders", unfreeze)
 
@@ -200,8 +201,8 @@ async def test_a_suspended_accounts_wake_asks_again_each_hour_still_owed(monkeyp
     start: a reinstated account wakes as it would have, within the hour."""
     room = AsyncMock(return_value=True)
     exhaust = AsyncMock(return_value=True)
-    monkeypatch.setattr(outbox_db, "wait_for_room", room)
-    monkeypatch.setattr(outbox_db, "exhaust_alert", exhaust)
+    monkeypatch.setattr(outbox_alerts_db, "wait_for_room", room)
+    monkeypatch.setattr(outbox_alerts_db, "exhaust_alert", exhaust)
     monkeypatch.setattr(riders_db, "gather_wakeup_riders", AsyncMock(return_value=[]))
 
     async def suspended(**kw):
@@ -226,7 +227,7 @@ async def test_a_suspended_accounts_wake_asks_again_each_hour_still_owed(monkeyp
 async def test_a_held_wake_whose_lease_was_lost_at_the_claim_leaves_it_to_its_new_owner(
     monkeypatch, refused
 ):
-    monkeypatch.setattr(outbox_db, "end_plan_hold", AsyncMock(return_value=False))
+    monkeypatch.setattr(outbox_alerts_db, "end_plan_hold", AsyncMock(return_value=False))
     wake = delivery._Wake(
         job=HELD, thread_id=THREAD_ID, wakeup_id=WAKEUP_ID, subject="fire 1"
     )

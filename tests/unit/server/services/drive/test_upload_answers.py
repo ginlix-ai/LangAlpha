@@ -19,8 +19,9 @@ from src.server.services.drive.errors import http_status
 from src.server.dependencies.principal import Principal
 from src.server.database.drive.keys import normalize
 from src.server.models.drive import UploadIn
-from src.server.services import drive
-from src.server.services.drive import DriveError, uploads
+from src.server.services.drive import service as drive
+from src.server.services.drive import uploads
+from src.server.services.drive.service import DriveError
 from src.server.services.livefs.tokens import LivefsIdentity
 
 

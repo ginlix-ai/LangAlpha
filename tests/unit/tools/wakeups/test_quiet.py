@@ -3,7 +3,7 @@
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
+from harness.agent.middleware.direct_mcp import METADATA_KEY
 from src.tools.wakeups import tool as tool_mod
 from src.tools.wakeups.quiet import quiet_refusal
 from tests.unit.tools.wakeups.conftest import configurable

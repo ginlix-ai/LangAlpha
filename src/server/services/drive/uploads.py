@@ -38,7 +38,7 @@ from src.server.database.workspace_file_blobs import (
     release_blob,
     store_blob_by_copy,
 )
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.services.background_starts import schedule_start
 from src.server.models.drive import UploadIn
 from src.server.services.drive import content_bytes as _bytes

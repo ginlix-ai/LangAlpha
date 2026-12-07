@@ -18,7 +18,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from src.server.database.conversation import replay_rows
 from src.server.database.replay_facts import LEGACY_KEY
-from src.server.services.history import replay
+from src.server.services.history.replay import pages as replay
 from src.server.services.history.replay import legacy
 from tests.unit.server.services.history.replay_builders import (
     thread_rows,
@@ -409,7 +409,7 @@ async def test_a_compact_after_a_legacy_turn_follows_its_facts(monkeypatch):
     """The compact is a context_window row, a kind the facts replace, and
     only the checkpoint keeps it, so it is added after they are applied. It
     still precedes the error the row records, which ends the turn."""
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
     from src.server.services.history.projector import context_window_record
 
     summary = build_summary_message("condensed", None, original_message_count=9)

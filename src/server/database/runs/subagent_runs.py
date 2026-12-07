@@ -38,13 +38,13 @@ from psycopg.types.json import Jsonb
 from src.server.database.claude_code_hosted import CLAUDE_CODE_TURN, CLI_COMPUTER, STORED_TURN
 from src.server.database.home_workspace import STAND_IN_COMPUTER
 
-from ptc_agent.config.agent import RunModel
+from harness.config.agent import RunModel
 from src.server.database import pool
-from src.server.contracts.status import (
+from harness.agent.wire import (
     REPORT_BACK_STATUSES,
     RESTART_STOP_ERROR_TYPE,
-    TERMINAL_STATUSES,
 )
+from src.server.contracts.status import TERMINAL_STATUSES
 from src.server.utils.pg_sanitize import SafeJson, normalize_uuid
 
 logger = logging.getLogger(__name__)
@@ -463,7 +463,7 @@ async def _enqueue_report_back_job(conn, run_row: Dict[str, Any]) -> None:
     parent_run_id = run_row.get("parent_run_id")
     if not parent_run_id:
         return
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import notification_parking as parking_db
 
     task_id = str(run_row["task_id"])
     task_run_id = str(run_row["task_run_id"])
@@ -481,7 +481,7 @@ async def _enqueue_report_back_job(conn, run_row: Dict[str, Any]) -> None:
             (run_row["thread_id"], task_id),
         )
         task_row = dict(await cur.fetchone() or {})
-    await outbox_db.enqueue_compensation_job(
+    await parking_db.enqueue_compensation_job(
         run_id=str(parent_run_id),
         thread_id=str(run_row["thread_id"]),
         hook_type="task_report_back",
@@ -597,10 +597,11 @@ async def _settle_steers(
     The stamp leaves the rows the run holds for its ending, which confirms
     the ones its checkpoint read, and stamps ``held_steers`` on ``run_row``
     with how many of the user's those are."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
+    from src.server.database.runs import task_steers as task_steers_db
 
     task_run_id = str(run_row["task_run_id"])
-    returned = await outbox_db.settle_task_run_steers(
+    returned = await task_steers_db.settle_task_run_steers(
         conn,
         thread_id=str(run_row["thread_id"]),
         task_id=str(run_row["task_id"]),
@@ -614,9 +615,9 @@ async def _settle_steers(
         spare_held_by=task_run_id if at_stamp else None,
     )
     if at_stamp:
-        run_row["held_steers"] = await outbox_db.count_held_user_steers(
+        run_row["held_steers"] = await steers_db.count_held_user_steers(
             conn,
-            ordering_key=outbox_db.steer_ordering_key(
+            ordering_key=steers_db.steer_ordering_key(
                 str(run_row["thread_id"]), str(run_row["task_id"])
             ),
             owner_id=task_run_id,

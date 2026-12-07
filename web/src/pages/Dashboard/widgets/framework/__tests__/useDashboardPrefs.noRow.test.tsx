@@ -8,8 +8,8 @@ import { renderHookWithProviders } from '../../../../../test/utils';
 // the mutation's own optimistic patch and rollback.
 const getPreferences = vi.fn();
 const updatePreferences = vi.fn();
-vi.mock('@/pages/Dashboard/utils/api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/pages/Dashboard/utils/api')>()),
+vi.mock('@/api/user', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/user')>()),
   getPreferences: () => getPreferences(),
   updatePreferences: (prefs: unknown) => updatePreferences(prefs),
 }));

@@ -15,7 +15,7 @@ import { withCopy } from '@/i18n';
 // A file or app page never loads the chat replay, and an app page never loads
 // the file viewers.
 const SharedChatView = React.lazy(withCopy(() => import('./SharedChatView'), [
-  'automation', 'customDashboard', 'dashboard', 'filePanel', 'mcp', 'orders', 'pageViewer', 'plugins', 'publish', 'toolArtifact', 'vault',
+  'automation', 'filePanel', 'mcp', 'pageViewer', 'plugins', 'publish', 'toolArtifact', 'vault', ...__PACK_COPY_SHARED_CHAT__,
 ]));
 const SharedFileView = React.lazy(withCopy(() => import('./SharedFileView'), [
   'filePanel', 'pageViewer', 'toolArtifact',

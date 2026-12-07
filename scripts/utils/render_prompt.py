@@ -3,13 +3,13 @@
 
 Usage examples:
 
-  # PTC system prompt with defaults
+  # Main agent system prompt with defaults
   python scripts/utils/render_prompt.py
 
   # The Chief of Staff (the agent in Home)
   python scripts/utils/render_prompt.py --role chief_of_staff
 
-  # PTC without the plan tool (a user who turned it off), storage enabled
+  # Main agent without the plan tool (a user who turned it off), storage enabled
   python scripts/utils/render_prompt.py --no-plan --storage
 
   # General-purpose subagent prompt
@@ -23,6 +23,12 @@ Usage examples:
 
   # Count tokens (rough estimate)
   python scripts/utils/render_prompt.py --count-tokens
+
+  # As a deployment that runs no pack (a comma-separated list names others)
+  python scripts/utils/render_prompt.py --packs ""
+
+  # As a deployment of the sample pack, which sits in another pack root
+  python scripts/utils/render_prompt.py --pack-roots examples/packs --packs example
 """
 
 from __future__ import annotations
@@ -38,19 +44,19 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from ptc_agent.agent.context_stack import SubagentContext
-from ptc_agent.agent.middleware.runtime_context import BaselineSources, MemoryTierSource
-from ptc_agent.agent.prompts import (
+from harness.agent.context_stack import SubagentContext
+from harness.agent.middleware.runtime_context import BaselineSources, MemoryTierSource
+from harness.agent.prompts import (
     format_current_time,
     format_subagent_summary,
     guidance_template_vars,
     init_loader,
     resolve_prompt_guidance,
 )
-from ptc_agent.agent.prompts.formatter import workspace_path_vars
-from ptc_agent.agent.subagents import SubagentCompiler, SubagentRegistry
-from ptc_agent.agent.subagents.builtins import BUILTIN_SUBAGENTS
-from ptc_agent.core.paths import DEFAULT_SANDBOX_ROOT, WorkspaceLayout
+from harness.agent.prompts.formatter import workspace_path_vars
+from harness.agent.subagents import SubagentCompiler, SubagentRegistry
+from harness.agent.subagents.builtins import builtin_subagents
+from harness.core.paths import DEFAULT_SANDBOX_ROOT, WorkspaceLayout
 from src.server.database.workspace_names import HOME_FOLDER
 
 
@@ -73,7 +79,7 @@ def stub_subagents(role: str) -> list[dict]:
     """Every builtin subagent the role's build would compile, as the summary lists it."""
     return [
         {"name": defn.name, "description": defn.description, "tools": defn.tools}
-        for defn in SubagentRegistry().get_enabled(list(BUILTIN_SUBAGENTS), role=role)
+        for defn in SubagentRegistry().get_enabled(list(builtin_subagents()), role=role)
     ]
 
 STUB_USER_PROFILE = {
@@ -173,6 +179,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--diff",
         action="store_true",
         help="Show what lean drops relative to detailed, instead of a prompt.",
+    )
+    p.add_argument(
+        "--packs",
+        default=None,
+        help=(
+            "Render as a deployment of these packs, comma separated, empty for "
+            "none. Default: config.yaml's packs"
+        ),
+    )
+    p.add_argument(
+        "--pack-roots",
+        default=None,
+        help=(
+            "Find packs in these folders too, comma separated, relative to the "
+            "repository. Default: config.yaml's pack_roots"
+        ),
     )
 
     # Variable overrides
@@ -321,7 +343,7 @@ def render(args: argparse.Namespace) -> str:
         else {}
     )
 
-    # PTC system prompt
+    # Main agent system prompt
     prompt = loader.get_system_prompt(
         langalpha_doc_enabled=True,
         tool_summary=tool_summary,
@@ -400,9 +422,38 @@ def render_diff(args: argparse.Namespace, *, use_color: bool) -> str:
     return "\n".join(lines + summary)
 
 
+def run_packs(names: str) -> None:
+    """Runs this process as a deployment of the packs ``names`` lists, set
+    before anything loads them, as ``tests/conftest.py`` does for
+    ``LANGALPHA_TEST_PACKS``."""
+    import src.packs as packs
+
+    chosen = tuple(name.strip() for name in names.split(",") if name.strip())
+    packs.get_packs = lambda: chosen
+    packs.load_packs.cache_clear()
+
+
+def run_pack_roots(names: str) -> None:
+    """Finds packs in the folders ``names`` lists too, as ``tests/conftest.py``
+    does for ``LANGALPHA_TEST_PACK_ROOTS``."""
+    import src.config.pack_roots as pack_roots
+
+    chosen = pack_roots.roots_named(names)
+    pack_roots.pack_roots = lambda: chosen
+
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.pack_roots is not None:
+        run_pack_roots(args.pack_roots)
+    if args.packs is not None:
+        run_packs(args.packs)
+    # The prompts are the product's, so they carry what its packs add,
+    # subagents among them.
+    from src.server.agent_runtime import install_agent_runtime
+
+    install_agent_runtime()
 
     if args.diff:
         color = not args.no_color and args.output is None and sys.stdout.isatty()

@@ -14,21 +14,21 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.compaction.summary_request import _summarizable
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.compaction.summary_request import _summarizable
+from harness.agent.middleware.runtime_context import (
     RUNTIME_UPDATE_KEY,
     RUNTIME_UPDATE_SOURCE,
     SUBAGENTS_ROW_KIND,
     render_update_row,
     runtime_update_from_message,
 )
-from ptc_agent.agent.middleware.runtime_context.baseline import _retained_change_rows
-from ptc_agent.agent.middleware.runtime_context.durable import (
+from harness.agent.middleware.runtime_context.baseline import _retained_change_rows
+from harness.agent.middleware.runtime_context.durable import (
     DurableUpdate,
     build_update_message,
 )
-from ptc_agent.agent.middleware import subagent_switch
-from ptc_agent.agent.middleware.subagent_switch import (
+from harness.agent.middleware import subagent_switch
+from harness.agent.middleware.subagent_switch import (
     SUBAGENTS_REFUSAL,
     SubagentSwitchMiddleware,
     last_announced,

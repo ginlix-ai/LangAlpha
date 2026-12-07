@@ -6,6 +6,7 @@
  * reply already says the request failed and offers Retry.
  */
 import { edgeBlockOf } from '@/api/errors';
+import { packRefusalWords } from '@/api/refusals/words';
 import type { AccountStanding } from '@/lib/accountRules';
 import { claudeCodeRefusal } from '@/lib/claudeCode';
 import { holdsDraft, othersTurnWords, readTurnRefusal } from '@/lib/turnRefusal';
@@ -36,6 +37,17 @@ const WORDED_LINK_REFUSALS: Partial<Record<string, { labelKey: string; messageKe
   model_required: { labelKey: 'chat.errorLinkChooseModel', messageKey: 'chat.modelRequired' },
 };
 
+/**
+ * A pack's words for its own refusal code, whatever the status: a pack may
+ * refuse with any, and base's words for that status (the rate limit, "Access
+ * denied" with a providers link) would answer a refusal they know nothing of.
+ * A 429's detail is `rateLimitInfo`, every other status's `errorInfo`.
+ */
+export function packTurnRefusal(err: unknown, t: Translate): string | null {
+  const errObj = err as Record<string, unknown>;
+  return packRefusalWords(errObj.status === 429 ? errObj.rateLimitInfo : errObj.errorInfo, t);
+}
+
 export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
   t: Translate;
   standing: AccountStanding;
@@ -46,6 +58,8 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
   const answer = (banner: TurnFailure['banner'], answered: boolean, reread: TurnFailure['reread'] = null): TurnFailure => (
     { banner, answered, holdsDraft: false, reread }
   );
+  const packWords = packTurnRefusal(err, t);
+  if (packWords !== null) return answer(packWords, false);
   if (errObj.status === 429) {
     const info = (errObj.rateLimitInfo || {}) as Record<string, unknown>;
     const platformUrl = (import.meta.env.VITE_PLATFORM_URL as string | undefined) || '/account';

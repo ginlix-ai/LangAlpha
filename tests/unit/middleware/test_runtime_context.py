@@ -17,7 +17,7 @@ from unittest.mock import MagicMock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.runtime_context import (
     ENVELOPE_CLOSE,
     ENVELOPE_HARD_CAP_TOKENS,
     ENVELOPE_OPEN,
@@ -31,7 +31,7 @@ from ptc_agent.agent.middleware.runtime_context import (
     frame_reminder,
     render_stamp,
 )
-from ptc_agent.agent.middleware.runtime_context.carrier import resolve_carrier
+from harness.agent.middleware.runtime_context.carrier import resolve_carrier
 
 NOW = datetime(2026, 4, 5, 12, 0, tzinfo=UTC)
 
@@ -424,7 +424,7 @@ class TestOperatorWindow:
     ):
         import src.llms.operator_channel as oc
         from langchain.agents.middleware.types import ModelRequest
-        from ptc_agent.agent.middleware.runtime_context.tail import RowCarrierMiddleware
+        from harness.agent.middleware.runtime_context.tail import RowCarrierMiddleware
 
         monkeypatch.setattr(oc, "resolve_operator_channel", lambda model: channel)
         seen: dict = {}
@@ -488,7 +488,7 @@ class TestRequestLevelMarker:
     async def test_anthropic_request_marker_is_dropped_when_the_pin_is_placed(self, monkeypatch):
         import src.llms.operator_channel as oc
         from langchain_anthropic import ChatAnthropic
-        from ptc_agent.agent.middleware.runtime_context.tail import RowCarrierMiddleware
+        from harness.agent.middleware.runtime_context.tail import RowCarrierMiddleware
 
         monkeypatch.setattr(oc, "resolve_operator_channel", lambda model: None)
         seen: dict = {}
@@ -516,7 +516,7 @@ class TestRequestLevelMarker:
     @pytest.mark.asyncio
     async def test_settings_pass_through_without_a_marker(self, monkeypatch):
         import src.llms.operator_channel as oc
-        from ptc_agent.agent.middleware.runtime_context.tail import RowCarrierMiddleware
+        from harness.agent.middleware.runtime_context.tail import RowCarrierMiddleware
 
         monkeypatch.setattr(oc, "resolve_operator_channel", lambda model: None)
         seen: dict = {}
@@ -565,7 +565,7 @@ class TestStamps:
         assert "spent" not in text and "second" in text
 
     def test_a_stamp_counts_as_the_row_it_is(self):
-        from ptc_agent.agent.middleware.compaction.measure import Estimate
+        from harness.agent.middleware.compaction.measure import Estimate
 
         history = self._history()
         estimate = Estimate(lambda messages: sum(len(str(m.content)) for m in messages))
@@ -573,7 +573,7 @@ class TestStamps:
 
     def test_a_stamp_written_for_one_call_counts_nothing(self):
         """No request carries it, so it takes nothing from the room a summary keeps."""
-        from ptc_agent.agent.middleware.compaction.measure import Estimate
+        from harness.agent.middleware.compaction.measure import Estimate
 
         estimate = Estimate(lambda messages: sum(len(str(m.content)) for m in messages))
         assert estimate([_stamp_row("spent", schema_version=2)]) == 0
@@ -582,7 +582,7 @@ class TestStamps:
     @pytest.mark.asyncio
     async def test_a_stamp_written_for_one_call_counts_nothing_in_a_whole_history(self):
         """Read where no call measured anything, the whole view is counted."""
-        from ptc_agent.agent.middleware.compaction.measure import Estimate, context_tokens
+        from harness.agent.middleware.compaction.measure import Estimate, context_tokens
 
         estimate = Estimate(lambda messages: sum(len(str(m.content)) for m in messages))
         with_spent = [HumanMessage(content="go"), _stamp_row("spent " * 50, schema_version=2)]

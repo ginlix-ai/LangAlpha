@@ -40,24 +40,25 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/mcp", tags=["User Vault Secrets"])
 
 
-def _collect_config_blueprints() -> dict[str, dict]:
-    """Vault blueprints declared by the enabled builtin MCP servers, by name.
+def _collect_config_blueprints(withheld: frozenset[str]) -> dict[str, dict]:
+    """Vault blueprints declared by the enabled builtin MCP servers, by name,
+    less those of ``withheld`` servers, which the reader goes without (no
+    default, so no caller lists them without asking).
 
     First-declaration wins on metadata; duplicate blueprint names across
     servers are treated as aliases: the second server's description/docs_url/
     regex are discarded, but its name is appended to `sources` so the UI can
     show which integrations share the credential.
     """
-    # Lazy import to avoid circular dependency between `setup` module and router
-    # registration. `setup.agent_config` is populated in `lifespan()` at startup.
-    from src.server.app import setup
+    # `runtime.agent_config` is populated in `lifespan()` at startup.
+    from src.server import runtime
 
     collected: dict[str, dict] = {}
-    if setup.agent_config is None:
+    if runtime.agent_config is None:
         # Startup race: request landed before lifespan completed.
         return collected
-    for server in setup.agent_config.mcp.servers:
-        if not server.enabled:
+    for server in runtime.agent_config.mcp.servers:
+        if not server.enabled or server.name in withheld:
             continue
         for bp in server.vault_blueprints:
             entry = collected.get(bp.name)
@@ -90,20 +91,21 @@ async def list_secrets(user_id: CurrentUserId):
 async def list_blueprints(user_id: CurrentUserId):
     """The 'recommended but not yet set' credential list.
 
-    Config blueprints (builtin MCP servers) plus every enabled plugin's
-    declared ``ai.langalpha`` secrets, minus what the vault already holds.
-    First declaration wins on metadata; later declarers just extend
-    ``sources``.
+    Config blueprints (builtin MCP servers, less those the user goes
+    without, ``mcp_audience``) plus every enabled plugin's declared
+    ``ai.langalpha`` secrets, minus what the vault already holds. First
+    declaration wins on metadata; later declarers just extend ``sources``.
     """
     from src.server.database.plugins import list_plugins
     from src.server.database.user_vault_secrets import get_user_secret_names
+    from src.server.services.mcp_audience import withheld_for
     from src.server.services.plugins.extension import NAMESPACE, parse_extension
     from src.server.services.plugins.manifest import manifest_extension
 
     existing_names = await get_user_secret_names(user_id)
     remaining_slots = max(0, MAX_SECRETS_PER_USER - len(existing_names))
 
-    collected = _collect_config_blueprints()
+    collected = _collect_config_blueprints((await withheld_for(user_id)).names)
     for plugin in await list_plugins(user_id):
         if not plugin["enabled"]:
             continue

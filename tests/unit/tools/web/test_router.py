@@ -8,7 +8,7 @@ from langsmith.run_helpers import tracing_context
 from langsmith.run_trees import RunTree
 
 import src.tools.web.router as router_module
-from src.tools.decorators import start_tool_tracking, stop_tool_tracking
+from src.utils.tracking.tool_usage import start_tool_tracking, stop_tool_tracking
 from src.tools.web.manifest import CapabilitySpec, LevelSpec, WebProviderSpec
 from src.tools.web.providers._shared import http_status_error
 from src.tools.web.router import FetchRouter

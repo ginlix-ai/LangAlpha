@@ -30,8 +30,8 @@ const GROUPS: CapabilityGroup[] = [
 const tool = (over: Partial<McpToolSummary>): McpToolSummary =>
   ({ name: 'a_tool', description: '', input_schema: {}, ...over }) as McpToolSummary;
 
-const QUOTE = tool({ name: 'quote_get_price', capability: 'market_data', binding: 'ptc' });
-const DEPTH = tool({ name: 'quote_get_depth', capability: 'market_data', binding: 'ptc' });
+const QUOTE = tool({ name: 'quote_get_price', capability: 'market_data', binding: 'computer' });
+const DEPTH = tool({ name: 'quote_get_depth', capability: 'market_data', binding: 'computer' });
 // Every order tool is pinned to direct by the server, whatever it does to the
 // order, so both of these carry the same pin and the same one-value list.
 const CANCEL = tool({
@@ -57,9 +57,9 @@ const ODD = tool({
   name: 'misc_ping',
   capability: null,
   always_denied: false,
-  binding: 'ptc',
+  binding: 'computer',
   binding_source: 'default',
-  allowed: ['ptc'],
+  allowed: ['computer'],
 });
 const WITHHELD = tool({ name: 'admin_wipe', capability: null, always_denied: true });
 const LEGACY = tool({ name: 'legacy_thing', capability: null });
@@ -188,9 +188,9 @@ describe('one write for the whole selection', () => {
   // The server refuses the whole patch on the first bad pair, so a value one
   // tool does not take would cost the other changes in the same write.
   it('drops a tool whose allowed list refuses the value, and counts it', () => {
-    const plan = planBulkBinding([QUOTE, PLACE], 'ptc');
+    const plan = planBulkBinding([QUOTE, PLACE], 'computer');
 
-    expect(plan.patch).toEqual({ tool_binding_set: { quote_get_price: 'ptc' } });
+    expect(plan.patch).toEqual({ tool_binding_set: { quote_get_price: 'computer' } });
     expect(plan.skipped).toEqual(['trading_order_place']);
   });
 
@@ -200,7 +200,7 @@ describe('one write for the whole selection', () => {
   it('drops a tool whose allowed list refuses the value even unpinned', () => {
     expect(permitsBinding(ODD, 'both')).toBe(false);
     expect(permitsBinding(ODD, 'direct')).toBe(false);
-    expect(permitsBinding(ODD, 'ptc')).toBe(true);
+    expect(permitsBinding(ODD, 'computer')).toBe(true);
 
     const plan = planBulkBinding([QUOTE, ODD], 'both');
 
@@ -216,7 +216,7 @@ describe('one write for the whole selection', () => {
   });
 
   it('sends nothing when the value is allowed on none of them', () => {
-    const plan = planBulkBinding([PLACE], 'ptc');
+    const plan = planBulkBinding([PLACE], 'computer');
 
     expect(plan.patch).toBeNull();
     expect(plan.applied).toEqual([]);
@@ -234,14 +234,14 @@ describe('one write for the whole selection', () => {
 
 describe('the bar segments', () => {
   it('shows a binding the whole selection shares and none otherwise', () => {
-    expect(commonBinding([QUOTE, DEPTH])).toBe('ptc');
+    expect(commonBinding([QUOTE, DEPTH])).toBe('computer');
     expect(commonBinding([QUOTE, CANCEL])).toBeNull();
     expect(commonBinding([])).toBeNull();
   });
 
-  // An unset binding is `ptc` on the wire's own default, so two tools nobody
+  // An unset binding is `computer` on the wire's own default, so two tools nobody
   // has touched read as one answer rather than as a mixed selection.
-  it('reads an absent binding as ptc', () => {
-    expect(commonBinding([tool({ name: 'x' }), QUOTE])).toBe('ptc');
+  it('reads an absent binding as computer', () => {
+    expect(commonBinding([tool({ name: 'x' }), QUOTE])).toBe('computer');
   });
 });

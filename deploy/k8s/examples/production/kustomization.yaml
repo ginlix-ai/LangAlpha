@@ -1,0 +1,51 @@
+# A minimal production overlay: your registry, the app's host on a private
+# entry point, the sandbox-facing host on a public one, TLS, and external
+# Postgres and Redis (in the Secret, secret.env.example). It changes no file
+# under ../../base or ../../components. Copy this folder to a repository of
+# your own and point the paths below at this kit (a relative path, or a
+# remote URL pinned to a release tag).
+#
+# Every value here is a placeholder: registry.example.com, example.com and
+# the classes "private" and "public".
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: langalpha
+
+resources:
+  - ../../base
+
+components:
+  # The app, for people. Its controller must be reachable from your private
+  # network alone: anyone who reaches it acts as the owner.
+  - ../../components/ingress
+  # Where Daytona or E2B sandboxes call back to: the file mount and the
+  # egress relay only. Leave it out if your sandboxes run inside your
+  # private network.
+  - ../../components/ingress/sandbox
+
+images:
+  - name: langalpha-backend
+    newName: registry.example.com/langalpha/backend
+    newTag: "1.0.0"
+  - name: langalpha-web
+    newName: registry.example.com/langalpha/web
+    newTag: "1.0.0"
+
+configMapGenerator:
+  - name: langalpha-settings
+    behavior: merge
+    literals:
+      - SERVER_BASE_URL=https://langalpha.example.com
+      - PUBLIC_APP_URL=https://langalpha.example.com
+      - SERVER_SANDBOX_URL=https://sandbox.langalpha.example.com
+
+patches:
+  - path: patches/app-host.yaml
+    target:
+      kind: Ingress
+      name: langalpha
+  - path: patches/sandbox-host.yaml
+    target:
+      kind: Ingress
+      name: langalpha-sandbox

@@ -101,11 +101,11 @@ export function restartRefusal(err: unknown, t: Translate, action: 'reinstall' |
       takeOver,
       message: t(
         'computer.restartRefused.folderMarked',
-        'That folder is another computer\'s, possibly one from another LangAlpha account or server.',
+        'That folder is another computer\'s, possibly one from another {{brand}} account or server.',
       ),
     };
   }
-  const server = apiErrorDetailMessage(err);
+  const server = apiErrorDetailMessage(err, t);
   switch (apiErrorObject(err)?.code) {
     case 'folder_owned':
       // The server's sentence names the computer, which only it knows.
@@ -125,7 +125,7 @@ export function restartRefusal(err: unknown, t: Translate, action: 'reinstall' |
   if (apiErrorStatus(err) === 503) {
     return { takeOver: null, message: t('computer.restartRefused.unanswered', "The machine didn't answer. Check that it's on and connected, then try again.") };
   }
-  const reason = apiErrorReason(err);
+  const reason = apiErrorReason(err, t);
   if (reason) return { takeOver: null, message: reason };
   return {
     takeOver: null,

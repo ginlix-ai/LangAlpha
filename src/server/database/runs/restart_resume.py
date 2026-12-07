@@ -6,12 +6,12 @@ from typing import Any, Dict, List, Optional
 
 from psycopg.rows import dict_row
 
-from ptc_agent.agent.middleware.background_subagent.task import WORKFLOW_SUBAGENT_TYPE
+from harness.agent.middleware.background_subagent.task import WORKFLOW_SUBAGENT_TYPE
+from harness.agent.wire import RESTART_STOP_ERROR_TYPE
 from src.server.contracts.status import (
     COMPUTER_LOST_REASON,
     RESTART_INTERRUPTED_META,
     RESTART_REASON_META,
-    RESTART_STOP_ERROR_TYPE,
     is_restart_interrupted,
 )
 from src.server.database import pool
@@ -21,7 +21,8 @@ from src.server.database.runs.hook_jobs import (
     restart_held_jobs,
     restart_resume_job,
 )
-from src.server.database.runs.outbox import enqueue_hooks, release_deferred_notifications
+from src.server.database.runs.notification_parking import release_deferred_notifications
+from src.server.database.runs.outbox import enqueue_hooks
 
 
 async def read_resume_state(thread_id: str, run_id: str) -> Optional[Dict[str, Any]]:

@@ -60,7 +60,7 @@ async def _new_thread(workspace) -> SimpleNamespace:
         conversation_thread_id=thread_id,
         workspace_id=str(workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     return SimpleNamespace(id=thread_id, user_id=workspace["user_id"])
 
@@ -74,7 +74,7 @@ async def thread(seed_workspace, patched_get_db_connection, monkeypatch):
 
 
 async def _arm(thread, symbol: str, *, warn_in: timedelta, expires_in: timedelta) -> str:
-    from src.server.database.market_targets import arm_target
+    from src.packs.finance.database.market_targets import arm_target
 
     now = datetime.now(timezone.utc)
     row = await arm_target(
@@ -86,7 +86,7 @@ async def _arm(thread, symbol: str, *, warn_in: timedelta, expires_in: timedelta
 
 
 async def _job_id(db_conn, target_id: str, notice: str) -> str:
-    from src.server.database.market_targets import idempotency_key
+    from src.packs.finance.database.market_targets import idempotency_key
 
     cur = await db_conn.execute(
         "SELECT hook_outbox_id::text AS id FROM hook_outbox WHERE idempotency_key = %s",
@@ -96,7 +96,7 @@ async def _job_id(db_conn, target_id: str, notice: str) -> str:
 
 
 async def _hit(thread, db_conn, symbol: str) -> SimpleNamespace:
-    from src.server.database.market_targets import fire_targets
+    from src.packs.finance.database.market_targets import fire_targets
 
     target = await _arm(
         thread, symbol, warn_in=timedelta(hours=5), expires_in=timedelta(hours=6)
@@ -106,7 +106,7 @@ async def _hit(thread, db_conn, symbol: str) -> SimpleNamespace:
 
 
 async def _reminder(thread, db_conn, symbol: str) -> SimpleNamespace:
-    from src.server.database.market_targets import claim_due_warnings
+    from src.packs.finance.database.market_targets import claim_due_warnings
 
     target = await _arm(
         thread, symbol, warn_in=timedelta(minutes=-1), expires_in=timedelta(minutes=30)
@@ -174,7 +174,7 @@ async def _run(thread) -> str:
         run_id=run_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id},
+        metadata={"msg_type": "agent", "user_id": thread.user_id},
     )
     return run_id
 
@@ -201,6 +201,7 @@ async def test_every_way_out_of_a_claim_at_the_ceiling_holds_the_alert(
     thread, db_conn, way
 ):
     from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     hit = await _hit(thread, db_conn, "AAA")
     await _claim_at_ceiling(db_conn, hit.job)
@@ -208,7 +209,7 @@ async def test_every_way_out_of_a_claim_at_the_ceiling_holds_the_alert(
     if way == "nack":
         assert await outbox.nack_outbox_job(hit.job, attempts=MAX, max_attempts=MAX) == "exhausted"
     elif way == "defer":
-        assert await outbox.defer_claimed_job(hit.job, attempts=MAX, max_attempts=MAX) == "exhausted"
+        assert await notification_parking.defer_claimed_job(hit.job, attempts=MAX, max_attempts=MAX) == "exhausted"
     else:
         # A worker lost mid-claim never nacks; its lease runs out.
         await db_conn.execute(
@@ -261,14 +262,14 @@ async def test_a_lasting_refusal_holds_the_claimed_alert_at_once(thread, db_conn
 
 
 async def test_a_hold_whose_lease_was_reclaimed_takes_nothing(thread, db_conn):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
 
     hit = await _hit(thread, db_conn, "AAA")
     assert (await _claim())[hit.job] == 1
 
-    assert await outbox.exhaust_alert(hit.job, attempts=0) is False
+    assert await outbox_alerts.exhaust_alert(hit.job, attempts=0) is False
     assert (await _row(db_conn, hit.job))["status"] == "claimed"
-    assert await outbox.exhaust_alert(hit.job, attempts=1) is True
+    assert await outbox_alerts.exhaust_alert(hit.job, attempts=1) is True
 
 
 # ---------------------------------------------------------------------------
@@ -279,7 +280,7 @@ async def test_a_hold_whose_lease_was_reclaimed_takes_nothing(thread, db_conn):
 async def test_a_held_alert_blocks_no_later_wake_and_the_next_turn_takes_it_in(
     thread, db_conn
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import report_holds
 
     first = await _hit(thread, db_conn, "AAA")
     await _hold(db_conn, first.job)
@@ -292,10 +293,10 @@ async def test_a_held_alert_blocks_no_later_wake_and_the_next_turn_takes_it_in(
     assert first.job not in claimed
 
     run_id = await _run(thread)
-    assert await outbox.steerable_alert_senders(thread.id, _MARKET_ALERT) == {"market_alert"}
-    assert first.job in _ids(await outbox.list_steerable_report_jobs(thread.id))
-    assert await outbox.hold_steered_report_jobs([first.job], run_id=run_id) == [first.job]
-    assert await outbox.confirm_steered_report_jobs([first.job], run_id=run_id) == [first.job]
+    assert await report_holds.steerable_alert_senders(thread.id, _MARKET_ALERT) == {"market_alert"}
+    assert first.job in _ids(await report_holds.list_steerable_report_jobs(thread.id))
+    assert await report_holds.hold_steered_report_jobs([first.job], run_id=run_id) == [first.job]
+    assert await report_holds.confirm_steered_report_jobs([first.job], run_id=run_id) == [first.job]
     assert (await _row(db_conn, first.job))["status"] == "done"
 
 
@@ -305,17 +306,19 @@ async def test_a_waiting_run_wakes_only_for_an_alert_the_drainer_cannot_claim(
     """A due alert may be claimed between the check and the model call the
     wake trigger leads to, which would then carry no alert. Parked behind
     the live turn, it stays for that call."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import report_holds
 
     hit = await _hit(thread, db_conn, "AAA")
-    assert await outbox.steerable_alert_senders(thread.id, _MARKET_ALERT) == set()
+    assert await report_holds.steerable_alert_senders(thread.id, _MARKET_ALERT) == set()
 
     await _defer(db_conn, hit.job)
-    assert await outbox.steerable_alert_senders(thread.id, _MARKET_ALERT) == {"market_alert"}
+    assert await report_holds.steerable_alert_senders(thread.id, _MARKET_ALERT) == {"market_alert"}
 
 
 async def test_a_turn_ending_without_it_buys_one_more_look_not_a_loop(thread, db_conn):
     from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
+    from src.server.database.runs import report_holds
 
     hit = await _hit(thread, db_conn, "AAA")
     await _hold(db_conn, hit.job)
@@ -323,7 +326,7 @@ async def test_a_turn_ending_without_it_buys_one_more_look_not_a_loop(thread, db
     # A turn that took it in and ended unconfirmed gives it back with its
     # hold dropped; it stays held for good.
     run_id = await _run(thread)
-    assert await outbox.hold_steered_report_jobs([hit.job], run_id=run_id) == [hit.job]
+    assert await report_holds.hold_steered_report_jobs([hit.job], run_id=run_id) == [hit.job]
     await _end(thread, run_id, "error")
     row = await _row(db_conn, hit.job)
     assert row["status"] == "pending" and row["due"] and not row["parked"]
@@ -341,7 +344,7 @@ async def test_a_turn_ending_without_it_buys_one_more_look_not_a_loop(thread, db
     # A turn running when it looks parks it at the ceiling, held as before.
     await _end(thread, await _run(thread), "completed")
     assert (await _claim())[hit.job] == MAX + 2
-    assert await outbox.defer_claimed_job(hit.job, attempts=MAX + 2, max_attempts=MAX) == "exhausted"
+    assert await notification_parking.defer_claimed_job(hit.job, attempts=MAX + 2, max_attempts=MAX) == "exhausted"
     assert _held(await _row(db_conn, hit.job))
     assert hit.job not in await _claim()
 
@@ -406,8 +409,8 @@ async def test_a_held_alert_whose_wake_was_admitted_is_stamped_to_it_and_closed(
     run is the notice's own turn, so the live inbox stamps the notice to it
     and closes the job rather than offering it to every turn and leaving a
     waiting run to wait on it."""
-    from src.server.database.market_targets import get_target
-    from src.server.database.runs import outbox
+    from src.packs.finance.database.market_targets import get_target
+    from src.server.database.runs import report_holds
     from src.server.database.runs.lifecycle import start_run
     from src.server.services.market_targets.delivery import request_key
     from src.server.services.report_back.steer import SteeredReportInbox
@@ -419,9 +422,9 @@ async def test_a_held_alert_whose_wake_was_admitted_is_stamped_to_it_and_closed(
         run_id=wake,
         thread_id=thread.id,
         request_key=request_key(hit.job),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id},
+        metadata={"msg_type": "agent", "user_id": thread.user_id},
     )
-    assert await outbox.steerable_alert_senders(thread.id, _MARKET_ALERT) == {"market_alert"}
+    assert await report_holds.steerable_alert_senders(thread.id, _MARKET_ALERT) == {"market_alert"}
 
     cleared = AsyncMock()
     with (
@@ -441,7 +444,7 @@ async def test_a_held_alert_whose_wake_was_admitted_is_stamped_to_it_and_closed(
     target = await get_target(hit.target)
     assert target["hit_delivered_at"] is not None
     assert str(target["hit_delivered_run_id"]) == wake
-    assert await outbox.steerable_alert_senders(thread.id, _MARKET_ALERT) == set()
+    assert await report_holds.steerable_alert_senders(thread.id, _MARKET_ALERT) == set()
     cleared.assert_awaited_once_with(thread.id)
 
 
@@ -472,8 +475,9 @@ def _due(row) -> bool:
 async def test_the_revive_sweep_makes_an_owed_dead_alert_due_once_per_death(
     thread, db_conn
 ):
-    from src.server.database.market_targets import cancel_targets, mark_delivered
+    from src.packs.finance.database.market_targets import cancel_targets, mark_delivered
     from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
 
     owed = await _hit(thread, db_conn, "AAA")
     owed_reminder = await _reminder(thread, db_conn, "BBB")
@@ -486,7 +490,7 @@ async def test_the_revive_sweep_makes_an_owed_dead_alert_due_once_per_death(
 
     # Every worker runs it at once; each row comes back exactly once.
     first, second = await asyncio.gather(
-        outbox.revive_dead_alerts(), outbox.revive_dead_alerts()
+        outbox_alerts.revive_dead_alerts(), outbox_alerts.revive_dead_alerts()
     )
     revived = _ids(first) + _ids(second)
     assert sorted(revived) == sorted([owed.job, owed_reminder.job])
@@ -515,13 +519,13 @@ async def test_the_revive_sweep_makes_an_owed_dead_alert_due_once_per_death(
 
 
 async def test_a_held_alert_revived_keeps_its_exhausted_mark(thread, db_conn):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
 
     hit = await _hit(thread, db_conn, "AAA")
     await _hold(db_conn, hit.job)
     await _kill(db_conn, hit.job)
 
-    assert _ids(await outbox.revive_dead_alerts()) == [hit.job]
+    assert _ids(await outbox_alerts.revive_dead_alerts()) == [hit.job]
     row = await _row(db_conn, hit.job)
     assert _due(row)
     assert row["payload"]["exhausted"] is True
@@ -532,7 +536,7 @@ async def test_the_revive_sweep_waits_out_a_cool_down_and_looks_back_a_day(
 ):
     """An old color still draining may kill a row again within minutes; one
     dead past the window is not read at all."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
 
     fresh = await _hit(thread, db_conn, "AAA")
     await _kill(db_conn, fresh.job, ago=timedelta(minutes=5))
@@ -541,33 +545,33 @@ async def test_the_revive_sweep_waits_out_a_cool_down_and_looks_back_a_day(
     ready = await _hit(thread, db_conn, "CCC")
     await _kill(db_conn, ready.job, ago=timedelta(minutes=10, seconds=5))
 
-    assert _ids(await outbox.revive_dead_alerts()) == [ready.job]
+    assert _ids(await outbox_alerts.revive_dead_alerts()) == [ready.job]
     assert (await _row(db_conn, fresh.job))["status"] == "dead"
     assert (await _row(db_conn, old.job))["status"] == "dead"
 
     # Its cool-down over, the fresh one comes back too.
     await _kill(db_conn, fresh.job)
-    assert _ids(await outbox.revive_dead_alerts()) == [fresh.job]
+    assert _ids(await outbox_alerts.revive_dead_alerts()) == [fresh.job]
 
 
 async def test_an_alert_killed_again_comes_back_at_most_twice(thread, db_conn):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
 
     hit = await _hit(thread, db_conn, "AAA")
     for revival in (1, 2):
         await _kill(db_conn, hit.job)
-        assert _ids(await outbox.revive_dead_alerts()) == [hit.job]
+        assert _ids(await outbox_alerts.revive_dead_alerts()) == [hit.job]
         assert (await _row(db_conn, hit.job))["payload"]["revived"] == revival
 
     await _kill(db_conn, hit.job)
-    assert await outbox.revive_dead_alerts() == []
+    assert await outbox_alerts.revive_dead_alerts() == []
     row = await _row(db_conn, hit.job)
     assert row["status"] == "dead"
     assert row["payload"]["revived"] == 2
 
 
 async def test_a_revival_count_of_another_type_does_not_fail_the_sweep(thread, db_conn):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
 
     odd = await _hit(thread, db_conn, "AAA")
     plain = await _hit(thread, db_conn, "BBB")
@@ -579,7 +583,7 @@ async def test_a_revival_count_of_another_type_does_not_fail_the_sweep(thread, d
         (odd.job,),
     )
 
-    assert sorted(_ids(await outbox.revive_dead_alerts())) == sorted([odd.job, plain.job])
+    assert sorted(_ids(await outbox_alerts.revive_dead_alerts())) == sorted([odd.job, plain.job])
     assert (await _row(db_conn, odd.job))["payload"]["revived"] == 1
 
 
@@ -587,7 +591,7 @@ async def test_the_revive_scan_can_range_on_the_terminal_age_index(thread, db_co
     """The plan the sweep's own statement gets with sequential scans off: a
     predicate drifting from the index expression would leave it a seq scan."""
     from src.server.database import pool
-    from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
 
     sent = {}
 
@@ -607,7 +611,7 @@ async def test_the_revive_scan_can_range_on_the_terminal_age_index(thread, db_co
         yield SimpleNamespace(cursor=_cursor)
 
     with patch.object(pool, "get_db_connection", _recording_connection):
-        assert await outbox.revive_dead_alerts() == []
+        assert await outbox_alerts.revive_dead_alerts() == []
 
     async with db_conn.transaction():
         await db_conn.execute("SET LOCAL enable_seqscan = off")
@@ -622,8 +626,9 @@ async def test_the_revive_scan_can_range_on_the_terminal_age_index(thread, db_co
 
 
 async def test_the_close_sweep_ends_held_alerts_no_turn_will_take_in(thread, db_conn):
-    from src.server.database.market_targets import cancel_targets, fire_targets
-    from src.server.database.runs import outbox
+    from src.packs.finance.database.market_targets import cancel_targets, fire_targets
+    from src.server.database.runs import outbox_alerts
+    from src.server.database.runs import report_holds
 
     still_owed = await _hit(thread, db_conn, "AAA")
     fired = await _reminder(thread, db_conn, "BBB")
@@ -640,13 +645,13 @@ async def test_the_close_sweep_ends_held_alerts_no_turn_will_take_in(thread, db_
         (expired.target,),
     )
     run_id = await _run(thread)
-    assert await outbox.hold_steered_report_jobs([turn_holds.job], run_id=run_id) == [
+    assert await report_holds.hold_steered_report_jobs([turn_holds.job], run_id=run_id) == [
         turn_holds.job
     ]
     await cancel_targets(thread.id, target_id=turn_holds.target)
 
     first, second = await asyncio.gather(
-        outbox.close_unowed_waiting_alerts(), outbox.close_unowed_waiting_alerts()
+        outbox_alerts.close_unowed_waiting_alerts(), outbox_alerts.close_unowed_waiting_alerts()
     )
     closed = _ids(first) + _ids(second)
     assert sorted(closed) == sorted([fired.job, expired.job])
@@ -663,7 +668,7 @@ async def test_the_close_sweep_ends_held_alerts_no_turn_will_take_in(thread, db_
 async def test_a_held_alert_on_an_archived_thread_is_closed_and_a_deleted_one_goes(
     thread, db_conn
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
 
     archived = await _new_thread(thread.workspace)
     archived_hit = await _hit(archived, db_conn, "AAA")
@@ -677,7 +682,7 @@ async def test_a_held_alert_on_an_archived_thread_is_closed_and_a_deleted_one_go
         " WHERE conversation_thread_id = %s",
         (archived.id,),
     )
-    assert _ids(await outbox.close_unowed_waiting_alerts()) == [archived_hit.job]
+    assert _ids(await outbox_alerts.close_unowed_waiting_alerts()) == [archived_hit.job]
     assert (await _row(db_conn, archived_hit.job))["status"] == "done"
 
     await db_conn.execute(
@@ -689,11 +694,11 @@ async def test_a_held_alert_on_an_archived_thread_is_closed_and_a_deleted_one_go
 
 async def _defer(db_conn, job_id: str) -> None:
     """Claimed and parked behind a live turn: parked, not held."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     attempts = (await _claim())[job_id]
     assert (
-        await outbox.defer_claimed_job(job_id, attempts=attempts, max_attempts=MAX)
+        await notification_parking.defer_claimed_job(job_id, attempts=attempts, max_attempts=MAX)
         == "pending"
     )
     row = await _row(db_conn, job_id)
@@ -706,8 +711,8 @@ async def test_a_merely_parked_alert_on_an_archived_thread_is_closed_too(
 ):
     """No turn comes on an archived thread to release one that is parked or
     run one that is due, and its executor would only drop it."""
-    from src.server.database.market_targets import fire_targets
-    from src.server.database.runs import outbox
+    from src.packs.finance.database.market_targets import fire_targets
+    from src.server.database.runs import outbox_alerts
 
     archived = await _new_thread(thread.workspace)
     parked = await _hit(archived, db_conn, "AAA")
@@ -724,7 +729,7 @@ async def test_a_merely_parked_alert_on_an_archived_thread_is_closed_too(
         " WHERE conversation_thread_id = %s",
         (archived.id,),
     )
-    assert sorted(_ids(await outbox.close_unowed_waiting_alerts())) == sorted(
+    assert sorted(_ids(await outbox_alerts.close_unowed_waiting_alerts())) == sorted(
         [parked.job, due.job]
     )
     for job in (parked.job, due.job):
@@ -738,7 +743,8 @@ async def test_every_alert_on_a_deleted_workspace_is_closed_but_one_a_turn_holds
 ):
     """A deleted workspace keeps its threads, so nothing cascades to their
     alerts, and no turn will run on one again."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
+    from src.server.database.runs import report_holds
     from src.server.database.workspace import create_workspace
 
     workspace = await create_workspace(
@@ -750,7 +756,7 @@ async def test_every_alert_on_a_deleted_workspace_is_closed_but_one_a_turn_holds
     turn_holds = await _hit(gone, db_conn, "BBB")
     await _hold(db_conn, turn_holds.job)
     run_id = await _run(gone)
-    assert await outbox.hold_steered_report_jobs([turn_holds.job], run_id=run_id) == [
+    assert await report_holds.hold_steered_report_jobs([turn_holds.job], run_id=run_id) == [
         turn_holds.job
     ]
     parked = await _hit(gone, db_conn, "CCC")
@@ -765,7 +771,7 @@ async def test_every_alert_on_a_deleted_workspace_is_closed_but_one_a_turn_holds
         (workspace["workspace_id"],),
     )
     first, second = await asyncio.gather(
-        outbox.close_unowed_waiting_alerts(), outbox.close_unowed_waiting_alerts()
+        outbox_alerts.close_unowed_waiting_alerts(), outbox_alerts.close_unowed_waiting_alerts()
     )
     assert sorted(_ids(first) + _ids(second)) == sorted([held.job, parked.job, due.job])
     for job in (held.job, parked.job, due.job):

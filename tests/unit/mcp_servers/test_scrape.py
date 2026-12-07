@@ -139,7 +139,7 @@ async def _launch_failing_with(monkeypatch, message):
 async def test_a_user_machine_with_no_browser_is_reworded(monkeypatch):
     """The launcher a user's machine has in place of Playwright's Chromium
     reaches the agent as the reworded cause."""
-    from ptc_agent.core.sandbox.providers._ssh_bootstrap import NO_OWN_BROWSER
+    from harness.core.sandbox.providers._ssh_bootstrap import NO_OWN_BROWSER
 
     result = await _launch_failing_with(
         monkeypatch, f"BrowserType.launch: Target closed\n[pid=1][err] {NO_OWN_BROWSER}"
@@ -252,7 +252,7 @@ def test_no_accepted_call_can_outlive_the_budget(mode):
 def test_budget_sits_under_the_client_call_timeout():
     """The number this whole file defends. If the client's timeout drops, the
     budget has to drop with it — that coupling is invisible from this file."""
-    from ptc_agent.core.sandbox.mcp_client_runtime import _CALL_TIMEOUT
+    from harness.core.sandbox.mcp_client_runtime import _CALL_TIMEOUT
 
     assert srv._CALL_BUDGET_S < _CALL_TIMEOUT
     assert _CALL_TIMEOUT - srv._CALL_BUDGET_S >= 10.0

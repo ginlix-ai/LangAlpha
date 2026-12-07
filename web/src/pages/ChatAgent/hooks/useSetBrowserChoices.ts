@@ -133,7 +133,7 @@ export function useSetBrowserChoices(): BrowserChoicesMutation {
           settle(queryClient, computerId, ctx.save, browser, patch, before));
       }
       const key = BROWSER_CHOICES.find((choice) => choice in patch) ?? 'quality';
-      toast({ variant: 'destructive', title: failed[key], description: apiErrorReason(err) ?? undefined });
+      toast({ variant: 'destructive', title: failed[key], description: apiErrorReason(err, t) ?? undefined });
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.computers.lists() }),
   });

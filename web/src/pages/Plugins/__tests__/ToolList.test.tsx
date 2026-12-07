@@ -97,7 +97,7 @@ describe('a server with no capability groups', () => {
   });
 
   /**
-   * The legend is the only thing on screen saying what PTC, Direct and Both
+   * The legend is the only thing on screen saying what Computer, Direct and Both
    * cost the user, and every row ends in those three words. It is tied to the
    * control, not to the list: a list whose tools the server all pins draws no
    * choice, so an explanation of three choices would be answering a question

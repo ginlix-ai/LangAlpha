@@ -72,7 +72,7 @@ async def _attempt(
 async def test_a_row_asked_about_within_the_poll_interval_is_not_taken(
     population, user_id, db_conn
 ):
-    from src.server.database.order_reconciliation import list_stale_attempts
+    from src.packs.finance.database.order_reconciliation import list_stale_attempts
 
     shape = _POPULATIONS[population]
     recent = await _attempt(

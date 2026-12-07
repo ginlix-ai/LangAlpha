@@ -25,6 +25,21 @@ def _reload_ops():
 
 
 @pytest.fixture(autouse=True)
+def _modules_as_found():
+    """A reload makes a new ``StorageConfig`` and leaves every earlier import
+    of it on the old one, so a later test that patches one misses the other.
+    Both modules go back as this test found them."""
+    import src.utils.storage.s3_client as client
+    import src.utils.storage.s3_compatible as ops
+
+    found = [(mod, dict(vars(mod))) for mod in (client, ops)]
+    yield
+    for mod, names in found:
+        vars(mod).clear()
+        vars(mod).update(names)
+
+
+@pytest.fixture(autouse=True)
 def _no_key_prefix(monkeypatch):
     """A prefix set in the developer's env registers a hook on ``client.meta``,
     which the bare stub clients below don't have. The reload rebinds the

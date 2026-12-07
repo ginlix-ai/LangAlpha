@@ -17,9 +17,9 @@ from __future__ import annotations
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.subagents.merge import turn_roster
-from ptc_agent.agent.subagents.definition import SubagentDefinition
-from ptc_agent.config.agent import AgentConfig, Admitted, TaskAsk, TaskModel, TaskModelRefused
+from harness.agent.subagents.merge import turn_roster
+from harness.agent.subagents.definition import SubagentDefinition
+from harness.config.agent import AgentConfig, Admitted, TaskAsk, TaskModel, TaskModelRefused
 from src.llms.claude_code import is_claude_code_model
 from src.llms.llm import LLM as LLMFactory, stamp_call_metadata
 from src.llms.model_identity import catalog_model

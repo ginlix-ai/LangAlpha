@@ -37,7 +37,7 @@ async def authenticate_websocket(websocket: WebSocket) -> str:
     """
     if HOST_MODE == "oss":
         if not owner_requests.is_owner(websocket.scope):
-            reason = owner_requests.REFUSAL
+            reason = owner_requests.refusal()
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason=reason)
             raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION, reason=reason)
         return LOCAL_DEV_USER_ID

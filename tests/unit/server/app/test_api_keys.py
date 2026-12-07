@@ -534,8 +534,8 @@ async def test_list_models(client):
     mock_llm_cls = MagicMock()
     mock_llm_cls.get_model_config.return_value = mock_mc
 
-    from ptc_agent.config.agent import AgentConfig, LLMConfig
-    from ptc_agent.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
+    from harness.config.agent import AgentConfig, LLMConfig
+    from harness.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
 
     agent_cfg = AgentConfig(
         llm=LLMConfig(name="gpt-4o", background="gpt-4o-mini"),
@@ -551,7 +551,7 @@ async def test_list_models(client):
             "src.llms.llm.LLM",
             mock_llm_cls,
         ),
-        patch("src.server.app.setup.agent_config", agent_cfg),
+        patch("src.server.runtime.agent_config", agent_cfg),
     ):
         resp = await client.get("/api/v1/models")
 

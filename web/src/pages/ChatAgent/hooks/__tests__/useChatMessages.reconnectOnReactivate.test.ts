@@ -2,7 +2,7 @@
  * Regression: reconnect a cached, re-shown view to a run that started while it
  * was hidden. ChatView instances stay MOUNTED in an LRU cache (useChatViewCache)
  * with a stable key, so revisiting a thread does NOT remount or re-fire the
- * thread-load effect — a follow-up turn dispatched into an already-visited PTC
+ * thread-load effect: a follow-up turn dispatched into an already-visited analyst
  * thread kept showing the PRIOR turn until a full refresh. `reconnectIfStaleRun`
  * (called by useForeignRunCatchUp when the view is shown) closes that gap by
  * re-checking /status; on a live run it differs from what's on screen it

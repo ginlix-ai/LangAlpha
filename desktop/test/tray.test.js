@@ -242,7 +242,7 @@ describe('the icon\'s menu', () => {
       command: (name) => ran.push(name),
       quit: () => ran.push('quit'),
     }
-    const menu = (traits_) => trayMenuTemplate(current, { traits: traits_, appName: 'LangAlpha', actions })
+    const menu = (traits_, packs = null) => trayMenuTemplate(current, { traits: traits_, appName: 'LangAlpha', actions, packs })
     return { get: () => current, menu, ran }
   }
 
@@ -292,5 +292,12 @@ describe('the icon\'s menu', () => {
     linux[0].click()
     assert.deepEqual(s.ran, ['glance'])
     assert.equal(labels(s.menu(MAC))[0], 'Open LangAlpha')
+  })
+
+  test('with no panel, Market Glance is offered only while the app offers finance', () => {
+    const s = editable({})
+    assert.equal(labels(s.menu(LINUX, ['finance']))[0], 'Open Market Glance…')
+    assert.equal(labels(s.menu(LINUX, []))[0], 'Open LangAlpha')
+    assert.ok(!labels(s.menu(LINUX, ['example'])).includes('Open Market Glance…'))
   })
 })

@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.core.sandbox.providers.ssh_runtime import SSHRuntime, _ConnectionLost
-from ptc_agent.core.sandbox.runtime import RuntimeState, SandboxTransientError
+from harness.core.sandbox.providers.ssh_runtime import SSHRuntime, _ConnectionLost
+from harness.core.sandbox.runtime import RuntimeState, SandboxTransientError
 
 
 def _runtime(*, reads) -> SSHRuntime:

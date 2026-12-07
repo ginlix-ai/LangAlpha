@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     FilesystemConfig,
@@ -24,10 +24,10 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.sandbox import path_locks as path_locks_module
-from ptc_agent.core.sandbox.files import SandboxWriteVerificationError
-from ptc_agent.core.sandbox.path_locks import _PathLockRegistry
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox import path_locks as path_locks_module
+from harness.core.sandbox.files import SandboxWriteVerificationError
+from harness.core.sandbox.path_locks import _PathLockRegistry
+from harness.core.sandbox.runtime import (
     ExecResult,
     SandboxTransientError,
     SandboxFailureKind,
@@ -141,7 +141,7 @@ class _TruncatingRuntime(_FakeRuntime):
 
 
 def _make_sandbox(runtime: _FakeRuntime):
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     provider = AsyncMock(spec=SandboxProvider)
     provider.is_transient_error = MagicMock(return_value=False)
@@ -153,9 +153,9 @@ def _make_sandbox(runtime: _FakeRuntime):
         )
     )
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider", return_value=provider
+        "harness.core.sandbox.sandbox.create_provider", return_value=provider
     ):
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
     sandbox.runtime = runtime
     sandbox.sandbox_id = "sbx-1"
     return sandbox

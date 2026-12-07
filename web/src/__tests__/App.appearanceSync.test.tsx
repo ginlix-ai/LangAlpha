@@ -23,7 +23,7 @@ vi.mock('@/contexts/AuthContext', () => ({
 vi.mock('@/hooks/useSetupGate', () => ({ setupSkipped: () => false }));
 vi.mock('@/hooks/useOnboardingRoute', () => ({ useOnboardingRoute: () => ({ kind: 'done' }), useShellOnboardingRoute: () => ({ kind: 'done' }) }));
 vi.mock('@/pages/Setup/SetupWizard', () => ({ default: () => <div>setup wizard</div> }));
-vi.mock('@/pages/Onboarding/welcome/Welcome', () => ({ default: () => <div>welcome flow</div> }));
+vi.mock('@/packs/finance/welcome/Welcome', () => ({ default: () => <div>welcome flow</div> }));
 vi.mock('@/components/Main/Main', () => ({ default: () => <div>main</div>, preloadRouteChunk: () => {} }));
 vi.mock('@/pages/Onboarding', () => ({
   OnboardingProvider: ({ children }: { children: React.ReactNode }) => children,

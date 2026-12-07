@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from ptc_agent.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox.asset_gate import AssetGate
 
 pytestmark = pytest.mark.asyncio
 

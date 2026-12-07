@@ -10,6 +10,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Header, HTTPException, Query
 
 from src.config.env import SERVER_LOOPBACK_URL
+from src.config.product import get_product
 from src.server.preview_proxy.page_bridge import (
     Variant,
     bridge_for,
@@ -23,14 +24,14 @@ from src.server.services.file_grants import (
     narrowed_file_grant,
     verify_grant_viewer,
 )
-from src.server.utils.error_sanitization import single_line
+from src.utils.error_text import single_line
 from src.server.utils.html_policy import html_document_csp
 from src.server.utils.http_headers import content_disposition
 from fastapi.responses import Response
 
 from src.server.database.home_workspace import is_unbound
 from src.server.database.workspace import get_workspace as db_get_workspace
-from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
+from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
 from src.server.utils.secret_redactor import (
     get_redactor,
     get_vault_secrets_for_redaction,
@@ -287,7 +288,7 @@ async def serve_workspace_file(
         # The frame's origin is opaque, so its fetches and module scripts reach
         # these files cross-origin, as Origin: null. The URL is the whole
         # credential, so any origin may read, and never with credentials
-        # (``setup._URL_CREDENTIAL_ROUTES`` keeps the app's CORS off).
+        # (``middleware._URL_CREDENTIAL_ROUTES`` keeps the app's CORS off).
         "Access-Control-Allow-Origin": "*",
         "Cache-Control": _WSFILES_CACHE_CONTROL,
         "Content-Disposition": content_disposition(
@@ -409,7 +410,8 @@ async def serve_workspace_file_endpoint(
         False, description="PDF only: draw an 'N / total' footer in the page margin."
     ),
     branding: bool = Query(
-        True, description="PDF only: stamp 'LangAlpha · <date>' in the footer."
+        True,
+        description=f"PDF only: stamp '{get_product().name} · <date>' in the footer.",
     ),
     sec_fetch_dest: Annotated[str | None, Header(include_in_schema=False)] = None,
 ) -> Response:

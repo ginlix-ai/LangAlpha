@@ -40,9 +40,9 @@ from typing import (
     Sequence,
 )
 
-from ptc_agent.core.sandbox import jobs
-from ptc_agent.core.sandbox.providers import is_machine_kind
-from ptc_agent.core.sandbox.runtime import RuntimeState, SandboxGoneError, SandboxRuntime
+from harness.core.sandbox.jobs import runner as jobs
+from harness.core.sandbox.providers import is_machine_kind
+from harness.core.sandbox.runtime import RuntimeState, SandboxGoneError, SandboxRuntime
 
 from src.server.database.runs import command_runs as cr_db
 from src.server.database.runs.command_runs import Outcome

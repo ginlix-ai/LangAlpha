@@ -28,7 +28,7 @@ const DISPLAY_ID_PREFIX = 'Task-';
  * show a task by its display id (`Task-k7Xm2p`), so the model passes that
  * back as often as the bare id, and the server takes either. A minted id is
  * six characters, too short to carry the prefix itself. Mirrors `bare_task_id`
- * in src/ptc_agent/agent/middleware/background_subagent/task.py.
+ * in src/harness/agent/middleware/background_subagent/task.py.
  */
 export function bareTaskId(taskId: string): string {
   const id = taskId.trim();

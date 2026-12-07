@@ -4,7 +4,7 @@ command's result, and the data-token sweep's activity writes."""
 
 from typing import Any, Mapping
 
-from ptc_agent.core.sandbox.providers import is_machine_kind
+from harness.core.sandbox.providers import is_machine_kind
 
 
 def spared_by_idle_sweep(computer: Mapping[str, Any]) -> bool:

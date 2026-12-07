@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
-from ptc_agent.core.session import Session, SessionManager
+from harness.core.session import Session, SessionManager
 
 from src.observability import (
     safe_add,
@@ -30,14 +30,16 @@ from src.server.database.workspace import (
     get_workspace_identity as db_get_workspace_identity,
 )
 
-from src.server.services.computer_errors import MachineLockTimeout
+from src.server.contracts.computer_errors import (
+    MachineLockTimeout,
+    WorkspaceNotOnComputer,
+)
 from src.server.services.computer_manager._providers import HostOutageClock
 from src.server.services.computer_manager._types import (
     ComputerBinding,
     MachineState,
     MachineTarget,
     SessionMetadata,
-    WorkspaceNotOnComputer,
     WorkspaceToolView,
     _WORKSPACE_TOOL_VIEWS_CAP,
     row_facts,
@@ -205,7 +207,10 @@ class SessionCacheMixin:
             f"Workspace {workspace_id} has no tool configuration of its own on "
             f"computer {computer_id}; the turn runs with the built-in servers only"
         )
-        return WorkspaceToolView.builtin_only(workspace_id, session)
+        machine = self._machine_if_known(computer_id)
+        return WorkspaceToolView.builtin_only(
+            workspace_id, session, machine.owner_id if machine is not None else None
+        )
 
     def _drop_session(self, computer_id: str) -> None:
         machine = self._machines.get(computer_id)
@@ -432,7 +437,7 @@ class SessionCacheMixin:
         """Evict both caches without closing resources still held by active work.
 
         Leaving SessionManager populated makes reattach skip initialization and
-        reuse the stale handle. PTCSandbox.close() closes the shared SDK HTTP client,
+        reuse the stale handle. Sandbox.close() closes the shared SDK HTTP client,
         so resources must survive until the last graph or subagent holder drops them."""
         self._cancel_mcp_discovery(computer_id)
         if self._cached_session(computer_id) is session:

@@ -8,19 +8,56 @@
 import { useEffect, useEffectEvent, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
+import shellParts from 'virtual:packs/shell';
 import { useOpenCreateWorkspace } from '@/components/CreateWorkspaceHost';
 import { useNewThread, usePlace } from '@/components/CommandPalette/useVerbs';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
-import { useOrdersVisible } from '@/hooks/useOrdersVisible';
-import { appRoutePath } from '@/lib/appRoutes';
+import { useDesktopPacks } from '@/hooks/useDesktopPacks';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { useShellGates } from '@/components/nav/useNavItems';
+import { appRoutePath, openingPathFor } from '@/lib/appRoutes';
 import { canDesktopSettings, onMenuCommand, setMenuCommands, type DesktopMenuCommand } from '@/lib/desktop';
+import { KeyOwners } from '@/packs/merge';
+import { BASE_OWNER } from '@/packs/types';
 
 /** Commands that only go somewhere. Settings opens on its Desktop app section where the shell has one. */
-const ROUTES: Partial<Record<DesktopMenuCommand, string>> = {
+const BASE_ROUTES: Partial<Record<DesktopMenuCommand, string>> = {
   'open-settings': canDesktopSettings() ? '/settings?tab=desktop' : '/settings',
-  'go-market': '/market',
   'go-automations': '/automations',
-  'go-orders': '/orders',
+};
+
+/** Commands carried out below rather than by going somewhere. */
+const BASE_ACTIONS: readonly DesktopMenuCommand[] = ['new-thread', 'new-workspace', 'toggle-sidebar', 'go-chief-of-staff', 'open'];
+
+interface PackCommand {
+  command: DesktopMenuCommand;
+  route: string;
+  pack: string;
+  gate?: string;
+}
+
+function packCommands(): PackCommand[] {
+  const owners = new KeyOwners('menu commands');
+  for (const command of [...Object.keys(BASE_ROUTES), ...BASE_ACTIONS]) owners.claim(command, BASE_OWNER);
+  return shellParts.flatMap(({ pack, part }) =>
+    Object.entries(part.menuCommands ?? {}).flatMap(([command, entry]) => {
+      if (!entry) return [];
+      owners.claim(command, pack);
+      return [{
+        command: command as DesktopMenuCommand,
+        route: entry.route,
+        pack,
+        gate: entry.gate,
+      }];
+    }),
+  );
+}
+
+const PACK_COMMANDS = packCommands();
+
+const ROUTES: Partial<Record<DesktopMenuCommand, string>> = {
+  ...BASE_ROUTES,
+  ...Object.fromEntries(PACK_COMMANDS.map(({ command, route }) => [command, route])),
 };
 
 export default function MenuCommandHandler({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
@@ -31,16 +68,22 @@ export default function MenuCommandHandler({ onToggleSidebar }: { onToggleSideba
   const newThread = useNewThread(place.workspaceId);
   const canCreateWorkspace = !!openCreateWorkspace;
   const canToggleSidebar = !!onToggleSidebar;
-  // As the sidebar draws it: offered once the account has a brokerage or an order.
-  const showOrders = useOrdersVisible() === true;
+  // As the sidebar draws a pack's item: offered while the server runs the
+  // pack, and a gated one on its pack's settled `true`.
+  const gates = useShellGates();
+  const opening = openingPathFor(useServerPacks());
+  useDesktopPacks();
 
   const commands = useMemo(() => {
-    const declared: DesktopMenuCommand[] = ['new-thread', 'open-settings', 'go-chief-of-staff', 'go-market', 'go-automations', 'open'];
+    const declared: DesktopMenuCommand[] = ['new-thread', 'open-settings', 'go-chief-of-staff', 'go-automations', 'open'];
     if (canCreateWorkspace) declared.push('new-workspace');
     if (canToggleSidebar) declared.push('toggle-sidebar');
-    if (showOrders) declared.push('go-orders');
+    for (const { command, pack, gate } of PACK_COMMANDS) {
+      const answers = gates[pack];
+      if (answers && (!gate || answers[gate] === true)) declared.push(command);
+    }
     return declared;
-  }, [canCreateWorkspace, canToggleSidebar, showOrders]);
+  }, [canCreateWorkspace, canToggleSidebar, gates]);
 
   useEffect(() => setMenuCommands(commands), [commands]);
   // Gone (signed out, the welcome flow): the menus stop offering what nothing handles.
@@ -76,7 +119,7 @@ export default function MenuCommandHandler({ onToggleSidebar }: { onToggleSideba
         if (!path) return;
         const target = appRoutePath(path);
         if (target) navigate(target);
-        else if (path === '/') navigate('/dashboard');
+        else if (path === '/') navigate(opening);
         return;
       }
       default:

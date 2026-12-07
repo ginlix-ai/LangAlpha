@@ -31,12 +31,11 @@ from src.server.services.automation_computer_wait import (
     stopped_meanwhile,
 )
 from src.server.services.automation_outcomes import LIMITS, Outcome, clean_error_text
-from src.server.services.automation_settlement import plan_message, settle
+from src.server.services.automation_settlement import plan_message, publish_automation_wait, settle
 from src.server.database.runs.hook_jobs import AUTOMATION_HANDOFF_HOOK, automation_handoff_job
 from src.server.services.runs import restart_drain
 from src.server.services.runs.admission import BUSY_STATES
 from src.server.services.shared_workspaces.turn import TurnIdentity, carried_recorded_as
-from src.server.services.thread_lifecycle_feed import publish_automation_wait
 from src.server.services.turn_runtime import TurnRoute, turn_route
 from src.server.services.webhook_client import WebhookClient
 from src.observability.tracing import hash_id as _obs_hash_id, tracer as _otel_tracer
@@ -120,7 +119,7 @@ async def start_handed_off(job: Dict[str, Any]) -> None:
 
 
 def register_outbox_executors() -> None:
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor(AUTOMATION_HANDOFF_HOOK, start_handed_off)
 
@@ -280,7 +279,7 @@ def _limit_message(e: BaseException) -> Optional[str]:
     """
     # Lazy: the middleware package imports the automation tools, which
     # import this module.
-    from ptc_agent.agent.middleware.credit_gate import DEFAULT_STOP_MESSAGE
+    from harness.agent.middleware.credit_gate import DEFAULT_STOP_MESSAGE
 
     if not (
         isinstance(e, HTTPException)
@@ -297,7 +296,7 @@ def _computer_unreachable(e: BaseException) -> bool:
     user's own asleep, offline or disconnected, which the firing is skipped
     for, not failed. One that answered and refused is the automation's, and
     the tunnel gateway down is ours (``unreachable_code``)."""
-    from ptc_agent.core.sandbox.unreachable import unreachable_code
+    from harness.core.sandbox.unreachable import unreachable_code
 
     return unreachable_code(e) is not None
 
@@ -312,7 +311,7 @@ def _our_failure(e: BaseException) -> bool:
     computer is its owner's doing, not the automation's. A usage limit is not
     here either: it is ``_limit_message``'s, and never a strike.
     """
-    from ptc_agent.core.sandbox.unreachable import unanswered_code
+    from harness.core.sandbox.unreachable import unanswered_code
     from src.server.database.workspace import WorkspaceMovingError
     from src.server.services.writer_guard import WriterGuardUnavailable
 
@@ -876,7 +875,7 @@ class AutomationExecutor:
         # TODO(layering): sanctioned services→handlers residual: automation
         # is an alternate run driver; fixing this means moving the run
         # entrypoints into services/runs/ with handlers as thin adapters.
-        from src.server.handlers.chat import astream_ptc_workflow
+        from src.server.handlers.chat import astream_agent_workflow
 
         while True:
             automation = firing.automation
@@ -926,7 +925,7 @@ class AutomationExecutor:
             # BTM / persistence / Redis stream.
             firing.run_id = str(uuid4())
             firing.admitted = admission_known = False
-            turn = astream_ptc_workflow(
+            turn = astream_agent_workflow(
                 request=request,
                 thread_id=firing.thread_id,
                 run_id=firing.run_id,

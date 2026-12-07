@@ -12,8 +12,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.middleware.runtime_context.surface import is_chat_app
-from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from harness.agent.middleware.runtime_context.surface import is_chat_app
+from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
 from src.server.models.chat import ShownSend
 
 # Same hard-coded logger name request_prep uses — existing log routing keys off it.
@@ -50,7 +50,7 @@ async def open_with_steers_ahead(
     input_id = fresh_input_message_id(request, input_state)
     if not input_id:
         return None
-    from ptc_agent.agent.middleware.steering import steers_ahead_message
+    from harness.agent.middleware.steering import steers_ahead_message
     from src.server.services.report_back.steer import take_steers_ahead
 
     steers = await take_steers_ahead(thread_id, run_id)
@@ -90,7 +90,7 @@ def steer_payload(
     ``artifact_comments`` is what a reader is shown for a send carrying file
     comments, kept with it whichever turn reads it. ``member`` is the sender
     of a steer in a shared workspace's thread: only a turn of theirs takes it
-    in (``outbox._TAKEABLE_STEER_SQL``), so a message one member queued never
+    in (``_outbox_sql._TAKEABLE_STEER_SQL``), so a message one member queued never
     becomes another member's words. ``written_by`` is that member as the
     model reads them, fixed when they sent it (``TurnIdentity.message_sender``),
     so the turn that takes the steer tags it as their messages are.

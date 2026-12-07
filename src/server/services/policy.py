@@ -22,8 +22,8 @@ from typing import Any, Literal, NoReturn
 from fastapi import HTTPException
 from src.config.core import get_infrastructure_config
 from src.config.models import PolicyLayer
-from src.server.services.brokerages import brokerage_for_url
-from src.server.services.refusals import Refusal
+from src.server.services import connector_families
+from src.server.contracts.refusals import Refusal
 
 Setter = Literal["deployment", "organization"]
 
@@ -327,9 +327,12 @@ def raise_no_model_allowed(policy: Policy, model: str) -> NoReturn:
 def governed_by_user_connectors(url: str | None) -> bool:
     """Whether the ``user_connectors`` rule governs a server at ``url``.
 
-    A known brokerage is the ``trading`` rule's, told apart by its address
-    as everywhere else, so an organization that withholds the user's own
-    connectors does not also take their brokerage. The one predicate both
-    resolution and every gate ask, so the two cannot disagree on a server.
+    A server a pack's connector family claims is that pack's to govern (a
+    brokerage is the ``trading`` rule's), told apart by its address as
+    everywhere else, so an organization that withholds the user's own
+    connectors does not also take their brokerage. One claimed by a pack this
+    deployment does not run is refused at every door instead, never governed
+    as an ordinary connector. The one predicate both resolution and every
+    gate ask, so the two cannot disagree on a server.
     """
-    return brokerage_for_url(url) is None
+    return not connector_families.recognised(url)

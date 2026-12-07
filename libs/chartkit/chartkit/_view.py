@@ -1,6 +1,6 @@
 """How a snapshot looks and what it frames: the user's chart view, theme, size and language, the window.
 
-The user's charts on screen arrive in the job's env (``PTC_CHART_VIEWS``) when their message
+The user's charts on screen arrive in the job's env (``CHART_VIEWS_ENV``) when their message
 carried them. A snapshot of one of those charts takes its theme, size and window unless the call
 says otherwise; any other chart gets MarketView's default look.
 """
@@ -8,14 +8,13 @@ says otherwise; any other chart gets MarketView's default look.
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass
 
 import pandas as pd
 from market_protocol import display_spelling
 
 from .protocol import CHART_VIEWS_ENV
-from ._util import _fail, finite, fmt_time, parse_time
+from ._util import _fail, finite, fmt_time, job_env, parse_time
 from .schema import TIMEFRAMES
 
 THEMES = ("light", "dark")
@@ -73,7 +72,7 @@ class Frame:
 
 def user_views() -> list[UserView]:
     """The user's charts on screen, from the job's env; anything unreadable is skipped."""
-    raw = os.environ.get(CHART_VIEWS_ENV)
+    raw = job_env(CHART_VIEWS_ENV)
     if not raw:
         return []
     try:

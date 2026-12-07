@@ -23,13 +23,13 @@ export function TermPanel({ children }: { children: React.ReactNode }): React.Re
 /** The panel's first line: `[AMD] ADVANCED MICRO DEVICES ....... [CLOSED]`. */
 export function TermPanelHead({
   title,
-  symbol,
+  logo,
   sub,
   aside,
 }: {
   title: React.ReactNode;
-  /** The one instrument the panel is about, whose logo leads the title. */
-  symbol?: string | null;
+  /** Leads the title: the mark of the one thing the panel is about. */
+  logo?: React.ReactNode;
   sub?: React.ReactNode;
   /** At the line's far end: tags and links. */
   aside?: React.ReactNode;
@@ -37,7 +37,7 @@ export function TermPanelHead({
   return (
     <header className="term-panel-head">
       <span className="term-panel-title">
-        <BracketTitle symbol={symbol}>{title}</BracketTitle>
+        <BracketTitle logo={logo}>{title}</BracketTitle>
       </span>
       {sub != null && sub !== '' && <span className="term-panel-sub">{sub}</span>}
       {aside && <span className="term-panel-aside">{aside}</span>}

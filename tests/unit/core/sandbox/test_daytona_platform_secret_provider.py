@@ -5,12 +5,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     DaytonaConfig,
     PlatformSecretDefinition,
     SandboxConfig,
 )
-from ptc_agent.core.sandbox.platform_secrets import (
+from harness.core.sandbox.platform_secrets import (
     PlatformSecretConfigurationError,
     PlatformSecretReconciliationError,
     resolve_platform_secrets,
@@ -47,7 +47,7 @@ def _resolved_secret():
 
 
 def _provider(client):
-    from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+    from harness.core.sandbox.providers.daytona import DaytonaProvider
 
     provider = DaytonaProvider.__new__(DaytonaProvider)
     provider._config = DaytonaConfig(api_key="daytona-key")
@@ -141,7 +141,7 @@ async def test_retryable_failure_retries_three_attempts():
     provider = _provider(client)
 
     with patch(
-        "ptc_agent.core.sandbox.platform_secrets.asyncio.sleep",
+        "harness.core.sandbox.platform_secrets.asyncio.sleep",
         AsyncMock(),
     ):
         await provider.reconcile_platform_secrets(_resolved_secret())
@@ -173,7 +173,7 @@ async def test_retry_exhaustion_is_sanitized_and_bounded():
 
     with (
         patch(
-            "ptc_agent.core.sandbox.platform_secrets.asyncio.sleep",
+            "harness.core.sandbox.platform_secrets.asyncio.sleep",
             AsyncMock(),
         ),
         pytest.raises(PlatformSecretReconciliationError) as exc_info,
@@ -212,7 +212,7 @@ async def test_status_less_transient_is_retried():
     provider = _provider(client)
 
     with patch(
-        "ptc_agent.core.sandbox.platform_secrets.asyncio.sleep",
+        "harness.core.sandbox.platform_secrets.asyncio.sleep",
         AsyncMock(),
     ):
         await provider.reconcile_platform_secrets(_resolved_secret())
@@ -222,7 +222,7 @@ async def test_status_less_transient_is_retried():
 
 
 def test_is_transient_daytona_error_classification():
-    from ptc_agent.core.sandbox.providers._daytona_errors import (
+    from harness.core.sandbox.providers._daytona_errors import (
         is_transient_daytona_error,
     )
 
@@ -257,7 +257,7 @@ def test_an_exec_whose_reply_never_came_is_transient():
         DaytonaProcessExecutionTimeoutError,
     )
 
-    from ptc_agent.core.sandbox.providers._daytona_errors import (
+    from harness.core.sandbox.providers._daytona_errors import (
         is_transient_daytona_error,
     )
 
@@ -313,7 +313,7 @@ async def test_ambiguous_create_error_refetches_committed_secret():
 
 
 def test_exception_status_supports_both_sdk_error_shapes():
-    from ptc_agent.core.sandbox.providers.daytona_secrets import (
+    from harness.core.sandbox.providers.daytona_secrets import (
         DaytonaSecretReconciler,
     )
 
@@ -369,7 +369,7 @@ async def test_create_forwards_secret_bindings():
 
 @pytest.mark.asyncio
 async def test_runtime_wraps_update_env_and_update_secrets():
-    from ptc_agent.core.sandbox.providers.daytona_runtime import DaytonaRuntime
+    from harness.core.sandbox.providers.daytona_runtime import DaytonaRuntime
 
     sdk_sandbox = MagicMock(id="sandbox-id")
     sdk_sandbox.update_env = AsyncMock()

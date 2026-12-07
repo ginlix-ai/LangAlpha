@@ -221,9 +221,9 @@ async def test_create_without_a_computer_asks_for_none(client):
 async def test_a_user_with_no_computer_for_home_is_answered_once_by_the_app(refusal):
     """The route lets the refusal through its catch-all, and the app's one
     handler answers 409 with the body the client reads."""
-    from src.server.app.setup import _needs_computer_handler
+    from src.server.app.errors import _needs_computer_handler
     from src.server.app.workspaces import router
-    from src.server.services.computer_errors import NeedsComputer
+    from src.server.contracts.computer_errors import NeedsComputer
 
     mac = {"computer_id": COMPUTER_ID, "name": "MacBook Pro"}
     exc = (
@@ -279,7 +279,7 @@ async def test_create_on_a_chosen_computer_passes_it_to_the_manager(client):
 async def test_create_on_a_computer_the_caller_cannot_use_is_404(client):
     """Another user's computer answers like a missing one, so an id probe
     learns nothing."""
-    from src.server.services.computer_errors import ComputerNotFoundError
+    from src.server.contracts.computer_errors import ComputerNotFoundError
 
     with patch("src.server.app.workspaces.WorkspaceManager") as MockWM:
         mock_manager = AsyncMock()
@@ -301,7 +301,7 @@ async def test_create_on_a_computer_the_caller_cannot_use_is_404(client):
 async def test_create_on_a_computer_still_being_prepared_is_a_coded_409(client):
     """Coded like the other 409s, so a client tells it apart without reading
     the English sentence."""
-    from src.server.services.computer_errors import ComputerPreparingError
+    from src.server.contracts.computer_errors import ComputerPreparingError
 
     with patch("src.server.app.workspaces.WorkspaceManager") as MockWM:
         mock_manager = AsyncMock()

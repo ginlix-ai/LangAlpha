@@ -185,6 +185,8 @@ make up       # Postgres, Redis, backend and web app
 
 Open [http://localhost:5173](http://localhost:5173). The API listens on port 8000, with interactive docs at `/docs`. For a step by step walkthrough, see the [self-hosting quickstart](https://docs.langalpha.ai/get-started/self-hosting-quickstart/).
 
+**Self-host on Kubernetes.** Manifests for the backend, the web app and the optional SSH tunnel gateway, with a guide from building the images to a running turn, are in [deploy/k8s](deploy/k8s/README.md).
+
 **Read the docs.** [What is LangAlpha](https://docs.langalpha.ai/get-started/what-is-langalpha/) tours the product, and the [CLI reference](https://docs.langalpha.ai/cli/overview/) covers `langalpha` (`la` for short) for terminals and scripts.
 
 Either way, the first run asks where your agent runs, what to install and which keys to add: your model provider, and optionally market data and web search. You can change all of it later in **Settings**. `make config` remains for configuring from a terminal.

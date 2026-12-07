@@ -29,7 +29,7 @@ import type {
   SubagentView,
 } from '@/pages/ChatAgent/utils/api';
 import { DetailAsideBlock } from '../DetailPage';
-import { SwitchRow } from '../ToolAccess';
+import { SwitchRow } from '../SwitchRow';
 import {
   AUDIENCES,
   PRESETS,

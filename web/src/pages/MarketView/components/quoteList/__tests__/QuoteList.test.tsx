@@ -33,7 +33,7 @@ vi.mock('@/pages/MarketView/contexts/MarketDataWSContext', () => ({
 }));
 vi.mock('@/pages/Dashboard/components/AddWatchlistItemDialog', () => ({ default: () => null }));
 vi.mock('@/pages/Dashboard/components/AddPortfolioHoldingDialog', () => ({ default: () => null }));
-vi.mock('@/pages/Dashboard/components/ConfirmDialog', () => ({ default: () => null }));
+vi.mock('@/components/ui/confirm-dialog', () => ({ default: () => null }));
 
 import { QuoteList } from '../QuoteList';
 

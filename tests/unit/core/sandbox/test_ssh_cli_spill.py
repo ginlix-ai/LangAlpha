@@ -20,12 +20,12 @@ from types import SimpleNamespace
 import asyncssh
 import pytest
 
-from ptc_agent.core.claude_code_clis import CLIS_DEFAULT, CLIS_MAX
-from ptc_agent.core.sandbox.providers import _ssh_pool
-from ptc_agent.core.sandbox.providers._ssh_connect import HELPER_ID_PREFIX
-from ptc_agent.core.sandbox.providers._ssh_pool import _MAX_CONNECTIONS, SSHPool
-from ptc_agent.core.sandbox.providers._ssh_shell import FRAME_PGID
-from ptc_agent.core.sandbox.providers._ssh_transport import (
+from harness.core.claude_code_clis import CLIS_DEFAULT, CLIS_MAX
+from harness.core.sandbox.providers import _ssh_pool
+from harness.core.sandbox.providers._ssh_connect import HELPER_ID_PREFIX
+from harness.core.sandbox.providers._ssh_pool import _MAX_CONNECTIONS, SSHPool
+from harness.core.sandbox.providers._ssh_shell import FRAME_PGID
+from harness.core.sandbox.providers._ssh_transport import (
     _COMMAND_SLOTS,
     _HELPER_CLI_SLOTS,
     CLI_SLOTS,
@@ -34,7 +34,7 @@ from ptc_agent.core.sandbox.providers._ssh_transport import (
     SlotWaitTimeout,
     run_framed,
 )
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 
 MOST = _MAX_CONNECTIONS * CLI_SLOTS
 

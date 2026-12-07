@@ -26,7 +26,7 @@ from src.server.models.claude_code import ClaudeCodePlan, PlanHeld, PlanUse
 from .check_now import CHECK_EVERY
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.claude_code.plan import SignedIn
+    from harness.agent.claude_code.plan import SignedIn
     from src.llms.claude_code import PlanReading
 
 logger = logging.getLogger(__name__)

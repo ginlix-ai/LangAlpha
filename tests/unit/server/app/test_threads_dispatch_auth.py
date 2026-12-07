@@ -15,7 +15,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.config.agent import CredentialSource
+from harness.config.agent import CredentialSource
 from tests.conftest import create_test_app, pin_chat_limit
 
 THREADS_MOD = "src.server.app.threads.messaging"
@@ -44,8 +44,8 @@ def _make_config():
     return cfg
 
 
-def _stub_ptc_workflow(**kwargs):
-    """Stand-in for ``astream_ptc_workflow``: a dispatched generator yields the
+def _stub_agent_workflow(**kwargs):
+    """Stand-in for ``astream_agent_workflow``: a dispatched generator yields the
     post-START marker first (v4 2.4c — the handler primes to it before its
     202), a foreground one streams nothing."""
 
@@ -84,7 +84,7 @@ def _stub_workflow(release_burst=None, admit=None):
     are mocked so a background dispatch returns its JSON ack without real
     Redis/task work. Yields the singleton mocks for call-shape assertions.
     """
-    from src.server.app import setup as setup_module
+    from src.server import runtime
 
     wm = MagicMock()
     wm.has_ready_session.return_value = True
@@ -117,7 +117,7 @@ def _stub_workflow(release_burst=None, admit=None):
                 }
             ),
         ),
-        patch.object(setup_module, "agent_config", MagicMock()),
+        patch.object(runtime, "agent_config", MagicMock()),
         patch(
             "src.server.services.llm.config.resolve_llm_config",
             new=AsyncMock(return_value=_make_config()),
@@ -131,8 +131,8 @@ def _stub_workflow(release_burst=None, admit=None):
             return_value=wm,
         ),
         patch(
-            "src.server.handlers.chat.astream_ptc_workflow",
-            new=_stub_ptc_workflow,
+            "src.server.handlers.chat.astream_agent_workflow",
+            new=_stub_agent_workflow,
         ),
         patch(
             f"{THREADS_MOD}.observe_chat_stream",
@@ -350,7 +350,7 @@ async def test_priming_failure_retracts_intent_stamp(
         return _gen()
 
     with _stub_workflow() as stubs, patch(
-        "src.server.handlers.chat.astream_ptc_workflow", new=_failing_gen
+        "src.server.handlers.chat.astream_agent_workflow", new=_failing_gen
     ):
         resp = await _post(
             app,
@@ -391,7 +391,7 @@ async def test_dispatch_retransmit_race_adopts_existing_run(monkeypatch):
         return _gen()
 
     with _stub_workflow() as stubs, patch(
-        "src.server.handlers.chat.astream_ptc_workflow", new=_dup_gen
+        "src.server.handlers.chat.astream_agent_workflow", new=_dup_gen
     ):
         resp = await _post(
             app,
@@ -430,7 +430,7 @@ async def test_a_steered_hand_off_names_the_run_and_its_steer(monkeypatch):
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", TOKEN)
 
     with _stub_workflow() as stubs, patch(
-        "src.server.handlers.chat.astream_ptc_workflow", new=_steering_gen
+        "src.server.handlers.chat.astream_agent_workflow", new=_steering_gen
     ):
         resp = await _post(
             _app(),
@@ -482,11 +482,11 @@ async def test_surface_rules_survive_only_a_service_token_request(monkeypatch, h
 
     def _capture(**kwargs):
         seen["request"] = kwargs["request"]
-        return _stub_ptc_workflow(**kwargs)
+        return _stub_agent_workflow(**kwargs)
 
     with (
         _stub_workflow(),
-        patch("src.server.handlers.chat.astream_ptc_workflow", new=_capture),
+        patch("src.server.handlers.chat.astream_agent_workflow", new=_capture),
     ):
         resp = await _post(
             app, headers=headers, body={**_BODY, "surface_rules": "Reply in one line."}
@@ -530,11 +530,11 @@ async def test_the_run_a_report_back_sends_for_reaches_only_a_service_turns_conf
 
     def _capture(**kwargs):
         seen.update(kwargs)
-        return _stub_ptc_workflow(**kwargs)
+        return _stub_agent_workflow(**kwargs)
 
     with (
         _stub_workflow(),
-        patch("src.server.handlers.chat.astream_ptc_workflow", new=_capture),
+        patch("src.server.handlers.chat.astream_agent_workflow", new=_capture),
     ):
         resp = await _post(
             app,
@@ -567,11 +567,11 @@ async def test_a_turn_naming_no_run_carries_none(monkeypatch):
 
     def _capture(**kwargs):
         seen.update(kwargs)
-        return _stub_ptc_workflow(**kwargs)
+        return _stub_agent_workflow(**kwargs)
 
     with (
         _stub_workflow(),
-        patch("src.server.handlers.chat.astream_ptc_workflow", new=_capture),
+        patch("src.server.handlers.chat.astream_agent_workflow", new=_capture),
     ):
         resp = await _post(app, headers={"X-Service-Token": TOKEN})
     assert resp.status_code == 200, resp.text
@@ -592,11 +592,11 @@ async def test_report_source_survives_only_a_service_token_request(monkeypatch, 
 
     def _capture(**kwargs):
         seen["request"] = kwargs["request"]
-        return _stub_ptc_workflow(**kwargs)
+        return _stub_agent_workflow(**kwargs)
 
     with (
         _stub_workflow(),
-        patch("src.server.handlers.chat.astream_ptc_workflow", new=_capture),
+        patch("src.server.handlers.chat.astream_agent_workflow", new=_capture),
     ):
         resp = await _post(
             app,
@@ -608,6 +608,42 @@ async def test_report_source_survives_only_a_service_token_request(monkeypatch, 
         )
     assert resp.status_code == 200, resp.text
     assert (seen["request"].report_source is not None) is kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name", ["report_back_analyst_thread_id", "report_back_ptc_thread_id"]
+)
+async def test_a_report_back_run_names_its_analyst_under_both_metadata_names(
+    monkeypatch, name
+):
+    """A worker of the build before this one may finalize the run, and it
+    reads only the earlier key: missing it, it enqueues no watch clear and
+    the pair holds its cap slot for a day."""
+    monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", TOKEN)
+    app = _app()
+    seen = {}
+
+    def _capture(**kwargs):
+        seen.update(kwargs)
+        return _stub_agent_workflow(**kwargs)
+
+    with (
+        _stub_workflow(),
+        patch("src.server.handlers.chat.astream_agent_workflow", new=_capture),
+    ):
+        resp = await _post(
+            app,
+            headers={"X-Service-Token": TOKEN},
+            body={**_BODY, name: "analyst-1", "origin_dispatch_gen": "gen-1"},
+        )
+    assert resp.status_code == 200, resp.text
+    assert seen["run_metadata"] == {
+        "report_back_analyst_thread_id": "analyst-1",
+        "report_back_ptc_thread_id": "analyst-1",
+        "origin_dispatch_gen": "gen-1",
+    }
 
 
 @pytest.mark.asyncio

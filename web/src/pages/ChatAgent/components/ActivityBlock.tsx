@@ -15,6 +15,7 @@ import { GROUPABLE_FILE_TOOLS } from './messageList/groupFileToolRuns';
 import { FileToolGroupRow } from './messageList/FileToolGroupRow';
 import { ReasoningRow } from './messageList/ReasoningRow';
 import { ToolCallRow, PreparingTimelineRow } from './messageList/ToolCallRow';
+import { CardBoundary, CardFallbackRow } from './messageList/CardBoundary';
 import { PreparingToolCallRow, ToolCallLiveRow } from './messageList/InlineActivityRows';
 import { LiveRow } from './messageList/LiveRow';
 import { SettlingLabel } from './messageList/SettlingLabel';
@@ -23,7 +24,7 @@ import { MoreInFlightContext, RunningGlyphContext } from './messageList/runningG
 import { CountToggleContext, useCountToggle } from './messageList/countToggle';
 import { useActivityRowKeys } from './messageList/useActivityRowKeys';
 import { isFreshArrival } from './messageList/transcriptMotion';
-import type { ChartTabSpec } from './filePanel/types';
+import type { PackTarget } from './filePanel/types';
 import './ActivityBlock.css';
 
 interface ActivityBlockProps {
@@ -38,7 +39,7 @@ interface ActivityBlockProps {
   liveReasoningOpen?: boolean;
   onToolCallClick?: (item: ActivityItem) => void;
   onOpenFile?: (path: string, workspaceId?: string) => void;
-  onOpenChart?: (spec: ChartTabSpec) => void;
+  onOpenPackTab?: (target: PackTarget) => void;
 }
 
 const NO_CALLS: readonly PreparingCall[] = [];
@@ -47,7 +48,7 @@ const SUMMARY_TEXT: React.CSSProperties = { paddingTop: '5px', paddingBottom: '5
 
 const ActivityBlock = memo(function ActivityBlock({
   items, preparingToolCall, isStreaming, holdsLine = false, presentation = 'inline', liveReasoningOpen = false,
-  onToolCallClick, onOpenFile, onOpenChart,
+  onToolCallClick, onOpenFile, onOpenPackTab,
 }: ActivityBlockProps): React.ReactElement | null {
   const { t } = useTranslation();
   const inline = presentation === 'inline';
@@ -156,7 +157,11 @@ const ActivityBlock = memo(function ActivityBlock({
     const Chart = artifact && INLINE_ARTIFACT_MAP[artifact.type as string];
     if (!Chart) continue;
     const pill = isPillArtifactType(artifact.type);
-    const node = <Chart artifact={artifact} toolArgs={item.toolCall?.args} onClick={() => openCardTarget(artifact, onOpenChart, () => onToolCallClick?.(item))} />;
+    const node = (
+      <CardBoundary resetKey={item.id} fallback={<CardFallbackRow item={item} onClick={() => onToolCallClick?.(item)} />}>
+        <Chart artifact={artifact} toolArgs={item.toolCall?.args} onClick={() => openCardTarget(artifact, onOpenPackTab, () => onToolCallClick?.(item))} />
+      </CardBoundary>
+    );
     const card = { key: item.id, node };
     const last = chartGroups[chartGroups.length - 1];
     if (pill && last?.pill) last.cards.push(card);

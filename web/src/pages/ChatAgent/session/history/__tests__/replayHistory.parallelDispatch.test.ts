@@ -43,7 +43,7 @@ const dispatched = (toolCallId: string, workspace: string, thread: string) => ({
 
 function cards(messages: ChatMessage[]) {
   const bubble = messages.find((m) => m.id === 'history-assistant-0') as unknown as AssistantMessage;
-  return bubble.ptcAgentProposals as unknown as Record<string, Record<string, unknown>>;
+  return bubble.analystProposals as unknown as Record<string, Record<string, unknown>>;
 }
 
 beforeEach(() => vi.clearAllMocks());

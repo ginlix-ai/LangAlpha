@@ -11,7 +11,7 @@ import subprocess
 
 import pytest
 
-from ptc_agent.core.sandbox.providers._proc_sh import PROC_SH, ps_start_sh
+from harness.core.sandbox.providers._proc_sh import PROC_SH, ps_start_sh
 
 _PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 

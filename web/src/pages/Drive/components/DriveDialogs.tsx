@@ -19,7 +19,7 @@ import type { DriveEntry } from '@/types/drive';
 import { isWithin, parentOf, sortEntries } from '../drivePaths';
 import type { NameResult } from '../useDriveActions';
 // The page's ground, as ConfirmDialog's `surface="page"` draws it.
-import '@/pages/Dashboard/components/dashForms.css';
+import '@/components/ui/confirm-dialog.css';
 
 const SURFACE = 'sm:max-w-md border dash-form';
 

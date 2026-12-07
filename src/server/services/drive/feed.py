@@ -13,7 +13,7 @@ import asyncio
 import json
 import logging
 
-from src.server.services.workspace_status_pubsub import subscribe_to_channel
+from src.server.ports.workspace_status_pubsub import subscribe_to_channel
 from src.utils.cache.redis_cache import get_cache_client
 
 logger = logging.getLogger(__name__)

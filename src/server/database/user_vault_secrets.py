@@ -11,7 +11,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from src.server.database.encryption import (
+from src.config.encryption import (
     encryption_configured,
     get_encryption_key as _get_encryption_key,
 )

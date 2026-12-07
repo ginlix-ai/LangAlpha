@@ -11,9 +11,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ptc_agent.config import core
-from ptc_agent.config.core import KindsInReach, kind_availability
-from ptc_agent.config.utils import create_sandbox_config
+from harness.config import core
+from harness.config.core import KindsInReach, kind_availability
+from harness.config.utils import create_sandbox_config
 from src.server.app import deployment_setup, web_dist
 from src.server.services.setup_settings import apply, environment, step
 from src.server.services.setup_settings.catalog import key_names, key_specs
@@ -310,7 +310,7 @@ class TestRefresh:
             yield
 
     def _config(self):
-        from ptc_agent.config.core import MCPConfig, SandboxConfig
+        from harness.config.core import MCPConfig, SandboxConfig
 
         return MagicMock(
             sandbox=SandboxConfig(provider="docker"),
@@ -327,7 +327,7 @@ class TestRefresh:
             patch.object(apply, "read_deployment_settings", AsyncMock(return_value=rows)),
             patch.object(apply, "_current_config", return_value=config),
             patch(
-                "ptc_agent.config.file_utils.load_agent_config",
+                "harness.config.file_utils.load_agent_config",
                 return_value={"sandbox": {}, "search_api": "tavily"},
             ),
         ):
@@ -336,6 +336,26 @@ class TestRefresh:
         assert config.sandbox.provider == "e2b"
         assert config.sandbox.e2b.api_key == "e2b-key"
         assert config.sandbox.offered_providers == ("e2b",)
+
+    async def test_a_refused_mcp_section_keeps_the_servers_the_worker_has(self, caplog):
+        config = self._config()
+        old_mcp = config.mcp
+        with (
+            patch.object(apply, "read_deployment_settings", AsyncMock(return_value={"TAVILY_API_KEY": "t"})),
+            patch.object(apply, "_current_config", return_value=config),
+            patch(
+                "harness.config.file_utils.load_agent_config",
+                return_value={
+                    "sandbox": {},
+                    "search_api": "tavily",
+                    "mcp": {"tool_discovery_enabled": True, "relay": True},
+                },
+            ),
+            caplog.at_level("ERROR", logger=apply.logger.name),
+        ):
+            await apply.refresh()
+        assert config.mcp is old_mcp
+        assert "mcp.relay is not an MCP setting" in caplog.text
 
     async def test_a_refresh_that_failed_partway_is_finished_by_the_next(self):
         rebuild = AsyncMock(side_effect=[RuntimeError("bad config"), None])
@@ -353,7 +373,7 @@ class TestRefresh:
     async def test_boot_drops_the_config_read_before_the_saved_keys(self):
         """Reading the rows loads the config to look for platform secrets, so
         its ``${VAR}`` expansions predate the export."""
-        from ptc_agent.config import file_utils
+        from harness.config import file_utils
 
         file_utils._config_cache["stale-test-entry"] = {}
         rows = {"TAVILY_API_KEY": "t"}
@@ -369,7 +389,7 @@ class TestRefresh:
 class TestSelfHostedOnly:
     def test_the_server_mounts_it_only_when_self_hosted(self):
         from src.server.app.setup import app
-        from src.server.services import setup_settings
+        from src.server.services.setup_settings import lifecycle as setup_settings
 
         paths = {getattr(route, "path", None) for route in app.routes}
         assert setup_settings.self_hosted()
@@ -379,7 +399,7 @@ class TestSelfHostedOnly:
 
     @pytest.mark.asyncio
     async def test_a_hosted_server_reads_no_saved_settings(self):
-        from src.server.services import setup_settings
+        from src.server.services.setup_settings import lifecycle as setup_settings
 
         load = AsyncMock()
         with (

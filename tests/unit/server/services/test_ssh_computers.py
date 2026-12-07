@@ -1,6 +1,6 @@
 import pytest
 
-from ptc_agent.core.sandbox.providers._ssh_authorized_key import authorized_key_line
+from harness.core.sandbox.providers._ssh_authorized_key import authorized_key_line
 
 from src.server.services.ssh_computers import (
     computer_sharing_folder,
@@ -200,7 +200,7 @@ def test_a_tunneled_machine_counts_by_its_tunnel_not_its_name():
 async def test_the_limit_counts_live_ssh_computers(monkeypatch, limit, held, refused):
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
+    from harness.config.core import SSHConfig
     from src.server.services import ssh_computers
 
     count = AsyncMock(return_value=held)
@@ -285,8 +285,8 @@ async def test_a_host_key_that_does_not_parse_is_refused_before_dialing(monkeypa
     none of the hour's dials is spent."""
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
     from src.server.models.computer import ComputerSSHSpec
     from src.server.services import ssh_computers
 
@@ -314,7 +314,7 @@ async def test_a_host_key_that_does_not_parse_is_refused_before_dialing(monkeypa
 def test_a_listing_fingerprints_a_key_as_the_provider_does():
     """The listing works it out without the provider's key parser, so the two
     must not drift: the dialog compares one with the other."""
-    from ptc_agent.core.sandbox.providers import ssh
+    from harness.core.sandbox.providers import ssh
     from src.server.services.ssh_computers import host_key_fingerprint
 
     minted = ssh.generate_client_key("langalpha").public_key
@@ -404,8 +404,8 @@ async def test_a_macs_model_builds_a_provider_and_reaches_the_listing(
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
-    from ptc_agent.core.sandbox.providers.ssh import SSHProbe
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh import SSHProbe
     from src.server.models.computer import ComputerSSHSpec
     from src.server.services import ssh_computers
     from src.server.services.computer_manager._providers import ProviderMixin
@@ -510,7 +510,7 @@ async def test_a_take_over_leaves_the_computer_it_names_until_the_create_is_deci
     the insert holds, is what stops and clears that computer."""
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
+    from harness.config.core import SSHConfig
     from src.server.services import ssh_computers
 
     probe = AsyncMock(side_effect=RuntimeError("stop"))
@@ -545,8 +545,8 @@ async def test_a_take_over_finding_the_callers_own_mark_says_it_is_theirs(monkey
     """Marked meanwhile by one of the caller's own computers: never offered."""
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHFolderMarked
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh_errors import SSHFolderMarked
     from src.server.services import ssh_computers
 
     _plan_create_against(monkeypatch, computers=[_theirs()], probe=AsyncMock())
@@ -572,7 +572,7 @@ async def test_a_take_over_finding_the_callers_own_mark_says_it_is_theirs(monkey
 async def test_a_refused_take_over_create_never_clears_the_computer(monkeypatch):
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
+    from harness.config.core import SSHConfig
     from src.server.services import ssh_computers
 
     probe = AsyncMock()
@@ -604,7 +604,7 @@ async def test_a_live_computer_of_the_callers_is_never_taken_over(monkeypatch):
     is how its folder frees."""
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
+    from harness.config.core import SSHConfig
     from src.server.services import ssh_computers
 
     probe = AsyncMock()
@@ -624,8 +624,8 @@ async def test_a_mark_of_the_callers_own_computer_is_not_offered_to_take_over(
 ):
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHFolderMarked
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh_errors import SSHFolderMarked
     from src.server.services import ssh_computers
 
     probe = AsyncMock(side_effect=SSHFolderMarked("marked", _MARKED))
@@ -639,8 +639,8 @@ async def test_a_mark_of_the_callers_own_computer_is_not_offered_to_take_over(
 async def test_a_mark_of_a_computer_the_caller_does_not_have_is_offered(monkeypatch):
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHFolderMarked
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh_errors import SSHFolderMarked
     from src.server.services import ssh_computers
 
     probe = AsyncMock(side_effect=SSHFolderMarked("marked", _MARKED))

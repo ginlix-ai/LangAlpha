@@ -6,7 +6,6 @@ import builtins
 import json
 import math
 import numbers
-import os
 
 import numpy as np
 import pandas as pd
@@ -26,6 +25,7 @@ from ._util import (
     element,
     finite,
     fmt_time,
+    job_env,
     local_index,
     num,
     opt_text,
@@ -682,11 +682,11 @@ class Chart:
             errors.append("nothing to draw: add a series, level, marker, regime, drawing or alert first." + skipped)
         if errors:
             raise ChartError("c.publish(): the layer is not valid:\n  - " + "\n  - ".join(errors))
-        path = os.environ.get(CHART_FILE_ENV)
+        path = job_env(CHART_FILE_ENV)
         if not path:
             raise RuntimeError(
                 "c.publish(): charts publish only from ExecuteCode/Bash runs in the sandbox "
-                f"({CHART_FILE_ENV} is not set). Use c.to_dict() to inspect the layer without publishing."
+                "(this run has no chart outbox). Use c.to_dict() to inspect the layer without publishing."
             )
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")

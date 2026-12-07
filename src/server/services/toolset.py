@@ -30,9 +30,9 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 from uuid import uuid4
 
-from ptc_agent.core.sandbox._shared import TOOLSET_SOURCE_DIR, package_files
-from ptc_agent.core.sandbox.root_package import SHIP_TIMEOUT_S, RootPackage
-from ptc_agent.core.sandbox.toolset_runtime import units
+from harness.core.sandbox._shared import TOOLSET_SOURCE_DIR, package_files
+from harness.core.sandbox.root_package import SHIP_TIMEOUT_S, RootPackage
+from harness.core.sandbox.toolset_runtime import units
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +114,7 @@ def kind_served(kind: str) -> bool:
     """Whether the server converges machines of *kind*, read off the provider
     class, whose module loads its vendor's SDK: call the first read for a kind
     off the event loop."""
-    from ptc_agent.core.sandbox.providers import provider_class
+    from harness.core.sandbox.providers import provider_class
 
     try:
         return provider_class(kind).serves_toolset is True

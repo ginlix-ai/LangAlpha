@@ -42,8 +42,8 @@ export function HandoffApproval({ proposal, onApprove, onReject }: HandoffApprov
   // What the turn is asked to run on, so a costly level is seen before it is approved.
   const effort = effortLabelFor(t, proposal.effort ?? null);
   const runsOn = [
-    proposal.model ? t('chat.ptcCard.onModel', { model: modelName(proposal.model) }) : null,
-    effort ? t('chat.ptcCard.atEffort', { effort }) : null,
+    proposal.model ? t('chat.analystCard.onModel', { model: modelName(proposal.model) }) : null,
+    effort ? t('chat.analystCard.atEffort', { effort }) : null,
   ].filter(Boolean);
   const clampRef = useRef<HTMLParagraphElement>(null);
   const [clamped, setClamped] = useState(false);
@@ -75,12 +75,12 @@ export function HandoffApproval({ proposal, onApprove, onReject }: HandoffApprov
             <span className="min-w-0">
               {name ? (
                 <Trans
-                  i18nKey="chat.ptcCard.handOffTo"
+                  i18nKey="chat.analystCard.handOffTo"
                   values={{ name }}
                   components={{ ws: <span className="font-normal text-(--color-text-secondary)" /> }}
                 />
               ) : (
-                t('chat.ptcCard.handOffToAnalyst')
+                t('chat.analystCard.handOffToAnalyst')
               )}
             </span>
           </p>
@@ -104,14 +104,14 @@ export function HandoffApproval({ proposal, onApprove, onReject }: HandoffApprov
               onClick={() => setExpanded((open) => !open)}
               className="mt-1.5 inline-flex cursor-pointer items-center gap-[3px] rounded-sm text-xs font-medium text-(--color-text-primary) underline-offset-2 hover:underline"
             >
-              {expanded ? t('chat.ptcCard.briefLess') : t('chat.ptcCard.briefMore')}
+              {expanded ? t('chat.analystCard.briefLess') : t('chat.analystCard.briefMore')}
               <ChevronDown aria-hidden className={cn('h-3 w-3 transition-transform motion-reduce:transition-none', expanded && 'rotate-180')} />
             </button>
           )}
         </div>
         <span className="flex h-7 items-center gap-1.5 text-xs text-(--color-text-secondary)">
           <RunGlyph kind="pending" />
-          <span className="@max-md:sr-only">{t('chat.ptcCard.waitingForYou')}</span>
+          <span className="@max-md:sr-only">{t('chat.analystCard.waitingForYou')}</span>
         </span>
       </div>
 
@@ -132,7 +132,7 @@ export function HandoffApproval({ proposal, onApprove, onReject }: HandoffApprov
           >
             {reportBack && <Check className="h-[11px] w-[11px] stroke-[2.5]" />}
           </span>
-          {t('chat.ptcCard.reportBack')}
+          {t('chat.analystCard.reportBack')}
         </label>
         <span className="ml-auto flex items-center gap-1.5">
           <Button
@@ -142,20 +142,20 @@ export function HandoffApproval({ proposal, onApprove, onReject }: HandoffApprov
             onClick={() => onReject?.()}
             className={cn(ANSWER, 'px-2.5 text-(--color-text-secondary) hover:bg-transparent hover:text-(--color-text-primary)')}
           >
-            {t('chat.ptcCard.decline')}
+            {t('chat.analystCard.decline')}
           </Button>
           <Button
             type="button"
             variant="outline"
             disabled={saving}
-            title={t('chat.ptcCard.alwaysApproveHint')}
+            title={t('chat.analystCard.alwaysApproveHint')}
             onClick={() => approveAlways(approve)}
             className={cn(ANSWER, 'border-(--color-border-default) bg-(--color-bg-card) text-(--color-text-primary)')}
           >
-            {t('chat.ptcCard.alwaysApprove')}
+            {t('chat.analystCard.alwaysApprove')}
           </Button>
           <Button type="button" disabled={saving} onClick={approve} className={ANSWER}>
-            {t('chat.ptcCard.handOff')}
+            {t('chat.analystCard.handOff')}
           </Button>
         </span>
       </div>

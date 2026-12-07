@@ -91,7 +91,7 @@ def db(cursor):
         patch("src.server.database.computer.get_db_connection", new=_fake),
         patch("src.server.database.computer_names.get_db_connection", new=_fake),
         patch(
-            "src.server.services.workspace_status_pubsub.publish_status_change",
+            "src.server.ports.workspace_status_pubsub.publish_status_change",
             new=AsyncMock(),
         ) as publish,
     ):

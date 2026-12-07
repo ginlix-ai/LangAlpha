@@ -24,15 +24,16 @@ import httpx
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool, StructuredTool
 
-from ptc_agent.agent.roles import AgentRole
-from ptc_agent.agent.tools.computer_reach import (
+from harness.agent.roles import AgentRole
+from harness.agent.tools.computer_reach import (
     Attached,
     ComputerReach,
     ComputerUnreachable,
 )
+from harness.agent.tools.turn_tool import input_schema
 from src.config import env
+from src.config.settings import channel_gateway_configured
 from src.server.services.shared_workspaces.access import shared_org_of
-from src.tools.turn_tool import input_schema
 
 try:
     from langchain.tools import InjectedToolCallId
@@ -60,15 +61,6 @@ _TARGETS_TIMEOUT = httpx.Timeout(20.0, connect=5.0)
 
 def _service_token() -> str:
     return os.getenv("INTERNAL_SERVICE_TOKEN", "")
-
-
-def messaging_enabled() -> bool:
-    """Whether a gateway is configured to deliver through.
-
-    Read at build time, per turn, so the tools appear and disappear with the
-    deployment's configuration rather than with anything a request says.
-    """
-    return bool(env.CHANNEL_GATEWAY_URL and _service_token().strip())
 
 
 _shared_client: httpx.AsyncClient | None = None
@@ -773,7 +765,7 @@ def build_messaging_tools(
     names, since it reads every workspace. ``computers`` is given when the
     user has several: the Chief of Staff's files may then be on any.
     """
-    if not messaging_enabled():
+    if not channel_gateway_configured():
         return []
     if role == "chief_of_staff":
         return [_send_from_home(computers), _LIST_MESSAGE_TARGETS]

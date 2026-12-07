@@ -9,8 +9,8 @@ from contextlib import AsyncExitStack
 from dataclasses import replace
 from typing import Any, Dict
 
-from ptc_agent.core.sandbox.providers import provider_class
-from ptc_agent.core.session import Session
+from harness.core.sandbox.providers import provider_class
+from harness.core.session import Session
 
 from src.server.database.computer import (
     computer_capacity_lock,

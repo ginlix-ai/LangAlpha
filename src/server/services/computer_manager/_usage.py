@@ -9,11 +9,8 @@ import logging
 from typing import Any, Dict
 
 from src.server.services.computer_manager._types import ComputerBinding
-from src.server.services.computer_usage import (
-    fold_before_delete,
-    note_sandbox_replaced,
-    run_usage_sweep,
-)
+from src.server.services.computer_usage.sweep import fold_before_delete, run_usage_sweep
+from src.server.services.computer_usage.transitions import note_sandbox_replaced
 
 logger = logging.getLogger(__name__)
 

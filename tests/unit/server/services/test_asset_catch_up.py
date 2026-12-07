@@ -11,10 +11,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.asset_gate import AssetGate
-from ptc_agent.core.sandbox.livefs_runtime.protocol import MountError
-from ptc_agent.core.sandbox.migration import CURRENT_LAYOUT_VERSION
-from ptc_agent.core.sandbox.runtime import SandboxGoneError
+from harness.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox.livefs_runtime.protocol import MountError
+from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
+from harness.core.sandbox.runtime import SandboxGoneError
 from src.server.services.computer_manager import _catch_up
 from src.server.services.computer_manager._types import MachineState
 from src.server.services.livefs.mount import MountState

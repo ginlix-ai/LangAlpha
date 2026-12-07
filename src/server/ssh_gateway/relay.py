@@ -16,7 +16,7 @@ from typing import Protocol
 
 import asyncssh
 
-from ptc_agent.core.sandbox.providers._ssh_connect import (
+from harness.core.sandbox.providers._ssh_connect import (
     GATEWAY_CHANNEL_OPEN_TIMEOUT_S,
     GATEWAY_NO_ANSWER,
     GATEWAY_NOT_CONNECTED,

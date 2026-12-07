@@ -103,7 +103,7 @@ export function useFileSelection({ workspaceId, filteredSortedFiles, targetDirec
         }
       })
       .catch((err: unknown) => {
-        setDeleteError(describeAway(err) ?? apiErrorReason(err) ?? t('filePanel:deleteFailed'));
+        setDeleteError(describeAway(err) ?? apiErrorReason(err, t) ?? t('filePanel:deleteFailed'));
       })
       .finally(() => {
         setDeleteLoading(false);

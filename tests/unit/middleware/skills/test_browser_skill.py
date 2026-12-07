@@ -1,13 +1,13 @@
 """The browser skill is offered only to a person who turned the browser on."""
 
-import ptc_agent.agent.middleware.skills.registry as registry
-from ptc_agent.agent.middleware.skills.registry import get_skill_registry
-from src.config.features import FEATURES, FeatureGate
+import harness.agent.middleware.skills.registry as registry
+from harness.agent.middleware.skills.registry import get_skill_registry
+from src.config.features import FeatureGate, feature_catalog
 
 
 def test_the_browser_is_opt_in_and_owns_its_skill():
-    assert FEATURES["browser"].gate is FeatureGate.OPT_IN
-    assert registry.SKILL_REGISTRY["browser"].feature == "browser"
+    assert feature_catalog()["browser"].gate is FeatureGate.OPT_IN
+    assert registry.builtin_skills()["browser"].feature == "browser"
 
 
 def test_the_skill_follows_each_person_s_switch(monkeypatch):

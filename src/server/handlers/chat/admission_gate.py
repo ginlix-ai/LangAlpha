@@ -25,7 +25,7 @@ from src.server.services.runs.admission import (
 )
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.transcript.sender import MemberSender
+    from harness.agent.transcript.sender import MemberSender
     from src.server.handlers.chat.request_prep import HandOffSteered
     from src.server.models.chat import ChatRequest, ShownSend
     from src.server.services.runs.executor import LocalRunExecutor
@@ -156,7 +156,7 @@ def _is_agent_hand_off(request: ChatRequest) -> bool:
         origin is not None
         and origin.type == "agent"
         and origin.agent == "chief_of_staff"
-        and not request.report_back_ptc_thread_id
+        and not request.report_back_analyst_thread_id
         and request.report_source is None
         and request.steer_job_id is None
         and request.retry_of_run_id is None
@@ -279,7 +279,7 @@ async def wait_or_steer(
       steer landed sends admission round again.
     """
     from src.server.database.runs import lifecycle as tl_db
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
     from src.server.handlers.chat.steering import steer_payload
 
     for _lap in range(_STEER_ADMISSION_LAPS):
@@ -343,7 +343,7 @@ async def wait_or_steer(
             idempotency_key = steer_idempotency_key(request_key)
         else:
             idempotency_key = f"steer:{uuid4()}"
-        result = await outbox_db.admit_steer(
+        result = await steers_db.admit_steer(
             thread_id=thread_id,
             run_id=active_run_id,
             payload=payload,

@@ -1,0 +1,40 @@
+import type { ComponentType } from 'react';
+import type {
+  CatalogServer,
+  McpOrderMode,
+  McpServerBindingPatch,
+  McpToolSummary,
+} from '@/pages/ChatAgent/utils/api';
+
+/** Drawn at the start of a tool's row, before what base says about the tool. */
+export interface ToolBadge {
+  key: string;
+  Badge: ComponentType<{ tool: McpToolSummary }>;
+}
+
+export interface ServerSwitchesProps {
+  catalog: CatalogServer;
+  /** The kinds of order this vendor has, as the server answers it. Off the
+   *  vendor's curation and not the tool snapshot, so a row discovery has not
+   *  reached yet still offers the gates that will govern its orders. */
+  orderModes: McpOrderMode[] | undefined;
+  busy: boolean;
+  onPatch: (body: McpServerBindingPatch) => void;
+}
+
+/** Rows a pack adds under a server's row-wide switches; each renders `<li>`s of that list. */
+export interface ServerSwitches {
+  key: string;
+  Switches: ComponentType<ServerSwitchesProps>;
+}
+
+/** The places on the Plugins page that draw a pack's block. */
+export type PluginBlockPlace = 'brokeragesAside';
+
+/** What a pack adds to the Plugins page, from `src/packs/<name>/slots/plugins.ts(x)`. */
+export interface PluginsPart {
+  toolBadges?: readonly ToolBadge[];
+  serverSwitches?: readonly ServerSwitches[];
+  /** At most one block per place across the selected packs. */
+  blocks?: Readonly<Partial<Record<PluginBlockPlace, ComponentType>>>;
+}

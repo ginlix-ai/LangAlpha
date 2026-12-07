@@ -38,7 +38,7 @@
 }
 
 /* On a phone the automation opens in the bottom sheet, which is card-filled,
-   so the price meter knocks out of the card rather than the page. */
+   so a trigger's meter knocks out of the card rather than the page. */
 .automations-manage-mobile .automation-inspector {
   --automation-meter-ground: var(--color-bg-card);
 }

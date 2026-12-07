@@ -14,7 +14,7 @@ import type { WakeNotice } from './wakeups';
 /**
  * `error_type` on a task's terminal frame when the credit gate stopped it,
  * rather than something failing. Mirrors CREDIT_STOP_ERROR_TYPE in
- * src/server/contracts/status.py by hand — change there first, then here.
+ * src/harness/agent/wire.py by hand: change it there first, then here.
  */
 export const CREDIT_STOP_ERROR_TYPE = 'credit_stop';
 
@@ -484,9 +484,9 @@ export interface ActionRequest {
   workspace_id?: string;
   thread_id?: string;
   report_back?: boolean;
-  /** ptc_agent: the model the hand-off names, or null for the thread's own. */
+  /** The hand-off: the model it names, or null for the thread's own. */
   model?: string | null;
-  /** ptc_agent: the effort the hand-off names, or null for the thread's own. */
+  /** The hand-off: the effort it names, or null for the thread's own. */
   effort?: string | null;
   tool_call_id?: string;
   /**

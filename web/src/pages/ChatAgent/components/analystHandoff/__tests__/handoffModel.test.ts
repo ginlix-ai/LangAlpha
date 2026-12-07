@@ -5,8 +5,8 @@
  * one row's state.
  */
 import { describe, it, expect } from 'vitest';
-import type { PTCAgentProposalState } from '@/types/chat';
-import type { DispatchReadStatus, DispatchStatusView } from '../../../hooks/usePTCDispatchStatus';
+import type { AnalystProposalState } from '@/types/chat';
+import type { DispatchReadStatus, DispatchStatusView } from '../../../hooks/useAnalystDispatchStatus';
 import { columnGlyph, describeHandoff, HANDOFF_PHASES, type HandoffPhase } from '../handoffModel';
 
 describe('columnGlyph', () => {
@@ -35,7 +35,7 @@ describe('columnGlyph', () => {
 });
 
 describe('describeHandoff', () => {
-  const PROPOSAL: PTCAgentProposalState = {
+  const PROPOSAL: AnalystProposalState = {
     status: 'approved',
     question: 'Is NVDA overvalued vs AMD?',
     workspace_name: 'Semis',

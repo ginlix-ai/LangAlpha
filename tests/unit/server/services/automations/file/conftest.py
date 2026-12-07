@@ -9,8 +9,8 @@ from uuid import UUID
 
 import pytest
 
-from ptc_agent.agent.backends import db_json_route
-from ptc_agent.agent.backends.automations import AutomationsBackend
+from src.server.agent_files import db_json_route
+from src.server.agent_files.automations import AutomationsBackend
 from src.server.services.automations import file, lifecycle
 from src.server.services.llm.user_models import ModelSource
 from tests.unit.server.services.automations._fake_db import FakeAutomationsDb

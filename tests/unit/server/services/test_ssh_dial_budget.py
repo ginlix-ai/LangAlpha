@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.config.core import SSHConfig
+from harness.config.core import SSHConfig
 from src.server.services import ssh_dial_budget
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded, spend_dials
 

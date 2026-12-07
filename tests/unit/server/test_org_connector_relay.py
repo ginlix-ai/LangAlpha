@@ -20,7 +20,7 @@ import pytest
 from src.server.database.egress_grants import GRANT_KIND_ORG_MCP, OrgGrantRef
 from src.server.database.org_keys import org_key
 from src.server.services.account_contract import OrgConnector
-from src.server.services.egress import RelayError, RelayRejection
+from src.server.services.egress.errors import RelayError, RelayRejection
 
 OC = "src.server.services.org_connectors"
 CRED = "src.server.services.egress.credentials"
@@ -108,7 +108,7 @@ class _AuthService:
 
 
 def _pinned(url: str = CRM.url):
-    from src.server.utils.egress_guard import PinnedTarget
+    from src.utils.egress_guard import PinnedTarget
 
     host = url.split("/")[2]
     ip = "93.184.216.34"
@@ -454,7 +454,7 @@ async def test_a_vendor_refusing_a_members_sign_in_asks_for_that_sign_in():
             token=AccessToken("member-tok", "Bearer", 1),
         ),
         target=_pinned(WIKI.url),
-        order=None,
+        governed=None,
     )
     mark = AsyncMock(return_value=True)
     with (
@@ -579,7 +579,7 @@ async def test_the_shared_credential_is_written_nowhere(tmp_path, caplog):
         def _exec_generated_client(self):
             from pathlib import Path
 
-            from ptc_agent.core.tool_generator import ToolFunctionGenerator
+            from harness.core.tool_generator import ToolFunctionGenerator
 
             config_path = Path(self._workdir) / ".agents/tools/mcp_client_config.json"
             config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -649,7 +649,7 @@ async def _prepared_with(grant, connectors, auth, pin):
 
 @pytest.mark.asyncio
 async def test_a_destination_the_relay_refuses_costs_no_credential_request():
-    from src.server.utils.egress_guard import pin_public_url
+    from src.utils.egress_guard import pin_public_url
 
     private = OrgConnector(
         id="c-in", name="inhouse", url="https://10.255.255.1/mcp", auth="shared",

@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 import httpx
 
 from ..backend import CrawlOutput
-from ..guard import GuardedAsyncTransport
+from src.utils.guarded_fetch import GuardedAsyncTransport
 
 logger = logging.getLogger(__name__)
 

@@ -26,9 +26,9 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from ptc_agent.core.sandbox.attach_only import for_every_acquire
-from ptc_agent.core.sandbox.migration import CURRENT_LAYOUT_VERSION
-from ptc_agent.core.sandbox.runtime import SandboxGoneError
+from harness.core.sandbox.attach_only import for_every_acquire
+from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
+from harness.core.sandbox.runtime import SandboxGoneError
 
 from src.server.services.computer_manager._types import ComputerBinding
 

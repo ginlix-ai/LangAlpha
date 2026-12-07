@@ -22,7 +22,7 @@ def _live_pools() -> Iterable[tuple[str, object]]:
     Imports are local: the pool modules pull in server services, and this
     module is imported by ``metrics``, which is imported almost everywhere.
     """
-    from src.server.services.workspace_status_pubsub import peek_status_pubsub_pool
+    from src.utils.cache.pubsub_pool import peek_status_pubsub_pool
     from src.utils.cache.redis_cache import peek_cache_pool
     from src.utils.cache.stream_pool import peek_stream_reader_pool
 

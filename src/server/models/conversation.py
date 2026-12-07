@@ -196,7 +196,7 @@ class WorkspaceThreadListItem(BaseModel):
             "workspace_id": "ws-abc123",
             "thread_index": 0,
             "current_status": "completed",
-            "msg_type": "ptc",
+            "msg_type": "agent",
             "title": "Tesla Stock Analysis",
             "platform": "market_view:TSLA",
             "is_shared": False,

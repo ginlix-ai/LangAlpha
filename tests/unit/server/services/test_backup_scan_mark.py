@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
+from harness.core.paths import SandboxLayout
 from src.server.services.persistence import backup, transfer
 from src.server.services.persistence.transfer import (
     SCAN_MARK_MARGIN_NS,

@@ -5,7 +5,7 @@
 import { edgeBlockOf } from '@/api/errors';
 import { authSessionCheck } from '@/lib/authResets';
 import { api } from '@/api/client';
-import type { ChartView } from '@/pages/MarketView/types/chartView';
+import { writePackContext, type PackRequestContext } from '@/packs/wire';
 import type { ArtifactCommentSendFields, CommentSend, WorkflowRunStatus } from '@/types/api';
 import type { CancelOutcome, HeldSteer } from '../cancelOutcome';
 import { bearerTokenOf, refreshAccessToken } from '@/lib/authToken';
@@ -102,8 +102,8 @@ export interface SendChatMessageOptions extends StreamTurnOptions {
   artifactComments?: CommentSend | null;
   /** Start this turn without the summary a cold thread would get first. */
   keepFullContext?: boolean;
-  /** What the charts beside the composer show, for the agent's snapshots. */
-  chartViews?: ChartView[] | null;
+  /** What the packs add to the body (a chart's view), each field as the body spells it. */
+  packContext?: PackRequestContext | null;
 }
 
 export type SendHitlResponseOptions = StreamTurnOptions;
@@ -152,7 +152,7 @@ export async function sendChatMessageStream(
     steerOnly = false,
     artifactComments = null,
     keepFullContext = false,
-    chartViews = null,
+    packContext = null,
   }: SendChatMessageOptions = {},
 ) {
   // For checkpoint replay (regenerate/retry), send empty messages
@@ -174,7 +174,7 @@ export async function sendChatMessageStream(
   if (additionalContext) {
     body.additional_context = additionalContext;
   }
-  if (chartViews?.length) body.chart_views = chartViews;
+  writePackContext(body, packContext);
   if (checkpointId) {
     body.checkpoint_id = checkpointId;
   }
@@ -207,7 +207,7 @@ export async function sendChatMessageStream(
  * checkpoint fetch, no fork/truncation. Streams the same SSE contract as a
  * normal send. `runId` names the failed run, so the server refuses it (409)
  * rather than retry a different turn's attempt. `additionalContext` and
- * `chartViews` are the failed send's, which the server uses only when that
+ * `packContext` are the failed send's, which the server uses only when that
  * message runs again.
  */
 export async function sendRetryStream(
@@ -223,7 +223,7 @@ export async function sendRetryStream(
   runId: string | null = null,
   additionalContext: Record<string, unknown>[] | null = null,
   keepFullContext = false,
-  chartViews: ChartView[] | null = null,
+  packContext: PackRequestContext | null = null,
 ) {
   const body: Record<string, unknown> = { workspace_id: workspaceId };
   if (llmModel) body.llm_model = llmModel;
@@ -232,7 +232,7 @@ export async function sendRetryStream(
   if (requestKey) body.request_key = requestKey;
   if (runId) body.run_id = runId;
   if (additionalContext) body.additional_context = additionalContext;
-  if (chartViews?.length) body.chart_views = chartViews;
+  writePackContext(body, packContext);
   if (keepFullContext) body.keep_full_context = true;
   return await postSSEStream(`/api/v1/threads/${threadId}/retry`, body, { onEvent, onRunIdResolved, signal });
 }
@@ -286,7 +286,7 @@ interface ThreadReportBackStatus {
   // only way a client that missed the wake discovers the turn. Optional: older
   // backends omit it.
   recent_report_back_run_ids?: string[];
-  // Live tail-subagent writers on a PTC thread (producer-undecided signal):
+  // Live tail-subagent writers on a thread (producer-undecided signal):
   // a task report-back only becomes `pending` once its subagent completes, so
   // while this list is non-empty an `idle` read must not be taken as drained.
   // Optional: older backends and a dispatching thread's slice omit it.
@@ -296,7 +296,7 @@ interface ThreadReportBackStatus {
   // names: their rows are there. Optional: older backends omit it.
   active_commands?: string[];
   // The dispatched threads still owed, oldest first; null when the read
-  // failed. [] can come with a pending report: a PTC thread's slice names the
+  // failed. [] can come with a pending report: a thread's slice names the
   // analysts its hand-offs went to but not its own subagents, and a thread in
   // a deleted workspace or another owner's has no label. Optional: older
   // backends omit it.
@@ -621,7 +621,7 @@ export function watchThread(
                 cleared?: boolean;
               };
               // PERSISTENT: do NOT cancel + return after the first wake — N
-              // dispatched PTCs wake separately, and a re-subscribe would lose
+              // dispatched analysts wake separately, and a re-subscribe would lose
               // wake #2+. Awaiting `onWorkflowStarted` (which blocks until that
               // run's stream finishes) naturally serializes the chain.
               await onWorkflowStarted({

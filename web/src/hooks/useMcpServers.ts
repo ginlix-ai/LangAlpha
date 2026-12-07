@@ -5,6 +5,9 @@ import { queryKeys } from '../lib/queryKeys';
 import { FAIL_FAST_OFFLINE } from '../lib/network';
 import { needsDiscoveryProbe, PROBE_KICK_WINDOW_MS } from '../pages/ChatAgent/components/mcp/mcpState';
 import { useAccount } from './useAccount';
+import { settledServerPacks, useServedPacks } from './useServerPacks';
+import { BROKERAGE_REGISTRY, offeredBrokerageRegistry } from '../lib/brokerageRegistry';
+import { BUILD_PACKS, type OfferedPacks } from '../packs/offered';
 import {
   getWorkspaceMcpServers,
   addWorkspaceMcpServer,
@@ -29,8 +32,7 @@ import {
   importMcpCatalogServers,
   disconnectMcpOauth,
   refreshMcpOauthSchemas,
-  getBrokerages,
-  setBrokerageEnabled,
+  type Brokerage,
   type CatalogServer,
   type CatalogServerList,
   type EffectiveServerList,
@@ -724,26 +726,42 @@ export function useRefreshMcpOauthSchemas() {
  * The shipped brokerage registry, as one query: the hook below renders it, and
  * a connect that has to know which vendor an address belongs to before it can
  * ask anything awaits the same query rather than reading an unanswered list as
- * "no vendor".
+ * "no vendor". A server that does not run the pack keeping the registry lists
+ * no vendors, answered here without a request.
  */
-export const brokeragesQuery = queryOptions({
-  queryKey: queryKeys.brokerages.list(),
-  // Read at call time, not when this module loads: every importer of this
-  // file would otherwise touch the API module just by importing it.
-  queryFn: () => getBrokerages(),
-  // What this build ships cannot change under a running page.
-  staleTime: Infinity,
-});
+export function brokeragesQuery(offered: OfferedPacks) {
+  const registry = offeredBrokerageRegistry(offered);
+  return queryOptions({
+    queryKey: registry ? queryKeys.brokerages.list() : queryKeys.brokerages.none(),
+    queryFn: (): Promise<Brokerage[]> => (registry ? registry.list() : Promise.resolve([])),
+    // A running server's list does not change; whether it keeps one is the key.
+    staleTime: Infinity,
+  });
+}
 
+/** The registry for a connect, once the server has said which packs it runs. */
+export async function fetchBrokerages(queryClient: QueryClient): Promise<Brokerage[]> {
+  return queryClient.fetchQuery(brokeragesQuery(await settledServerPacks(queryClient)));
+}
+
+/**
+ * The list as a surface draws it: settled in the app, and the build's packs on
+ * a page that reads no features (a shared thread), where a stored tool row
+ * still names its broker.
+ */
 export function useBrokerages() {
-  return useQuery(brokeragesQuery);
+  const offered = useServedPacks();
+  return useQuery({ ...brokeragesQuery(offered ?? BUILD_PACKS), enabled: offered !== undefined });
 }
 
 export function useToggleBrokerage() {
   const queryClient = useQueryClient();
   return useMutation({
+    // Only a vendor the registry listed has a switch, so the build keeps one.
     mutationFn: ({ name, enabled }: { name: string; enabled: boolean }) =>
-      setBrokerageEnabled(name, enabled),
+      BROKERAGE_REGISTRY
+        ? BROKERAGE_REGISTRY.setEnabled(name, enabled)
+        : Promise.reject(new Error('This build keeps no brokerage registry')),
     // The shared catalog radius, not just the MCP keys: this writes a catalog
     // row, and a plugin card lists the rows it still owns.
     onSuccess: () => invalidateMcpFanout(queryClient),

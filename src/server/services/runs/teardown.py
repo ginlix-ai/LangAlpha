@@ -15,7 +15,7 @@ from typing import Any, Awaitable, Callable
 
 from langgraph.channels import DeltaChannel
 
-from ptc_agent.agent.middleware.background_subagent.registry import CANCEL_UNWIND_TIMEOUT
+from harness.agent.middleware.background_subagent.registry import CANCEL_UNWIND_TIMEOUT
 from src.config.settings import (
     get_checkpoint_flush_timeout,
     get_stop_drain_timeout,

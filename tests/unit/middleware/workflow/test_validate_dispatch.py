@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from ptc_agent.agent.middleware.background_subagent.workflow.validation import (
+from harness.agent.middleware.background_subagent.workflow.validation import (
     DispatchValidationError,
     compose_child_prompt,
     parse_schema_result,

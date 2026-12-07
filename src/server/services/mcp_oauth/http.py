@@ -16,7 +16,7 @@ import asyncio
 
 import httpx2
 
-from src.server.utils.egress_guard import (
+from src.utils.egress_guard import (
     EgressBlockedError,
     PinnedTarget,
     pin_public_url,

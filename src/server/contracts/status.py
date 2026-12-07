@@ -14,6 +14,8 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Optional
 
+from harness.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
+
 # The public vocabulary is a PARTITION, not a list: every status is live
 # (still owed to the user), terminal (settled), or one of the two singletons —
 # `interrupted` (awaits input) and `idle` (the no-run placeholder).
@@ -32,18 +34,6 @@ PUBLIC_STATUSES = frozenset(
 # subagent_runs) import it, and the migration CHECK constraints are
 # test-bound to it, so a new outcome cannot land in one store only.
 TERMINAL_STATUSES = ("completed", "interrupted", "error", "cancelled")
-
-# Task-run outcomes that owe the user a report-back. One notification policy,
-# imported by every site that decides *whether a run is owed one*: the outbox
-# producer (subagent_runs.finalize_task_run), its drainer nudge, and the
-# ledger-path TaskOutput reply that settles the obligation. Errors report: a
-# failure the user never hears about is a silently lost task. Cancelled
-# doesn't: cancellation is intentful and its UX is the cancel act itself.
-#
-# Not the same set as "may be stamped delivered" — mark_result_delivered
-# admits any terminal status, because reporting a stop to the agent is a
-# delivery too (it is what keeps the sweep from re-announcing the task).
-REPORT_BACK_STATUSES = ("completed", "error")
 
 # Run-row spellings, for SQL that must classify without calling `to_public`.
 # ⚠️ Run rows persist `error`; `failed` exists only downstream of `to_public`
@@ -195,26 +185,12 @@ def bills_subagents(row: Optional[dict[str, Any]]) -> bool:
     return bool(row) and (row.get("status") in COLLECTED_ENDINGS or asked_for(row))
 
 
-# The credit gate's two wire spellings, declared rather than derived. Both are
-# matched outside Python — the resume query filters on them in SQL and the
-# stream reducer compares the error type in TypeScript — so neither may follow
-# a class name: a rename would silently stop the resume from finding anything
-# and the stopped task from ever reading as stopped. The frontend mirrors
-# CREDIT_STOP_ERROR_TYPE by hand in web/src/types/sse.ts, like the status
-# families above — change here first, then the mirror.
-INTERRUPT_REASON_CREDIT_PAUSE = "credit_pause"
-CREDIT_STOP_ERROR_TYPE = "credit_stop"
-
 # A graceful restart stops each running turn and each running subagent run so
-# the next process can resume them: the turn's row carries the metadata key,
-# the subagent run's failure the error type. The resume reads both from the
-# ledger, so neither may follow a name in code.
+# the next process can resume them: the turn's row carries this metadata key,
+# the subagent run's failure the agent's ``RESTART_STOP_ERROR_TYPE``
+# (``harness/agent/wire.py``). The resume reads both from the ledger, so
+# neither may follow a name in code.
 RESTART_INTERRUPTED_META = "interrupted_by_restart"
-RESTART_STOP_ERROR_TYPE = "restart"
-# The main agent's stop of its own subagent (``Task(action="stop")``), stamped
-# with the cancel intent as the run's failure: unlike the user's stop, it
-# leaves the task to be resumed.
-AGENT_STOP_ERROR_TYPE = "agent_stop"
 # What came of the main agent's stop of a task, the reply it is given.
 TaskStopOutcome = Literal[
     "stopped", "stopping", "already_stopped", "already_finished", "not_found"

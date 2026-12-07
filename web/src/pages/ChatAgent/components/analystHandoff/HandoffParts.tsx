@@ -175,7 +175,7 @@ export function HandoffAction({
         onClick={onSeeReport}
         className={cn(ACTION, 'relative z-10 shrink-0 cursor-pointer whitespace-nowrap rounded-sm underline-offset-2 hover:underline')}
       >
-        {t('chat.ptcCard.seeReport')}
+        {t('chat.analystCard.seeReport')}
       </button>
     );
   }
@@ -186,7 +186,7 @@ export function HandoffAction({
       aria-hidden
       className="inline-flex h-6 shrink-0 items-center whitespace-nowrap rounded-full border border-(--color-border-default) bg-(--color-bg-card) px-[11px] text-xs font-medium text-(--color-text-primary)"
     >
-      {t('chat.ptcCard.answer')}
+      {t('chat.analystCard.answer')}
     </span>
   );
 }

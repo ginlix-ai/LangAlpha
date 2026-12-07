@@ -16,7 +16,7 @@ import asyncssh
 from asyncssh.kex import get_kex_algs
 from psycopg import AsyncConnection
 
-from ptc_agent.core.sandbox.providers._ssh_connect import (
+from harness.core.sandbox.providers._ssh_connect import (
     GATEWAY_DIALER,
     GATEWAY_NOT_CONNECTED,
     GATEWAY_PAIRED_ELSEWHERE,
@@ -26,7 +26,7 @@ from src.config.logging_config import configure_logging
 from src.config.settings import get_conversation_pool_max
 from src.observability.event_log import write_event
 from src.server.database import ssh_tunnels as tunnels_db
-from src.server.database.encryption import encryption_configured
+from src.config.encryption import encryption_configured
 from src.server.database.pool import get_db_connection, get_or_create_pool
 from src.server.ssh_gateway import admission
 from src.server.ssh_gateway.admission import Admission
@@ -919,13 +919,28 @@ def _raise_open_file_limit() -> None:
     # An unlimited hard limit means macOS, which caps files per process with a
     # sysctl instead; a native run there keeps the soft limit it was started
     # with (raise it with ulimit -n). The container's hard limit is a number.
-    if hard == resource.RLIM_INFINITY or soft >= hard:
-        return
-    try:
-        resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
-    except (ValueError, OSError):
-        return  # a hard limit above what the kernel allows one process
-    logger.info("Raised the open file limit from %d to %d", soft, hard)
+    if hard != resource.RLIM_INFINITY and soft < hard:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+        except (ValueError, OSError):
+            pass  # a hard limit above what the kernel allows one process
+        else:
+            logger.info("Raised the open file limit from %d to %d", soft, hard)
+            soft = hard
+    # Below this the cap on logins waiting at once shrinks with the limit
+    # (admission.unchecked_slots), and the tunnels up share what is left. A
+    # container runtime sets the hard limit, so only its configuration raises it.
+    wanted = 4 * admission.MAX_UNCHECKED_CONNECTIONS
+    if soft != resource.RLIM_INFINITY and soft < wanted:
+        logger.warning(
+            "The open file limit is %d, under the %d the gateway is sized for: it "
+            "takes %d logins waiting at once instead of %d, and the tunnels up "
+            "share the rest; raise the nofile limit its container starts with",
+            soft,
+            wanted,
+            admission.unchecked_slots(),
+            admission.MAX_UNCHECKED_CONNECTIONS,
+        )
 
 
 def main() -> None:

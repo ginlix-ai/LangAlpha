@@ -14,7 +14,7 @@ const at = (place: Place): ViewSpec => ({ place, lens: null });
 const frame = (spec: ViewSpec, query = '', chosenId: string | null = null): Frame => ({ spec, query, chosenId, lead: null });
 const root = (query = '', chosenId: string | null = null) => frame(ROOT, query, chosenId);
 const specs = (frames: readonly Frame[]) => frames.map((entry) => entry.spec);
-const tickers: Lens = { kind: 'ticker', symbol: 'NVDA', via: 'drill' };
+const tickers: Lens = { term: 'NVDA', of: 'tickers', via: 'drill' };
 
 describe('typeInto', () => {
   it('turns a leading $ at the top level into the tickers chip, the rest the query', () => {
@@ -35,11 +35,11 @@ describe('typeInto', () => {
 });
 
 describe('typeInto, for every prefix', () => {
-  const kinds = Object.keys(PREFIXES) as Kind[];
+  const kinds = [...PREFIXES.keys()];
 
   it('makes each prefix typed first at the top level its chip, alone or with words, typed or pasted', () => {
     for (const kind of kinds) {
-      const char = PREFIXES[kind];
+      const char = PREFIXES.get(kind)!;
       expect(typeInto(ROOT, char)).toEqual({ enter: kind, text: '' });
       expect(typeInto(ROOT, `${char}nvda margins`)).toEqual({ enter: kind, text: 'nvda margins' });
       expect(typeInto(ROOT, `  ${char} nvda`)).toEqual({ enter: kind, text: 'nvda' });
@@ -48,7 +48,7 @@ describe('typeInto, for every prefix', () => {
   });
 
   it('keeps a prefix after the first word as text, and leading spaces with no prefix as typed', () => {
-    for (const char of Object.values(PREFIXES)) expect(typeInto(ROOT, `nvda ${char}x`)).toEqual({ enter: null, text: `nvda ${char}x` });
+    for (const char of PREFIXES.values()) expect(typeInto(ROOT, `nvda ${char}x`)).toEqual({ enter: null, text: `nvda ${char}x` });
     expect(typeInto(ROOT, '  nvda')).toEqual({ enter: null, text: '  nvda' });
   });
 

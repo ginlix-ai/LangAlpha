@@ -23,8 +23,8 @@ async def read_context_parts(thread_id: str, *, user_id: str | None = None) -> d
     is not running, which a panel does not start (``attach_only``); or the
     agent compacts nothing.
     """
-    from ptc_agent.agent.middleware.compaction import NoCompaction
-    from ptc_agent.core.sandbox.attach_only import SandboxNotRunning
+    from harness.agent.middleware.compaction import NoCompaction
+    from harness.core.sandbox.attach_only import SandboxNotRunning
     from src.server.handlers.thread_maintenance import _compaction_config, _thread_agent
     from src.server.services.computer_manager import attach_only
 

@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
-from ptc_agent.core.sandbox.runtime import SandboxHostUnavailableError
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from harness.core.sandbox.runtime import SandboxHostUnavailableError
 from src.server.services import computer_start_failure as sf
 
 OWNER = "3cd2aabcfce04ecf83f69a2e2952866c"

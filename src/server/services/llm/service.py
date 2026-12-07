@@ -36,7 +36,7 @@ from typing import Any, Literal, Type, TypeVar
 
 from pydantic import BaseModel
 
-from ptc_agent.config.agent import CredentialSource
+from harness.config.agent import CredentialSource
 from src.llms.api_call import make_api_call
 from src.llms.llm import create_llm
 from .config import resolve_llm_config, slot_model

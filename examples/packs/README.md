@@ -1,0 +1,90 @@
+# Sample pack
+
+`example/` is a pack kept outside `src/packs` to copy from: a reading list the
+agent adds pages to and the user reads. It shows each place a pack reaches:
+
+- `pack.py`: the pack, with its routes, what it keeps of a user and its file
+  in the profile folder.
+- `agent.py`: the tool, a line of prompt guidance in a slot
+  (`prompts/slots/`), the agent's focus, and the plugin bundle it ships.
+- `plugins/example_reading/`: that bundle, a skill. A bundle in a pack's own
+  `plugins/` folder is the pack's, and the pack's agent part names it.
+- `reading_list.py`: rows in the server's LangGraph store, so the pack needs
+  no table or migration (a pack that needs tables keeps their migrations in
+  its own folder: `src/packs/MIGRATIONS.md`). Each add or delete tells the
+  user's open tabs with the pack's own feed event,
+  `example.reading_list_changed`.
+- `routes.py`: the list's routes. An add past the list's limit is refused
+  with the pack's own code, `example.list_full`.
+- `credential.py`: a credential kind, `example_reader`, which an operator's
+  built-in MCP server names in its `auth` to have the egress relay send each
+  user's own token on every call. It lends a token for listing the server's
+  tools, or leaves the server awaiting one, marks a token refused when the
+  service says so inside a normal answer or answers a plain 401 (once the
+  relay's own probe with that token is refused too), and then refuses that
+  user's next call with how they renew it. `reader_store.py` keeps the
+  tokens in a file at `EXAMPLE_READER_STORE` (a real kind reads its table on
+  every call), and stores one from the command line. A server naming the kind where the pack
+  does not run stops the config load.
+- `tenant.py`: an argument source, `example_tenant`, which the same server
+  names in its `host_arguments` (`{tenant: example_tenant}`) to have the relay
+  write each user's own tenant into every call's `tenant` argument. The model
+  never sees the parameter, and a user in no tenant is refused before
+  anything is dialled. The tenant is kept on the user's row in the same file,
+  put there from the command line.
+- `audience.py`: an audience source, `example_roles`, which the same server
+  names as its audience's `role_source`
+  (`audience: {roles: [reader], role_source: example_roles}`) to be offered
+  only to users holding the `reader` role. A user without it has no tool,
+  wrapper or doc for the server, and the relay refuses their calls to it. The
+  roles are kept on the user's row in the same file, given and taken from the
+  command line (`main` in `audience.py`, whose docstring has the command),
+  which bumps the user's MCP config version so the change reaches their next
+  turn.
+- `caller.py`: a caller value, `example_tenant_name`, which the same server
+  names in its `identity_headers` (`{X-Reader-Tenant: example_tenant_name}`,
+  beside the base's `{X-Caller-Id: user_id}`) to have the relay tell the
+  service, under that header, which tenant each request is for. Nothing the
+  computer or the config sends reaches the service under that name. A user
+  in no tenant (None) goes without the header; a tenant name a header cannot
+  carry refuses the call, as a store that cannot be read does.
+
+A pack's tests read what the relay would do through
+`src/server/pack_api/relay.py`: the headers a call carries (`wire_headers`),
+the arguments it forwards (`filled_arguments`), and whether a user is
+offered a server (`admits`).
+
+A pack imports the server only through `src/server/pack_api/`, the harness
+only through its public modules (`PUBLIC_MODULES` in `src/harness/__init__.py`)
+and no other pack; `tests/unit/test_layer_boundaries.py` holds this sample to
+that. `src/packs/CONTRACT.txt` lists everything those surfaces offer.
+
+The web side of the sample is `web/examples/packs/example/`.
+
+## Running it
+
+The server finds the pack where `config.yaml` names its root and runs it where
+the pack list names it:
+
+```yaml
+pack_roots:
+  - examples/packs
+packs:
+  - example
+```
+
+The web build takes the same two as `VITE_PACK_ROOTS`, folders under `web/`
+(`src/packs,examples/packs`), and `VITE_PACKS` (`example`).
+`cd web && pnpm build:example` builds the app with the sample pack alone, into
+`web/dist-example/`.
+
+A root must be inside the backend image to be found there: the image copies
+`src/`, `plugins/` and the folders `deploy/Dockerfile.backend` lists, so a
+deployment with a root of its own adds it to the image.
+
+Its tests run with the root and the pack named:
+
+```bash
+LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example \
+  uv run pytest tests/unit/packs/example
+```

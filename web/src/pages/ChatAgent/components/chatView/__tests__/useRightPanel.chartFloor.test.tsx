@@ -53,7 +53,7 @@ describe('the chart tab floor', () => {
 
   it('holds the divider at the floor while the chart is in front, and frees it once it is not', () => {
     const result = open();
-    act(() => result.current.handleOpenChart({ symbol: 'GOOGL' }));
+    act(() => result.current.handleOpenPackTab({ kind: 'pack', packKind: 'chart', ask: { symbol: 'GOOGL' } }));
     act(() => result.current.handleActiveTabKindChange('chart'));
     expect(result.current.rightPanelWidth).toBe(850);
 

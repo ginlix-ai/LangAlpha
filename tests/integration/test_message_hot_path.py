@@ -1,4 +1,4 @@
-"""Integration tests for PTC message hot path — cold and warm session paths.
+"""Integration tests for the agent's message hot path: cold and warm session paths.
 
 Exercises WorkspaceManager session resolution with real PostgreSQL and a
 real sandbox provider (Daytona in CI, memory locally).  Verifies that:
@@ -27,8 +27,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import pytest_asyncio
 
-from ptc_agent.config.agent import AgentConfig, SkillsConfig
-from ptc_agent.config.core import (
+from harness.config.agent import AgentConfig, SkillsConfig
+from harness.config.core import (
     DaytonaConfig,
     FilesystemConfig,
     LoggingConfig,
@@ -36,7 +36,7 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.session import SessionManager
+from harness.core.session import SessionManager
 from tests.computer_manager_patch import cm_patch
 from tests.integration.conftest import requested_sandbox_providers
 
@@ -145,7 +145,7 @@ def _patch_create_provider(sandbox_base_dir):
 
     provider = MemoryProvider(base_dir=sandbox_base_dir)
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=provider,
     ):
         yield provider
@@ -355,7 +355,7 @@ class TestColdWarmSessionPath:
         # Cooldown skips unchanged assets only when the project config exists.
         # The empty-server fixture must install one too; otherwise acquisition
         # correctly performs self-healing, independently of the cooldown timer.
-        from ptc_agent.core.project_context import ProjectContext
+        from harness.core.project_context import ProjectContext
 
         await initial.sandbox._install_tool_modules(
             project=ProjectContext(ws_id, binding.dir_name or ""),

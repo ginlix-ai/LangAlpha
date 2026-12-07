@@ -19,14 +19,14 @@ from fastapi import HTTPException, Request
 from fastapi.responses import Response
 
 
-from ptc_agent.agent.backends.db_json_route import DbJsonRoute
-from ptc_agent.agent.filesystem_routes import USER_DATA_ROUTES, route_for
-from ptc_agent.core.paths import (
+from src.server.agent_files.db_json_route import DbJsonRoute
+from src.server.agent_files.routes import USER_DATA_ROUTES, route_for
+from harness.core.paths import (
     USER_DATA_DIRS,
     SandboxLayout,
     logged_path,
 )
-from ptc_agent.core.sandbox.runtime import STREAM_CHUNK_BYTES
+from harness.core.sandbox.runtime import STREAM_CHUNK_BYTES
 from src.server.database.shared_workspaces import is_holder
 from src.server.database.blob_keys import RELAY_MAX_BYTES
 from src.server.database.workspace import get_workspace as db_get_workspace
@@ -48,7 +48,7 @@ from src.server.services.workspace_files import (
     previous_dir_names_of,
     to_client_path,
 )
-from src.server.utils.error_sanitization import single_line
+from src.utils.error_text import single_line
 from src.server.utils.http_headers import content_disposition
 
 logger = logging.getLogger(__name__)

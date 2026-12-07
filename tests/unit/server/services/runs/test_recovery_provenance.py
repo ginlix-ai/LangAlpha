@@ -281,7 +281,7 @@ async def test_a_lost_run_is_finalized_with_its_saved_messages_durations():
     finalize = AsyncMock(return_value=SimpleNamespace(applied=True, run={}))
     with (
         patch(
-            "src.server.app.setup.checkpointer",
+            "src.server.runtime.checkpointer",
             SimpleNamespace(aget_tuple=AsyncMock(return_value=tip)),
         ),
         patch(

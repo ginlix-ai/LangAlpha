@@ -38,7 +38,7 @@ def _row(**overrides):
         "conversation_thread_id": "t-1",
         "workspace_id": "ws-1",
         "current_status": "completed",
-        "msg_type": "ptc",
+        "msg_type": "agent",
         "thread_index": 0,
         "title": "Test Thread",
         "subagents_allowed": True,
@@ -210,7 +210,7 @@ async def test_create_hands_the_switch_to_the_insert_and_reports_the_row(extra, 
     assert resp.json()["subagents_allowed"] is named
     # The insert owns the producer; the response reports what it stored.
     assert "msg_type" not in create.await_args.kwargs
-    assert resp.json()["msg_type"] == "ptc"
+    assert resp.json()["msg_type"] == "agent"
 
 
 # ---------------------------------------------------------------------------

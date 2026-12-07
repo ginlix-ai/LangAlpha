@@ -29,12 +29,15 @@ from typing import TYPE_CHECKING, Any, Protocol
 import anyio
 from fastapi import HTTPException
 
-from ptc_agent.agent.provenance.trace import RelayedSource
+from harness.agent.provenance.trace import RelayedSource
+from harness.config.core import MAX_RELAY_TIMEOUT_S
 from src.server.database.metered_vendor_calls import mark_job, release, reserve
 from src.server.database.relayed_sources import stage
 from src.server.dependencies.principal import CALL_HEADER
 from src.server.dependencies.usage_limits import spendable_credits
-from src.server.services.egress import Dispatch, RelayError, RelayRejection, header
+from src.server.services.egress.errors import Dispatch, RelayError, RelayRejection
+from src.server.services.egress.caller_identity import without_caller
+from src.server.services.egress.naming import header
 from src.server.services.egress.jsonrpc import is_tool_error, tool_result
 from src.server.services.livefs import outcomes
 from src.server.services.metered_charges import settle_call, user_credits
@@ -184,9 +187,18 @@ def _detach(work, tool: str) -> asyncio.Task:
 
 
 # Waits between retries of a failed release. A hold left in place is charged
-# at its estimate once stale (``metered_vendor_calls._STALE_HOLD``, 5
-# minutes), so the retries end well inside that.
+# at its estimate once stale (``STALE_HOLD_S``), which is sized past them.
 _RELEASE_RETRY_S = (0.5, 2.0, 8.0, 30.0)
+
+#: How old a hold is before the turn-start sweep charges it at its estimate.
+#: It outlasts everything that may still settle or free it: the longest a call
+#: runs (the longest built-in limit, counted from before its hold is written),
+#: the route's wait for its recording, a free call's release retries, and a
+#: minute for the writes behind them, which run past the route's wait bounded
+#: only by the pool. Never under the five minutes it has been.
+STALE_HOLD_S = max(
+    300.0, MAX_RELAY_TIMEOUT_S + _FINISH_BUDGET_S + sum(_RELEASE_RETRY_S) + 60.0
+)
 
 
 async def _release_free(hold_id: int, tool: str) -> None:
@@ -482,9 +494,10 @@ async def admit(prepared: PreparedRelay, headers: Mapping[str, str]) -> MeteredC
     returns a call, the route owns its hold and must ``finish`` it.
     """
     grant, canonical = prepared.grant, prepared.canonical
-    if prepared.platform is None or canonical.method != "tools/call":
+    account = prepared.platform.account if prepared.platform is not None else None
+    if account is None or canonical.method != "tools/call":
         return None
-    meter = prepared.platform.account.meter
+    meter = account.meter
     tool, arguments = canonical.tool_name or "", canonical.arguments or {}
     if not meter.is_paid(tool):
         return None
@@ -494,6 +507,8 @@ async def admit(prepared: PreparedRelay, headers: Mapping[str, str]) -> MeteredC
     unavailable = RelayRejection(
         503, RelayError.CREDIT_CHECK_UNAVAILABLE, _UNAVAILABLE, retry_after=30
     )
+    # The catalog is kept for every user, so it is read naming no one.
+    catalog_headers = without_caller(prepared.platform.config, prepared.credential.headers)
     # Unpriced, every call would be charged nothing and the balance would
     # bound nothing, while the vendor bills the deployment for each.
     per_unit = user_credits(meter, 1)
@@ -510,7 +525,7 @@ async def admit(prepared: PreparedRelay, headers: Mapping[str, str]) -> MeteredC
     spendable, catalog = await asyncio.gather(
         spendable_for_paid_calls(grant["user_id"]),
         meter.load_catalog(
-            tool, arguments, url=grant["destination_url"], headers=prepared.credential.headers
+            tool, arguments, url=grant["destination_url"], headers=catalog_headers
         ),
         return_exceptions=True,
     )

@@ -11,12 +11,12 @@ import { clockTime, relativeTime, shortMonthDay } from '@/lib/format';
 import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
 import { NewsFeedConfigSchema } from '../framework/configSchemas';
-import { useWidgetContextExport } from '../framework/contextSnapshot';
+import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
 import {
   serializeNewsItemsToMarkdown,
-  wrapWidgetContext,
   type NewsArticleDetail,
 } from '../framework/snapshotSerializers';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { buildNewsArticleSnapshot } from '../../utils/newsArticleFetch';
 import { isWithinDateRange, type NewsDateRange, type NewsSentimentItem } from '../../utils/newsItem';
 import { RowAttachButton } from '../../components/RowAttachButton';

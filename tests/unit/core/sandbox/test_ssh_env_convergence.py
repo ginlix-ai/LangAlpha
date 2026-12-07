@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     FilesystemConfig,
     LoggingConfig,
@@ -20,10 +20,10 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.sandbox import mcp_setup
-from ptc_agent.core.sandbox.providers.ssh_runtime import SSHRuntime
-from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
-from ptc_agent.core.sandbox.runtime import ExecResult, RuntimeState
+from harness.core.sandbox import mcp_setup
+from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
+from harness.core.sandbox.sandbox import Sandbox
+from harness.core.sandbox.runtime import ExecResult, RuntimeState
 from tests.unit.core.sandbox.fake_provider import fake_provider
 
 ROOT = "/home/u/langalpha"
@@ -54,9 +54,9 @@ async def test_a_reconnect_replaces_the_supervisor_only_when_the_env_changed(cha
         filesystem=FilesystemConfig(),
     )
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider", return_value=provider
+        "harness.core.sandbox.sandbox.create_provider", return_value=provider
     ):
-        sandbox = PTCSandbox(config)
+        sandbox = Sandbox(config)
     sandbox._start_internal_mcp_servers = AsyncMock(return_value=None)
 
     await sandbox.reconnect("sb-1")

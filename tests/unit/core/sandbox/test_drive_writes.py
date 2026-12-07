@@ -12,8 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.core.sandbox.livefs_runtime import drive_writes
-from ptc_agent.core.sandbox.livefs_runtime.drive_writes import Pending, Writes
+from harness.core.sandbox.livefs_runtime import drive_writes
+from harness.core.sandbox.livefs_runtime.drive_writes import Pending, Writes
 
 
 def _full_after(monkeypatch, room: int) -> None:
@@ -49,7 +49,7 @@ def test_notices_go_in_bodies_under_the_servers_cap(tmp_path, monkeypatch):
     a JSON body, and every one reaches the server."""
     import json
 
-    from ptc_agent.core.sandbox.livefs_runtime import drive_notices
+    from harness.core.sandbox.livefs_runtime import drive_notices
 
     notices = drive_notices.Notices(str(tmp_path / "notices.jsonl"))
     for i in range(400):
@@ -71,8 +71,8 @@ def test_notices_go_in_bodies_under_the_servers_cap(tmp_path, monkeypatch):
 
 
 def test_a_name_that_is_not_utf8_is_refused_before_the_server(tmp_path):
-    from ptc_agent.core.sandbox.livefs_runtime.drive_names import Names
-    from ptc_agent.core.sandbox.livefs_runtime.drive_tree import Space
+    from harness.core.sandbox.livefs_runtime.drive_names import Names
+    from harness.core.sandbox.livefs_runtime.drive_tree import Space
 
     names = Names([Space("personal", "personal", "s1")], threading.Lock())
     with pytest.raises(OSError) as raised:
@@ -126,7 +126,7 @@ def test_a_record_whose_description_cannot_be_read_now_is_kept(tmp_path):
     """Taking up a dead daemon's record, a description that fails to read
     for a reason other than its absence leaves the record for a later look:
     its data may be the only copy of an edit."""
-    from ptc_agent.core.sandbox.livefs_runtime.drive_journal import Journal
+    from harness.core.sandbox.livefs_runtime.drive_journal import Journal
 
     journal = Journal(str(tmp_path / "journal"))
     record = journal.new_id()
@@ -158,7 +158,7 @@ def _half_writes(monkeypatch, module) -> None:
 
 
 def test_a_large_head_copied_short_is_copied_whole(tmp_path, monkeypatch):
-    from ptc_agent.core.sandbox.livefs_runtime import drive_disk, drive_reads
+    from harness.core.sandbox.livefs_runtime import drive_disk, drive_reads
 
     data = os.urandom(3 * drive_reads.COPY_CHUNK + 5)
     fake = SimpleNamespace(read_version=lambda space, entry, n, at: data[at : at + n])
@@ -170,8 +170,8 @@ def test_a_large_head_copied_short_is_copied_whole(tmp_path, monkeypatch):
 
 
 def test_a_small_head_copied_short_is_copied_whole(tmp_path, monkeypatch):
-    from ptc_agent.core.sandbox.livefs_runtime import drive_disk
-    from ptc_agent.core.sandbox.livefs_runtime.drive_journal import Journal
+    from harness.core.sandbox.livefs_runtime import drive_disk
+    from harness.core.sandbox.livefs_runtime.drive_journal import Journal
 
     journal = Journal(str(tmp_path / "journal"))
     names = SimpleNamespace(start_writing=lambda path, p: None)
@@ -196,7 +196,7 @@ def test_a_write_that_fits_is_taken_though_its_padding_does_not(tmp_path):
 
 
 def test_a_notice_queue_that_fails_part_way_through_a_read_is_left_whole(tmp_path, monkeypatch):
-    from ptc_agent.core.sandbox.livefs_runtime import drive_notices
+    from harness.core.sandbox.livefs_runtime import drive_notices
 
     notices = drive_notices.Notices(str(tmp_path / "notices.jsonl"))
     notices.add("unsaved", "c1", "personal", "a.txt")

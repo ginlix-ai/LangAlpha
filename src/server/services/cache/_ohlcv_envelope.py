@@ -16,7 +16,7 @@ from market_protocol import to_canonical
 from market_protocol.enums import AssetClass, PriceTreatment, Tier
 from market_protocol.intervals import schema_for_legacy
 from src.data_client.instrument_clock import clock_for
-from src.utils.market_hours import current_trading_date, interval_seconds
+from src.packs.finance.market_hours import current_trading_date, interval_seconds
 
 _ET = ZoneInfo("America/New_York")
 

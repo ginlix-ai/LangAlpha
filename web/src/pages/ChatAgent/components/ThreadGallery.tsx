@@ -499,7 +499,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
       setRenameModal({ isOpen: false, thread: null });
     } catch (err: unknown) {
       console.error('Error renaming thread:', err);
-      setRenameError(apiErrorReason(err) ?? t('thread.failedRenameThread'));
+      setRenameError(apiErrorReason(err, t) ?? t('thread.failedRenameThread'));
       // Keep modal open so user can see the error
     } finally {
       setIsRenaming(false);

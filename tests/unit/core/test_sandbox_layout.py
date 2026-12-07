@@ -18,8 +18,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.core.sandbox import path_resolution as _paths
-from ptc_agent.core.paths import (
+from harness.core.sandbox import path_resolution as _paths
+from harness.core.paths import (
     AGENT_SYSTEM_DIRS,
     BACKUP_EXCLUDE_DIRS,
     COMPUTER_ROOT_ENTRIES,
@@ -30,8 +30,8 @@ from ptc_agent.core.paths import (
     WorkspaceLayout,
     workspace_root,
 )
-from ptc_agent.core.path_fold import resolve_agent_path
-from ptc_agent.core.project_context import (
+from harness.core.path_fold import resolve_agent_path
+from harness.core.project_context import (
     ProjectContext,
     current_project,
     require_project,
@@ -508,7 +508,7 @@ class TestProjectContext:
 
 
 def _fake_workspace(sandbox):
-    """``PTCSandbox.workspace``, which is how path resolution reaches the folder.
+    """``Sandbox.workspace``, which is how path resolution reaches the folder.
 
     Mirrored rather than stubbed to a constant: the ambient-project fallback is
     what makes a call outside a turn resolve against the whole computer, and
@@ -663,7 +663,7 @@ class TestTraversalContainment:
             )
         )
         sandbox.workspace = _fake_workspace(sandbox)
-        # The delegators PTCSandbox exposes; the validators reach back through them.
+        # The delegators Sandbox exposes; the validators reach back through them.
         sandbox.normalize_path = lambda path, project=None: _paths.normalize_path(
             sandbox, path, project
         )
@@ -1054,7 +1054,7 @@ class TestPreviousFolderPaths:
 
 
 def ctx_var_reset(token: contextvars.Token) -> None:
-    from ptc_agent.core import project_context
+    from harness.core import project_context
 
     project_context._current.reset(token)
 
@@ -1073,7 +1073,7 @@ class TestSandboxResidentCopies:
     transcribed constants. These hold the transcriptions equal to the object."""
 
     def test_mcp_client_runtime_fallbacks(self):
-        from ptc_agent.core.sandbox import mcp_client_runtime as runtime
+        from harness.core.sandbox import mcp_client_runtime as runtime
 
         layout = SandboxLayout.default()
         assert runtime._DEFAULT_ROOT == layout.root
@@ -1082,7 +1082,7 @@ class TestSandboxResidentCopies:
             assert value == getattr(SandboxLayout, name), name
 
     def test_generated_client_config_carries_both_tiers(self):
-        from ptc_agent.core.tool_generator import ToolFunctionGenerator
+        from harness.core.tool_generator import ToolFunctionGenerator
 
         cfg = ToolFunctionGenerator().generate_client_config([], working_dir="/srv/box")
         assert cfg["working_dir"] == "/srv/box"
@@ -1092,7 +1092,7 @@ class TestSandboxResidentCopies:
     def test_generated_client_resolves_paths_from_the_emitted_layout(self):
         # End to end: the epilogue the host emits must drive the runtime's
         # paths, not the runtime's own fallbacks.
-        from ptc_agent.core.tool_generator import ToolFunctionGenerator
+        from harness.core.tool_generator import ToolFunctionGenerator
 
         source = ToolFunctionGenerator().generate_mcp_client_code(
             [], working_dir="/srv/box"
@@ -1114,17 +1114,17 @@ class TestSandboxResidentCopies:
         assert str(mcp_client.TOKEN_FILE) == SandboxLayout.default().mcp_tokens
 
     def test_transfer_runtime_pack_dir(self):
-        from ptc_agent.core.sandbox import wsfiles_transfer_runtime
+        from harness.core.sandbox import wsfiles_transfer_runtime
 
         assert wsfiles_transfer_runtime._PACK_DIR == SandboxLayout.PACKS_DIR
 
 
 class TestConfigLiterals:
-    """The config package sits below ptc_agent.core in the import graph, so a
+    """The config package sits below harness.core in the import graph, so a
     few field defaults are spelled out rather than imported. Pinned here."""
 
     def test_filesystem_and_docker_defaults(self):
-        from ptc_agent.config.core import DockerConfig, FilesystemConfig
+        from harness.config.core import DockerConfig, FilesystemConfig
 
         layout = SandboxLayout.default()
         fs = FilesystemConfig()
@@ -1194,7 +1194,7 @@ class TestGeneratedFrontendModule:
 
 
 def test_computer_roots_leads_with_the_own_root_and_dedupes_the_stock_ones():
-    from ptc_agent.core.paths import SANDBOX_ROOTS, computer_roots
+    from harness.core.paths import SANDBOX_ROOTS, computer_roots
 
     stock = tuple(sorted(SANDBOX_ROOTS, key=len, reverse=True))
     assert computer_roots(None) == computer_roots("/") == computer_roots("") == stock

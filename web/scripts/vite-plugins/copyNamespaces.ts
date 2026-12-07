@@ -43,15 +43,29 @@ type AstNode = { type: string; [key: string]: unknown };
 const isNode = (v: unknown): v is AstNode => typeof v === 'object' && v !== null && typeof (v as AstNode).type === 'string';
 const stringValue = (n: unknown) => (isNode(n) && n.type === 'Literal' && typeof n.value === 'string' ? n.value : null);
 
+/** A list's names, through spreads of a literal list or of a define that holds
+ *  one (a pack's `__PACK_COPY_*__`, which the bundler replaces only after this
+ *  plugin has read the module). */
+function namesIn(list: AstNode, defines: ReadonlyMap<string, string[]>): string[] {
+  return (list.elements as unknown[]).flatMap((element) => {
+    const name = stringValue(element);
+    if (name !== null) return [name];
+    if (!isNode(element) || element.type !== 'SpreadElement' || !isNode(element.argument)) return [];
+    const spread = element.argument;
+    if (spread.type === 'ArrayExpression') return namesIn(spread, defines);
+    return spread.type === 'Identifier' ? defines.get(spread.name as string) ?? [] : [];
+  });
+}
+
 /** Each `import('...')` in a module and the namespaces it loads with: the
  *  list of the `withCopy(load, [...])` whose loader holds it, else none. */
-function importsWithCopy(code: string): { spec: string; copy: string[] }[] {
+function importsWithCopy(code: string, defines: ReadonlyMap<string, string[]>): { spec: string; copy: string[] }[] {
   const found: { spec: string; copy: string[] }[] = [];
   const walk = (node: AstNode, copy: string[]) => {
     const [load, list] = node.type === 'CallExpression' && isNode(node.callee) && node.callee.name === 'withCopy'
       ? node.arguments as unknown[] : [];
     if (isNode(load) && isNode(list) && list.type === 'ArrayExpression') {
-      walk(load, (list.elements as unknown[]).map(stringValue).filter((ns) => ns !== null));
+      walk(load, namesIn(list, defines));
       return;
     }
     const spec = node.type === 'ImportExpression' ? stringValue(node.source) : null;
@@ -64,21 +78,38 @@ function importsWithCopy(code: string): { spec: string; copy: string[] }[] {
   return found;
 }
 
-export function copyNamespaces(localesDir: string): Plugin {
-  const dir = path.resolve(localesDir);
+/** `localesDirs`: base's `src/locales` first, then each selected pack's `locales`,
+ *  whose folders are the namespaces (a pack's `+<ns>` fragments merge into base's). */
+export function copyNamespaces(localesDirs: readonly string[]): Plugin {
+  const dirs = localesDirs.map((dir) => path.resolve(dir));
   /** Each deferred namespace and a pattern for its keys in emitted code. */
   let readers = new Map<string, RegExp>();
+  /** The `copy.json` that lists a pack's namespace where base spreads it in. */
+  const packCopy = new Map<string, string>();
   /** Per importing module: namespaces each specifier is loaded with. */
   const listed = new Map<string, Map<string, string[]>>();
+  /** Defines whose value is a list of names, which a `withCopy` list may spread. */
+  const lists = new Map<string, string[]>();
 
   return {
     name: 'la-copy-namespaces',
     apply: 'build',
+    configResolved(config) {
+      for (const [name, value] of Object.entries(config.define ?? {})) {
+        if (typeof value !== 'string' || !value.startsWith('[')) continue;
+        const parsed: unknown = JSON.parse(value);
+        if (Array.isArray(parsed) && parsed.every((ns) => typeof ns === 'string')) lists.set(name, parsed);
+      }
+    },
     buildStart() {
       readers = new Map();
-      for (const ns of fs.readdirSync(dir)) {
-        if (!fs.existsSync(path.join(dir, ns, 'en-US.json'))) continue;
-        readers.set(ns, new RegExp(`["'\`]${ns}:(?:[\\w$]|\\$\\{)`));
+      packCopy.clear();
+      for (const [i, dir] of dirs.entries()) {
+        for (const ns of fs.readdirSync(dir)) {
+          if (ns.startsWith('+') || !fs.existsSync(path.join(dir, ns, 'en-US.json'))) continue;
+          readers.set(ns, new RegExp(`["'\`]${ns}:(?:[\\w$]|\\$\\{)`));
+          if (i > 0) packCopy.set(ns, path.relative(process.cwd(), path.join(dir, 'copy.json')));
+        }
       }
     },
     async transform(code, id) {
@@ -88,7 +119,7 @@ export function copyNamespaces(localesDir: string): Plugin {
       // What every import of a target loads with it: the namespaces all of
       // them agree on, so a bare import beside a wrapped one counts as none.
       const bySpec = new Map<string, string[]>();
-      for (const { spec, copy } of importsWithCopy(code)) {
+      for (const { spec, copy } of importsWithCopy(code, lists)) {
         const resolved = await this.resolve(spec, id);
         if (!resolved) continue;
         const prior = bySpec.get(resolved.id);
@@ -153,7 +184,7 @@ export function copyNamespaces(localesDir: string): Plugin {
             const info = this.getModuleInfo(id);
             if (!info) continue;
             for (const target of info.dynamicallyImportedIds) {
-              if (path.dirname(target).startsWith(dir)) continue;
+              if (dirs.some((dir) => path.dirname(target).startsWith(dir))) continue;
               const into = chunkOf.get(target);
               if (!into) continue;
               const copy = listed.get(id)?.get(target) ?? [];
@@ -165,7 +196,8 @@ export function copyNamespaces(localesDir: string): Plugin {
               for (const ns of needs.filter((n) => !copy.includes(n))) {
                 problems.push(
                   `${site} reaches "${ns}" (${readersOf(into, ns).join(', ')}) without loading it; `
-                  + `list it: withCopy(() => import(...), [..., '${ns}'])`,
+                  + `list it: withCopy(() => import(...), [..., '${ns}'])`
+                  + (packCopy.has(ns) ? `, or in base code give the list's __PACK_COPY_*__ site '${ns}' in ${packCopy.get(ns)}` : ''),
                 );
               }
               // Only a warning: a namespace read by code one host mode keeps

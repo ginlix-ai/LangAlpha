@@ -12,9 +12,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.packs.finance import user_data as finance_user_data
 from src.server.services import onboarding
 
 USER = "user-1"
+#: A stock held or watched is finance's to keep.
+finance = pytest.mark.pack("finance")
 
 
 @contextmanager
@@ -30,15 +33,15 @@ def _account(prefs, *, completed=False, watchlist_items=0, holdings=0):
         patch.object(onboarding.user_db, "get_user_preferences", new=AsyncMock(return_value=prefs)),
         patch.object(onboarding.user_db, "update_user", new=AsyncMock()) as update,
         patch.object(
-            onboarding.watchlist_db, "get_user_watchlists", new=AsyncMock(return_value=watchlists)
+            finance_user_data.watchlist_db, "get_user_watchlists", new=AsyncMock(return_value=watchlists)
         ),
         patch.object(
-            onboarding.watchlist_db,
+            finance_user_data.watchlist_db,
             "get_watchlist_items",
             new=AsyncMock(return_value=[{}] * watchlist_items),
         ),
         patch.object(
-            onboarding.portfolio_db, "get_user_portfolio", new=AsyncMock(return_value=[{}] * holdings)
+            finance_user_data.portfolio_db, "get_user_portfolio", new=AsyncMock(return_value=[{}] * holdings)
         ),
     ):
         yield update
@@ -51,6 +54,17 @@ async def test_a_submitted_form_completes_onboarding_without_a_stock():
     update.assert_awaited_once_with(user_id=USER, onboarding_completed=True)
 
 
+@pytest.mark.asyncio
+async def test_the_rule_from_before_the_form_completes_with_what_a_pack_keeps():
+    with (
+        _account({"risk_preference": {"risk_tolerance": "moderate"}}) as update,
+        patch.object(onboarding.user_data_parts, "holds_any", new=AsyncMock(return_value=True)),
+    ):
+        assert await onboarding.maybe_complete_onboarding(USER) is True
+    update.assert_awaited_once_with(user_id=USER, onboarding_completed=True)
+
+
+@finance
 @pytest.mark.asyncio
 async def test_the_rule_from_before_the_form_still_completes_with_a_stock():
     with _account({"risk_preference": {"risk_tolerance": "moderate"}}, holdings=1) as update:
@@ -73,6 +87,10 @@ async def test_a_risk_level_the_form_never_offers_is_not_a_submitted_form():
         assert await onboarding.maybe_complete_onboarding(USER) is False
     update.assert_not_awaited()
 
+
+@finance
+@pytest.mark.asyncio
+async def test_a_risk_level_the_form_never_offers_completes_by_the_old_rule():
     with _account({"risk_preference": {"risk_level": "medium"}}, watchlist_items=2) as update:
         assert await onboarding.maybe_complete_onboarding(USER) is True
     update.assert_awaited_once_with(user_id=USER, onboarding_completed=True)

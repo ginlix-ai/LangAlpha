@@ -24,9 +24,9 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Literal
 
-from ptc_agent.core.claude_code_clis import CLIS_DEFAULT, CLIS_MAX, CliCount, agents, default_clis
-from ptc_agent.config.agent import Admitted
-from ptc_agent.core.sandbox.providers import MACHINE_KINDS
+from harness.core.claude_code_clis import CLIS_DEFAULT, CLIS_MAX, CliCount, agents, default_clis
+from harness.config.agent import Admitted
+from harness.core.sandbox.providers import MACHINE_KINDS
 from src.config.settings import get_claude_code_config
 from src.llms.claude_code import backend_available, rows_available
 from src.server.database.claude_code_hosted import (
@@ -461,7 +461,7 @@ async def cloud_placement(
             return await own_cli_computer(user_id, conn=conn)
         return Refused("needs_own_computer")
     if runs_in == "worker":
-        from ptc_agent.core.claude_code_managed import local_managed
+        from harness.core.claude_code_managed import local_managed
 
         if await local_managed():
             return Refused("policy_blocked", hosted=state)

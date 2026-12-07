@@ -21,15 +21,15 @@ from types import SimpleNamespace
 import anyio
 import pytest
 
-from ptc_agent.agent.middleware.skills.lock import (
+from harness.agent.middleware.skills.lock import (
     MANAGED_SOURCE_TYPE,
     is_shared_tier,
 )
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import skill_sync
-from ptc_agent.core.sandbox.retry import async_retry_with_backoff
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
-from ptc_agent.core.sandbox.tree_upload import TreeUploadError
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import skill_sync
+from harness.core.sandbox.retry import async_retry_with_backoff
+from harness.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.tree_upload import TreeUploadError
 from tests.unit.restored_overlay import archive, python3_on_path
 
 ROOT = "/home/workspace"

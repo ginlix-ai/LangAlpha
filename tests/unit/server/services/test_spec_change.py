@@ -18,7 +18,7 @@ import pytest
 from fastapi import HTTPException
 
 from src.server.models.computer import ComputerStatus
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     ComputerBusyError,
     DiskTooSmallError,
     MachineBusyError,

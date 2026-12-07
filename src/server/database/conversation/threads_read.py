@@ -8,7 +8,7 @@ from typing import Optional, List, Dict, Any, Tuple
 
 from psycopg.rows import dict_row
 
-from ptc_agent.core.paths import ARCHIVE_SCOPED_THREAD_DIRS
+from harness.core.paths import ARCHIVE_SCOPED_THREAD_DIRS
 from src.server.contracts.status import (
     RAW_LIVE_STATUSES,
     RAW_TERMINAL_SNAPSHOT_STATUSES,

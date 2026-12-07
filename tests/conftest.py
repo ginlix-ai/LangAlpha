@@ -5,7 +5,14 @@ Provides mock database connections, test FastAPI app builder,
 and sample data factories.
 """
 
-pytest_plugins = ["tests.integration.sandbox.metrics.conftest"]
+pytest_plugins = [
+    "tests.integration.sandbox.metrics.conftest",
+    # deploy, without_finance, installing, hosting, alone: running other
+    # packs, parts or hosts.
+    "tests.unit.packs.deployment",
+    # sample_feature: a feature of the test's own in the catalog.
+    "tests.unit.config.catalog",
+]
 
 import inspect
 import os
@@ -33,6 +40,39 @@ if os.environ.get("LANGALPHA_TEST_TRACING") != "1":
 # never layers a gitignored overlay such as ``config.development.yaml`` over
 # the committed YAML: tests run on the configuration CI runs on.
 os.environ["APP_ENV"] = ""
+
+# LANGALPHA_TEST_PACKS runs the session as a deployment of other packs: a
+# comma-separated list, empty for none; unset leaves config.yaml's list. It
+# is set before anything loads the packs, since some state is built from them
+# at import, so it holds for the whole session and in every xdist worker,
+# which inherit the variable and run this file again. Tests marked
+# ``pack(...)`` with a pack it leaves out are skipped
+# (``tests/unit/packs/deployment.py``).
+# LANGALPHA_TEST_PACK_ROOTS adds pack roots the same way, comma-separated
+# folders relative to the repository, in place of config.yaml's pack_roots:
+# ``LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example``
+# runs the sample pack.
+_test_pack_roots = os.environ.get("LANGALPHA_TEST_PACK_ROOTS")
+if _test_pack_roots is not None:
+    import src.config.pack_roots as _pack_roots  # noqa: E402
+
+    _session_roots = _pack_roots.roots_named(_test_pack_roots)
+    _pack_roots.pack_roots = lambda: _session_roots
+
+_test_packs = os.environ.get("LANGALPHA_TEST_PACKS")
+if _test_packs is not None:
+    import src.packs as _packs  # noqa: E402
+
+    _session_packs = tuple(name.strip() for name in _test_packs.split(",") if name.strip())
+    _packs.get_packs = lambda: _session_packs
+    _packs.load_packs.cache_clear()
+
+# Tests build the agent the server builds: with what the configured packs add
+# to it, and the server as its host. A test of the agent alone installs
+# nothing for its own duration.
+from src.server.agent_runtime import install_agent_runtime  # noqa: E402
+
+install_agent_runtime()
 
 
 # ---------------------------------------------------------------------------
@@ -106,7 +146,7 @@ def create_test_app(*routers) -> FastAPI:
     """
     Create a minimal FastAPI app with given routers, no lifespan.
 
-    - No real DB/Redis/Daytona init (avoids setup.py lifespan)
+    - No real DB/Redis/Daytona init (avoids the app's lifespan)
     - Auth bypassed: get_current_user_id returns "test-user-123"
     - Rate limits bypassed: ComputerLimitCheck passthrough, and every turn
       admitted (``pin_chat_limit``)

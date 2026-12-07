@@ -59,3 +59,11 @@ def test_a_blank_sec_switch_fails_since_blank_turned_sec_reads_off(monkeypatch):
 def test_the_new_name_alone_passes(monkeypatch):
     monkeypatch.setenv("LANGALPHA_DATA_TEST_VAR", "http://data")
     _refuse_renamed(RENAMED)
+
+
+def test_the_config_file_setting_under_its_former_name_fails(monkeypatch):
+    for name in (*RENAMED_SETTINGS, *RENAMED_SETTINGS.values()):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PTC_CONFIG_FILE", "/srv/agent_config.yaml")
+    with pytest.raises(RuntimeError, match="PTC_CONFIG_FILE was renamed to LANGALPHA_CONFIG_FILE"):
+        _refuse_renamed(RENAMED_SETTINGS)

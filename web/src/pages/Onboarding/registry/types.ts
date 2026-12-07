@@ -1,7 +1,8 @@
 /**
  * A versioned feature announcement. Drives the "What's New" modal only — copy
- * is i18n keys under `onboarding.announce.*`. Adding one = this object + i18n
- * keys; no engine changes.
+ * is i18n keys under `onboarding.announce.*`. Adding one = this object (in
+ * `registry/announcements.ts` or a pack's onboarding slot) + i18n keys; no engine
+ * changes.
  */
 export interface AnnouncementDef {
   /** Stable identifier (React keys, analytics). Unseen-ness is version-granular. */
@@ -20,30 +21,28 @@ export interface AnnouncementDef {
 }
 
 /**
- * Illustration scene rendered in the intro modal's visual panel. Implemented
- * in `engine/introScenes/index.ts` — the Record there is typed against this union,
- * so adding an id without a scene is a compile error.
+ * Illustration scene rendered in the intro modal's visual panel: one of
+ * base's, implemented in `engine/introScenes/index.ts` (its table is checked
+ * against this union, so adding an id without a scene is a compile error), or
+ * a pack's, from its `introScenes` slot.
  */
-export type IntroVisualId =
+export type BaseIntroVisualId =
   | 'twoModes'
   | 'workspaceGrid'
   | 'chiefOfStaffAnswer'
-  | 'ptcSandbox'
+  | 'analystThread'
   | 'shareThread'
   | 'createWorkspace'
   | 'filePanel'
-  | 'chartPanel'
   | 'memory'
   | 'memo'
-  | 'dashboardGrid'
-  | 'dashboardCustomize'
-  | 'dashboardAttach'
-  | 'marketAsk'
-  | 'marketDraw'
   | 'automationTrigger'
   | 'automationAsk'
   | 'automationFeed'
   | 'automationDelivery';
+
+/** A step whose visual no scene is registered for is dropped from its intro. */
+export type IntroVisualId = BaseIntroVisualId | (string & {});
 
 /**
  * One stage of a page intro. Its copy is `<intro id>.<step id>.title` and
@@ -116,3 +115,20 @@ export interface GettingStartedTaskDef {
 }
 
 export type DoneSignal = 'hasWorkspace' | 'onboardingCompleted' | 'thisMacAdded' | 'inDesktopApp';
+
+/** What a welcome flow reads to decide whether a visit opens it by itself. */
+export interface AutoOpenInput {
+  /** Where the visit landed. */
+  pathname: string;
+  /**
+   * The onboarding engine had never run for this account when this session's
+   * preferences loaded: no `firstRunAt` stamp yet. That stamp lands on the
+   * first visit, so this is what makes it the first.
+   */
+  firstRun: boolean;
+  onboardingCompleted: boolean;
+  welcomeSkippedAt: number | null;
+  /** The account's `created_at`, as the server sent it. */
+  createdAt: unknown;
+  now: number;
+}

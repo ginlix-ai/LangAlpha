@@ -1,6 +1,6 @@
 """Integration tests for the sandbox's preview server methods.
 
-A real PTCSandbox on MemoryProvider: start/stop/logs for preview servers. The
+A real Sandbox on MemoryProvider: start/stop/logs for preview servers. The
 legacy ``/api/v1/preview`` redirect never touches a sandbox, so its tests are
 unit tests (``tests/unit/core/sandbox/test_preview.py``).
 """
@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 import pytest_asyncio
 
-from ptc_agent.core.sandbox.runtime import SessionCommandResult
+from harness.core.sandbox.runtime import SessionCommandResult
 from tests.integration.sandbox.conftest import _make_core_config
 from tests.integration.sandbox.memory_provider import MemoryProvider
 
@@ -41,16 +41,16 @@ def sandbox_base_dir(tmp_path):
 
 @pytest_asyncio.fixture
 async def sandbox(sandbox_base_dir):
-    """Self-contained PTCSandbox backed by MemoryProvider."""
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    """Self-contained Sandbox backed by MemoryProvider."""
+    from harness.core.sandbox.sandbox import Sandbox
 
     provider = MemoryProvider(base_dir=sandbox_base_dir)
     config = _make_core_config(working_directory=sandbox_base_dir)
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=provider,
     ):
-        sb = PTCSandbox(config)
+        sb = Sandbox(config)
         await sb.setup_sandbox_workspace(dir_name=TEST_PROJECT.dir_name)
         actual_work_dir = await sb.runtime.fetch_working_dir()
         sb.config.filesystem.working_directory = actual_work_dir
@@ -68,7 +68,7 @@ async def sandbox(sandbox_base_dir):
 
 
 class TestStartPreviewServer:
-    """PTCSandbox.start_preview_server with MemoryProvider.
+    """Sandbox.start_preview_server with MemoryProvider.
 
     MemoryProvider's runtime does not implement sessions (raises
     NotImplementedError), so we mock the session methods on the runtime
@@ -161,7 +161,7 @@ class TestStartPreviewServer:
 
 
 class TestStopPreviewServer:
-    """PTCSandbox.stop_preview_server with mocked runtime sessions."""
+    """Sandbox.stop_preview_server with mocked runtime sessions."""
 
     async def test_stop_deletes_session_and_cleans_up(self, sandbox):
         """Stopping a preview server deletes the session and removes tracking."""
@@ -197,7 +197,7 @@ class TestStopPreviewServer:
 
 
 class TestGetPreviewServerLogs:
-    """PTCSandbox.get_preview_server_logs with mocked runtime sessions."""
+    """Sandbox.get_preview_server_logs with mocked runtime sessions."""
 
     async def test_logs_for_running_server(self, sandbox):
         """Get logs for a running preview server."""

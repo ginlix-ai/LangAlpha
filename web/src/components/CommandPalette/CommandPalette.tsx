@@ -35,9 +35,10 @@ interface CommandPaletteProps {
 
 /**
  * The ⌘K command palette: one field that finds threads, what was said in
- * them, files, tickers, workspaces, skills, pages, settings and actions, and
- * hands what was typed to the agent. A prefix typed first narrows it to one
- * kind (`$ / # " @ >`), and Tab on a workspace or thread to that place.
+ * them, files, workspaces, skills, pages, settings, actions and each pack's
+ * kinds (a ticker), and hands what was typed to the agent. A prefix typed
+ * first narrows it to one kind (`/ # " @ >`, and a pack's own), and Tab on a
+ * workspace or thread to that place.
  * Pinned near the top so it grows downward without the field moving.
  */
 export default function CommandPalette({ open, onClose, typed, returnFocus }: CommandPaletteProps) {
@@ -150,13 +151,14 @@ function PaletteBody({ open, onClose, typed, archiveThread }: BodyProps) {
     return (wait.id ? flat.find((item) => item.id === wait.id) : flat[0])?.actions[0];
   };
   const perform = (action: PaletteAction) => performAction(action, dispatch, onClose);
-  // Enter on the first row waits for rows that may still arrive above it (the
-  // chart a typed ticker most likely means, a thread it names), then an action
-  // that starts a thread waits out the place's lookup. Then it runs on this
-  // render's rows, unless the palette closed meanwhile (it stays mounted for
-  // its exit). Every action that runs closes the palette, so a wait fires at
-  // most once an open. A wait on a server that may only add rows above Ask
-  // lasts SERVER_LEAD_WAIT_MS at most, then takes the row that leads.
+  // Enter on the first row waits for rows that may still arrive above it
+  // (what a pack's kind says the words most likely name, a thread they
+  // name), then an action that starts a thread waits out the place's lookup.
+  // Then it runs on this render's rows, unless the palette closed meanwhile
+  // (it stays mounted for its exit). Every action that runs closes the
+  // palette, so a wait fires at most once an open. A wait on a server that
+  // may only add rows above Ask lasts SERVER_LEAD_WAIT_MS at most, then takes
+  // the row that leads.
   const mustWait = (wait: Wait) => {
     const action = target(wait);
     const rowsComing = view.rowsPending || (view.serverMayLead && !(waitedOut && wait === waiting));
@@ -299,7 +301,7 @@ function PaletteBody({ open, onClose, typed, archiveThread }: BodyProps) {
     : undefined;
   // An edit names only what it does: the field holds its value, not a search.
   const chips = editing ? [editing.label] : scopeChips(scopeOf(frames), t);
-  const rowName = actionsOf ? (actionsOf.symbol ?? actionsOf.title) : null;
+  const rowName = actionsOf ? (actionsOf.lead ?? actionsOf.title) : null;
   const trailing = editing ? null : (rowName ?? (drilled && spec.lens ? lensLabel(spec.lens, t) : null));
   const paneTarget = (actionsOf ?? active)?.preview ?? view.preview?.fallback;
 

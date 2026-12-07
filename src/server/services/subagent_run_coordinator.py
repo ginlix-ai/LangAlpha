@@ -6,7 +6,7 @@ registry (`registry.run_ledger`, same injection pattern as
 ledger; this owns what it doesn't: predecessor resolution for resume chains,
 the v2 per-run stream's lane_open/run_end anchors (STREAM_CONTRACT_V2.md),
 and the best-effort final checkpoint pin. Admission failures surface as
-TaskRunRejected (defined next to the registry so ptc_agent code can catch it
+TaskRunRejected (defined next to the registry so harness code can catch it
 without importing server modules).
 """
 
@@ -16,11 +16,12 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-from ptc_agent.agent.middleware.background_subagent.registry import TaskRunRejected
-from ptc_agent.config.agent import RunModel
+from harness.agent.middleware.background_subagent.registry import TaskRunRejected
+from harness.config.agent import RunModel
 
 from src.server.contracts.run_times import epoch_ms
-from src.server.contracts.status import REPORT_BACK_STATUSES, TaskStopOutcome
+from harness.agent.wire import REPORT_BACK_STATUSES
+from src.server.contracts.status import TaskStopOutcome
 from src.server.database import replay_facts as facts_db
 from src.server.database.runs import subagent_runs as sr_db
 
@@ -366,9 +367,9 @@ class SubagentRunCoordinator:
                 # drainer so a tail completion notifies promptly instead of
                 # riding the poll interval. Best-effort — the job is durable.
                 try:
-                    from src.server.services.hook_outbox import HookOutboxDrainer
+                    from src.server.ports.outbox import nudge
 
-                    HookOutboxDrainer.get_instance().nudge()
+                    nudge()
                 except Exception:
                     pass
         return result
@@ -414,7 +415,7 @@ class SubagentRunCoordinator:
         )
 
     async def mark_result_delivered(self, task_run_id: str) -> bool:
-        """Boundary adapter: ptc_agent consumers reach the ledger only
+        """Boundary adapter: harness consumers reach the ledger only
         through this injected port, never via server DB imports."""
         return await sr_db.mark_result_delivered(task_run_id)
 
@@ -463,7 +464,7 @@ class SubagentRunCoordinator:
 
     async def request_task_run_cancel(self, task_run_id: str) -> Dict[str, Any]:
         """Durable cancel intent, thread-scoped (boundary adapter — binds
-        this thread's id for ptc_agent consumers of the injected port).
+        this thread's id for harness consumers of the injected port).
         Stamped before the local writer is signalled so a worker that dies
         mid-unwind recovers as `cancelled`, not `worker_lost`. Idempotent; a
         row that settled first makes this a no-op (terminal is immutable)."""
@@ -484,9 +485,9 @@ class SubagentRunCoordinator:
     async def _read_task_checkpoint_tip(self, task_id: str) -> Optional[str]:
         """Best-effort final pin: the task namespace's checkpoint tip."""
         try:
-            from src.server.app import setup
+            from src.server import runtime
 
-            saver = setup.checkpointer
+            saver = runtime.checkpointer
             if saver is None:
                 return None
             cp = await saver.aget_tuple(

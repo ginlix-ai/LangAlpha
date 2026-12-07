@@ -156,6 +156,38 @@ module_log_levels:
 allowed_origins:
   - "*"
 
+# Packs: the product areas this deployment runs, each a folder with a pack.py
+# in src/packs/ or in a pack root below, loaded in this order. A deployment
+# lists the packs it runs; an empty list runs none, and leaving the key out
+# runs finance.
+packs:
+  - finance
+
+# Pack roots: more folders to find packs in, relative to the repository, after
+# src/packs/. Leaving the key out finds packs in src/packs/ alone. A root must
+# be inside the backend image to be found there: the image copies src/,
+# plugins/ and the folders deploy/Dockerfile.backend lists, so a deployment
+# with a root of its own adds it to the image. The sample pack, `example`, is
+# found with:
+# pack_roots:
+#   - examples/packs
+
+# Product: the name people read, the agent's first sentence about itself, and
+# the product's pages. A block that leaves out name runs as LangAlpha, each key
+# it leaves out taking LangAlpha's value, as leaving the block out does. A
+# block with another name gives its own identity and has only the pages its
+# links list. LangAlpha's values, for reference:
+# product:
+#   name: LangAlpha         # none of { } " \ $ ` or a control character
+#   identity: "You are LangAlpha Agent, created by Ginlix AI."
+#   links:                  # http:// or https:// URLs. null for no pages; a
+#                           # link null, or left out under another name, for
+#                           # a page the product does not have
+#     docs: https://docs.langalpha.ai
+#     download: https://langalpha.ai/download
+#   opening: null           # the app's path to open on, starting with one /;
+#                           # null leaves it to the packs
+
 
 # =============================================================================
 # BACKGROUND EXECUTION CONFIGURATION
@@ -329,7 +361,7 @@ thread_search:
 
 # RunWorkflow programmatic subagent orchestration
 workflow:
-  enabled: true                  # Expose the RunWorkflow tool to the PTC main agent
+  enabled: true                  # Expose the RunWorkflow tool to the main agent
   memory_limit_mb: 128           # QuickJS heap limit per workflow run (MB)
   cpu_budget_s: 30.0             # Continuous-JS interrupt budget; host awaits excluded (seconds)
   schema_max_bytes: 4096         # Max serialized dispatch schema size (bytes)

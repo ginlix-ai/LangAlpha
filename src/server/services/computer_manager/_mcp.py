@@ -10,13 +10,13 @@ from dataclasses import replace
 from types import MappingProxyType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.core.mcp_sanitize import is_untrusted_server
-from ptc_agent.core.project_context import ProjectContext
-from ptc_agent.core.session import Session
+from harness.core.mcp_sanitize import is_untrusted_server
+from harness.core.project_context import ProjectContext
+from harness.core.session import Session
 
 from src.server.services.mcp_tool_split import build_direct_entries
 from src.server.services.org_connectors import current_org_digest
-from src.server.services.trading_rule import trading_rule
+from src.server.services.turn_profile import pack_turn_profile
 from src.server.services.egress.session_binding import (
     maybe_remint_egress_jwt,
     RelayBind,
@@ -24,7 +24,7 @@ from src.server.services.egress.session_binding import (
 )
 
 if TYPE_CHECKING:
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.session_lock import await_settled
@@ -38,6 +38,7 @@ from src.server.services.computer_manager._types import (
     ComputerBinding,
     MachineTarget,
     WorkspaceToolView,
+    builtin_without,
 )
 from src.server.services.user_skills.reconcile import (
     SkillSaved,
@@ -78,7 +79,7 @@ class McpSecretsMixin:
     async def _settle_vault(
         self,
         user_id: str,
-        sandbox: "PTCSandbox",
+        sandbox: "Sandbox",
         secrets: dict[str, str],
         fingerprint: str,
         *,
@@ -93,7 +94,7 @@ class McpSecretsMixin:
         as new as anything an earlier writer decrypted, and every commit also
         pushes, so the file converges on the committed vault.
         """
-        from ptc_agent.core.sandbox.assets import publish_vault_secrets
+        from harness.core.sandbox.assets import publish_vault_secrets
         from src.server.database.user_vault_secrets import (
             get_user_vault_fingerprint,
             get_user_vault_snapshot,
@@ -124,7 +125,7 @@ class McpSecretsMixin:
 
         No busy guard or eviction is needed for this non-destructive work. Failures
         propagate, and slow-path acquisitions retry using the session generation."""
-        from ptc_agent.core.sandbox.platform_secrets import (
+        from harness.core.sandbox.platform_secrets import (
             PlatformSecretReplacementRequired,
             platform_secrets_active,
         )
@@ -177,7 +178,7 @@ class McpSecretsMixin:
         longer names is skipped: mutation fan-outs report no failure, and the
         version bump drives convergence there. Returns the computers reached.
         """
-        sandboxes: dict[str, "PTCSandbox"] = {}
+        sandboxes: dict[str, "Sandbox"] = {}
         for workspace_id in workspace_ids:
             computer_id = self._live_session_computer(workspace_id)
             if computer_id is None or computer_id in sandboxes:
@@ -291,7 +292,7 @@ class McpSecretsMixin:
 
         await _each(self._revoke_data_token(computer_id), cli_tokens.revoke(computer_id))
 
-    # Cache resolution on the session so create_agent performs no per-turn DB
+    # Cache resolution on the session so the agent's build performs no per-turn DB
     # resolution. Check mcp_config_version on the post-cooldown read; discovery
     # must stay off the turn and outside the workspace lock.
 
@@ -310,6 +311,8 @@ class McpSecretsMixin:
         sandbox = session.sandbox
         if sandbox is None:
             return None
+        if user_id:
+            self._machine(binding.computer_id).owner_id = user_id
         workspace_id = binding.workspace_id
         prior = self._workspace_tool_view(binding.computer_id, workspace_id, session)
         if prior is None:
@@ -396,16 +399,18 @@ class McpSecretsMixin:
             if prior is not None:
                 self._mirror_tool_view_on_session(session, prior)
             else:
-                session.mcp_registry = session._builtin_mcp_registry
+                session.mcp_registry = builtin_without(
+                    session._builtin_mcp_registry, resolved.hidden_builtin_names
+                )
                 session.mcp_tool_summary = None
                 session.direct_mcp_tools = {}
-                session.trading_rule = None
+                session.turn_profile = None
                 session.egress_binding = None
                 session.mcp_config_version = None
                 session.mcp_config_workspace_id = None
                 session.mcp_settled_servers = set()
                 if session.sandbox is not None:
-                    session.sandbox.mcp_registry = session._builtin_mcp_registry
+                    session.sandbox.mcp_registry = session.mcp_registry
             self._machine(binding.computer_id).resolve_superseded.add(workspace_id)
             return None
         if egress_bind is not RelayBind.APPLIED:
@@ -454,8 +459,8 @@ class McpSecretsMixin:
         server set. Without user servers, preserve the built-in registry identity.
         workspace_id names the project this composite is for: the session is cached
         per machine, so its own label is whichever sibling built it."""
-        from ptc_agent.core.mcp_registry import build_composite_registry
-        from ptc_agent.agent.prompts.formatter import (
+        from harness.core.mcp_registry import build_composite_registry
+        from harness.agent.prompts.formatter import (
             build_tool_summary_from_registry,
         )
 
@@ -504,7 +509,7 @@ class McpSecretsMixin:
             builtin_registry,
             untrusted_servers,
             tool_schemas,
-            resolved.disabled_builtin_names,
+            resolved.hidden_builtin_names,
         )
 
         try:
@@ -519,10 +524,15 @@ class McpSecretsMixin:
             mcp_tool_summary=tool_summary,
             direct_mcp_tools=MappingProxyType(dict(direct_mcp_tools)),
             egress_binding=egress_binding,
-            mcp_config_version=resolved.version,
+            # A built-in may be withheld only because its audience source did
+            # not answer: such a set serves this turn, and is resolved again at
+            # the next acquire rather than kept until the version moves.
+            mcp_config_version=(
+                None if getattr(resolved, "_audience_unknown", False) is True else resolved.version
+            ),
             mcp_servers=tuple(resolved.servers),
             mcp_settled_servers=frozenset(settled),
-            trading_rule=trading_rule(resolved),
+            turn_profile=pack_turn_profile(resolved),
             org_digest=getattr(resolved, "org_digest", ""),
         )
         self._mirror_tool_view_on_session(session, view)
@@ -534,7 +544,7 @@ class McpSecretsMixin:
         session.mcp_registry = view.mcp_registry
         session.mcp_tool_summary = view.mcp_tool_summary
         session.direct_mcp_tools = dict(view.direct_mcp_tools)
-        session.trading_rule = view.trading_rule
+        session.turn_profile = view.turn_profile
         session.egress_binding = view.egress_binding
         session.mcp_config_version = view.mcp_config_version
         session.mcp_config_workspace_id = view.workspace_id
@@ -587,7 +597,7 @@ class McpSecretsMixin:
     ) -> None:
         """Keep the up-to-30s stdio cold start off the turn and workspace lock.
 
-        Mid-turn composite swaps are safe: create_agent reads at turn start, so new
+        Mid-turn composite swaps are safe: the agent's build reads at turn start, so new
         tools appear at most one turn later."""
         if not servers:
             return

@@ -18,16 +18,16 @@ from typing import Any
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent import task_actions
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent import task_actions
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTask,
     BackgroundTaskRegistry,
 )
-from ptc_agent.agent.middleware.background_subagent.spawn import (
+from harness.agent.middleware.background_subagent.spawn import (
     SpawnStoppedError,
     TaskRunRefused,
 )
-from ptc_agent.config.agent import TaskAsk
+from harness.config.agent import TaskAsk
 
 
 class _RefusingMiddleware:

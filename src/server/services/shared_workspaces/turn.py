@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.transcript.sender import MemberSender
+from harness.agent.transcript.sender import MemberSender
 from src.server.contracts.turn_kinds import posted_by_server
 from src.server.database import shared_workspaces as db
 from src.server.database.conversation.senders import stamp_thread_creator

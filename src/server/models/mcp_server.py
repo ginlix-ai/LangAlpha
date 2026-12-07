@@ -22,14 +22,21 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
-from dataclasses import asdict, dataclass, field as dataclass_field
+from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime
 from typing import Any, Literal, Optional
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, ValidationError, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from ptc_agent.core.mcp_sanitize import VAULT_REF_RE
+from harness.core.mcp_sanitize import VAULT_REF_RE
+from src.utils.hosts import canonical_host, idna_editions_differ
+from src.server.contracts.tool_binding_words import (
+    carried_bindings,
+    carried_preset,
+    read_bindings,
+    read_preset,
+)
 from src.server.database.mcp_oauth import ConnectionStatus
 from src.server.models.mcp_names import (
     DESCRIPTION_MAX,
@@ -38,13 +45,8 @@ from src.server.models.mcp_names import (
     PY_KEYWORDS,
     RUNTIME_MODULE,
 )
-from src.server.services.brokerages import Brokerage
 from src.server.services.mcp_config import Origin
-from src.server.services.tool_binding import inputs_from_row
-from src.server.services.trading_permission import (
-    DEFAULT_TRADING_PERMISSION,
-    TradingPermission,
-)
+from src.server.services.tool_binding import Binding, inputs_from_row
 
 # ---------------------------------------------------------------------------
 # Shared constants — single source of truth for validators (also mirrored
@@ -245,7 +247,16 @@ def validate_remote_url(url: str) -> str:
     host = parts.hostname
     if not host:
         raise ValueError("url must include a host")
-    host_l = host.lower().rstrip(".")
+    # Every check below reads the host a resolver would look up, whatever
+    # spelling the URL uses for it; the URL itself is stored as given.
+    host_l = canonical_host(host)
+    if host_l is None:
+        raise ValueError(f"url host {host!r} is not a valid host name")
+    if idna_editions_differ(host):
+        raise ValueError(
+            f"url host {host!r} names different hosts under different IDNA "
+            "versions; write it in its xn-- form"
+        )
 
     # Hostname blocklist (loopback / internal naming conventions).
     if host_l == "localhost" or host_l.endswith(
@@ -391,13 +402,13 @@ class BindingInput(BaseModel):
     # A delta, not the map: a client that re-sends the whole map writes back
     # whatever it last read, so a second tab editing another tool of the same
     # row loses its edit to whichever save lands second.
-    tool_binding_set: Optional[dict[str, Literal["ptc", "direct", "both"]]] = None
+    tool_binding_set: Optional[dict[str, Binding]] = None
     tool_binding_unset: Optional[list[str]] = None
     # ``null`` clears the preset, which is how the row switch turns off: a
     # cleared row falls back to each group's own default. What separates that
     # from "not sent" is ``model_fields_set``, which the handler reads rather
     # than a sentinel.
-    binding_preset: Optional[Literal["ptc_only"]] = None
+    binding_preset: Optional[Literal["computer_only"]] = None
     # Whether this row's order tools put every call to the user first, one
     # answer per mode. A delta like the map above: a mode the body omits keeps
     # whatever the row already says, so the page can flip live without
@@ -409,6 +420,20 @@ class BindingInput(BaseModel):
     order_approval: Optional[dict[Literal["live", "paper", "staged"], bool]] = None
 
     model_config = {"extra": "forbid"}
+
+    # Either spelling of a word is taken, read into the code's before the
+    # types judge it. The web sends ``ptc`` and ``ptc_only``, and it deploys
+    # apart from the backend, so a web of a later release can reach this one
+    # sending the code's words.
+    @field_validator("tool_binding_set", mode="before")
+    @classmethod
+    def _read_bindings(cls, value: Any) -> Any:
+        return read_bindings(value) if isinstance(value, dict) else value
+
+    @field_validator("binding_preset", mode="before")
+    @classmethod
+    def _read_preset(cls, value: Any) -> Any:
+        return read_preset(value)
 
     @model_validator(mode="after")
     def _validate_map(self) -> "BindingInput":
@@ -843,8 +868,9 @@ class CatalogServer(BaseModel):
     order_approval: dict[str, bool] = Field(default_factory=dict)
     # The level ``order_approval`` was resolved under, off the same read, so
     # the page knows which switches it may turn off without a second request
-    # that could answer for another moment.
-    trading_permission: TradingPermission = DEFAULT_TRADING_PERMISSION
+    # that could answer for another moment. The approval scheme's stored word
+    # for it; null where no running pack gives a scheme.
+    trading_permission: Optional[str] = None
     # Non-blocking policy nudges (isolation etc.) — populated on create/update
     # responses only, never stored.
     warnings: Optional[list[str]] = None
@@ -923,85 +949,6 @@ class OrgConnectorList(BaseModel):
     """GET /api/v1/mcp/org-connectors payload."""
 
     connectors: list[OrgConnectorEntry]
-
-
-class CapabilityGroupOption(BaseModel):
-    """One consent toggle offered when connecting a brokerage.
-
-    ``key`` is the fact and also the translation key; ``tone`` is how loudly to
-    draw the row. No label or description, for the reason the flags above carry
-    no prose: the words are the client's.
-    """
-
-    key: str
-    tone: str
-    # One of the steps between reading and placing an order, which is the thing
-    # a row is asked first. False for the reading groups.
-    rung: bool = False
-    # The other groups this one needs granted to be in force. The dialog links
-    # its switches by it, so no vendor's rule is restated in the client.
-    requires: list[str] = []
-
-
-class BrokerageOption(BaseModel):
-    """One shipped brokerage connector, as offered on the Plugins page.
-
-    A catalog row does not exist for it until the user turns it on, so this
-    carries no per-user state at all: the page joins it to the catalog by
-    ``name``. The two behavioural flags travel as booleans rather than prose
-    because the sentence that explains each one is translated client-side.
-    """
-
-    name: str
-    label: str
-    url: str
-    # The broker's own website, not the endpoint's host. The detail view links
-    # it, which is the one thing a user reliably wants that we cannot answer:
-    # where their actual account lives.
-    site: str = ""
-    description: str = ""
-    native_callback_only: bool = False
-    exclusive_connection: bool = False
-    # List order is display order. Empty would mean a brokerage we curate no
-    # groups for, which the client reads as "nothing to choose".
-    capabilities: list[CapabilityGroupOption] = []
-
-
-class BrokerageList(BaseModel):
-    """GET /api/v1/mcp/brokerages payload."""
-
-    brokerages: list[BrokerageOption]
-
-
-def brokerage_to_response(brokerage: Brokerage) -> BrokerageOption:
-    """Shape a shipped brokerage definition for the API.
-
-    A wire model of its own rather than the registry entry itself, because the
-    two are allowed to diverge: a field the registry needs is not automatically
-    one the API should carry. Extra keys are ignored on the way through, so
-    adding one to :class:`Brokerage` keeps it off the wire until it is named
-    above — and nobody has to maintain a copy to keep that true.
-
-    The exception is ``capabilities``, which is derived rather than stored: the
-    curation map is the source for which groups a vendor has, and copying them
-    onto the registry entry would be a second place for that to be wrong.
-    """
-    from src.server.services.brokerage_capabilities import groups_for, required_groups
-
-    return BrokerageOption.model_validate(
-        asdict(brokerage)
-        | {
-            "capabilities": [
-                {
-                    "key": g.key,
-                    "tone": g.tone,
-                    "rung": g.rung,
-                    "requires": list(required_groups(brokerage.name, g.key)),
-                }
-                for g in groups_for(brokerage.name)
-            ]
-        }
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -1102,10 +1049,12 @@ def catalog_row_to_response(
         instruction=row.get("instruction") or "",
         tool_exposure_mode=row.get("tool_exposure_mode") or "summary",
         discovery_uses_secrets=bool(row.get("discovery_uses_secrets", False)),
-        tool_binding=dict(row.get("tool_binding") or {}),
-        binding_preset=row.get("binding_preset"),
+        tool_binding=carried_bindings(row.get("tool_binding") or {}),
+        binding_preset=carried_preset(row.get("binding_preset")),
         order_approval=dict(binding.order_approval),
-        trading_permission=binding.trading,
+        trading_permission=(
+            binding.trading.value if binding.trading is not None else None
+        ),
         probe_kicked_at=row.get("probe_kicked_at"),
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),

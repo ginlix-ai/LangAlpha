@@ -4,7 +4,7 @@ and the thread's price targets; DELETE .../targets/{id} cancels one.
 Mirrors the dependency-override + AsyncClient pattern used by the other threads
 route tests (see app/test_threads_provenance.py): auth is patched at
 ``get_thread_owner_id`` and the watch-list read is patched at the point the
-route imports it. Neutral placeholder tickers only.
+route imports it (finance's ``thread_market_watch``). Neutral placeholder tickers only.
 """
 
 from datetime import datetime, timezone
@@ -18,6 +18,8 @@ from tests.conftest import create_test_app
 from tests.unit.server.access_stub import owned_thread
 
 THREADS_MOD = "src.server.app.threads.crud"
+# The market-watch routes, which finance serves on the threads' prefix.
+MW_MOD = "src.server.app.thread_market_watch"
 TARGET_ID = "22222222-2222-2222-2222-222222222222"
 
 THREAD_ID = "11111111-1111-1111-1111-111111111111"
@@ -34,18 +36,20 @@ def no_targets():
     """Targets storage is never the real database; tests that read targets
     override the return value."""
     with (
-        patch(f"{THREADS_MOD}.list_thread_targets", new=AsyncMock(return_value=[])) as listed,
-        patch(f"{THREADS_MOD}.cancel_targets", new=AsyncMock(return_value=[])) as cancelled,
-        patch(f"{THREADS_MOD}.targets_changed", new=AsyncMock()) as changed,
+        patch(f"{MW_MOD}.list_thread_targets", new=AsyncMock(return_value=[])) as listed,
+        patch(f"{MW_MOD}.cancel_targets", new=AsyncMock(return_value=[])) as cancelled,
+        patch(f"{MW_MOD}.targets_changed", new=AsyncMock()) as changed,
     ):
         yield {"list": listed, "cancel": cancelled, "changed": changed}
 
 
 @pytest_asyncio.fixture
 async def threads_client():
+    from src.server.app.thread_market_watch import router as market_watch_router
     from src.server.app.threads import router
 
-    app = create_test_app(router)
+    # In the server's order: the pack's routes after the threads' own.
+    app = create_test_app(router, market_watch_router)
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as c:
@@ -58,11 +62,11 @@ class TestGetMarketWatch:
         with (
             owned_thread(OWNER_ID),
             patch(
-                f"{THREADS_MOD}.user_feature_enabled",
+                f"{MW_MOD}.user_feature_enabled",
                 new=AsyncMock(return_value=True),
             ),
             patch(
-                f"{THREADS_MOD}.get_watchlist",
+                f"{MW_MOD}.get_watchlist",
                 new=AsyncMock(return_value=["NVDA", "TSLA"]),
             ),
         ):
@@ -80,11 +84,11 @@ class TestGetMarketWatch:
         with (
             owned_thread(OWNER_ID),
             patch(
-                f"{THREADS_MOD}.user_feature_enabled",
+                f"{MW_MOD}.user_feature_enabled",
                 new=AsyncMock(return_value=True),
             ),
             patch(
-                f"{THREADS_MOD}.get_watchlist",
+                f"{MW_MOD}.get_watchlist",
                 new=AsyncMock(return_value=[]),
             ),
         ):
@@ -104,8 +108,8 @@ class TestGetMarketWatchDisabled:
         watchlist = AsyncMock(return_value=["NVDA"])
         with (
             owned_thread(OWNER_ID),
-            patch(f"{THREADS_MOD}.user_feature_enabled", new=feature_gate),
-            patch(f"{THREADS_MOD}.get_watchlist", new=watchlist),
+            patch(f"{MW_MOD}.user_feature_enabled", new=feature_gate),
+            patch(f"{MW_MOD}.get_watchlist", new=watchlist),
         ):
             resp = await threads_client.get(
                 f"/api/v1/threads/{THREAD_ID}/market-watch"
@@ -145,7 +149,7 @@ class TestGetMarketWatchAuth:
 def _owner_and_feature(enabled: bool = True):
     return (
         owned_thread(OWNER_ID),
-        patch(f"{THREADS_MOD}.user_feature_enabled", new=AsyncMock(return_value=enabled)),
+        patch(f"{MW_MOD}.user_feature_enabled", new=AsyncMock(return_value=enabled)),
     )
 
 
@@ -196,7 +200,7 @@ class TestMarketWatchTargets:
             ),
         ]
         owner, feature = _owner_and_feature()
-        with owner, feature, patch(f"{THREADS_MOD}.get_watchlist", new=AsyncMock(return_value=["NVDA", "^GSPC"])):
+        with owner, feature, patch(f"{MW_MOD}.get_watchlist", new=AsyncMock(return_value=["NVDA", "^GSPC"])):
             resp = await threads_client.get(f"/api/v1/threads/{THREAD_ID}/market-watch")
         assert resp.status_code == 200
         targets = resp.json()["targets"]
@@ -223,7 +227,7 @@ class TestMarketWatchTargets:
     async def test_a_target_read_failure_keeps_the_watch_list(self, threads_client, no_targets):
         no_targets["list"].side_effect = RuntimeError("db down")
         owner, feature = _owner_and_feature()
-        with owner, feature, patch(f"{THREADS_MOD}.get_watchlist", new=AsyncMock(return_value=["NVDA"])):
+        with owner, feature, patch(f"{MW_MOD}.get_watchlist", new=AsyncMock(return_value=["NVDA"])):
             resp = await threads_client.get(f"/api/v1/threads/{THREAD_ID}/market-watch")
         assert resp.status_code == 200
         assert resp.json()["symbols"] == ["NVDA"]
@@ -269,7 +273,7 @@ class TestMarketWatchTargets:
         """The sweep has not closed it yet, but nothing will check it."""
         no_targets["list"].return_value = [_row()]
         owner, feature = _owner_and_feature()
-        with owner, feature, patch(f"{THREADS_MOD}.get_watchlist", new=AsyncMock(return_value=[])):
+        with owner, feature, patch(f"{MW_MOD}.get_watchlist", new=AsyncMock(return_value=[])):
             resp = await threads_client.get(f"/api/v1/threads/{THREAD_ID}/market-watch")
         assert resp.json()["targets"][0]["status"] == "expired"
 

@@ -51,7 +51,7 @@ from src.data_client import get_financial_data_provider, get_market_data_provide
 from src.data_client.fmp.analyst import price_targets
 from src.data_client.ginlix_data.directory import display_names, profile_name
 from src.data_client.normalize import change_from, minor_unit_places
-from src.utils.market_hours import ET
+from src.packs.finance.market_hours import ET
 from market_protocol import AssetClass, InstrumentRef
 
 from ._shared import _fmp_request, _get_user_id, _mark_failure, _mark_no_data, _safe_result

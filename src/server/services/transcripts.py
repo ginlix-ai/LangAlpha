@@ -32,16 +32,16 @@ from typing import TYPE_CHECKING, Any
 
 from langchain_core.messages import AnyMessage
 
-from ptc_agent.agent.transcript import (
+from harness.agent.transcript import (
     EarlierTurnsMissing,
     TranscriptTarget,
     Window,
     build_directory,
     load_manifest,
 )
-from ptc_agent.agent.transcript.render import SCHEMA_VERSION
-from ptc_agent.core.paths import WorkspaceLayout
-from ptc_agent.core.path_fold import THREAD_INDEX
+from harness.agent.transcript.render import SCHEMA_VERSION
+from harness.core.paths import WorkspaceLayout
+from harness.core.path_fold import THREAD_INDEX
 from src.server.services.forks.model import ForkLineage
 from src.server.services.forks.start import ThreadStart
 

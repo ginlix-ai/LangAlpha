@@ -343,7 +343,21 @@ async def membership_changed(
     from src.server.services.membership import teams_door_open
 
     suspended = await _notice_suspended(request) if teams_door_open() else None
-    await on_membership_changed(user_id, suspended)
+    change = await on_membership_changed(user_id, suspended)
+    if change.stop_if_suspended:
+        from src.server.services.runs.account_stop import stop_if_suspended_soon
+
+        stop_if_suspended_soon(user_id, change.epoch)
+    if change.check_shared:
+        from src.server.services.shared_workspaces.feed import publish_reach_changed
+        from src.server.services.shared_workspaces.turns import (
+            stop_shared_work_if_gone_soon,
+        )
+
+        stop_shared_work_if_gone_soon(user_id)
+        # A team change moves no workspace's row, so no workspace event
+        # tells their open feeds; this one does.
+        await publish_reach_changed(user_id)
 
 
 # The hint is a few bytes; a body past this is not one, and is not read on.

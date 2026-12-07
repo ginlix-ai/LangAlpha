@@ -127,7 +127,7 @@ def test_docx_reads_nested_paragraphs_in_document_order():
 
 
 def _readers(monkeypatch, plumber, pypdf):
-    from ptc_agent.agent.memo import pdf
+    from harness.agent.memo import pdf
 
     monkeypatch.setattr(pdf, "_pdfplumber_extract", plumber)
     monkeypatch.setattr(pdf, "_pypdf_extract", pypdf)
@@ -141,7 +141,7 @@ def _raise(error):
 
 
 def test_pdf_statuses(monkeypatch):
-    from ptc_agent.agent.memo.pdf import MemoPdfTooManyPagesError
+    from harness.agent.memo.pdf import MemoPdfTooManyPagesError
 
     long = "Revenue grew twelve percent year over year, margins up."
     _readers(monkeypatch, lambda d: long, _raise(AssertionError("not reached")))

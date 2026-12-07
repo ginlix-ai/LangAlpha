@@ -7,23 +7,19 @@ import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { cronToHuman } from '../../../Automations/utils/cron';
-import { formatPriceTrigger, formatRetriggerMode } from '../../../Automations/utils/price';
 import { describeRun, isRunFailed } from '../../../Automations/utils/status';
-import type { AutomationExecution, ExecutionStatus, PriceTriggerConfig } from '@/types/automation';
+import { triggerKind } from '../../../Automations/utils/triggerKinds';
+import type { AutomationExecution, ExecutionStatus } from '@/types/automation';
 import { formatDateTime, formatDuration } from '../../../Automations/utils/time';
 import { AutomationStatus } from './InlineAutomationCards';
 import { readAutomations, records, type Automation, type PanelProps } from './cardReaders';
-import { scheduleLabel, triggerKind } from './cardWords';
+import { cardKind } from './automationCardKinds';
+import { scheduleLabel, triggerNoun } from './cardWords';
 import { TermCard, TermKV, TermStatus, TermTag } from './TermCard';
 import { useCardNarrow } from './termContext';
 import { TermLink, TermPanelHead } from './TermPanel';
 
 // ─── Helpers ─────────────────────────────────────────────────────────
-
-function marketI18nKey(triggerConfig: PriceTriggerConfig | null | undefined): string | null {
-  if (!triggerConfig) return null;
-  return triggerConfig.market === 'index' ? 'automation:marketIndex' : null;
-}
 
 /** Where the card's automation ran, or null when the card does not say.
  *  The tool that drew these cards is gone, so every one is kept history, and
@@ -60,18 +56,14 @@ function When({ at }: { at: string }): React.ReactElement {
 
 type Pairs = Array<readonly [string, React.ReactNode] | null | false>;
 
-/** What sets the automation off: a price trigger and how it re-arms, with the
- *  market when that is not stocks, or a schedule with its cron line and the
- *  next run. */
+/** What sets the automation off: what a pack's trigger lists for itself, or
+ *  a schedule with its cron line and the next run. */
 function planPairs(auto: Automation, t: TFunction, locale: string): Pairs {
-  if (auto.triggerType === 'price') {
-    const trigger = auto.priceTrigger;
-    const market = marketI18nKey(trigger);
-    const condition = <Qualified value={formatPriceTrigger(trigger, t)} aside={market && <TermTag>{t(market)}</TermTag>} />;
-    return [
-      [t('toolArtifact:trigger'), condition],
-      [t('toolArtifact:retrigger'), formatRetriggerMode(trigger, t)],
-    ];
+  if (auto.triggerType && triggerKind(auto.triggerType)) {
+    return (cardKind(auto.triggerType)?.facts?.(auto.triggerConfig, t) ?? []).map((fact) => {
+      const value = <Qualified value={fact.value} aside={fact.tag && <TermTag>{fact.tag}</TermTag>} />;
+      return [fact.label, value] as const;
+    });
   }
   const { schedule, nextRunAt } = auto;
   const cron = auto.triggerType === 'cron' && schedule ? <Qualified value={cronToHuman(schedule, t, locale)} aside={schedule} /> : null;
@@ -94,7 +86,7 @@ function AutomationHead({ auto, status }: { auto: Automation; status: React.Reac
   return (
     <TermPanelHead
       title={<span className="term-auto-name">{auto.name}</span>}
-      sub={triggerKind(auto, t) ?? t('toolArtifact:oneTime')}
+      sub={triggerNoun(auto, t) ?? t('toolArtifact:oneTime')}
       aside={
         <>
           {status}

@@ -20,7 +20,8 @@ import { useSectionNav } from '../hooks/useSectionNav';
 import { isPluginOwned } from '../utils/provenance';
 import { BrokerageCard } from './BrokerageCard';
 import { ServerDetail, type ServerDetailData } from './ServerDetail';
-import { TradingPermissionBlock } from './TradingPermissionBlock';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { pluginPartsFor } from '../packParts';
 import { LoadFailed } from './LoadFailed';
 import { AccountsLayout } from './surface/AccountsLayout';
 
@@ -44,8 +45,11 @@ import { AccountsLayout } from './surface/AccountsLayout';
  */
 export function Brokerages() {
   const { t } = useTranslation();
+  const BrokeragesAside = pluginPartsFor(useServerPacks()).blocks.brokeragesAside;
   const { openDetail } = useSectionNav();
-  const { data: brokerages, isLoading: loadingOffers, error, refetch } = useBrokerages();
+  // Pending, not loading: the list waits for the server to say which packs it
+  // runs, and until then this tab has nothing to say about brokers.
+  const { data: brokerages, isPending: loadingOffers, error, refetch } = useBrokerages();
   const {
     data: catalog,
     isLoading: loadingCatalog,
@@ -93,7 +97,7 @@ export function Brokerages() {
       toast({
         variant: 'destructive',
         title: t('plugins:servers.deleteFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     }
   }
@@ -159,7 +163,7 @@ export function Brokerages() {
         // the button it stops; said again up here it was the same sentence
         // twice on one screen.
         lead={t('plugins:brokerages.intro')}
-        aside={<TradingPermissionBlock />}
+        aside={BrokeragesAside && <BrokeragesAside />}
       >
         {/* Where the column stacks, the aside falls below every card, and
             what a brokerage connection is would be read after the choice it

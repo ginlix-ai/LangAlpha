@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from harness.config.core import MAX_RELAY_TIMEOUT_S
 from src.server.services.egress import limits as limits_mod
 from src.server.services.egress.limits import (
     CONCURRENCY_LIMIT,
@@ -22,7 +23,8 @@ from src.server.services.egress.limits import (
     RelayLimited,
     acquire_slot,
 )
-from src.server.utils import slot_guard
+from src.server.services.egress.relay import WALL_CLOCK_S
+from src.utils.cache import slot_guard
 
 GRANT_A = "grant-egress-a"
 GRANT_B = "grant-egress-b"
@@ -68,10 +70,13 @@ class _FakeRedis:
             del members[member]
         return len(stale)
 
-    async def zadd(self, key: str, mapping: dict[str, float]) -> int:
+    async def zadd(self, key: str, mapping: dict[str, float], xx: bool = False) -> int:
         self._guard("zadd", key)
-        self.zsets.setdefault(key, {}).update(mapping)
-        return len(mapping)
+        members = self.zsets.setdefault(key, {})
+        if xx:
+            mapping = {m: score for m, score in mapping.items() if m in members}
+        members.update(mapping)
+        return 0 if xx else len(mapping)
 
     async def zcard(self, key: str) -> int:
         self._guard("zcard", key)
@@ -313,6 +318,53 @@ class TestConcurrencyLimit:
         async with acquire_slot(GRANT_A):
             assert _held(redis, GRANT_A) == 1
 
+    @pytest.mark.asyncio
+    async def test_a_long_calls_slot_outlives_the_base_horizon(
+        self, redis, frozen_clock, narrow_concurrency
+    ):
+        # A call under a built-in's 300 s limit moves its own slot on by what
+        # the limit adds to the fixed clock, so it is still counted past the
+        # horizon a call on the fixed clock is reaped at, and reaped as late.
+        started = frozen_clock.now
+        extra = MAX_RELAY_TIMEOUT_S - WALL_CLOCK_S
+        async with acquire_slot(GRANT_A) as slot:
+            await slot.outlast(extra)
+
+            frozen_clock.now = started + limits_mod._CONC_STALE_AFTER + 1
+            async with acquire_slot(GRANT_A):
+                assert _held(redis, GRANT_A) == 2
+
+            frozen_clock.now = started + extra + limits_mod._CONC_STALE_AFTER + 1
+            async with acquire_slot(GRANT_A):
+                assert _held(redis, GRANT_A) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_dead_short_calls_slot_is_reaped_at_the_base_horizon(
+        self, redis, frozen_clock, narrow_concurrency
+    ):
+        assert limits_mod._CONC_STALE_AFTER == 120
+        started = frozen_clock.now
+        redis.zsets[_conc_key(GRANT_A)] = {"dead-holder": started}
+
+        frozen_clock.now = started + limits_mod._CONC_STALE_AFTER + 1
+        async with acquire_slot(GRANT_A):
+            assert _held(redis, GRANT_A) == 1
+
+    @pytest.mark.asyncio
+    async def test_the_key_lives_as_long_as_the_longest_call(self, redis, frozen_clock):
+        async with acquire_slot(GRANT_A):
+            pass
+        assert redis.ttls[_conc_key(GRANT_A)] >= (
+            limits_mod._CONC_STALE_AFTER + MAX_RELAY_TIMEOUT_S - WALL_CLOCK_S
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_released_slot_is_not_moved_back_in(self, redis, frozen_clock):
+        async with acquire_slot(GRANT_A) as slot:
+            pass
+        await slot.outlast(100)
+        assert _held(redis, GRANT_A) == 0
+
 
 # ---------------------------------------------------------------------------
 # Per-grant keying
@@ -421,7 +473,7 @@ class TestRejectionShape:
     def test_a_budget_rejection_is_a_relay_rejection(self, kind, code):
         """The route maps every refusal through one arm, so a limit must carry
         its own status, code and backoff hint rather than a bespoke branch."""
-        from src.server.services.egress import RelayRejection
+        from src.server.services.egress.errors import RelayRejection
 
         limited = RelayLimited(kind)
         assert isinstance(limited, RelayRejection)

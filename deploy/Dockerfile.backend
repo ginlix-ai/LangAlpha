@@ -14,6 +14,7 @@ RUN --mount=type=cache,id=langalpha-web-pnpm-store,target=/pnpm-store \
 # because tsconfig.json references the others for the resolver.
 COPY web/chart-render.html web/vite.chart-render.config.js web/postcss.config.js web/tsconfig*.json ./
 COPY web/scripts/react-plugins.ts scripts/react-plugins.ts
+COPY web/scripts/vite-plugins/ scripts/vite-plugins/
 COPY web/src/ src/
 RUN CHART_RENDER_OUT_DIR=/chart-render pnpm run build:chart-render
 
@@ -66,13 +67,31 @@ COPY libs/market-protocol/ libs/market-protocol/
 COPY libs/chartkit/ libs/chartkit/
 COPY libs/edgar-engine/ libs/edgar-engine/
 
-# Install dependencies (frozen = use lockfile exactly).
+# Install dependencies (frozen = use lockfile exactly). The project itself is
+# installed below, once its source is here.
 ARG INSTALL_OBSERVABILITY=false
 ARG INSTALL_CLAUDE_CODE=false
 RUN extras=""; \
     if [ "$INSTALL_OBSERVABILITY" = "true" ]; then extras="$extras --extra observability"; fi; \
     if [ "$INSTALL_CLAUDE_CODE" = "true" ]; then extras="$extras --extra claude-code"; fi; \
-    uv sync --frozen --no-dev $extras
+    uv sync --frozen --no-dev --no-install-project $extras
+
+# The environment is what this file installs, and nothing at a container's
+# start changes it: `uv run` otherwise syncs the project first, adding the dev
+# group, so a start would install packages, and fail where it has no network.
+ENV UV_NO_SYNC=1
+# The built-in MCP servers are declared as `uv run python <file>` and start in
+# a filtered environment the setting above does not reach, so each would sync
+# on its own. They run on this environment's interpreter instead.
+ENV LANGALPHA_STDIO_OWN_PYTHON=1
+
+# tiktoken fetches a vocabulary on its first count and keeps it in the
+# temporary directory; a count is in every turn's context accounting, so a
+# container without outbound network would fail its first turn. Both the
+# compaction counter's and the one an OpenAI-shaped model counts with are
+# read here, into a folder no /tmp mount hides.
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken
+RUN uv run python -c "import tiktoken; [tiktoken.get_encoding(n) for n in ('cl100k_base', 'o200k_base')]"
 
 # Install browsers for Scrapling crawling
 # patchright: Chromium for DynamicFetcher (Tier 2)
@@ -86,9 +105,20 @@ RUN uv run patchright install --with-deps chromium \
 
 # Copy application source
 COPY src/ src/
+# The project, editable, now that its packages are here: the install records
+# the folders it finds them in, and one made before them records none, which
+# leaves `harness` unimportable.
+RUN uv pip install --no-deps --editable . \
+    && uv run python -c "from importlib.util import find_spec as f; assert f('harness') and f('ptc_agent')"
 COPY --from=chart-render /chart-render/ libs/chartkit/chartkit/render/
 COPY --from=widget-render /widget-render/ src/server/services/widget_render_page/
 COPY server.py .
+# The base migration chain, so a deployment can migrate from this image
+# (scripts/docker_entrypoint.sh ahead of its command, or python -m
+# src.packs.migrate upgrade); the packs' chains come with src/. The default
+# command below starts the server alone.
+COPY alembic.ini ./
+COPY migrations/ migrations/
 COPY scripts/ scripts/
 RUN chmod +x scripts/docker_entrypoint.sh
 COPY config*.yaml ./

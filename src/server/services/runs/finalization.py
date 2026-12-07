@@ -12,14 +12,14 @@ import logging
 from dataclasses import dataclass, replace
 from typing import Literal, Optional
 
-from ptc_agent.agent.middleware.image_capture import CAPTURE_TIMEOUT_SECONDS
-from ptc_agent.core.sandbox.unreachable import unanswered_code
+from harness.agent.middleware.image_capture import CAPTURE_TIMEOUT_SECONDS
+from harness.core.sandbox.unreachable import unanswered_code
 from src.config.settings import get_checkpoint_flush_timeout
 from src.llms.claude_code import computer_lost
+from harness.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
 from src.server.contracts.status import (
     COMPUTER_LOST_REASON,
     GATEWAY_OUTAGE_META,
-    INTERRUPT_REASON_CREDIT_PAUSE,
     RESTART_INTERRUPTED_META,
     RESTART_REASON_META,
     bills_subagents,
@@ -240,10 +240,10 @@ async def assemble_finalize_artifacts(
 async def _delivered_steering_inputs(key: tuple) -> list[str]:
     """The steers this run read, oldest first. Empty on a read fault: the
     archive is a record, and the run must still settle."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     try:
-        rows = await outbox_db.list_delivered_steers(key[1])
+        rows = await steers_db.list_delivered_steers(key[1])
     except Exception:
         logger.warning(
             f"[Finalize] delivered steers unreadable for run {key[1]}",
@@ -398,7 +398,7 @@ async def drive_finalize_cas(
             applied=False, status=status, survivor_status=survivor_status
         )
     except Exception as e:
-        from src.observability.sentry import capture_finalize_failure
+        from src.server.telemetry.sentry import capture_finalize_failure
 
         capture_finalize_failure(e, thread_id=key[0], run_id=key[1])
         logger.critical(

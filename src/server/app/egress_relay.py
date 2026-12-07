@@ -18,23 +18,31 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable
 from contextlib import AsyncExitStack
 
 import anyio
+import httpx
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import StreamingResponse
 from starlette.requests import ClientDisconnect
 
-from src.server.services.egress import RelayError, RelayRejection
+from src.server.services.egress.errors import RelayError, RelayRejection
+from src.server.services.egress.host_arguments import (
+    ListingRewrite,
+    ListingUnreadable,
+    listing_rewrite,
+)
 from src.server.services.egress.jsonrpc import MAX_BODY_BYTES
 from src.server.services.egress.limits import acquire_slot
 from src.server.services.egress.metering import MeteredCall, admit
+from src.server.services.egress.refusal_watch import watch_for
 from src.server.services.egress.relay import (
     MAX_RESPONSE_BYTES,
     WALL_CLOCK_S,
     authenticate_relay,
-    log_order_frame,
+    call_limit,
+    log_governed_frame,
     log_org_frame,
     open_upstream,
     prepare_relay,
@@ -106,7 +114,8 @@ async def relay(grant_id: str, request: Request) -> Response:
     # decrypt so those run throttled — never after, where a flood would drive
     # unbounded key derivations and DB connections past the limiter.
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + WALL_CLOCK_S
+    started = loop.time()
+    deadline = started + WALL_CLOCK_S
 
     resources = AsyncExitStack()
     # A paid call's hold, owned from admission: released if the call provably
@@ -123,12 +132,12 @@ async def relay(grant_id: str, request: Request) -> Response:
         except ValueError:
             raise RelayRejection(404, RelayError.NOT_FOUND)
         try:
-            async with asyncio.timeout_at(deadline):
+            async with asyncio.timeout_at(deadline) as clock:
                 # Authenticate first — before the body read and before a slot
                 # is taken — so an unauthenticated caller spends neither worker
                 # memory nor a concurrency slot.
                 claims = authenticate_relay(request.headers.get("authorization"))
-                await resources.enter_async_context(acquire_slot(grant_id))
+                slot = await resources.enter_async_context(acquire_slot(grant_id))
                 raw_body = await _read_capped_body(request)
                 incoming = dict(request.headers)
                 prepared = await prepare_relay(
@@ -140,12 +149,26 @@ async def relay(grant_id: str, request: Request) -> Response:
                 # the hold only if the request never started out, since the
                 # vendor bills a call it received whether or not it answered.
                 metered = await admit(prepared, incoming)
+                # A built-in's own limit, for the exchange with the vendor
+                # alone: everything before it (the grant, the credential, the
+                # meter's reads and hold) stays under the fixed clock. The
+                # same clock from the same start, only longer or shorter; a
+                # limit already spent ends the call here, since the send
+                # need not yield to the loop before its bytes go out. The
+                # stream below reads ``deadline`` too.
+                limit = call_limit(prepared)
+                if limit is not None:
+                    deadline = started + limit
+                    if loop.time() >= deadline:
+                        raise TimeoutError
+                    clock.reschedule(deadline)
+                    await slot.outlast(limit - WALL_CLOCK_S)
                 upstream = await open_upstream(
                     prepared, incoming, metered.dispatch if metered else None
                 )
-                # After the vendor answered, so the one line an order writes
+                # After the vendor answered, so the one line a governed call writes
                 # carries the status rather than only the intent.
-                log_order_frame(prepared, upstream.status_code)
+                log_governed_frame(prepared, upstream.status_code)
                 log_org_frame(prepared, upstream.status_code)
         except TimeoutError:
             raise RelayRejection(
@@ -167,8 +190,21 @@ async def relay(grant_id: str, request: Request) -> Response:
         raise
 
     complete = False
+    # Apart from the meter's buffer, which keeps only a paid call's 200: this
+    # keeps any answer of a kind that judges replies, and at most 64 KiB.
+    watch = watch_for(prepared, upstream.status_code)
+    # A tool list of a server whose host fills some arguments reaches the
+    # computer only as read and written out again without them, a JSON body
+    # once whole and an SSE event once it ends; a part cut short is not
+    # passed on.
+    rewrite = listing_rewrite(
+        prepared.platform.config if prepared.platform is not None else None,
+        prepared.canonical.method,
+        upstream.status_code,
+        upstream.headers.get("content-type"),
+    )
 
-    async def stream() -> AsyncIterator[bytes]:
+    async def stream() -> AsyncGenerator[bytes, None]:
         nonlocal complete
         # The vendor stream lives INSIDE the generator: starlette runs this
         # (and the finally) whether the exchange completes, the wall clock
@@ -197,6 +233,18 @@ async def relay(grant_id: str, request: Request) -> Response:
                         grant_id,
                     )
                     break
+                except httpx.HTTPError as e:
+                    # The idle read expiring or the vendor dropping mid-reply.
+                    # The status went out already, so the body stops as the
+                    # wall clock stops it, rather than the error ending the
+                    # response as a server fault. Named by type: a protocol
+                    # error can quote the request's headers.
+                    logger.warning(
+                        "[egress_relay] upstream stream for grant %s ended: %s",
+                        grant_id,
+                        type(e).__name__,
+                    )
+                    break
                 relayed += len(chunk)
                 if relayed > MAX_RESPONSE_BYTES:
                     # Cut the same way the wall clock does: the body simply
@@ -215,7 +263,18 @@ async def relay(grant_id: str, request: Request) -> Response:
                 if metered is not None:
                     # The cap above bounds what is kept.
                     metered.observe(chunk)
+                if watch is not None:
+                    watch.observe(chunk)
+                if rewrite is not None:
+                    if out := await _rewritten(rewrite, rewrite.feed(chunk), grant_id):
+                        yield out
+                    if rewrite.done:
+                        break
+                    continue
                 yield chunk
+            if rewrite is not None and complete:
+                if out := await _rewritten(rewrite, rewrite.end(), grant_id):
+                    yield out
         finally:
             # Starlette runs this generator inside an anyio cancel scope that
             # re-delivers CancelledError at EVERY await, so an unshielded first
@@ -233,9 +292,67 @@ async def relay(grant_id: str, request: Request) -> Response:
                 # read all of it.
                 if metered is not None:
                     await metered.finish(upstream.status_code, complete=complete)
+            # Last, after the slot and the connection are released, so nothing
+            # it does can hold either; it only starts work apart from the
+            # response.
+            if watch is not None:
+                watch.finish(upstream.status_code, complete=complete)
 
+    body = stream()
+    if rewrite is not None:
+        # Held until the reply itself is read, so a list that cannot be read
+        # is answered as an error rather than as the vendor's status.
+        try:
+            primed = await _prime(body, rewrite)
+        except ListingUnreadable as e:
+            return _reject(RelayRejection(502, RelayError.REPLY_UNREADABLE, str(e)))
+        body = _after(primed, body)
     return StreamingResponse(
-        stream(),
+        body,
         status_code=upstream.status_code,
         headers=sandbox_response_headers(upstream),
     )
+
+
+async def _rewritten(rewrite: ListingRewrite, step: Awaitable[bytes], grant_id: str) -> bytes:
+    """What ``step`` of a rewritten list passes on. Past the reply, what
+    cannot be read ends the stream, since the status went out with it;
+    before it, the route answers the error."""
+    try:
+        return await step
+    except ListingUnreadable as e:
+        if not rewrite.answered:
+            raise
+        logger.warning(
+            "[egress_relay] stopped a tool list for grant %s after its reply: %s", grant_id, e
+        )
+        rewrite.done = True
+        return b""
+
+
+async def _prime(body: AsyncGenerator[bytes, None], rewrite: ListingRewrite) -> list[bytes]:
+    """What ``body`` passes on up to and with the reply."""
+    primed: list[bytes] = []
+    try:
+        async for piece in body:
+            primed.append(piece)
+            if rewrite.answered:
+                break
+    except BaseException:
+        # A cancellation here would otherwise leave the stream's release to
+        # the collector.
+        with anyio.CancelScope(shield=True):
+            await body.aclose()
+        raise
+    return primed
+
+
+async def _after(primed: list[bytes], body: AsyncGenerator[bytes, None]) -> AsyncIterator[bytes]:
+    try:
+        for piece in primed:
+            yield piece
+        async for piece in body:
+            yield piece
+    finally:
+        with anyio.CancelScope(shield=True):
+            await body.aclose()

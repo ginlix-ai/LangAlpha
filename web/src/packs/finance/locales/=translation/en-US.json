@@ -1,0 +1,38 @@
+{
+  "palette": {
+    "label": "Search threads, files, tickers, settings, or ask anything",
+    "placeholder": "Search threads, files, tickers, settings, or ask anything"
+  },
+  "menubar": {
+    "signedOut": {
+      "body": "The market, your portfolio and your agent's work show here once you're signed in."
+    }
+  },
+  "workspace": {
+    "cosStarter2": "Set up a workspace to track semiconductor breadth",
+    "cosStarter3": "What moved in my watchlist today, and why?"
+  },
+  "onboarding": {
+    "gettingStarted": {
+      "tasks": {
+        "firstChat": {
+          "desc": "Ask about any ticker, sector, or filing."
+        }
+      }
+    },
+    "welcome": {
+      "agent": {
+        "proactivity": {
+          "when_needed": {
+            "desc": "Only when something needs your attention, like a big move in a holding."
+          }
+        }
+      }
+    }
+  },
+  "sharedWorkspace": {
+    "create": {
+      "namePlaceholder": "Q4 earnings review"
+    }
+  }
+}

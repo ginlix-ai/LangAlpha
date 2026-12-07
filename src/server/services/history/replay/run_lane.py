@@ -25,8 +25,8 @@ from typing import Any
 
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.background_subagent.task import WORKFLOW_SUBAGENT_TYPE
-from ptc_agent.agent.transcript.classify import is_run_boundary_message
+from harness.agent.middleware.background_subagent.task import WORKFLOW_SUBAGENT_TYPE
+from harness.agent.transcript.classify import is_run_boundary_message
 from src.config.settings import get_redis_ttl_workflow_events
 from src.server.contracts.run_times import epoch_ms
 from src.server.database.conversation import turn_slices as slices_db
@@ -50,7 +50,7 @@ from src.server.services.history.task_status import (
     TERMINAL_TASK_STATUSES,
     resolve_task_details,
 )
-from src.server.utils.content_normalizer import normalize_text_content
+from src.llms.content_normalizer import normalize_text_content
 
 logger = logging.getLogger(__name__)
 

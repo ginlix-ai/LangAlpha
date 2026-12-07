@@ -27,7 +27,7 @@ type Asking = { kind: 'consent' } | { kind: 'leave' };
 /**
  * How the user's Claude Code runs on cloud computers, where the server lets
  * them choose: only on their own computers, or on a setup token they let
- * LangAlpha store. Each is listed while the server offers it or while it is
+ * app store. Each is listed while the server offers it or while it is
  * the one chosen; where the server runs no turn on a cloud computer, a line
  * under the choice says it is paused, and the user can still move to the
  * other. Where storing is blocked for the user, a line says so in its place.
@@ -97,7 +97,7 @@ export function ClaudeCodeHostedChoice({ tooSmall, onAddToken, onAsking }: {
         <h3 id={headingId} className="text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
           {t('modelAccess.claudeCode.hosted.heading')}
         </h3>
-        {choosing ? <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('common.saving')}</span> : (
+        {choosing ? <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('common.saving')}</span> : CLAUDE_CODE_DOCS && (
           <a
             href={CLAUDE_CODE_DOCS.whereItRuns}
             target="_blank"

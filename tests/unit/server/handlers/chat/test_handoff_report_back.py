@@ -21,21 +21,23 @@ import pytest
 
 from src.server.services.report_back.handoff import core
 from src.server.services.report_back import notify_turn
-from src.server.services.report_back.handoff import executor, keys, leases, pointer, reserve, status, wake
+from src.server.contracts import handoff_keys as keys
+from src.server.services.report_back.handoff import executor, leases, pointer, reserve, status, wake
 from tests.unit.server.handlers.chat.redis_fakes import (
     FakeCache as _FakeCache,
+    analyst_payload,
     origin as _origin,
     seed_dispatched as _seed_dispatched,
 )
 
 
 def _job(
-    ptc: str, job_id: str = "job-1", ordering_key: str = "cos-1", **payload_extra
+    analyst: str, job_id: str = "job-1", ordering_key: str = "cos-1", **payload_extra
 ) -> dict:
     return {
         "hook_outbox_id": job_id,
         "hook_type": "report_back",
-        "payload": {"ptc_thread_id": ptc, **payload_extra},
+        "payload": analyst_payload(analyst, **payload_extra),
         "run_id": "ptc-run-1",
         "attempts": 1,
         "ordering_key": ordering_key,
@@ -94,7 +96,7 @@ class _ExecHarness:
             patch("src.server.database.runs.outbox.fenced_job_guard", self.fenced_guard),
             # No hand-off waits on the analyst's thread.
             patch(
-                "src.server.database.runs.outbox.has_live_hand_off",
+                "src.server.database.runs.steers.has_live_hand_off",
                 AsyncMock(return_value=False),
             ),
             # The run admitted only the generation its report carries.
@@ -122,26 +124,26 @@ class _ExecHarness:
 @pytest.mark.asyncio
 async def test_clear_tears_down_all_per_pair_state():
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
-    cache.kv[keys.rb_run_key(dispatcher, ptc)] = {"run_id": "rb-1"}
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+    cache.kv[keys.rb_run_key(dispatcher, analyst)] = {"run_id": "rb-1"}
 
-    await pointer.clear_handoff_report_back(cache, ptc, dispatcher)
+    await pointer.clear_handoff_report_back(cache, analyst, dispatcher)
 
-    assert f"ptc_origin:{ptc}" not in cache.kv
-    assert keys.rb_run_key(dispatcher, ptc) not in cache.kv
-    assert ptc not in cache.client.sets.get(keys.watch_key(dispatcher), set())
-    assert ptc not in cache.client.sets.get("handoff_user_pending:u-1", set())
+    assert keys.origin_key(analyst) not in cache.kv
+    assert keys.rb_run_key(dispatcher, analyst) not in cache.kv
+    assert analyst not in cache.client.sets.get(keys.watch_key(dispatcher), set())
+    assert analyst not in cache.client.sets.get("handoff_user_pending:u-1", set())
 
 
 @pytest.mark.asyncio
 async def test_clear_without_dispatcher_thread_id_only_deletes_origin():
     cache = _FakeCache()
-    cache.kv["ptc_origin:ptc-1"] = _origin("ptc-1")
+    cache.kv[keys.origin_key("ptc-1")] = _origin("ptc-1")
 
     await pointer.clear_handoff_report_back(cache, "ptc-1", None)
 
-    assert "ptc_origin:ptc-1" not in cache.kv
+    assert keys.origin_key("ptc-1") not in cache.kv
 
 
 @pytest.mark.asyncio
@@ -150,9 +152,9 @@ async def test_clear_teardown_is_one_atomic_script_then_drained_record():
     pipeline would race a concurrent reserve()); the drained-run record
     follows in its own best-effort pipeline, never interleaved."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
-    cache.kv[keys.rb_run_key(dispatcher, ptc)] = {"run_id": "rb-1"}
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+    cache.kv[keys.rb_run_key(dispatcher, analyst)] = {"run_id": "rb-1"}
 
     batches: list[list[str]] = []
     orig_pipeline = cache.client.pipeline
@@ -170,12 +172,12 @@ async def test_clear_teardown_is_one_atomic_script_then_drained_record():
 
     cache.client.pipeline = _recording_pipeline
 
-    cleared = await pointer.clear_handoff_report_back(cache, ptc, dispatcher)
+    cleared = await pointer.clear_handoff_report_back(cache, analyst, dispatcher)
 
     assert cleared
-    assert f"ptc_origin:{ptc}" not in cache.kv
-    assert keys.rb_run_key(dispatcher, ptc) not in cache.kv
-    assert ptc not in cache.client.sets.get(keys.watch_key(dispatcher), set())
+    assert keys.origin_key(analyst) not in cache.kv
+    assert keys.rb_run_key(dispatcher, analyst) not in cache.kv
+    assert analyst not in cache.client.sets.get(keys.watch_key(dispatcher), set())
     # Only the drained-run record uses a pipeline; the teardown itself is Lua.
     assert batches == [["lrem", "lpush", "ltrim", "expire"]]
     assert cache.client.lists[keys.rb_done_key(dispatcher)] == ["rb-1"]
@@ -186,20 +188,20 @@ async def test_clear_with_stale_gen_is_skipped_entirely():
     """Incarnation fence: a clear carrying an OLD dispatch generation finds a
     re-dispatched origin and must leave origin/pointer/membership/cap intact."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
-    cache.kv[f"ptc_origin:{ptc}"]["dispatch_gen"] = "g-NEW"
-    cache.kv[keys.rb_run_key(dispatcher, ptc)] = {"run_id": "rb-NEW"}
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+    cache.kv[keys.origin_key(analyst)]["dispatch_gen"] = "g-NEW"
+    cache.kv[keys.rb_run_key(dispatcher, analyst)] = {"run_id": "rb-NEW"}
 
     cleared = await pointer.clear_handoff_report_back(
-        cache, ptc, dispatcher, expected_gen="g-OLD"
+        cache, analyst, dispatcher, expected_gen="g-OLD"
     )
 
     assert not cleared
-    assert f"ptc_origin:{ptc}" in cache.kv
-    assert cache.kv[keys.rb_run_key(dispatcher, ptc)] == {"run_id": "rb-NEW"}
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
-    assert ptc in cache.client.sets["handoff_user_pending:u-1"]
+    assert keys.origin_key(analyst) in cache.kv
+    assert cache.kv[keys.rb_run_key(dispatcher, analyst)] == {"run_id": "rb-NEW"}
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
+    assert analyst in cache.client.sets["handoff_user_pending:u-1"]
 
 
 @pytest.mark.asyncio
@@ -209,7 +211,7 @@ async def test_clear_with_matching_or_absent_gen_proceeds():
     cache = _FakeCache()
     dispatcher = "cos-1"
     _seed_dispatched(cache, dispatcher, ["ptc-1", "ptc-2"])
-    cache.kv["ptc_origin:ptc-1"]["dispatch_gen"] = "g-1"
+    cache.kv[keys.origin_key("ptc-1")]["dispatch_gen"] = "g-1"
 
     assert await pointer.clear_handoff_report_back(
         cache, "ptc-1", dispatcher, expected_gen="g-1"
@@ -227,16 +229,16 @@ async def test_genless_clear_never_touches_a_generated_origin():
     destroy (legacy job, unresolvable crash context) must not clear a
     GENERATED origin — 'unknown' degrades to a TTL leak, never to erasure."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
-    cache.kv[f"ptc_origin:{ptc}"]["dispatch_gen"] = "g-LIVE"
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+    cache.kv[keys.origin_key(analyst)]["dispatch_gen"] = "g-LIVE"
 
-    cleared = await pointer.clear_handoff_report_back(cache, ptc, dispatcher)
+    cleared = await pointer.clear_handoff_report_back(cache, analyst, dispatcher)
 
     assert not cleared
-    assert f"ptc_origin:{ptc}" in cache.kv
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
-    assert ptc in cache.client.sets["handoff_user_pending:u-1"]
+    assert keys.origin_key(analyst) in cache.kv
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
+    assert analyst in cache.client.sets["handoff_user_pending:u-1"]
 
 
 @pytest.mark.asyncio
@@ -248,22 +250,22 @@ async def test_offchain_clear_refuses_while_a_run_pointer_is_live():
     inside the teardown script and touches NOTHING (no tombstone: nothing
     was fenced by a generation, so no rollback may complete it)."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
-    cache.kv[f"ptc_origin:{ptc}"]["dispatch_gen"] = "g-CRASHED"
-    cache.kv[keys.rb_run_key(dispatcher, ptc)] = {"run_id": "rb-live"}
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+    cache.kv[keys.origin_key(analyst)]["dispatch_gen"] = "g-CRASHED"
+    cache.kv[keys.rb_run_key(dispatcher, analyst)] = {"run_id": "rb-live"}
 
     outcome = await pointer.clear_handoff_report_back(
-        cache, ptc, dispatcher, expected_gen="g-CRASHED", refuse_if_pointer=True
+        cache, analyst, dispatcher, expected_gen="g-CRASHED", refuse_if_pointer=True
     )
 
     assert not outcome.cleared
     assert outcome.fencer_gen is None
-    assert f"ptc_origin:{ptc}" in cache.kv
-    assert cache.kv[keys.rb_run_key(dispatcher, ptc)] == {"run_id": "rb-live"}
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
-    assert ptc in cache.client.sets["handoff_user_pending:u-1"]
-    assert f"ptc_rb_tombstone:{ptc}" not in cache.client.sets
+    assert keys.origin_key(analyst) in cache.kv
+    assert cache.kv[keys.rb_run_key(dispatcher, analyst)] == {"run_id": "rb-live"}
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
+    assert analyst in cache.client.sets["handoff_user_pending:u-1"]
+    assert keys.teardown_tombstone_key(analyst) not in cache.client.sets
 
 
 @pytest.mark.asyncio
@@ -271,15 +273,15 @@ async def test_offchain_clear_proceeds_when_no_pointer_exists():
     """The refusal is pointer-scoped: a rowless crash with no admission in
     flight still tears its own pair down."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
-    cache.kv[f"ptc_origin:{ptc}"]["dispatch_gen"] = "g-CRASHED"
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+    cache.kv[keys.origin_key(analyst)]["dispatch_gen"] = "g-CRASHED"
 
     assert await pointer.clear_handoff_report_back(
-        cache, ptc, dispatcher, expected_gen="g-CRASHED", refuse_if_pointer=True
+        cache, analyst, dispatcher, expected_gen="g-CRASHED", refuse_if_pointer=True
     )
-    assert f"ptc_origin:{ptc}" not in cache.kv
-    assert ptc not in cache.client.sets.get(keys.watch_key(dispatcher), set())
+    assert keys.origin_key(analyst) not in cache.kv
+    assert analyst not in cache.client.sets.get(keys.watch_key(dispatcher), set())
 
 
 # ---------------------------------------------------------------------------
@@ -296,28 +298,28 @@ async def test_fenced_clear_tombstones_and_rollback_completes_it():
     records the consumed run pointer as drained (the fenced teardown never
     got to), preserving the client's discovery path."""
     cache = _FakeCache()
-    dispatcher, ptc, user = "cos-1", "ptc-1", "u-1"
-    _seed_dispatched(cache, dispatcher, [ptc], user)
-    cache.kv[keys.ptc_origin_key(ptc)]["dispatch_gen"] = "g-1"
-    cache.kv[keys.rb_run_key(dispatcher, ptc)] = {"run_id": "rb-1"}
-    tomb = keys.ptc_teardown_tombstone_key(ptc)
+    dispatcher, analyst, user = "cos-1", "ptc-1", "u-1"
+    _seed_dispatched(cache, dispatcher, [analyst], user)
+    cache.kv[keys.origin_key(analyst)]["dispatch_gen"] = "g-1"
+    cache.kv[keys.rb_run_key(dispatcher, analyst)] = {"run_id": "rb-1"}
+    tomb = keys.teardown_tombstone_key(analyst)
 
     with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
-        async with reserve.reserve(dispatcher, ptc, "ws-1", "fws-1", user) as slot:
+        async with reserve.reserve(dispatcher, analyst, "ws-1", "fws-1", user) as slot:
             assert slot.error is None
             # G1's terminal teardown lands mid-reservation: fenced + tombstoned.
             cleared = await pointer.clear_handoff_report_back(
-                cache, ptc, dispatcher, expected_gen="g-1"
+                cache, analyst, dispatcher, expected_gen="g-1"
             )
             assert not cleared
             assert "g-1" in cache.client.sets[tomb]
             # No commit → the CM rolls back on exit.
 
-    assert keys.ptc_origin_key(ptc) not in cache.kv
+    assert keys.origin_key(analyst) not in cache.kv
     assert tomb not in cache.client.sets
-    assert keys.rb_run_key(dispatcher, ptc) not in cache.kv
-    assert ptc not in cache.client.sets.get(keys.watch_key(dispatcher), set())
-    assert ptc not in cache.client.sets.get(
+    assert keys.rb_run_key(dispatcher, analyst) not in cache.kv
+    assert analyst not in cache.client.sets.get(keys.watch_key(dispatcher), set())
+    assert analyst not in cache.client.sets.get(
         keys.user_pending_key(user), set()
     )
     assert cache.client.lists[keys.rb_done_key(dispatcher)] == ["rb-1"]
@@ -329,22 +331,22 @@ async def test_two_fenced_clears_both_survive_in_the_tombstone_set():
     window must not overwrite G1's tombstone — the rollback must still see
     that the stashed predecessor G1's teardown arrived."""
     cache = _FakeCache()
-    dispatcher, ptc, user = "cos-1", "ptc-1", "u-1"
-    _seed_dispatched(cache, dispatcher, [ptc], user)
-    cache.kv[keys.ptc_origin_key(ptc)]["dispatch_gen"] = "g-1"
+    dispatcher, analyst, user = "cos-1", "ptc-1", "u-1"
+    _seed_dispatched(cache, dispatcher, [analyst], user)
+    cache.kv[keys.origin_key(analyst)]["dispatch_gen"] = "g-1"
 
     with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
-        async with reserve.reserve(dispatcher, ptc, "ws-1", "fws-1", user):
+        async with reserve.reserve(dispatcher, analyst, "ws-1", "fws-1", user):
             assert not await pointer.clear_handoff_report_back(
-                cache, ptc, dispatcher, expected_gen="g-1"
+                cache, analyst, dispatcher, expected_gen="g-1"
             )
             assert not await pointer.clear_handoff_report_back(
-                cache, ptc, dispatcher, expected_gen="g-0"
+                cache, analyst, dispatcher, expected_gen="g-0"
             )
             # No commit → rollback must honor g-1 despite g-0 arriving later.
 
-    assert keys.ptc_origin_key(ptc) not in cache.kv
-    assert ptc not in cache.client.sets.get(keys.watch_key(dispatcher), set())
+    assert keys.origin_key(analyst) not in cache.kv
+    assert analyst not in cache.client.sets.get(keys.watch_key(dispatcher), set())
 
 
 @pytest.mark.asyncio
@@ -354,21 +356,21 @@ async def test_legacy_predecessor_fenced_clear_completes_on_rollback():
     on ANY fenced clear (every teardown is authorized against a legacy
     origin) instead of resurrecting it."""
     cache = _FakeCache()
-    dispatcher, ptc, user = "cos-1", "ptc-1", "u-1"
-    _seed_dispatched(cache, dispatcher, [ptc], user)  # legacy: no dispatch_gen
+    dispatcher, analyst, user = "cos-1", "ptc-1", "u-1"
+    _seed_dispatched(cache, dispatcher, [analyst], user)  # legacy: no dispatch_gen
 
     with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
-        async with reserve.reserve(dispatcher, ptc, "ws-1", "fws-1", user):
+        async with reserve.reserve(dispatcher, analyst, "ws-1", "fws-1", user):
             # A legacy (gen-less) teardown lands mid-reservation: fenced.
             assert not await pointer.clear_handoff_report_back(
-                cache, ptc, dispatcher
+                cache, analyst, dispatcher
             )
-            tomb = keys.ptc_teardown_tombstone_key(ptc)
+            tomb = keys.teardown_tombstone_key(analyst)
             assert "__legacy__" in cache.client.sets[tomb]
 
-    assert keys.ptc_origin_key(ptc) not in cache.kv
-    assert ptc not in cache.client.sets.get(keys.watch_key(dispatcher), set())
-    assert ptc not in cache.client.sets.get(
+    assert keys.origin_key(analyst) not in cache.kv
+    assert analyst not in cache.client.sets.get(keys.watch_key(dispatcher), set())
+    assert analyst not in cache.client.sets.get(
         keys.user_pending_key(user), set()
     )
 
@@ -378,14 +380,14 @@ async def test_successful_clear_removes_stale_tombstone():
     """A completed teardown deletes any lingering tombstone so it can't
     poison a FUTURE incarnation's rollback into over-clearing."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
-    cache.kv[keys.ptc_origin_key(ptc)]["dispatch_gen"] = "g-1"
-    tomb = keys.ptc_teardown_tombstone_key(ptc)
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+    cache.kv[keys.origin_key(analyst)]["dispatch_gen"] = "g-1"
+    tomb = keys.teardown_tombstone_key(analyst)
     cache.client.sets[tomb] = {"g-0"}
 
     cleared = await pointer.clear_handoff_report_back(
-        cache, ptc, dispatcher, expected_gen="g-1"
+        cache, analyst, dispatcher, expected_gen="g-1"
     )
 
     assert cleared
@@ -398,17 +400,17 @@ async def test_rollback_ignores_tombstone_for_a_different_generation():
     naming some other generation must not stop the restore of a GENERATED
     predecessor."""
     cache = _FakeCache()
-    dispatcher, ptc, user = "cos-1", "ptc-1", "u-1"
-    _seed_dispatched(cache, dispatcher, [ptc], user)
-    cache.kv[keys.ptc_origin_key(ptc)]["dispatch_gen"] = "g-1"
-    cache.client.sets[keys.ptc_teardown_tombstone_key(ptc)] = {"g-OTHER"}
+    dispatcher, analyst, user = "cos-1", "ptc-1", "u-1"
+    _seed_dispatched(cache, dispatcher, [analyst], user)
+    cache.kv[keys.origin_key(analyst)]["dispatch_gen"] = "g-1"
+    cache.client.sets[keys.teardown_tombstone_key(analyst)] = {"g-OTHER"}
 
     with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
-        async with reserve.reserve(dispatcher, ptc, "ws-1", "fws-1", user):
+        async with reserve.reserve(dispatcher, analyst, "ws-1", "fws-1", user):
             pass  # no commit → rollback
 
-    assert cache.kv[keys.ptc_origin_key(ptc)]["dispatch_gen"] == "g-1"
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
+    assert cache.kv[keys.origin_key(analyst)]["dispatch_gen"] == "g-1"
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
 
 
 @pytest.mark.asyncio
@@ -418,15 +420,15 @@ async def test_claim_replaces_a_stale_incarnations_pointer():
     run (adopting would ack G2's summary without ever running it). A retry
     of the SAME incarnation still dedups to the incumbent."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    key = keys.rb_run_key(dispatcher, ptc)
+    dispatcher, analyst = "cos-1", "ptc-1"
+    key = keys.rb_run_key(dispatcher, analyst)
     cache.kv[key] = {"run_id": "rb-G1", "dispatch_gen": "g-1"}
     # G2's admission implies a live pair (its reserve created the membership).
-    cache.client.sets.setdefault(keys.watch_key(dispatcher), set()).add(ptc)
+    cache.client.sets.setdefault(keys.watch_key(dispatcher), set()).add(analyst)
 
     # New incarnation: stale pointer replaced, claim won.
     result = await pointer.claim_report_back_run(
-        cache, dispatcher, ptc, "rb-G2", "g-2"
+        cache, dispatcher, analyst, "rb-G2", "g-2"
     )
     assert (result.winning_run_id, result.claimed) == ("rb-G2", True)
     assert cache.kv[key]["run_id"] == "rb-G2"
@@ -434,14 +436,14 @@ async def test_claim_replaces_a_stale_incarnations_pointer():
 
     # Same-incarnation retry: incumbent honored, no second run.
     result = await pointer.claim_report_back_run(
-        cache, dispatcher, ptc, "rb-G2-retry", "g-2"
+        cache, dispatcher, analyst, "rb-G2-retry", "g-2"
     )
     assert (result.winning_run_id, result.claimed) == ("rb-G2", False)
 
     # A legacy (gen-less) claimer keeps today's semantics: adopt whatever is
     # there — it cannot prove the pointer stale.
     result = await pointer.claim_report_back_run(
-        cache, dispatcher, ptc, "rb-legacy", None
+        cache, dispatcher, analyst, "rb-legacy", None
     )
     assert (result.winning_run_id, result.claimed) == ("rb-G2", False)
 
@@ -450,29 +452,29 @@ async def test_claim_replaces_a_stale_incarnations_pointer():
 async def test_clear_releases_cap_slot_via_explicit_user_id_when_origin_expired():
     """Origin TTL-expired: an explicit user_id still releases the per-user cap slot."""
     cache = _FakeCache()
-    dispatcher, ptc, user = "cos-1", "ptc-1", "u-1"
-    cache.client.sets[keys.watch_key(dispatcher)] = {ptc}
-    cache.client.sets[f"handoff_user_pending:{user}"] = {ptc}
-    # ptc_origin intentionally absent (expired) -> can't be read for the user id.
+    dispatcher, analyst, user = "cos-1", "ptc-1", "u-1"
+    cache.client.sets[keys.watch_key(dispatcher)] = {analyst}
+    cache.client.sets[f"handoff_user_pending:{user}"] = {analyst}
+    # origin record intentionally absent (expired) -> can't be read for the user id.
 
-    await pointer.clear_handoff_report_back(cache, ptc, dispatcher, user_id=user)
+    await pointer.clear_handoff_report_back(cache, analyst, dispatcher, user_id=user)
 
-    assert ptc not in cache.client.sets.get(f"handoff_user_pending:{user}", set())
-    assert ptc not in cache.client.sets.get(keys.watch_key(dispatcher), set())
+    assert analyst not in cache.client.sets.get(f"handoff_user_pending:{user}", set())
+    assert analyst not in cache.client.sets.get(keys.watch_key(dispatcher), set())
 
 
 @pytest.mark.asyncio
 async def test_clear_warns_when_cap_slot_user_unresolvable():
     """No explicit user_id and no origin -> warn (leak observable) but still tear down."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    cache.client.sets[keys.watch_key(dispatcher)] = {ptc}
+    dispatcher, analyst = "cos-1", "ptc-1"
+    cache.client.sets[keys.watch_key(dispatcher)] = {analyst}
 
     with patch.object(core.logger, "warning") as warn:
-        await pointer.clear_handoff_report_back(cache, ptc, dispatcher)
+        await pointer.clear_handoff_report_back(cache, analyst, dispatcher)
 
     assert warn.called
-    assert ptc not in cache.client.sets.get(keys.watch_key(dispatcher), set())
+    assert analyst not in cache.client.sets.get(keys.watch_key(dispatcher), set())
 
 
 # ---------------------------------------------------------------------------
@@ -484,11 +486,11 @@ async def test_clear_warns_when_cap_slot_user_unresolvable():
 async def test_execute_skips_non_member_and_non_report_back():
     cache = _FakeCache()
     dispatcher = "cos-1"
-    # origin present but PTC was never a watch member (cap rollback / already cleared)
-    cache.kv["ptc_origin:ptc-gone"] = _origin("ptc-gone", dispatcher)
+    # origin present but the analyst was never a watch member (cap rollback / already cleared)
+    cache.kv[keys.origin_key("ptc-gone")] = _origin("ptc-gone", dispatcher)
     # origin present, report_back disabled
-    cache.kv["ptc_origin:ptc-noflag"] = _origin("ptc-noflag", dispatcher)
-    cache.kv["ptc_origin:ptc-noflag"]["report_back"] = False
+    cache.kv[keys.origin_key("ptc-noflag")] = _origin("ptc-noflag", dispatcher)
+    cache.kv[keys.origin_key("ptc-noflag")]["report_back"] = False
     cache.client.sets[keys.watch_key(dispatcher)] = {"ptc-noflag"}
 
     h = _ExecHarness(cache)
@@ -504,12 +506,12 @@ async def test_duplicate_job_execution_after_clear_is_a_noop():
     """At-least-once outbox delivery: a re-executed job whose member was
     already terminal-cleared returns without POSTing a second summary."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
-    await pointer.clear_handoff_report_back(cache, ptc, dispatcher)
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+    await pointer.clear_handoff_report_back(cache, analyst, dispatcher)
 
     h = _ExecHarness(cache)
-    await h.run(_job(ptc))
+    await h.run(_job(analyst))
 
     h.post.assert_not_called()
 
@@ -527,13 +529,13 @@ async def test_execute_dispatches_with_deterministic_request_key_and_holds_open(
     mark_active(N+1) invariant — the DB half is the claim query's
     ordering-key gate."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(
         cache, run_statuses=("in_progress", "in_progress", "completed")
     )
-    await h.run(_job(ptc, job_id="job-42"))
+    await h.run(_job(analyst, job_id="job-42"))
 
     # POSTed exactly once, with the job-deterministic request_key and the
     # fenced heartbeat (so a long defer loop can't outlive the lease).
@@ -548,7 +550,7 @@ async def test_execute_dispatches_with_deterministic_request_key_and_holds_open(
     )
     # /status reattach pointer re-asserted while membership held, scoped to
     # this job's request identity.
-    pointer = cache.kv[keys.rb_run_key(dispatcher, ptc)]
+    pointer = cache.kv[keys.rb_run_key(dispatcher, analyst)]
     assert pointer["run_id"] == "rb-run"
     assert pointer["request_key"] == str(
         uuid.uuid5(executor.RB_REQUEST_NS, "job-42")
@@ -568,17 +570,17 @@ async def test_execute_parks_while_the_watcher_thread_is_busy():
     thread's next dead-turn finalize, posting nothing and tearing nothing
     down."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(cache, thread_busy=True)
-    await h.run(_job(ptc, job_id="job-42"))
+    await h.run(_job(analyst, job_id="job-42"))
 
     h.park.assert_awaited_once()
     assert h.park.await_args.args == ("job-42", 1, dispatcher)
     h.post.assert_not_awaited()
     h.merge_payload.assert_not_awaited()
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
 
 
 @pytest.mark.asyncio
@@ -587,18 +589,18 @@ async def test_execute_parks_while_homes_computer_is_away():
     computer and the report would be lost: it waits, still owed, for that
     computer to connect."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(cache)
     h.away.return_value = True
-    await h.run(_job(ptc, job_id="job-42"))
+    await h.run(_job(analyst, job_id="job-42"))
 
     h.away.assert_awaited_once()
     assert h.away.await_args.args == ("job-42", 1, dispatcher)
     assert h.away.await_args.kwargs["workspace_id"] == "fws-1"
     h.post.assert_not_awaited()
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
 
 
 @pytest.mark.asyncio
@@ -630,14 +632,14 @@ async def test_execute_reports_the_run_its_job_names():
 @pytest.mark.asyncio
 async def test_execute_drop_clears_member_so_chain_advances():
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(cache, post_result=("drop", None))
-    await h.run(_job(ptc))
+    await h.run(_job(analyst))
 
     assert not cache.client.sets.get(keys.watch_key(dispatcher))
-    assert f"ptc_origin:{ptc}" not in cache.kv
+    assert keys.origin_key(analyst) not in cache.kv
     h.get_run.assert_not_called()  # no run to await
 
 
@@ -655,12 +657,12 @@ async def test_a_dropped_summary_still_wakes_the_watcher(final_status, wake):
     and drops the chat tip; a silent drop left the tip up until the watch
     recycled."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(cache, post_result=("cap", None))
     with patch.object(executor.wake, "publish_wake", AsyncMock()) as publish:
-        await h.run(_job(ptc, final_status=final_status))
+        await h.run(_job(analyst, final_status=final_status))
 
     assert not cache.client.sets.get(keys.watch_key(dispatcher))
     publish.assert_awaited_once_with(cache, dispatcher, **wake)
@@ -674,8 +676,8 @@ async def test_a_report_back_overtaken_by_a_newer_run_leaves_it_the_pair():
     posted. The newer run carries the same pair and reports when it ends, so
     nothing is torn down and nothing is woken."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
     # The watcher is busy at the first POST; the newer run starts meanwhile.
     busy = MagicMock(status=409)
     busy.__aenter__.return_value = busy
@@ -702,12 +704,12 @@ async def test_a_report_back_overtaken_by_a_newer_run_leaves_it_the_pair():
         ),
         patch.object(executor.wake, "publish_wake", AsyncMock()) as publish,
     ):
-        job = {**_job(ptc, final_status="cancelled"), "run_id": str(uuid.UUID(int=1))}
+        job = {**_job(analyst, final_status="cancelled"), "run_id": str(uuid.UUID(int=1))}
         await h.run(job)
 
     assert session.post.call_count == 1
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
-    assert f"ptc_origin:{ptc}" in cache.kv
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
+    assert keys.origin_key(analyst) in cache.kv
     publish.assert_not_called()
     h.merge_payload.assert_not_called()
     h.get_run.assert_not_called()
@@ -721,22 +723,22 @@ async def test_drop_refused_by_live_pointer_nacks():
     teardown (nack, retry adopts/takes over/finds released), never be cleared
     out from under it. The chain lease binds the executor, not that route."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
     # A route mid-admission holds the pointer claim for this pair.
-    cache.kv[keys.rb_run_key(dispatcher, ptc)] = {
+    cache.kv[keys.rb_run_key(dispatcher, analyst)] = {
         "run_id": "rt-run",
         "claimed_at": 12345.0,
     }
 
     h = _ExecHarness(cache, post_result=("drop", None))
     with pytest.raises(RuntimeError, match="live run pointer"):
-        await h.run(_job(ptc))
+        await h.run(_job(analyst))
 
     # Everything intact: membership, origin, and the claim itself.
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
-    assert f"ptc_origin:{ptc}" in cache.kv
-    assert keys.rb_run_key(dispatcher, ptc) in cache.kv
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
+    assert keys.origin_key(analyst) in cache.kv
+    assert keys.rb_run_key(dispatcher, analyst) in cache.kv
 
 
 @pytest.mark.asyncio
@@ -749,8 +751,8 @@ async def test_execute_deleted_discards_whole_dispatcher_thread():
     await h.run(_job("ptc-1"))
 
     assert not cache.client.sets.get(keys.watch_key(dispatcher))
-    for ptc in ["ptc-1", "ptc-2", "ptc-3"]:
-        assert f"ptc_origin:{ptc}" not in cache.kv
+    for analyst in ["ptc-1", "ptc-2", "ptc-3"]:
+        assert keys.origin_key(analyst) not in cache.kv
 
 
 @pytest.mark.asyncio
@@ -762,12 +764,12 @@ async def test_discard_nacks_on_transient_origin_read_failure():
     cache = _FakeCache()
     dispatcher = "cos-1"
     _seed_dispatched(cache, dispatcher, ["ptc-1", "ptc-2"])
-    cache.kv["ptc_origin:ptc-2"]["dispatch_gen"] = "g-live"
+    cache.kv[keys.origin_key("ptc-2")]["dispatch_gen"] = "g-live"
 
     real_get_strict = cache.get_strict
 
     async def _flaky(key):
-        if key == keys.ptc_origin_key("ptc-2"):
+        if key == keys.origin_key("ptc-2"):
             raise ConnectionError("redis blip")
         return await real_get_strict(key)
 
@@ -777,7 +779,7 @@ async def test_discard_nacks_on_transient_origin_read_failure():
 
     # Watch set retained: the nacked job's retry re-reads remaining members.
     assert "ptc-2" in cache.client.sets[keys.watch_key(dispatcher)]
-    assert "ptc_origin:ptc-2" in cache.kv
+    assert keys.origin_key("ptc-2") in cache.kv
 
 
 @pytest.mark.asyncio
@@ -788,13 +790,13 @@ async def test_discard_nacks_when_member_clear_is_refused():
     cache = _FakeCache()
     dispatcher = "cos-1"
     _seed_dispatched(cache, dispatcher, ["ptc-1"])
-    cache.kv["ptc_origin:ptc-1"]["dispatch_gen"] = "g-1"
+    cache.kv[keys.origin_key("ptc-1")]["dispatch_gen"] = "g-1"
 
     real_get_strict = cache.get_strict
 
     async def _racing(key):
         origin = await real_get_strict(key)
-        if key == keys.ptc_origin_key("ptc-1"):
+        if key == keys.origin_key("ptc-1"):
             # A rival re-dispatch bumps the generation right after our read,
             # so the observed-gen CAS below will refuse.
             cache.kv[key] = {**origin, "dispatch_gen": "g-2"}
@@ -806,7 +808,7 @@ async def test_discard_nacks_when_member_clear_is_refused():
         await executor._discard_dispatcher_thread(cache, dispatcher)
 
     assert "ptc-1" in cache.client.sets[keys.watch_key(dispatcher)]
-    assert cache.kv["ptc_origin:ptc-1"]["dispatch_gen"] == "g-2"
+    assert cache.kv[keys.origin_key("ptc-1")]["dispatch_gen"] == "g-2"
 
 
 @pytest.mark.asyncio
@@ -816,13 +818,13 @@ async def test_discard_drops_only_our_reference_for_cross_dispatcher_members():
     cache = _FakeCache()
     dispatcher = "cos-1"
     _seed_dispatched(cache, dispatcher, ["ptc-1", "ptc-x"])
-    cache.kv["ptc_origin:ptc-x"] = _origin("ptc-x", dispatcher="cos-OTHER")
+    cache.kv[keys.origin_key("ptc-x")] = _origin("ptc-x", dispatcher="cos-OTHER")
 
     await executor._discard_dispatcher_thread(cache, dispatcher)
 
     assert not cache.client.sets.get(keys.watch_key(dispatcher))
-    assert "ptc_origin:ptc-1" not in cache.kv  # ours: fully cleared
-    assert "ptc_origin:ptc-x" in cache.kv  # theirs: untouched
+    assert keys.origin_key("ptc-1") not in cache.kv  # ours: fully cleared
+    assert keys.origin_key("ptc-x") in cache.kv  # theirs: untouched
     assert "ptc-x" in cache.client.sets[keys.user_pending_key("u-1")]
 
 
@@ -844,7 +846,7 @@ async def test_discard_spares_a_member_reserved_after_the_snapshot():
             # A concurrent reserve lands right after our snapshot (SADD +
             # origin write are one atomic script in prod).
             cache.client.sets[watch_key].add("ptc-2")
-            cache.kv[keys.ptc_origin_key("ptc-2")] = _origin("ptc-2", dispatcher)
+            cache.kv[keys.origin_key("ptc-2")] = _origin("ptc-2", dispatcher)
         return snapshot
 
     cache.client.smembers = _snapshot_then_rival
@@ -852,29 +854,29 @@ async def test_discard_spares_a_member_reserved_after_the_snapshot():
     await executor._discard_dispatcher_thread(cache, dispatcher)
 
     # The snapshotted member is fully cleared; the late one survives intact.
-    assert "ptc_origin:ptc-1" not in cache.kv
+    assert keys.origin_key("ptc-1") not in cache.kv
     assert cache.client.sets[watch_key] == {"ptc-2"}
-    assert "ptc_origin:ptc-2" in cache.kv
+    assert keys.origin_key("ptc-2") in cache.kv
 
 
 @pytest.mark.asyncio
 async def test_stale_ordering_key_requeues_onto_dispatcher_chain():
-    """A pre-deploy job claimed under its PTC-thread key must be requeued onto
+    """A pre-deploy job claimed under its analyst-thread key must be requeued onto
     the dispatching thread's chain, not executed: N such jobs busy-wait their caps
     CONCURRENTLY against one thread's admission gate and can drop summaries."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(cache)
-    await h.run(_job(ptc, job_id="job-7", ordering_key=ptc))
+    await h.run(_job(analyst, job_id="job-7", ordering_key=analyst))
 
     h.requeue.assert_awaited_once_with(
         "job-7", attempts=1, ordering_key=dispatcher, max_attempts=5
     )
     h.post.assert_not_called()
     # Nothing touched: the requeued row runs later at the chain head.
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
     assert not cache.client.published
 
 
@@ -883,15 +885,15 @@ async def test_drop_clear_is_fenced_to_own_generation():
     """The drop-path clear carries the job's dispatch generation: when the
     pair was re-dispatched (origin holds a newer gen), the teardown skips."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
-    cache.kv[f"ptc_origin:{ptc}"]["dispatch_gen"] = "g-NEW"
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+    cache.kv[keys.origin_key(analyst)]["dispatch_gen"] = "g-NEW"
 
     h = _ExecHarness(cache, post_result=("drop", None))
-    await h.run(_job(ptc, dispatch_gen="g-OLD"))
+    await h.run(_job(analyst, dispatch_gen="g-OLD"))
 
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
-    assert f"ptc_origin:{ptc}" in cache.kv
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
+    assert keys.origin_key(analyst) in cache.kv
 
 
 @pytest.mark.asyncio
@@ -899,15 +901,15 @@ async def test_drop_without_guard_ownership_does_no_teardown():
     """The row-lock fence lost between POST and teardown: the reclaiming
     owner decides the teardown; the loser must leave everything intact."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(cache, post_result=("drop", None), guard_owned=False)
-    await h.run(_job(ptc))
+    await h.run(_job(analyst))
 
     assert h.guard_entries == 1
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
-    assert f"ptc_origin:{ptc}" in cache.kv
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
+    assert keys.origin_key(analyst) in cache.kv
 
 
 @pytest.mark.asyncio
@@ -915,15 +917,15 @@ async def test_reassert_never_overwrites_a_different_runs_pointer():
     """ABA guard: a stale owner's re-assert must not repoint a re-dispatched
     pair at its own (dead) run — the Lua sets only absent-or-same run_id."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
     # A newer incarnation already owns the pointer.
-    cache.kv[keys.rb_run_key(dispatcher, ptc)] = {"run_id": "rb-NEW"}
+    cache.kv[keys.rb_run_key(dispatcher, analyst)] = {"run_id": "rb-NEW"}
 
     h = _ExecHarness(cache, run_statuses=("completed",))
-    await h.run(_job(ptc))  # POSTs and re-asserts rb-run
+    await h.run(_job(analyst))  # POSTs and re-asserts rb-run
 
-    assert cache.kv[keys.rb_run_key(dispatcher, ptc)] == {
+    assert cache.kv[keys.rb_run_key(dispatcher, analyst)] == {
         "run_id": "rb-NEW"
     }
     # Pointer refused -> the wake is suppressed too: clients must never be
@@ -937,18 +939,18 @@ async def test_reassert_replaces_a_stale_incarnations_pointer():
     generation, a pointer left behind by a PREVIOUS incarnation (its clear
     was gen-skipped) is replaced, so clients reattach to the live run."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
-    cache.kv[f"ptc_origin:{ptc}"]["dispatch_gen"] = "g-2"
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+    cache.kv[keys.origin_key(analyst)]["dispatch_gen"] = "g-2"
     # G1's terminal pointer survived its skipped gen-mismatch clear.
-    cache.kv[keys.rb_run_key(dispatcher, ptc)] = {
+    cache.kv[keys.rb_run_key(dispatcher, analyst)] = {
         "run_id": "rb-G1", "dispatch_gen": "g-1",
     }
 
     h = _ExecHarness(cache, run_statuses=("completed",))
-    await h.run(_job(ptc, dispatch_gen="g-2"))
+    await h.run(_job(analyst, dispatch_gen="g-2"))
 
-    pointer = cache.kv[keys.rb_run_key(dispatcher, ptc)]
+    pointer = cache.kv[keys.rb_run_key(dispatcher, analyst)]
     assert pointer["run_id"] == "rb-run"
     assert pointer["dispatch_gen"] == "g-2"
     assert pointer["request_key"] == str(
@@ -962,11 +964,11 @@ async def test_resume_without_guard_ownership_publishes_no_wake():
     """Stale resume: a reclaimed job's old owner waking clients toward its
     (possibly superseded) run id would race the live owner's delivery."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(cache, guard_owned=False)
-    await h.run(_job(ptc, dispatched_run_id="rb-old"))
+    await h.run(_job(analyst, dispatched_run_id="rb-old"))
 
     h.post.assert_not_called()
     assert not cache.client.published
@@ -978,11 +980,11 @@ async def test_execute_resumes_dispatched_run_id_without_reposting():
     """A reclaimed job (worker crash mid terminal-wait) resumes via the merged
     dispatched_run_id instead of POSTing — and paying for — a second summary."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(cache, run_statuses=("completed",))
-    await h.run(_job(ptc, dispatched_run_id="prior-run"))
+    await h.run(_job(analyst, dispatched_run_id="prior-run"))
 
     h.post.assert_not_called()
     h.merge_payload.assert_not_called()  # already persisted
@@ -995,21 +997,21 @@ async def test_reassert_skipped_when_membership_already_cleared():
     """A fast terminal during the POST must not have its deleted run pointer
     resurrected by the post-dispatch re-assert."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     async def _post_then_clear(*args, **kwargs):
         # Terminal fires during the POST: clears the run pointer AND the watch
         # membership before we return "dispatched".
-        await pointer.clear_handoff_report_back(cache, ptc, dispatcher)
+        await pointer.clear_handoff_report_back(cache, analyst, dispatcher)
         return "dispatched", "rb-run"
 
     h = _ExecHarness(cache, run_statuses=("completed",))
     h.post = AsyncMock(side_effect=_post_then_clear)
-    await h.run(_job(ptc))
+    await h.run(_job(analyst))
 
     # Membership was gone at re-assert time, so the deleted pointer stays deleted.
-    assert keys.rb_run_key(dispatcher, ptc) not in cache.kv
+    assert keys.rb_run_key(dispatcher, analyst) not in cache.kv
 
 
 @pytest.mark.asyncio
@@ -1018,17 +1020,17 @@ async def test_execute_no_run_id_raises_to_nack():
     release the chain early. Raise (nack): the retry re-POSTs the SAME
     request_key and recovers the id via 409 duplicate_request adoption."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(cache, post_result=("dispatched", None))
     with pytest.raises(RuntimeError, match="without a run_id"):
-        await h.run(_job(ptc))
+        await h.run(_job(analyst))
 
     h.get_run.assert_not_called()
     h.merge_payload.assert_not_called()
     # Nothing torn down, no wake — the retry owns the delivery.
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
     assert not cache.client.published
 
 
@@ -1043,14 +1045,14 @@ async def test_terminal_wait_cap_force_clears_stuck_member(monkeypatch):
     Staff thread's chain forever."""
     monkeypatch.setattr(leases, "RB_TERMINAL_WAIT_CAP", -1.0)
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(cache, run_statuses=("in_progress",))
-    await h.run(_job(ptc))
+    await h.run(_job(analyst))
 
     assert not cache.client.sets.get(keys.watch_key(dispatcher))
-    assert f"ptc_origin:{ptc}" not in cache.kv
+    assert keys.origin_key(analyst) not in cache.kv
 
 
 @pytest.mark.asyncio
@@ -1058,15 +1060,15 @@ async def test_lease_lost_stands_down_without_clearing():
     """A reclaimed lease means another drainer owns the job now; the loser
     must not tear anything down."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(cache, run_statuses=("in_progress",), lease_ok=False)
-    await h.run(_job(ptc, dispatched_run_id="rb-run"))
+    await h.run(_job(analyst, dispatched_run_id="rb-run"))
 
     # Member intact — the new owner resumes the wait.
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
-    assert f"ptc_origin:{ptc}" in cache.kv
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
+    assert keys.origin_key(analyst) in cache.kv
 
 
 @pytest.mark.asyncio
@@ -1075,16 +1077,16 @@ async def test_missing_run_row_is_polled_through_not_torn_down():
     commits, so an early poll can legitimately see no row — the wait must
     poll through it, never treat it as deletion."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(cache, run_statuses=(None, None, "completed"))
-    await h.run(_job(ptc, dispatched_run_id="rb-run"))
+    await h.run(_job(analyst, dispatched_run_id="rb-run"))
 
     assert h.get_run.await_count == 3
     # No teardown: the member awaits the summary run's own watch_clear job.
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
-    assert f"ptc_origin:{ptc}" in cache.kv
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
+    assert keys.origin_key(analyst) in cache.kv
 
 
 @pytest.mark.asyncio
@@ -1093,19 +1095,19 @@ async def test_permanently_missing_run_row_force_cleared_at_cap(monkeypatch):
     the deadline — not the missing row itself — releases the watch + caps."""
     monkeypatch.setattr(leases, "RB_TERMINAL_WAIT_CAP", -1.0)
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
     h = _ExecHarness(cache, run_statuses=(None,))
-    await h.run(_job(ptc, dispatched_run_id="rb-run"))
+    await h.run(_job(analyst, dispatched_run_id="rb-run"))
 
     assert not cache.client.sets.get(keys.watch_key(dispatcher))
-    assert f"ptc_origin:{ptc}" not in cache.kv
+    assert keys.origin_key(analyst) not in cache.kv
 
 
 # ---------------------------------------------------------------------------
 # Consumption clear (1.7): the completed report-back run enqueues a
-# watch_clear outbox job gated on report_back_ptc_thread_id — no in-process
+# watch_clear outbox job gated on report_back_analyst_thread_id, no in-process
 # completion hook remains. Ordering keys follow the one rule: the watching
 # dispatching thread (origin_home_thread_id, else the run's own thread).
 # ---------------------------------------------------------------------------
@@ -1118,12 +1120,12 @@ def test_completed_summary_with_report_back_id_enqueues_consumption_clear():
         run_id="run-1",
         thread_id="cos-1",
         user_id="u-1",
-        report_back_ptc_thread_id="ptc-1",
+        report_back_analyst_thread_id="ptc-1",
     )("completed")
 
     clears = [j for j in jobs if j.hook_type == "watch_clear"]
     assert len(clears) == 1
-    assert clears[0].payload["ptc_thread_id"] == "ptc-1"
+    assert clears[0].payload["analyst_thread_id"] == "ptc-1"
     assert clears[0].payload["error_wake"] is False  # consumption, not failure
     # The summary run IS the watching Chief of Staff thread — same chain as the
     # report_back job that dispatched it.
@@ -1174,7 +1176,7 @@ def _seed_phantom(cache, gen: str = "g-PHANTOM", ptr: dict | None = None):
     """Dispatched pair whose origin carries ``gen`` with no admission stamp
     and no ledger row — the lost-409 phantom shape."""
     _seed_dispatched(cache, "cos-1", ["ptc-1"])
-    cache.kv[keys.ptc_origin_key("ptc-1")]["dispatch_gen"] = gen
+    cache.kv[keys.origin_key("ptc-1")]["dispatch_gen"] = gen
     if ptr is not None:
         cache.kv[keys.rb_run_key("cos-1", "ptc-1")] = ptr
 
@@ -1199,11 +1201,11 @@ async def test_resolve_phantom_resolves_pending_spares_origin_and_receipts():
     assert ptr_key not in cache.kv
     # The origin is SPARED: only an authorized gen-matched teardown may
     # destroy it. The receipt is what blocks the phantom's late admission.
-    assert cache.kv[keys.ptc_origin_key("ptc-1")] is not None
-    receipt_key = keys.ptc_rb_resolved_key("ptc-1")
+    assert cache.kv[keys.origin_key("ptc-1")] is not None
+    receipt_key = keys.rb_resolved_key("ptc-1")
     assert "g-PHANTOM" in cache.client.sets[receipt_key]
     assert cache.client.ttls[receipt_key] == reserve.RESOLVED_RECEIPT_TTL
-    from src.server.services.report_back.handoff.keys import rb_done_key
+    from src.server.contracts.handoff_keys import rb_done_key
 
     assert cache.client.lists[rb_done_key("cos-1")] == ["rb-9"]
 
@@ -1214,7 +1216,7 @@ async def test_resolve_is_idempotent():
     no duplicate drained record, receipt/memberships already settled."""
     cache = _FakeCache()
     _seed_phantom(cache, ptr={"run_id": "rb-9"})
-    from src.server.services.report_back.handoff.keys import rb_done_key
+    from src.server.contracts.handoff_keys import rb_done_key
 
     first = await reserve.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-PHANTOM"
@@ -1226,7 +1228,7 @@ async def test_resolve_is_idempotent():
     assert first == (True, "rb-9")
     assert second == (True, None)
     assert cache.client.lists[rb_done_key("cos-1")] == ["rb-9"]
-    assert cache.kv[keys.ptc_origin_key("ptc-1")] is not None
+    assert cache.kv[keys.origin_key("ptc-1")] is not None
 
 
 @pytest.mark.asyncio
@@ -1245,7 +1247,7 @@ async def test_resolve_suppressed_when_origin_moved():
     assert "ptc-1" in cache.client.sets[keys.watch_key("cos-1")]
     assert "ptc-1" in cache.client.sets[keys.user_pending_key("u-1")]
     assert keys.rb_run_key("cos-1", "ptc-1") in cache.kv
-    assert keys.ptc_rb_resolved_key("ptc-1") not in cache.client.sets
+    assert keys.rb_resolved_key("ptc-1") not in cache.client.sets
 
 
 @pytest.mark.asyncio
@@ -1265,7 +1267,7 @@ async def test_resolve_suppressed_when_fencer_was_admitted(_stub_ledger):
     assert resolved is False
     _stub_ledger.has_gen.assert_awaited_once_with("ptc-1", "g-2")
     assert "ptc-1" in cache.client.sets[keys.watch_key("cos-1")]
-    assert keys.ptc_rb_resolved_key("ptc-1") not in cache.client.sets
+    assert keys.rb_resolved_key("ptc-1") not in cache.client.sets
 
 
 @pytest.mark.asyncio
@@ -1291,7 +1293,7 @@ async def test_resolve_suppressed_by_live_foreign_run(_stub_ledger):
     assert "ptc-1" in cache.client.sets[keys.watch_key("cos-1")]
     assert "ptc-1" in cache.client.sets[keys.user_pending_key("u-1")]
     assert keys.rb_run_key("cos-1", "ptc-1") in cache.kv
-    assert keys.ptc_rb_resolved_key("ptc-1") not in cache.client.sets
+    assert keys.rb_resolved_key("ptc-1") not in cache.client.sets
 
 
 @pytest.mark.asyncio
@@ -1303,7 +1305,7 @@ async def test_resolve_suppressed_by_pre_start_intent_stamp():
     resolving a generation that is about to legitimately own the pair."""
     cache = _FakeCache()
     _seed_phantom(cache, gen="g-2", ptr={"run_id": "rb-9"})
-    cache.kv[keys.ptc_origin_key("ptc-1")]["admitted_gen"] = "g-2"
+    cache.kv[keys.origin_key("ptc-1")]["admitted_gen"] = "g-2"
     # No ledger row, no active run — mid-window between gate and START.
 
     resolved, drained = await reserve.resolve_orphaned_watch(
@@ -1314,7 +1316,7 @@ async def test_resolve_suppressed_by_pre_start_intent_stamp():
     assert "ptc-1" in cache.client.sets[keys.watch_key("cos-1")]
     assert "ptc-1" in cache.client.sets[keys.user_pending_key("u-1")]
     assert keys.rb_run_key("cos-1", "ptc-1") in cache.kv
-    assert keys.ptc_rb_resolved_key("ptc-1") not in cache.client.sets
+    assert keys.rb_resolved_key("ptc-1") not in cache.client.sets
 
 
 @pytest.mark.asyncio
@@ -1333,7 +1335,7 @@ async def test_resolve_suppressed_when_ledger_probe_fails(_stub_ledger):
     assert (resolved, drained) == (False, None)
     assert "ptc-1" in cache.client.sets[keys.watch_key("cos-1")]
     assert keys.rb_run_key("cos-1", "ptc-1") in cache.kv
-    assert keys.ptc_rb_resolved_key("ptc-1") not in cache.client.sets
+    assert keys.rb_resolved_key("ptc-1") not in cache.client.sets
 
 
 @pytest.mark.asyncio
@@ -1352,7 +1354,7 @@ async def test_resolve_records_drained_run_inside_the_script():
 
     assert (resolved, drained) == (True, "rb-9")
     rec.assert_not_awaited()
-    from src.server.services.report_back.handoff.keys import rb_done_key
+    from src.server.contracts.handoff_keys import rb_done_key
 
     assert cache.client.lists[rb_done_key("cos-1")] == ["rb-9"]
 
@@ -1378,7 +1380,7 @@ async def test_resolve_consults_both_ledger_probes(_stub_ledger):
     _stub_ledger.has_gen.assert_awaited_with("ptc-1", "g-PHANTOM")
     assert _stub_ledger.active.await_count == 2
     _stub_ledger.active.assert_awaited_with("ptc-1")
-    assert "g-PHANTOM" in cache.client.sets[keys.ptc_rb_resolved_key("ptc-1")]
+    assert "g-PHANTOM" in cache.client.sets[keys.rb_resolved_key("ptc-1")]
 
 
 @pytest.mark.asyncio
@@ -1391,7 +1393,7 @@ async def test_resolve_leaves_memberships_inherited_from_intermediate_lineage():
     posting once membership is gone."""
     cache = _FakeCache()
     _seed_dispatched(cache, "cos-1", ["ptc-1"])
-    cache.kv[keys.ptc_origin_key("ptc-1")].update(
+    cache.kv[keys.origin_key("ptc-1")].update(
         dispatch_gen="g-3", owns_watch=False, owns_user=False, prev_gen="g-2"
     )
     cache.kv[keys.rb_run_key("cos-1", "ptc-1")] = {
@@ -1404,7 +1406,7 @@ async def test_resolve_leaves_memberships_inherited_from_intermediate_lineage():
     )
 
     assert (resolved, drained) == (True, None)
-    assert "g-3" in cache.client.sets[keys.ptc_rb_resolved_key("ptc-1")]
+    assert "g-3" in cache.client.sets[keys.rb_resolved_key("ptc-1")]
     assert "ptc-1" in cache.client.sets[keys.watch_key("cos-1")]
     assert "ptc-1" in cache.client.sets[keys.user_pending_key("u-1")]
     assert keys.rb_run_key("cos-1", "ptc-1") in cache.kv
@@ -1418,7 +1420,7 @@ async def test_resolve_surrogate_clears_the_displaced_lineages_state():
     onto the discovery list."""
     cache = _FakeCache()
     _seed_dispatched(cache, "cos-1", ["ptc-1"])
-    cache.kv[keys.ptc_origin_key("ptc-1")].update(
+    cache.kv[keys.origin_key("ptc-1")].update(
         dispatch_gen="g-2p", owns_watch=False, owns_user=False, prev_gen="g-1"
     )
     cache.kv[keys.rb_run_key("cos-1", "ptc-1")] = {
@@ -1437,7 +1439,7 @@ async def test_resolve_surrogate_clears_the_displaced_lineages_state():
     assert "ptc-1" not in cache.client.sets.get(
         keys.user_pending_key("u-1"), set()
     )
-    from src.server.services.report_back.handoff.keys import rb_done_key
+    from src.server.contracts.handoff_keys import rb_done_key
 
     assert cache.client.lists[rb_done_key("cos-1")] == ["rb-1"]
 
@@ -1451,7 +1453,7 @@ async def test_resolve_surrogate_drains_even_a_third_generations_pointer():
     membership, so a spared-but-orphaned pointer is unreachable forever)."""
     cache = _FakeCache()
     _seed_dispatched(cache, "cos-1", ["ptc-1"])
-    cache.kv[keys.ptc_origin_key("ptc-1")].update(
+    cache.kv[keys.origin_key("ptc-1")].update(
         dispatch_gen="g-2p", owns_watch=False, owns_user=False, prev_gen="g-1"
     )
     cache.kv[keys.rb_run_key("cos-1", "ptc-1")] = {
@@ -1471,7 +1473,7 @@ async def test_resolve_surrogate_drains_even_a_third_generations_pointer():
     assert "ptc-1" not in cache.client.sets.get(
         keys.user_pending_key("u-1"), set()
     )
-    from src.server.services.report_back.handoff.keys import rb_done_key
+    from src.server.contracts.handoff_keys import rb_done_key
 
     assert cache.client.lists[rb_done_key("cos-1")] == ["rb-0"]
 
@@ -1485,7 +1487,7 @@ async def test_resolve_surrogate_matches_the_carried_owner_gen():
     memberships and cap slot to the 24h TTL."""
     cache = _FakeCache()
     _seed_dispatched(cache, "cos-1", ["ptc-1"])
-    cache.kv[keys.ptc_origin_key("ptc-1")].update(
+    cache.kv[keys.origin_key("ptc-1")].update(
         dispatch_gen="g-3",
         owns_watch=False,
         owns_user=False,
@@ -1504,7 +1506,7 @@ async def test_resolve_surrogate_matches_the_carried_owner_gen():
     assert "ptc-1" not in cache.client.sets.get(
         keys.user_pending_key("u-1"), set()
     )
-    assert "g-3" in cache.client.sets[keys.ptc_rb_resolved_key("ptc-1")]
+    assert "g-3" in cache.client.sets[keys.rb_resolved_key("ptc-1")]
 
 
 @pytest.mark.asyncio
@@ -1516,13 +1518,13 @@ async def test_reserve_records_immediate_prev_and_carries_the_owner_anchor():
     phantom, taken verbatim from an admitted predecessor, and granted to a
     legacy blob without lineage flags (round-15 parity)."""
     cache = _FakeCache()
-    dispatcher, ptc, user = "cos-1", "ptc-1", "u-1"
-    origin_key = keys.ptc_origin_key(ptc)
+    dispatcher, analyst, user = "cos-1", "ptc-1", "u-1"
+    origin_key = keys.origin_key(analyst)
 
     lineage_fields = ("owns_watch", "owns_user", "prev_gen", "owner_gen", "admitted_gen")
 
     async def _reserve_over(predecessor: dict) -> dict:
-        _seed_dispatched(cache, dispatcher, [ptc], user)
+        _seed_dispatched(cache, dispatcher, [analyst], user)
         base = {
             k: v
             for k, v in cache.kv[origin_key].items()
@@ -1532,7 +1534,7 @@ async def test_reserve_records_immediate_prev_and_carries_the_owner_anchor():
         with patch(
             "src.utils.cache.redis_cache.get_cache_client", return_value=cache
         ):
-            async with reserve.reserve(dispatcher, ptc, "ws-1", "fws-1", user) as slot:
+            async with reserve.reserve(dispatcher, analyst, "ws-1", "fws-1", user) as slot:
                 assert slot.error is None
                 stored = dict(cache.kv[origin_key])
                 assert stored["dispatch_gen"] == slot.dispatch_gen
@@ -1579,36 +1581,36 @@ async def test_refresh_reservation_phantom_resolution_spares_predecessor_deliver
     origin AND both memberships must survive the whole dance — its queued
     summary still delivers."""
     cache = _FakeCache()
-    dispatcher, ptc, user = "cos-1", "ptc-1", "u-1"
-    _seed_dispatched(cache, dispatcher, [ptc], user)
-    cache.kv[keys.ptc_origin_key(ptc)].update(
+    dispatcher, analyst, user = "cos-1", "ptc-1", "u-1"
+    _seed_dispatched(cache, dispatcher, [analyst], user)
+    cache.kv[keys.origin_key(analyst)].update(
         dispatch_gen="g-2", admitted_gen="g-2"
     )
 
     with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
-        async with reserve.reserve(dispatcher, ptc, "ws-1", "fws-1", user) as slot:
+        async with reserve.reserve(dispatcher, analyst, "ws-1", "fws-1", user) as slot:
             assert slot.error is None
             g3 = slot.dispatch_gen
             # G1's stale error clear lands mid-reservation: fenced by G3.
             outcome = await pointer.clear_handoff_report_back(
-                cache, ptc, dispatcher, expected_gen="g-1"
+                cache, analyst, dispatcher, expected_gen="g-1"
             )
             assert not outcome
             assert outcome.fencer_gen == g3
             resolved, _ = await reserve.resolve_orphaned_watch(
-                cache, ptc, dispatcher, user, fencer_gen=g3, job_gen="g-1"
+                cache, analyst, dispatcher, user, fencer_gen=g3, job_gen="g-1"
             )
             assert resolved
-            assert g3 in cache.client.sets[keys.ptc_rb_resolved_key(ptc)]
+            assert g3 in cache.client.sets[keys.rb_resolved_key(analyst)]
             # Inherited pair state untouched mid-flight.
-            assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
+            assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
             # No commit → G3's refused admission (receipt → 503) rolls back.
 
-    restored = cache.kv[keys.ptc_origin_key(ptc)]
+    restored = cache.kv[keys.origin_key(analyst)]
     assert restored["dispatch_gen"] == "g-2"
     assert restored["admitted_gen"] == "g-2"
-    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
-    assert ptc in cache.client.sets[keys.user_pending_key(user)]
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
+    assert analyst in cache.client.sets[keys.user_pending_key(user)]
 
 
 @pytest.mark.asyncio
@@ -1619,12 +1621,12 @@ async def test_a_summarys_clear_fenced_by_a_phantom_continuation_still_drains_th
     consumption clear for G1 is fenced by G2, and nothing else would drain
     the pair before the origin expires: the clear itself must resolve it."""
     cache = _FakeCache()
-    dispatcher, ptc, user = "cos-1", "ptc-1", "u-1"
-    _seed_dispatched(cache, dispatcher, [ptc], user)
-    cache.kv[keys.ptc_origin_key(ptc)].update(
+    dispatcher, analyst, user = "cos-1", "ptc-1", "u-1"
+    _seed_dispatched(cache, dispatcher, [analyst], user)
+    cache.kv[keys.origin_key(analyst)].update(
         dispatch_gen="g-1", admitted_gen="g-1"
     )
-    cache.kv[keys.rb_run_key(dispatcher, ptc)] = {
+    cache.kv[keys.rb_run_key(dispatcher, analyst)] = {
         "run_id": "rb-1",
         "request_key": "rk-1",
         "dispatch_gen": "g-1",
@@ -1638,7 +1640,7 @@ async def test_a_summarys_clear_fenced_by_a_phantom_continuation_still_drains_th
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
         patch("src.server.database.runs.outbox.fenced_job_guard", _owned),
     ):
-        async with reserve.reserve(dispatcher, ptc, "ws-1", "fws-1", user) as slot:
+        async with reserve.reserve(dispatcher, analyst, "ws-1", "fws-1", user) as slot:
             assert slot.error is None
             g2 = slot.dispatch_gen
             slot.commit()  # the ambiguous POST retains the reservation
@@ -1647,21 +1649,18 @@ async def test_a_summarys_clear_fenced_by_a_phantom_continuation_still_drains_th
             {
                 "hook_outbox_id": "job-wc",
                 "hook_type": "watch_clear",
-                "payload": {
-                    "ptc_thread_id": ptc,
-                    "user_id": user,
-                    "error_wake": False,
-                    "dispatch_gen": "g-1",
-                },
+                "payload": analyst_payload(
+                    analyst, user_id=user, error_wake=False, dispatch_gen="g-1"
+                ),
                 "run_id": "rb-1",
                 "attempts": 1,
                 "ordering_key": dispatcher,
             }
         )
 
-    assert ptc not in cache.client.sets.get(keys.watch_key(dispatcher), set())
-    assert ptc not in cache.client.sets.get(keys.user_pending_key(user), set())
-    assert g2 in cache.client.sets[keys.ptc_rb_resolved_key(ptc)]
+    assert analyst not in cache.client.sets.get(keys.watch_key(dispatcher), set())
+    assert analyst not in cache.client.sets.get(keys.user_pending_key(user), set())
+    assert g2 in cache.client.sets[keys.rb_resolved_key(analyst)]
     assert cache.client.lists[keys.rb_done_key(dispatcher)] == ["rb-1"]
     ((_, wake_msg),) = cache.client.published
     assert '"cleared": true' in wake_msg
@@ -1678,7 +1677,7 @@ async def test_resolve_suppressed_when_origin_gone():
     )
 
     assert (resolved, drained) == (False, None)
-    assert keys.ptc_rb_resolved_key("ptc-1") not in cache.client.sets
+    assert keys.rb_resolved_key("ptc-1") not in cache.client.sets
 
 
 # ---------------------------------------------------------------------------
@@ -1692,7 +1691,7 @@ async def test_resolve_suppressed_when_origin_gone():
 def _gate_cache(gen: str = "g-1"):
     cache = _FakeCache()
     _seed_dispatched(cache, "cos-1", ["ptc-1"])
-    cache.kv[keys.ptc_origin_key("ptc-1")]["dispatch_gen"] = gen
+    cache.kv[keys.origin_key("ptc-1")]["dispatch_gen"] = gen
     return cache
 
 
@@ -1701,7 +1700,7 @@ async def test_admit_stamps_pre_start_intent():
     cache = _gate_cache()
     with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
         assert await reserve.admit_dispatch_gen("ptc-1", "g-1", "run-1") is True
-    origin = cache.kv[keys.ptc_origin_key("ptc-1")]
+    origin = cache.kv[keys.origin_key("ptc-1")]
     assert origin["admitted_gen"] == "g-1"
     assert origin["admitted_run"] == "run-1"
 
@@ -1712,10 +1711,10 @@ async def test_admit_refuses_receipted_gen():
     admit late — its watch state is gone; the turn's report-back would
     silently drop."""
     cache = _gate_cache()
-    cache.client.sets[keys.ptc_rb_resolved_key("ptc-1")] = {"g-1"}
+    cache.client.sets[keys.rb_resolved_key("ptc-1")] = {"g-1"}
     with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
         assert await reserve.admit_dispatch_gen("ptc-1", "g-1", "run-1") is False
-    assert "admitted_gen" not in cache.kv[keys.ptc_origin_key("ptc-1")]
+    assert "admitted_gen" not in cache.kv[keys.origin_key("ptc-1")]
 
 
 @pytest.mark.asyncio
@@ -1724,11 +1723,11 @@ async def test_admit_first_stamp_wins_for_same_gen_retransmit():
     dedup decides the winner) but must not re-token the stamp — else the
     loser's retract could strip it from under the live winner."""
     cache = _gate_cache()
-    cache.kv[keys.ptc_origin_key("ptc-1")]["admitted_gen"] = "g-1"
-    cache.kv[keys.ptc_origin_key("ptc-1")]["admitted_run"] = "run-A"
+    cache.kv[keys.origin_key("ptc-1")]["admitted_gen"] = "g-1"
+    cache.kv[keys.origin_key("ptc-1")]["admitted_run"] = "run-A"
     with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
         assert await reserve.admit_dispatch_gen("ptc-1", "g-1", "run-B") is True
-    assert cache.kv[keys.ptc_origin_key("ptc-1")]["admitted_run"] == "run-A"
+    assert cache.kv[keys.origin_key("ptc-1")]["admitted_run"] == "run-A"
 
 
 @pytest.mark.asyncio
@@ -1739,7 +1738,7 @@ async def test_admit_moved_origin_admits_without_stamping():
     cache = _gate_cache(gen="g-2")
     with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
         assert await reserve.admit_dispatch_gen("ptc-1", "g-1", "run-1") is True
-    assert "admitted_gen" not in cache.kv[keys.ptc_origin_key("ptc-1")]
+    assert "admitted_gen" not in cache.kv[keys.origin_key("ptc-1")]
 
 
 @pytest.mark.asyncio
@@ -1759,7 +1758,7 @@ async def test_admit_fails_closed_when_gate_unavailable():
 async def test_retract_releases_only_the_exact_stamp():
     """The retract CAS is scoped to the exact (gen, run) that stamped: a
     foreign run or foreign generation never strips a live sibling's stamp."""
-    origin_key = keys.ptc_origin_key("ptc-1")
+    origin_key = keys.origin_key("ptc-1")
     cache = _gate_cache()
     cache.kv[origin_key]["admitted_gen"] = "g-1"
     cache.kv[origin_key]["admitted_run"] = "run-1"
@@ -1797,7 +1796,7 @@ async def test_resolve_without_dispatcher_thread():
     """Unresolvable dispatching thread: only the user membership can fall — the ''
     KEYS guards keep the script off the watch/pointer keys entirely."""
     cache = _FakeCache()
-    cache.kv[keys.ptc_origin_key("ptc-1")] = {
+    cache.kv[keys.origin_key("ptc-1")] = {
         **_origin("ptc-1"),
         "dispatch_gen": "g-PHANTOM",
         "owns_user": True,
@@ -1833,7 +1832,7 @@ async def test_failing_stampers_retract_spares_same_gen_siblings_intent(
         assert await reserve.admit_dispatch_gen("ptc-1", "g-1", "run-B") is True
         await reserve.retract_dispatch_gen("ptc-1", "g-1", "run-A")
 
-    origin = cache.kv[keys.ptc_origin_key("ptc-1")]
+    origin = cache.kv[keys.origin_key("ptc-1")]
     assert "admitted_gen" not in origin  # A's stamp CAS-released
     assert origin["pending_runs"] == {"run-B": True}  # B's protection survives
 
@@ -1874,9 +1873,9 @@ async def test_resolve_restores_memberships_when_same_gen_start_raced(
     user_key = keys.user_pending_key("u-1")
     assert "ptc-1" in cache.client.sets[watch_key]
     assert "ptc-1" in cache.client.sets[user_key]
-    assert cache.client.ttls[watch_key] == keys.PTC_ORIGIN_TTL
+    assert cache.client.ttls[watch_key] == keys.ORIGIN_TTL
     assert "g-1" not in cache.client.sets.get(
-        keys.ptc_rb_resolved_key("ptc-1"), set()
+        keys.rb_resolved_key("ptc-1"), set()
     )
 
 
@@ -1903,7 +1902,7 @@ async def test_resolve_restores_memberships_when_foreign_start_raced(
     assert (resolved, drained) == (False, None)
     assert "ptc-1" in cache.client.sets[keys.watch_key("cos-1")]
     assert "ptc-1" in cache.client.sets[keys.user_pending_key("u-1")]
-    assert "g-1" in cache.client.sets[keys.ptc_rb_resolved_key("ptc-1")]
+    assert "g-1" in cache.client.sets[keys.rb_resolved_key("ptc-1")]
 
 
 # ---------------------------------------------------------------------------

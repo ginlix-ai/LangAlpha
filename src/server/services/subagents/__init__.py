@@ -8,7 +8,7 @@ under it), so a value one of them refuses the other refuses too, and a save
 from either moves the version the other checks.
 
 The per-turn merge that turns rows into the roster a build compiles stays in
-``ptc_agent.agent.subagents.merge``; nothing here runs during a turn.
+``harness.agent.subagents.merge``; nothing here runs during a turn.
 """
 
 from .context import SubagentsUnavailable

@@ -15,17 +15,17 @@ import time
 import pytest
 from langchain_core.messages import AIMessage
 
-from ptc_agent.agent.middleware.background_subagent import run_executor
-from ptc_agent.agent.middleware.background_subagent import subagent as subagent_mod
-from ptc_agent.agent.middleware.background_subagent.outcomes import (
+from harness.agent.middleware.background_subagent import run_executor
+from harness.agent.middleware.background_subagent import subagent as subagent_mod
+from harness.agent.middleware.background_subagent.outcomes import (
     Outcome,
     SubagentTimeLimitError,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     TIME_LIMIT_CANCEL,
     BackgroundTaskRegistry,
 )
-from ptc_agent.agent.middleware.background_subagent.tools import _terminal_notice
+from harness.agent.middleware.background_subagent.tools import _terminal_notice
 from src.utils.concurrency import iterate_until
 from src.utils.stream_coalescing import HEARTBEAT_EVENT_TYPE
 from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker

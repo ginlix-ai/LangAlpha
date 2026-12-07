@@ -1,0 +1,32 @@
+# Straight to the backend Service, not through the web Service, which would
+# also answer every other path. Add no path here without checking that every
+# route under it authenticates its caller with a token of its own.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: langalpha-sandbox
+  labels:
+    app.kubernetes.io/component: router
+spec:
+  rules:
+    # An overlay replaces this with its own sandbox-facing host.
+    - host: sandbox.example.com
+      http:
+        paths:
+          # The file and Drive mounts: Authorization: Bearer lfs1.<mount token>.
+          - path: /api/v1/livefs
+            pathType: Prefix
+            backend:
+              service:
+                name: backend
+                port:
+                  name: http
+          # The egress relay: Authorization: Bearer <relay token, signed with
+          # EGRESS_RELAY_SECRET>.
+          - path: /v1/egress
+            pathType: Prefix
+            backend:
+              service:
+                name: backend
+                port:
+                  name: http

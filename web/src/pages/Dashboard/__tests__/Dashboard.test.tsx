@@ -50,8 +50,8 @@ vi.mock('@/hooks/useUpdatePreferences', () => ({
   }),
 }));
 // A read that never answers, for the cold-cache case.
-vi.mock('../utils/api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../utils/api')>()),
+vi.mock('@/api/user', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/user')>()),
   getPreferences: () => new Promise(() => {}),
 }));
 vi.mock('../widgets/framework/DashboardDataContext', () => ({
@@ -73,7 +73,7 @@ vi.mock('../widgets/framework/DashboardDataContext', () => ({
 vi.mock('@/pages/MarketView/contexts/MarketDataWSContext', () => ({
   MarketDataWSProvider: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock('../hooks/useOnboarding', () => ({
+vi.mock('@/pages/Onboarding/personalizationBanner', () => ({
   useOnboarding: () => ({ showPersonalizationBanner: false, setShowPersonalizationBanner: vi.fn() }),
   snoozePersonalization: vi.fn(),
 }));

@@ -7,7 +7,7 @@ tool in the repo.
 
 | Surface | Lives in | Read by |
 |---|---|---|
-| **Direct tools** | `src/tools/`, `src/ptc_agent/agent/tools/` | The model, as a LangChain tool description |
+| **Direct tools** | `src/tools/`, `src/harness/agent/tools/` | The model, as a LangChain tool description |
 | **MCP server tools** | `plugins/*/` | The model (via `tool_summary` and the generated sandbox wrappers) **and** agent-written Python that indexes the result |
 
 Envelope shape, published schemas, error arms and lock mechanics for the MCP surface
@@ -22,7 +22,7 @@ A sentence that changes none of the three is prompt cost with no return, paid on
 every turn of every conversation.
 
 Tool text has one version for every model. The guidance level
-(`src/ptc_agent/agent/prompts/templates/AGENTS.md`) reaches only the prompt
+(`src/harness/agent/prompts/templates/AGENTS.md`) reaches only the prompt
 templates, never a docstring, an argument description, a result or an error, so
 review tool text for sentences no bound model needs, not for a missing lean copy.
 
@@ -59,7 +59,7 @@ Which copy to keep depends on the decorator, so check it before deleting either.
 Most tools here do not set `parse_docstring=True`, so their `Args:` block does not
 reach the JSON schema: it is prose the model reads alongside a schema carrying only
 names, types and defaults, and the `Annotated`/`Field` text is the copy that ships.
-`think_tool` (`ptc_agent/agent/tools/think.py`) **does** set it, so there the `Args:` block *is* the
+`think_tool` (`harness/agent/tools/think.py`) **does** set it, so there the `Args:` block *is* the
 published description and the `Field`/`Annotated` copy is the one to drop. Deleting
 the wrong half silently changes what the model is told a parameter means.
 
@@ -165,7 +165,7 @@ tells the model it is expensive should be able to say what to reach for instead.
 | Describing an artifact that "never enters the LLM context" | Telling the model about a thing defined as invisible to it |
 | A `Returns:` inventory of the sections a report will contain | A table of contents for a document arriving in full a moment later |
 | `Example:` / `Note:` blocks on an MCP tool | They terminate the codegen `Returns:` capture and rot |
-| A parameter table for the tool copied into a prompt template | Facts about one tool belong with that tool: the description travels with the binding, so an agent that never binds it never pays. See `src/ptc_agent/agent/prompts/templates/AGENTS.md`. |
+| A parameter table for the tool copied into a prompt template | Facts about one tool belong with that tool: the description travels with the binding, so an agent that never binds it never pays. See `src/harness/agent/prompts/templates/AGENTS.md`. |
 | An undocumented parameter the tool accepts | The model cannot use what it is not told about, and hits an avoidable failure |
 | Handling advice that is really workflow convention ("dump results to disk first", "synthesise before answering") | True of many tools, so it is paid once per tool instead of once per prompt |
 | A limit that is not one ("may be slow", "large requests can time out") | Nothing is decided by it, and it dilutes the section a hard boundary lives in |

@@ -16,7 +16,7 @@ from src.server.database.conversation.threads_write import (
 )
 
 _HAS_RUN = "src.server.database.runs.lifecycle.request_key_has_run"
-_STEER_TAKEN = "src.server.database.runs.outbox.steer_key_taken"
+_STEER_TAKEN = "src.server.database.runs.steers.steer_key_taken"
 
 
 @pytest.fixture

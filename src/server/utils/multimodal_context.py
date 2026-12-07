@@ -305,7 +305,7 @@ def build_unsupported_reminder(notes: list[str]) -> str:
     instructions, matching the ``build_directive_reminder`` pattern.
 
     Args:
-        notes: Per-file descriptions (e.g. from the PTC workflow).
+        notes: Per-file descriptions (e.g. from the agent's workflow).
 
     Returns:
         Formatted ``<system-reminder>`` string ready for

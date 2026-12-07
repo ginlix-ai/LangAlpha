@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from ptc_agent.agent.middleware.steering import (
+from harness.agent.middleware.steering import (
     SteeredReport,
     SteeringMiddleware,
     steers_ahead_message,
@@ -126,7 +126,7 @@ async def test_senders_are_labelled_in_the_order_sent_and_only_the_users_are_cou
 async def test_each_injection_is_a_message_of_its_own():
     """The reducer replaces a message whose id it holds, so a shared id would
     overwrite an earlier steer where it stands."""
-    from ptc_agent.agent.state import messages_delta_reducer
+    from harness.agent.state import messages_delta_reducer
 
     injected = []
     for _ in range(2):
@@ -384,7 +384,7 @@ async def test_taking_holds_and_only_the_model_call_confirms():
     """The injecting step is checkpointed before the model call starts, so a
     row confirmed there can no longer be lost with the turn; confirming at
     take time could."""
-    from ptc_agent.agent.state import messages_delta_reducer
+    from harness.agent.state import messages_delta_reducer
 
     ahead = steers_ahead_message([_steer("s-early", "sent before")], "run-A")
     state = {"messages": [ahead, HumanMessage("question", id="in-1")]}
@@ -430,7 +430,7 @@ async def test_a_resume_the_middleware_called_does_not_end_the_confirm_walk():
 def test_checkpointed_holds_reads_every_steering_message_of_its_owner():
     """At a run's ending: every stamp the run's checkpoint carries, a run's or
     a task run's, not only those since its last model response."""
-    from ptc_agent.agent.middleware.steering import checkpointed_holds
+    from harness.agent.middleware.steering import checkpointed_holds
 
     messages = [
         HumanMessage(
@@ -469,7 +469,7 @@ def test_checkpointed_holds_reads_every_steering_message_of_its_owner():
 def _resume_request():
     from types import SimpleNamespace
 
-    from ptc_agent.agent.middleware.steering import TaskResume, _resume_call
+    from harness.agent.middleware.steering import TaskResume, _resume_call
 
     call = _resume_call(
         [
@@ -514,7 +514,7 @@ def _resumed(task_run_id: str = "tr-2"):
 
 @pytest.mark.asyncio
 async def test_a_resume_hands_its_rows_to_the_resumed_run_and_confirms_nothing():
-    from ptc_agent.agent.middleware.background_subagent.context import (
+    from harness.agent.middleware.background_subagent.context import (
         current_steer_resume,
         hand_off_steer_resume,
         steer_resume_held,
@@ -549,7 +549,7 @@ async def test_a_resume_hands_its_rows_to_the_resumed_run_and_confirms_nothing()
 async def test_a_hand_off_that_moved_nothing_refuses_and_gives_the_rows_back():
     from langchain_core.messages import ToolMessage
 
-    from ptc_agent.agent.middleware.background_subagent.context import (
+    from harness.agent.middleware.background_subagent.context import (
         hand_off_steer_resume,
         steer_resume_held,
     )
@@ -591,7 +591,7 @@ async def test_a_resume_with_no_run_to_hand_to_confirms_as_before():
 def test_sender_runs_keep_the_order_sent():
     """The task's steers render through the same runs: a user's correction
     after the main agent's follow-up stays after it."""
-    from ptc_agent.agent.transcript.steer_text import SteerSender, sender_runs
+    from harness.agent.transcript.steer_text import SteerSender, sender_runs
 
     user, agent = SteerSender("user"), SteerSender("agent")
     sent = [(user, "stop"), (user, "wait"), (agent, "continue"), (user, "no")]
@@ -605,7 +605,7 @@ def test_sender_runs_keep_the_order_sent():
 def test_a_resumed_task_reads_who_sent_each_message():
     """A task resumed for messages its last run never read takes them in the
     blocks a running task reads them in; replay keeps the words as sent."""
-    from ptc_agent.agent.middleware.steering import TaskResume, _resume_call
+    from harness.agent.middleware.steering import TaskResume, _resume_call
 
     call = _resume_call(
         [

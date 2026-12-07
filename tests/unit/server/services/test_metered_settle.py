@@ -150,7 +150,7 @@ async def test_a_hold_committed_as_admission_is_cancelled_is_freed():
 def test_a_search_limit_that_is_not_a_count_is_refused(limit):
     """A negative limit priced the call below zero, and its hold offset what
     the user owed; NaN and infinity raised inside admission (a bare 500)."""
-    from src.server.services.egress import RelayError
+    from src.server.services.egress.errors import RelayError
 
     refusal = FirecrawlMeter().refusal("firecrawl_search", {"query": "q", "limit": limit})
 
@@ -252,7 +252,7 @@ def test_catalog_runs_are_priced_on_library_read_and_refused_on_scrape():
     ``alexandria_library_read(calls=)``. Unpriced, the new tool was refused.
     The old frame is still run by Firecrawl, but how it bills one sent beside
     a url is unknown, so it is refused rather than priced as a catalog run."""
-    from src.server.services.egress import RelayError
+    from src.server.services.egress.errors import RelayError
     from src.server.services.egress.firecrawl_catalog import Capability
 
     meter = FirecrawlMeter()
@@ -312,6 +312,19 @@ def test_an_x_scrape_is_held_at_xs_own_price():
     assert meter.estimate("firecrawl_scrape", {"url": "https://a.com/r.pdf", "parsers": ["pdf"]}, {}) == 1.0
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://X.COM/a/status/1",
+        "https://x.com./a/status/1",
+        "https://x\u3002com/a/status/1",
+        "https://www\uff0ex\uff0ecom./a/status/1",
+    ],
+)
+def test_every_spelling_of_xs_host_is_held_at_xs_price(url):
+    assert FirecrawlMeter().estimate("firecrawl_scrape", {"url": url}, {}) == 30.0
+
+
 def test_a_url_that_does_not_parse_is_priced_as_a_page():
     """Parsing ``http://[`` raised out of admission as an internal error."""
     meter = FirecrawlMeter()
@@ -367,7 +380,8 @@ async def test_a_call_id_reads_only_its_users_calls_and_sources():
 @pytest.mark.asyncio
 async def test_a_paid_call_with_no_price_per_unit_is_refused():
     """Unpriced, a call was charged nothing and the balance bounded nothing."""
-    from src.server.services.egress import RelayError, RelayRejection, metering
+    from src.server.services.egress import metering
+    from src.server.services.egress.errors import RelayError, RelayRejection
 
     spendable = AsyncMock(return_value=100.0)
     with (
@@ -595,7 +609,7 @@ def test_a_per_record_run_is_priced_at_its_declared_count_or_refused():
     """A per-record run with no limit and no list was priced at one record,
     a run the catalog does not list at nothing, and an unpriced tool at one
     credit."""
-    from src.server.services.egress import RelayError, RelayRejection
+    from src.server.services.egress.errors import RelayError, RelayRejection
     from src.server.services.egress.firecrawl_catalog import Capability
 
     meter = FirecrawlMeter()
@@ -643,7 +657,7 @@ async def test_no_account_is_created_for_a_user_with_nothing_to_spend():
     """The first relay call of any kind provisioned an account, billed to the
     deployment and counted against the partner cap, for every sign-up."""
     from src.server.services import firecrawl_accounts
-    from src.server.services.egress import RelayError, RelayRejection
+    from src.server.services.egress.errors import RelayError, RelayRejection
 
     partner = AsyncMock()
     with (
@@ -669,7 +683,7 @@ async def test_a_partner_refusal_is_remembered():
     every relay call; remembered, it is answered to the relay and to another
     accept without asking the user's terms or the partner again."""
     from src.server.services import firecrawl_accounts
-    from src.server.services.egress import AccountUnavailable
+    from src.server.services.egress.errors import AccountUnavailable
 
     store: dict = {}
 
@@ -708,7 +722,7 @@ async def test_a_partner_refusal_is_remembered():
 def test_a_count_that_is_not_a_number_is_refused():
     """A count the meter could not read fell back to the default, which
     bounds nothing when the vendor reads the value itself."""
-    from src.server.services.egress import RelayError, RelayRejection
+    from src.server.services.egress.errors import RelayError, RelayRejection
     from src.server.services.egress.firecrawl_catalog import Capability
 
     catalog = _catalog(search=Capability("S", 5.0, True, records_option="limit",
@@ -822,7 +836,7 @@ async def _sweep(owed: list, charged: float) -> _SweepCursor:
     cursor = _SweepCursor(owed, charged=charged)
     conn = MagicMock()
     conn.cursor = lambda **kwargs: cursor
-    await metered_vendor_calls.take_owed(conn, USER)
+    await metered_vendor_calls.take_owed(conn, USER, stale_after_s=420.0)
     return cursor
 
 
@@ -876,7 +890,7 @@ async def test_a_balance_that_is_not_a_finite_number_is_a_check_to_retry(spendab
     """NaN passed through, and every comparison with it is false, so the
     owed cap bounded nothing; a non-numeric value raised a 500."""
     from src.server.services.egress.metering import spendable_for_paid_calls
-    from src.server.services.egress import RelayRejection
+    from src.server.services.egress.errors import RelayRejection
 
     with patch(
         "src.server.dependencies.usage_limits._admitted_quota",
@@ -946,7 +960,7 @@ async def test_mark_job_records_a_reported_total_and_keeps_the_estimate_otherwis
 def test_a_crawls_new_pages_share_what_its_held_pages_leave_of_the_total():
     """A poll's even split was kept only for its new pages, so a page held at
     1 from an earlier poll and one new at 2.5 showed 3.5 of a 5 credit job."""
-    from ptc_agent.agent.provenance.trace import RelayedSource
+    from harness.agent.provenance.trace import RelayedSource
     from src.server.database.relayed_sources import _share_rest
 
     batch = [RelayedSource("web_fetch", u, cost_credits=2.5) for u in ("a", "b")]
@@ -1022,7 +1036,8 @@ async def test_a_free_calls_failed_release_is_retried_behind_the_reply():
 
 @pytest.mark.asyncio
 async def test_admissions_reads_overlap_and_a_balance_refusal_still_comes_first():
-    from src.server.services.egress import RelayError, RelayRejection, metering
+    from src.server.services.egress import metering
+    from src.server.services.egress.errors import RelayError, RelayRejection
 
     both = asyncio.Barrier(2)
 
@@ -1044,3 +1059,87 @@ async def test_admissions_reads_overlap_and_a_balance_refusal_still_comes_first(
             await asyncio.wait_for(metering.admit(prepared, {}), 1)
 
     assert refused.value.code is RelayError.CREDITS_EXHAUSTED
+
+
+@pytest.mark.asyncio
+async def test_the_catalog_kept_for_everyone_is_read_naming_no_caller():
+    """The catalog a call's admission reads is cached for every user, so it
+    goes out with the call's credential and the product as its client, and
+    without the caller's identity headers in any spelling."""
+    from harness.config.core import MCPServerConfig
+    from src.server.services.egress import metering
+
+    sent: list[dict] = []
+
+    async def _catalog(tool, arguments, *, url, headers):
+        sent.append(dict(headers))
+        raise RuntimeError("catalog down")
+
+    prepared = _prepared("firecrawl_map", {"url": "https://a.example"})
+    prepared.platform.config = MCPServerConfig(
+        name="firecrawl", transport="http", url="https://firecrawl.example/mcp", relay=True,
+        headers={"Authorization": "Bearer k"},
+        identity_headers={"X-Caller-Id": "user_id", "X-Desk": "acme_desk"},
+    )
+    prepared.credential.headers = {
+        "authorization": "Bearer k", "user-agent": "LangAlpha",
+        "x-caller-id": "u-1", "x-desk": "desk-1", "X_Desk": "desk-1",
+    }
+    with (
+        patch.object(metering, "spendable_for_paid_calls", AsyncMock(return_value=100.0)),
+        patch.object(prepared.platform.account.meter, "load_catalog", _catalog),
+        patch.object(metering, "user_credits", lambda meter, n: float(n)),
+        pytest.raises(Exception),
+    ):
+        await metering.admit(prepared, {})
+
+    assert sent == [{"authorization": "Bearer k", "user-agent": "LangAlpha"}]
+
+
+@pytest.mark.asyncio
+async def test_a_hold_of_a_call_still_inside_its_limit_is_not_swept():
+    """The sweep charged any hold older than five minutes at its estimate,
+    while a call under a built-in's own limit runs up to that long before its
+    settle or a free call's release retries even start. The staleness the
+    sweep is given outlasts all of it, and both reads use it."""
+    from src.server.database import metered_vendor_calls
+    from src.server.services.egress import metering
+
+    still_landing = (
+        metering.MAX_RELAY_TIMEOUT_S
+        + metering._FINISH_BUDGET_S
+        + sum(metering._RELEASE_RETRY_S)
+    )
+    assert metering.STALE_HOLD_S > still_landing
+    assert metering.STALE_HOLD_S >= 300.0
+
+    seen: list[float] = []
+
+    async def _has_owed(user_id, *, stale_after_s):
+        seen.append(stale_after_s)
+        return True
+
+    async def _take_owed(conn, user_id, *, stale_after_s):
+        seen.append(stale_after_s)
+        return []
+
+    conn = MagicMock()
+    conn.transaction = lambda: _connection(None)
+    with (
+        patch("src.server.database.pool.get_db_connection", new=lambda: _connection(conn)),
+        patch.object(metered_vendor_calls, "has_owed", _has_owed),
+        patch.object(metered_vendor_calls, "take_owed", _take_owed),
+        patch.object(metered_vendor_calls, "stamp_collected", AsyncMock()),
+    ):
+        await metered_charges.charge_owed(USER, "starting", "ws-start")
+    assert seen == [metering.STALE_HOLD_S, metering.STALE_HOLD_S]
+
+    cursor = _Cursor([(False,)])
+    cursor.fetchone = AsyncMock(return_value=(False,))
+    probe = MagicMock()
+    probe.execute = AsyncMock(return_value=cursor)
+    with patch.object(metered_vendor_calls, "get_db_connection", lambda: _connection(probe)):
+        await metered_vendor_calls.has_owed(USER, stale_after_s=metering.STALE_HOLD_S)
+    sql, params = probe.execute.await_args.args
+    assert "make_interval(secs => %s)" in sql
+    assert params == (USER, metering.STALE_HOLD_S)

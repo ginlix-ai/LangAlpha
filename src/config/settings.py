@@ -3,7 +3,7 @@ Centralized configuration access.
 
 Credentials come from environment variables (.env). Infrastructure settings
 come from config.yaml via InfrastructureConfig. Agent/tool settings come from
-agent_config.yaml via AgentConfig (ptc_agent.config).
+agent_config.yaml via AgentConfig (harness.config).
 """
 
 import logging
@@ -48,6 +48,18 @@ def background_dispatch_requires_token() -> bool:
     must not fire one. In oss mode the self-dispatch is trusted without a token.
     """
     return HOST_MODE != "oss" and not os.environ.get("INTERNAL_SERVICE_TOKEN", "").strip()
+
+
+def channel_gateway_configured() -> bool:
+    """Whether a channel gateway is configured to deliver through: its URL and
+    the service token it is called with.
+
+    Read per call, so what depends on it follows the deployment's
+    configuration rather than anything a request says.
+    """
+    from src.config import env
+
+    return bool(env.CHANNEL_GATEWAY_URL and os.getenv("INTERNAL_SERVICE_TOKEN", "").strip())
 
 
 # =============================================================================

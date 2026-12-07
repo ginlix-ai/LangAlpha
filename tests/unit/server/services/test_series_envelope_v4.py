@@ -283,7 +283,7 @@ async def test_legacy_v3_key_is_adopted_on_read(daily_svc, monkeypatch):
     # Freeze the clock so the envelope built "fresh" here is still fresh when
     # get_stock_daily re-checks staleness — otherwise a trading-date (04:00 ET)
     # or market-open (09:30 ET) rollover between the two reads flips the result.
-    for module in ("src.utils.market_hours", "src.data_client.instrument_clock"):
+    for module in ("src.packs.finance.market_hours", "src.data_client.instrument_clock"):
         monkeypatch.setattr(f"{module}.datetime", _FrozenDatetime(_FROZEN_ET_NOON))
 
     # Warm pre-cutover cache: v3 under the legacy fmp-segmented key, genuinely
@@ -325,7 +325,7 @@ async def test_adoption_prefers_capability_ordered_source(monkeypatch):
 
     monkeypatch.setattr(dcs, "get_market_data_provider", _get_provider)
     monkeypatch.setattr(dcs, "get_cache_client", lambda: cache)
-    for module in ("src.utils.market_hours", "src.data_client.instrument_clock"):
+    for module in ("src.packs.finance.market_hours", "src.data_client.instrument_clock"):
         monkeypatch.setattr(f"{module}.datetime", _FrozenDatetime(_FROZEN_ET_NOON))
     try:
         svc = DailyCacheService.get_instance()

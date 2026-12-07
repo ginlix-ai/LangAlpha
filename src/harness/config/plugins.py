@@ -1,0 +1,593 @@
+"""Bundled Agent Plugins, read as the built-in MCP server set.
+
+Every directory under ``plugins/``, and under a pack's own ``plugins/``
+folder in any pack root (``src.config.pack_roots``), is an Agent Plugins 1.0.0
+package: a portable ``mcp.json`` naming the servers, and a ``plugin.json``
+whose ``extensions["ai.langalpha"]`` block carries what the format has nowhere
+to put. ``mcp.json`` is closed at every level — the document, each server, and
+each transport variant all set ``additionalProperties: false`` — so a
+server's description, its usage instruction, its tool exposure mode and the
+credentials it expects cannot be declared there. ``extensions`` is the one
+extension point the format defines, and it is where ours go. Strip that block
+and what is left is a package any Agent Plugins host can read, which is the
+reason to keep it out of ``mcp.json`` rather than bend the document.
+
+A bundle ships inside the image, so ``${VAR}`` in its args, env, url or
+headers expands from the process environment the same way it did when these
+servers were declared in YAML. Nothing here reads an uploaded plugin: those
+arrive as untrusted input, resolve credentials from the vault instead, and
+never touch this module.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal, NamedTuple
+
+from pydantic import BaseModel, Field
+
+from harness.config.core import (
+    DATA_TOKEN_AUTH,
+    MCPAudience,
+    MCPServerConfig,
+    RelayTimeout,
+    VaultBlueprint,
+    host_arguments_refusal,
+    identity_headers_refusal,
+)
+from harness.config.file_utils import substitute_env_vars
+
+logger = logging.getLogger(__name__)
+
+NAMESPACE = "ai.langalpha"
+
+# src/harness/config/plugins.py → repo root
+BUNDLES_DIR = Path(__file__).resolve().parents[3] / "plugins"
+
+# mcp.json's transport names, mapped onto ours. Legacy ``sse`` keeps its name;
+# the sandbox client refuses it, which is the outcome we want for a bundle
+# that declares it.
+_TRANSPORTS = {"stdio": "stdio", "streamable-http": "http", "sse": "sse"}
+
+
+class ServerMeta(BaseModel):
+    """What a package says about one of its servers, beyond mcp.json's reach.
+
+    Keyed by the ``mcp.json`` entry key rather than the installed server name,
+    the same way ``secrets[].bind`` names its target.
+    """
+
+    description: str = ""
+    instruction: str = ""
+    tool_exposure_mode: Literal["summary", "detailed"] | None = None
+    # Read from a bundle only. An uploaded plugin declares the credentials it
+    # expects through the namespace's ``secrets[]``, which also says where
+    # each one binds; the request model refuses this key on a user server.
+    vault_blueprints: list[VaultBlueprint] = Field(default_factory=list)
+    # The mark this server wears when it is a different brand from its
+    # package's, as a site or the https address of the image itself.
+    icon: str | None = None
+    # Bundles only, like ``vault_blueprints``: see MCPServerConfig.
+    auth: str | None = None
+    relay: bool = False
+    tools: list[str] | None = None
+    readiness: Literal["required", "optional"] = "required"
+    timeout_seconds: RelayTimeout | None = None
+    host_arguments: dict[str, str] = Field(default_factory=dict)
+    audience: MCPAudience | None = None
+    identity_headers: dict[str, str] = Field(default_factory=dict)
+
+    model_config = {"extra": "forbid"}
+
+
+def _read_json(path: Path) -> tuple[dict[str, Any] | None, bool]:
+    """The JSON object at ``path``, and whether reading it went as it should.
+
+    Absence is silent and fine: a bundle that ships only skills has no
+    ``mcp.json``, and a warning per startup for the ordinary case teaches the
+    reader to ignore the one that means something. A file that is there and
+    unusable is a different answer, and the two have to be told apart --
+    collapsing both to an empty document says "this bundle declares nothing",
+    which is indistinguishable from the truth and is how a bundle a user
+    switched off quietly came back on.
+    """
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, True
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        # UnicodeDecodeError is a ValueError, not an OSError, so it needs
+        # naming: bundles are read while composing config, and a package with
+        # one mis-encoded byte would otherwise abort startup rather than be
+        # skipped like any other manifest that does not read.
+        logger.warning("bundled plugin: unreadable %s: %s", path, e)
+        return None, False
+    if not isinstance(loaded, dict):
+        logger.warning("bundled plugin: %s is not an object", path)
+        return None, False
+    return loaded, True
+
+
+def bundle_folders() -> list[Path]:
+    """The folders bundles sit in: ``plugins/``, then the ``plugins/`` folder
+    of each pack that has one, root by root and pack by pack.
+
+    The roots come from ``src.config``, not from the packs, so the harness
+    finds a pack's bundles without importing the pack."""
+    from src.config import pack_roots
+
+    folders = [BUNDLES_DIR]
+    for root in pack_roots.pack_roots():
+        folders.extend(
+            plugins
+            for pack in sorted(root.glob("*/pack.py"))
+            if (plugins := pack.parent / "plugins").is_dir()
+        )
+    return folders
+
+
+class BundleError(RuntimeError):
+    """Two bundle folders hold a bundle of one name."""
+
+
+def _bundle_dirs() -> list[Path]:
+    """Bundle directories, name-ordered. The one place that decides what counts.
+
+    A missing ``plugins/`` is a loud nothing rather than a quiet one: the
+    built-in servers are declared there and nowhere else, so a build that
+    forgot to ship them starts clean and answers every question with no
+    tools. A bundle is known by its directory's name, so a name in two
+    folders stops the load rather than leave which one runs to the order of
+    the roots.
+    """
+    if not BUNDLES_DIR.is_dir():
+        logger.warning(
+            "no bundled plugins: %s is not a directory, so nothing ships the "
+            "built-in MCP servers", BUNDLES_DIR,
+        )
+    found: dict[str, Path] = {}
+    for folder in bundle_folders():
+        if not folder.is_dir():
+            continue
+        try:
+            entries = sorted(folder.iterdir())
+        except OSError as e:
+            # The folder itself, not one bundle: this runs while composing
+            # config, so an unreadable folder here would abort startup rather
+            # than degrade to the same loud nothing a missing one gets.
+            logger.error(
+                "no bundled plugins from %s: it cannot be read (%s)", folder, e,
+            )
+            continue
+        for path in entries:
+            if not path.is_dir() or path.name.startswith((".", "_")):
+                continue
+            if (first := found.get(path.name)) is not None:
+                from src.config.pack_roots import shown
+
+                raise BundleError(
+                    f"the plugin bundle {path.name!r} is in two folders: "
+                    f"{shown(first)} and {shown(path)}"
+                )
+            found[path.name] = path
+    return [found[name] for name in sorted(found)]
+
+
+def _namespace_block(manifest: dict[str, Any]) -> dict[str, Any]:
+    """The ``ai.langalpha`` block of a manifest, or an empty one."""
+    extensions = manifest.get("extensions")
+    if not isinstance(extensions, dict):
+        return {}
+    block = extensions.get(NAMESPACE)
+    return block if isinstance(block, dict) else {}
+
+
+@dataclass(frozen=True)
+class Bundle:
+    """One package on disk, parsed once for whoever asks.
+
+    Three surfaces read this directory -- the MCP server set, the Plugins page
+    and the icon route -- and each wants a different slice of the same two
+    files. Handing them a record rather than a path is what keeps the parsing
+    in one place instead of once per reader.
+    """
+
+    name: str
+    path: Path
+    manifest: dict[str, Any]
+    #: The ``ai.langalpha`` block, empty when the package declares none.
+    namespace: dict[str, Any]
+    #: ``mcp.json``'s ``mcpServers``, empty for a bundle that ships only skills.
+    servers: dict[str, Any]
+    #: False when a manifest was there and could not be used, so the fields
+    #: above are what we managed to read rather than what the package declares.
+    #: Anything subtracting a bundle's components has to check this: an
+    #: incomplete answer and "owns nothing" look the same to the caller.
+    readable: bool = True
+
+    @property
+    def package(self) -> str | None:
+        """The name the manifest gives, which a pack and the API know the
+        bundle by; None when it gives none."""
+        name = self.manifest.get("name")
+        return name if isinstance(name, str) and name else None
+
+    @property
+    def pack(self) -> str | None:
+        """The pack whose own ``plugins/`` folder holds the bundle, by the
+        name of its folder, which is the pack's and its agent part's; None
+        for a bundle under ``plugins/``."""
+        folder = self.path.parent
+        return None if folder == BUNDLES_DIR else folder.parent.name
+
+
+def _off(on_disk: list[Bundle]) -> list[Bundle]:
+    """The bundles of ``on_disk`` the packs this process does not run would
+    ship: those an absent agent part names, and those in the own folder of a
+    pack no installed part is named after."""
+    # Lazy: the agent package imports this module while it loads.
+    from harness.agent.parts import absent, installed
+
+    named = {name for part in absent() if part.bundles is not None for name in part.bundles()}
+    running = {part.name for part in installed()}
+    return [
+        bundle
+        for bundle in on_disk
+        if bundle.package in named or (bundle.pack is not None and bundle.pack not in running)
+    ]
+
+
+def bundles() -> list[Bundle]:
+    """The bundles this deployment loads, name-ordered: every one on disk
+    but those an absent pack ships. Raises ``BundleError`` as
+    ``bundles_on_disk`` does, and nothing else.
+
+    Every reader of servers, skills and listings comes through here, so an
+    absent pack's bundle reaches none of them.
+    """
+    on_disk = bundles_on_disk()
+    off = {id(bundle) for bundle in _off(on_disk)}
+    return [bundle for bundle in on_disk if id(bundle) not in off]
+
+
+def bundles_on_disk() -> list[Bundle]:
+    """Every bundle under ``plugins/`` and the packs' own folders,
+    name-ordered, whichever pack ships it. Raises ``BundleError`` where two
+    folders hold a bundle of one name, and nothing else.
+
+    What a name stays reserved against, so a pack turned on later cannot
+    collide with something a user made meanwhile.
+
+    Re-read on each call rather than memoized. The cost is a handful of small
+    files, and the alternative is module-level state that a request path
+    consults, which this server does not keep. What it buys is that the
+    Plugins page shows an edited manifest immediately; the MCP server set
+    still does not move, because its caller composes it once at startup.
+    """
+    out: list[Bundle] = []
+    for path in _bundle_dirs():
+        manifest, manifest_ok = _read_json(path / "plugin.json")
+        manifest = manifest or {}
+        declared, servers_ok = _read_json(path / "mcp.json")
+        entries = (declared or {}).get("mcpServers")
+        out.append(
+            Bundle(
+                name=path.name,
+                path=path,
+                manifest=manifest,
+                namespace=_namespace_block(manifest),
+                servers=entries if isinstance(entries, dict) else {},
+                readable=manifest_ok and servers_ok,
+            )
+        )
+    return out
+
+
+def _expand(value: Any) -> Any:
+    if isinstance(value, str):
+        return substitute_env_vars(value)
+    if isinstance(value, list):
+        return [_expand(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _expand(v) for k, v in value.items()}
+    return value
+
+
+def _server_metas(block: dict[str, Any], bundle: str) -> dict[str, ServerMeta | None]:
+    """Each declared server's meta, None for one whose block does not validate.
+
+    None rather than a blank meta: the block can carry the server's ``auth``
+    and its ``tools`` allowlist, and a server read without them would run as a
+    plain built-in exposing every tool its vendor lists, on a credential it
+    was never meant to have.
+    """
+    declared = block.get("servers")
+    if not isinstance(declared, dict):
+        return {}
+    metas: dict[str, ServerMeta | None] = {}
+    for key, payload in declared.items():
+        try:
+            if isinstance(payload, dict) and "audience" in payload and payload["audience"] is None:
+                # Written as null it would offer the server to everyone,
+                # where the bundle meant to narrow it.
+                raise ValueError("audience is null; list users or roles, or leave the key out")
+            metas[key] = ServerMeta(**payload)
+        except (TypeError, ValueError) as e:
+            logger.warning(
+                "bundled plugin %s: server %r has an unusable meta block, so it "
+                "is not loaded: %s",
+                bundle, key, e,
+            )
+            metas[key] = None
+    return metas
+
+
+def _server(
+    key: str, entry: dict[str, Any], meta: ServerMeta
+) -> MCPServerConfig | None:
+    transport = _TRANSPORTS.get(entry.get("type") or "stdio")
+    if transport is None:
+        return None
+    common = {
+        "name": key,
+        "transport": transport,
+        "description": meta.description,
+        "instruction": meta.instruction,
+        "tool_exposure_mode": meta.tool_exposure_mode,
+        "vault_blueprints": list(meta.vault_blueprints),
+        "tools": meta.tools,
+        "auth": meta.auth,
+        "relay": meta.relay,
+        "readiness": meta.readiness,
+        "timeout_seconds": meta.timeout_seconds,
+        "host_arguments": dict(meta.host_arguments),
+        "audience": meta.audience,
+        "identity_headers": dict(meta.identity_headers),
+    }
+    if transport == "stdio":
+        return MCPServerConfig(
+            **common,
+            command=_expand(entry.get("command")),
+            args=_expand(list(entry.get("args") or [])),
+            env=_expand(dict(entry.get("env") or {})),
+        )
+    # Headers keep their ``${VAR}``: they are expanded where they are sent
+    # (``header_env``). Run through config load's substitution all the same,
+    # for what it refuses: a variable a release renamed, which stops the boot
+    # as it does anywhere else in config.
+    headers = dict(entry.get("headers") or {})
+    _expand(headers)
+    return MCPServerConfig(**common, url=_expand(entry.get("url")), headers=headers)
+
+
+def _staged_entrypoint(server: MCPServerConfig) -> str | None:
+    """The file name this server's entry point takes in a sandbox, if any.
+
+    Staging is one flat ``mcp_servers/`` directory and the launch args are
+    rewritten to the bare name, so this string -- not the path the bundle
+    wrote -- is what picks the file that actually runs.
+    """
+    if server.transport != "stdio" or server.command != "uv":
+        return None
+    args = [str(a) for a in server.args or ()]
+    if len(args) < 3 or args[0] != "run" or args[1] != "python":
+        return None
+    return Path(args[2]).name
+
+
+class BundledServers(NamedTuple):
+    """The servers the loaded bundles declare, and the names of those left
+    out because no credential this process can attach stands behind their
+    ``auth`` word."""
+
+    servers: list[MCPServerConfig]
+    unserved: frozenset[str]
+
+
+@functools.cache
+def _say_no_host() -> None:
+    # Once per process: the cause is the process, not one bundle.
+    logger.warning(
+        "no application is installed in this process, so no credential kind "
+        "can be attached; bundled servers that name one are left out"
+    )
+
+
+def _unserved(bundle: str, key: str, server: MCPServerConfig) -> bool:
+    """Whether a word ``server`` names (its ``auth``, its ``host_arguments``,
+    its audience's ``role_source``, its ``identity_headers``' values) leaves
+    it out here, said at the level its cause deserves: a pack that does not
+    run is expected, a process with no application is said once, and a word
+    nothing declares, a source filling other parameters than the server
+    names, or a caller value under a header its kind sets, is a fault."""
+    from harness.agent.host import host
+
+    named = [
+        *(
+            [("auth", server.auth)]
+            if server.auth is not None and server.auth != DATA_TOKEN_AUTH
+            else []
+        ),
+        *(("host_arguments", word) for word in dict.fromkeys(server.host_arguments.values())),
+        *(
+            [("audience", server.audience.role_source)]
+            if server.audience is not None and server.audience.role_source is not None
+            else []
+        ),
+        *(("identity_headers", word) for word in dict.fromkeys(server.identity_headers.values())),
+    ]
+    if not named:
+        return False
+    words = host().mcp_words
+    if words is None:
+        _say_no_host()
+        return True
+    for field, word in named:
+        refusal = words.refusal(field, word)
+        if refusal is None:
+            continue
+        if words.declared_by_absent(field, word):
+            logger.info("bundled plugin %s: server %r is left out: %s", bundle, key, refusal)
+        else:
+            logger.error("bundled plugin %s: server %r is not loaded: %s", bundle, key, refusal)
+        return True
+    # The audience's one check, its word, was asked above; what is left is
+    # what a word asks of the server beside it.
+    refusal = host_arguments_refusal(server.host_arguments) or identity_headers_refusal(server)
+    if refusal is not None:
+        logger.error("bundled plugin %s: server %r is not loaded: %s", bundle, key, refusal)
+        return True
+    return False
+
+
+def bundled_mcp_servers() -> list[MCPServerConfig]:
+    """Every server the bundles declare, in bundle then declaration order."""
+    return read_bundled_servers().servers
+
+
+def read_bundled_servers() -> BundledServers:
+    """The servers the bundles declare, in bundle then declaration order,
+    and the ones left out for their ``auth`` word.
+
+    A bundle whose manifests are unreadable is skipped with a log line
+    rather than taking the process down at startup; only two bundles of one
+    name stop it (``BundleError``).
+    """
+    servers: list[MCPServerConfig] = []
+    unserved: set[str] = set()
+    staged: dict[str, str] = {}
+    claimed_names: dict[str, str] = {}
+    for bundle in bundles():
+        metas = _server_metas(bundle.namespace, bundle.name)
+        for key, entry in bundle.servers.items():
+            if not isinstance(key, str) or not isinstance(entry, dict):
+                continue
+            meta = metas.get(key, ServerMeta())
+            if meta is None:
+                continue
+            try:
+                server = _server(key, entry, meta)
+            except (TypeError, ValueError) as e:
+                # One that asked for the relay is left out like one whose
+                # credential cannot be attached: said as a fault.
+                asked_for_relay = (
+                    meta.relay
+                    or meta.timeout_seconds is not None
+                    or bool(meta.host_arguments)
+                    or meta.audience is not None
+                    or bool(meta.identity_headers)
+                )
+                (logger.error if asked_for_relay else logger.warning)(
+                    "bundled plugin %s: server %r is unusable: %s",
+                    bundle.name, key, e,
+                )
+                continue
+            if server is None:
+                logger.warning(
+                    "bundled plugin %s: server %r declares unknown transport %r",
+                    bundle.name, key, entry.get("type"),
+                )
+                continue
+            # Its credential is the server's whole reach: read without one
+            # the relay can attach, it would be offered and every call fail.
+            if _unserved(bundle.name, key, server):
+                unserved.add(server.name)
+                continue
+            # Two bundles whose entry points share a file name stage to the
+            # same sandbox path, and the launch args are rewritten to that
+            # bare name, so the loser would run the winner's code under its
+            # own name and environment -- with its own credentials in that
+            # env. Drop it here, where it is neither staged nor launched,
+            # rather than let the two disagree about which file is running.
+            # The shipped set cannot reach this: it is gated at build time by
+            # test_entrypoint_basenames_are_unique_across_bundles.
+            # The registry keys connectors by name and the ownership map
+            # keeps the first claim, so a name declared twice runs the second
+            # bundle's code while attribution points at the first: disabling
+            # the bundle that actually ships it removes nothing, and disabling
+            # the other removes a server it does not own.
+            if (owner := claimed_names.get(server.name)) is not None:
+                logger.error(
+                    "bundled plugin %s: server %r is already declared by %s; "
+                    "dropping it",
+                    bundle.name, key, owner,
+                )
+                continue
+            if (filename := _staged_entrypoint(server)) is not None:
+                if (owner := staged.get(filename)) is not None:
+                    logger.error(
+                        "bundled plugin %s: server %r stages its entry point "
+                        "as %s, which %s already claimed; dropping it",
+                        bundle.name, key, filename, owner,
+                    )
+                    continue
+                staged[filename] = f"{bundle.name}/{key}"
+            claimed_names[server.name] = f"{bundle.name}/{key}"
+            servers.append(server)
+    return BundledServers(servers, frozenset(unserved))
+
+
+def absent_server_names() -> frozenset[str]:
+    """The servers declared by the bundles an absent pack ships.
+
+    The operator's list overrides a shipped server by name, so an override
+    left in place for one of these would otherwise be read as a server of
+    the operator's own, built from the override's keys alone.
+    """
+    return frozenset(
+        key
+        for bundle in _off(bundles_on_disk())
+        for key in bundle.servers
+        if isinstance(key, str)
+    )
+
+
+def bundled_skill_dirs(*, on_disk: bool = False) -> list[Path]:
+    """Each loaded bundle's ``skills/`` directory, in bundle order, or with
+    ``on_disk`` every bundle's.
+
+    A bundle carries its skills as directories rather than as a list, so a
+    package that ships one is read the same way whether it arrived in the
+    image or as an upload. The manifest's ``skills`` key never says which
+    skills there are; it only describes ones the bundle carries.
+    """
+    if on_disk:
+        return [d for p in _bundle_dirs() if (d := p / "skills").is_dir()]
+    return [d for b in bundles() if (d := b.path / "skills").is_dir()]
+
+
+def skills_needing_own_data() -> frozenset[str]:
+    """Shipped skills whose work is the sender's own data (their profile,
+    portfolio, dashboard or vault), declared in the bundle's namespace block
+    as ``"skills": {"<name>": {"needs_own_data": true}}``.
+
+    A turn that may not use that data, as in a shared workspace, cannot do
+    what these skills are for, so it is not offered them. Read once per set
+    of parts, which decides the bundles: ``plugins/`` is not written while
+    the server runs, and every turn asks.
+    """
+    from harness.agent.parts import absent, installed
+
+    return _skills_needing_own_data(installed(), absent())
+
+
+@functools.lru_cache(maxsize=8)
+def _skills_needing_own_data(
+    installed: tuple[Any, ...], absent: tuple[Any, ...]
+) -> frozenset[str]:
+    # Keyed on the parts, which decide what ``bundles`` reads.
+    names: set[str] = set()
+    for bundle in bundles():
+        declared = bundle.namespace.get("skills")
+        if not isinstance(declared, dict):
+            continue
+        names.update(
+            name
+            for name, meta in declared.items()
+            if isinstance(meta, dict) and meta.get("needs_own_data") is True
+        )
+    return frozenset(names)

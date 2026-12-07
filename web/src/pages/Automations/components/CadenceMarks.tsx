@@ -3,19 +3,21 @@ import { useTranslation } from 'react-i18next';
 import { useHomeTimezone } from '@/hooks/useHomeTimezone';
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
+import { triggerView } from '../triggerViews';
 import { describeSchedule, parseSchedule, scheduleDays } from '../utils/cron';
 import { awayZoneName } from '../utils/schedule';
 import type { AutomationTemplate } from '../utils/templates';
 import { formatTimeOfDay, weekdayInitials } from '../utils/time';
-// MeterMark and OnceMark are drawn on the price meter's track.
-import './PriceMeter.css';
+// OnceMark, and a pack's meter, are drawn on this track.
+import './MeterTrack.css';
 import './CadenceMarks.css';
 
 /*
  * The small marks that say how often something runs, one per kind of
  * trigger, all drawn at the same width so a column of them lines up: the days
- * of the week a schedule lands on, the meter a price watch shows, one point
- * for a one-time run, and an unset track for nothing chosen yet.
+ * of the week a schedule lands on, one point for a one-time run, a pack's
+ * own mark for its kind (`TriggerView.Mark`), and an unset track for nothing
+ * chosen yet.
  */
 
 /** Monday-first flags; a day that is off is drawn faded, not left out. */
@@ -29,16 +31,6 @@ export function WeekStrip({ days }: { days: boolean[] }) {
           {initial}
         </span>
       ))}
-    </span>
-  );
-}
-
-export function MeterMark() {
-  return (
-    <span className="automation-meter-track automations-cadence-track" aria-hidden="true">
-      <span className="automation-meter-gap" style={{ left: '30%', width: '42%' }} />
-      <span className="automation-meter-threshold" style={{ left: '72%' }} />
-      <span className="automation-meter-dot" style={{ left: '30%' }} />
     </span>
   );
 }
@@ -62,6 +54,7 @@ export function Cadence({ template: tpl }: { template: AutomationTemplate }) {
   const locale = useLocale();
   const homeZone = useHomeTimezone();
   const d = tpl.defaults;
+  const view = d.trigger_type ? triggerView(d.trigger_type) : undefined;
 
   if (d.trigger_type === 'cron' && d.cron_expression) {
     const schedule = parseSchedule(d.cron_expression);
@@ -77,11 +70,11 @@ export function Cadence({ template: tpl }: { template: AutomationTemplate }) {
     );
   }
 
-  if (d.trigger_type === 'price') {
+  if (view) {
     return (
       <>
-        <MeterMark />
-        <span className="automation-mono automations-cadence-sub">{t('automation:cadencePrice')}</span>
+        <view.Mark />
+        <span className="automation-mono automations-cadence-sub">{t(view.cadenceKey)}</span>
       </>
     );
   }

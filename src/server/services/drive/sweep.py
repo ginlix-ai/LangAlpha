@@ -15,7 +15,7 @@ import logging
 from src.config.core import get_infrastructure_config
 from src.server.database.drive import reads
 from src.server.database.session_lock import try_session_lock
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.services.drive import uploads
 
 logger = logging.getLogger(__name__)

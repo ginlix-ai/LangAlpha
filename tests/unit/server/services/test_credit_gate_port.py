@@ -363,3 +363,30 @@ async def test_the_wiring_check_is_quiet_when_the_bounds_agree(
     with caplog.at_level("ERROR"):
         await port_module.verify_credit_gate_wiring()
     assert caplog.text == ""
+
+
+# -- the gate's contract ----------------------------------------------------
+
+
+def test_the_port_is_everything_the_gate_asks_of_it():
+    """The gate calls each method directly, so one the port lacks, or takes
+    other arguments for, fails at the boundary rather than here."""
+    import inspect
+    from typing import get_protocol_members
+
+    from harness.agent.middleware.credit_gate import CreditGatePort
+
+    port = PlatformCreditGatePort()
+    assert isinstance(port, CreditGatePort)
+    for name in sorted(get_protocol_members(CreditGatePort)):
+        declared = getattr(CreditGatePort, name)
+        method = getattr(port, name)
+        assert inspect.iscoroutinefunction(method) == inspect.iscoroutinefunction(
+            declared
+        ), name
+        arity = len(inspect.signature(declared).parameters) - 1  # self
+        inspect.signature(method).bind(*[object()] * arity)
+
+
+def test_the_port_prices_a_metered_tool():
+    assert PlatformCreditGatePort().tool_credits({"TavilySearchTool": 1}) > 0

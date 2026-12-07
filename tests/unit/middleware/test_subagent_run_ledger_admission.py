@@ -17,21 +17,21 @@ from unittest.mock import AsyncMock
 import pytest
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.background_subagent.middleware import (
+from harness.agent.middleware.background_subagent.middleware import (
     BackgroundSubagentMiddleware,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
     TaskRunRejected,
     TransportLostError,
     UsageTake,
 )
-from ptc_agent.agent.middleware.background_subagent.subagent import (
+from harness.agent.middleware.background_subagent.subagent import (
     _unknown_type_refusal,
 )
-from ptc_agent.agent.middleware.credit_gate import CreditStopError
-from ptc_agent.config.agent import Admitted, RunOn
-from src.server.contracts.status import CREDIT_STOP_ERROR_TYPE
+from harness.agent.middleware.credit_gate import CreditStopError
+from harness.config.agent import Admitted, RunOn
+from harness.agent.wire import CREDIT_STOP_ERROR_TYPE
 
 
 class FakeOwner:
@@ -481,7 +481,7 @@ async def test_a_resume_refused_while_the_computer_is_busy_marks_its_steers_unco
     """A refusal that lifts once a CLI on the computer ends: the steers the
     resume opens with go back without using up their refusals. One that
     lasts as long as the task settles them."""
-    from ptc_agent.agent.middleware.background_subagent.context import (
+    from harness.agent.middleware.background_subagent.context import (
         current_steer_resume,
     )
 
@@ -649,7 +649,7 @@ async def test_resume_bills_an_earlier_runs_round_before_its_own():
 
 async def _steer_resume(mw, task, hand_off):
     """Resume ``task`` the way SteeringMiddleware does for unread steers."""
-    from ptc_agent.agent.middleware.background_subagent.context import (
+    from harness.agent.middleware.background_subagent.context import (
         current_steer_resume,
     )
 
@@ -762,7 +762,7 @@ async def test_run_end_appends_after_the_returned_steering(monkeypatch):
     async def _returned(_registry, _task, _run_row):
         journal.append(("returned",))
 
-    from ptc_agent.agent.middleware.background_subagent import run_executor
+    from harness.agent.middleware.background_subagent import run_executor
 
     monkeypatch.setattr(run_executor, "_emit_returned_steering", _returned)
 

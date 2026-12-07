@@ -1,0 +1,78 @@
+"""Cross-worker concurrency admission over a Redis ZSET of holder ids.
+
+One member per in-flight holder, scored by admission time. Release is ZREM —
+idempotent, so a retried release can never free a slot it does not hold (the
+pathology of an INCR/DECR counter). A holder that dies without releasing is
+reaped by score on the next admission, so a leak self-heals after
+``stale_after`` even on a key a busy caller keeps alive.
+
+Callers own their Redis handle and their fail-open policy; this module only
+issues the commands.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from uuid import uuid4
+
+
+@dataclass(frozen=True)
+class SlotAdmission:
+    """Outcome of one admission. ``current`` is the holder count after it."""
+
+    allowed: bool
+    current: int
+    limit: int
+    slot_id: str | None = None
+    #: The member's score: when it was admitted.
+    admitted_at: float = 0.0
+
+
+async def acquire_slot_member(
+    redis, key: str, *, limit: int, stale_after: int, ttl: int | None = None
+) -> SlotAdmission:
+    """Take a slot in ``key``, rolling our own member back when over ``limit``.
+
+    ``stale_after`` is the reap horizon, so it must exceed the longest
+    legitimate hold that is not moved on (``extend_slot_member``): a shorter
+    window reaps live holders and hands out slots past the limit. ``ttl`` is
+    the key's, ``stale_after`` unless given: a caller that moves a member on
+    keeps the key at least as long as that member may live.
+    """
+    slot_id = str(uuid4())
+    now = time.time()
+    pipe = redis.pipeline()
+    pipe.zremrangebyscore(key, "-inf", now - stale_after)
+    pipe.zadd(key, {slot_id: now})
+    pipe.zcard(key)
+    pipe.expire(key, ttl or stale_after)
+    current = int((await pipe.execute())[2])
+
+    if current > limit:
+        await redis.zrem(key, slot_id)
+        return SlotAdmission(allowed=False, current=current - 1, limit=limit)
+    return SlotAdmission(
+        allowed=True, current=current, limit=limit, slot_id=slot_id, admitted_at=now
+    )
+
+
+async def extend_slot_member(redis, key: str, slot_id: str, *, score: float) -> None:
+    """Move a held member's score to ``score``, so it is reaped that much
+    later. Only a member still there (``XX``): one already released or reaped
+    is not added back."""
+    await redis.zadd(key, {slot_id: score}, xx=True)
+
+
+async def release_slot_member(redis, key: str, slot_id: str) -> None:
+    await redis.zrem(key, slot_id)
+
+
+async def renew_slot_member(redis, key: str, slot_id: str, *, stale_after: int) -> None:
+    """Keep a live holder's slot: its score moves to now and the key's TTL
+    restarts. It re-adds a member a reap or an expired key dropped, so a
+    holder that outlived a Redis outage is counted again."""
+    pipe = redis.pipeline()
+    pipe.zadd(key, {slot_id: time.time()})
+    pipe.expire(key, stale_after)
+    await pipe.execute()

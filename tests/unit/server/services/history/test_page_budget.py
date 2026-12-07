@@ -9,8 +9,8 @@ import json
 
 import pytest
 
-from src.server.services.history import replay
-from src.server.services.history.replay import PageBudget
+from src.server.services.history.replay import pages as replay
+from src.server.services.history.replay.pages import PageBudget
 from src.server.services.history.replay.lines import Line
 from tests.unit.server.services.history.replay_builders import replay_rows
 

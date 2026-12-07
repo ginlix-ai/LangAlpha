@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Sunrise, Sunset, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { TickerLogo } from '@/components/TickerLogo';
-import ConfirmDialog from '@/pages/Dashboard/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 import type { DeleteConfirmConfig } from '@/pages/Dashboard/hooks/usePortfolioData';
 import { formatMoney } from '@/lib/bars';
 import { DASH, createFormatter, signedFixed2 } from '@/lib/format';

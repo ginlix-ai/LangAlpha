@@ -124,7 +124,7 @@ if __name__ == "__main__":
 
     # A worker whose startup is refused before any worker started writes why
     # here and stops this supervisor, which would otherwise replace it for ever
-    # (see the lifespan in src/server/app/setup.py); the server then exits as one
+    # (see the lifespan in src/server/app/lifespan.py); the server then exits as one
     # worker would. --reload runs one worker whatever --workers says, and on
     # Windows a signal to the supervisor kills it outright.
     refusals = None

@@ -1,7 +1,7 @@
 import type { ChatInputHandle } from '@/components/ui/chat-input';
 import { djb2 } from '@/lib/hash';
-import { SHOW_WIDGET_CONTEXT_TYPE, type WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
-import { wrapWidgetContext } from '@/pages/Dashboard/widgets/framework/snapshotSerializers';
+import { SHOW_WIDGET_CONTEXT_TYPE, type WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import type { SendOptions } from '../session/types';
 import { widgetSnapshotsToContexts } from './fileUpload';
 import type { FramePrompts, WidgetPromptCall } from '../components/viewers/html/widgetProtocol';

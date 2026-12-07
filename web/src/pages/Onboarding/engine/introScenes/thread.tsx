@@ -16,7 +16,7 @@ import {
 import { cn } from '@/lib/utils';
 import { formatBytes, paddedClockTime, shortMonthDay } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
-import type { IntroVisualId } from '../../registry';
+import type { BaseIntroVisualId } from '../../registry';
 import { CLOSE, Camera, REST, type Shot, VIEW, shot } from './camera';
 import { PAST, useSceneTime, useTween } from './clock';
 import { Appear, Loader, UserBubble, pointAt, pointerScript } from './kit';
@@ -663,4 +663,4 @@ function Memo() {
 export const threadScenes = {
   memory: { Scene: Memory, length: MEM.length, anchor: 'right' },
   memo: { Scene: Memo, length: MEMO.length, anchor: 'right' },
-} satisfies Partial<Record<IntroVisualId, IntroScene>>;
+} satisfies Partial<Record<BaseIntroVisualId, IntroScene>>;

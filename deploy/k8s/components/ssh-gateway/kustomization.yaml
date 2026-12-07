@@ -1,0 +1,35 @@
+# The SSH tunnel gateway, for users who bring their own machine and the
+# backend cannot dial it (a laptop behind a home router, an office box behind
+# NAT). The machine connects out to the gateway and the backend reaches it
+# through the tunnel; the SSH login stays end to end with the machine's own
+# sshd. Needed only when sandbox.offered_providers includes "ssh".
+#
+# Exactly one gateway runs per database: it takes a Postgres advisory lock at
+# start and holds it for life, and a second one exits 1. So one replica,
+# replaced rather than overlapped (strategy Recreate). A restart drops the
+# tunnels for a few seconds; machines reconnect by themselves.
+#
+# Two ports. 2022 is where machines connect, raw TCP, so it is exposed with a
+# LoadBalancer Service (not the HTTP router). 2023 takes only the backend's
+# logins and stays a ClusterIP Service.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - ssh-gateway.yaml
+
+configMapGenerator:
+  - name: langalpha-settings
+    behavior: merge
+    literals:
+      # Where the backend dials the gateway: the in-cluster Service.
+      - SSH_GATEWAY_ADDRESS=ssh-gateway-dial:2023
+# The overlay must also set SSH_GATEWAY_PUBLIC_ADDRESS, where machines dial
+# the gateway as they see it (the LoadBalancer's address or a DNS name for it,
+# with port 2022), in its own langalpha-settings merge. It is not set here
+# because an overlay's merge cannot override a value a component sets. Unset,
+# machines would be told the in-cluster address above.
+#
+# The gateway itself reads none of langalpha-settings, only the Secret and
+# its own environment, so a change to the backend's settings never restarts
+# it and drops the tunnels.

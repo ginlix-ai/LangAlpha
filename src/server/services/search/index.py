@@ -20,7 +20,7 @@ import logging
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from src.server.contracts.turn_kinds import NOTIFICATION_QUERY_TYPES
+from src.server.contracts.turn_kinds import is_notification_type
 from src.server.database.search import index as db
 from src.server.utils.pg_sanitize import strip_pg_nul_str
 from src.utils.concurrency import CoalescingRunner
@@ -80,7 +80,7 @@ async def index_turns(
             db.IndexedTurn(
                 response_id=s.response_id,
                 user_text=""
-                if s.query_type in NOTIFICATION_QUERY_TYPES
+                if is_notification_type(s.query_type)
                 else _clean(s.user_text),
                 answer_text=_clean(read.texts.get(s.response_id)),
                 answer_read=s.response_id not in read.unread,

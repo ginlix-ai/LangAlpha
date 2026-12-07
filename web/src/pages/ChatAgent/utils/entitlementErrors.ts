@@ -28,7 +28,7 @@ export function entitlementErrorMessage(err: unknown, t: Translate, tier?: Resou
       // Prefer the platform's structured quota message when it forwards one
       // (detail: { message, type, current, limit, remaining }); fall back to
       // the localized generic copy otherwise.
-      const platformMessage = apiErrorDetailMessage(err);
+      const platformMessage = apiErrorDetailMessage(err, t);
       if (platformMessage) return platformMessage;
       if (tier) {
         return t('workspace.tierLimitReached', "You've reached your {{tier}} workspace limit.", {
@@ -38,5 +38,5 @@ export function entitlementErrorMessage(err: unknown, t: Translate, tier?: Resou
       return t('workspace.workspaceLimitReached', "You've reached your workspace limit.");
     }
   }
-  return formatApiErrorDetail(err);
+  return formatApiErrorDetail(err, t);
 }

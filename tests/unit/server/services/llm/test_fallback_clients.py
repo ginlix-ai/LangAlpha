@@ -10,7 +10,7 @@ import pytest
 
 from src.server.services.policy import ALLOW_ALL
 
-from ptc_agent.config.agent import CredentialSource
+from harness.config.agent import CredentialSource
 from src.server.services.llm import clients
 from src.server.services.llm.clients import ResolvedClient
 from src.server.services.llm.user_models import ModelSource

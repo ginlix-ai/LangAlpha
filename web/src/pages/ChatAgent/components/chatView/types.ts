@@ -1,5 +1,5 @@
 /** ChatView's local type contracts, carved out of ChatView.tsx (5.9b). */
-import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import type { AttachmentMeta } from '../../utils/fileUpload';
 import type { SubagentTokenUsage } from '../../utils/tokenUsage';
 
@@ -22,7 +22,7 @@ export interface LocationState {
   reasoningEffortOverride?: string;
   fastModeOverride?: boolean;
   /**
-   * The Subagents toggle of the PTC composer that sent `initialMessage`, for
+   * The Subagents toggle of the composer that sent `initialMessage`, for
    * the thread that send starts. Absent leaves it to the user's default.
    */
   subagentsAllowed?: boolean;
@@ -48,14 +48,14 @@ export interface LocationState {
   draftAppend?: boolean;
   /**
    * The first send opens its turn with no message of its own, its
-   * `initialMessage` empty (`SendOptions.hiddenOpener`): the welcome flow
-   * asking the agent where to start (pages/Onboarding/welcome/kickoff.ts).
+   * `initialMessage` empty (`SendOptions.hiddenOpener`): a welcome flow
+   * asking the agent where to start.
    */
   hiddenOpener?: boolean;
   /** The title of the thread the first send creates (`SendOptions.threadTitle`). */
   threadTitle?: string;
   /**
-   * Opened by the welcome flow's hand-off, a view transition that holds the
+   * Opened by a welcome flow's hand-off, a view transition that holds the
    * page until this view draws the first send (pages/Onboarding/welcome/
    * handoff.ts). The send goes out at once, and no empty chat is drawn while
    * it does.
@@ -80,12 +80,12 @@ export interface LocationState {
    * the bus state powers the visual chips and any follow-up the user types.
    */
   widgetSnapshots?: WidgetContextSnapshot[];
-  /** What MarketView's chart showed at the send, for `initialMessage`'s `chart_views`. */
-  chartViews?: import('@/pages/MarketView/types/chartView').ChartView[];
+  /** What the page's packs add to `initialMessage`'s request (MarketView's chart view). */
+  packContext?: import('@/packs/wire').PackRequestContext;
   /**
    * Skill names to preload as hidden skills (chart-annotation forwarding from
    * MarketView). Merged into `additionalContext` as `{type:'skills',name}` on
-   * the auto-fire send so hidden skills stay active on the PTC side.
+   * the auto-fire send so hidden skills stay active in the thread it starts.
    */
   skills?: string[];
   [key: string]: unknown;

@@ -25,7 +25,7 @@ from .display import (
     zone_label,
 )
 from .utils import finite_or_none, get_market_session
-from src.utils.market_hours import ET
+from src.packs.finance.market_hours import ET
 
 _SESSION_LABELS = {
     "PRE_MARKET": "pre-market",

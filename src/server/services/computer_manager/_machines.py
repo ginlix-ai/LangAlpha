@@ -11,14 +11,14 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
-from ptc_agent.core.sandbox.providers import (
+from harness.core.sandbox.providers import (
     MACHINE_KINDS,
     PROVIDER_KINDS,
     builds_computers,
     provider_class,
 )
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
-from ptc_agent.core.session import Session, SessionManager
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.session import Session, SessionManager
 
 
 from src.server.database.computer import (
@@ -65,13 +65,14 @@ from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.account import refuse_machine_use
 from src.server.services.computer_usage.events import note_start_path
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     NeedsComputer,
     ProviderNotOffered,
     UnknownResourceTier,
+    WorkspaceNotOnComputer,
 )
 from src.server.services.user_skills import sandbox_skill_sync_params
-from src.server.services.workspace_status_pubsub import (
+from src.server.ports.workspace_status_pubsub import (
     publish_computer_status_change,
     publish_workspace_binding_change,
 )
@@ -81,7 +82,6 @@ from src.server.services.computer_manager._sync_turn import sync_turn
 from src.server.services.computer_manager._types import (
     _MACHINE_DECISION_LOCK_TIMEOUT_MS,
     ComputerBinding,
-    WorkspaceNotOnComputer,
 )
 from src.server.database.shared_workspaces import is_holder
 
@@ -1036,7 +1036,7 @@ class MachineLifecycleMixin:
         """Read what a whole machine (``MACHINE_KINDS``) says of itself (its
         system and hardware) and keep it for its details. Off the start's path, since only
         the Computers dialog reads it; a failure keeps the last reading."""
-        from ptc_agent.core.sandbox.providers.ssh import MACHINE_FACTS_SCRIPT, read_machine
+        from harness.core.sandbox.providers.ssh import MACHINE_FACTS_SCRIPT, read_machine
         from src.server.database.computer import record_machine_facts
         from src.server.services.ssh_computers import machine_config
 

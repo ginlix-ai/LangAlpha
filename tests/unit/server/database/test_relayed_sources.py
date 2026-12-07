@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.provenance.trace import RelayedSource, sources_from_trace
+from harness.agent.provenance.trace import RelayedSource, sources_from_trace
 from src.server.database import relayed_sources
 
 

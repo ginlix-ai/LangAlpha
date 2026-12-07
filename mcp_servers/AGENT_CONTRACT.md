@@ -8,7 +8,7 @@ authority for the market-data MCP servers (`price_data`, `options`, `fundamental
 are already machine-readable).
 
 **Direct LangChain tools follow a different `Returns:` rule.** `src/tools/` and
-`src/ptc_agent/agent/tools/` hold `@tool` functions the agent invokes directly, whose
+`src/harness/agent/tools/` hold `@tool` functions the agent invokes directly, whose
 result is a **markdown report it reads**, not a JSON payload its code parses. Nothing
 below about the envelope, the `Returns: dict:` shape, or the no-`Example`/`Note` rule
 applies to them, and conforming them to the envelope standard is a mistake: their
@@ -151,7 +151,7 @@ Returns:
     `currency` major units. On error: {error: <code>, detail}.
 ```
 
-Codegen constraints behind the pattern (`src/ptc_agent/core/tool_generator.py`):
+Codegen constraints behind the pattern (`src/harness/core/tool_generator.py`):
 
 - The `Returns:` label is mandatory — `_extract_return_info` anchors on it; prose
   contracts are lost from the structured slot.

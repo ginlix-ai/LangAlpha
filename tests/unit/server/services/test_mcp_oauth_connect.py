@@ -55,7 +55,8 @@ from src.server.services.mcp_oauth.redirects import (
     sanitize_web_origin,
 )
 from src.server.database.mcp_oauth import ConnectionStatus
-from src.server.utils.egress_guard import EgressBlockedError, PinnedTarget
+from src.utils.egress_guard import EgressBlockedError, PinnedTarget
+from tests.unit.packs.deployment import runs
 
 USER_ID = "user-connect-1"
 # The space is deliberate: it proves the redirect percent-encodes the name.
@@ -66,6 +67,8 @@ ISSUER = "https://auth.demo.test"
 AUTH_HOST = "auth.demo.test"
 STATE_PREFIX = "mcp:oauth:state:"
 INFLIGHT_PREFIX = "mcp:oauth:inflight:"
+#: Brokerages, their consent groups and the orders a reconnect refuses are finance's.
+finance = pytest.mark.pack("finance")
 # Two addresses on the one host a shipped brokerage answers on, because host is
 # what joins a row to a vendor: the row is the user's to edit once it exists,
 # and a sibling path is still that vendor.
@@ -297,7 +300,7 @@ def phase1(monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(connect, "_register_client", _register_client)
     monkeypatch.setattr(connect, "get_catalog_server", _get_catalog_server)
     monkeypatch.setattr(connect, "oauth_http_client", _fake_http_client)
-    monkeypatch.setattr("src.server.utils.egress_guard.pin_public_url", _pin)
+    monkeypatch.setattr("src.utils.egress_guard.pin_public_url", _pin)
     return env
 
 
@@ -399,7 +402,8 @@ def phase2(monkeypatch) -> SimpleNamespace:
         return []
 
     monkeypatch.setattr(
-        connect, "refuse_attempts_on_connection_change", _refuse_open_orders
+        "src.packs.finance.database.order_attempts.refuse_attempts_on_connection_change",
+        _refuse_open_orders,
     )
     monkeypatch.setattr(connect, "own_description_scope", AsyncMock(return_value=[]))
     monkeypatch.setattr(connect, "drop_descriptions", AsyncMock())
@@ -1566,6 +1570,7 @@ class TestExclusiveVendorScope:
         )
         return env
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_second_row_at_the_vendor_retires_the_first_connect(
         self, redis, phase1
@@ -1599,6 +1604,7 @@ class TestExclusiveVendorScope:
 
         assert f"{STATE_PREFIX}{first.state}" in redis.store
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_connect_retires_the_row_the_vendor_just_dropped(
         self, redis, phase1, phase2, siblings
@@ -1626,6 +1632,7 @@ class TestExclusiveVendorScope:
         # vendor whatever else the user has connected.
         assert siblings.disconnected == ["my_ibkr"]
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_row_already_revoked_is_left_where_it_is(
         self, redis, phase1, phase2, siblings
@@ -1650,6 +1657,7 @@ class TestExclusiveVendorScope:
         assert await _callback(started, code="code-1") == self.CONNECTED
         assert siblings.disconnected == []
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_sibling_that_cannot_be_retired_does_not_fail_the_connect(
         self, redis, phase1, phase2, siblings, monkeypatch
@@ -2604,6 +2612,7 @@ class TestIssuerReconciliation:
 # ---------------------------------------------------------------------------
 
 
+@finance
 class TestConsentIsSettledFirst:
     """A brokerage connect that has no selection to record is refused, and it
     is refused before anything is created at the vendor."""
@@ -2701,6 +2710,7 @@ class TestOlderShapedStateAtABrokerage:
         redis.store.clear()
         redis.park(started.state, record)
 
+    @finance
     @pytest.mark.asyncio
     async def test_it_is_refused_before_the_code_is_spent(
         self, redis, phase1, phase2, monkeypatch
@@ -2772,11 +2782,26 @@ class TestConsentReachesTheLiveGrants:
 
         await _callback(started, code="auth-code-1")
 
-        # The row, its grants' consent, and the refusal of the orders proposed
-        # against whatever login the row held before this exchange.
+        # The row and its grants' consent, and with finance the refusal of
+        # the orders proposed against the login the row held before.
+        handles = phase2.write_conns
+        assert len(handles) == (3 if runs("finance") else 2)
+        assert handles[0] is not None
+        assert all(handle is handles[0] for handle in handles)
+
+    @finance
+    @pytest.mark.asyncio
+    async def test_the_orders_refused_for_the_old_login_ride_it_too(
+        self, redis, phase1, phase2
+    ):
+        """The orders proposed against whatever login the row held before
+        this exchange are refused in the same transaction."""
+        started = await start_connect(USER_ID, SERVER_NAME)
+
+        await _callback(started, code="auth-code-1")
+
         handles = phase2.write_conns
         assert len(handles) == 3
-        assert handles[0] is not None
         assert all(handle is handles[0] for handle in handles)
         assert phase2.refusals == [(USER_ID, SERVER_NAME)]
 

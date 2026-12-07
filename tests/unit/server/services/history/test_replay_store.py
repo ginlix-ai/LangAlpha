@@ -15,12 +15,11 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from psycopg_pool import PoolTimeout
 
-from src.server.services.history import replay, slices, task_streams
+from src.server.services.history import slices, task_streams
 from src.server.services.history.slices import SpanDelta
-from src.server.services.history.replay import (
-    build_replay_page,
-    run_lane,
-)
+from src.server.services.history.replay import pages as replay
+from src.server.services.history.replay import run_lane
+from src.server.services.history.replay.pages import build_replay_page
 from src.server.services.history.replay import cold
 from src.server.services.history.replay import lines as replay_lines
 from src.server.services.history.replay.turn import Inputs

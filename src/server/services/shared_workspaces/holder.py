@@ -32,28 +32,35 @@ def shared_profile(profile: Optional[dict[str, Any]]) -> Optional[dict[str, Any]
 def withheld_from_holder(server: Any) -> bool:
     """Whether a shared workspace's computer goes without this built-in.
 
-    One the relay reaches with a vendor account the host keeps per user
-    (``relay_bound``) needs a person to own that account and accept its terms,
-    and the holder is none, so every call there would be refused while its
-    tools were offered. Its grant, tools and wording go with it.
+    One the relay reaches with a credential that is a person's own (a kind
+    that is ``per_person``, such as a vendor account the host keeps per user
+    and whose terms the user accepts) needs a person, and the holder is none,
+    so every call there would be refused while its tools were offered. One
+    reached with the operator's headers alone is the deployment's, and stays,
+    unless the host fills some of its arguments from the caller
+    (``host_arguments``), offers it only to some users (``audience``), or
+    names the caller to the vendor (``identity_headers``, ``user_id``
+    included): the holder's grant makes the holder the caller, not the
+    member who spoke, and the holder has no value and no role of its own,
+    and is never named to an outside service. A word nothing running
+    declares is withheld. Its grant, tools, wording and bundle
+    skills go with it (``mcp_audience``), and the relay refuses a holder's
+    grant to it that is left.
     """
-    return bool(server.relay_bound)
+    from harness.config.core import DATA_TOKEN_AUTH
+    from src.server.services.egress.builtin_parts import credential_kinds
 
+    if not server.relay_bound:
+        return False
+    if (
+        server.source != "builtin"
+        or server.host_arguments
+        or server.audience is not None
+        or server.identity_headers
+    ):
+        return True
+    if server.auth in (None, DATA_TOKEN_AUTH):
+        return False
+    kind = credential_kinds().get(server.auth)
+    return kind is None or kind.per_person
 
-def holder_withheld_skills() -> frozenset[str]:
-    """The skills shipped in the same bundle as a built-in the holder goes
-    without (:func:`withheld_from_holder`): they teach that server's use, so
-    a computer without it carries none of them."""
-    from src.server.app import setup
-    from src.server.services.plugins.bundled import enforcement_owners
-
-    config = setup.agent_config
-    if config is None:
-        return frozenset()
-    owners = enforcement_owners()
-    bundles = {
-        owners.servers[s.name]
-        for s in config.mcp.servers
-        if withheld_from_holder(s) and s.name in owners.servers
-    }
-    return frozenset(name for name, bundle in owners.skills.items() if bundle in bundles)

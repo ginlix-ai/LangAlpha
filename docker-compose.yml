@@ -114,6 +114,8 @@ services:
       - ./config.yaml:/app/config.yaml
       - ./mcp_servers:/app/mcp_servers
       - ./plugins:/app/plugins
+      # Sample packs, for a config.yaml that lists examples/packs in pack_roots.
+      - ./examples:/app/examples:ro
       - ./scripts:/app/scripts
       - ./alembic.ini:/app/alembic.ini
       - ./migrations:/app/migrations

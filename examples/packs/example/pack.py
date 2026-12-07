@@ -1,0 +1,71 @@
+"""What the sample adds."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
+
+from src.packs import HttpPart, Pack, ServerPart
+from src.packs.example.agent import AGENT
+
+if TYPE_CHECKING:
+    from src.server.pack_api.relay import (
+        ArgumentSource,
+        AudienceSource,
+        CallerValue,
+        CredentialKind,
+    )
+    from src.server.pack_api.user_data import UserData
+
+
+def _http() -> HttpPart:
+    from src.packs.example.routes import router
+
+    return HttpPart(routers=(router,))
+
+
+def _user_data() -> UserData:
+    from src.packs.example.user_data import ExampleUserData
+
+    return ExampleUserData()
+
+
+def _credential_kinds() -> Mapping[str, CredentialKind]:
+    from src.packs.example.credential import READER
+
+    return {"example_reader": READER}
+
+
+def _argument_sources() -> Mapping[str, ArgumentSource]:
+    from src.packs.example.tenant import TENANT
+
+    return {"example_tenant": TENANT}
+
+
+def _audience_sources() -> Mapping[str, AudienceSource]:
+    from src.packs.example.audience import ROLES
+
+    return {"example_roles": ROLES}
+
+
+def _caller_values() -> Mapping[str, CallerValue]:
+    from src.packs.example.caller import TENANT_NAME
+
+    return {"example_tenant_name": TENANT_NAME}
+
+
+PACK = Pack(
+    name="example",
+    agent=AGENT,
+    server=ServerPart(
+        http=_http,
+        user_data=_user_data,
+        credential_kinds=_credential_kinds,
+        argument_sources=_argument_sources,
+        audience_sources=_audience_sources,
+        caller_values=_caller_values,
+        # ``user_data.READING_LIST_FILE``, spelled out so the pack loads
+        # without it.
+        profile_files=("reading_list.json",),
+    ),
+)

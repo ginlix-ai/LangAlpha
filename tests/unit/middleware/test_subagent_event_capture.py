@@ -27,26 +27,26 @@ from langgraph.types import Command
 
 from src.utils.cache import stream_append
 
-from ptc_agent.agent.middleware.background_subagent.event_capture import (
+from harness.agent.middleware.background_subagent.event_capture import (
     SubagentEventCaptureMiddleware,
     SubagentToolResultCaptureMiddleware,
     _tool_message_to_event_data,
 )
-from ptc_agent.agent.middleware.background_subagent.middleware import (
+from harness.agent.middleware.background_subagent.middleware import (
     current_background_tool_call_id,
 )
 
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )
-from ptc_agent.agent.middleware.file_operations.multimodal import (
+from harness.agent.middleware.file_operations.multimodal import (
     attach_to_tool_result,
     build_content_blocks,
 )
-from ptc_agent.agent.middleware.file_operations.multimodal_strip import (
+from harness.agent.middleware.file_operations.multimodal_strip import (
     strip_unsupported_content_blocks,
 )
-from ptc_agent.agent.middleware.large_result_eviction import (
+from harness.agent.middleware.large_result_eviction import (
     LargeResultEvictionMiddleware,
 )
 
@@ -330,7 +330,7 @@ async def test_redis_spill_timeout_landed_write_recovers(monkeypatch) -> None:
         "src.config.settings.is_subagent_event_redis_spill_enabled", lambda: True
     )
     monkeypatch.setattr(
-        "ptc_agent.agent.middleware.background_subagent.redis_stream._SPILL_TIMEOUT_SECONDS",
+        "harness.agent.middleware.background_subagent.redis_stream._SPILL_TIMEOUT_SECONDS",
         0.05,
     )
 
@@ -369,7 +369,7 @@ async def test_redis_spill_timeout_retry_succeeds(monkeypatch) -> None:
         "src.config.settings.is_subagent_event_redis_spill_enabled", lambda: True
     )
     monkeypatch.setattr(
-        "ptc_agent.agent.middleware.background_subagent.redis_stream._SPILL_TIMEOUT_SECONDS",
+        "harness.agent.middleware.background_subagent.redis_stream._SPILL_TIMEOUT_SECONDS",
         0.05,
     )
 
@@ -403,7 +403,7 @@ async def test_redis_spill_v2_timeout_landed_recovers(monkeypatch) -> None:
         "src.config.settings.is_subagent_event_redis_spill_enabled", lambda: True
     )
     monkeypatch.setattr(
-        "ptc_agent.agent.middleware.background_subagent.redis_stream._SPILL_TIMEOUT_SECONDS",
+        "harness.agent.middleware.background_subagent.redis_stream._SPILL_TIMEOUT_SECONDS",
         0.05,
     )
 
@@ -439,7 +439,7 @@ async def test_redis_spill_v2_timeout_not_landed_trips_circuit(monkeypatch) -> N
         "src.config.settings.is_subagent_event_redis_spill_enabled", lambda: True
     )
     monkeypatch.setattr(
-        "ptc_agent.agent.middleware.background_subagent.redis_stream._SPILL_TIMEOUT_SECONDS",
+        "harness.agent.middleware.background_subagent.redis_stream._SPILL_TIMEOUT_SECONDS",
         0.05,
     )
 

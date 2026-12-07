@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.agent.middleware.skills.lock import MANAGED_SOURCE_TYPE
+from harness.agent.middleware.skills.lock import MANAGED_SOURCE_TYPE
 from src.server.services.user_skills import reconcile
 
 

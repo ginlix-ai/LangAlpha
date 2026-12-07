@@ -1,7 +1,7 @@
 """The charts a user is looking at as they send, a request's ``chart_views``.
 
 Never rendered into the prompt: the turn's sandbox jobs read them as
-``PTC_CHART_VIEWS`` (``src/server/utils/chart_view_context.py``), so a chart
+chartkit's ``CHART_VIEWS_ENV`` (``src/server/utils/chart_view_context.py``), so a chart
 snapshot the agent takes in that turn looks like what the user sees. They only
 shape the turn's snapshots, so an invalid one is dropped rather than failing
 the send.

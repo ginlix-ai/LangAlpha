@@ -18,7 +18,7 @@ from src.server.services.mcp_oauth.http import (
     PinnedSessionTransport,
     pinned_discovery_client,
 )
-from src.server.utils.egress_guard import PinnedTarget
+from src.utils.egress_guard import PinnedTarget
 
 TARGET = PinnedTarget(
     url="https://203.0.113.9/mcp",

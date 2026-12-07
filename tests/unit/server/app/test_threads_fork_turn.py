@@ -35,7 +35,7 @@ async def _post(body):
     workflow = MagicMock(return_value=_empty_async_gen())
     with (
         _stub_downstream(owner_id=CALLER),
-        patch("src.server.handlers.chat.astream_ptc_workflow", workflow),
+        patch("src.server.handlers.chat.astream_agent_workflow", workflow),
     ):
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -339,7 +339,7 @@ def _refused(body):
     # No copy of the send went in as a steer.
     stack.enter_context(
         patch(
-            "src.server.database.runs.outbox.get_steer_job",
+            "src.server.database.runs.steers.get_steer_job",
             AsyncMock(return_value=None),
         )
     )

@@ -67,7 +67,7 @@ describe('panel width per kind of tab', () => {
 
   it('follows the tab in front, both ways', () => {
     const result = open();
-    act(() => result.current.handleOpenChart({ symbol: 'GOOGL' }));
+    act(() => result.current.handleOpenPackTab({ kind: 'pack', packKind: 'chart', ask: { symbol: 'GOOGL' } }));
     front(result, 'chart');
     expect(result.current.rightPanelWidth).toBe(850);
     front(result, 'status');
@@ -80,7 +80,7 @@ describe('panel width per kind of tab', () => {
     const result = open();
     act(() => result.current.handleOpenStatusFromChat());
     front(result, 'status');
-    act(() => result.current.handleOpenChart({ symbol: 'GOOGL' }));
+    act(() => result.current.handleOpenPackTab({ kind: 'pack', packKind: 'chart', ask: { symbol: 'GOOGL' } }));
     expect(result.current.rightPanelWidth).toBe(850);
   });
 

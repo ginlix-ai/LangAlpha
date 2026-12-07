@@ -16,7 +16,7 @@ Available providers:
                 SSH_TEST_GATEWAY_KEY_FILE (the dialer's private key); SSH_TEST_HOST
                 is then only the machine's name and SSH_TEST_PORT its sshd's port.
                 ssh_target/Dockerfile builds one. Runtime contract tests only:
-                sandbox.provider cannot select ssh, so PTCSandbox tests skip it.
+                sandbox.provider cannot select ssh, so Sandbox tests skip it.
 
 Usage:
     # Default: in-memory (fast, no infra)
@@ -44,7 +44,7 @@ from unittest.mock import patch
 import pytest
 import pytest_asyncio
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     DockerConfig,
@@ -55,7 +55,7 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.sandbox.runtime import SandboxProvider, SandboxRuntime
+from harness.core.sandbox.runtime import SandboxProvider, SandboxRuntime
 from tests.integration.conftest import requested_sandbox_providers
 
 from .memory_provider import MemoryProvider, MemoryRuntime
@@ -217,7 +217,7 @@ async def _make_provider(
         base_url = os.environ.get(
             "DAYTONA_BASE_URL", "https://app.daytona.io/api"
         )
-        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+        from harness.core.sandbox.providers.daytona import DaytonaProvider
 
         provider = DaytonaProvider(
             DaytonaConfig(
@@ -232,14 +232,14 @@ async def _make_provider(
         api_key = os.environ.get("E2B_API_KEY", "")
         if not api_key:
             pytest.skip("E2B_API_KEY not set")
-        from ptc_agent.core.sandbox.providers.e2b import E2BProvider
+        from harness.core.sandbox.providers.e2b import E2BProvider
 
         working_dir = os.environ.get("E2B_SANDBOX_WORK_DIR", "/home/workspace")
         provider = E2BProvider(E2BConfig(api_key=api_key), working_dir=working_dir)
         yield provider
         await provider.close()
     elif name == "docker":
-        from ptc_agent.core.sandbox.providers.docker import DockerProvider
+        from harness.core.sandbox.providers.docker import DockerProvider
 
         working_dir = os.environ.get("DOCKER_SANDBOX_WORK_DIR", "/home/workspace")
         provider = DockerProvider(
@@ -264,8 +264,8 @@ async def _make_ssh_provider():
     Without SSH_TEST_HOST_KEY the machine's key is read on first contact and
     pinned for the run, as adding a computer does.
     """
-    from ptc_agent.config.core import SSHConfig
-    from ptc_agent.core.sandbox.providers import ssh
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers import ssh
 
     key_file = os.environ.get("SSH_TEST_KEY_FILE", "")
     if not key_file:
@@ -460,7 +460,7 @@ def _patch_create_provider(memory_provider, provider_name):
         return
 
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=memory_provider,
     ):
         yield memory_provider
@@ -474,7 +474,7 @@ def _class_patch_create_provider(class_memory_provider, provider_name):
         return
 
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=class_memory_provider,
     ):
         yield class_memory_provider

@@ -1,8 +1,8 @@
 """
 Request and response models for Chat API endpoint.
 
-This module defines Pydantic models for the /api/v1/threads/messages endpoints
-that use the ptc-agent library for code execution in Daytona sandboxes.
+This module defines Pydantic models for the /api/v1/threads/messages endpoints,
+whose turns the agent runs on the user's computers.
 """
 
 import copy
@@ -10,12 +10,20 @@ from typing import Annotated, Any, Callable, Dict, List, Literal, Mapping, Optio
 
 from pydantic import (
     AfterValidator,
+    AliasChoices,
     BaseModel,
     Field,
     field_validator,
     model_validator,
 )
 
+from harness.agent.wire import (
+    CommandReportKind,
+    Device,
+    GuidancePart,
+    _format_rejection_message,
+)
+from src.server.contracts.handoff_keys import EARLIER_REPORT_BACK_META, REPORT_BACK_META
 from src.server.models.additional_context import AdditionalContext
 from src.server.models.chart_view import ChartViews
 from src.server.models.chart_layer import PublishedLayer
@@ -31,10 +39,6 @@ ArtifactCommentId = Annotated[str, AfterValidator(uuid_text)]
 
 # Comments one chat send may carry.
 MAX_ARTIFACT_COMMENTS_PER_SEND = 50
-
-#: The layout the web app was in when the user sent a turn: ``phone`` below a
-#: 768 px viewport width, ``desktop`` at or above.
-Device = Literal["phone", "desktop"]
 
 
 class ShownComment(BaseModel):
@@ -60,11 +64,6 @@ class ShownComment(BaseModel):
     #: on without opening the file, which a shared chat cannot.
     label: Optional[str] = None
     quote: Optional[str] = None
-
-
-#: What the agent's guidance for a send of comments says beyond how to answer
-#: any, which ``ptc_agent/agent/middleware/comment_guidance.py`` words.
-GuidancePart = Literal["computer", "pictures", "chart"]
 
 
 class ShownSend(BaseModel):
@@ -155,33 +154,6 @@ class HITLResponse(BaseModel):
         default=None,
         description="Verdict per order attempt id, for an order_approval interrupt",
     )
-
-
-REJECTED_WITH_FEEDBACK = "User rejected this action with the following feedback: "
-REJECTED_WITHOUT_FEEDBACK = "User rejected this action. No specific feedback was provided."
-
-
-def _format_rejection_message(user_feedback: Optional[str]) -> str:
-    """The tool message the agent reads after a rejection.
-
-    Worded for any interrupted action, not only a plan: the same resume path
-    now carries a declined order, and telling the model its "plan" was
-    rejected when it asked to place an order sends it off rewriting a plan it
-    never had.
-    """
-    if user_feedback and user_feedback.strip():
-        return REJECTED_WITH_FEEDBACK + user_feedback.strip()
-    return REJECTED_WITHOUT_FEEDBACK
-
-
-def rejection_feedback(message: Optional[str]) -> str:
-    """What the user wrote when rejecting, from a message the resume path
-    reworded, for a tool that words its own result: quoting the reworded
-    message back puts the no-feedback sentence in the user's mouth."""
-    message = (message or "").strip()
-    if message == REJECTED_WITHOUT_FEEDBACK:
-        return ""
-    return message.removeprefix(REJECTED_WITH_FEEDBACK).strip()
 
 
 def serialize_hitl_response_map(
@@ -421,7 +393,7 @@ class CommandReport(BaseModel):
     the chart-layer card an inline call's result gets.
     """
 
-    kind: Literal["command_report"]
+    kind: CommandReportKind
     command_id: str
     tool: Literal["Bash", "ExecuteCode"]
     description: Optional[str] = None
@@ -617,23 +589,25 @@ class ChatRequest(BaseModel):
         description="Override query_type for this request. Internal use only.",
     )
 
-    # Internal: PTC thread id whose report-back this run consumes. When a
-    # report-back run (dispatched after PTC completion) finishes, its
-    # completion hook clears the durable watch-set entry for this PTC thread.
-    report_back_ptc_thread_id: Optional[str] = Field(
+    # Internal: the analyst thread whose report-back this run consumes. When
+    # a report-back run (dispatched once the analyst's run ends) finishes, its
+    # completion hook clears the durable watch-set entry for that thread. A
+    # worker of the build before this one posts it under the earlier name.
+    report_back_analyst_thread_id: Optional[str] = Field(
         default=None,
-        description="PTC thread id this report-back run consumes. "
+        validation_alias=AliasChoices(REPORT_BACK_META, EARLIER_REPORT_BACK_META),
+        description="Analyst thread id this report-back run consumes. "
         "Internal use only.",
     )
 
-    # Internal: the thread watching this dispatched PTC run, in Home. Stamped
+    # Internal: the thread watching this dispatched analyst run, in Home. Stamped
     # into the run's START metadata so finalize can build report-back hook
     # ordering keys (all completions reporting into one Chief of Staff thread
     # serialize) without I/O. An ordering hint only — executors re-resolve
     # the authoritative origin from Redis at execution time.
     origin_home_thread_id: Optional[str] = Field(
         default=None,
-        description="Thread watching this dispatched PTC run. "
+        description="Thread watching this dispatched analyst run. "
         "Internal use only.",
     )
 

@@ -13,10 +13,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.agent.backends import ReadOnlyStoreError
-from ptc_agent.agent.backends.text_grep import UnsupportedPattern, compile_grep, grep_texts
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox.grep_render import GREP_LINE_CHARS, GrepLine
+from harness.agent.backends import ReadOnlyStoreError
+from harness.agent.backends.text_grep import UnsupportedPattern, compile_grep, grep_texts
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox.grep_render import GREP_LINE_CHARS, GrepLine
 from src.server.database import thread_transcripts as db
 from src.server.services.livefs import history_files
 from src.server.services.livefs.history_files import (

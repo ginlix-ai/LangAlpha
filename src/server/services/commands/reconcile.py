@@ -25,8 +25,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import jobs
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox.jobs import protocol as job_protocol
+from harness.core.sandbox.jobs import runner as jobs
 
 from src.server.database.runs import command_runs as cr_db
 
@@ -35,7 +36,7 @@ logger = logging.getLogger(__name__)
 _LOG = "[COMMANDS]"
 
 
-def stale_jobs(listed: list[jobs.UnendedJob], statuses: dict[str, str]) -> list[str]:
+def stale_jobs(listed: list[job_protocol.UnendedJob], statuses: dict[str, str]) -> list[str]:
     """Which of the listed unended jobs to end."""
     stale = []
     for job in listed:

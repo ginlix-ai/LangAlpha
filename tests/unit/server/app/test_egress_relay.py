@@ -46,9 +46,12 @@ from src.server.services.egress.limits import RelayLimited
 from src.server.services.egress.relay import close_relay_client, get_relay_client
 from src.server.services.egress.relay_jwt import mint_relay_jwt
 from src.server.services.mcp_oauth.lifecycle import AccessToken
-from src.server.utils.egress_guard import PinnedTarget
-from src.server.utils.egress_guard import pin_public_url as real_pin_public_url
+from src.utils.egress_guard import PinnedTarget
+from src.utils.egress_guard import pin_public_url as real_pin_public_url
 from tests.conftest import create_test_app
+
+#: A brokerage grant's policy is finance's; with no finance its host is refused.
+finance = pytest.mark.pack("finance")
 
 # ---------------------------------------------------------------------------
 # Invented fixtures data (never copied from production)
@@ -361,7 +364,7 @@ def _build_app(*, gzip: bool = False):
 
     app = create_test_app(router)
     if gzip:
-        # Mirrors setup.py: GZipMiddleware(minimum_size=1000) wraps the relay too.
+        # Mirrors middleware.py: GZipMiddleware(minimum_size=1000) wraps the relay too.
         app.add_middleware(GZipMiddleware, minimum_size=1000)
     return app
 
@@ -713,6 +716,7 @@ class TestGrantAuthorization:
         assert resp.status_code == 200
         assert env.vendor.sends == 1
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_brokerage_grant_with_no_policy_is_refused(self, env, client):
         """The fail-open hole the denylist inversion opened, closed here.
@@ -750,6 +754,7 @@ class TestGrantAuthorization:
         assert resp.status_code == 200
         assert env.vendor.sends == 1
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_missing_policy_does_not_break_discovery(self, env, client):
         """Only tools/call is gated, and the rest of the session has to survive.
@@ -1634,7 +1639,7 @@ class TestStreaming:
     async def test_a_large_json_answer_survives_the_apps_gzip_middleware(
         self, env, gzip_client
     ):
-        # setup.py wraps every route in GZipMiddleware(minimum_size=1000). The
+        # middleware.py wraps every route in GZipMiddleware(minimum_size=1000). The
         # relay forwards no vendor Content-Length, so a compressed re-encode
         # must not truncate or mismatch the frame the sandbox parses.
         payload = {"jsonrpc": "2.0", "id": 7, "result": {"rows": ["x" * 64] * 64}}
@@ -1715,7 +1720,7 @@ class TestStreaming:
         # Two terminal consumers read this stream and the sandbox one caps
         # itself; the relay's bound exists so the host half is not the weaker
         # of the pair. Pinned together so they cannot drift apart silently.
-        from src.ptc_agent.core.sandbox.mcp_client_runtime import _REPLY_MAX_BYTES
+        from harness.core.sandbox.mcp_client_runtime import _REPLY_MAX_BYTES
         from src.server.services.egress.relay import MAX_RESPONSE_BYTES
 
         assert MAX_RESPONSE_BYTES == _REPLY_MAX_BYTES
@@ -1974,7 +1979,7 @@ class TestSsrfPosture:
             return [PUBLIC_IP]
 
         with (
-            patch("src.server.utils.egress_guard.resolve_public_ips", _resolve),
+            patch("src.utils.egress_guard.resolve_public_ips", _resolve),
             patch(
                 "src.server.services.egress.relay.pin_public_url",
                 real_pin_public_url,
@@ -2386,10 +2391,10 @@ class TestPlatformCredential:
 
     @pytest.fixture
     def platform(self, env):
-        from ptc_agent.config.core import MCPServerConfig
+        from harness.config.core import MCPServerConfig
         from src.server.services.egress.platform_accounts import (
-            PLATFORM_ACCOUNTS,
             PlatformAccount,
+            account_kind,
         )
 
         holder = {"disabled": frozenset(), "keys_asked": []}
@@ -2418,17 +2423,17 @@ class TestPlatformCredential:
         meter = SimpleNamespace(vendor="unit", is_paid=lambda tool: False)
         with (
             patch(
-                "src.server.app.setup.agent_config",
+                "src.server.runtime.agent_config",
                 SimpleNamespace(mcp=SimpleNamespace(servers=[server])),
             ),
-            patch.dict(
-                PLATFORM_ACCOUNTS,
-                {"firecrawl_account": PlatformAccount(
+            patch(
+                "src.server.services.egress.builtin_parts.credential_kinds",
+                return_value={"firecrawl_account": account_kind(PlatformAccount(
                     key_for=_key_for, provision=AsyncMock(), recheck_key=AsyncMock(),
                     configured=lambda: True,
                     meter=meter, vendor="firecrawl", name="Firecrawl",
                     terms_url="https://www.firecrawl.dev/terms-of-service",
-                )},
+                ))},
             ),
             patch("src.server.services.mcp_config.account_disabled_builtins", _disabled),
         ):
@@ -2486,11 +2491,11 @@ class TestPaidCallDispatch:
 
     @pytest.fixture
     def paid(self, env):
-        from ptc_agent.config.core import MCPServerConfig
+        from harness.config.core import MCPServerConfig
         from src.server.services.egress.firecrawl_meter import FirecrawlMeter
         from src.server.services.egress.platform_accounts import (
-            PLATFORM_ACCOUNTS,
             PlatformAccount,
+            account_kind,
         )
 
         async def _key_for(user_id: str) -> str:
@@ -2526,16 +2531,16 @@ class TestPaidCallDispatch:
         metering = "src.server.services.egress.metering"
         with (
             patch(
-                "src.server.app.setup.agent_config",
+                "src.server.runtime.agent_config",
                 SimpleNamespace(mcp=SimpleNamespace(servers=[server])),
             ),
-            patch.dict(
-                PLATFORM_ACCOUNTS,
-                {"firecrawl_account": PlatformAccount(
+            patch(
+                "src.server.services.egress.builtin_parts.credential_kinds",
+                return_value={"firecrawl_account": account_kind(PlatformAccount(
                     key_for=_key_for, provision=AsyncMock(), recheck_key=AsyncMock(),
                     configured=lambda: True, meter=FirecrawlMeter(), vendor="firecrawl",
                     name="Firecrawl", terms_url="https://www.firecrawl.dev/terms-of-service",
-                )},
+                ))},
             ),
             patch("src.server.services.mcp_config.account_disabled_builtins", _disabled),
             patch(f"{metering}.spendable_credits", _spendable),
@@ -2593,7 +2598,7 @@ def test_a_platform_account_server_is_turned_off_when_no_call_could_reach_it(
     """A platform-account server was offered with no relay secret, or with no
     key for its vendor: its tools were listed, and every sandbox call failed
     for want of a grant the unset relay never makes, or of a key to send."""
-    from ptc_agent.config.core import MCPServerConfig
+    from harness.config.core import MCPServerConfig
     from src.server.services.egress import platform_accounts
 
     monkeypatch.setenv("FIRECRAWL_API_KEY", shared_key)

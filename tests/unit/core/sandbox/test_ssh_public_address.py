@@ -7,7 +7,7 @@ by writing an IPv4 address the IPv6 way.
 
 import pytest
 
-from ptc_agent.core.sandbox.providers._ssh_connect import is_public_address
+from harness.core.sandbox.providers._ssh_connect import is_public_address
 
 
 @pytest.mark.parametrize(

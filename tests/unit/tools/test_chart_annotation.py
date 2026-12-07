@@ -11,6 +11,9 @@ from src.server.models.chart_layer import ChartRef, LayerRef
 from src.tools.chart_annotation.schemas import ManageChartLayersArgs
 from src.tools.chart_annotation.tools import manage_chart_layers
 
+#: The chart-layer tool and its drawing guide are finance's.
+pytestmark = pytest.mark.pack("finance")
+
 
 # --------------------------------------------------------------------------- #
 # Helpers
@@ -29,7 +32,7 @@ def _config(workspace_id: str | None = "ws_abc") -> dict:
 
 
 class FakeChartDB:
-    """In-memory stand-in for ``src.server.database.chart_annotation``: rows
+    """In-memory stand-in for ``src.packs.finance.database.chart_annotation``: rows
     keyed by ``(workspace_id, chart_id, layer id)``, insertion order kept per
     chart, upsert on a repeated id."""
 
@@ -310,9 +313,9 @@ class TestManageChartLayers:
 
 class TestSkillRegistryVisibility:
     def test_chart_annotation_registered_as_a_listed_guide(self):
-        from ptc_agent.agent.middleware.skills.registry import SKILL_REGISTRY
+        from harness.agent.middleware.skills.registry import builtin_skills
 
-        skill = SKILL_REGISTRY["chart-annotation"]
+        skill = builtin_skills()["chart-annotation"]
         # The drawing guide, discoverable by the agent. The tools themselves
         # are bound on every main-agent build, so the skill gates none.
         assert not skill.hidden
@@ -325,22 +328,22 @@ class TestSkillRegistryVisibility:
         SkillsMiddleware. The agent can only choose to load a skill it can see,
         so a discoverable skill must appear here.
         """
-        from ptc_agent.agent.middleware.skills.registry import list_skills
+        from harness.agent.middleware.skills.registry import list_skills
 
         assert "chart-annotation" in {s["name"] for s in list_skills()}
 
     def test_synced_to_sandbox(self):
         """SKILL.md is uploaded so the agent can self-load by reading it."""
-        from ptc_agent.agent.middleware.skills.registry import (
-            SKILL_REGISTRY,
+        from harness.agent.middleware.skills.registry import (
+            builtin_skills,
             skills_outside_sandbox,
         )
 
-        assert "chart-annotation" in SKILL_REGISTRY
+        assert "chart-annotation" in builtin_skills()
         assert "chart-annotation" not in skills_outside_sandbox()
 
     def test_reachable_by_name(self):
-        from ptc_agent.agent.middleware.skills.registry import get_skill
+        from harness.agent.middleware.skills.registry import get_skill
 
         skill = get_skill("chart-annotation")
         assert skill is not None

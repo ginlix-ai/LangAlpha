@@ -9,6 +9,7 @@ expressions below and review the diff like a prompt edit.
 import json
 from pathlib import Path
 
+import pytest
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from src.tools.wakeups.models import ScheduleWakeupArgs
@@ -21,6 +22,9 @@ def test_the_args_model_schema_is_the_snapshot():
     assert ScheduleWakeupArgs.model_json_schema() == SNAPSHOT["ScheduleWakeupArgs"]
 
 
+# The tool offers the kinds the session's packs fire; this snapshot is the
+# finance build's. The base build's is pinned in ``test_kinds.py``.
+@pytest.mark.pack("finance")
 def test_the_tool_as_the_model_sees_it_is_the_snapshot():
     # name, description and parameters, after the tool node's injected
     # arguments (state, tool_call_id) are left out.

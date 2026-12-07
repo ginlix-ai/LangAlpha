@@ -19,7 +19,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from src.server.database import claude_code_plan
-from src.server.database.encryption import get_encryption_key
+from src.config.encryption import get_encryption_key
 from src.server.database.oauth_tokens import CLAUDE_CODE_PROVIDER, connection_change
 from src.server.database.pool import get_db_connection
 

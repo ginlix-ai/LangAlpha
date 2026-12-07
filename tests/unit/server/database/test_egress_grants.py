@@ -47,6 +47,8 @@ OTHER_WORKSPACE_ID = "55555555-5555-4555-8555-555555555555"
 COMPUTER_ID = "66666666-6666-4666-8666-666666666666"
 OTHER_COMPUTER_ID = "77777777-7777-4777-8777-777777777777"
 VERSION = 7
+#: A brokerage's curated policy is finance's connector rule.
+finance = pytest.mark.pack("finance")
 
 #: The statement kinds that write a grant row.
 _GRANT_WRITE_KINDS = frozenset({"adopt", "insert", "retire"})
@@ -1157,6 +1159,7 @@ class TestToolPolicy:
         await _sync(OWNER, CONNECTION_ID)
         assert self._policy(db) == (None, False)
 
+    @finance
     @pytest.mark.asyncio
     async def test_the_vendor_comes_from_the_address_not_the_row_name(self, db):
         """A row named anything, at a broker's host, still carries its policy.
@@ -1186,6 +1189,7 @@ class TestToolPolicy:
         await _sync(OWNER, CONNECTION_ID)
         assert self._policy(db) == (None, False)
 
+    @finance
     @pytest.mark.asyncio
     async def test_both_policy_columns_are_written(self, db):
         """The old column too, because the old code is still serving.
@@ -1204,6 +1208,7 @@ class TestToolPolicy:
         assert "quote_stock_quote" in permitted
         assert "trading_order_place" not in permitted
 
+    @finance
     @pytest.mark.asyncio
     async def test_the_direct_only_set_is_the_granted_paper_trading_tools(self, db):
         """What the relay refuses a sandbox: the tools the model calls itself.
@@ -1218,6 +1223,31 @@ class TestToolPolicy:
         assert "sim_trade_input_order" in direct
         assert "quote_stock_quote" not in direct
 
+    @finance
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "stored",
+        [
+            {"tool_binding": {"sim_trade_position_list": "ptc"}},
+            {"binding_preset": "ptc_only"},
+        ],
+    )
+    async def test_a_row_sending_a_tool_to_the_sandbox_keeps_it_reachable_there(
+        self, db, stored
+    ):
+        """Rows spell the sandbox path ``ptc`` and ``ptc_only`` until a release
+        migrates them. Left unread, either word is skipped and the paper read
+        falls to its group's ``direct`` default, which shuts the sandbox out."""
+        db.server_urls[CONNECTION_ID] = "https://mcp.moomoo.com/mcp"
+        db.capabilities[CONNECTION_ID] = ["market_data", "paper_trading"]
+        db.connection_names[CONNECTION_ID] = "moomoo"
+        db.servers["moomoo"] = stored
+        await _sync(OWNER, CONNECTION_ID)
+        direct = set(json.loads(db.grant_row(CONNECTION_ID)["tool_direct_only"]))
+        assert "sim_trade_position_list" not in direct
+        assert "sim_trade_input_order" in direct
+
+    @finance
     @pytest.mark.asyncio
     async def test_a_granted_live_order_tool_is_refused_to_the_sandbox(self, db):
         """Consenting to trading grants the tools as tool calls and nothing
@@ -1242,6 +1272,7 @@ class TestToolPolicy:
         await _sync(OWNER, CONNECTION_ID)
         assert db.grant_row(CONNECTION_ID)["tool_direct_only"] is None
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_brokerage_with_no_recorded_consent_denies_its_curation(self, db):
         """The one state that must fail closed rather than permissive."""
@@ -1529,6 +1560,7 @@ class TestApplyConsentToActiveGrants:
         )
         assert statements.index(consent) > statements.index(locks[-1])
 
+    @finance
     @pytest.mark.asyncio
     async def test_it_writes_the_consent_the_connection_now_records(self):
         denied, required, permitted = await self._apply(
@@ -1539,6 +1571,7 @@ class TestApplyConsentToActiveGrants:
         assert "quote_stock_quote" not in denied
         assert "trading_order_place" not in permitted
 
+    @finance
     @pytest.mark.asyncio
     async def test_widening_clears_what_the_previous_consent_denied(self):
         """Idempotent in both directions, which is what makes it unconditional.

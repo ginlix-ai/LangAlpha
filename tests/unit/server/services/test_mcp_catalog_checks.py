@@ -25,6 +25,9 @@ from src.server.services.mcp_validation import (
     SignInNeeded,
 )
 
+#: A shipped brokerage is finance's preset.
+finance = pytest.mark.pack("finance")
+
 _PRIOR = {
     "transport": "http",
     "command": None,
@@ -260,6 +263,7 @@ async def test_a_connection_granted_for_another_address_is_history():
     assert missing is None
 
 
+@finance
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [None, ConnectionStatus.REVOKED])
 async def test_a_brokerage_wants_its_sign_in_before_anything_answers(status):

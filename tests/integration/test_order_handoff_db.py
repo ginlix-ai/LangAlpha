@@ -70,7 +70,7 @@ async def _attempt(
 
 
 async def test_a_handed_off_instruction_is_settled_dated_and_final(user_id, db_conn):
-    from src.server.database.order_reconciliation import (
+    from src.packs.finance.database.order_reconciliation import (
         Observation,
         record_observation,
     )
@@ -110,7 +110,7 @@ async def test_one_read_finds_our_cancel_answered_or_still_out(user_id, db_conn)
     ``submitting`` to the first and ``cancelled`` to the second, seen by
     neither, and the instruction is handed off for good.
     """
-    from src.server.database.order_reconciliation import own_cancel
+    from src.packs.finance.database.order_reconciliation import own_cancel
 
     staged = await _attempt(
         db_conn, user_id, action="stage", status="submitted",
@@ -173,7 +173,7 @@ async def test_one_read_finds_our_cancel_answered_or_still_out(user_id, db_conn)
 async def test_the_first_list_without_it_only_stamps_the_instruction(
     user_id, db_conn
 ):
-    from src.server.database.order_reconciliation import (
+    from src.packs.finance.database.order_reconciliation import (
         Observation,
         mark_unlisted,
         record_observation,
@@ -235,7 +235,7 @@ async def test_the_stamp_holds_off_a_sibling_for_a_poll_interval_from_the_read(
     slot is. Gated on the take alone, a sibling took it again just after the
     stamp and could end it on a list seconds after the one that stamped it.
     """
-    from src.server.database.order_reconciliation import (
+    from src.packs.finance.database.order_reconciliation import (
         list_stale_attempts,
         mark_unlisted,
     )
@@ -278,7 +278,7 @@ async def test_an_end_holds_to_the_stamp_the_sweep_read(user_id, db_conn):
     column, which also pins the round trip: a stamp that did not compare equal
     would leave every instruction open for good.
     """
-    from src.server.database.order_reconciliation import (
+    from src.packs.finance.database.order_reconciliation import (
         Observation,
         mark_unlisted,
         record_observation,

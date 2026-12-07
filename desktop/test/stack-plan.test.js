@@ -123,7 +123,6 @@ describe('what the plan decides', () => {
 
   test('a database override on an IPv6 address, or naming a setting twice', () => {
     assert.equal(plan.parseDbUrl('postgresql://u:p@[::1]:5433/app').host, '[::1]')
-    assert.match(plan.REVISION_CHECK, /DB_HOST"\]\.strip\("\[\]"\)/)
     assert.throws(() => plan.parseDbUrl('postgresql://u:p@%2Fvar%2Frun%2Fpostgresql/app'), /socket folder/)
     assert.equal(plan.parseDbUrl('postgres://u:p@db%2Eexample.com/app').host, 'db.example.com')
     assert.equal(plan.parseDbUrl('  postgres://alice:secret@db.example.com/app \n').name, 'app')

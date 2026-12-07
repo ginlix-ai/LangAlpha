@@ -25,8 +25,8 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, Send, interrupt
 
-from ptc_agent.agent.main_state import MainAgentState
-from ptc_agent.agent.state import DeltaAgentState
+from harness.agent.main_state import MainAgentState
+from harness.agent.state import DeltaAgentState
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 

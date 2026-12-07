@@ -11,11 +11,6 @@
     "modeHintCode": "点击一行，或选中文字",
     "modeHintPdf": "点击段落、表格或图表，选中文字，或拖出一个框",
     "modeHintImage": "点击标一个点，或拖出一个框",
-    "modeTitleChart": "在图表上评论（C）",
-    "modeHintChart": "拖过几根 K 线，点一个位置，或点 Agent 画的图形",
-    "chartRegion": "{{from}} 至 {{to}}",
-    "chartPoint": "{{time}} 的 {{price}}",
-    "chartElement": "{{layer}}：{{name}}",
     "modeHintCells": "点击单元格，或拖选一片区域",
     "modeHintParts": "按住 {{key}} 点击可再选几处",
     "modeHintAdding": "点一下要加进来的部分",
@@ -146,7 +141,6 @@
     "modeHintCodeTouch": "点一下某一行",
     "modeHintPdfTouch": "点一下段落、表格或图表",
     "modeHintImageTouch": "点一下要标的位置",
-    "modeHintChartTouch": "点一个位置，或点 Agent 画的图形",
     "modeHintCellsTouch": "点一下单元格",
     "notSentBecause": "未发送。{{reason}} {{kept}}"
   }

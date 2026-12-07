@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     KIND_DAEMON_UNREACHABLE,
     KIND_NOT_OFFERED,
     kind_availability,
 )
-from ptc_agent.core.sandbox.providers._ssh_bootstrap import INSTALL_GROUPS, selected_groups
+from harness.core.sandbox.providers._ssh_bootstrap import INSTALL_GROUPS, selected_groups
 from src.server.database.computer import any_computer_exists
 from src.server.database.deployment_settings import read_deployment_settings
 from src.server.services.desktop_app import in_desktop_app
@@ -73,8 +73,8 @@ def _key_status(rows: Mapping[str, str]) -> list[dict[str, Any]]:
 
 
 def _provider_source(rows: Mapping[str, str], environ: Mapping[str, str]) -> str:
-    from ptc_agent.config.file_utils import load_agent_config
-    from ptc_agent.config.utils import configured_provider
+    from harness.config.file_utils import load_agent_config
+    from harness.config.utils import configured_provider
 
     if set_outside_app(PROVIDER_SETTING):
         return "environment"
@@ -84,8 +84,8 @@ def _provider_source(rows: Mapping[str, str], environ: Mapping[str, str]) -> str
 
 
 def _current_provider(environ: Mapping[str, str]) -> str:
-    from ptc_agent.config.file_utils import load_agent_config
-    from ptc_agent.config.utils import resolve_sandbox_provider
+    from harness.config.file_utils import load_agent_config
+    from harness.config.utils import resolve_sandbox_provider
 
     return resolve_sandbox_provider(load_agent_config(), autodetect=True, environ=environ)
 

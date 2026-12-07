@@ -22,11 +22,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.sandbox import mcp_setup
-from ptc_agent.core.sandbox.retry import RetryPolicy
-from ptc_agent.core.sandbox.runtime import ExecResult
-from ptc_agent.core.tool_generator import ToolFunctionGenerator
+from harness.config.core import MCPServerConfig
+from harness.core.sandbox import mcp_setup
+from harness.core.sandbox.retry import RetryPolicy
+from harness.core.sandbox.runtime import ExecResult
+from harness.core.tool_generator import ToolFunctionGenerator
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="process groups are POSIX"

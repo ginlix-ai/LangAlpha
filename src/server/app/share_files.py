@@ -18,7 +18,8 @@ from dataclasses import dataclass
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import Response, StreamingResponse
 
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from src.config.product import get_product
 from src.server.app.share_access import SharedFileTarget, resolve_shared_files
 from src.server.app.share_pages import unavailable_response
 from src.server.app.workspace_files._shared import (
@@ -56,7 +57,7 @@ from src.server.services.workspace_files import (
     previous_dir_names_of,
     to_client_path,
 )
-from src.server.utils.error_sanitization import single_line
+from src.utils.error_text import single_line
 from src.server.utils.http_headers import content_disposition
 from src.server.utils.secret_redactor import (
     get_redactor,
@@ -409,7 +410,8 @@ async def serve_shared_file(
         False, description="PDF only: draw an 'N / total' footer in the page margin."
     ),
     branding: bool = Query(
-        True, description="PDF only: stamp 'LangAlpha · <date>' in the footer."
+        True,
+        description=f"PDF only: stamp '{get_product().name} · <date>' in the footer.",
     ),
 ) -> Response:
     """Serve a shared thread's workspace file inline with a sandboxed CSP.

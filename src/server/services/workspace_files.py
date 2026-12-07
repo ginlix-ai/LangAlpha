@@ -11,9 +11,9 @@ from typing import Any, TypeVar
 
 from fastapi import HTTPException
 
-from ptc_agent.core.paths import WorkspaceLayout
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-from ptc_agent.core.sandbox.unreachable import unanswered_code
+from harness.core.paths import WorkspaceLayout
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.core.sandbox.unreachable import unanswered_code
 from src.observability import safe_record, workspace_fs_bytes
 from src.server.database.home_workspace import is_unbound
 from src.server.database.shared_workspaces import is_holder
@@ -35,15 +35,15 @@ from src.server.services.workspace_file_containment import (
     contained_sandbox_path,
     is_within,
 )
-from src.server.services.workspace_layout import (
+from src.server.ports.workspace_layout import (
     WorkspaceLayoutUnavailable,
     layout_from_binding,
 )
 from src.server.services.workspace_manager import WorkspaceManager
+from src.utils.error_text import single_line
 from src.server.utils.error_sanitization import (
     sandbox_failure_http,
     sandbox_unreachable_detail,
-    single_line,
 )
 
 logger = logging.getLogger(__name__)

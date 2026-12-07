@@ -24,7 +24,7 @@ import { displayOverrideFromHit, type SymbolDisplayOverride } from '@/lib/displa
 import { displaySpelling } from '@/lib/bars/exchanges';
 
 import MarketChart from './MarketChart';
-import type { ChartCommentsHost } from '@/pages/ChatAgent/components/viewers/comments/chart/ChartComments';
+import type { ChartCommentsHost } from '@/packs/finance/chartComments/ChartComments';
 import { MarketDataWSProvider, useMarketDataWSContext } from '../contexts/MarketDataWSContext';
 import { useStockData } from '../hooks/useStockData';
 import { useStockQuoteModel } from '../hooks/useStockQuoteModel';

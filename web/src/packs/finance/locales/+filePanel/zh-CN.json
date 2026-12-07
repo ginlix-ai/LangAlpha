@@ -1,0 +1,5 @@
+{
+  "addChartToContext": "将图表添加到上下文",
+  "openInMarketView": "在行情中心打开",
+  "chartContextHint": "用户正在工作区面板中查看 {{symbol}} 的实时图表（{{timeframe}} K 线）。"
+}

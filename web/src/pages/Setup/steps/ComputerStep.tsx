@@ -14,6 +14,7 @@ import { useAnswerFlow } from '../answers/flow';
 import { Group } from '@/components/modelAccess/parts';
 import { AccessRow } from '@/components/modelAccess/AccessRow';
 import { AnswersStrip, RowButton, SetupNote, StepError, StepLoadFailed, StepLoading } from '../answers/parts';
+import { DESKTOP_DOWNLOAD_URL } from '@/config/supportLinks';
 
 const S = 'modelAccess.claudeCode.setup';
 
@@ -27,7 +28,8 @@ const MAC_ROW: Record<MacRowKind, { detail: string; action?: { to: string; label
 };
 
 function macRowKind(inApp: boolean, thisMac: { offered: boolean; added: boolean | null | undefined }, takesRemoteControl: boolean): MacRowKind | null {
-  if (!inApp) return takesRemoteControl ? 'continue' : null;
+  // From a browser the row leads to getting the app, which needs a page to get it from.
+  if (!inApp) return takesRemoteControl && DESKTOP_DOWNLOAD_URL ? 'continue' : null;
   if (thisMac.offered && thisMac.added === false) return 'pair';
   return !canRemoteControl() && desktop?.platform === 'darwin' ? 'update' : null;
 }

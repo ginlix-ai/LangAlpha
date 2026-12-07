@@ -7,9 +7,9 @@ import copy
 import jinja2
 import pytest
 
-from ptc_agent.agent.prompts import get_loader
-from ptc_agent.agent.subagents.definition import SubagentDefinition
-from ptc_agent.agent.subagents.merge import BaseSubagent
+from harness.agent.prompts import get_loader
+from harness.agent.subagents.definition import SubagentDefinition
+from harness.agent.subagents.merge import BaseSubagent
 from src.server.services.subagents.rules import EDITABLE_KEYS
 from src.server.services.subagents.writes import VersionConflict, delete_subagent, save_subagent
 from tests.unit.server.services.subagents._fakes import USER, research_base, views

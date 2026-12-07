@@ -133,7 +133,7 @@ class CliTokenSweeper:
             logger.warning("[CliTokenSweeper] CLI call record not pruned", exc_info=True)
 
     async def _sweep_one(self, row: dict[str, Any]) -> bool:
-        from ptc_agent.core.paths import SandboxLayout
+        from harness.core.paths import SandboxLayout
         from src.server.services import cli_tokens
         from src.server.services.data_token_sweep import (
             keeps_running,

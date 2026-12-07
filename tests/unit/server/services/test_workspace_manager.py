@@ -16,16 +16,16 @@ from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
 
-from ptc_agent.core.paths import WorkspaceLayout
-from ptc_agent.core.sandbox.asset_gate import AssetGate
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.paths import WorkspaceLayout
+from harness.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox.runtime import (
     RuntimeState,
     SandboxFailureKind,
     SandboxGoneError,
 )
 from src.server.database.workspace_folders import WorkspaceFolderMoving
 from src.server.models.computer import ComputerStatus
-from src.server.services.computer_errors import SpecChangeLostError, UnknownResourceTier
+from src.server.contracts.computer_errors import SpecChangeLostError, UnknownResourceTier
 from src.server.services.computer_manager._types import ComputerBinding, MachineTarget
 
 # Imported for its side effect: this module binds ``platform_secrets_active`` by
@@ -62,7 +62,7 @@ _MACHINES = "src.server.services.computer_manager._machines"
 _RETIREMENT = "src.server.services.computer_manager._retirement"
 _WORKSPACE_MANAGER = "src.server.services.workspace_manager"
 _PROVISIONING = "src.server.services.computer_manager._provisioning"
-_LAYOUT = "src.server.services.workspace_layout"
+_FOLDER_HOLD = "src.server.services.computer_manager._folder_hold"
 _MACHINE_BACKUP = "src.server.services.computer_manager._machine_backup"
 _ENTITLEMENTS = "src.server.services.workspace_entitlements"
 _SPEC = "src.server.services.computer_manager._spec"
@@ -151,7 +151,7 @@ def _stub_project_folder():
     folder = AsyncMock(return_value="test-ab12")
     with (
         patch(f"{_PROVISIONING}.db_get_workspace_dir_name", new=folder),
-        patch(f"{_LAYOUT}.get_workspace_dir_name", new=folder),
+        patch(f"{_FOLDER_HOLD}.get_workspace_dir_name", new=folder),
     ):
         yield
 
@@ -729,7 +729,7 @@ class TestCreateWorkspaceOnAChosenComputer:
     async def test_a_computer_the_user_cannot_place_on_reads_as_not_found(
         self, computer
     ):
-        from src.server.services.computer_errors import ComputerNotFoundError
+        from src.server.contracts.computer_errors import ComputerNotFoundError
 
         row = None if computer is None else self._chosen(**computer)
         wm = WorkspaceManager(_make_config())
@@ -753,7 +753,7 @@ class TestCreateWorkspaceOnAChosenComputer:
 
     @pytest.mark.asyncio
     async def test_a_computer_deleted_mid_create_reads_as_not_found(self):
-        from src.server.services.computer_errors import ComputerNotFoundError
+        from src.server.contracts.computer_errors import ComputerNotFoundError
 
         wm = WorkspaceManager(_make_config())
         with (
@@ -984,7 +984,7 @@ class TestIdentityIsStale:
         computer yet has no machine, so resolving its binding refuses it
         before any session is looked up.
         """
-        from src.server.services.computer_manager._types import (
+        from src.server.contracts.computer_errors import (
             WorkspaceNotOnComputer,
         )
 
@@ -1548,8 +1548,8 @@ class TestBackupFilesStrict:
 
         mock_file_svc.sync_to_db = AsyncMock(side_effect=sync)
         with (
-            patch(f"{_LAYOUT}.workspace_folder_in_use", hold),
-            patch(f"{_LAYOUT}.get_workspace_dir_name", read_folder),
+            patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", hold),
+            patch(f"{_FOLDER_HOLD}.get_workspace_dir_name", read_folder),
         ):
             assert await self._backup(
                 wm, ws_id, expected_sandbox_id="sandbox-abc",
@@ -1580,12 +1580,12 @@ class TestBackupFilesStrict:
         with ExitStack() as stack:
             if moving == "staged":
                 stack.enter_context(patch(
-                    f"{_LAYOUT}.get_workspace_dir_name",
+                    f"{_FOLDER_HOLD}.get_workspace_dir_name",
                     AsyncMock(return_value=f"_internal/moving/{ws_id}"),
                 ))
             else:
                 stack.enter_context(
-                    patch(f"{_LAYOUT}.workspace_folder_in_use", held_by_a_settle)
+                    patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", held_by_a_settle)
                 )
             assert not await self._backup(wm, ws_id, expected_sandbox_id="sandbox-abc")
             with pytest.raises(BackupIncomplete, match="moving"):
@@ -2251,7 +2251,7 @@ class TestRemoveComputerWithWorkspaces:
     @pytest.mark.parametrize("on", [None, _STUB_COMPUTER_ID], ids=["deleted", "moved"])
     async def test_a_workspace_gone_from_it_meanwhile_is_passed_over(self, on):
         """Moved off, it still exists, so the client must not forget it."""
-        from src.server.services.computer_manager._types import WorkspaceNotFound
+        from src.server.contracts.computer_errors import WorkspaceNotFound
 
         self.wm.delete_workspace.side_effect = [
             WorkspaceNotFound("ws-a", computer_id=on),
@@ -2267,7 +2267,7 @@ class TestRemoveComputerWithWorkspaces:
     async def test_a_refusal_once_some_went_names_them(self):
         """A workspace that landed on it meanwhile keeps the computer; the
         ones already deleted stay so, and the client is told which."""
-        from src.server.services.computer_errors import ComputerRemovalRefused
+        from src.server.contracts.computer_errors import ComputerRemovalRefused
 
         self.wm.remove_computer.side_effect = ComputerRemovalRefused("has_workspaces")
 
@@ -2300,7 +2300,7 @@ class TestRemoveComputerWithWorkspaces:
         ids=["one-not-named", "primary", "one-moving", "one-working"],
     )
     async def test_a_refusal_deletes_nothing(self, kwargs, code):
-        from src.server.services.computer_errors import ComputerRemovalRefused
+        from src.server.contracts.computer_errors import ComputerRemovalRefused
 
         with pytest.raises(ComputerRemovalRefused) as refused:
             await self._remove(**kwargs)
@@ -2319,7 +2319,7 @@ class TestRemoveComputerWithWorkspaces:
         while their own computer was away is nowhere else until handed back,
         so that refuses before anything is deleted."""
         from src.server.database.home_stand_in import StandIn
-        from src.server.services.computer_errors import ComputerRemovalRefused
+        from src.server.contracts.computer_errors import ComputerRemovalRefused
 
         stand_in = StandIn(
             row={}, computer={}, kept=True, runs=True, owed=owed, left=False
@@ -2501,7 +2501,7 @@ class TestCleanupIdle:
     ):
         """A machine whose provider stops it sooner than the deployment's
         default is reaped sooner, before its provider stops it unannounced."""
-        from ptc_agent.config.core import DaytonaConfig
+        from harness.config.core import DaytonaConfig
 
         idle_since = datetime.now(timezone.utc) - timedelta(minutes=10)
         short = _make_computer(
@@ -3429,12 +3429,12 @@ class TestSandboxGoneError:
 
 
 # ---------------------------------------------------------------------------
-# PTCSandbox.has_failed() state matrix
+# Sandbox.has_failed() state matrix
 # ---------------------------------------------------------------------------
 
 
 class TestHasFailed:
-    """Test PTCSandbox.has_failed() distinguishes 'init failed' from 'still initializing'."""
+    """Test Sandbox.has_failed() distinguishes 'init failed' from 'still initializing'."""
 
     def test_no_lazy_init(self):
         """Non-lazy sandbox: _ready_event is None → has_failed() returns False."""
@@ -3443,9 +3443,9 @@ class TestHasFailed:
         sandbox._init_error = None
         sandbox._lost = None
         # Call the real has_failed logic
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
-        result = PTCSandbox.has_failed(sandbox)
+        result = Sandbox.has_failed(sandbox)
         assert result is False
 
     def test_still_initializing(self):
@@ -3454,9 +3454,9 @@ class TestHasFailed:
         sandbox._ready_event = asyncio.Event()
         sandbox._init_error = None
         sandbox._lost = None
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
-        result = PTCSandbox.has_failed(sandbox)
+        result = Sandbox.has_failed(sandbox)
         assert result is False
 
     def test_success(self):
@@ -3466,9 +3466,9 @@ class TestHasFailed:
         sandbox._ready_event.set()
         sandbox._init_error = None
         sandbox._lost = None
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
-        result = PTCSandbox.has_failed(sandbox)
+        result = Sandbox.has_failed(sandbox)
         assert result is False
 
     def test_with_error(self):
@@ -3478,15 +3478,15 @@ class TestHasFailed:
         sandbox._ready_event.set()
         sandbox._init_error = SandboxGoneError("sb-1", "not found")
         sandbox._lost = None
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
-        result = PTCSandbox.has_failed(sandbox)
+        result = Sandbox.has_failed(sandbox)
         assert result is True
 
     def test_lost_after_init(self):
         """A reconnect that found the sandbox gone fails a handle that was ready,
         so the next acquisition recovers instead of reusing it."""
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         sandbox = MagicMock()
         sandbox._ready_event = None
@@ -3494,9 +3494,9 @@ class TestHasFailed:
         sandbox.runtime = object()
         sandbox._lost = SandboxGoneError("sb-1", "replaced")
 
-        assert PTCSandbox.has_failed(sandbox) is True
-        assert PTCSandbox.is_ready(sandbox) is False
-        assert PTCSandbox.init_error.fget(sandbox) is sandbox._lost
+        assert Sandbox.has_failed(sandbox) is True
+        assert Sandbox.is_ready(sandbox) is False
+        assert Sandbox.init_error.fget(sandbox) is sandbox._lost
 
 
 # ---------------------------------------------------------------------------
@@ -4574,7 +4574,7 @@ class TestARestartOnItsOwnSandboxResyncsEveryWorkspace:
 # Phase 2 error narrowing + _clear_session helper (Fix 2)
 # ---------------------------------------------------------------------------
 
-from ptc_agent.core.sandbox.runtime import SandboxTransientError  # noqa: E402
+from harness.core.sandbox.runtime import SandboxTransientError  # noqa: E402
 
 
 class TestPhase2ErrorNarrowing:
@@ -5163,7 +5163,7 @@ class TestStatusRoutesToDbFallback:
 
     @staticmethod
     def _ssh_session(root: str = "/Users/dev/langalpha"):
-        from ptc_agent.config.core import SSHConfig
+        from harness.config.core import SSHConfig
 
         session = _make_mock_session()  # on 'sandbox-abc'
         session.config.filesystem.working_directory = root
@@ -6732,7 +6732,7 @@ class TestSetWorkspaceSpec:
     @patch(f"{_SPEC}.get_computer", new_callable=AsyncMock)
     async def test_extra_large_is_refused_on_a_daytona_computer(self, mock_get_computer):
         """Daytona's own tiers stop at Large, whatever E2B offers."""
-        from ptc_agent.config.core import DaytonaConfig
+        from harness.config.core import DaytonaConfig
 
         mock_get_computer.return_value = self._computer(kind="daytona")
         manager = self._make_manager()
@@ -7842,7 +7842,7 @@ class TestPlatformSecretWiring:
 
         with (
             patch(
-                "ptc_agent.core.sandbox.platform_secrets.platform_secrets_active",
+                "harness.core.sandbox.platform_secrets.platform_secrets_active",
                 return_value=True,
             ),
             patch(
@@ -7882,7 +7882,7 @@ class TestPlatformSecretWiring:
         resync = AsyncMock(return_value=3)
         with (
             patch(
-                "ptc_agent.core.sandbox.platform_secrets.platform_secrets_active",
+                "harness.core.sandbox.platform_secrets.platform_secrets_active",
                 return_value=True,
             ),
             patch(
@@ -7907,7 +7907,7 @@ class TestPlatformSecretWiring:
         self,
     ):
         """Replacing it here would take the sandbox from under this turn."""
-        from ptc_agent.core.sandbox.platform_secrets import (
+        from harness.core.sandbox.platform_secrets import (
             PlatformSecretReplacementRequired,
         )
 
@@ -7918,7 +7918,7 @@ class TestPlatformSecretWiring:
 
         with (
             patch(
-                "ptc_agent.core.sandbox.platform_secrets.platform_secrets_active",
+                "harness.core.sandbox.platform_secrets.platform_secrets_active",
                 return_value=True,
             ),
             patch(
@@ -7951,7 +7951,7 @@ class TestPlatformSecretWiring:
         resync = AsyncMock(return_value=3)
         with (
             patch(
-                "ptc_agent.core.sandbox.platform_secrets.platform_secrets_active",
+                "harness.core.sandbox.platform_secrets.platform_secrets_active",
                 return_value=True,
             ),
             patch(
@@ -8148,8 +8148,8 @@ class TestRestoreGuard:
             return True
 
         with (
-            patch(f"{_LAYOUT}.workspace_folder_in_use", hold),
-            patch(f"{_LAYOUT}.get_workspace_dir_name", read_folder),
+            patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", hold),
+            patch(f"{_FOLDER_HOLD}.get_workspace_dir_name", read_folder),
             patch(f"{_PROVISIONING}.FilePersistenceService.maybe_restore", maybe_restore),
         ):
             assert await manager._maybe_restore_files(
@@ -8177,12 +8177,12 @@ class TestRestoreGuard:
             )
             if moving == "staged":
                 stack.enter_context(patch(
-                    f"{_LAYOUT}.get_workspace_dir_name",
+                    f"{_FOLDER_HOLD}.get_workspace_dir_name",
                     AsyncMock(return_value="_internal/moving/ws-1"),
                 ))
             else:
                 stack.enter_context(
-                    patch(f"{_LAYOUT}.workspace_folder_in_use", held_by_a_settle)
+                    patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", held_by_a_settle)
                 )
             assert not await manager._maybe_restore_files(
                 _binding("ws-1", dir_name="Research"), MagicMock()
@@ -8206,9 +8206,9 @@ class TestRestoreGuard:
             yield
 
         with (
-            patch(f"{_LAYOUT}.workspace_folder_in_use", hold),
+            patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", hold),
             patch(
-                f"{_LAYOUT}.get_workspace_dir_name",
+                f"{_FOLDER_HOLD}.get_workspace_dir_name",
                 AsyncMock(return_value="Research"),
             ),
             patch(
@@ -8515,9 +8515,9 @@ class TestGeneratedContentGoesToTheHeldFolder:
         hold = TestGeneratedContentGoesToTheHeldFolder._hold(
             events, held_by_a_settle=held_by_a_settle
         )
-        stack.enter_context(patch(f"{_LAYOUT}.workspace_folder_in_use", hold))
+        stack.enter_context(patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", hold))
         stack.enter_context(patch(
-            f"{_LAYOUT}.get_workspace_dir_name",
+            f"{_FOLDER_HOLD}.get_workspace_dir_name",
             TestGeneratedContentGoesToTheHeldFolder._read(events, folder),
         ))
 
@@ -8778,9 +8778,9 @@ class TestGeneratedContentGoesToTheHeldFolder:
 
         with ExitStack() as stack:
             self._asset_sync_reads(stack)
-            for module in (_LAYOUT, "src.server.services.workspace_manager"):
+            for module in (_FOLDER_HOLD, "src.server.services.workspace_manager"):
                 stack.enter_context(patch(f"{module}.workspace_folder_in_use", hold))
-            stack.enter_context(patch(f"{_LAYOUT}.get_workspace_dir_name", read))
+            stack.enter_context(patch(f"{_FOLDER_HOLD}.get_workspace_dir_name", read))
             stack.enter_context(
                 patch(f"{_PROVISIONING}.FilePersistenceService.maybe_restore", restore)
             )
@@ -8832,8 +8832,8 @@ class TestGeneratedContentGoesToTheHeldFolder:
 
         with ExitStack() as stack:
             self._asset_sync_reads(stack)
-            stack.enter_context(patch(f"{_LAYOUT}.workspace_folder_in_use", hold))
-            stack.enter_context(patch(f"{_LAYOUT}.get_workspace_dir_name", read))
+            stack.enter_context(patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", hold))
+            stack.enter_context(patch(f"{_FOLDER_HOLD}.get_workspace_dir_name", read))
             stack.enter_context(
                 patch(f"{_PROVISIONING}.FilePersistenceService.maybe_restore", restore)
             )

@@ -4,7 +4,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException
 
-from src.server.database import market_insight as market_insight_db
+from src.packs.finance.database import market_insight as market_insight_db
 from src.server.dependencies.usage_limits import enforce_credit_limit
 from src.server.models.market_insight import (
     MarketInsightDetailResponse,

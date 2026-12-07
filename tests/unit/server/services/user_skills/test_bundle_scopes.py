@@ -373,12 +373,12 @@ async def test_a_bundle_disable_subtracts_against_the_boot_snapshot(
     with the registry still carrying them; the server-side twin already reads
     the snapshot, and this path was the one left behind.
     """
-    from src.server.app import setup
+    from src.server import runtime
 
     db["disabled_bundles"] = {"market"}
 
     monkeypatch.setattr(
-        setup,
+        runtime,
         "bundle_owners",
         bundled.ComponentOwners(servers={}, skills={"morning-note": "market"}),
     )

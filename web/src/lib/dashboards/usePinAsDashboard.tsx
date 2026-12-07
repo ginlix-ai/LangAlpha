@@ -117,7 +117,7 @@ export function usePinPageAsDashboard(
     } catch (err) {
       // The release this pin called off (a page removed moments ago) still has to happen.
       if (artifactId) releaseCopy(qc, artifactId);
-      toast({ variant: 'destructive', title: t('customDashboard:keepFailed'), description: apiErrorReason(err) ?? undefined });
+      toast({ variant: 'destructive', title: t('customDashboard:keepFailed'), description: apiErrorReason(err, t) ?? undefined });
     } finally {
       setPending(false);
     }

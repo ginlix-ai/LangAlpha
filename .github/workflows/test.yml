@@ -69,15 +69,15 @@ jobs:
               - libs/edgar-engine/**
             claude_code_scripts:
               - *workflow
-              - src/ptc_agent/agent/claude_code/**
-              - src/ptc_agent/core/claude_code_managed*
-              - src/ptc_agent/core/paths.py
+              - src/harness/agent/claude_code/**
+              - src/harness/core/claude_code_managed*
+              - src/harness/core/paths.py
               # The scripts the Mac runs come from these, _ssh_shell and
               # _ssh_bootstrap included.
-              - src/ptc_agent/core/sandbox/providers/_ssh_*.py
-              - src/ptc_agent/core/sandbox/providers/ssh.py
+              - src/harness/core/sandbox/providers/_ssh_*.py
+              - src/harness/core/sandbox/providers/ssh.py
               - src/llms/claude_code*
-              - tests/unit/ptc_agent/agent/claude_code/**
+              - tests/unit/harness/agent/claude_code/**
               - pyproject.toml
               - uv.lock
 
@@ -95,10 +95,50 @@ jobs:
       # No -v: under xdist it interleaves four workers' lines. -rfE lists
       # failures and errors at the end, and the JUnit file has every result.
       - run: uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short --junitxml=test-results/backend-unit.xml
+      # The backend half of `make lint`. Its banned imports are the ones that
+      # load a module a second time under another name.
+      - run: uv run ruff check src/ libs/market-protocol/ libs/chartkit/ libs/edgar-engine/
+        if: ${{ !cancelled() }}
+      # What the pull request changes in the pack contract, against its base:
+      # a removed or changed line needs a version bump and upgrade notes.
+      - name: Pack contract changes
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          uv run python scripts/variant/contract.py --since "origin/${BASE_REF}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: backend-unit-results
+          path: test-results/
+
+  # The unit suite as a deployment with no pack runs it; tests about a pack
+  # skip. A job of its own, beside backend-unit: as a second pass in that job
+  # it doubled the longest job of the workflow.
+  backend-unit-no-packs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "latest"
+      - run: uv sync --group dev --extra test --extra claude-code
+      - run: sudo apt-get install -y ripgrep
+      - run: uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short --junitxml=test-results/backend-unit-nopack.xml
+        env:
+          LANGALPHA_TEST_PACKS: ""
+      # The sample pack, whose root is not one the suites search.
+      - run: uv run pytest tests/unit/packs/example -rfE --tb=short --junitxml=test-results/backend-unit-example.xml
+        if: ${{ !cancelled() }}
+        env:
+          LANGALPHA_TEST_PACK_ROOTS: examples/packs
+          LANGALPHA_TEST_PACKS: example
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-unit-no-packs-results
           path: test-results/
 
   # The scripts Claude Code runs on a user's own computer, on a real Mac:
@@ -114,7 +154,7 @@ jobs:
         with:
           version: "latest"
       - run: uv sync --group dev --extra test --extra claude-code
-      - run: uv run pytest -v --tb=short -m macos_scripts tests/unit/ptc_agent/agent/claude_code
+      - run: uv run pytest -v --tb=short -m macos_scripts tests/unit/harness/agent/claude_code
 
   # libs/market-protocol installs as a package of its own, so its suite runs in
   # its own environment: inside the backend's, a dependency it forgot to
@@ -337,6 +377,22 @@ jobs:
           VITE_SUPABASE_URL: https://example.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-key
       - run: node scripts/check-critical-path.mjs
+      # The same app built with no pack, which must carry none of a pack's
+      # modules, namespaces or strings (scripts/check-pack-boundary.mjs).
+      - run: pnpm build:no-packs
+        if: ${{ !cancelled() }}
+        env:
+          VITE_HOST_MODE: platform
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-key
+      # The sample pack alone, held to the same check: a product built from
+      # the sample carries nothing of finance.
+      - run: pnpm build:example
+        if: ${{ !cancelled() }}
+        env:
+          VITE_HOST_MODE: platform
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-key
 
   # The page bridge the server splices into agent HTML is plain script typed
   # against the viewer's message protocol in web/, and tested on web's Vitest.
@@ -426,3 +482,14 @@ jobs:
         with:
           name: playwright-report
           path: web/playwright-report/
+      # The app built with no pack, served on its own, against e2e/no-packs.spec.js.
+      - run: pnpm exec playwright test
+        if: ${{ !cancelled() }}
+        env:
+          E2E_PACKS: none
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-no-packs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report-no-packs
+          path: web/playwright-report-no-packs/

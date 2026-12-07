@@ -404,7 +404,7 @@ function TextFields({ view, data }: { view: SubagentView; data: SubagentsRespons
           setErrors(fieldErrors);
           if (fieldErrors.length > 0) return;
           setFailure(
-            isSubagentVersionConflict(err) ? t('plugins:subagents.conflictBody') : formatApiErrorDetail(err),
+            isSubagentVersionConflict(err) ? t('plugins:subagents.conflictBody') : formatApiErrorDetail(err, t),
           );
         },
       },

@@ -13,19 +13,19 @@ from typing import Any, Mapping
 
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.order_governance import (
+from src.packs.finance.order_governance import (
     ExecutionGrant,
     Proposed,
     Refusal,
     Settled,
 )
-from ptc_agent.agent.provenance.types import (
+from harness.agent.provenance.types import (
     fingerprint_result,
     hash_args,
     redact_args,
 )
 from src.config.env import EGRESS_RELAY_SECRET
-from src.server.database.order_attempts import (
+from src.packs.finance.database.order_attempts import (
     complete_attempt,
     consume_attempt,
     decide_attempt,
@@ -36,7 +36,7 @@ from src.server.database.order_attempts import (
     latest_attempt_for_vendor_order,
     refuse_attempt,
 )
-from src.server.database.order_reconciliation import refuse_cut_off_proposal
+from src.packs.finance.database.order_reconciliation import refuse_cut_off_proposal
 from src.server.models.orders import (
     attempt_row_to_response,
     order_summary,

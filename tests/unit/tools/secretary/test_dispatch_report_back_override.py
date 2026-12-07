@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from src.server.models.chat import ChatRequest, serialize_hitl_response_map
-from src.server.services.report_back.handoff import keys
+from src.server.contracts import handoff_keys as keys
 from src.tools.secretary.chief_of_staff import delegate_to_analyst
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache
 

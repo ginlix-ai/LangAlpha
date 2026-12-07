@@ -11,11 +11,11 @@ import json
 import re
 from typing import Any, Literal
 
-from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
-from ptc_agent.agent.middleware.order_governance import RECEIPT_KEY
-from src.server.contracts.turn_kinds import NOTIFICATION_QUERY_TYPES
+import src.packs as packs
+from harness.agent.middleware.direct_mcp import METADATA_KEY
+from harness.agent.middleware.wakeups import TOOL_NAME as WAKEUP_TOOL_NAME
+from src.server.contracts.turn_kinds import is_notification_type
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
-from src.tools.wakeups.quiet import TOOL_NAME as WAKEUP_TOOL_NAME
 from src.utils.nested import without_keys
 
 # Five things a turn carries name the owner's brokerage account: the provenance
@@ -38,7 +38,9 @@ from src.utils.nested import without_keys
 # they ran on it and how to raise that; no share renders it.
 _DROPPED_EVENTS = frozenset({"provenance", "tool_call_chunks", "interrupt", "error", "claude_code_queue"})
 _ERROR_TEXT_EVENTS = frozenset({"workflow_lifecycle", "model_fallback"})
-_PRIVATE_ARTIFACT_KEYS = (RECEIPT_KEY, "provenance")
+# The packs name their own private keys (``ServerPart.private_artifact_keys``),
+# the order receipt among them.
+_PRIVATE_ARTIFACT_KEYS = frozenset({"provenance"})
 # The owner's own turn, and the resume that answers an approval names every
 # order it decided by the attempt's ledger id. A viewer cannot answer one and
 # must not read which of the owner's orders were approved. A report-back's
@@ -122,8 +124,9 @@ def _runs_la(name: Any, args: Any) -> bool:
     return isinstance(text, str) and _RUNS_LA.search(text) is not None
 
 
-def _is_order_result(data: dict[str, Any]) -> bool:
-    """Whether a tool result answers an order call.
+def _is_order_result(data: dict[str, Any], pack_keys: frozenset[str]) -> bool:
+    """Whether a tool result answers an order call, or carries a key a pack
+    keeps private, which a share treats the same way.
 
     The stamp marks the call, not the receipt: a ledger write that failed
     leaves no receipt and the same answer.
@@ -134,10 +137,10 @@ def _is_order_result(data: dict[str, Any]) -> bool:
     stamp = artifact.get(METADATA_KEY)
     return (
         isinstance(stamp, dict) and isinstance(stamp.get("order"), dict)
-    ) or RECEIPT_KEY in artifact
+    ) or any(key in artifact for key in pack_keys)
 
 
-def _order_call_ids(events: list[dict[str, Any]]) -> set[str]:
+def _order_call_ids(events: list[dict[str, Any]], pack_keys: frozenset[str]) -> set[str]:
     """The id of every order call in a thread, read before any event is sent.
 
     A call is streamed before anything names it an order, and an approval ends
@@ -148,7 +151,7 @@ def _order_call_ids(events: list[dict[str, Any]]) -> set[str]:
         data = item.get("data")
         if not isinstance(data, dict):
             continue
-        if item.get("event") == "tool_call_result" and _is_order_result(data):
+        if item.get("event") == "tool_call_result" and _is_order_result(data, pack_keys):
             found.append(data.get("tool_call_id"))
         elif item.get("event") == "interrupt" and isinstance(
             data.get("action_requests"), list
@@ -161,7 +164,9 @@ def _order_call_ids(events: list[dict[str, Any]]) -> set[str]:
     return {str(i) for i in found if i}
 
 
-def _cleared_call_ids(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
+def _cleared_call_ids(
+    events: list[dict[str, Any]], pack_keys: frozenset[str]
+) -> set[tuple[str, str]]:
     """Every call, as message id and call id, whose answer shows it was not an order.
 
     Only a direct tool's answer carries the binder's stamp, so it is the one
@@ -187,7 +192,7 @@ def _cleared_call_ids(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
         if item.get("event") != "tool_call_result":
             continue
         artifact = data.get("artifact")
-        if not isinstance(artifact, dict) or RECEIPT_KEY in artifact:
+        if not isinstance(artifact, dict) or any(key in artifact for key in pack_keys):
             continue
         stamp = artifact.get(METADATA_KEY)
         call_id = data.get("tool_call_id")
@@ -257,8 +262,11 @@ class ShareRedaction:
     """
 
     def __init__(self, events: list[dict[str, Any]]) -> None:
-        self._order_calls = _order_call_ids(events)
-        self._cleared_calls = _cleared_call_ids(events)
+        # Read once per replay rather than per event.
+        self._pack_keys = packs.private_artifact_keys()
+        self._private_keys = _PRIVATE_ARTIFACT_KEYS | self._pack_keys
+        self._order_calls = _order_call_ids(events, self._pack_keys)
+        self._cleared_calls = _cleared_call_ids(events, self._pack_keys)
         # The latest kind each call id was made as, None once a result has
         # answered it. A result names only its call id, which a provider may
         # repeat later, so this follows the stream rather than reading the
@@ -289,7 +297,7 @@ class ShareRedaction:
                     metadata["wakeup"], _WAKEUP_ORDER_KEYS
                 )
         content = (
-            "" if q.get("type") in NOTIFICATION_QUERY_TYPES else q.get("content")
+            "" if is_notification_type(q.get("type")) else q.get("content")
         )
         return content, metadata
 
@@ -377,15 +385,15 @@ class ShareRedaction:
         """The one place that decides what a tool's answer shows."""
         artifact = data.get("artifact")
         if isinstance(artifact, dict):
-            if _is_order_result(data):
+            if _is_order_result(data, self._pack_keys):
                 # The vendor's own answer to an order names the account and
                 # the fill.
                 data["content"] = ""
-            if any(key in artifact for key in _PRIVATE_ARTIFACT_KEYS):
+            if any(key in artifact for key in self._private_keys):
                 data["artifact"] = {
                     k: v
                     for k, v in artifact.items()
-                    if k not in _PRIVATE_ARTIFACT_KEYS
+                    if k not in self._private_keys
                 }
         # An answer with no call waiting on its id comes from a tool no one can
         # name, so it shows nothing: a second answer with no call named in

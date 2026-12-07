@@ -6,7 +6,7 @@ import {
   deleteWatchlistItem,
   listWatchlists,
 } from '../utils/api';
-import { watchlistItemsQuery } from '@/hooks/membershipQueries';
+import { watchlistItemsQuery } from '@/packs/finance/hooks/membershipQueries';
 import { useQuotes, snapshotToStockPrice } from '@/lib/quotes';
 import { quoteCurrency } from '@/lib/bars/exchanges';
 import { quotePlaces } from '@/lib/bars/currencyDisplay';

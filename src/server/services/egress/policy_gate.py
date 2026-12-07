@@ -9,12 +9,10 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from src.server.services import account, membership
+from src.server.services import account, connector_families, membership
 from src.server.services.account import Standing
 from src.server.services.activity import record_withheld_call
-from src.server.services.brokerage_capabilities import trading_rule_withholds
 from src.server.services.policy import (
-    TRADING,
     USER_CONNECTORS,
     governed_by_user_connectors,
     withheld_text,
@@ -57,20 +55,23 @@ class PolicyGate:
         self, url: str | None, *, server: str, tool: str | None, **detail: Any
     ) -> str | None:
         """Why the ``user_connectors`` rule withholds one of the user's own
-        servers at ``url``, judged on the address the call dials; a brokerage
-        is the ``trading`` rule's."""
+        servers at ``url``, judged on the address the call dials; a server a
+        connector family claims is its family's rule's."""
         if not governed_by_user_connectors(url):
             return None
         return await self._withheld(USER_CONNECTORS, server, tool, detail)
 
-    async def live_order(
-        self, vendor: str | None, tool: str, *, server: str, **detail: Any
+    async def family_rule(
+        self, member: str | None, tool: str, *, server: str, **detail: Any
     ) -> str | None:
-        """Why the ``trading`` rule withholds a brokerage tool. The account is
-        read only for a tool the rule could withhold."""
-        if not trading_rule_withholds(vendor, tool):
+        """Why the policy rule of ``member``'s connector family withholds this
+        tool. The account is read only for a tool the rule could withhold."""
+        family = connector_families.withheld_by(member, tool)
+        if family is None:
             return None
-        return await self._withheld(TRADING, server, tool, {"vendor": vendor, **detail})
+        return await self._withheld(
+            family.policy_rule, server, tool, {"vendor": member, **detail}
+        )
 
     async def _withheld(
         self, rule: str, server: str, tool: str | None, detail: dict[str, Any]

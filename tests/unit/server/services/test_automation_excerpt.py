@@ -204,7 +204,7 @@ async def test_a_turn_the_thread_took_since_does_not_hide_the_runs_answer():
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.graph import START, StateGraph
 
-    from ptc_agent.agent.state import DeltaAgentState
+    from harness.agent.state import DeltaAgentState
     from src.server.services.history.reader import CheckpointHistoryReader
 
     def agent(state):
@@ -234,7 +234,7 @@ async def _two_runs(monkeypatch):
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.graph import START, StateGraph
 
-    from ptc_agent.agent.state import DeltaAgentState
+    from harness.agent.state import DeltaAgentState
     from src.server.services.history.reader import CheckpointHistoryReader
 
     saver = InMemorySaver()

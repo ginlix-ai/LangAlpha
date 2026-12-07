@@ -1,5 +1,5 @@
 """
-Tests for ptc_agent.core.sandbox.retry — async_retry_with_backoff utility.
+Tests for harness.core.sandbox.retry — async_retry_with_backoff utility.
 
 Covers:
 - Succeeds on first try
@@ -15,9 +15,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.core.sandbox.ptc_sandbox import SandboxTransientError
-from ptc_agent.core.sandbox.retry import RetryPolicy, async_retry_with_backoff
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxHostUnavailableError
+from harness.core.sandbox.sandbox import SandboxTransientError
+from harness.core.sandbox.retry import RetryPolicy, async_retry_with_backoff
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxHostUnavailableError
 
 
 class TestAsyncRetryWithBackoff:

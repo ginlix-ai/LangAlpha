@@ -17,9 +17,9 @@ from typing import Any, AsyncIterator, Dict, Mapping, Optional
 
 from fastapi import HTTPException
 
-from ptc_agent.core.sandbox.providers import provider_class
-from ptc_agent.core.sandbox.runtime import SandboxGoneError
-from ptc_agent.core.session import Session, SessionManager
+from harness.core.sandbox.providers import provider_class
+from harness.core.sandbox.runtime import SandboxGoneError
+from harness.core.session import Session, SessionManager
 
 from src.server.database.computer import (
     clear_computer_disk,
@@ -42,7 +42,7 @@ from src.server.database.workspace import (
 from src.server.database.workspace_file import get_live_project_sizes_for_computer
 from src.server.models.computer import ComputerStatus
 from src.server.services.computer_usage.causes import computer_cause
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     ComputerBusyError,
     DiskTooSmallError,
     MachineBusyError,
@@ -57,7 +57,7 @@ from src.server.services.spec_change import (
     spec_change_error,
     spec_change_from_row,
 )
-from src.server.services.workspace_status_pubsub import (
+from src.server.ports.workspace_status_pubsub import (
     publish_computer_status_change,
 )
 

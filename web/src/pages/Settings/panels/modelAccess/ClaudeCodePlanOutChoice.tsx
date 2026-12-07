@@ -25,7 +25,7 @@ const CHOICES: readonly { value: PlanOut; label: string; detail: string }[] = [
  * applies at once, as Settings' other choices do. Where a row of the view
  * (`tokenRows`) reports its account's usage credits on, a note names those
  * rows: Claude bills the first request past the limit to them before
- * LangAlpha can stop, which only the account's own setting prevents. A
+ * the app can stop, which only the account's own setting prevents. A
  * computer that signs in with the saved token is that token's account, named
  * once on the token's own row where the view shows one. Picking usage
  * credits again saves them again, which asks the account afresh whether

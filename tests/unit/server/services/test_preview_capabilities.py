@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import PreviewInfo
+from harness.core.sandbox.runtime import PreviewInfo
 from src.config import env
 from src.server.services import preview_capabilities as caps
 from src.server.services import preview_upstreams

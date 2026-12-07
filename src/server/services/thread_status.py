@@ -95,8 +95,8 @@ async def read_next_summary(
     from src.server.contracts.run_times import run_settled_at
     from src.server.database.runs import lifecycle as tl_db
     from src.server.services.runs.pending_input import cache_clock_attempt
-    from ptc_agent.agent.claude_code.session import claude_code_rules
-    from ptc_agent.agent.middleware.compaction.rebuild import next_summary
+    from harness.agent.claude_code.session import claude_code_rules
+    from harness.agent.middleware.compaction.rebuild import next_summary
 
     try:
         async with asyncio.timeout(NEXT_SUMMARY_READ_TIMEOUT_S):
@@ -113,7 +113,7 @@ async def read_next_summary(
         if rules:
             # Only a Claude Code thread loads the SDK, which a backend without
             # the claude-code extra lacks (see the package docstring).
-            from ptc_agent.agent.claude_code import compaction as claude_code
+            from harness.agent.claude_code import compaction as claude_code
 
             found = claude_code.next_summary(rules, records, settled_at=settled_at)
         else:
@@ -162,7 +162,7 @@ async def read_thread_runtime_status(
                 pending_sends = checkpoint_data.get("pending_sends", [])
 
                 checkpoint_info = {
-                    "has_plan": False,  # PTC doesn't use plans
+                    "has_plan": False,  # not computed here; the response shape keeps the field
                     "has_final_report": bool(state_values.get("final_report")),
                     "completed": len(pending_sends) == 0,
                     "checkpoint_id": checkpoint_tuple.config.get(

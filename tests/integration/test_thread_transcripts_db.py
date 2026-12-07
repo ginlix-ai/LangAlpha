@@ -297,7 +297,7 @@ async def _admit(thread) -> None:
         run_id=str(uuid.uuid4()),
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
     )
 
 
@@ -331,7 +331,7 @@ async def test_a_run_admitted_during_the_drop_keeps_the_copy_it_saves_live(
     import psycopg
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from ptc_agent.agent.transcript import TranscriptTarget, Window
+    from harness.agent.transcript import TranscriptTarget, Window
     from src.server.services import transcripts
 
     monkeypatch.setattr(
@@ -546,7 +546,7 @@ async def test_a_task_finishing_mid_export_ends_stored_finished(
     stored is current."""
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from ptc_agent.agent.transcript import TranscriptTarget, load_manifest
+    from harness.agent.transcript import TranscriptTarget, load_manifest
     from src.server.database.runs import subagent_runs
     from src.server.database.thread_transcripts import ThreadCheckpoint, load_stored
     from src.server.services import transcripts
@@ -633,7 +633,7 @@ async def test_a_task_a_fork_carries_is_rendered_where_its_lane_lives(thread, te
     from langgraph.checkpoint.base import empty_checkpoint
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.database.runs import subagent_runs
     from src.server.services.transcripts import behind_in_store
 
@@ -652,7 +652,7 @@ async def test_a_task_a_fork_carries_is_rendered_where_its_lane_lives(thread, te
             (json.dumps({"fork": {"borrow": {"task_lanes": [lane]}}}), thread.id),
         )
     saver = AsyncPostgresSaver(test_db_pool)
-    with patch.object(setup, "checkpointer", saver):
+    with patch.object(runtime, "checkpointer", saver):
         (behind,) = await behind_in_store([(thread.id, None)])
         assert "k1" not in behind.tasks and TASK not in behind.agents
 

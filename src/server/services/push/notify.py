@@ -164,7 +164,7 @@ async def execute_push(job: Dict[str, Any]) -> None:
         # Fresh runway for the writes below and the ack, so no other worker
         # claims the job and sends again before what this one sent is recorded.
         # A lost fence changes nothing here: recording it still helps.
-        from src.server.services.hook_outbox import LEASE_SECONDS
+        from src.server.ports.outbox import LEASE_SECONDS
 
         await outbox_db.extend_job_lease(
             str(job_id), LEASE_SECONDS, attempts=job["attempts"]
@@ -180,6 +180,6 @@ async def execute_push(job: Dict[str, Any]) -> None:
 
 def register_outbox_executors() -> None:
     """Bind the push executor. Must run before the drainer starts."""
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor("push", execute_push)

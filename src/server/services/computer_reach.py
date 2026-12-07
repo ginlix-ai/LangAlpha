@@ -2,7 +2,7 @@
 
 The Chief of Staff runs on the computer Home is on, and its machine tools take
 a ``computer`` naming another of the user's computers (see
-``ptc_agent.agent.tools.computer_reach``). This resolves the name, wakes the
+``harness.agent.tools.computer_reach``). This resolves the name, wakes the
 computer as a turn on it would, and readies its folders once per session.
 """
 
@@ -21,7 +21,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.tools.computer_reach import (
+from harness.agent.tools.computer_reach import (
     Attached,
     ComputerTarget,
     ComputerUnreachable,
@@ -30,18 +30,18 @@ from ptc_agent.agent.tools.computer_reach import (
     ShipmentTooLarge,
     file_refusal,
 )
-from ptc_agent.core.paths import langalpha_config_dir, lexical_path, logged_path
-from ptc_agent.core.project_context import (
+from harness.core.paths import langalpha_config_dir, lexical_path, logged_path
+from harness.core.project_context import (
     MachinePaths,
     ProjectContext,
     context_without_project,
     current_project,
     project_bound,
 )
-from ptc_agent.core.sandbox.files import FileOverCap
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
-from ptc_agent.core.session import Session
+from harness.core.sandbox.files import FileOverCap
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.core.sandbox.runtime import SandboxTransientError
+from harness.core.session import Session
 
 from src.server.database.computer import (
     DEFAULT_ROOT_DIR,

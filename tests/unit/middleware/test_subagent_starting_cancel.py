@@ -16,13 +16,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.middleware import (
+from harness.agent.middleware.background_subagent.middleware import (
     BackgroundSubagentMiddleware,
 )
-from ptc_agent.agent.middleware.background_subagent.run_executor import (
+from harness.agent.middleware.background_subagent.run_executor import (
     _make_task_done_callback,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTask,
     BackgroundTaskRegistry,
     TaskWriterLive,
@@ -241,7 +241,7 @@ async def test_finalize_cancelled_before_spawn_runs_owner_pipeline():
     middleware, ledger, task = _pipeline_harness(order)
 
     with patch(
-        "ptc_agent.agent.middleware.background_subagent.run_executor."
+        "harness.agent.middleware.background_subagent.run_executor."
         "_emit_returned_steering",
         AsyncMock(side_effect=lambda *a, **k: order.append("returned")),
     ):
@@ -274,7 +274,7 @@ async def test_finalize_cancelled_before_spawn_suppresses_run_end_on_torn_stream
     task.redis_write_failed = True
 
     with patch(
-        "ptc_agent.agent.middleware.background_subagent.run_executor."
+        "harness.agent.middleware.background_subagent.run_executor."
         "_emit_returned_steering",
         AsyncMock(side_effect=lambda *a, **k: order.append("returned")),
     ):

@@ -76,7 +76,7 @@ workspace_fs_bytes = meter.create_histogram(
 
 sandbox_execute_duration_ms = meter.create_histogram(
     "langalpha.sandbox.execute.duration_ms",
-    description="PTC sandbox code-execution wall time.",
+    description="Sandbox code-execution wall time.",
     unit="ms",
 )
 
@@ -113,8 +113,8 @@ hot_path_first_chunk_duration_ms = meter.create_histogram(
     unit="ms",
 )
 
-# Per-phase breakdown of the chat-turn setup path (PTC_TIMING in
-# ptc_run.py). Phases: db_setup | pre_session | session | graph_build |
+# Per-phase breakdown of the chat-turn setup path (AGENT_TIMING in
+# agent_run.py). Phases: db_setup | pre_session | session | graph_build |
 # workflow_start. Reuses the existing _phase_times dict at the emit site.
 chat_turn_phase_duration_ms = meter.create_histogram(
     "langalpha.chat.turn.phase.duration_ms",
@@ -147,12 +147,12 @@ session_path_counter = meter.create_counter(
     unit="{call}",
 )
 
-# Sandbox asset sync (PTCSandbox.sync_sandbox_assets). Phase labels mirror the
+# Sandbox asset sync (Sandbox.sync_sandbox_assets). Phase labels mirror the
 # existing _sync_phases dict in [ASSET_SYNC] log: manifest | uploads |
 # tool_modules | mcp_start | finalize.
 sandbox_asset_sync_phase_duration_ms = meter.create_histogram(
     "langalpha.sandbox.asset_sync.phase.duration_ms",
-    description="Per-phase wall time inside PTCSandbox.sync_sandbox_assets.",
+    description="Per-phase wall time inside Sandbox.sync_sandbox_assets.",
     unit="ms",
 )
 

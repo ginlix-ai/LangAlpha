@@ -6,7 +6,8 @@ import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 
 from src.server.database.replay_facts import LEGACY_KEY
-from src.server.services.history.replay import legacy, stub_page
+from src.server.services.history.replay import legacy
+from src.server.services.history.replay.pages import stub_page
 from tests.unit.server.services.history.replay_builders import (
     THREAD,
     ThreadHistory,

@@ -17,7 +17,8 @@ import {
   ContextMenuContent,
   ContextMenuItem,
 } from '@/components/ui/context-menu';
-import { TermChange, TermKV } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange } from '@/packs/finance/chat/TermMarks';
+import { TermKV } from '@/pages/ChatAgent/components/charts/TermCard';
 import type { WatchlistRow } from '../../hooks/useWatchlistData';
 import type { PortfolioRow } from '../../hooks/usePortfolioData';
 import { portfolioSummary } from './_holdingsHelpers';

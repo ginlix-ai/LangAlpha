@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     FilesystemConfig,
@@ -22,10 +22,10 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.project_context import ProjectContext
-from ptc_agent.core.sandbox import assets
-from ptc_agent.core.sandbox.migration import CURRENT_LAYOUT_VERSION
-from ptc_agent.core.sandbox.runtime import SandboxRuntime
+from harness.core.project_context import ProjectContext
+from harness.core.sandbox import assets
+from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
+from harness.core.sandbox.runtime import SandboxRuntime
 from tests.unit.core.sandbox.fake_provider import fake_provider
 
 WORK_DIR = "/home/workspace"
@@ -34,7 +34,7 @@ EXPECTED = {"price_data_mcp_server.py", "_bootstrap.py"}
 
 
 def _make_sandbox(order: list[str]):
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     config = CoreConfig(
         sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
@@ -44,10 +44,10 @@ def _make_sandbox(order: list[str]):
         filesystem=FilesystemConfig(),
     )
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=fake_provider(),
     ):
-        sandbox = PTCSandbox(config=config)
+        sandbox = Sandbox(config=config)
     sandbox._work_dir = WORK_DIR
     sandbox.mcp_registry = MagicMock()
     sandbox._compute_tool_schema_hash = MagicMock(return_value="schema")
@@ -85,7 +85,7 @@ def _skill_dirs(tmp_path):
 
 async def _sync(sandbox, tmp_path):
     with patch(
-        "ptc_agent.core.sandbox.assets.run_layout_migrations",
+        "harness.core.sandbox.assets.run_layout_migrations",
         AsyncMock(return_value=CURRENT_LAYOUT_VERSION),
     ):
         return await sandbox.sync_sandbox_assets(

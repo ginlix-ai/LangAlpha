@@ -10,7 +10,8 @@ import { getTodayInsights, getInsightDetail, generatePersonalizedInsight } from 
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { clockTime, relativeTime } from '@/lib/format';
-import { TermChange, TermDivider } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange } from '@/packs/finance/chat/TermMarks';
+import { TermDivider } from '@/pages/ChatAgent/components/charts/TermCard';
 import { WidgetCardMeta, WidgetCardSub } from '../widgets/framework/widgetCardSlots';
 import { RowAttachButton } from './RowAttachButton';
 

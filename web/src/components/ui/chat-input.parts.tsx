@@ -15,8 +15,8 @@ import { cn } from '@/lib/utils';
 import ImageLightbox from '@/pages/ChatAgent/components/ImageLightbox';
 import { isImageFile } from '@/pages/ChatAgent/utils/fileUpload';
 import type { UploadFailure } from '@/lib/partUpload';
-import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
-import { WidgetContextDeck } from '@/pages/Dashboard/widgets/framework/WidgetContextDeck';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
+import { WidgetContextDeck } from '@/components/chatContext/WidgetContextDeck';
 import { CHIP_PRESENCE, MENU_PRESENCE, getSlashCommandIcon } from './chat-input.helpers';
 import { SUBAGENT_CORE, SUBAGENT_SEATS } from './subagents-rings.geometry';
 import type { FileAttachment, SlashCommand } from './chat-input.types';
@@ -561,7 +561,7 @@ export function SlashCommandList({
 /* --- WIDGET CONTEXT DECK ---
  *
  * The chat-input live deck is a thin wrapper around the shared
- * `WidgetContextDeck` component (in `pages/Dashboard/widgets/framework/`).
+ * `WidgetContextDeck` component (in `components/chatContext/`).
  * The shared component owns card geometry, fanning, outside-click collapse,
  * and the preview modal; we supply the live-deck-only chrome (eyebrow row
  * with clear button, per-card remove `×`, fan-hint chevron) via render

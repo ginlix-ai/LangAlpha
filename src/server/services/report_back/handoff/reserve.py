@@ -18,19 +18,23 @@ import uuid
 
 from src.server.services.report_back.handoff import pointer
 from src.server.services.report_back.handoff import requested_from as RF
-from src.server.services.report_back.handoff.keys import (
+from src.server.contracts.handoff_keys import (
+    ANALYST_THREAD_FIELD,
+    ANALYST_WORKSPACE_FIELD,
+    EARLIER_ANALYST_THREAD_FIELD,
+    EARLIER_ANALYST_WORKSPACE_FIELD,
     ORIGIN_KIND,
     ORIGIN_THREAD_FIELD,
     ORIGIN_WORKSPACE_FIELD,
-    PTC_ORIGIN_TTL,
+    ORIGIN_TTL,
     RB_DONE_MAX,
     RB_DONE_TTL,
     decode,
-    ptc_origin_key,
-    ptc_rb_resolved_key,
-    ptc_teardown_tombstone_key,
+    origin_key,
     rb_done_key,
+    rb_resolved_key,
     rb_run_key,
+    teardown_tombstone_key,
     user_pending_key,
     watch_key,
 )
@@ -65,8 +69,8 @@ MAX_DISPATCH_PER_USER = 10
 # phantoms would strand the pair to the TTL). A phantom holding either gen
 # may act as that lineage's surrogate teardown; one that displaced
 # somebody ELSE may not touch the pair.
-# KEYS: 1=watch set 2=user pending set 3=ptc_origin
-# ARGV: 1=ptc_thread_id 2=dispatcher_thread_id 3=max_thread 4=max_user 5=ttl
+# KEYS: 1=watch set 2=user pending set 3=origin
+# ARGV: 1=analyst_thread_id 2=dispatcher_thread_id 3=max_thread 4=max_user 5=ttl
 #       6=origin_json
 # Returns {status, added_watch, added_user, prev_origin_json_or_''}.
 # ORIGIN_THREAD_FIELD below is substituted with the origin record's field.
@@ -129,9 +133,9 @@ return {'ok', 1 - in_watch, 1 - in_user, prev or ''}
 # would resurrect state whose only clear already ran — complete the clear
 # instead (whole pair), returning {2, <consumed run pointer or ''>} so the
 # caller can record the drained run id the skipped clear never got to.
-# KEYS: 1=watch set 2=user pending set 3=ptc_origin 4=tombstone set
+# KEYS: 1=watch set 2=user pending set 3=origin 4=tombstone set
 #       5=run pointer ('' = no dispatcher)
-# ARGV: 1=ptc_thread_id 2=minted_gen 3=prev_origin_json ('' = delete)
+# ARGV: 1=analyst_thread_id 2=minted_gen 3=prev_origin_json ('' = delete)
 #       4=added_watch '1'/'0' 5=added_user '1'/'0' 6=ttl
 ROLLBACK_RESERVE_LUA = """
 local cur = redis.call('get', KEYS[3])
@@ -170,7 +174,7 @@ if ARGV[5] == '1' then redis.call('srem', KEYS[2], ARGV[1]) end
 return 1
 """
 
-# Orphan-membership reap: SREM a member iff its ptc_origin key no longer
+# Orphan-membership reap: SREM a member iff its origin key no longer
 # exists, atomically per member (a rival reserve SADDs the member and SETs
 # the origin in one script, so exists-then-srem here can never remove a
 # freshly reserved member). Needed because the watch/user SETs are shared
@@ -189,7 +193,7 @@ return removed
 """
 
 # ---------------------------------------------------------------------------
-# ACQUIRE — reserve a dispatch slot under the caps + record the PTC origin
+# ACQUIRE: reserve a dispatch slot under the caps + record the analyst's origin
 # ---------------------------------------------------------------------------
 
 
@@ -287,9 +291,9 @@ return 1
 
 
 async def admit_dispatch_gen(
-    ptc_thread_id: str, dispatch_gen: str, run_id: str
+    analyst_thread_id: str, dispatch_gen: str, run_id: str
 ) -> bool:
-    """Phantom-refusal gate for a dispatched PTC admission, pre-START.
+    """Phantom-refusal gate for a dispatched analyst admission, pre-START.
 
     Refuses a generation the orphan resolver already receipted (its watch
     state is gone — admitting would run a turn whose report-back silently
@@ -306,15 +310,15 @@ async def admit_dispatch_gen(
         res = await cache.client.eval(
             ADMISSION_GATE_LUA,
             2,
-            ptc_rb_resolved_key(ptc_thread_id),
-            ptc_origin_key(ptc_thread_id),
+            rb_resolved_key(analyst_thread_id),
+            origin_key(analyst_thread_id),
             dispatch_gen,
             run_id,
         )
         return bool(int(res))
     except Exception:
         logger.warning(
-            f"[HANDOFF_REPORT_BACK] Admission gate failed for {ptc_thread_id} "
+            f"[HANDOFF_REPORT_BACK] Admission gate failed for {analyst_thread_id} "
             f"(gen {dispatch_gen}); refusing (retriable)",
             exc_info=True,
         )
@@ -322,7 +326,7 @@ async def admit_dispatch_gen(
 
 
 async def retract_dispatch_gen(
-    ptc_thread_id: str, dispatch_gen: str, run_id: str
+    analyst_thread_id: str, dispatch_gen: str, run_id: str
 ) -> None:
     """Release the pre-START intent stamp after a priming failure.
 
@@ -340,14 +344,14 @@ async def retract_dispatch_gen(
         await cache.client.eval(
             ADMISSION_RETRACT_LUA,
             1,
-            ptc_origin_key(ptc_thread_id),
+            origin_key(analyst_thread_id),
             dispatch_gen,
             run_id,
         )
     except Exception:
         logger.warning(
             f"[HANDOFF_REPORT_BACK] Intent-stamp retract failed for "
-            f"{ptc_thread_id} (gen {dispatch_gen}); stamp decays at origin TTL",
+            f"{analyst_thread_id} (gen {dispatch_gen}); stamp decays at origin TTL",
             exc_info=True,
         )
 
@@ -396,7 +400,7 @@ async def retract_dispatch_gen(
 #     The origin is spared — only a gen-authorized teardown destroys it.
 # KEYS: 1=origin 2=watch set|'' 3=user set|''
 #       4=run pointer|'' 5=resolved-receipt set 6=drained-run list|''
-# ARGV: 1=ptc_thread_id 2=fencer gen 3=receipt ttl 4=done max 5=done ttl
+# ARGV: 1=analyst_thread_id 2=fencer gen 3=receipt ttl 4=done max 5=done ttl
 #       6=the fenced clear's own generation ('' = unknown)
 # Returns {1, ptr_json|'', watch_removed, user_removed} on resolve;
 # {0, reason} on suppress.
@@ -451,7 +455,7 @@ return {1, ptr, watch_removed, user_removed}
 
 async def resolve_orphaned_watch(
     cache,
-    ptc_thread_id: str,
+    analyst_thread_id: str,
     dispatcher_thread_id: str | None,
     user_id: str | None,
     *,
@@ -481,26 +485,26 @@ async def resolve_orphaned_watch(
     from src.server.database.runs import lifecycle as tl_db
 
     try:
-        admitted = await tl_db.thread_has_dispatch_gen(ptc_thread_id, fencer_gen)
-        # A live run on the PTC thread — any lineage — suppresses too: its
+        admitted = await tl_db.thread_has_dispatch_gen(analyst_thread_id, fencer_gen)
+        # A live run on the analyst's thread (any lineage) suppresses too: its
         # own hooks settle the pair, and a surrogate resolution could drop
         # a membership that live delivery still needs (round-13 P0, ledger
         # translation of the old live-marker check).
         live = (
             False if admitted
-            else await tl_db.get_active_run(ptc_thread_id) is not None
+            else await tl_db.get_active_run(analyst_thread_id) is not None
         )
     except Exception:
         logger.warning(
             f"[HANDOFF_REPORT_BACK] Ledger probe for phantom-fence resolution of "
-            f"{ptc_thread_id} (gen {fencer_gen}) failed; suppressing",
+            f"{analyst_thread_id} (gen {fencer_gen}) failed; suppressing",
             exc_info=True,
         )
         return False, None
     if admitted or live:
         logger.info(
             f"[HANDOFF_REPORT_BACK] Phantom-fence resolution for "
-            f"{ptc_thread_id} (gen {fencer_gen}) suppressed: "
+            f"{analyst_thread_id} (gen {fencer_gen}) suppressed: "
             f"{'admitted' if admitted else 'live run'} (ledger)"
         )
         return False, None
@@ -508,15 +512,15 @@ async def resolve_orphaned_watch(
     res = await cache.client.eval(
         ORPHAN_RESOLVE_LUA,
         6,
-        ptc_origin_key(ptc_thread_id),
+        origin_key(analyst_thread_id),
         watch_key(dispatcher_thread_id) if dispatcher_thread_id else "",
         user_pending_key(user_id) if user_id else "",
-        rb_run_key(dispatcher_thread_id, ptc_thread_id)
+        rb_run_key(dispatcher_thread_id, analyst_thread_id)
         if dispatcher_thread_id
         else "",
-        ptc_rb_resolved_key(ptc_thread_id),
+        rb_resolved_key(analyst_thread_id),
         rb_done_key(dispatcher_thread_id) if dispatcher_thread_id else "",
-        ptc_thread_id,
+        analyst_thread_id,
         fencer_gen,
         RESOLVED_RECEIPT_TTL,
         RB_DONE_MAX,
@@ -531,7 +535,7 @@ async def resolve_orphaned_watch(
         )
         logger.info(
             f"[HANDOFF_REPORT_BACK] Phantom-fence resolution for "
-            f"{ptc_thread_id} (gen {fencer_gen}) suppressed: {reason}"
+            f"{analyst_thread_id} (gen {fencer_gen}) suppressed: {reason}"
         )
         return False, None
 
@@ -544,7 +548,7 @@ async def resolve_orphaned_watch(
     # this job completes closes the race; a run cannot reach its own
     # terminal hook inside this gap.
     if await _compensate_if_started(
-        cache, ptc_thread_id, dispatcher_thread_id, user_id, fencer_gen, res
+        cache, analyst_thread_id, dispatcher_thread_id, user_id, fencer_gen, res
     ):
         return False, None
     run_id = None
@@ -561,7 +565,7 @@ async def resolve_orphaned_watch(
 
 async def _compensate_if_started(
     cache,
-    ptc_thread_id: str,
+    analyst_thread_id: str,
     dispatcher_thread_id: str | None,
     user_id: str | None,
     fencer_gen: str,
@@ -577,16 +581,16 @@ async def _compensate_if_started(
 
     try:
         admitted_now = await tl_db.thread_has_dispatch_gen(
-            ptc_thread_id, fencer_gen
+            analyst_thread_id, fencer_gen
         )
         live_now = (
             True if admitted_now
-            else await tl_db.get_active_run(ptc_thread_id) is not None
+            else await tl_db.get_active_run(analyst_thread_id) is not None
         )
     except Exception:
         logger.critical(
             f"[HANDOFF_REPORT_BACK] Post-resolve ledger revalidation failed for "
-            f"{ptc_thread_id} (gen {fencer_gen}); if a START raced the "
+            f"{analyst_thread_id} (gen {fencer_gen}); if a START raced the "
             f"resolution its report-back membership is lost",
             exc_info=True,
         )
@@ -599,26 +603,26 @@ async def _compensate_if_started(
     try:
         pipe = cache.client.pipeline()
         if watch_removed and dispatcher_thread_id:
-            pipe.sadd(watch_key(dispatcher_thread_id), ptc_thread_id)
-            pipe.expire(watch_key(dispatcher_thread_id), PTC_ORIGIN_TTL)
+            pipe.sadd(watch_key(dispatcher_thread_id), analyst_thread_id)
+            pipe.expire(watch_key(dispatcher_thread_id), ORIGIN_TTL)
         if user_removed and user_id:
-            pipe.sadd(user_pending_key(user_id), ptc_thread_id)
-            pipe.expire(user_pending_key(user_id), PTC_ORIGIN_TTL)
+            pipe.sadd(user_pending_key(user_id), analyst_thread_id)
+            pipe.expire(user_pending_key(user_id), ORIGIN_TTL)
         if admitted_now:
             # The racer was this very generation: un-receipt it so its
             # retransmits aren't refused while its run lives.
-            pipe.srem(ptc_rb_resolved_key(ptc_thread_id), fencer_gen)
+            pipe.srem(rb_resolved_key(analyst_thread_id), fencer_gen)
         await pipe.execute()
     except Exception:
         logger.critical(
             f"[HANDOFF_REPORT_BACK] Membership restore after raced resolution "
-            f"failed for {ptc_thread_id} (gen {fencer_gen}); report-back for "
+            f"failed for {analyst_thread_id} (gen {fencer_gen}); report-back for "
             f"the racing run may be lost",
             exc_info=True,
         )
         return True
     logger.warning(
-        f"[HANDOFF_REPORT_BACK] Phantom-fence resolution for {ptc_thread_id} "
+        f"[HANDOFF_REPORT_BACK] Phantom-fence resolution for {analyst_thread_id} "
         f"(gen {fencer_gen}) raced a START; memberships restored "
         f"(watch={watch_removed}, user={user_removed}, "
         f"same_gen={admitted_now})"
@@ -637,7 +641,7 @@ async def reap_listed_orphans(cache, set_key: str, members: list[str]) -> int:
             REAP_ORPHANS_LUA,
             1 + len(members),
             set_key,
-            *[ptc_origin_key(m) for m in members],
+            *[origin_key(m) for m in members],
             *members,
         )
     )
@@ -646,7 +650,7 @@ async def reap_listed_orphans(cache, set_key: str, members: list[str]) -> int:
 async def _reap_orphan_members(
     cache, dispatcher_thread_id: str | None, user_id: str | None
 ) -> int:
-    """SREM watch/user members whose ptc_origin key no longer exists.
+    """SREM watch/user members whose origin key no longer exists.
 
     Ran under cap pressure and from the status read, so the common path costs
     nothing: a member without an origin is definitionally dead state —
@@ -673,7 +677,7 @@ async def _reap_orphan_members(
 
 # In-process serialization of same-pair reservation lifecycles (reserve →
 # dispatch → commit/rollback). Without it, two overlapping cycles for ONE
-# ptc pair can interleave so the later one's rollback restores the earlier
+# analyst pair can interleave so the later one's rollback restores the earlier
 # incarnation's origin AFTER that incarnation itself already failed —
 # resurrecting a reservation no run backs (the gen CAS protects against a
 # rollback harming a LIVE rival, but cannot know whether the stashed
@@ -687,18 +691,18 @@ _pair_locks: dict[str, tuple[asyncio.Lock, int]] = {}
 
 
 @contextlib.asynccontextmanager
-async def _pair_lock(ptc_thread_id: str):
-    lock, refs = _pair_locks.get(ptc_thread_id) or (asyncio.Lock(), 0)
-    _pair_locks[ptc_thread_id] = (lock, refs + 1)
+async def _pair_lock(analyst_thread_id: str):
+    lock, refs = _pair_locks.get(analyst_thread_id) or (asyncio.Lock(), 0)
+    _pair_locks[analyst_thread_id] = (lock, refs + 1)
     try:
         async with lock:
             yield
     finally:
-        held, remaining = _pair_locks[ptc_thread_id]
+        held, remaining = _pair_locks[analyst_thread_id]
         if remaining <= 1:
-            del _pair_locks[ptc_thread_id]
+            del _pair_locks[analyst_thread_id]
         else:
-            _pair_locks[ptc_thread_id] = (held, remaining - 1)
+            _pair_locks[analyst_thread_id] = (held, remaining - 1)
 
 
 class _DispatchSlot:
@@ -720,7 +724,7 @@ class _DispatchSlot:
         self._added: dict = {"watch": False, "user": False}
         self._cache = None
         self._dispatcher_thread_id: str | None = None
-        self._ptc_thread_id: str | None = None
+        self._analyst_thread_id: str | None = None
         self._user_id: str | None = None
 
     def commit(self) -> None:
@@ -744,17 +748,17 @@ class _DispatchSlot:
                 5,
                 watch_key(self._dispatcher_thread_id),
                 user_pending_key(self._user_id),
-                ptc_origin_key(self._ptc_thread_id),
-                ptc_teardown_tombstone_key(self._ptc_thread_id),
-                rb_run_key(self._dispatcher_thread_id, self._ptc_thread_id)
+                origin_key(self._analyst_thread_id),
+                teardown_tombstone_key(self._analyst_thread_id),
+                rb_run_key(self._dispatcher_thread_id, self._analyst_thread_id)
                 if self._dispatcher_thread_id
                 else "",
-                self._ptc_thread_id,
+                self._analyst_thread_id,
                 self.dispatch_gen,
                 self._prev_origin_raw or "",
                 "1" if self._added.get("watch") else "0",
                 "1" if self._added.get("user") else "0",
-                PTC_ORIGIN_TTL,
+                ORIGIN_TTL,
             )
             if (
                 isinstance(res, (list, tuple))
@@ -780,7 +784,7 @@ class _DispatchSlot:
 
 
 async def _requests_to_report(
-    cache, dispatcher_thread_id: str, ptc_thread_id: str, entry: dict
+    cache, dispatcher_thread_id: str, analyst_thread_id: str, entry: dict
 ) -> list[dict]:
     """This dispatch's request, after the ones still waiting on the pair's report.
 
@@ -798,10 +802,10 @@ async def _requests_to_report(
     previous = None
     reported = False
     try:
-        previous = await cache.get_strict(ptc_origin_key(ptc_thread_id))
+        previous = await cache.get_strict(origin_key(analyst_thread_id))
         if isinstance(previous, dict):
             claim = await cache.get_strict(
-                rb_run_key(dispatcher_thread_id, ptc_thread_id)
+                rb_run_key(dispatcher_thread_id, analyst_thread_id)
             )
             reported = isinstance(claim, dict) and claim.get("dispatch_gen") in (
                 None,
@@ -810,7 +814,7 @@ async def _requests_to_report(
     except Exception:
         logger.debug(
             f"[HANDOFF_REPORT_BACK] Could not read the requests waiting on "
-            f"{ptc_thread_id}; recording this dispatch's alone",
+            f"{analyst_thread_id}; recording this dispatch's alone",
             exc_info=True,
         )
         previous = None
@@ -825,14 +829,14 @@ async def _requests_to_report(
 @contextlib.asynccontextmanager
 async def reserve(
     dispatcher_thread_id: str | None,
-    ptc_thread_id: str,
-    ptc_workspace_id: str | None,
+    analyst_thread_id: str,
+    analyst_workspace_id: str | None,
     dispatcher_workspace_id: str,
     user_id: str,
     *,
     requested_from: dict | None = None,
 ):
-    """Reserve a report-back dispatch slot + record the PTC origin, as a CM.
+    """Reserve a report-back dispatch slot + record the analyst's origin, as a CM.
 
     The symmetric partner of ``clear_handoff_report_back``: yields a typed
     ``_DispatchSlot`` and rolls the reservation back on any non-committed
@@ -860,7 +864,7 @@ async def reserve(
 
     slot = _DispatchSlot()
     slot._dispatcher_thread_id = dispatcher_thread_id
-    slot._ptc_thread_id = ptc_thread_id
+    slot._analyst_thread_id = analyst_thread_id
     slot._user_id = user_id
 
     # Non-report-back dispatch: nothing to reserve or wire.
@@ -873,10 +877,10 @@ async def reserve(
         return
     slot._cache = cache
 
-    async with _pair_lock(ptc_thread_id):
+    async with _pair_lock(analyst_thread_id):
         try:
             # Record origin BEFORE the caller's POST so a watch member's origin
-            # exists by the time its PTC completion can enqueue a report-back.
+            # exists by the time the analyst's completion can enqueue a report-back.
             # Every reservation cycle mints a NEW dispatch generation: the token
             # rides the dispatch POST into START metadata, and every terminal
             # teardown compares it against the live origin — a stale clear from a
@@ -886,8 +890,12 @@ async def reserve(
                 "origin": ORIGIN_KIND,
                 ORIGIN_THREAD_FIELD: dispatcher_thread_id,
                 ORIGIN_WORKSPACE_FIELD: dispatcher_workspace_id,
-                "ptc_thread_id": ptc_thread_id,
-                "ptc_workspace_id": ptc_workspace_id,
+                # Under both spellings: the build before this one reads the
+                # earlier one (``EARLIER_ANALYST_THREAD_FIELD``).
+                ANALYST_THREAD_FIELD: analyst_thread_id,
+                EARLIER_ANALYST_THREAD_FIELD: analyst_thread_id,
+                ANALYST_WORKSPACE_FIELD: analyst_workspace_id,
+                EARLIER_ANALYST_WORKSPACE_FIELD: analyst_workspace_id,
                 "report_back": True,
                 "user_id": user_id,
                 "dispatch_gen": dispatch_gen,
@@ -897,7 +905,7 @@ async def reserve(
             }
             if requested_from is not None:
                 origin_payload[RF.KEY] = await _requests_to_report(
-                    cache, dispatcher_thread_id, ptc_thread_id, requested_from
+                    cache, dispatcher_thread_id, analyst_thread_id, requested_from
                 )
             status = None
             for attempt in range(2):
@@ -907,16 +915,16 @@ async def reserve(
                         3,
                         watch_key(dispatcher_thread_id),
                         user_pending_key(user_id),
-                        ptc_origin_key(ptc_thread_id),
-                        ptc_thread_id,
+                        origin_key(analyst_thread_id),
+                        analyst_thread_id,
                         dispatcher_thread_id,
                         MAX_DISPATCH_PER_THREAD,
                         MAX_DISPATCH_PER_USER,
-                        PTC_ORIGIN_TTL,
+                        ORIGIN_TTL,
                         json.dumps(origin_payload),
                     )
                 except Exception as e:
-                    logger.warning(f"Failed to reserve PTC dispatch slot: {e}")
+                    logger.warning(f"[HANDOFF_REPORT_BACK] Failed to reserve dispatch slot: {e}")
                     slot.error = "dispatch_failed"
                     yield slot
                     return
@@ -940,7 +948,7 @@ async def reserve(
                 yield slot
                 return
             if status == "cross":
-                # A different thread already owns this PTC's origin: we
+                # A different thread already owns this analyst's origin: we
                 # can't wire a second one. Nothing was touched; proceed unwired.
                 yield slot
                 return

@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from ptc_agent.core.sandbox.providers._ssh_shell import framed_script, stop_script
+from harness.core.sandbox.providers._ssh_shell import framed_script, stop_script
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
 

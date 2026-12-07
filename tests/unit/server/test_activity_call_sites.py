@@ -170,7 +170,7 @@ async def test_a_brokerage_sign_in_records_its_consented_groups_never_its_token(
         granted_capabilities=["trading", "account"],
     )
     with (
-        patch.object(connect, "brokerage_for_url", return_value=SimpleNamespace(name="moomoo")),
+        patch.object(connect.connector_families, "member_for_url", return_value="moomoo"),
     ):
         connect._record_sign_in(record, "moomoo", org=False)
     signed_in, consent = await _rows(insert)

@@ -25,7 +25,7 @@ import { withCopy } from '@/i18n';
 
 const PdfViewer = React.lazy(() => import('../viewers/PdfViewer'));
 const CsvViewer = React.lazy(() => import('../viewers/CsvViewer'));
-const HtmlViewer = React.lazy(withCopy(() => import('../viewers/HtmlViewer'), ['marketView']));
+const HtmlViewer = React.lazy(withCopy(() => import('../viewers/HtmlViewer'), [...__PACK_COPY_HTML_VIEWER__]));
 const CodeEditor = React.lazy(() => import('../viewers/CodeEditor'));
 
 const ExcelViewer = React.lazy(() => import('../viewers/ExcelViewer'));

@@ -16,12 +16,12 @@ from fastapi import HTTPException
 from langchain_anthropic import ChatAnthropic
 from langchain_openai import ChatOpenAI
 
-from ptc_agent.agent.middleware.compaction.utils import build_summary_message, with_summary_text
+from harness.agent.middleware.compaction.utils import build_summary_message, with_summary_text
 from src.llms.provider_compaction import COMPACTION_BETA
 
 HANDLER = "src.server.handlers.thread_maintenance"
 LLM_HANDLER = "src.server.services.llm.config"
-ASK = "ptc_agent.agent.middleware.compaction.ask_between_turns"
+ASK = "harness.agent.middleware.compaction.ask_between_turns"
 FIRE = "src.server.handlers.chat.detached.fire_and_forget"
 COMPACTION_TIMEOUT = "src.config.settings.get_compaction_timeout"
 RUNNER_GET_INSTANCE = "src.server.services.thread_mutation.ThreadMutationRunner.get_instance"
@@ -197,7 +197,7 @@ async def _switch(
 class TestHandOffOnSwitch:
     @pytest.mark.asyncio
     async def test_a_move_off_the_items_provider_hands_the_summary_off(self):
-        from ptc_agent.agent.middleware.compaction import HandOff
+        from harness.agent.middleware.compaction import HandOff
 
         opaque = _opaque()
         written = with_summary_text(opaque, "Goal: chart AAPL.")
@@ -394,7 +394,7 @@ class TestHandOffOnSwitch:
             "thread-1",
             "ws-1",
         )
-        assert (row["msg_type"], row["status"]) == ("ptc", "completed")
+        assert (row["msg_type"], row["status"]) == ("agent", "completed")
         assert row["token_usage"]["between_turns"] == "handoff"
         assert row["token_usage"]["by_model"]["claude-test"]["output_tokens"] == 300
 

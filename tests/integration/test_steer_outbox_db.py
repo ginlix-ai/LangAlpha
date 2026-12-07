@@ -50,7 +50,7 @@ async def thread(seed_workspace, patched_get_db_connection, monkeypatch):
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     _app_rows(monkeypatch)
     return SimpleNamespace(id=thread_id, user_id=seed_workspace["user_id"])
@@ -64,7 +64,7 @@ async def _run(thread, *, metadata=None, before_commit=None) -> str:
         run_id=run_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id, **(metadata or {})},
+        metadata={"msg_type": "agent", "user_id": thread.user_id, **(metadata or {})},
         before_commit=before_commit,
     )
     return run_id
@@ -89,11 +89,11 @@ async def _steer(
     origin: dict | None = None,
     origin_stamp: dict | None = None,
 ) -> dict:
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.handlers.chat.steering import steer_payload
 
     request_key = str(uuid.uuid4())
-    return await outbox.admit_steer(
+    return await steers.admit_steer(
         thread_id=thread.id,
         run_id=run_id,
         payload=steer_payload(
@@ -310,14 +310,14 @@ async def _task_steer(
     thread, task_run_id: str, text: str, *, task_id="k7Xm2p", input_id=None,
     sender="user",
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.services.report_back.task_steer import (
         task_steer_key,
         task_steer_payload,
     )
 
     input_id = input_id or uuid.uuid4().hex
-    return await outbox.admit_task_steer(
+    return await steers.admit_task_steer(
         thread_id=thread.id,
         task_id=task_id,
         task_run_id=task_run_id,
@@ -380,52 +380,52 @@ async def test_task_admission_refuses_an_ended_or_stopped_task_run(thread):
 
 
 async def test_take_hold_confirm_delivers_the_row_once(thread, db_conn):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     run_id = await _run(thread)
     job_id = await _accepted(thread, run_id, "look at margins")
 
-    takeable = await outbox.list_takeable_jobs(thread.id, ["steer"], run_id=run_id)
+    takeable = await steers.list_takeable_jobs(thread.id, ["steer"], run_id=run_id)
     assert [str(r["hook_outbox_id"]) for r in takeable] == [job_id]
 
-    assert await outbox.hold_jobs([job_id], owner=("run", run_id)) == [job_id]
+    assert await steers.hold_jobs([job_id], owner=("run", run_id)) == [job_id]
     held = await _row(db_conn, job_id)
     assert held["payload"]["steered_run_id"] == run_id
     assert held["status"] == "pending" and held["parked"]
 
     # Taking it twice would put it in the transcript twice.
-    assert await outbox.list_takeable_jobs(thread.id, ["steer"], run_id=run_id) == []
-    assert await outbox.hold_jobs([job_id], owner=("run", run_id)) == []
-    assert await outbox.pending_steer_senders(thread.id, run_id) == []
+    assert await steers.list_takeable_jobs(thread.id, ["steer"], run_id=run_id) == []
+    assert await steers.hold_jobs([job_id], owner=("run", run_id)) == []
+    assert await steers.pending_steer_senders(thread.id, run_id) == []
 
-    assert await outbox.confirm_jobs([job_id], owner=("run", run_id)) == [job_id]
+    assert await steers.confirm_jobs([job_id], owner=("run", run_id)) == [job_id]
     done = await _row(db_conn, job_id)
     assert done["status"] == "done"
     assert done["payload"]["outcome"] == "delivered"
     assert done["payload"]["steered_run_id"] == run_id
-    assert await outbox.confirm_jobs([job_id], owner=("run", run_id)) == []
-    delivered = await outbox.list_delivered_steers(run_id)
+    assert await steers.confirm_jobs([job_id], owner=("run", run_id)) == []
+    delivered = await steers.list_delivered_steers(run_id)
     assert [d["content"] for d in delivered] == ["look at margins"]
 
 
 async def test_a_released_hold_is_takeable_again(thread):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     run_id = await _run(thread)
     job_id = await _accepted(thread, run_id, "x")
-    await outbox.hold_jobs([job_id], owner=("run", run_id))
+    await steers.hold_jobs([job_id], owner=("run", run_id))
 
-    assert await outbox.release_jobs([job_id], owner=("run", run_id)) == [job_id]
+    assert await steers.release_jobs([job_id], owner=("run", run_id)) == [job_id]
 
-    assert await outbox.pending_steer_senders(thread.id, run_id) == ["user"]
+    assert await steers.pending_steer_senders(thread.id, run_id) == ["user"]
     assert [
         str(r["hook_outbox_id"])
-        for r in await outbox.list_takeable_jobs(thread.id, ["steer"], run_id=run_id)
+        for r in await steers.list_takeable_jobs(thread.id, ["steer"], run_id=run_id)
     ] == [job_id]
 
 
 async def test_a_stopped_run_takes_nothing(thread, db_conn):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     first = await _run(thread)
     job_id = await _accepted(thread, first, "x")
@@ -437,7 +437,7 @@ async def test_a_stopped_run_takes_nothing(thread, db_conn):
         (second,),
     )
 
-    assert await outbox.hold_jobs([job_id], owner=("run", second)) == []
+    assert await steers.hold_jobs([job_id], owner=("run", second)) == []
     assert "steered_run_id" not in (await _row(db_conn, job_id))["payload"]
 
 
@@ -449,7 +449,7 @@ async def test_a_stopped_run_takes_nothing(thread, db_conn):
 async def test_a_turn_for_one_missed_steer_reads_older_ones_first_and_newer_after(
     thread, db_conn
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.runs.lifecycle import get_run, start_run
 
     ended = await _run(thread)
@@ -462,13 +462,13 @@ async def test_a_turn_for_one_missed_steer_reads_older_ones_first_and_newer_afte
     won: list = []
 
     async def _before_commit(conn):
-        won.append(await outbox.claim_steer_for_turn(conn, claimed, turn_id))
+        won.append(await steers.claim_steer_for_turn(conn, claimed, turn_id))
 
     await start_run(
         run_id=turn_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id},
+        metadata={"msg_type": "agent", "user_id": thread.user_id},
         before_commit=_before_commit,
     )
 
@@ -482,7 +482,7 @@ async def test_a_turn_for_one_missed_steer_reads_older_ones_first_and_newer_afte
     run_created = (await get_run(turn_id))["created_at"]
     assert (await _row(db_conn, newer))["created_at"] < run_created
 
-    takeable = await outbox.list_takeable_jobs(thread.id, ["steer"], run_id=turn_id)
+    takeable = await steers.list_takeable_jobs(thread.id, ["steer"], run_id=turn_id)
 
     assert [(str(r["hook_outbox_id"]), r["before_run"]) for r in takeable] == [
         (older, True),
@@ -491,7 +491,7 @@ async def test_a_turn_for_one_missed_steer_reads_older_ones_first_and_newer_afte
 
 
 async def test_a_plain_turn_reads_steers_from_before_it_ahead_of_its_input(thread):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     ended = await _run(thread)
     missed = await _accepted(thread, ended, "missed")
@@ -499,7 +499,7 @@ async def test_a_plain_turn_reads_steers_from_before_it_ahead_of_its_input(threa
     turn_id = await _run(thread)
     mid_turn = await _accepted(thread, turn_id, "mid-turn")
 
-    takeable = await outbox.list_takeable_jobs(thread.id, ["steer"], run_id=turn_id)
+    takeable = await steers.list_takeable_jobs(thread.id, ["steer"], run_id=turn_id)
 
     assert [(str(r["hook_outbox_id"]), r["before_run"]) for r in takeable] == [
         (missed, True),
@@ -522,20 +522,20 @@ async def test_a_turn_opens_with_every_steer_from_before_it_past_one_page(thread
 
 
 async def test_a_steer_a_live_run_holds_cannot_become_another_turn(thread):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.pool import get_db_connection
 
     run_id = await _run(thread)
     job_id = await _accepted(thread, run_id, "x")
-    await outbox.hold_jobs([job_id], owner=("run", run_id))
+    await steers.hold_jobs([job_id], owner=("run", run_id))
     other = str(uuid.uuid4())
 
     async with get_db_connection() as conn:
-        assert not await outbox.claim_steer_for_turn(conn, job_id, other)
+        assert not await steers.claim_steer_for_turn(conn, job_id, other)
         # The holder's own retried START still owns it.
-        assert await outbox.claim_steer_for_turn(conn, job_id, run_id)
-        assert await outbox.claim_steer_for_turn(conn, job_id, run_id)
-        assert not await outbox.claim_steer_for_turn(conn, job_id, other)
+        assert await steers.claim_steer_for_turn(conn, job_id, run_id)
+        assert await steers.claim_steer_for_turn(conn, job_id, run_id)
+        assert not await steers.claim_steer_for_turn(conn, job_id, other)
 
 
 # ---------------------------------------------------------------------------
@@ -557,11 +557,11 @@ async def _mixed(thread, run_id: str) -> SimpleNamespace:
 async def test_a_completed_run_leaves_its_steers_due_and_returns_chat_apps(
     thread, db_conn
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     run_id = await _run(thread)
     jobs = await _mixed(thread, run_id)
-    await outbox.hold_jobs([jobs.user], owner=("run", run_id))
+    await steers.hold_jobs([jobs.user], owner=("run", run_id))
 
     await _end(thread, run_id, "completed")
 
@@ -574,10 +574,10 @@ async def test_a_completed_run_leaves_its_steers_due_and_returns_chat_apps(
     assert chat["status"] == "done"
     assert chat["payload"]["outcome"] == "returned"
     assert chat["payload"]["returned_run_id"] == run_id
-    assert await outbox.list_returned_platform_steers(run_id) == [
+    assert await steers.list_returned_platform_steers(run_id) == [
         {"content": "from slack", "user_id": thread.user_id}
     ]
-    assert await outbox.list_returned_steers(run_id) == []
+    assert await steers.list_returned_steers(run_id) == []
 
 
 async def test_a_cancel_nobody_asked_for_settles_as_completed(thread, db_conn):
@@ -593,11 +593,11 @@ async def test_a_cancel_nobody_asked_for_settles_as_completed(thread, db_conn):
 async def test_an_error_keeps_the_users_drops_the_agents_and_returns_chat_apps(
     thread, db_conn
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     run_id = await _run(thread)
     jobs = await _mixed(thread, run_id)
-    await outbox.hold_jobs([jobs.user], owner=("run", run_id))
+    await steers.hold_jobs([jobs.user], owner=("run", run_id))
 
     await _end(thread, run_id, "error")
 
@@ -606,18 +606,18 @@ async def test_an_error_keeps_the_users_drops_the_agents_and_returns_chat_apps(
     assert "steered_run_id" not in user["payload"]
     assert (await _row(db_conn, jobs.cos))["payload"]["outcome"] == "dropped"
     assert (await _row(db_conn, jobs.chat))["payload"]["outcome"] == "returned"
-    pending = await outbox.list_pending_steers(thread.id)
+    pending = await steers.list_pending_steers(thread.id)
     assert [p["content"] for p in pending] == ["user"]
 
 
 async def test_an_interrupt_keeps_the_steers_parked_for_the_resume(thread, db_conn):
     """The resume is another run, which cannot take a chat-app steer sent into
     this one, so that steer goes back to its gateway."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     run_id = await _run(thread)
     jobs = await _mixed(thread, run_id)
-    await outbox.hold_jobs([jobs.user], owner=("run", run_id))
+    await steers.hold_jobs([jobs.user], owner=("run", run_id))
 
     await _end(thread, run_id, "interrupted")
 
@@ -629,7 +629,7 @@ async def test_an_interrupt_keeps_the_steers_parked_for_the_resume(thread, db_co
     chat = await _row(db_conn, jobs.chat)
     assert chat["payload"]["outcome"] == "returned"
     assert chat["payload"]["returned_run_id"] == run_id
-    assert await outbox.list_returned_platform_steers(run_id) != []
+    assert await steers.list_returned_platform_steers(run_id) != []
 
 
 async def test_settle_at_a_user_stop_returns_the_users_and_drops_the_rest(
@@ -637,7 +637,7 @@ async def test_settle_at_a_user_stop_returns_the_users_and_drops_the_rest(
 ):
     """The cancel stamp settles first in production; this is the ending's own
     branch, for whatever the stamp did not see."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.pool import get_db_connection
 
     run_id = await _run(thread)
@@ -645,7 +645,7 @@ async def test_settle_at_a_user_stop_returns_the_users_and_drops_the_rest(
 
     async with get_db_connection() as conn:
         async with conn.transaction():
-            await outbox.settle_run_steers(
+            await steers.settle_run_steers(
                 conn,
                 thread_id=thread.id,
                 run_id=run_id,
@@ -665,18 +665,18 @@ async def test_a_steer_a_stop_answered_without_waits_for_the_users_next_move(
 ):
     """A stop that gave up waiting for the run already answered, so a held
     steer the ending would return would reach no one: it stays queued."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.pool import get_db_connection
 
     run_id = await _run(thread)
     jobs = await _mixed(thread, run_id)
     held = await _accepted(thread, run_id, "held")
-    await outbox.hold_jobs([held], owner=("run", run_id))
+    await steers.hold_jobs([held], owner=("run", run_id))
 
-    await outbox.keep_unanswered_steers(thread.id, run_id)
+    await steers.keep_unanswered_steers(thread.id, run_id)
     async with get_db_connection() as conn:
         async with conn.transaction():
-            await outbox.settle_run_steers(
+            await steers.settle_run_steers(
                 conn,
                 thread_id=thread.id,
                 run_id=run_id,
@@ -687,13 +687,13 @@ async def test_a_steer_a_stop_answered_without_waits_for_the_users_next_move(
     row = await _row(db_conn, held)
     assert row["status"] == "pending" and row["parked"], row
     assert "steered_run_id" not in row["payload"]
-    assert [p["content"] for p in await outbox.list_pending_steers(thread.id)] == ["held"]
-    assert [r["content"] for r in await outbox.list_returned_steers(run_id)] == ["user"]
+    assert [p["content"] for p in await steers.list_pending_steers(thread.id)] == ["held"]
+    assert [r["content"] for r in await steers.list_returned_steers(run_id)] == ["user"]
     assert (await _row(db_conn, jobs.cos))["payload"]["outcome"] == "dropped"
 
 
 async def test_settle_at_an_agent_stop_is_an_error(thread, db_conn):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.pool import get_db_connection
 
     run_id = await _run(thread)
@@ -701,7 +701,7 @@ async def test_settle_at_an_agent_stop_is_an_error(thread, db_conn):
 
     async with get_db_connection() as conn:
         async with conn.transaction():
-            await outbox.settle_run_steers(
+            await steers.settle_run_steers(
                 conn,
                 thread_id=thread.id,
                 run_id=run_id,
@@ -721,7 +721,7 @@ async def test_settle_at_an_agent_stop_is_an_error(thread, db_conn):
 
 
 async def test_a_user_stop_gives_back_the_users_own_steers(thread, db_conn):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.runs.lifecycle import request_run_cancel
 
     run_id = await _run(thread)
@@ -743,7 +743,7 @@ async def test_a_user_stop_gives_back_the_users_own_steers(thread, db_conn):
         assert (await _row(db_conn, job))["payload"]["outcome"] == "returned"
     assert (await _row(db_conn, jobs.cos))["payload"]["outcome"] == "dropped"
     # A stop asked again re-reads them.
-    assert await outbox.list_returned_steers(run_id) == intent["returned_steers"]
+    assert await steers.list_returned_steers(run_id) == intent["returned_steers"]
     again = await request_run_cancel(run_id, thread_id=thread.id)
     assert again["state"] == "already_requested"
     assert again["returned_steers"] == intent["returned_steers"]
@@ -752,7 +752,7 @@ async def test_a_user_stop_gives_back_the_users_own_steers(thread, db_conn):
 async def test_an_agent_stop_drops_the_agents_and_keeps_the_users_queued(
     thread, db_conn
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.runs.lifecycle import get_run, request_run_cancel
 
     run_id = await _run(thread)
@@ -771,7 +771,7 @@ async def test_an_agent_stop_drops_the_agents_and_keeps_the_users_queued(
     user = await _row(db_conn, jobs.user)
     assert user["status"] == "pending" and user["parked"]
     assert (await _row(db_conn, jobs.chat))["payload"]["outcome"] == "returned"
-    assert [p["content"] for p in await outbox.list_pending_steers(thread.id)] == [
+    assert [p["content"] for p in await steers.list_pending_steers(thread.id)] == [
         "user"
     ]
 
@@ -780,7 +780,7 @@ async def test_a_suspensions_stop_keeps_the_users_queued_and_names_itself(
     thread, db_conn
 ):
     from src.server.contracts.status import is_suspension_stop, is_user_stop
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.runs.lifecycle import (
         RunOutcome,
         finalize_run,
@@ -810,7 +810,7 @@ async def test_a_suspensions_stop_keeps_the_users_queued_and_names_itself(
     user = await _row(db_conn, jobs.user)
     assert user["status"] == "pending" and user["parked"]
     assert (await _row(db_conn, jobs.chat))["payload"]["outcome"] == "returned"
-    assert [p["content"] for p in await outbox.list_pending_steers(thread.id)] == [
+    assert [p["content"] for p in await steers.list_pending_steers(thread.id)] == [
         "user"
     ]
     # Nor does the safety net make it a turn the suspended account cannot run.
@@ -824,7 +824,7 @@ async def test_another_members_stop_keeps_the_senders_queued_for_them(
     queued messages stay theirs, kept for their next move, and the stop is
     still a person's."""
     from src.server.contracts.status import MEMBER_STOP_META, is_user_stop
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.runs.lifecycle import (
         RunOutcome,
         finalize_run,
@@ -849,16 +849,16 @@ async def test_another_members_stop_keeps_the_senders_queued_for_them(
 
     run = await get_run(run_id)
     assert run["metadata"][MEMBER_STOP_META] is True and is_user_stop(run)
-    assert await outbox.list_returned_steers(run_id) == []
+    assert await steers.list_returned_steers(run_id) == []
     user = await _row(db_conn, jobs.user)
     assert user["status"] == "pending" and user["parked"]
-    assert [p["content"] for p in await outbox.list_pending_steers(thread.id)] == [
+    assert [p["content"] for p in await steers.list_pending_steers(thread.id)] == [
         "user"
     ]
 
 
 async def test_cancel_run_steers_by_an_agent_returns_nothing(thread, db_conn):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.pool import get_db_connection
 
     run_id = await _run(thread)
@@ -866,7 +866,7 @@ async def test_cancel_run_steers_by_an_agent_returns_nothing(thread, db_conn):
 
     async with get_db_connection() as conn:
         async with conn.transaction():
-            returned = await outbox.cancel_run_steers(
+            returned = await steers.cancel_run_steers(
                 conn, thread_id=thread.id, run_id=run_id, by_user=False
             )
 
@@ -877,7 +877,7 @@ async def test_cancel_run_steers_by_an_agent_returns_nothing(thread, db_conn):
 
 
 async def test_list_pending_steers_shows_the_users_web_steers_only(thread):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     run_id = await _run(thread)
     await _accepted(thread, run_id, "web")
@@ -886,9 +886,9 @@ async def test_list_pending_steers_shows_the_users_web_steers_only(thread):
     await _accepted(thread, run_id, "telegram", platform="telegram")
     await _accepted(thread, run_id, "home", sender="chief_of_staff", platform=None)
     held = await _accepted(thread, run_id, "held")
-    await outbox.hold_jobs([held], owner=("run", run_id))
+    await steers.hold_jobs([held], owner=("run", run_id))
 
-    pending = await outbox.list_pending_steers(thread.id)
+    pending = await steers.list_pending_steers(thread.id)
 
     assert [p["content"] for p in pending] == ["web", "no platform", "market"]
 
@@ -896,7 +896,7 @@ async def test_list_pending_steers_shows_the_users_web_steers_only(thread):
 async def test_an_agent_stop_after_the_run_ended_stops_the_run_that_took_the_hand_off(
     thread, db_conn
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     sent_to = await _run(thread)
     taken = await _accepted(
@@ -908,9 +908,9 @@ async def test_an_agent_stop_after_the_run_ended_stops_the_run_that_took_the_han
     user = await _accepted(thread, sent_to, "user")
     await _end(thread, sent_to)
     later = await _run(thread)
-    assert await outbox.hold_jobs([taken], owner=("run", later)) == [taken]
+    assert await steers.hold_jobs([taken], owner=("run", later)) == [taken]
 
-    stop = await outbox.stop_hand_off_steers(thread.id, sent_to)
+    stop = await steers.stop_hand_off_steers(thread.id, sent_to)
 
     assert stop == [later]
     assert (await _row(db_conn, taken))["payload"]["outcome"] == "dropped"
@@ -919,7 +919,7 @@ async def test_an_agent_stop_after_the_run_ended_stops_the_run_that_took_the_han
 
 
 async def test_stop_hand_off_names_the_turn_a_hand_off_became(thread):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.runs.lifecycle import start_run
 
     sent_to = await _run(thread)
@@ -930,17 +930,17 @@ async def test_stop_hand_off_names_the_turn_a_hand_off_became(thread):
     turn_id = str(uuid.uuid4())
 
     async def _before_commit(conn):
-        assert await outbox.claim_steer_for_turn(conn, job_id, turn_id)
+        assert await steers.claim_steer_for_turn(conn, job_id, turn_id)
 
     await start_run(
         run_id=turn_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
         before_commit=_before_commit,
     )
 
-    assert await outbox.stop_hand_off_steers(thread.id, sent_to) == [turn_id]
+    assert await steers.stop_hand_off_steers(thread.id, sent_to) == [turn_id]
 
 
 # ---------------------------------------------------------------------------
@@ -979,13 +979,13 @@ async def _followed(thread, steer_id: str):
 
 
 async def _reported(thread, *run_ids: str) -> list:
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
-    return await outbox.list_taken_hand_offs(thread.id, list(run_ids))
+    return await steers.list_taken_hand_offs(thread.id, list(run_ids))
 
 
 async def test_a_hand_off_is_queued_until_held_and_taken_once_read(thread):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     sent_to = await _run(thread)
     steer_id = await _cos_steer(thread, sent_to)
@@ -994,11 +994,11 @@ async def test_a_hand_off_is_queued_until_held_and_taken_once_read(thread):
     assert await _reported(thread, sent_to) == []
 
     # Already in the running turn's messages, waiting for its next step.
-    assert await outbox.hold_jobs([steer_id], owner=("run", sent_to)) == [steer_id]
+    assert await steers.hold_jobs([steer_id], owner=("run", sent_to)) == [steer_id]
     assert await _followed(thread, steer_id) == ("taken", sent_to, "in_progress")
     assert await _reported(thread, sent_to) == [steer_id]
 
-    assert await outbox.confirm_jobs([steer_id], owner=("run", sent_to)) == [steer_id]
+    assert await steers.confirm_jobs([steer_id], owner=("run", sent_to)) == [steer_id]
     await _end(thread, sent_to)
 
     assert await _followed(thread, steer_id) == ("taken", sent_to, "completed")
@@ -1007,15 +1007,15 @@ async def test_a_hand_off_is_queued_until_held_and_taken_once_read(thread):
 
 @pytest.mark.parametrize("given_back", ["released", "run-ended-unread"])
 async def test_a_hold_given_back_is_queued_again(thread, given_back):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     sent_to = await _run(thread)
     steer_id = await _cos_steer(thread, sent_to)
-    await outbox.hold_jobs([steer_id], owner=("run", sent_to))
+    await steers.hold_jobs([steer_id], owner=("run", sent_to))
     assert (await _followed(thread, steer_id))[0] == "taken"
 
     if given_back == "released":
-        assert await outbox.release_jobs([steer_id], owner=("run", sent_to)) == [
+        assert await steers.release_jobs([steer_id], owner=("run", sent_to)) == [
             steer_id
         ]
     else:
@@ -1026,15 +1026,15 @@ async def test_a_hold_given_back_is_queued_again(thread, given_back):
 
 
 async def test_a_hand_off_its_run_missed_is_taken_by_the_next_run_to_read_it(thread):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     sent_to = await _run(thread)
     steer_id = await _cos_steer(thread, sent_to)
     await _end(thread, sent_to)
     later = await _run(thread)
 
-    await outbox.hold_jobs([steer_id], owner=("run", later))
-    await outbox.confirm_jobs([steer_id], owner=("run", later))
+    await steers.hold_jobs([steer_id], owner=("run", later))
+    await steers.confirm_jobs([steer_id], owner=("run", later))
 
     assert await _followed(thread, steer_id) == ("taken", later, "in_progress")
     assert await _reported(thread, later) == [steer_id]
@@ -1042,7 +1042,7 @@ async def test_a_hand_off_its_run_missed_is_taken_by_the_next_run_to_read_it(thr
 
 
 async def test_a_hand_off_its_run_missed_is_taken_by_the_turn_it_becomes(thread):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.runs.lifecycle import start_run
 
     sent_to = await _run(thread)
@@ -1052,13 +1052,13 @@ async def test_a_hand_off_its_run_missed_is_taken_by_the_turn_it_becomes(thread)
     turn_id = str(uuid.uuid4())
 
     async def _before_commit(conn):
-        assert await outbox.claim_steer_for_turn(conn, steer_id, turn_id)
+        assert await steers.claim_steer_for_turn(conn, steer_id, turn_id)
 
     await start_run(
         run_id=turn_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id},
+        metadata={"msg_type": "agent", "user_id": thread.user_id},
         before_commit=_before_commit,
     )
 
@@ -1087,15 +1087,15 @@ async def test_a_hand_off_no_run_took_is_dropped(thread, ending):
 
 
 async def test_hand_offs_are_named_oldest_first_and_user_steers_never(thread):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     run_id = await _run(thread)
     first = await _cos_steer(thread, run_id, "first")
     user = await _accepted(thread, run_id, "the user's own")
     second = await _cos_steer(thread, run_id, "second")
     jobs = [first, user, second]
-    assert sorted(await outbox.hold_jobs(jobs, owner=("run", run_id))) == sorted(jobs)
-    await outbox.confirm_jobs(jobs, owner=("run", run_id))
+    assert sorted(await steers.hold_jobs(jobs, owner=("run", run_id))) == sorted(jobs)
+    await steers.confirm_jobs(jobs, owner=("run", run_id))
 
     assert await _reported(thread, run_id) == [first, second]
     assert await _followed(thread, user) is None
@@ -1155,7 +1155,7 @@ async def test_a_parked_steer_falls_due_once_its_run_ended_unsettled(
 async def test_a_task_steer_falls_due_once_its_task_run_ended_unsettled(
     thread, db_conn
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import task_steers
 
     parent = await _run(thread)
     task_run_id = await _task_run(thread, parent)
@@ -1169,8 +1169,8 @@ async def test_a_task_steer_falls_due_once_its_task_run_ended_unsettled(
     )
 
     assert job_id in await _claimed_ids()
-    assert await outbox.fenced_task_steers([job_id], fence=("claimed", 1)) == [job_id]
-    assert await outbox.fenced_task_steers([job_id], fence=("claimed", 2)) == []
+    assert await task_steers.fenced_task_steers([job_id], fence=("claimed", 1)) == [job_id]
+    assert await task_steers.fenced_task_steers([job_id], fence=("claimed", 2)) == []
 
 
 # ---------------------------------------------------------------------------
@@ -1179,27 +1179,28 @@ async def test_a_task_steer_falls_due_once_its_task_run_ended_unsettled(
 
 
 async def test_fenced_task_steers_tells_free_held_and_others_apart(thread):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
+    from src.server.database.runs import task_steers
 
     parent = await _run(thread)
     task_run_id = await _task_run(thread, parent)
     job_id = (await _task_steer(thread, task_run_id, "x"))["job_id"]
 
-    assert await outbox.fenced_task_steers([job_id], fence=("free", None)) == [job_id]
-    assert await outbox.fenced_task_steers([job_id], fence=("held", task_run_id)) == []
+    assert await task_steers.fenced_task_steers([job_id], fence=("free", None)) == [job_id]
+    assert await task_steers.fenced_task_steers([job_id], fence=("held", task_run_id)) == []
 
-    assert await outbox.hold_jobs([job_id], owner=("task", task_run_id)) == [job_id]
+    assert await steers.hold_jobs([job_id], owner=("task", task_run_id)) == [job_id]
 
-    assert await outbox.fenced_task_steers([job_id], fence=("free", None)) == []
-    assert await outbox.fenced_task_steers(
+    assert await task_steers.fenced_task_steers([job_id], fence=("free", None)) == []
+    assert await task_steers.fenced_task_steers(
         [job_id], fence=("held", task_run_id)
     ) == [job_id]
-    assert await outbox.fenced_task_steers(
+    assert await task_steers.fenced_task_steers(
         [job_id], fence=("held", str(uuid.uuid4()))
     ) == []
     # A thread steer is no task steer, whatever its fence.
     thread_job = await _accepted(thread, parent, "thread")
-    assert await outbox.fenced_task_steers([thread_job], fence=("free", None)) == []
+    assert await task_steers.fenced_task_steers([thread_job], fence=("free", None)) == []
 
 
 # ---------------------------------------------------------------------------
@@ -1273,12 +1274,12 @@ async def _backdate_due(db_conn, job_id: str) -> None:
 async def test_no_ending_leaves_a_steer_claimable_by_a_build_without_steers(
     thread, db_conn, status, metadata
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.runs.lifecycle import RunOutcome, finalize_run
 
     run_id = await _run(thread, metadata=metadata)
     jobs = await _mixed(thread, run_id)
-    await outbox.hold_jobs([jobs.user], owner=("run", run_id))
+    await steers.hold_jobs([jobs.user], owner=("run", run_id))
     await _assert_hidden_from_main(db_conn, thread)
 
     await finalize_run(
@@ -1292,6 +1293,7 @@ async def test_a_released_steer_is_due_to_this_build_alone_through_nack_and_park
     thread, db_conn
 ):
     from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     run_id = await _run(thread)
     job_id = await _accepted(thread, run_id, "x")
@@ -1319,7 +1321,7 @@ async def test_a_released_steer_is_due_to_this_build_alone_through_nack_and_park
 
     # Parked again by its executor: no due_at, so only the safety net (the
     # thread's latest run completed) makes it due.
-    assert await outbox.defer_claimed_job(job_id, attempts=2) == "pending"
+    assert await notification_parking.defer_claimed_job(job_id, attempts=2) == "pending"
     parked = await _row(db_conn, job_id)
     assert parked["status"] == "pending" and parked["parked"]
     await _assert_hidden_from_main(db_conn, thread)
@@ -1333,14 +1335,14 @@ async def test_a_released_steer_is_due_to_this_build_alone_through_nack_and_park
 async def test_a_steer_waiting_for_room_is_due_by_its_own_clock(thread, db_conn):
     """Its thread's latest run completed, so a plain park would be due to the
     safety net on its next scan."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     run_id = await _run(thread)
     job_id = await _accepted(thread, run_id, "x")
     await _end(thread, run_id, "completed")
     assert job_id in await _claimed_ids()
 
-    assert await outbox.defer_claimed_job(job_id, attempts=1, wait_s=60) == "pending"
+    assert await notification_parking.defer_claimed_job(job_id, attempts=1, wait_s=60) == "pending"
     waiting = await _row(db_conn, job_id)
     assert waiting["status"] == "pending" and waiting["infinity"]
     assert "due_at" in waiting["payload"] and not waiting["due"]
@@ -1354,7 +1356,7 @@ async def test_a_steer_waiting_for_room_is_due_by_its_own_clock(thread, db_conn)
 async def test_a_due_steer_a_live_turn_holds_is_parked_again(thread, db_conn):
     """The hold takes a due row in and drops its due_at, so the drainer does
     not start a turn for a steer a live run already has in its messages."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     first = await _run(thread)
     job_id = await _accepted(thread, first, "x")
@@ -1362,7 +1364,7 @@ async def test_a_due_steer_a_live_turn_holds_is_parked_again(thread, db_conn):
     assert (await _row(db_conn, job_id))["due"]
 
     second = await _run(thread)
-    assert await outbox.hold_jobs([job_id], owner=("run", second)) == [job_id]
+    assert await steers.hold_jobs([job_id], owner=("run", second)) == [job_id]
 
     held = await _row(db_conn, job_id)
     assert held["status"] == "pending" and held["parked"]
@@ -1404,7 +1406,8 @@ async def test_a_task_steer_moved_to_resume_stays_hidden_from_main(thread, db_co
 async def _resume_held(thread, *texts: str) -> SimpleNamespace:
     """Task steers their run never read, back on the thread's chain and held
     by a main turn to resume the task with, and the run the resume admitted."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
+    from src.server.database.runs import task_steers
     from src.server.database.runs.subagent_runs import finalize_task_run
 
     main = await _run(thread)
@@ -1413,17 +1416,17 @@ async def _resume_held(thread, *texts: str) -> SimpleNamespace:
         (await _task_steer(thread, first, text))["job_id"] for text in texts or ("x",)
     ]
     await finalize_task_run(task_run_id=first, status="completed")
-    resumable = await outbox.list_resumable_task_steers(thread.id, main)
+    resumable = await task_steers.list_resumable_task_steers(thread.id, main)
     assert [str(r["hook_outbox_id"]) for r in resumable] == jobs
-    assert sorted(await outbox.hold_jobs(jobs, owner=("run", main))) == sorted(jobs)
+    assert sorted(await steers.hold_jobs(jobs, owner=("run", main))) == sorted(jobs)
     resumed = await _task_run(thread, main, cause="resume")
     return SimpleNamespace(main=main, first=first, resumed=resumed, jobs=jobs)
 
 
 async def _hand_off(thread, held: SimpleNamespace, jobs=None) -> list:
-    from src.server.database.runs import outbox
+    from src.server.database.runs import task_steers
 
-    return await outbox.hand_off_task_resumes(
+    return await task_steers.hand_off_task_resumes(
         held.jobs if jobs is None else jobs,
         run_id=held.main,
         thread_id=thread.id,
@@ -1433,7 +1436,7 @@ async def _hand_off(thread, held: SimpleNamespace, jobs=None) -> list:
 
 
 async def test_a_handed_off_resume_is_the_resumed_runs_to_read(thread, db_conn):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     held = await _resume_held(thread, "narrow it")
     (job_id,) = held.jobs
@@ -1447,14 +1450,14 @@ async def test_a_handed_off_resume_is_the_resumed_runs_to_read(thread, db_conn):
     assert row["payload"]["task_run_id"] == held.resumed
     assert row["payload"]["resumed_by"] == held.main
     # The run's own take skips it: it already opens with it.
-    assert await outbox.list_takeable_jobs(
+    assert await steers.list_takeable_jobs(
         thread.id, ["steer"], target="task", task_id="k7Xm2p"
     ) == []
-    assert await outbox.hold_jobs([job_id], owner=("task", held.resumed)) == []
+    assert await steers.hold_jobs([job_id], owner=("task", held.resumed)) == []
     # Nor can the launching turn settle it any more.
-    assert await outbox.confirm_jobs([job_id], owner=("run", held.main)) == []
+    assert await steers.confirm_jobs([job_id], owner=("run", held.main)) == []
 
-    assert await outbox.confirm_jobs([job_id], owner=("task", held.resumed)) == [
+    assert await steers.confirm_jobs([job_id], owner=("task", held.resumed)) == [
         job_id
     ]
     done = await _row(db_conn, job_id)
@@ -1468,7 +1471,7 @@ async def test_a_resumed_run_that_errs_before_reading_gives_the_steer_back_to_re
     """A worker lost before the resumed run checkpointed its opener: the
     steer goes back to resume the task again, counted as a refusal by the
     turn that resumed it, which gets no second try."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import task_steers
     from src.server.database.runs.subagent_runs import finalize_task_run
 
     held = await _resume_held(thread, "narrow it")
@@ -1484,15 +1487,15 @@ async def test_a_resumed_run_that_errs_before_reading_gives_the_steer_back_to_re
     assert "resumed_by" not in row["payload"]
     assert row["payload"]["resume_refusals"] == 1
     assert row["payload"]["resume_refused_by"] == held.main
-    assert await outbox.list_resumable_task_steers(thread.id, held.main) == []
-    resumable = await outbox.list_resumable_task_steers(thread.id, str(uuid.uuid4()))
+    assert await task_steers.list_resumable_task_steers(thread.id, held.main) == []
+    resumable = await task_steers.list_resumable_task_steers(thread.id, str(uuid.uuid4()))
     assert [str(r["hook_outbox_id"]) for r in resumable] == [job_id]
 
 
 async def test_a_resumed_run_that_keeps_dying_unread_gives_the_steer_up(
     thread, db_conn
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import task_steers
     from src.server.database.runs.subagent_runs import finalize_task_run
 
     held = await _resume_held(thread, "narrow it")
@@ -1500,7 +1503,7 @@ async def test_a_resumed_run_that_keeps_dying_unread_gives_the_steer_up(
     await db_conn.execute(
         "UPDATE hook_outbox SET payload = payload || jsonb_build_object("
         "'resume_refusals', %s::int) WHERE hook_outbox_id = %s",
-        (outbox.MAX_RESUME_REFUSALS - 1, job_id),
+        (task_steers.MAX_RESUME_REFUSALS - 1, job_id),
     )
     assert await _hand_off(thread, held) == [job_id]
 
@@ -1510,7 +1513,7 @@ async def test_a_resumed_run_that_keeps_dying_unread_gives_the_steer_up(
     assert row["status"] == "done"
     assert row["payload"]["outcome"] == "returned"
     assert row["payload"]["returned_run_id"] == held.resumed
-    assert await outbox.list_resumable_task_steers(thread.id, str(uuid.uuid4())) == []
+    assert await task_steers.list_resumable_task_steers(thread.id, str(uuid.uuid4())) == []
 
 
 @pytest.mark.parametrize("counted", [False, True])
@@ -1519,20 +1522,20 @@ async def test_a_resume_refused_while_the_computer_is_busy_keeps_its_refusals(
 ):
     """A steer one refusal short of the cap: a counted refusal closes it, one
     that lifts by itself (the computer was busy) gives it back as it was."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import task_steers
 
     held = await _resume_held(thread, "narrow it")
     (job_id,) = held.jobs
     await db_conn.execute(
         "UPDATE hook_outbox SET payload = payload || jsonb_build_object("
         "'resume_refusals', %s::int) WHERE hook_outbox_id = %s",
-        (outbox.MAX_RESUME_REFUSALS - 1, job_id),
+        (task_steers.MAX_RESUME_REFUSALS - 1, job_id),
     )
 
-    released, returned = await outbox.release_task_resumes(
+    released, returned = await task_steers.release_task_resumes(
         [job_id],
         run_id=held.main,
-        max_refusals=outbox.MAX_RESUME_REFUSALS,
+        max_refusals=task_steers.MAX_RESUME_REFUSALS,
         counted=counted,
     )
 
@@ -1544,16 +1547,16 @@ async def test_a_resume_refused_while_the_computer_is_busy_keeps_its_refusals(
         return
     assert [str(j) for j in released] == [job_id] and returned == []
     assert row["status"] == "pending"
-    assert row["payload"]["resume_refusals"] == outbox.MAX_RESUME_REFUSALS - 1
+    assert row["payload"]["resume_refusals"] == task_steers.MAX_RESUME_REFUSALS - 1
     assert row["payload"]["resume_refused_by"] == held.main
-    resumable = await outbox.list_resumable_task_steers(thread.id, str(uuid.uuid4()))
+    resumable = await task_steers.list_resumable_task_steers(thread.id, str(uuid.uuid4()))
     assert [str(r["hook_outbox_id"]) for r in resumable] == [job_id]
 
 
 async def test_a_stopped_resumed_run_returns_the_users_steer_on_its_own_run(
     thread, db_conn
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import task_steers
     from src.server.database.runs.subagent_runs import finalize_task_run
 
     held = await _resume_held(thread, "narrow it")
@@ -1566,11 +1569,11 @@ async def test_a_stopped_resumed_run_returns_the_users_steer_on_its_own_run(
     assert row["status"] == "done"
     assert row["payload"]["outcome"] == "returned"
     assert row["payload"]["returned_run_id"] == held.resumed
-    returned = await outbox.list_returned_task_steers(
+    returned = await task_steers.list_returned_task_steers(
         thread.id, "k7Xm2p", held.resumed
     )
     assert [r["content"] for r in returned] == ["narrow it"]
-    assert await outbox.list_returned_task_steers(thread.id, "k7Xm2p", held.first) == []
+    assert await task_steers.list_returned_task_steers(thread.id, "k7Xm2p", held.first) == []
 
 
 async def test_a_hand_off_to_a_stopped_run_misses(thread, db_conn):
@@ -1590,11 +1593,11 @@ async def test_a_hand_off_to_a_stopped_run_misses(thread, db_conn):
 
 async def test_a_hand_off_moves_all_the_steers_or_none(thread, db_conn):
     """The run opens with every one of them, so it must hold every one."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     held = await _resume_held(thread, "narrow it", "and this")
     kept, lost = held.jobs
-    assert await outbox.release_jobs([lost], owner=("run", held.main)) == [lost]
+    assert await steers.release_jobs([lost], owner=("run", held.main)) == [lost]
 
     assert await _hand_off(thread, held) == []
 
@@ -1606,9 +1609,10 @@ async def test_a_hand_off_moves_all_the_steers_or_none(thread, db_conn):
 async def test_a_nacked_report_back_still_backs_off_in_next_retry_at(thread, db_conn):
     """Only steers moved their due time into the payload."""
     from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     run_id = await _run(thread)
-    await outbox.enqueue_compensation_job(
+    await notification_parking.enqueue_compensation_job(
         run_id=run_id,
         thread_id=thread.id,
         hook_type="task_report_back",
@@ -1661,12 +1665,13 @@ async def _claim_at_ceiling(db_conn, job_id: str, *, expired: bool = False) -> i
 
 async def _exhaust(db_conn, job_id: str, path: str):
     from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     attempts = await _claim_at_ceiling(db_conn, job_id, expired=path == "park")
     if path == "nack":
         return await outbox.nack_outbox_job(job_id, attempts=attempts)
     if path == "defer":
-        return await outbox.defer_claimed_job(job_id, attempts=attempts)
+        return await notification_parking.defer_claimed_job(job_id, attempts=attempts)
     parked = await outbox.park_exhausted_jobs()
     return {str(r["hook_outbox_id"]): r["status"] for r in parked}.get(job_id)
 
@@ -1678,7 +1683,7 @@ _PATHS = ["nack", "defer", "park"]
 async def test_a_users_steer_out_of_attempts_parks_for_the_user(
     thread, db_conn, path
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     run_id = await _run(thread)
     job_id = await _accepted(thread, run_id, "user")
@@ -1691,7 +1696,7 @@ async def test_a_users_steer_out_of_attempts_parks_for_the_user(
     assert row["payload"]["exhausted"] is True
     assert "outcome" not in row["payload"]
     assert "steered_run_id" not in row["payload"]
-    assert [p["content"] for p in await outbox.list_pending_steers(thread.id)] == [
+    assert [p["content"] for p in await steers.list_pending_steers(thread.id)] == [
         "user"
     ]
     # The safety net would hand it straight back to the executor that gave up.
@@ -1752,10 +1757,10 @@ async def test_a_task_steer_out_of_attempts_closes_as_its_stop_would(
 
 @pytest.mark.parametrize("path", _PATHS)
 async def test_a_report_back_out_of_attempts_still_goes_dead(thread, db_conn, path):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     run_id = await _run(thread)
-    await outbox.enqueue_compensation_job(
+    await notification_parking.enqueue_compensation_job(
         run_id=run_id,
         thread_id=thread.id,
         hook_type="task_report_back",
@@ -1843,13 +1848,13 @@ def _steering_message(owner_key: str, owner_id: str, job_ids: list):
 
 
 async def test_a_user_stop_leaves_a_held_steer_to_its_confirm(thread, db_conn):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.runs.lifecycle import request_run_cancel
 
     run_id = await _run(thread, metadata={"cancelled_by_user": True})
     held = await _accepted(thread, run_id, "held")
     free = await _accepted(thread, run_id, "free")
-    await outbox.hold_jobs([held], owner=("run", run_id))
+    await steers.hold_jobs([held], owner=("run", run_id))
 
     intent = await request_run_cancel(run_id, thread_id=thread.id)
 
@@ -1860,13 +1865,13 @@ async def test_a_user_stop_leaves_a_held_steer_to_its_confirm(thread, db_conn):
     assert (await _row(db_conn, free))["payload"]["outcome"] == "returned"
 
     # The model call reading it confirms it after the stamp.
-    assert await outbox.confirm_jobs([held], owner=("run", run_id)) == [held]
+    assert await steers.confirm_jobs([held], owner=("run", run_id)) == [held]
     await _end(thread, run_id, "cancelled")
 
     row = await _row(db_conn, held)
     assert row["payload"]["outcome"] == "delivered"
     assert row["payload"]["steered_run_id"] == run_id
-    assert [s["content"] for s in await outbox.list_returned_steers(run_id)] == ["free"]
+    assert [s["content"] for s in await steers.list_returned_steers(run_id)] == ["free"]
     again = await request_run_cancel(run_id, thread_id=thread.id)
     assert again["held_steers"] == 0
 
@@ -1874,15 +1879,15 @@ async def test_a_user_stop_leaves_a_held_steer_to_its_confirm(thread, db_conn):
 async def test_the_ending_confirms_checkpointed_holds_and_returns_the_rest(
     thread, db_conn, monkeypatch
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.runs.lifecycle import request_run_cancel
     from src.server.services.report_back.steer import confirm_checkpointed_holds
 
     run_id = await _run(thread, metadata={"cancelled_by_user": True})
     read = await _accepted(thread, run_id, "read")
     unread = await _accepted(thread, run_id, "unread")
-    await outbox.hold_jobs([read], owner=("run", run_id))
-    await outbox.hold_jobs([unread], owner=("run", run_id))
+    await steers.hold_jobs([read], owner=("run", run_id))
+    await steers.hold_jobs([unread], owner=("run", run_id))
     intent = await request_run_cancel(run_id, thread_id=thread.id)
     assert intent["returned_steers"] == [] and intent["held_steers"] == 2
     # Only the first one's step was checkpointed; another run's stamp is not
@@ -1900,7 +1905,7 @@ async def test_the_ending_confirms_checkpointed_holds_and_returns_the_rest(
 
     assert (await _row(db_conn, read))["payload"]["outcome"] == "delivered"
     assert (await _row(db_conn, unread))["payload"]["outcome"] == "returned"
-    assert [s["content"] for s in await outbox.list_returned_steers(run_id)] == [
+    assert [s["content"] for s in await steers.list_returned_steers(run_id)] == [
         "unread"
     ]
 
@@ -1908,12 +1913,12 @@ async def test_the_ending_confirms_checkpointed_holds_and_returns_the_rest(
 async def test_an_unreadable_checkpoint_settles_holds_as_before(
     thread, db_conn, monkeypatch
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.services.report_back.steer import confirm_checkpointed_holds
 
     run_id = await _run(thread, metadata={"cancelled_by_user": True})
     held = await _accepted(thread, run_id, "held")
-    await outbox.hold_jobs([held], owner=("run", run_id))
+    await steers.hold_jobs([held], owner=("run", run_id))
     _fake_reader(monkeypatch, fail=True)
 
     assert await confirm_checkpointed_holds(thread.id, run_id) == []
@@ -1925,7 +1930,8 @@ async def test_an_unreadable_checkpoint_settles_holds_as_before(
 async def test_a_task_stop_leaves_its_held_steer_to_the_runs_ending(
     thread, db_conn, monkeypatch
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
+    from src.server.database.runs import task_steers
     from src.server.database.runs.subagent_runs import (
         finalize_task_run,
         request_task_run_cancel,
@@ -1939,7 +1945,7 @@ async def test_a_task_stop_leaves_its_held_steer_to_the_runs_ending(
     read = (await _task_steer(thread, task_run_id, "read"))["job_id"]
     unread = (await _task_steer(thread, task_run_id, "unread"))["job_id"]
     free = (await _task_steer(thread, task_run_id, "free"))["job_id"]
-    await outbox.hold_jobs([read, unread], owner=("task", task_run_id))
+    await steers.hold_jobs([read, unread], owner=("task", task_run_id))
 
     intent = await request_task_run_cancel(task_run_id, thread_id=thread.id)
 
@@ -1960,7 +1966,7 @@ async def test_a_task_stop_leaves_its_held_steer_to_the_runs_ending(
 
     assert (await _row(db_conn, read))["payload"]["outcome"] == "delivered"
     assert (await _row(db_conn, unread))["payload"]["outcome"] == "returned"
-    returned = await outbox.list_returned_task_steers(thread.id, "k7Xm2p", task_run_id)
+    returned = await task_steers.list_returned_task_steers(thread.id, "k7Xm2p", task_run_id)
     assert sorted(r["content"] for r in returned) == ["free", "unread"]
 
 
@@ -1977,7 +1983,7 @@ async def _fork(thread, from_turn: int, *, edit: bool) -> str:
         run_id=run_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id},
+        metadata={"msg_type": "agent", "user_id": thread.user_id},
         fork=ForkSpec(
             from_turn=from_turn,
             checkpoint_id=str(uuid.uuid4()),
@@ -1989,11 +1995,11 @@ async def _fork(thread, from_turn: int, *, edit: bool) -> str:
 
 
 async def _delivered(thread, run_id: str, text: str) -> str:
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     job_id = await _accepted(thread, run_id, text)
-    await outbox.hold_jobs([job_id], owner=("run", run_id))
-    assert await outbox.confirm_jobs([job_id], owner=("run", run_id)) == [job_id]
+    await steers.hold_jobs([job_id], owner=("run", run_id))
+    assert await steers.confirm_jobs([job_id], owner=("run", run_id)) == [job_id]
     return job_id
 
 
@@ -2004,7 +2010,7 @@ async def test_a_fork_keeps_the_steers_its_rewound_turn_still_owes(
     """The truncation's cascade would delete a steer parked by the rewound
     turn's error, which nobody read; the fork's turn reads it after its
     input. What the rewound turn read mid-turn goes with that turn."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     errored = await _run(thread)
     read = await _delivered(thread, errored, "read mid-turn")
@@ -2018,7 +2024,7 @@ async def test_a_fork_keeps_the_steers_its_rewound_turn_still_owes(
     assert row["status"] == "pending" and row["parked"]
     assert not {"outcome", "steered_run_id"} & row["payload"].keys()
     assert await _row(db_conn, read) is None
-    takeable = await outbox.list_takeable_jobs(thread.id, ["steer"], run_id=fork_id)
+    takeable = await steers.list_takeable_jobs(thread.id, ["steer"], run_id=fork_id)
     assert [str(r["hook_outbox_id"]) for r in takeable] == [parked]
     if edit:
         assert not takeable[0]["before_run"]
@@ -2029,19 +2035,19 @@ async def test_an_edit_opens_with_the_steers_the_edited_turn_read_ahead_of_its_i
 ):
     """A regenerate keeps them in the input checkpoint it starts over from;
     an edit replaces that input, so the rows go ahead of the new one."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.runs.lifecycle import get_run
 
     first = await _run(thread)
     missed = await _accepted(thread, first, "missed")
     await _end(thread, first)
     edited = await _run(thread)
-    takeable = await outbox.list_takeable_jobs(thread.id, ["steer"], run_id=edited)
+    takeable = await steers.list_takeable_jobs(thread.id, ["steer"], run_id=edited)
     assert [(str(r["hook_outbox_id"]), r["before_run"]) for r in takeable] == [
         (missed, True)
     ]
-    await outbox.hold_jobs([missed], owner=("run", edited))
-    await outbox.confirm_jobs([missed], owner=("run", edited))
+    await steers.hold_jobs([missed], owner=("run", edited))
+    await steers.confirm_jobs([missed], owner=("run", edited))
     mid_turn = await _delivered(thread, edited, "mid-turn")
     await _end(thread, edited)
 
@@ -2052,7 +2058,7 @@ async def test_an_edit_opens_with_the_steers_the_edited_turn_read_ahead_of_its_i
     assert row["run_id"] == fork_id and row["status"] == "pending"
     assert "outcome" not in row["payload"]
     assert await _row(db_conn, mid_turn) is None
-    takeable = await outbox.list_takeable_jobs(thread.id, ["steer"], run_id=fork_id)
+    takeable = await steers.list_takeable_jobs(thread.id, ["steer"], run_id=fork_id)
     assert [(str(r["hook_outbox_id"]), r["before_run"]) for r in takeable] == [
         (missed, True)
     ]
@@ -2061,14 +2067,14 @@ async def test_an_edit_opens_with_the_steers_the_edited_turn_read_ahead_of_its_i
 async def test_a_regenerate_leaves_what_the_turn_read_to_its_input_checkpoint(
     thread, db_conn
 ):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     first = await _run(thread)
     missed = await _accepted(thread, first, "missed")
     await _end(thread, first)
     regenerated = await _run(thread)
-    await outbox.hold_jobs([missed], owner=("run", regenerated))
-    await outbox.confirm_jobs([missed], owner=("run", regenerated))
+    await steers.hold_jobs([missed], owner=("run", regenerated))
+    await steers.confirm_jobs([missed], owner=("run", regenerated))
     await _end(thread, regenerated)
 
     fork_id = await _fork(thread, 1, edit=False)
@@ -2076,7 +2082,7 @@ async def test_a_regenerate_leaves_what_the_turn_read_to_its_input_checkpoint(
     row = await _row(db_conn, missed)
     assert row["status"] == "done" and row["payload"]["outcome"] == "delivered"
     assert row["run_id"] == first
-    assert await outbox.list_takeable_jobs(thread.id, ["steer"], run_id=fork_id) == []
+    assert await steers.list_takeable_jobs(thread.id, ["steer"], run_id=fork_id) == []
 
 
 async def test_a_steer_that_waited_for_room_keeps_its_own_clock_and_its_tries(thread, db_conn):
@@ -2085,6 +2091,7 @@ async def test_a_steer_that_waited_for_room_keeps_its_own_clock_and_its_tries(th
     # given up and a nack still backs off by its due_at, never by a
     # next_retry_at a build that cannot run steers would claim.
     from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
 
     run_id = await _run(thread)
     job_id = await _accepted(thread, run_id, "hello")
@@ -2102,7 +2109,7 @@ async def test_a_steer_that_waited_for_room_keeps_its_own_clock_and_its_tries(th
 
     attempts = await claim()
     for _ in range(5):
-        assert await outbox.wait_for_room(job_id, attempts=attempts, wait_s=60)
+        assert await outbox_alerts.wait_for_room(job_id, attempts=attempts, wait_s=60)
         row = await _row(db_conn, job_id)
         assert (row["status"], row["infinity"], row["due"], "due_at" in row["payload"]) == ("pending", True, False, True)
         attempts = await claim()
@@ -2127,11 +2134,11 @@ async def test_a_steer_that_waited_for_room_keeps_its_own_clock_and_its_tries(th
 
 async def _member_steer(thread, run_id: str, text: str, member: str) -> str:
     """A message ``member`` queued in a shared workspace's thread."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.handlers.chat.steering import steer_payload
 
     key = str(uuid.uuid4())
-    result = await outbox.admit_steer(
+    result = await steers.admit_steer(
         thread_id=thread.id,
         run_id=run_id,
         payload=steer_payload(
@@ -2153,7 +2160,7 @@ async def _member_run(thread, member: str) -> str:
         run_id=run_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": member},
+        metadata={"msg_type": "agent", "user_id": member},
         user_id=member,
     )
     return run_id
@@ -2187,18 +2194,18 @@ async def test_a_kept_message_is_taken_only_by_its_members_turn(
     """Another member stopped the sender's turn, so the sender's message is
     kept for them. Another member's turn reads none of it; the sender's next
     turn does."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
 
     first = await _member_run(thread, thread.user_id)
     job = await _member_steer(thread, first, "mine", thread.user_id)
     await _member_stop(thread, first)
 
     theirs = await _member_run(thread, other_member)
-    assert await outbox.list_takeable_jobs(thread.id, ["steer"], run_id=theirs) == []
+    assert await steers.list_takeable_jobs(thread.id, ["steer"], run_id=theirs) == []
     await _end(thread, theirs)
 
     mine = await _member_run(thread, thread.user_id)
-    taken = await outbox.list_takeable_jobs(thread.id, ["steer"], run_id=mine)
+    taken = await steers.list_takeable_jobs(thread.id, ["steer"], run_id=mine)
     assert [str(r["hook_outbox_id"]) for r in taken] == [job]
 
 
@@ -2209,7 +2216,7 @@ async def test_a_former_members_queued_messages_are_dropped(
     taken out of the workspace sends no more turns there: their queued
     messages go with their access, kept or still held by a run of theirs.
     The other members' stay, and each turn still names its sender."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import steers
     from src.server.database.conversation.senders import turn_sender
 
     first = await _member_run(thread, other_member)
@@ -2217,7 +2224,7 @@ async def test_a_former_members_queued_messages_are_dropped(
     await _member_stop(thread, first)
     second = await _member_run(thread, other_member)
     held = await _member_steer(thread, second, "theirs, held", other_member)
-    assert await outbox.hold_jobs([held], owner=("run", second)) == [held]
+    assert await steers.hold_jobs([held], owner=("run", second)) == [held]
     mine = await _member_steer(thread, second, "mine", thread.user_id)
 
     cur = await db_conn.execute(
@@ -2226,12 +2233,12 @@ async def test_a_former_members_queued_messages_are_dropped(
         (thread.id,),
     )
     workspace_id = (await cur.fetchone())["ws"]
-    assert await outbox.drop_former_member_steers(workspace_id, thread.user_id) == 1
+    assert await steers.drop_former_member_steers(workspace_id, thread.user_id) == 1
     assert (await _row(db_conn, mine))["payload"]["outcome"] == "dropped"
     for job_id in (kept, held):
         assert (await _row(db_conn, job_id))["status"] == "pending"
 
-    assert await outbox.drop_former_member_steers(workspace_id, other_member) == 2
+    assert await steers.drop_former_member_steers(workspace_id, other_member) == 2
     for job_id in (kept, held):
         row = await _row(db_conn, job_id)
         assert row["status"] == "done" and row["payload"]["outcome"] == "dropped"

@@ -30,17 +30,17 @@ from typing import (
     Optional,
 )
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers import ssh as ssh_provider
-from ptc_agent.core.sandbox.providers._ssh_authorized_key import authorized_key_line
-from ptc_agent.core.sandbox.providers._ssh_connect import not_connected_error
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers import ssh as ssh_provider
+from harness.core.sandbox.providers._ssh_authorized_key import authorized_key_line
+from harness.core.sandbox.providers._ssh_connect import not_connected_error
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
 from src.server.database.computer import (
     count_live_computers_of_kind,
     get_computer_for_workspace,
     get_computers_for_user,
 )
-from src.server.database.encryption import encryption_configured
+from src.config.encryption import encryption_configured
 from src.server.database.ssh_keys import (
     get_user_ssh_private_key,
     get_user_ssh_public_key,

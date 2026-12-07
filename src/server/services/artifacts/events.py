@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from src.server.database.artifacts import Artifact
 from src.server.database.artifacts.records import RecordKind
 from src.server.database.shared_workspaces import is_holder
-from src.server.services.thread_lifecycle_feed import EVENT_VERSION, publish_user_event
+from src.server.ports.thread_lifecycle_feed import EVENT_VERSION, publish_user_event
 from src.server.services.shared_workspaces.access import shared_org_of
 
 #: A comment changed: written, queued, sent, given back, answered or read.

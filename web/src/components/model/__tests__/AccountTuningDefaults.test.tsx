@@ -27,7 +27,7 @@ const server = vi.hoisted(() => {
   };
 });
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   getPreferences: server.getPreferences,
   updatePreferences: server.updatePreferences,
 }));

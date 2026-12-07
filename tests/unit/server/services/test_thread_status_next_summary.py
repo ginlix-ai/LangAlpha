@@ -8,9 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.agent.middleware.compaction.rebuild import LAST_ANSWER_KEY
-from ptc_agent.agent.middleware.runtime_context.frozen_prompt import STATE_SYSTEM_PIN
-from ptc_agent.agent.prompts import release
+from harness.agent.middleware.compaction.rebuild import LAST_ANSWER_KEY
+from harness.agent.middleware.runtime_context.frozen_prompt import STATE_SYSTEM_PIN
+from harness.agent.prompts import release
 from src.server.services import thread_status
 from src.server.utils import checkpoint_helpers
 
@@ -157,7 +157,7 @@ async def test_the_status_reads_the_checkpoint_after_the_run_it_shows_over(statu
 
 
 def _claude_code_values(at: float = 1_100.0) -> dict:
-    from ptc_agent.agent.claude_code.session import RULES_KEY
+    from harness.agent.claude_code.session import RULES_KEY
 
     return {RULES_KEY: {"threshold": THRESHOLD, "floor_tokens": 5_000, "cold_tokens": COLD, "at": at}}
 
@@ -200,7 +200,7 @@ async def test_a_claude_code_threads_session_is_replayed_from_its_checkpoints(mo
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.graph import START, StateGraph
 
-    from ptc_agent.agent.claude_code.runtime import ClaudeCodeState
+    from harness.agent.claude_code.runtime import ClaudeCodeState
 
     saver = InMemorySaver()
     graph = StateGraph(ClaudeCodeState).add_node("model", lambda state: {}).add_edge(START, "model").compile(checkpointer=saver)

@@ -14,13 +14,13 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-from ptc_agent.config import AgentConfig
-from ptc_agent.core.paths import WorkspaceLayout
-from ptc_agent.core.project_context import ProjectContext
-from ptc_agent.core.sandbox import assets as sandbox_assets
-from ptc_agent.core.sandbox.migration import LayoutMigrationError
-from ptc_agent.core.sandbox.runtime import RuntimeState, SandboxGoneError
-from ptc_agent.core.session import Session, SessionManager
+from harness.config import AgentConfig
+from harness.core.paths import WorkspaceLayout
+from harness.core.project_context import ProjectContext
+from harness.core.sandbox import assets as sandbox_assets
+from harness.core.sandbox.migration import LayoutMigrationError
+from harness.core.sandbox.runtime import RuntimeState, SandboxGoneError
+from harness.core.session import Session, SessionManager
 
 from src.server.database.computer import (
     DEFAULT_ROOT_DIR,
@@ -57,18 +57,18 @@ from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services import browser_settings, browser_view, toolset
 from src.server.services.computer_usage.events import note_start_path
 from src.server.services.computer_usage.causes import computer_cause
-from src.server.services.workspace_layout import (
-    held_workspace_layout,
+from src.server.ports.workspace_layout import (
     layout_from_binding,
     WorkspaceLayoutUnavailable,
 )
 from src.server.services.user_skills import sandbox_skill_sync_params
 
 from src.server.services.computer_manager._attach_only import refuse_start
+from src.server.services.computer_manager._folder_hold import held_workspace_layout
 from src.server.services.computer_manager._sync_turn import sync_turn
+from src.server.contracts.computer_errors import WorkspaceNotFound
 from src.server.services.computer_manager._types import (
     ComputerBinding,
-    WorkspaceNotFound,
     _PROJECTS_ATTACHED_CAP,
     _SEEDED_AGENT_MD,
 )

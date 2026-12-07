@@ -142,7 +142,7 @@ function useAppSource(app: AppDashboard | null): DashboardSource {
 }
 
 /**
- * A page kept on the server: the latest version, framed from LangAlpha with
+ * A page kept on the server: the latest version, framed from the app with
  * the computer off. A turn that changes its files cuts a new version, and the
  * grant lasts hours and is renewed, so nothing on screen waits on the computer.
  */
@@ -164,7 +164,7 @@ function usePageSource(page: PageDashboard | null): DashboardSource {
   const keep = useMutation({
     mutationFn: () => setKept(qc, artifactId, true),
     onError: (err) =>
-      toast({ variant: 'destructive', title: t('customDashboard:keepFailed'), description: apiErrorReason(err) ?? undefined }),
+      toast({ variant: 'destructive', title: t('customDashboard:keepFailed'), description: apiErrorReason(err, t) ?? undefined }),
   });
 
   const seq = record.data?.latest_seq ?? 0;

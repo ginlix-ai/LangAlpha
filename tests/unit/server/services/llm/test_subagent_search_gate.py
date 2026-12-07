@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from ptc_agent.agent.subagents.definition import SubagentDefinition
-from ptc_agent.agent.subagents.merge import ResolvedSubagents
+from harness.agent.subagents.definition import SubagentDefinition
+from harness.agent.subagents.merge import ResolvedSubagents
 from src.server.services.llm.capabilities import SearchGate, gate_search
 from src.server.services.llm.subagents import _gate_search
 from src.tools.web.manifest import CAPABILITY_SEARCH, CapabilitySpec, LevelSpec

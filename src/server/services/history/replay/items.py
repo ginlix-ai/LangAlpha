@@ -7,16 +7,14 @@ from typing import Any
 
 from src.server.contracts.run_times import run_completed_at
 from src.server.contracts.status import TERMINAL_STATUSES, unreachable_facts
-from src.server.contracts.turn_kinds import NOTIFICATION_QUERY_TYPES
+from src.server.contracts.turn_kinds import is_notification_type
 from src.server.database.provenance import provenance_row_to_event
 from src.server.services.history.replay import facts as replay_facts
 from src.server.services.history.replay import legacy
 from src.server.services.history.replay import stopped
 from src.server.services.history.replay.lanes import MAIN_LANE, agent_lane
 from src.server.services.runs.credit_usage import build_credit_usage_data
-from src.server.utils.error_sanitization import (
-    sanitize_error_text as _sanitize_error_text,
-)
+from src.utils.error_text import sanitize_error_text as _sanitize_error_text
 
 
 def _user_message_item(
@@ -32,10 +30,10 @@ def _user_message_item(
         "timestamp": query.get("created_at"),
         "metadata": query.get("metadata"),
     }
-    # Turns nobody typed: a system notification, or the wake a market
-    # target's notice or a wakeup started. The client draws them apart from
-    # user bubbles.
-    if query.get("type") in NOTIFICATION_QUERY_TYPES:
+    # Turns nobody typed: a report-back, a wake, or a type this server does
+    # not know (a pack's that no longer runs). The client draws them apart
+    # from user bubbles.
+    if is_notification_type(query.get("type")):
         payload["query_type"] = query["type"]
     if query.get("type") == "system":
         # A report-back's row is drawn from its query, and a live attach draws

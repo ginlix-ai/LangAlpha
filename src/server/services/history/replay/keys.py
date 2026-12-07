@@ -20,14 +20,14 @@ if TYPE_CHECKING:
     from src.server.services.history.replay.turn import Inputs
 
 # Bump to re-project every stored turn when its output changes for a reason
-# the digested sources below do not show (a ptc_agent helper's output).
+# the digested sources below do not show (a harness helper's output).
 LINES_VERSION = 1
 
 _HERE = Path(__file__).resolve().parent
 _SRC = _HERE.parents[3]
 
 # The package modules that decide what a turn's lines hold. The others decide
-# only whether and when lines are stored and read: the root (pairing, paging,
+# only whether and when lines are stored and read: pages (pairing, paging,
 # serving stored lines), cold (batching and stores), keys, errors, refresh,
 # and stubs (the fallback, whose lines are never stored).
 _PROJECTION_MODULES = (
@@ -55,18 +55,20 @@ def projection_sources() -> list[Path]:
             # Helpers that shape the projected text and payloads. The
             # sanitizer is here so a scrubbing fix reaches lines stored before
             # it, the credit payload so a field it hides stays hidden.
-            _SRC / "server/utils/error_sanitization.py",
-            _SRC / "server/utils/content_normalizer.py",
+            _SRC / "utils/error_text.py",
+            _SRC / "llms/content_normalizer.py",
             _SRC / "server/utils/text_phase.py",
             _SRC / "server/database/provenance.py",
             _SRC / "server/services/runs/credit_usage.py",
             _SRC / "server/contracts/status.py",
+            # The spellings status.py classifies with.
+            _SRC / "harness/agent/wire.py",
             _SRC / "server/contracts/run_times.py",
             _SRC / "server/contracts/turn_kinds.py",
             _SRC / "llms/content_utils.py",
             _SRC / "llms/token_counter.py",
             # The token_usage payload, built where the live emitter builds it.
-            _SRC / "ptc_agent/agent/middleware/compaction/usage_event.py",
+            _SRC / "harness/agent/middleware/compaction/usage_event.py",
         ]
     )
 

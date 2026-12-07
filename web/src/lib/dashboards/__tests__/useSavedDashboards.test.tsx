@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
   toasts: [] as { description?: unknown; title?: unknown; action?: ReactElement }[],
 }));
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   getPreferences: () =>
     mocks.readPending ? new Promise(() => {}) : Promise.resolve(structuredClone(mocks.server)),
   updatePreferences: (patch: { other_preference: Record<string, unknown> }) => {

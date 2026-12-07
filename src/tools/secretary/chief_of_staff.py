@@ -16,13 +16,13 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from langgraph.types import Command
 
+from harness.agent.middleware.preapproval import preapproved
 from src.llms.reasoning import DelegatedEffort
 from src.tools.secretary._commands import (
     HANDOFF_TOOL_NAME,
     InjectedToolCallId,
     error_command,
 )
-from src.tools.secretary.approvals import preapproved
 from src.tools.secretary.dispatch import dispatch
 
 

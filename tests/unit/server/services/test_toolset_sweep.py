@@ -10,7 +10,7 @@ from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import RuntimeState
+from harness.core.sandbox.runtime import RuntimeState
 from src.server.services import toolset
 from src.server.services import toolset_sweep as module
 from src.server.services.toolset_sweep import ToolsetSweeper

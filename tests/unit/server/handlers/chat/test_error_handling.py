@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import psycopg
 import pytest
 
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.runtime import (
     SandboxGoneError,
     SandboxHostUnavailableError,
     SandboxTransientError,

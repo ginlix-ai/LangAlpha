@@ -1,4 +1,4 @@
-// The sandbox layout is emitted from src/ptc_agent/core/paths.py: see
+// The sandbox layout is emitted from src/harness/core/paths.py: see
 // agentPaths.generated.ts. Re-exported here so callers keep one import.
 import {
   AGENT_MD_FILE,

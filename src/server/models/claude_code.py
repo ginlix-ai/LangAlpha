@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, SecretStr, StrictInt
 
-from ptc_agent.core.claude_code_clis import CLIS_MAX
+from harness.core.claude_code_clis import CLIS_MAX
 
 from src.llms.claude_code import PlanWindow
 

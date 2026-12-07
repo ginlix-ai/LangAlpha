@@ -40,7 +40,7 @@ _SETTLE_POLL_S = 0.2
 
 
 def _per_unit(name: str) -> float:
-    from src.utils.tracking.infrastructure_costs import INFRASTRUCTURE_PRICING
+    from src.server.services.infrastructure_costs import INFRASTRUCTURE_PRICING
 
     return float((INFRASTRUCTURE_PRICING.get(name) or {}).get("credits_per_use") or 0)
 
@@ -118,12 +118,13 @@ async def charge_owed(user_id: str, thread_id: str, workspace_id: str) -> None:
         take_owed,
     )
     from src.server.database.pool import get_db_connection
+    from src.server.services.egress.metering import STALE_HOLD_S
 
     try:
-        if not await has_owed(user_id):
+        if not await has_owed(user_id, stale_after_s=STALE_HOLD_S):
             return
         async with get_db_connection() as conn, conn.transaction():
-            rows = await take_owed(conn, user_id)
+            rows = await take_owed(conn, user_id, stale_after_s=STALE_HOLD_S)
             by_thread: dict[tuple[str, str], list[dict[str, Any]]] = {}
             for row in rows:
                 if row["thread_workspace_id"]:

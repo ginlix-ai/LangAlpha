@@ -10,8 +10,8 @@ import ipaddress
 
 import pytest
 
-from ptc_agent.core.sandbox.browser_runtime import host, protocol, proxy
-from ptc_agent.core.sandbox.browser_runtime.host import Host
+from harness.core.sandbox.browser_runtime import host, protocol, proxy
+from harness.core.sandbox.browser_runtime.host import Host
 
 OWN = ipaddress.ip_address("172.17.0.5")
 GATEWAY = ipaddress.ip_address("172.17.0.1")

@@ -30,6 +30,8 @@ from src.server.database import automation_executions as ex
 from src.server.database import ssh_tunnels as tunnels_db
 from src.server.database.runs import command_runs as cr
 from src.server.database.runs import outbox as ob
+from src.server.database.runs import notification_parking as parking_db
+from src.server.database.runs import steers as steers_db
 from src.server.database.runs import restart_resume as rr_db
 from src.server.database.runs.hook_jobs import RESTART_RESUME_HOOK
 
@@ -167,7 +169,7 @@ async def test_a_machine_back_within_the_week_keeps_its_parked_notifications(
     await machine.seen(timedelta(days=6))
     job = await _parked(test_db_pool, machine, "task_report_back")
 
-    await ob.close_for_lost_computers()
+    await parking_db.close_for_lost_computers()
 
     assert (await _job(test_db_pool, job))["status"] == "pending"
 
@@ -176,14 +178,14 @@ async def test_a_machine_gone_a_week_has_its_report_backs_closed(machine, test_d
     await machine.seen(timedelta(days=8))
     job = await _parked(test_db_pool, machine, "task_report_back")
 
-    closed = await ob.close_for_lost_computers()
+    closed = await parking_db.close_for_lost_computers()
 
     assert job in {str(r["hook_outbox_id"]) for r in closed}
     row = await _job(test_db_pool, job)
     assert row["status"] == "done"
     assert ob.AWAITS_COMPUTER not in row["payload"]
     # Closed once: a second sweep finds nothing of it.
-    assert job not in {str(r["hook_outbox_id"]) for r in await ob.close_for_lost_computers()}
+    assert job not in {str(r["hook_outbox_id"]) for r in await parking_db.close_for_lost_computers()}
 
 
 async def test_a_machine_gone_a_week_has_its_alerts_held_for_the_next_turn(
@@ -194,14 +196,19 @@ async def test_a_machine_gone_a_week_has_its_alerts_held_for_the_next_turn(
     await machine.seen(timedelta(days=8))
     job = await _parked(test_db_pool, machine, "market_target")
 
-    held = await ob.close_for_lost_computers()
+    held = await parking_db.close_for_lost_computers()
 
     assert job in {str(r["hook_outbox_id"]) for r in held}
     row = await _job(test_db_pool, job)
     assert (row["status"], row["waiting"]) == ("pending", True)
     assert row["payload"]["exhausted"] is True
     assert row["payload"][ob.AWAITS_COMPUTER] == machine.computer_id
-    assert job not in {str(r["hook_outbox_id"]) for r in await ob.close_for_lost_computers()}
+    assert job not in {str(r["hook_outbox_id"]) for r in await parking_db.close_for_lost_computers()}
+
+
+def _analyst(thread_id: str) -> dict:
+    """The analyst's thread as this build's enqueue writes it, under both names."""
+    return {"analyst_thread_id": thread_id, "ptc_thread_id": thread_id}
 
 
 async def test_a_machine_gone_a_week_releases_an_analysts_watch(machine, test_db_pool):
@@ -210,11 +217,11 @@ async def test_a_machine_gone_a_week_releases_an_analysts_watch(machine, test_db
     await machine.seen(timedelta(days=8))
     job = await _parked(
         test_db_pool, machine, "report_back",
-        payload={"ptc_thread_id": str(uuid.uuid4()), "dispatch_gen": 2},
+        payload={**_analyst(str(uuid.uuid4())), "dispatch_gen": 2},
         ordering_key=machine.thread_id,
     )
 
-    closed = await ob.close_for_lost_computers()
+    closed = await parking_db.close_for_lost_computers()
 
     assert {str(r["hook_outbox_id"]): r["status"] for r in closed}[job] == "done"
     async with test_db_pool.connection() as conn:
@@ -236,10 +243,10 @@ async def test_a_machine_gone_a_week_has_its_agents_steers_dropped(machine, test
     await machine.seen(timedelta(days=8))
     job = await _parked(
         test_db_pool, machine, "steer", payload=_AGENT_STEER,
-        ordering_key=ob.steer_ordering_key(machine.thread_id),
+        ordering_key=steers_db.steer_ordering_key(machine.thread_id),
     )
 
-    closed = await ob.close_for_lost_computers()
+    closed = await parking_db.close_for_lost_computers()
 
     assert job in {str(r["hook_outbox_id"]) for r in closed}
     row = await _job(test_db_pool, job)
@@ -264,7 +271,7 @@ async def test_the_steer_safety_net_leaves_a_steer_parked_for_its_computer(
         )
     job = await _parked(
         test_db_pool, machine, "steer", payload=_AGENT_STEER,
-        ordering_key=ob.steer_ordering_key(machine.thread_id),
+        ordering_key=steers_db.steer_ordering_key(machine.thread_id),
     )
 
     claimed = await ob.claim_outbox_jobs(limit=500)
@@ -293,7 +300,7 @@ async def test_a_machine_gone_a_week_leaves_a_job_whose_workspace_moved_to_the_r
     other = await create_computer(machine.user_id, name="cloud", status="running")
     await _bind(test_db_pool, machine.workspace_id, str(other["computer_id"]))
     try:
-        closed = await ob.close_for_lost_computers()
+        closed = await parking_db.close_for_lost_computers()
 
         assert report not in {str(r["hook_outbox_id"]) for r in closed}
         assert (await _job(test_db_pool, report))["status"] == "pending"
@@ -312,15 +319,15 @@ async def test_a_job_whose_workspace_moved_off_its_computer_is_released(
     report = await _parked(test_db_pool, machine, "task_report_back")
     steer = await _parked(
         test_db_pool, machine, "steer", payload=_AGENT_STEER,
-        ordering_key=ob.steer_ordering_key(machine.thread_id),
+        ordering_key=steers_db.steer_ordering_key(machine.thread_id),
     )
     try:
-        released = {str(r["hook_outbox_id"]) for r in await ob.release_for_reachable_computers()}
+        released = {str(r["hook_outbox_id"]) for r in await parking_db.release_for_reachable_computers()}
         assert not {report, steer} & released
 
         other = await create_computer(machine.user_id, name="cloud", status="running")
         await _bind(test_db_pool, machine.workspace_id, str(other["computer_id"]))
-        released = {str(r["hook_outbox_id"]) for r in await ob.release_for_reachable_computers()}
+        released = {str(r["hook_outbox_id"]) for r in await parking_db.release_for_reachable_computers()}
 
         assert {report, steer} <= released
         row = await _job(test_db_pool, report)
@@ -357,11 +364,11 @@ async def test_an_analysts_report_back_waits_on_the_thread_it_reports_to(
     try:
         job = await _parked(
             test_db_pool, machine, "report_back",
-            payload={"ptc_thread_id": analyst_thread},
+            payload=_analyst(analyst_thread),
             ordering_key=machine.thread_id, thread_id=analyst_thread,
         )
 
-        released = {str(r["hook_outbox_id"]) for r in await ob.release_for_reachable_computers()}
+        released = {str(r["hook_outbox_id"]) for r in await parking_db.release_for_reachable_computers()}
 
         assert job not in released
         assert (await _job(test_db_pool, job))["waiting"] is True
@@ -617,18 +624,18 @@ async def test_a_home_job_its_stand_in_runs_is_released_with_the_machine_away(
     home_wake = await _parked(test_db_pool, machine, "wakeup_fire", thread_id=home_thread)
     other_wake = await _parked(test_db_pool, machine, "wakeup_fire")
     try:
-        released = {str(r["hook_outbox_id"]) for r in await ob.release_for_reachable_computers()}
+        released = {str(r["hook_outbox_id"]) for r in await parking_db.release_for_reachable_computers()}
         assert not {home_wake, other_wake} & released
 
         # One being retired takes no stand-in.
         await create_computer(machine.user_id, kind="daytona", name="old", status="running",
                               provider_ref="sb-old", config={"retire_when_empty": True})
-        released = {str(r["hook_outbox_id"]) for r in await ob.release_for_reachable_computers()}
+        released = {str(r["hook_outbox_id"]) for r in await parking_db.release_for_reachable_computers()}
         assert not {home_wake, other_wake} & released
 
         await create_computer(machine.user_id, kind="daytona", name="cloud", status="running",
                               provider_ref=f"sb-{uuid.uuid4().hex[:8]}")
-        released = {str(r["hook_outbox_id"]) for r in await ob.release_for_reachable_computers()}
+        released = {str(r["hook_outbox_id"]) for r in await parking_db.release_for_reachable_computers()}
         assert home_wake in released
         assert other_wake not in released
     finally:
@@ -710,7 +717,7 @@ async def test_home_work_waits_while_owed_files_keep_the_stand_in_on_a_failed_co
         assert await _parked_verdict(execution_id) is None
         assert await ex.release_parked_execution(execution_id) is False
         assert home_wake not in {
-            str(r["hook_outbox_id"]) for r in await ob.release_for_reachable_computers()
+            str(r["hook_outbox_id"]) for r in await parking_db.release_for_reachable_computers()
         }
 
         # Given up, the files are no longer owed but are still only there.
@@ -731,7 +738,7 @@ async def test_home_work_waits_while_owed_files_keep_the_stand_in_on_a_failed_co
         )
         assert (await _parked_verdict(execution_id))["stand_in"] is True
         assert home_wake in {
-            str(r["hook_outbox_id"]) for r in await ob.release_for_reachable_computers()
+            str(r["hook_outbox_id"]) for r in await parking_db.release_for_reachable_computers()
         }
     finally:
         async with test_db_pool.connection() as conn:
@@ -1208,7 +1215,7 @@ async def test_a_restarts_resume_past_its_ttl_is_released_with_the_machine_away(
             (RESTART_RESUME_TTL.total_seconds() + 60, stale),
         )
 
-    released = {str(r["hook_outbox_id"]) for r in await ob.release_for_reachable_computers()}
+    released = {str(r["hook_outbox_id"]) for r in await parking_db.release_for_reachable_computers()}
 
     assert stale in released and fresh not in released
     assert (await _job(test_db_pool, stale))["waiting"] is False
@@ -1222,7 +1229,7 @@ async def test_a_machine_gone_a_week_leaves_a_restarts_resume_to_its_executor(
     await machine.seen(timedelta(days=8))
     job = await _parked(test_db_pool, machine, RESTART_RESUME_HOOK, payload={"run_id": str(uuid.uuid4())})
 
-    assert job not in {str(r["hook_outbox_id"]) for r in await ob.close_for_lost_computers()}
+    assert job not in {str(r["hook_outbox_id"]) for r in await parking_db.close_for_lost_computers()}
     assert (await _job(test_db_pool, job))["status"] == "pending"
 
 

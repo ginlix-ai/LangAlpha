@@ -22,7 +22,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from ptc_agent.core.sandbox import path_locks
+from harness.core.sandbox import path_locks
 
 logger = logging.getLogger(__name__)
 

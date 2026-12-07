@@ -21,14 +21,16 @@ import { openAfterStamp } from './consoleHandOff';
 import {
   isPersonalizationSnoozed,
   subscribePersonalizationSnooze,
-} from '@/pages/Dashboard/hooks/useOnboarding';
+} from './personalizationBanner';
 import { useOnboardingPrefs } from './useOnboardingPrefs';
 import { useFirstTurnThread } from './useFirstTurnThread';
 import { useThisMacTask } from './useThisMacTask';
-import { shouldAutoOpenWelcome } from './welcome/autoOpen';
+import { openingPathFor } from '@/lib/appRoutes';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { WELCOME_PATH, isLegacyOnboardingSearch, legacyOnboardingTarget } from './welcome/paths';
+import { welcomeFor } from './registry/welcome';
 import { readMirror, type OnboardingMirror } from './mirror';
-import { ANNOUNCEMENTS, DEPLOYED_INTROS, DEPLOYED_TASKS, GETTING_STARTED_TASKS } from './registry';
+import { ANNOUNCEMENTS, announcementsFor, deployedIntrosFor, deployedTasksFor, tasksFor } from './registry';
 import { unseenReleases, latestReleaseVersion } from './engine/whatsNew';
 import {
   useOnboardingOrchestrator,
@@ -130,6 +132,15 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   const routeLoading = useOnboardingRoute().kind === 'loading';
   const isLoading = prefsLoading || routeLoading;
   const isLoaded = prefsLoaded && !routeLoading;
+  // What a pack the server does not run would offer (its flow, intros, tasks
+  // and news) is left out, as in a build without it.
+  const offered = useServerPacks();
+  const welcomeFlow = welcomeFor(offered);
+  const announcements = announcementsFor(offered);
+  const deployedIntros = deployedIntrosFor(offered);
+  const deployedTasks = deployedTasksFor(offered);
+  const allTasks = tasksFor(offered);
+  const opening = openingPathFor(offered);
 
   // Synchronous, read once the user resolves: anti-flash suppression source
   // for page intros. The mirror is keyed per user, so the read waits for the
@@ -149,7 +160,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<OnboardingPhase>('idle');
   const [activeIntroId, setActiveIntroId] = useState<string | null>(null);
 
-  const unseen = useMemo(() => unseenReleases(prefs, ANNOUNCEMENTS), [prefs]);
+  const unseen = useMemo(() => unseenReleases(prefs, announcements), [prefs, announcements]);
 
   // Stamp first-run once prefs resolve, so brand-new users start "caught up"
   // (page intros, not a What's-New backlog). It waits for the account too.
@@ -185,9 +196,9 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   }
   const firstRun = firstRunRead?.userId === userId ? firstRunRead.firstRun : null;
 
-  // A new account's first visit opens the welcome flow over the dashboard,
-  // once. Any visit to the flow this session counts as that once, so leaving
-  // it for the dashboard before the user row catches up cannot reopen it.
+  // A new account's first visit opens the welcome flow, once, where the pack
+  // that adds it says. Any visit to the flow this session counts as that once,
+  // so leaving it before the user row catches up cannot reopen it.
   // The guard holds the account it was set for, for the same in-place switch
   // as `firstRun`: another account signing in gets a first visit of its own.
   const welcomeOpenedForRef = useRef<string | null>(null);
@@ -199,8 +210,8 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       welcomeOpenedForRef.current = user.user_id;
       return;
     }
-    if (welcomeOpenedForRef.current === user.user_id || firstRun === null) return;
-    const open = shouldAutoOpenWelcome({
+    if (!welcomeFlow || welcomeOpenedForRef.current === user.user_id || firstRun === null) return;
+    const open = welcomeFlow.autoOpen({
       pathname,
       firstRun,
       onboardingCompleted: user.onboarding_completed === true,
@@ -211,13 +222,15 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     if (!open) return;
     welcomeOpenedForRef.current = user.user_id;
     navigate(WELCOME_PATH, { replace: true });
-  }, [pathname, firstRun, user, prefs.welcomeSkippedAt, navigate]);
+  }, [welcomeFlow, pathname, firstRun, user, prefs.welcomeSkippedAt, navigate]);
 
-  // The brokerage sheet this flow replaced opened on `?onboarding=connect`;
-  // a link or a sign-in from an older build still lands there.
+  // The brokerage sheet the welcome flow replaced opened on
+  // `?onboarding=connect`; a link or a sign-in from an older build still lands
+  // there. Without the flow it goes to the opening page.
   useEffect(() => {
-    if (isLegacyOnboardingSearch(search)) navigate(legacyOnboardingTarget(search), { replace: true });
-  }, [search, navigate]);
+    if (!isLegacyOnboardingSearch(search)) return;
+    navigate(welcomeFlow ? legacyOnboardingTarget(search) : opening, { replace: true });
+  }, [welcomeFlow, opening, search, navigate]);
 
   // First intro for the current route that nothing (server, mirror, session)
   // has recorded as seen. The mirror only suppresses — never triggers.
@@ -232,7 +245,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   const mirror = mirrorRef.current ?? null;
   const mirrorReady = mirrorRef.current !== undefined;
   const eligibleIntro = mirrorReady && !isMobile
-    ? (DEPLOYED_INTROS.find(
+    ? (deployedIntros.find(
         (intro) =>
           intro.matchRoute(pathname) &&
           prefs.pageIntrosSeen[intro.id] == null &&
@@ -242,8 +255,8 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     : null;
 
   const activeIntro = useMemo(
-    () => DEPLOYED_INTROS.find((intro) => intro.id === activeIntroId) ?? null,
-    [activeIntroId]
+    () => deployedIntros.find((intro) => intro.id === activeIntroId) ?? null,
+    [deployedIntros, activeIntroId]
   );
 
   const dismissPageIntro = useCallback(() => {
@@ -266,10 +279,10 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   }, [activeIntroId]);
 
   const acknowledgeWhatsNew = useCallback(() => {
-    const latest = latestReleaseVersion(ANNOUNCEMENTS);
+    const latest = latestReleaseVersion(announcements);
     if (latest) setLastSeenReleaseVersion(latest);
     setPhase('idle');
-  }, [setLastSeenReleaseVersion]);
+  }, [announcements, setLastSeenReleaseVersion]);
 
   // An intro must not outlive its page: browser back/forward or a programmatic
   // redirect can change the route under an open intro. Close WITHOUT marking
@@ -321,37 +334,37 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   // conversation, which the getting-started list stays out of too.
   const { firstTurn, welcome: inWelcomeChat } = useFirstTurnThread(pathname, state);
 
-  // Reactive snooze: snoozing the dashboard banner fires an event; without it
-  // the provider wouldn't re-render and the dashboard intro would stay
-  // suppressed until some unrelated navigation.
+  // Reactive snooze: snoozing the welcome banner fires an event; without it
+  // the provider wouldn't re-render and the intro of the page holding the
+  // banner would stay suppressed until some unrelated navigation.
   const personalizationSnoozed = useSyncExternalStore(
     subscribePersonalizationSnooze,
     isPersonalizationSnoozed
   );
 
   // Suppress while onboarding owns the screen: the welcome flow, a new chat's
-  // first turn (the welcome flow's among them), and the dashboard while its
-  // banner offers the flow (unless snoozed). Read off `onboarding_completed`
-  // alone, as the banner is: `personalization_completed` means the user has a
-  // key of their own.
+  // first turn (the welcome flow's among them), and a page while its banner
+  // offers the flow (unless snoozed). Read off `onboarding_completed` alone, as
+  // the banner is: `personalization_completed` means the user has a key of
+  // their own.
   const onboardingCompleted = user?.onboarding_completed === true;
   const suppress =
     firstTurn ||
     pathname === WELCOME_PATH ||
     isLegacyOnboardingSearch(search) ||
-    (!onboardingCompleted && pathname === '/dashboard' && !personalizationSnoozed);
+    (!onboardingCompleted && welcomeFlow !== null && welcomeFlow.holdsBanner(pathname) && !personalizationSnoozed);
 
   // Getting-started: auto-complete route-visit tasks. markTaskDone owns the
   // once-per-task guard, so a refused write is not re-sent on the prefs
   // identities its rollback and refetch produce.
   useEffect(() => {
     if (isLoading) return;
-    for (const task of DEPLOYED_TASKS) {
+    for (const task of deployedTasks) {
       if (!task.visitRoute?.(pathname, search)) continue;
       if (prefs.gettingStartedDoneAt[task.id] != null) continue;
       markTaskDone(task.id);
     }
-  }, [isLoading, pathname, search, prefs, markTaskDone]);
+  }, [deployedTasks, isLoading, pathname, search, prefs, markTaskDone]);
 
   // Derived signals. The workspace probe is its own lightweight query (limit:1
   // keys its own cache entry, distinct from the gallery's limit:20), and it and
@@ -373,17 +386,17 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // Every task, not only this app's: the desktop app stamps the task to get
     // it, which only a browser's list shows.
-    for (const task of GETTING_STARTED_TASKS) {
+    for (const task of allTasks) {
       // A saved profile is read live from the user row, so a reset un-checks it.
       if (!task.doneWhen || task.doneWhen === 'onboardingCompleted' || !signals[task.doneWhen]) continue;
       if (prefs.gettingStartedDoneAt[task.id] == null) markTaskDone(task.id);
     }
-  }, [signals, prefs, markTaskDone]);
+  }, [allTasks, signals, prefs, markTaskDone]);
 
   const gettingStarted = useMemo<GettingStartedState>(() => {
     // This Mac's task shows where this Mac can be a computer, and stays once done.
-    const offered = DEPLOYED_TASKS.filter((def) => def.offeredOn !== 'thisMac' || thisMac.offered || stamped(def.id));
-    const tasks = offered.map((def) => ({
+    const shown = deployedTasks.filter((def) => def.offeredOn !== 'thisMac' || thisMac.offered || stamped(def.id));
+    const tasks = shown.map((def) => ({
       def,
       done:
         def.doneWhen === 'onboardingCompleted'
@@ -404,7 +417,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       dismiss: dismissGettingStarted,
       completeTask: markTaskDone,
     };
-  }, [prefs, onboardingCompleted, signals, thisMac.offered, isLoading, inWelcomeChat, dismissGettingStarted, markTaskDone]);
+  }, [deployedTasks, prefs, onboardingCompleted, signals, thisMac.offered, isLoading, inWelcomeChat, dismissGettingStarted, markTaskDone]);
 
   const { progress } = useOnboardingProgress({ enabled: !!INTEGRATIONS_URL });
   const setupRan = !!progress?.setup_completed_at;

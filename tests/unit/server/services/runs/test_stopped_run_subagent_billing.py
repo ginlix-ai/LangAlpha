@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )
 from src.server.database.runs.lifecycle import FinalizeResult
@@ -34,7 +34,7 @@ from src.server.services.runs.sse_producer import RunSSEProducer
 from src.server.services.runs.teardown import StopTeardown
 
 USAGE_SERVICE = "src.server.services.persistence.usage.UsagePersistenceService"
-REGISTRY = "ptc_agent.agent.middleware.background_subagent.registry"
+REGISTRY = "harness.agent.middleware.background_subagent.registry"
 COORDINATOR = "src.server.services.runs.coordinator.RunCoordinator"
 FINALIZATION = "src.server.services.runs.finalization"
 READER = "src.server.services.history.reader.CheckpointHistoryReader"
@@ -690,7 +690,7 @@ class TestTheStopBillsWhateverTheTeardownMeets:
                  AsyncMock(return_value={"state": "already_terminal"}),
              ), \
              patch(
-                 "src.server.database.runs.outbox.list_returned_steers",
+                 "src.server.database.runs.steers.list_returned_steers",
                  AsyncMock(return_value=[]),
              ), \
              patch(

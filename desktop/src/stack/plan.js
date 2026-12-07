@@ -194,11 +194,11 @@ function parseDbUrl(given) {
   const name = rawDatabase(raw) || decodeURIComponent(url.username)
   // The server and its migrations put the name into connection URLs as it is,
   // where `?` ends it and `%` starts an escape, so they would reach another
-  // database than the one the revision check reads.
+  // database than the one named.
   if (/[?%]/.test(name)) throw new Error(`LANGALPHA_DESKTOP_PG_URL names the database "${name}"; a name with ? or % is not supported`)
   return {
-    // An IPv6 address keeps its brackets: the server builds connection URLs from
-    // DB_HOST, and the revision check, which passes it alone, takes them off.
+    // An IPv6 address keeps its brackets: the server and its migrations build
+    // connection URLs from DB_HOST, where an address needs them.
     host,
     port: Number(url.port) || 5432,
     user: decodeURIComponent(url.username),
@@ -321,31 +321,16 @@ function majorMismatchMessage(found, bundled) {
   return `Your data folder was created by PostgreSQL ${found}. ${direction} Nothing was changed. Install the app version you had before to keep using this data.`
 }
 
-/**
- * Exits 3, naming them, when the database stands at a revision this tree's
- * migrations do not have. That is data a newer release migrated, and `alembic
- * upgrade` would only fail on it partway with "Can't locate revision".
- */
-const REVISION_CHECK = `
-import os, sys
-import psycopg
-from alembic.config import Config
-from alembic.script import ScriptDirectory
+/** Every chain to its head: the base's, then each pack's on disk. */
+const MIGRATE_ARGS = ['-m', 'src.packs.migrate', 'upgrade']
 
-known = {r.revision for r in ScriptDirectory.from_config(Config("alembic.ini")).walk_revisions()}
-with psycopg.connect(
-    host=os.environ["DB_HOST"].strip("[]"), port=os.environ["DB_PORT"], user=os.environ["DB_USER"],
-    password=os.environ["DB_PASSWORD"], dbname=os.environ["DB_NAME"],
-    sslmode=os.environ.get("DB_SSLMODE", "disable"),
-) as conn:
-    if conn.execute("select to_regclass('alembic_version')").fetchone()[0] is None:
-        sys.exit(0)
-    found = [row[0] for row in conn.execute("select version_num from alembic_version")]
-unknown = [rev for rev in found if rev not in known]
-if unknown:
-    print(" ".join(unknown))
-    sys.exit(3)
-`
+/**
+ * Exits 3, printing each one, when the base's chain or a pack's stands at a
+ * revision this tree does not have. That is data a newer release migrated, and
+ * an upgrade would only fail on it partway with "Can't locate revision". It
+ * reads only, and a database with no version table has none to name.
+ */
+const REVISION_CHECK_ARGS = ['-m', 'src.packs.migrate', 'unknown']
 const UNKNOWN_REVISION_EXIT = 3
 
 const NEWER_DATA_MESSAGE = 'Your data was last opened by a newer version of LangAlpha, which updated it in ways this version does not know. Install that version or a later one to keep using it.'
@@ -413,6 +398,6 @@ module.exports = {
   PG_USER, PG_DB, USUAL_PATH, SERVER_STOP_GRACE_SECONDS,
   layoutOf, dataPathsOf, stepsFor, initdbArgs, postgresArgs, valkeyConf, serverArgs,
   baseEnv, backendEnv, parseDbUrl, parsePidFile, classifyLock, dataDirState, majorMismatchMessage,
-  REVISION_CHECK, UNKNOWN_REVISION_EXIT, NEWER_DATA_MESSAGE, dataNoteText, dataAfterFailedMigration,
+  MIGRATE_ARGS, REVISION_CHECK_ARGS, UNKNOWN_REVISION_EXIT, NEWER_DATA_MESSAGE, dataNoteText, dataAfterFailedMigration,
   looksLikeBindFailure, healthAnswered, nextRestart, dotenvsAbove,
 }

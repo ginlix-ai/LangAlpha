@@ -17,9 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.core.sandbox._shared import _internal_package_uploads
-from ptc_agent.core.sandbox.browser_runtime import install, protocol
-from ptc_agent.core.sandbox.toolset_runtime import cli, converge, units
+from harness.core.sandbox._shared import _internal_package_uploads
+from harness.core.sandbox.browser_runtime import install, protocol
+from harness.core.sandbox.toolset_runtime import cli, converge, units
 
 _ROOT = Path(__file__).resolve().parents[4]
 _PACKAGE = Path(units.__file__).parent
@@ -1362,7 +1362,7 @@ def test_the_runtime_ships_beside_the_browsers():
 
 
 def test_the_browser_looks_for_the_policy_where_the_table_puts_it():
-    from ptc_agent.core.sandbox.browser_runtime import protocol
+    from harness.core.sandbox.browser_runtime import protocol
 
     (policy,) = (u for u in units.load().units if u["name"] == "chrome-policy")
     assert policy["expose"] == [protocol.CHROME_POLICY_FILE]

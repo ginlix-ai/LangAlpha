@@ -18,7 +18,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from ptc_agent.config.agent import CredentialPayer, Payer
+from harness.config.agent import CredentialPayer, Payer
 from src.config import settings as app_settings
 from src.llms.claude_code import is_claude_code_model
 from src.llms.llm import LLM as LLMFactory

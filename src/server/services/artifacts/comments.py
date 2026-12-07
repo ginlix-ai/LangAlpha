@@ -13,7 +13,7 @@ rendered message, which is what a reader is shown in its place: the note and
 each comment's pin and words, and what the agent's guidance for them says
 (``guidance``). The turn's input message keeps it too (``stamp_send``), since
 the agent is told that guidance once while it is in view rather than in every
-message (``ptc_agent/agent/middleware/comment_guidance.py``).
+message (``harness/agent/middleware/comment_guidance.py``).
 """
 
 from __future__ import annotations
@@ -22,23 +22,29 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple, get_args
 
 from fastapi import HTTPException
-from ptc_agent.core.paths import drive_comment_folder, drive_file_path
+from harness.core.paths import drive_comment_folder, drive_file_path
 
 from src.server.database import artifacts as artifacts_db
 from src.server.database.artifacts import ClaimedComment
 from src.server.database.artifacts.records import RecordKind
-from src.server.models.chart_layer import element_label, layer_number, point_text
+from harness.agent.wire import GuidancePart
 from src.server.models.chat import (
     ChatMessage,
     ChatRequest,
     ContentItem,
-    GuidancePart,
     ShownComment,
     ShownSend,
+)
+from src.server.services.artifacts import anchors
+from src.server.services.artifacts.anchors import (
+    FilePlace,
+    Parts,
+    attr,
+    data,
+    picture_line,
 )
 from src.server.services.artifacts.events import publish_comment_change
 
@@ -66,15 +72,6 @@ _ANCHOR_FIELDS = (
     ("suffix", "after"),
     ("detail", "detail"),
 )
-
-
-@dataclass(frozen=True)
-class FilePlace:
-    """Where the turn's file tools reach a workspace's files: the path before
-    a comment's own, and the computer to name when it is not Home's."""
-
-    prefix: str
-    computer: str | None = None
 
 
 async def chief_of_staff_places(
@@ -107,29 +104,16 @@ async def chief_of_staff_places(
     return places
 
 
-def _data(text: Any) -> str:
-    """Text placed inside the message's blocks, unable to close one."""
-    return str(text).replace("<", "&lt;")
-
-
-def _attr(text: str) -> str:
-    return _data(text).replace('"', "&quot;")
-
-
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def _text(value: Any) -> str | None:
-    return _data(value.strip()) if isinstance(value, str) and value.strip() else None
-
-
-#: The guidance parts the tags written so far call for.
-_Parts = set[GuidancePart]
+    return data(value.strip()) if isinstance(value, str) and value.strip() else None
 
 
 def _render_area(
-    anchor: dict[str, Any], _place: FilePlace | None, _parts: _Parts
+    anchor: dict[str, Any], _place: FilePlace | None, _parts: Parts
 ) -> list[str]:
     """An area: its label, then each element listed, as an element anchor
     names one, and how many more it held."""
@@ -160,13 +144,13 @@ def _sheet(anchor: dict[str, Any]) -> str | None:
 
 
 def _render_cells(
-    anchor: dict[str, Any], _place: FilePlace | None, _parts: _Parts
+    anchor: dict[str, Any], _place: FilePlace | None, _parts: Parts
 ) -> list[str]:
     """Cells: the sheet, the ranges together, and their values in that order,
     one per range, so a range that showed nothing still holds its place."""
     lines = ['<anchor kind="cells">']
     if sheet := _sheet(anchor):
-        lines.append(f"<sheet>{_data(sheet)}</sheet>")
+        lines.append(f"<sheet>{data(sheet)}</sheet>")
     ranges = [
         (name, _text(r.get("values")))
         for r in anchor.get("ranges") or []
@@ -182,7 +166,7 @@ def _render_cells(
 
 
 def _render_generic(
-    anchor: dict[str, Any], _place: FilePlace | None, _parts: _Parts
+    anchor: dict[str, Any], _place: FilePlace | None, _parts: Parts
 ) -> list[str]:
     kind = anchor.get("kind")
     lines = [f'<anchor kind="{kind}">' if kind in _ANCHOR_KINDS else "<anchor>"]
@@ -201,21 +185,8 @@ def _fraction(value: float) -> str:
     return f"{value:.3f}".rstrip("0").rstrip(".")
 
 
-def _picture_line(picture: str, place: FilePlace | None, parts: _Parts) -> str:
-    """A picture made for the agent, named under the place it is opened from
-    (``_pictures_place``), as a ``<file>`` is under its workspace's folder."""
-    prefix = place.prefix if place else ""
-    parts.add("pictures")
-    if place and place.computer:
-        parts.add("computer")
-        opening = f'<picture computer="{_attr(place.computer)}">'
-    else:
-        opening = "<picture>"
-    return f"{opening}{_data(prefix + picture)}</picture>"
-
-
 def _render_region(
-    anchor: dict[str, Any], place: FilePlace | None, parts: _Parts
+    anchor: dict[str, Any], place: FilePlace | None, parts: Parts
 ) -> list[str]:
     """Boxes on an image or a PDF's pages, each with the words the page shows
     inside it and the picture written for it, named as the comment's
@@ -243,92 +214,46 @@ def _render_region(
         if quote := _text(box.get("quote")):
             lines.append(f"<quote>{quote}</quote>")
         if picture := box.get("picture"):
-            lines.append(_picture_line(picture, place, parts))
+            lines.append(picture_line(picture, place, parts))
     lines.append("</anchor>")
     return lines if len(lines) > 2 else []
 
 
-def _chart_point(mark: dict[str, Any]) -> str:
-    return _data(point_text(mark["price"], mark["time"]))
-
-
-def _chart_element(mark: dict[str, Any]) -> str:
-    return _data(
-        element_label(
-            mark["element_kind"],
-            mark.get("element_type"),
-            mark.get("element_id"),
-            mark.get("element_name"),
-        )
-    )
-
-
-def _render_chart(
-    anchor: dict[str, Any], place: FilePlace | None, parts: _Parts
-) -> list[str]:
-    """A chart's marks in the order picked, in the layers' own terms: times
-    as the chart's exchange writes them, points as ``price @time``, elements
-    named as the layer read-back names them."""
-    lines = ['<anchor kind="chart">']
-    for mark in anchor.get("marks") or []:
-        if not isinstance(mark, dict):
-            continue
-        kind = mark.get("type")
-        if kind == "region":
-            low, high = layer_number(mark["low"]), layer_number(mark["high"])
-            span = f"{mark['start']} to {mark['end']}, price {low} to {high}"
-            lines.append(f"<region>{_data(span)}</region>")
-            if picture := mark.get("picture"):
-                lines.append(_picture_line(picture, place, parts))
-        elif kind == "point":
-            lines.append(f"<point>{_chart_point(mark)}</point>")
-        elif kind == "element":
-            lines.append(
-                f'<layer id="{_attr(mark["layer"])}">'
-                f"{_data(mark.get('layer_title') or '')}</layer>"
-            )
-            lines.append(f"<element>{_chart_element(mark)}</element>")
-            lines.append(f"<at>{_chart_point(mark)}</at>")
-    lines.append("</anchor>")
-    return lines if len(lines) > 2 else []
-
-
-#: Each takes the file's place too, since a box's picture is named as its
-#: <file> is, and the parts its tags call for.
-_RENDERERS: dict[
-    str, Callable[[dict[str, Any], FilePlace | None, _Parts], list[str]]
-] = {
+#: The base kinds with a renderer of their own; the rest of
+#: ``anchors.BASE_KINDS`` and any kind nothing words read as the generic one.
+_RENDERERS: dict[str, anchors.AnchorRenderer] = {
     "area": _render_area,
     "cells": _render_cells,
     "region": _render_region,
-    "chart": _render_chart,
 }
 
 
 def _render_anchor(
-    anchor: dict[str, Any], place: FilePlace | None, parts: _Parts
+    anchor: dict[str, Any], place: FilePlace | None, parts: Parts
 ) -> list[str]:
-    return _RENDERERS.get(anchor.get("kind"), _render_generic)(anchor, place, parts)
+    kind = anchor.get("kind")
+    render = _RENDERERS.get(kind) or anchors.renderer(kind) or _render_generic
+    return render(anchor, place, parts)
 
 
 def _render_file(
-    comment: ClaimedComment, place: FilePlace | None, parts: _Parts
+    comment: ClaimedComment, place: FilePlace | None, parts: Parts
 ) -> str:
     if comment.kind == "chart":
         # A chart is named by its id wherever the turn runs; only its
         # pictures are files.
         parts.add("chart")
-        return f"<chart>{_data(comment.place)}</chart>"
+        return f"<chart>{data(comment.place)}</chart>"
     if comment.kind == "drive":
-        return f"<file>{_data(drive_file_path(comment.place))}</file>"
+        return f"<file>{data(drive_file_path(comment.place))}</file>"
     if place is None:
-        return f"<file>{_data(comment.place)}</file>"
+        return f"<file>{data(comment.place)}</file>"
     if place.computer:
         parts.add("computer")
-        opening = f'<file computer="{_attr(place.computer)}">'
+        opening = f'<file computer="{attr(place.computer)}">'
     else:
         opening = "<file>"
-    return f"{opening}{_data(place.prefix + comment.place)}</file>"
+    return f"{opening}{data(place.prefix + comment.place)}</file>"
 
 
 def _pictures_place(comment: ClaimedComment, place: FilePlace | None) -> FilePlace | None:
@@ -341,7 +266,7 @@ def _pictures_place(comment: ClaimedComment, place: FilePlace | None) -> FilePla
 
 
 def _render_comment(
-    comment: ClaimedComment, place: FilePlace | None, parts: _Parts
+    comment: ClaimedComment, place: FilePlace | None, parts: Parts
 ) -> str:
     lines = [
         f'<comment id="{comment.comment_id}" number="{comment.number}">',
@@ -354,9 +279,9 @@ def _render_comment(
         lines.append("<earlier>")
         for author, body in comment.earlier[-_EARLIER_MESSAGES:]:
             tag = "you" if author == "agent" else "user"
-            lines.append(f"<{tag}>{_data(_clip(body, _EARLIER_CHARS))}</{tag}>")
+            lines.append(f"<{tag}>{data(_clip(body, _EARLIER_CHARS))}</{tag}>")
         lines.append("</earlier>")
-    lines.append(f"<message>{_data(chr(10).join(comment.delivered))}</message>")
+    lines.append(f"<message>{data(chr(10).join(comment.delivered))}</message>")
     lines.append("</comment>")
     return "\n".join(lines)
 
@@ -389,7 +314,7 @@ def render_message(
     ``places`` is given on a Chief of Staff turn, which works from Home: each
     file is then named by the path its file tools take from there.
     """
-    found: _Parts = set()
+    found: Parts = set()
     blocks = "\n\n".join(
         _render_comment(c, _place(c, places), found) for c in claimed
     )
@@ -595,7 +520,7 @@ class CommentSendScope:
         # refused send should not cost a title call.
         self._made_thread = await make_thread()
         self._row_ensured = True
-        from src.server.services import drive
+        from src.server.services.drive import service as drive
 
         claim = await artifacts_db.claim_comments(
             user_id=self._owner_id,

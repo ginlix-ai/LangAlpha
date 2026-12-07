@@ -107,7 +107,7 @@ describe('useChatMessages: a hidden opener', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockCreateThread.mockResolvedValue({
-      thread_id: 'thread-new', workspace_id: 'ws-test', thread_index: 0, title: TITLE, msg_type: 'ptc',
+      thread_id: 'thread-new', workspace_id: 'ws-test', thread_index: 0, title: TITLE, msg_type: 'agent',
     });
     // Reset, not just cleared: a queued once-implementation a failed test
     // left behind would answer the next test's first send.

@@ -23,7 +23,7 @@ def drop_in(tmp_path, monkeypatch):
     root.mkdir()
     monkeypatch.setattr(
         "src.server.services.user_skills.validate.host_skill_dirs",
-        lambda *a: [root],
+        lambda *a, **k: [root],
     )
     return root
 
@@ -44,8 +44,9 @@ class TestTheListingIsReadEveryTime:
         assert "late" in _reserved_skill_names(str(drop_in))
 
     def test_the_registry_half_is_still_cached(self):
-        # Module-level Python, so it cannot change under a running process
-        # and is the one part worth memoizing.
+        # Python and the parts installed where the process started, so it
+        # cannot change under a running process and is the one part worth
+        # memoizing.
         assert _registered_skill_names() is _registered_skill_names()
 
 

@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@/config/brand';
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -5,10 +6,7 @@ import { Button } from '@/components/ui/button';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { APP_ENTRY_PATH, isPlatformMode } from '@/config/hostMode';
-// Named for the ink, not the theme: logo.svg is drawn in white for a dark page,
-// logo-dark.svg in near-black for a light one.
-import logoOnDark from '../../assets/img/logo.svg';
-import logoOnLight from '../../assets/img/logo-dark.svg';
+import { logoOnDark, logoOnLight } from '@/config/brandAssets';
 
 interface ShareUnavailableProps {
   /** `unavailable` is the uniform 404; `membersOnly` a signed-out visitor of a
@@ -46,7 +44,7 @@ export default function ShareUnavailable({ variant = 'unavailable', onRetry }: S
       className="flex flex-col items-center justify-center min-h-screen gap-4 px-4 text-center"
       style={{ backgroundColor: 'var(--color-bg-page)' }}
     >
-      <img src={logo} alt="LangAlpha" className="h-8 opacity-60" />
+      <img src={logo} alt={BRAND_NAME} className="h-8 opacity-60" />
       <h1 className="text-lg font-semibold title-font" style={{ color: 'var(--color-text-primary)' }}>
         {variant === 'failed' ? t('shareLink.loadFailedTitle')
           : variant === 'membersOnly' ? t('shareLink.membersOnlyTitle') : t('shareLink.unavailableTitle')}

@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { BarChart3, CalendarSearch, Plus, Sun, TrendingUp, X, type LucideIcon } from 'lucide-react';
-import type { IntroVisualId } from '../../registry';
+import type { BaseIntroVisualId } from '../../registry';
 import {
   ALERT_INSTRUCTION,
   BRIEF_INSTRUCTION,
@@ -657,4 +657,4 @@ export const automationScenes = {
   automationAsk: askScene,
   automationFeed: { Scene: AutomationFeed, length: FEED.length, anchor: 'left' },
   automationDelivery: { Scene: AutomationDelivery, length: DLV.length, anchor: 'right' },
-} satisfies Partial<Record<IntroVisualId, IntroScene>>;
+} satisfies Partial<Record<BaseIntroVisualId, IntroScene>>;

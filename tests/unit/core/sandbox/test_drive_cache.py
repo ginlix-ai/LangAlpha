@@ -15,15 +15,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.core.sandbox.livefs_runtime import drive_cache, drive_fetch, drive_holds, drive_readahead, drive_tree
-from ptc_agent.core.sandbox.livefs_runtime.drive_cache import GRACE_S, Cache
-from ptc_agent.core.sandbox.livefs_runtime.drive_effects import Effects
-from ptc_agent.core.sandbox.livefs_runtime.drive_fetch import Fetcher
-from ptc_agent.core.sandbox.livefs_runtime.drive_ops import DriveFS
-from ptc_agent.core.sandbox.livefs_runtime.drive_readahead import ReadAhead
-from ptc_agent.core.sandbox.livefs_runtime.drive_reads import Reads
-from ptc_agent.core.sandbox.livefs_runtime.drive_source import Gone
-from ptc_agent.core.sandbox.livefs_runtime.drive_tree import Entry, Space
+from harness.core.sandbox.livefs_runtime import drive_cache, drive_fetch, drive_holds, drive_readahead, drive_tree
+from harness.core.sandbox.livefs_runtime.drive_cache import GRACE_S, Cache
+from harness.core.sandbox.livefs_runtime.drive_effects import Effects
+from harness.core.sandbox.livefs_runtime.drive_fetch import Fetcher
+from harness.core.sandbox.livefs_runtime.drive_ops import DriveFS
+from harness.core.sandbox.livefs_runtime.drive_readahead import ReadAhead
+from harness.core.sandbox.livefs_runtime.drive_reads import Reads
+from harness.core.sandbox.livefs_runtime.drive_source import Gone
+from harness.core.sandbox.livefs_runtime.drive_tree import Entry, Space
 
 MiB = 1 << 20
 
@@ -691,7 +691,7 @@ def test_files_finished_from_parts_keep_to_the_open_descriptor_cap(tmp_path, mon
 def test_a_fresh_link_is_not_the_old_one_when_the_shared_refresh_failed():
     """Two readers need a new link; the first to ask fails: the second asks
     itself rather than taking the link both were refused."""
-    from ptc_agent.core.sandbox.livefs_runtime import drive_source
+    from harness.core.sandbox.livefs_runtime import drive_source
 
     asked = threading.Event()
     release = threading.Event()
@@ -746,7 +746,7 @@ def test_a_delete_answered_after_a_newer_version_arrived_keeps_it():
 def test_a_cursor_only_batch_brings_the_usage_statfs_reads():
     """A purge or a sweep's trim moves the cursor with no entry behind it and
     frees room, which ``statfs`` answers from the usage the feed last gave."""
-    from ptc_agent.core.sandbox.livefs_runtime.drive_sync import Sync
+    from harness.core.sandbox.livefs_runtime.drive_sync import Sync
 
     taken = []
     sync = object.__new__(Sync)

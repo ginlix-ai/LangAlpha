@@ -22,8 +22,9 @@ const { alive, appSenderWindow, gatedIpc } = require('./sender')
 
 /**
  * `host` is what main owns: `mainWindow()`, `showMain(url?)`,
- * `openInitialWindow()`, `route(url)` (a navigation out of the menu bar page)
- * and `recordFacts(win)`. `commands` is commands.js's, `settings` the settings
+ * `openInitialWindow()`, `route(url)` (a navigation out of the menu bar page),
+ * `recordFacts(win)` and `packs()` (what the app's page offers, null until it
+ * says; packItems.js). `commands` is commands.js's, `settings` the settings
  * service, `lifecycle` lifecycle.js's.
  */
 function createGlance({ traits, settings, commands, lifecycle, store, host, timers }) {
@@ -35,6 +36,7 @@ function createGlance({ traits, settings, commands, lifecycle, store, host, time
     menuTemplate: () => trayMenuTemplate(settings.get(), {
       traits,
       appName: config.appName,
+      packs: host.packs(),
       actions: {
         showGlance: () => show(),
         showMain: () => host.showMain(),
@@ -90,6 +92,7 @@ function createGlance({ traits, settings, commands, lifecycle, store, host, time
     onGlance: () => show(),
     onOpen: openAppPath,
     badge: () => settings.get().badge,
+    packs: host.packs,
   })
 
   /** The icon follows the setting; the window does not. */
@@ -196,6 +199,11 @@ function createGlance({ traits, settings, commands, lifecycle, store, host, time
     keepRunningInTray,
     isOpenAsWindow: menubar.isOpenAsWindow,
     drawBadge: attention.drawBadge,
+    /** The packs the app offers changed: the menus that list a pack's items follow. */
+    packsChanged: () => {
+      tray.update()
+      attention.packsChanged()
+    },
     installUserTasks: attention.installUserTasks,
     // The quit is certain: the icon goes, and its rotation and refresh with it.
     // Not before: a quit a page can still cancel must not leave a running app

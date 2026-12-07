@@ -4,7 +4,7 @@ import pytest
 
 from src.server.database.drive.keys import MAX_PATH_BYTES, MAX_SEGMENT_BYTES, check
 from src.server.database.drive.trash import _roots, beside
-from src.server.services.drive import DriveError
+from src.server.services.drive.service import DriveError
 
 
 def test_a_file_goes_beside_with_a_number_before_its_extension():

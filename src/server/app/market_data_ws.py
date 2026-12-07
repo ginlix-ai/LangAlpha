@@ -10,7 +10,7 @@ WS ticks are also written into the Redis OHLCV cache so that REST
 reads always reflect near-real-time data (WS-fed cache).
 
 The entire router is only registered when ``LANGALPHA_DATA_ENABLED`` is
-true (i.e. ``LANGALPHA_DATA_WS_URL`` is set) — see ``setup.py``.
+true (i.e. ``LANGALPHA_DATA_URL`` is set): see ``src/packs/finance/pack.py``.
 """
 
 import asyncio
@@ -33,7 +33,7 @@ from src.server.services.cache._ohlcv_envelope import (
 from src.server.services.cache._series_cache_core import spawn_bg_task
 from src.server.services.market_data_feed import MarketDataFeed, to_protocol_record
 from src.utils.cache.redis_cache import get_cache_client
-from src.utils.market_hours import current_trading_date
+from src.packs.finance.market_hours import current_trading_date
 from src.observability import (
     safe_add,
     safe_record,
@@ -248,7 +248,7 @@ async def _backfill_from_rest(
             else:
                 merged = data
 
-            from src.utils.market_hours import current_market_phase
+            from src.packs.finance.market_hours import current_market_phase
             phase = current_market_phase()
             instrument_key, schema = _series_ids(symbol, market, cache_interval)
             # The merged base is REST data — declare its real publisher so

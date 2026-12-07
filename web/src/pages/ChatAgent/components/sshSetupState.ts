@@ -54,7 +54,7 @@ function requestErrorText(err: unknown, t: Translate): string {
   if (invalid) return invalid;
   const raw = apiErrorDetail(err);
   if (typeof raw === 'string' && raw) return raw;
-  return apiErrorDetailMessage(err) ?? t('computer.ssh.error.generic', 'Could not connect. Try again.');
+  return apiErrorDetailMessage(err, t) ?? t('computer.ssh.error.generic', 'Could not connect. Try again.');
 }
 
 /**
@@ -288,7 +288,7 @@ export function useSshSetup(
         const detail = apiErrorObject(err);
         const limit = sshLimitMessage(err, t);
         const code = !limit && typeof detail?.code === 'string' ? detail.code : null;
-        const message = limit ?? (code ? (apiErrorDetailMessage(err) ?? '') : requestErrorText(err, t));
+        const message = limit ?? (code ? (apiErrorDetailMessage(err, t) ?? '') : requestErrorText(err, t));
         const retryAfter = typeof detail?.retry_after === 'number' ? detail.retry_after : undefined;
         setProbeFailure({ code, message, target, username: target.username, os: null, retryAfter });
       },

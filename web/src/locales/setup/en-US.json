@@ -217,7 +217,7 @@
     "tag": {
       "claude_code": "Claude Code",
       "subscription_or_key": "Subscription or key",
-      "langalpha_models": "LangAlpha's models",
+      "langalpha_models": "{{brand}}'s models",
       "serverModels": "This server's models",
       "cloud": "Cloud computer",
       "serverComputer": "This server's computer",
@@ -232,11 +232,11 @@
       "default": "Default"
     },
     "use": {
-      "title": "How will you use LangAlpha?",
+      "title": "How will you use {{brand}}?",
       "lead": "Two questions. Your answers pick the setup steps that follow, and you can change both later.",
       "modelsLabel": "Which models do you want to use?",
       "claudeCode": "Your Claude plan, with Claude Code",
-      "claudeCodeDesc": "Pro or Max. Claude Code runs on your plan, with LangAlpha's tools.",
+      "claudeCodeDesc": "Pro or Max. Claude Code runs on your plan, with {{brand}}'s tools.",
       "subscription": "Another subscription or an API key",
       "subscriptionDesc": "ChatGPT, Grok, a coding plan, or a key from any provider.",
       "anyKey": "+ any API key",
@@ -246,7 +246,7 @@
       "serverComputer": "On a computer this server runs",
       "serverComputerDesc": "Keeps working when your computer is off.",
       "thisComputer": "On this computer",
-      "thisComputerDesc": "Runs while this computer is awake and LangAlpha is open.",
+      "thisComputerDesc": "Runs while this computer is awake and {{brand}} is open.",
       "hostedPitch": "Need it working while your computer is off? LangAlpha.ai runs it in the cloud, with nothing to set up.",
       "hostedApp": "Get the LangAlpha.ai app",
       "hostedCompare": "Hosted or self-hosted?",
@@ -257,8 +257,8 @@
     },
     "computer": {
       "title": "Connect your computer",
-      "leadClaudeCode": "Claude Code and your tasks run here. LangAlpha signs in as the account you choose.",
-      "lead": "Your tasks run here. LangAlpha signs in as the account you choose.",
+      "leadClaudeCode": "Claude Code and your tasks run here. {{brand}} signs in as the account you choose.",
+      "lead": "Your tasks run here. {{brand}} signs in as the account you choose.",
       "macDesktop": "Pair this Mac, and Home and new workspaces go on it.",
       "continueOnMac": "Continue on your Mac",
       "pairThisMac": "Pair this Mac",
@@ -266,17 +266,17 @@
       "onlineNote": "Home lives on the computer you connect, and your turns run there, so it needs to be on and online while they run.",
       "onlineNoteNamed": "Home lives on {{name}}, and your turns run there, so it needs to be on and online while they run.",
       "noBackupNote": "Without backup, this computer can't be your primary computer, so Home and new workspaces go on a cloud computer.",
-      "macUpdateApp": "Update the LangAlpha app to pair this Mac."
+      "macUpdateApp": "Update the {{brand}} app to pair this Mac."
     },
     "ssh": {
       "title": "Add a computer over SSH",
-      "lead": "The script lets LangAlpha sign in, and reports where to reach the computer. This page ticks off each step."
+      "lead": "The script lets {{brand}} sign in, and reports where to reach the computer. This page ticks off each step."
     },
     "model": {
       "tokenTitle": "Add your Claude setup token",
-      "tokenForComputer": "For {{name}}. The token stays on that computer, and LangAlpha doesn't keep it.",
-      "tokenForCloud": "For your cloud computer. LangAlpha keeps it encrypted and uses it only to run Claude Code for your threads.",
-      "tokenForServer": "For the computers this server runs. LangAlpha keeps it encrypted and uses it only to run Claude Code for your threads.",
+      "tokenForComputer": "For {{name}}. The token stays on that computer, and {{brand}} doesn't keep it.",
+      "tokenForCloud": "For your cloud computer. {{brand}} keeps it encrypted and uses it only to run Claude Code for your threads.",
+      "tokenForServer": "For the computers this server runs. {{brand}} keeps it encrypted and uses it only to run Claude Code for your threads.",
       "replaceToken": "Replace token",
       "planOutNote": "When your Claude plan runs out, Claude Code turns wait for it to reset, unless you choose otherwise in Settings. Nothing runs on another model.",
       "subTitle": "Connect your subscription or key",
@@ -303,13 +303,13 @@
       "why": {
         "strongest": "Highest intelligence rating of your models.",
         "strongestFastest": "Highest intelligence rating of your models, and the fastest of those.",
-        "deployment": "The default for LangAlpha's models.",
+        "deployment": "The default for {{brand}}'s models.",
         "claudeCode": "A good fit for any Claude plan.",
         "fastestBackground": "Fastest of your other models, which is what background work needs.",
         "onlyBackground": "Your only model that can run background work.",
-        "deploymentBackground": "The background default for LangAlpha's models.",
+        "deploymentBackground": "The background default for {{brand}}'s models.",
         "claudeCodeBackground": "Claude Code runs conversations only, so background work runs on {{model}}.",
-        "claudeCodeCreditsBackground": "Claude Code runs conversations only, so background work runs on {{model}}, a LangAlpha model that uses your credits."
+        "claudeCodeCreditsBackground": "Claude Code runs conversations only, so background work runs on {{model}}, a {{brand}} model that uses your credits."
       },
       "settingUp": {
         "title": "Setting you up",
@@ -329,26 +329,26 @@
     "get": {
       "title": "Continue on your Mac",
       "lead": "The Mac app pairs your Mac in one step, and the rest of setup carries on there.",
-      "step1": "Get the LangAlpha app for Mac",
+      "step1": "Get the {{brand}} app for Mac",
       "download": "Get the Mac app",
       "step2": "Open it and sign in as {{email}}",
       "step2Unnamed": "Open it and sign in with the same account",
       "step3": "Pair this Mac and finish setup there, in a few clicks"
     },
     "waiting": {
-      "title": "Finish setup in the LangAlpha app on your Mac",
+      "title": "Finish setup in the {{brand}} app on your Mac",
       "lead": "Sign in with the same account. The app picks up from here.",
       "artOs": "macOS",
       "artStatus": "Waiting for the app",
-      "artLabel": "Your Mac, waiting for the LangAlpha app",
+      "artLabel": "Your Mac, waiting for the {{brand}} app",
       "live": "Waiting for you to sign in to the app on your Mac…"
     },
     "moved": {
       "title": "Setup moved to your Mac",
-      "lead": "You're finishing setup in the LangAlpha app on {{name}}.",
-      "leadUnnamed": "You're finishing setup in the LangAlpha app on your Mac.",
+      "lead": "You're finishing setup in the {{brand}} app on {{name}}.",
+      "leadUnnamed": "You're finishing setup in the {{brand}} app on your Mac.",
       "yourMac": "Your Mac",
-      "open": "Setup is open in the LangAlpha app",
+      "open": "Setup is open in the {{brand}} app",
       "note": "This tab moves to your first chat when you finish on the Mac. You can also close it."
     },
     "continueHere": "Continue here instead"
@@ -356,8 +356,8 @@
   "thisMac": {
     "kicker": "After sign-in",
     "ask": {
-      "title": "Use this Mac with LangAlpha?",
-      "lead": "Pair it, and LangAlpha can run your tasks here.",
+      "title": "Use this Mac with {{brand}}?",
+      "lead": "Pair it, and {{brand}} can run your tasks here.",
       "leadHome": "Pair it, and Home and new workspaces go on this Mac."
     },
     "art": {
@@ -367,7 +367,7 @@
     "point": {
       "run": "Your tasks and Claude Code can run on this Mac, with no size limit.",
       "closed": "It works whether or not the app is open, while the Mac is awake and online.",
-      "off": "Turn it off any time from the LangAlpha menu."
+      "off": "Turn it off any time from the {{brand}} menu."
     },
     "account": "The agent can run commands and change files as {{account}}, the macOS account you're using now.",
     "accountUnnamed": "The agent can run commands and change files as the macOS account you're using now.",
@@ -378,8 +378,8 @@
     },
     "step": {
       "on": "Remote control turned on",
-      "loginItems": "Allow LangAlpha in Login Items",
-      "loginItemsDetail": "macOS held back the part of LangAlpha that keeps your Mac reachable. Allow it once.",
+      "loginItems": "Allow {{brand}} in Login Items",
+      "loginItemsDetail": "macOS held back the part of {{brand}} that keeps your Mac reachable. Allow it once.",
       "loginItemsPath": "System Settings → General → Login Items",
       "pairing": "Pairing",
       "pairingDetail": "Pairing… {{elapsed}}. If it doesn't finish in 80 seconds, we'll say so here and you can try again."

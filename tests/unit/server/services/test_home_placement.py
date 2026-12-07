@@ -177,7 +177,7 @@ def _start(away, *, retry=False):
 
 
 def _away():
-    from ptc_agent.agent.middleware.runtime_context import HomeAway
+    from harness.agent.middleware.runtime_context import HomeAway
 
     return HomeAway(STAND_IN, "mac-1", "MacBook Pro", "cloud-1", "Cloud computer", at="t")
 

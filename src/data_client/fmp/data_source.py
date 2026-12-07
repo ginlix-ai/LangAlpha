@@ -310,7 +310,7 @@ class FMPDataSource:
         user_id: str | None = None,
     ) -> dict[str, Any]:
         """Derive market status from current time (FMP has no dedicated endpoint)."""
-        from src.utils.market_hours import current_market_phase
+        from src.packs.finance.market_hours import current_market_phase
 
         phase = current_market_phase()
         return {

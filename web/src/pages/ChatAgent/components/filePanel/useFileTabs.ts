@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as z from 'zod/mini';
-import { INTERVALS } from '@/lib/bars/chartConstants';
-import { readTypedTicker } from '@/lib/marketUtils';
 import { userLocalStorage } from '@/lib/userStorage';
 import type { FileLocation } from '../../utils/fileLocation';
-import { isValidUuid } from '../../utils/uuid';
 import { freshStrips, tabsStorageKey, threadTabsStorageKey } from './freshStrips';
 import { drivePathKey } from '@/pages/Drive/drivePaths';
 import type { DriveLocation } from '@/lib/driveLinks';
-import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN, type ChartTabSpec, type DriveTabSpec, type PreviewSpec, type ToolTabSpec } from './types';
+import { packTabKind } from './tabKinds';
+import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN, type BaseTabKind, type DriveTabSpec, type PreviewSpec, type TabKindName, type ToolTabSpec } from './types';
 
 /**
  * What one tab shows. The empty tab is the panel's landing surface and its
@@ -39,6 +37,9 @@ import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN, type ChartTabSpec, type DriveTabSpe
  * computer's browser. All but status are kept across reloads like a file; status
  * depends on a watch that may be over by then, so it is not. A browser tab that
  * comes back only looks: it starts nothing.
+ *
+ * A pack's tab holds its kind's name and what the kind says it shows (`spec`),
+ * which only that kind reads (`tabKinds`).
  */
 type TabBody =
   | { kind: 'empty' }
@@ -67,12 +68,21 @@ type TabBody =
     /** How the agent started the server, so a restored tab can restart an idle port. */
     command?: string;
   }
-  | { kind: 'chart'; symbol: string; timeframe: string; workspaceId?: string }
+  | { kind: 'pack'; packKind: string; spec: object }
   | ({ kind: 'drive'; preview: boolean } & DriveTabSpec)
   | ({ kind: 'tool'; preview: boolean } & ToolTabSpec)
   | { kind: 'sources'; preview: boolean; messageId: string };
 
 export type FileTab = { id: string } & TabBody;
+
+// BASE_TAB_KINDS lists every kind above but `pack`, and nothing else.
+true satisfies ([Exclude<Exclude<TabBody['kind'], 'pack'>, BaseTabKind>] extends [never] ? true : false);
+true satisfies ([Exclude<BaseTabKind, TabBody['kind']>] extends [never] ? true : false);
+
+/** The kind a tab is sized and named by: its own, or the one a pack's tab names. */
+export function tabKindName(tab: FileTab): TabKindName {
+  return tab.kind === 'pack' ? tab.packKind : tab.kind;
+}
 
 /**
  * What a tab showed before something took its place, and what it showed
@@ -95,6 +105,14 @@ const MAX_HISTORY = 50;
 const EPHEMERAL_KINDS = ['tool', 'sources', 'status'] as const satisfies readonly FileTab['kind'][];
 type EphemeralKind = (typeof EPHEMERAL_KINDS)[number];
 type PersistableTab = Exclude<FileTab, { kind: 'empty' | EphemeralKind }>;
+
+function isPersistable(tab: FileTab): tab is PersistableTab {
+  if (tab.kind === 'pack') {
+    const kind = packTabKind(tab.packKind);
+    return !!kind && !kind.ephemeral;
+  }
+  return tab.kind !== 'empty' && !(EPHEMERAL_KINDS as readonly string[]).includes(tab.kind);
+}
 
 /** The kinds with one tab each, reopened by focusing it. */
 type SingletonKind = 'settings' | 'memory' | 'memo' | 'status' | 'browser';
@@ -142,18 +160,13 @@ interface TabsState {
 /** A strip before it is tied to a key. */
 type StripBody = Omit<TabsState, 'key'>;
 
-const DEFAULT_TIMEFRAME = '1day';
-
-/** The intervals the chart toolbar can actually show and request bars for. */
-const INTERVAL_KEYS = new Set(INTERVALS.map(({ key }) => key));
-
 // The stored strip is names only: a file tab is its path, a preview tab its
-// port (the signed URL it runs on is short-lived and never stored), a chart
-// its symbol. Unknown keys are dropped, so entries written before a field
-// existed still load. A kind with no schema here (tool, sources, status) is
-// never written and, should one turn up, dropped on read: its body is a
-// transcript record that a reload replays under a new identity, or a watch
-// that has ended.
+// port (the signed URL it runs on is short-lived and never stored), a pack's
+// tab what its kind stores. Unknown keys are dropped, so entries written before
+// a field existed still load. A kind with no schema here (tool, sources,
+// status) and none a pack registers is never written and, should one turn up,
+// dropped on read: its body is a transcript record that a reload replays under
+// a new identity, a watch that has ended, or a kind this build does not carry.
 // One schema per kind, looked up by the entry's own `kind`, rather than a
 // discriminated union: the union is the one zod feature nothing on the first
 // load uses, and pulling it in charges the entry chunk for a lazy panel.
@@ -188,34 +201,22 @@ const persistedTabSchemas = {
     previewPath: z.optional(z.string()),
     command: z.optional(z.string()),
   }),
-  chart: z.object({
-    kind: z.literal('chart'),
-    // A tab whose symbol is not a ticker is dropped like any other entry this
-    // build cannot read; a blank one would open every request on a blank name.
-    symbol: z.pipe(
-      z.string(),
-      z.transform((v, ctx) => {
-        const ticker = readTypedTicker(v);
-        if (!ticker) { ctx.issues.push({ code: 'custom', message: 'not a ticker', input: v }); return z.NEVER; }
-        return ticker;
-      }),
-    ),
-    // An interval this build does not carry has no toolbar label and asks the
-    // bars endpoint for a bucket it does not serve, so a restored tab would
-    // come back blank rather than on the daily view.
-    timeframe: z.catch(z.string().check(z.refine((v) => INTERVAL_KEYS.has(v))), DEFAULT_TIMEFRAME),
-    // A workspace gone or never an id would be asked for on every open.
-    workspaceId: z.catch(z.optional(z.string().check(z.refine(isValidUuid))), undefined),
-  }),
 };
 type PersistedTabKind = keyof typeof persistedTabSchemas;
 type PersistedTab = { [K in PersistedTabKind]: z.infer<(typeof persistedTabSchemas)[K]> }[PersistedTabKind];
+type StoredPackTab = Extract<TabBody, { kind: 'pack' }>;
 
-function parsePersistedTab(entry: unknown): PersistedTab | null {
+function parsePersistedTab(entry: unknown): PersistedTab | StoredPackTab | null {
   const kind = typeof entry === 'object' && entry !== null ? (entry as { kind?: unknown }).kind : undefined;
-  if (typeof kind !== 'string' || !Object.hasOwn(persistedTabSchemas, kind)) return null;
-  const parsed = persistedTabSchemas[kind as PersistedTabKind].safeParse(entry);
-  return parsed.success ? parsed.data : null;
+  if (typeof kind !== 'string') return null;
+  if (Object.hasOwn(persistedTabSchemas, kind)) {
+    const parsed = persistedTabSchemas[kind as PersistedTabKind].safeParse(entry);
+    return parsed.success ? parsed.data : null;
+  }
+  const pack = packTabKind(kind);
+  if (!pack || pack.ephemeral) return null;
+  const spec = pack.parse(entry as Readonly<Record<string, unknown>>);
+  return spec ? { kind: 'pack', packKind: kind, spec } : null;
 }
 
 /** More tabs than fit any strip is a corrupt or hostile store; the excess is dropped, not fatal. */
@@ -232,42 +233,6 @@ export { tabsStorageKey, threadTabsStorageKey };
 let nextId = 0;
 const newId = () => `t${++nextId}`;
 
-/** A broad index, for a chart opened before any symbol has been asked for. */
-export const DEFAULT_CHART_SYMBOL = 'SPY';
-
-/** Per workspace, like the strip: the last chart looked at is about that workspace's companies. */
-export function lastChartStorageKey(workspaceId: string): string {
-  return `filePanel.lastChart.${workspaceId}`;
-}
-
-/**
- * What a chart opened with no symbol shows: the last one looked at in this
- * workspace, else the default. Charts are switched in place, so the first
- * frame only has to be something worth looking at while the ticker is typed.
- * A strip that is not stored reads nothing, the same as it writes nothing.
- */
-export function lastChartSymbol(workspaceId: string, { persist = true }: { persist?: boolean } = {}): string {
-  if (!persist || !workspaceId) return DEFAULT_CHART_SYMBOL;
-  try {
-    return readTypedTicker(userLocalStorage.getItem(lastChartStorageKey(workspaceId)) ?? '') ?? DEFAULT_CHART_SYMBOL;
-  } catch {
-    return DEFAULT_CHART_SYMBOL;
-  }
-}
-
-function rememberChartSymbol(workspaceId: string, symbol: string): void {
-  if (!workspaceId) return;
-  try { userLocalStorage.setItem(lastChartStorageKey(workspaceId), symbol); } catch { /* not worth failing over */ }
-}
-
-/**
- * The ticker as a tab knows it, or null for anything the persisted schema
- * would drop on reload, so a tab and its restored copy never disagree.
- */
-function chartTicker(symbol: string): string | null {
-  return readTypedTicker(symbol);
-}
-
 function emptyTab(): FileTab {
   return { id: newId(), kind: 'empty' };
 }
@@ -282,11 +247,12 @@ function withKind(raw: unknown): unknown {
   return raw && typeof raw === 'object' && !('kind' in raw) ? { ...raw, kind: 'file' } : raw;
 }
 
-function revive(t: PersistedTab): FileTab {
+function revive(t: PersistedTab | StoredPackTab): FileTab {
   return t.kind === 'file' ? { id: newId(), ...t, location: null, locationSeq: 0 } : { id: newId(), ...t };
 }
 
-function toPersisted({ id: _id, ...body }: PersistableTab): PersistedTab {
+function toPersisted({ id: _id, ...body }: PersistableTab): PersistedTab | Record<string, unknown> {
+  if (body.kind === 'pack') return { kind: body.packKind, ...packTabKind(body.packKind)?.store(body.spec) };
   if (body.kind === 'drive') {
     const { tab: _tab, version: _version, against: _against, ask: _ask, ...place } = body.loc;
     return { ...body, loc: place };
@@ -297,7 +263,7 @@ function toPersisted({ id: _id, ...body }: PersistableTab): PersistedTab {
 }
 
 function serialize({ tabs, activeId }: StripBody): string {
-  const named = tabs.filter((t): t is PersistableTab => t.kind !== 'empty' && !(EPHEMERAL_KINDS as readonly string[]).includes(t.kind));
+  const named = tabs.filter(isPersistable);
   // -1 when the empty tab is active, so the strip comes back parked on it.
   // A tab that is not stored comes back on the stored one before it, else
   // the first, else parked: what it showed is gone with the transcript.
@@ -380,13 +346,26 @@ function bodyOf({ id: _id, ...body }: FileTab): TabBody {
   return body;
 }
 
-/** Whether two bodies are the same thing to show, the rule that keeps one tab per file, port, symbol or call. */
+/**
+ * Whether a pack's tab shows a view: the one tab of a singleton kind, else
+ * the tab whose `id` is that view. A kind nothing registers shows nothing.
+ */
+function showsPackView(body: TabBody, packKind: string, view: string): boolean {
+  if (body.kind !== 'pack' || body.packKind !== packKind) return false;
+  const kind = packTabKind(packKind);
+  return !!kind && (kind.singleton === true || kind.id(body.spec) === view);
+}
+
+/** Whether two bodies are the same thing to show, the rule that keeps one tab per file, port, view or call. */
 function sameView(a: TabBody, b: TabBody): boolean {
   switch (a.kind) {
     case 'empty': return false;
     case 'file': return b.kind === 'file' && b.path === a.path;
     case 'preview': return b.kind === 'preview' && b.port === a.port;
-    case 'chart': return b.kind === 'chart' && b.symbol === a.symbol;
+    case 'pack': {
+      const kind = packTabKind(a.packKind);
+      return !!kind && showsPackView(b, a.packKind, kind.id(a.spec));
+    }
     case 'drive': return b.kind === 'drive' && drivePlaceKey(a.loc) === drivePlaceKey(b.loc);
     case 'tool': return b.kind === 'tool' && b.toolCallId === a.toolCallId;
     case 'sources': return b.kind === 'sources' && b.messageId === a.messageId;
@@ -574,7 +553,7 @@ function closeIn(state: TabsState, id: string): TabsState {
  * strip is held under the chat, so it outlives this mount.
  *
  * `persist: false` keeps a strip in memory for the life of the mount: it reads
- * and writes nothing, including the last chart symbol. Its identity still
+ * and writes nothing, nor tells a pack's kind the views picked. Its identity still
  * follows the real workspace, so it is rebuilt when the panel is pointed at
  * another one rather than showing the first workspace's tabs under the
  * second's id.
@@ -741,50 +720,49 @@ export function useFileTabs(
   }, []);
 
   /**
-   * One tab per symbol: asking for GOOGL again comes back to the GOOGL tab. A
-   * re-open that names an interval moves the chart there; one that does not
-   * leaves the tab on whatever interval it was last looked at on. The
-   * workspace is the ask's each time, so the tab draws the annotations the
-   * card that opened it was about.
+   * One tab per view of a pack's kind: an ask for a view a tab shows comes
+   * back to that tab, which the kind remakes as the ask says. An ask the kind
+   * cannot show, or of a kind nothing registers, opens nothing.
    */
-  const openChart = useCallback(({ symbol, timeframe, workspaceId: chartWorkspaceId }: ChartTabSpec) => {
-    const ticker = chartTicker(symbol);
-    if (!ticker) return;
-    if (persist) rememberChartSymbol(workspaceId, ticker);
-    setState((prev) => place(prev, (t) => t.kind === 'chart' && t.symbol === ticker, (existing) => ({
-      kind: 'chart',
-      symbol: ticker,
-      timeframe: timeframe ?? (existing?.kind === 'chart' ? existing.timeframe : DEFAULT_TIMEFRAME),
-      ...(chartWorkspaceId && { workspaceId: chartWorkspaceId }),
+  const openTab = useCallback((packKind: string, ask: object) => {
+    const kind = packTabKind(packKind);
+    const view = kind?.viewOf(ask) ?? null;
+    if (!kind || view === null) return;
+    if (persist) kind.picked?.(view, workspaceId);
+    setState((prev) => place(prev, (t) => showsPackView(t, packKind, view), (existing) => ({
+      kind: 'pack',
+      packKind,
+      spec: kind.open(ask, existing?.kind === 'pack' ? existing.spec : null),
     })));
   }, [workspaceId, persist]);
 
+  /** Keeps a pack's tab on its view with what the reader changed there. */
+  const updateTab = useCallback((id: string, spec: object) => {
+    setState((prev) => patchIn(prev, id, (t) => (t.kind === 'pack' ? { ...t, spec } : t)));
+  }, []);
+
   /**
-   * Point a chart tab at another symbol, keeping its place in the strip and
-   * its interval. If another tab already shows that symbol the two fold into
-   * one, so the symbol rule holds without the user closing anything.
+   * Point a pack's tab at another view, keeping its place in the strip. If
+   * another tab already shows that view the two fold into one, the switched
+   * tab's spec winning since the switch is the reader's, so one tab per view
+   * holds without the user closing anything.
    */
-  const retargetChart = useCallback((id: string, symbol: string) => {
-    const ticker = chartTicker(symbol);
-    if (!ticker) return;
-    if (persist) rememberChartSymbol(workspaceId, ticker);
+  const retargetTab = useCallback((id: string, packKind: string, spec: object) => {
+    const kind = packTabKind(packKind);
+    if (!kind) return;
+    const view = kind.id(spec);
+    if (persist) kind.picked?.(view, workspaceId);
     setState((prev) => {
       const tab = prev.tabs.find((t) => t.id === id);
-      if (tab?.kind !== 'chart') return prev;
-      const other = prev.tabs.find((t) => t.kind === 'chart' && t.symbol === ticker && t.id !== id);
+      if (tab?.kind !== 'pack' || tab.packKind !== packKind) return prev;
+      const other = prev.tabs.find((t) => t.id !== id && showsPackView(t, tab.packKind, view));
       if (other) {
-        // The switch is the reader's, so the tab keeps its interval and the
-        // drawings it was showing; the other tab's workspace goes with it.
-        const folded = patchIn(closeIn(prev, id), other.id, (t) => {
-          if (t.kind !== 'chart') return t;
-          const { workspaceId: _dropped, ...rest } = t;
-          return { ...rest, timeframe: tab.timeframe, ...(tab.workspaceId && { workspaceId: tab.workspaceId }) };
-        });
+        const folded = patchIn(closeIn(prev, id), other.id, (t) => (t.kind === 'pack' ? { ...t, spec } : t));
         // So is its history.
         return { ...foldHistory(prev, folded, tab, other.id), activeId: other.id };
       }
-      const { id: _id, ...chart } = tab;
-      return navigateIn(prev, id, { ...chart, symbol: ticker });
+      const { id: _id, ...body } = tab;
+      return navigateIn(prev, id, { ...body, spec });
     });
   }, [workspaceId, persist]);
 
@@ -907,9 +885,10 @@ export function useFileTabs(
   }, []);
 
   const stepHistory = useCallback((id: string, dir: HistoryDirection) => {
-    // A step to another ticker is as much the reader's pick as a retarget is.
+    // A step to another view is as much the reader's pick as a retarget is.
     const target = historyTarget(id, dir);
-    if (persist && target?.kind === 'chart') rememberChartSymbol(workspaceId, target.symbol);
+    const kind = target?.kind === 'pack' ? packTabKind(target.packKind) : undefined;
+    if (persist && kind && target?.kind === 'pack') kind.picked?.(kind.id(target.spec), workspaceId);
     setState((prev) => stepIn(prev, id, dir));
   }, [historyTarget, workspaceId, persist]);
 
@@ -945,8 +924,9 @@ export function useFileTabs(
     openStatus,
     openBrowser,
     openPreview,
-    openChart,
-    retargetChart,
+    openTab,
+    updateTab,
+    retargetTab,
     openTool,
     openSources,
     openDrive,
@@ -960,7 +940,7 @@ export function useFileTabs(
   }), [
     state.tabs, activeTab, openPaths,
     activate, openFile, pinTab, closeTab, closeTabs, closeOut, newTab, showListing, openSettings, openMemory, openMemo, openStatus, openBrowser,
-    openPreview, openChart, retargetChart, openTool, openSources, openDrive, goDrive, trackDrive, patchTab, clearLocation, historyTarget, stepHistory, forgetPaths,
+    openPreview, openTab, updateTab, retargetTab, openTool, openSources, openDrive, goDrive, trackDrive, patchTab, clearLocation, historyTarget, stepHistory, forgetPaths,
   ]);
 }
 

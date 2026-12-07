@@ -257,6 +257,8 @@ export interface DesktopBridge {
   /** Declare which menu commands this page handles; the shell enables only those. */
   setMenuCommands?(commands: DesktopMenuCommand[]): void;
   onMenuCommand?(callback: (command: { command: DesktopMenuCommand; path?: string }) => void): () => void;
+  /** The packs this page offers; the shell's menus list a pack's items only while it is here. */
+  setPacks?(packs: string[]): void;
   getDesktopSettings?(): Promise<DesktopSettingsView>;
   setDesktopSettings?(patch: DesktopSettingsPatch): Promise<DesktopSettingsView>;
   onDesktopSettings?(callback: (settings: DesktopSettingsView) => void): () => void;
@@ -718,6 +720,11 @@ export function setMenuCommands(commands: DesktopMenuCommand[]): void {
 
 export function onMenuCommand(callback: (command: { command: DesktopMenuCommand; path?: string }) => void): () => void {
   return listen('onMenuCommand', callback);
+}
+
+/** Tell the shell which packs this page offers, so its menus leave out the pages of a pack the server lacks. */
+export function setDesktopPacks(packs: readonly string[]): void {
+  fire('setPacks', [...packs]);
 }
 
 /**

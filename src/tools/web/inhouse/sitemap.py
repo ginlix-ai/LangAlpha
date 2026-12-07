@@ -16,7 +16,7 @@ from collections import defaultdict
 
 import httpx
 
-from .guard import GuardedAsyncTransport
+from src.utils.guarded_fetch import GuardedAsyncTransport
 
 logger = logging.getLogger(__name__)
 

@@ -1,4 +1,4 @@
-"""Background sweep keeping running sandboxes' market-data tokens fresh.
+"""Background sweep keeping running sandboxes' data tokens fresh.
 
 A turn's start writes a fresh token when the current one runs low, but a
 sandbox can go on working with no turn starting: a long turn, a background
@@ -60,7 +60,7 @@ async def running_sandbox(row: dict[str, Any]) -> AsyncIterator[Any | None]:
     """The runtime of the sandbox a computer row names, detached from any
     session, or None when it is not running: the row can say running after
     an auto-stop no stop path saw, and a token minted for it goes unused."""
-    from ptc_agent.core.sandbox.runtime import RuntimeState
+    from harness.core.sandbox.runtime import RuntimeState
     from src.server.services.computer_manager import ComputerManager
 
     manager = ComputerManager.get_instance()
@@ -75,8 +75,8 @@ async def running_machine(row: dict[str, Any]) -> AsyncIterator[tuple[Any, str] 
     """:func:`running_sandbox`'s runtime and the internal sources its runtimes
     are shipped under, or None when it is not running. E2B resumes a sandbox
     it attaches to, so one paused meanwhile is read again and not worked on."""
-    from ptc_agent.core.paths import SandboxLayout
-    from ptc_agent.core.sandbox.runtime import RuntimeState
+    from harness.core.paths import SandboxLayout
+    from harness.core.sandbox.runtime import RuntimeState
 
     async with running_sandbox(row) as runtime:
         if runtime is None or await runtime.refresh_state() != RuntimeState.RUNNING:
@@ -89,8 +89,8 @@ def token_writer(runtime: Any, path: str) -> Callable[[dict[str, Any]], Awaitabl
     """Writes a token file at ``path`` in a sandbox ``running_sandbox``
     found running, unless it stopped since: E2B resumes a sandbox it
     attaches to, so a stop that paused it meanwhile must not be undone."""
-    from ptc_agent.core.sandbox import _shared
-    from ptc_agent.core.sandbox.runtime import RuntimeState
+    from harness.core.sandbox import _shared
+    from harness.core.sandbox.runtime import RuntimeState
 
     async def write(payload: dict[str, Any]) -> bool:
         if await runtime.refresh_state() != RuntimeState.RUNNING:
@@ -161,7 +161,7 @@ class DataTokenSweeper:
     # ------------------------------------------------------------ lifecycle
 
     def start(self) -> None:
-        """Start the sweep loop; inert where no market-data tokens are minted."""
+        """Start the sweep loop; inert where no data tokens are minted."""
         from src.server.services import data_tokens
 
         if not data_tokens.configured():
@@ -310,7 +310,7 @@ class DataTokenSweeper:
             await asyncio.sleep(_LOCK_POLL_S)
 
     async def _write_locked(self, computer_id: str, row: dict[str, Any]) -> bool:
-        from ptc_agent.core.paths import SandboxLayout
+        from harness.core.paths import SandboxLayout
         from src.server.database import computer_data_tokens as db
         from src.server.services import data_tokens
         from src.server.services.ssh_computers import computer_unreachable

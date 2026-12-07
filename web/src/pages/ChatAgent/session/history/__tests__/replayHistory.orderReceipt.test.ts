@@ -26,7 +26,7 @@ vi.mock('../../../utils/api', () => ({
 
 import { loadConversationHistory } from '../replayHistory';
 import { isInlineArtifactReady } from '../../../components/charts/InlineArtifactCards';
-import { orderReceiptOf } from '../../../components/mcp/useOrderReceipt';
+import { orderReceiptOf } from '@/packs/finance/chat/orders/useOrderReceipt';
 import { buildRuntime, makeDeps, replayOf } from './replayHarness';
 
 const TOOL_NAME = 'mcp__moomoo__sim_trade_input_order';

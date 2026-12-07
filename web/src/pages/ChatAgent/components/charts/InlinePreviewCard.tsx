@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
-import { ChevronDown, ExternalLink, House, LayoutDashboard, Link2, Lock, PanelRight } from 'lucide-react';
+import chatParts from 'virtual:packs/chat';
+import { ChevronDown, ExternalLink, LayoutDashboard, Link2, Lock, PanelRight } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -11,15 +12,19 @@ import {
 import { Loader } from '@/components/ui/loader';
 import { toast } from '@/components/ui/use-toast';
 import { useCopyShareLink } from '@/hooks/useCopyShareLink';
-import { usePinAppAsDashboard } from '@/lib/dashboards';
 import { useShareLink } from '@/hooks/useShareLink';
 import { useWorkspaceId } from '../../contexts/WorkspaceContext';
+import { facesOf, packAppActions } from '../appActions';
+import { AppOffers } from '../AppOffers';
 import { checkPreviewHealth } from '../../utils/api';
 import { shareLinkHref } from '../../utils/api/shareLinks';
 import { finite, text, type InlineCardProps } from './cardReaders';
 import '../messageList/TurnFileCards.css';
 import './turnFileTerm.css';
 import './termCardStyles.css';
+
+/** What the packs offer in an app card's menu. */
+const APP_ACTIONS = packAppActions('chat.appActions', chatParts);
 
 // Module-level deduplication: share a single in-flight health check per (workspaceId, port)
 const inflightChecks = new Map<string, Promise<{ reachable: boolean; checked_at: number }>>();
@@ -73,7 +78,6 @@ export function InlinePreviewCard({ artifact, onClick }: InlineCardProps): React
   const { copy } = useCopyShareLink();
   const title = text(artifact.title) || (port ? t('filePanel:previewFrameTitle', { port }) : t('filePanel:previewTab'));
   const { threadId } = useParams();
-  const { pinned, pinIt } = usePinAppAsDashboard(link, title, path, { workspaceId, threadId });
 
   const doHealthCheck = useCallback(async () => {
     if (!workspaceId || !port || checkingRef.current) return;
@@ -123,18 +127,23 @@ export function InlinePreviewCard({ artifact, onClick }: InlineCardProps): React
     </span>
   );
 
+  // Both faces of the card sit inside the packs' offers, so each is mounted,
+  // and reads what it reads, for as long as the card is.
+  const app = { link, title, path, workspaceId, threadId };
   if (!workspaceId) {
     return (
-      <div className="turn-file-card is-inline is-static is-term">
-        {thumb}
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="turn-file-name">{title}</span>
-          <span className="turn-file-meta flex items-center gap-1.5">
-            <Lock className="h-3 w-3 shrink-0" />
-            <span className="truncate">{t('chat.previewCard.private')}</span>
+      <AppOffers actions={APP_ACTIONS} app={app}>{() => (
+        <div className="turn-file-card is-inline is-static is-term">
+          {thumb}
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="turn-file-name">{title}</span>
+            <span className="turn-file-meta flex items-center gap-1.5">
+              <Lock className="h-3 w-3 shrink-0" />
+              <span className="truncate">{t('chat.previewCard.private')}</span>
+            </span>
           </span>
-        </span>
-      </div>
+        </div>
+      )}</AppOffers>
     );
   }
 
@@ -145,53 +154,52 @@ export function InlinePreviewCard({ artifact, onClick }: InlineCardProps): React
   };
 
   return (
-    <div className="turn-file-card is-inline is-term">
-      {thumb}
-      <button
-        type="button"
-        className="turn-file-hit"
-        aria-label={t('chat.previewCard.openTitle', { name: title })}
-        onClick={onClick}
-      >
-        <span className="turn-file-name">{title}</span>
-        <span className="turn-file-meta flex items-center gap-1.5">
-          <StatusGlyph health={health} />
-          <span className="truncate">{t(`chat.previewCard.${health}`)}</span>
+    <AppOffers actions={APP_ACTIONS} app={app}>{(offered) => (
+      <div className="turn-file-card is-inline is-term">
+        {thumb}
+        <button
+          type="button"
+          className="turn-file-hit"
+          aria-label={t('chat.previewCard.openTitle', { name: title })}
+          onClick={onClick}
+        >
+          <span className="turn-file-name">{title}</span>
+          <span className="turn-file-meta flex items-center gap-1.5">
+            <StatusGlyph health={health} />
+            <span className="truncate">{t(`chat.previewCard.${health}`)}</span>
+          </span>
+        </button>
+        <span className="turn-file-actions">
+          <span className="turn-file-open" aria-hidden="true">
+            {t('chat.turnFiles.open')}
+          </span>
+          <DropdownMenu modal={false} onOpenChange={setMenuOpen}>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className="turn-file-more" aria-label={t('chat.turnFiles.moreActions')}>
+                <ChevronDown className="h-3 w-3" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" sideOffset={4}>
+              <DropdownMenuItem onSelect={() => onClick?.()}>
+                <PanelRight className="h-3.5 w-3.5" />
+                {t('chat.turnFiles.open')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!link}
+                onSelect={() => link && window.open(shareLinkHref(link.code, path ?? '/'), '_blank', 'noopener,noreferrer')}
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                {t('filePanel:openInBrowser')}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!link} onSelect={() => void copyLink()}>
+                <Link2 className="h-3.5 w-3.5" />
+                {t('filePanel:copyPrivateLink')}
+              </DropdownMenuItem>
+              {facesOf(offered, 'menuItem')}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </span>
-      </button>
-      <span className="turn-file-actions">
-        <span className="turn-file-open" aria-hidden="true">
-          {t('chat.turnFiles.open')}
-        </span>
-        <DropdownMenu modal={false} onOpenChange={setMenuOpen}>
-          <DropdownMenuTrigger asChild>
-            <button type="button" className="turn-file-more" aria-label={t('chat.turnFiles.moreActions')}>
-              <ChevronDown className="h-3 w-3" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" sideOffset={4}>
-            <DropdownMenuItem onSelect={() => onClick?.()}>
-              <PanelRight className="h-3.5 w-3.5" />
-              {t('chat.turnFiles.open')}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!link}
-              onSelect={() => link && window.open(shareLinkHref(link.code, path ?? '/'), '_blank', 'noopener,noreferrer')}
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              {t('filePanel:openInBrowser')}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={!link} onSelect={() => void copyLink()}>
-              <Link2 className="h-3.5 w-3.5" />
-              {t('filePanel:copyPrivateLink')}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={!link || pinned} onSelect={pinIt}>
-              <House className="h-3.5 w-3.5" />
-              {pinned ? t('customDashboard:isDashboard') : t('customDashboard:setAsDashboard')}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </span>
-    </div>
+      </div>
+    )}</AppOffers>
   );
 }

@@ -561,7 +561,7 @@ async def collect_orphaned_subagent_results(
     Dropping the claim before the writer settles would leave its events
     unarchived and its usage unbilled once it does.
     """
-    from ptc_agent.agent.middleware.background_subagent.tail_drain import (
+    from harness.agent.middleware.background_subagent.tail_drain import (
         STOP_UNWIND_S,
         longest_writer_clock,
     )

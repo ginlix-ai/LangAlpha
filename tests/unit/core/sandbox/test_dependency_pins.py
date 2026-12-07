@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.core.sandbox._defaults import (
+from harness.core.sandbox._defaults import (
     DEFAULT_DEPENDENCIES,
     SANDBOX_PLAYWRIGHT_VERSION,
 )
@@ -24,12 +24,12 @@ from ptc_agent.core.sandbox._defaults import (
 _ROOT = Path(__file__).resolve().parents[4]
 _DOCKERFILE = _ROOT / "Dockerfile.sandbox"
 _UV_LOCK = _ROOT / "uv.lock"
-_MCP_SETUP = _ROOT / "src" / "ptc_agent" / "core" / "sandbox" / "mcp_setup.py"
+_MCP_SETUP = _ROOT / "src" / "harness" / "core" / "sandbox" / "mcp_setup.py"
 _IMAGE_RECIPE = (
-    _ROOT / "src" / "ptc_agent" / "core" / "sandbox" / "providers" / "_image_recipe.py"
+    _ROOT / "src" / "harness" / "core" / "sandbox" / "providers" / "_image_recipe.py"
 )
 _SSH_BOOTSTRAP = (
-    _ROOT / "src" / "ptc_agent" / "core" / "sandbox" / "providers" / "_ssh_bootstrap.py"
+    _ROOT / "src" / "harness" / "core" / "sandbox" / "providers" / "_ssh_bootstrap.py"
 )
 
 _ARG_RE = re.compile(r"^ARG\s+(\w+)=(\S+)", re.MULTILINE)
@@ -141,8 +141,8 @@ async def test_every_install_command_quotes_the_list():
     floor never reaches the installer."""
     from unittest.mock import AsyncMock, MagicMock
 
-    from ptc_agent.core.sandbox import mcp_setup
-    from ptc_agent.core.sandbox.providers._image_recipe import Run, image_recipe
+    from harness.core.sandbox import mcp_setup
+    from harness.core.sandbox.providers._image_recipe import Run, image_recipe
 
     assert any(">" in d for d in DEFAULT_DEPENDENCIES)
     recipe = next(

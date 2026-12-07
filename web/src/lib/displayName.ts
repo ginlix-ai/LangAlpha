@@ -4,8 +4,6 @@
  * local-first — 腾讯控股 before Tencent Holdings — and the secondary renders
  * only when it adds information.
  */
-import type { StockSearchHit } from '@/lib/marketUtils';
-
 export interface DualNameInput {
   name?: string | null;
   nameLocal?: string | null;
@@ -43,7 +41,16 @@ export interface SymbolDisplayOverride {
   exchange: string;
 }
 
-export function displayOverrideFromHit(hit: StockSearchHit): SymbolDisplayOverride {
+/** The fields of a search result a header reads its names and venue from. */
+export interface NamedListing {
+  name?: string;
+  nameLocal?: string;
+  nameEn?: string;
+  exchangeShortName?: string;
+  stockExchange?: string;
+}
+
+export function displayOverrideFromHit(hit: NamedListing): SymbolDisplayOverride {
   return {
     name: hit.name || null,
     nameLocal: hit.nameLocal,

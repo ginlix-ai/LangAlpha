@@ -11,7 +11,7 @@ import pytest
 
 from src.server.database.user_skills import SkillSyncLockBusy
 from src.server.services.user_skills import reconcile as R
-from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
+from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
 
 WHERE = "/home/workspace/acme/.agents/skills/demo"
 
@@ -340,10 +340,10 @@ class TestPassFillsTheWatch:
 
 
 def test_a_reserved_name_is_a_command_s_alone_only_with_no_skill_behind_it():
-    from ptc_agent.agent.middleware.skills.registry import SKILL_REGISTRY
+    from harness.agent.middleware.skills.registry import builtin_skills
     from src.server.services.user_skills.validate import reserved_for_a_command_only
 
-    a_skill = next(iter(SKILL_REGISTRY))
+    a_skill = next(iter(builtin_skills()))
 
     assert reserved_for_a_command_only("compact")
     assert not reserved_for_a_command_only(a_skill)

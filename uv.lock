@@ -2467,6 +2467,7 @@ dev = [
     { name = "pytest-rerunfailures" },
     { name = "pytest-socket" },
     { name = "pytest-xdist" },
+    { name = "ruff" },
 ]
 
 [package.metadata]
@@ -2574,6 +2575,7 @@ dev = [
     { name = "pytest-rerunfailures", specifier = ">=16.7,<17" },
     { name = "pytest-socket", specifier = ">=0.7.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
+    { name = "ruff" },
 ]
 
 [[package]]

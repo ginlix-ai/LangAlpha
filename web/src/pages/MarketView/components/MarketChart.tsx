@@ -50,7 +50,7 @@ import { useChartLayerDrawing, useChartLayerIntegration } from '../hooks/useChar
 import type { ChartView } from '../types/chartView';
 import type { LayerFrameReporter } from '../utils/chartLayer/layerReport';
 import { chartIdFor, chartKeyFor } from '@/lib/bars/chartId';
-import type { ChartCommentsHost } from '@/pages/ChatAgent/components/viewers/comments/chart/ChartComments';
+import type { ChartCommentsHost } from '@/packs/finance/chartComments/ChartComments';
 import { useChartComments } from '../hooks/useChartComments';
 import { SlidersHorizontal, Settings2, Maximize2, Minimize2, ChevronDown, Plus, Minus, RotateCcw, Menu } from 'lucide-react';
 

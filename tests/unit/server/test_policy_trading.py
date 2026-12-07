@@ -16,7 +16,8 @@ from src.server.services.brokerage_capabilities import (
     LIVE_ORDER_GROUPS,
     trading_rule_withholds,
 )
-from src.server.services.egress import RelayError, RelayRejection, direct_tools
+from src.server.services.egress import direct_tools
+from src.server.services.egress.errors import RelayError, RelayRejection
 from src.server.services.egress.direct_tools import DirectMCPBinding
 from src.server.services.policy import ALLOW_ALL, TRADING, merge
 from src.server.services.trading_permission import (
@@ -41,6 +42,8 @@ pytestmark = pytest.mark.asyncio
 
 POLICY = "src.server.services.policy"
 NO_TRADING = merge(None, PolicyLayer.model_validate({"trading": False}))
+#: The rule governs brokerages, which only finance serves.
+finance = pytest.mark.pack("finance")
 
 
 
@@ -93,6 +96,7 @@ def _live_order():
     }
 
 
+@finance
 @pytest.mark.parametrize("policy", [NO_TRADING, None], ids=["denied", "unknown"])
 async def test_an_approved_live_order_is_refused_at_the_relay(policy):
     with standing_under(policy) as asked, pytest.raises(RelayRejection) as refused:
@@ -101,12 +105,14 @@ async def test_an_approved_live_order_is_refused_at_the_relay(policy):
     asked.assert_awaited_once()
 
 
+@finance
 async def test_the_same_order_passes_once_the_policy_is_lifted():
     with standing_under(ALLOW_ALL):
         prepared, _ = await _prepare(**_live_order())
-    assert prepared.order is not None and prepared.order.tool == LIVE
+    assert prepared.governed is not None and prepared.governed.tool == LIVE
 
 
+@finance
 @pytest.mark.parametrize("policy", [NO_TRADING, None], ids=["denied", "unknown"])
 async def test_an_unclassified_brokerage_tool_is_refused_at_the_relay(policy):
     with standing_under(policy) as asked, pytest.raises(RelayRejection) as refused:
@@ -115,19 +121,21 @@ async def test_an_unclassified_brokerage_tool_is_refused_at_the_relay(policy):
     asked.assert_awaited_once()
     with standing_under(ALLOW_ALL):
         prepared, _ = await _prepare(body=_body("a_tool_added_later", {}))
-    assert prepared.order is None
+    assert prepared.governed is None
 
 
+@finance
 async def test_a_paper_order_is_relayed_without_asking_the_policy():
     with standing_under(NO_TRADING) as asked:
         prepared, _ = await _prepare(headers={EXECUTION_HEADER: _token()})
-    assert prepared.order is not None
+    assert prepared.governed is not None
     asked.assert_not_awaited()
 
 
 # --- binding a turn's tools, and each call ----------------------------------
 
 
+@finance
 async def test_live_order_tools_are_not_bound_for_the_turn(monkeypatch):
     monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s")
     seen: dict = {}
@@ -174,6 +182,7 @@ async def test_a_turn_without_live_order_tools_does_not_ask(monkeypatch):
     asked.assert_not_awaited()
 
 
+@finance
 @pytest.mark.parametrize("approval", [False, True], ids=["ungated", "approved"])
 async def test_a_live_order_call_is_refused_with_the_reason(monkeypatch, approval):
     _connected(monkeypatch, [], order_approval={"live": approval})
@@ -200,6 +209,7 @@ async def test_an_unclassified_brokerage_call_is_refused(monkeypatch):
         assert await binding.check("moomoo", "a_tool_added_later", True) is not None
 
 
+@finance
 async def test_a_paper_order_call_does_not_ask(monkeypatch):
     _connected(monkeypatch, [])
     binding = DirectMCPBinding(user_id="u1")
@@ -210,6 +220,7 @@ async def test_a_paper_order_call_does_not_ask(monkeypatch):
 # --- granting -------------------------------------------------------------
 
 
+@finance
 async def test_connecting_with_live_orders_is_refused_and_without_is_not():
     from src.server.services.mcp_oauth import connect
 
@@ -278,6 +289,7 @@ async def test_the_trading_permission_cannot_be_raised(current, requested, refus
             saved.assert_awaited_once()
 
 
+@finance
 async def test_nothing_configured_reads_nothing_at_the_relay():
     cache = MagicMock()
     with (
@@ -287,5 +299,5 @@ async def test_nothing_configured_reads_nothing_at_the_relay():
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
     ):
         prepared, _ = await _prepare(**_live_order())
-    assert prepared.order is not None
+    assert prepared.governed is not None
     assert not cache.method_calls

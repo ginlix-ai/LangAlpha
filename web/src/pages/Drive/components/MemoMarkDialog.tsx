@@ -16,7 +16,7 @@ import type { MemoChange } from '@/api/drive';
 import type { DriveEntry, DriveMemoStatus } from '@/types/drive';
 import { MAX_TICKERS, memoState, parseTickers, sameTickers } from '../memoMarks';
 // The page's ground, as the Drive's other dialogs draw it.
-import '@/pages/Dashboard/components/dashForms.css';
+import '@/components/ui/confirm-dialog.css';
 
 /** What the memo dialog is asked for: marking a file, changing a memo's details, or taking the mark off. */
 export type MemoAsk = { kind: 'mark' | 'edit' | 'unmark'; entry: DriveEntry };

@@ -3,6 +3,7 @@ import { waitFor } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { renderHookWithProviders } from '@/test/utils';
 import type { FeatureState } from '@/types/api';
+import type { FeaturesResponse } from '@/api/features';
 
 vi.mock('@/api/features', () => ({
   getFeatures: vi.fn(),
@@ -46,7 +47,7 @@ describe('useFeatures', () => {
   });
 
   it('returns the feature list via getFeatures()', async () => {
-    mockGetFeatures.mockResolvedValue(FEATURES);
+    mockGetFeatures.mockResolvedValue({ features: FEATURES });
     const { result } = renderHookWithProviders(() => useFeatures());
     await waitFor(() => expect(result.current.data).toBeDefined());
     expect(result.current.data).toEqual(FEATURES);
@@ -59,13 +60,13 @@ describe('useFeatureEnabled', () => {
   });
 
   it('returns true for an enabled flag', async () => {
-    mockGetFeatures.mockResolvedValue(FEATURES);
+    mockGetFeatures.mockResolvedValue({ features: FEATURES });
     const { result } = renderHookWithProviders(() => useFeatureEnabled('market_watch'));
     await waitFor(() => expect(result.current).toBe(true));
   });
 
   it('returns false for a disabled flag', async () => {
-    mockGetFeatures.mockResolvedValue(FEATURES);
+    mockGetFeatures.mockResolvedValue({ features: FEATURES });
     // Both hooks share one render (one query client): the wait settles the
     // SAME query the gate reads, so this asserts "disabled", not "loading".
     const { result } = renderHookWithProviders(() => ({
@@ -78,13 +79,13 @@ describe('useFeatureEnabled', () => {
 
   it('returns false while loading (fails closed)', () => {
     // Never-resolving fetch keeps the query pending; the gate must read false.
-    mockGetFeatures.mockReturnValue(new Promise<FeatureState[]>(() => {}));
+    mockGetFeatures.mockReturnValue(new Promise<FeaturesResponse>(() => {}));
     const { result } = renderHookWithProviders(() => useFeatureEnabled('market_watch'));
     expect(result.current).toBe(false);
   });
 
   it('returns false for an unknown flag', async () => {
-    mockGetFeatures.mockResolvedValue(FEATURES);
+    mockGetFeatures.mockResolvedValue({ features: FEATURES });
     const { result } = renderHookWithProviders(() => ({
       enabled: useFeatureEnabled('does_not_exist'),
       features: useFeatures(),
@@ -102,7 +103,7 @@ describe('useSetFeatureOverride', () => {
 
   it('updates the features cache from the mutation response', async () => {
     const queryClient = freshQueryClient();
-    mockGetFeatures.mockResolvedValue(FEATURES);
+    mockGetFeatures.mockResolvedValue({ features: FEATURES });
     const updated: FeatureState[] = [
       feature({ key: 'market_watch', label: 'Market watch', enabled: false, user_override: false }),
       FEATURES[1],
@@ -121,6 +122,19 @@ describe('useSetFeatureOverride', () => {
     // setQueryData in onSuccess propagates the returned list without a refetch.
     await waitFor(() => expect(result.current.features.data).toEqual(updated));
     expect(mockGetFeatures).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the packs the read carried when an override lands', async () => {
+    const queryClient = freshQueryClient();
+    mockGetFeatures.mockResolvedValue({ features: FEATURES, packs: [] });
+    mockSetFeatureOverride.mockResolvedValue(FEATURES);
+    const { result } = renderHookWithProviders(
+      () => ({ features: useFeatures(), setOverride: useSetFeatureOverride() }),
+      { queryClient },
+    );
+    await waitFor(() => expect(result.current.features.data).toEqual(FEATURES));
+    await result.current.setOverride.mutateAsync({ key: 'market_watch', enabled: false });
+    expect(queryClient.getQueryData(queryKeys.features.list())).toEqual({ features: FEATURES, packs: [] });
   });
 
   it('marks what is read under the toggled flag stale, and only that', async () => {

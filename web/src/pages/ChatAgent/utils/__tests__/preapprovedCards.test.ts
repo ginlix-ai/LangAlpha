@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import { preapprovedCard, preapprovedReportBack, preapprovedCardOf } from '../preapprovedCards';
 
-const ptcResult = (overrides: Record<string, unknown> = {}) =>
+const analystResult = (overrides: Record<string, unknown> = {}) =>
   JSON.stringify({
     success: true,
     preapproved: true,
@@ -20,13 +20,14 @@ const ptcResult = (overrides: Record<string, unknown> = {}) =>
     ...overrides,
   });
 // A call's result record, as the stream and the transcript carry it.
-const ptcTool = (overrides: Record<string, unknown> = {}) => ({ content: ptcResult(overrides) });
+const analystTool = (overrides: Record<string, unknown> = {}) => ({ content: analystResult(overrides) });
 
 describe('preapprovedCard', () => {
-  it.each(['delegate_to_analyst', 'ptc_agent'])('builds an approved ptc_agent proposal for %s', (toolName) => {
-    const card = preapprovedCard(toolName, { question: 'Is NVDA overvalued?' }, ptcTool());
+  // Threads from before 2026-10-05 hold calls to the hand-off tool as `ptc_agent`.
+  it.each(['delegate_to_analyst', 'ptc_agent'])('builds an approved hand-off card for %s', (toolName) => {
+    const card = preapprovedCard(toolName, { question: 'Is NVDA overvalued?' }, analystTool());
     expect(card).toEqual({
-      type: 'ptc_agent',
+      type: 'delegate_to_analyst',
       proposal: {
         status: 'approved',
         question: 'Is NVDA overvalued?',
@@ -39,20 +40,20 @@ describe('preapprovedCard', () => {
   });
 
   it('carries the model the call named, and none when it named none', () => {
-    const named = preapprovedCard('delegate_to_analyst', { question: 'Q', model: 'gpt-6.1-terra' }, ptcTool());
+    const named = preapprovedCard('delegate_to_analyst', { question: 'Q', model: 'gpt-6.1-terra' }, analystTool());
     expect(named?.proposal).toMatchObject({ model: 'gpt-6.1-terra' });
-    const unnamed = preapprovedCard('delegate_to_analyst', { question: 'Q' }, ptcTool());
+    const unnamed = preapprovedCard('delegate_to_analyst', { question: 'Q' }, analystTool());
     expect(unnamed?.proposal).not.toHaveProperty('model');
   });
 
   it('reads report_back false when the result does not say true', () => {
-    const card = preapprovedCard('ptc_agent', { question: 'Q' }, ptcTool({ report_back: false }));
+    const card = preapprovedCard('delegate_to_analyst', { question: 'Q' }, analystTool({ report_back: false }));
     expect(card?.proposal.report_back).toBe(false);
   });
 
   it('falls back to an empty question when args carry no string one', () => {
-    expect(preapprovedCard('ptc_agent', { question: 42 }, ptcTool())?.proposal.question).toBe('');
-    expect(preapprovedCard('ptc_agent', undefined, ptcTool())?.proposal.question).toBe('');
+    expect(preapprovedCard('delegate_to_analyst', { question: 42 }, analystTool())?.proposal.question).toBe('');
+    expect(preapprovedCard('delegate_to_analyst', undefined, analystTool())?.proposal.question).toBe('');
   });
 
   it('builds an approved create_workspace proposal for manage_workspaces', () => {
@@ -79,7 +80,7 @@ describe('preapprovedCard', () => {
   });
 
   it('returns null when the result carries no preapproved flag', () => {
-    expect(preapprovedCard('ptc_agent', { question: 'Q' }, { content: JSON.stringify({ success: true }) })).toBeNull();
+    expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, { content: JSON.stringify({ success: true }) })).toBeNull();
   });
 
   // The server marks a failure preapproved only once the hand-off was past its
@@ -92,8 +93,8 @@ describe('preapprovedCard', () => {
       workspace_id: 'ws-1',
       workspace_name: 'Semiconductors',
     });
-    expect(preapprovedCard('ptc_agent', { question: 'Q' }, { content: result })).toEqual({
-      type: 'ptc_agent',
+    expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, { content: result })).toEqual({
+      type: 'delegate_to_analyst',
       proposal: {
         status: 'approved',
         question: 'Q',
@@ -110,28 +111,28 @@ describe('preapprovedCard', () => {
     const card = preapprovedCard(
       'delegate_to_analyst',
       { question: 'Q' },
-      ptcTool({ success: false, outcome: 'unknown_retained', report_back: undefined }),
+      analystTool({ success: false, outcome: 'unknown_retained', report_back: undefined }),
     );
     expect(card?.proposal).toMatchObject({ thread_id: 'thread-1', dispatch_failed: true, dispatch_unknown: true, status: 'approved' });
   });
 
   it('marks a failure that named its thread definite, unless its outcome is unknown', () => {
     // A continuation refused outright names the thread, whose other runs are not this one.
-    const card = preapprovedCard('delegate_to_analyst', { question: 'Q' }, ptcTool({ success: false, error: 'dispatch_failed' }));
+    const card = preapprovedCard('delegate_to_analyst', { question: 'Q' }, analystTool({ success: false, error: 'dispatch_failed' }));
     expect(card?.proposal).toMatchObject({ thread_id: 'thread-1', dispatch_failed: true });
     expect(card?.proposal).not.toHaveProperty('dispatch_unknown');
   });
 
   it('pins the hand-off to the run its dispatch named, and names it by its call', () => {
-    const card = preapprovedCard('delegate_to_analyst', { question: 'Q' }, ptcTool({ status: 'dispatched', run_id: 'run-1' }), 'call-1');
+    const card = preapprovedCard('delegate_to_analyst', { question: 'Q' }, analystTool({ status: 'dispatched', run_id: 'run-1' }), 'call-1');
     expect(card?.proposal).toMatchObject({ run_id: 'run-1', tool_call_id: 'call-1' });
     // A failed dispatch's run, if it names one, is not the hand-off's.
-    const failed = preapprovedCard('delegate_to_analyst', { question: 'Q' }, ptcTool({ success: false, run_id: 'run-1' }));
+    const failed = preapprovedCard('delegate_to_analyst', { question: 'Q' }, analystTool({ success: false, run_id: 'run-1' }));
     expect(failed?.proposal).not.toHaveProperty('run_id');
   });
 
   it('takes a steered hand-off\'s steer from the result\'s artifact, which the model never reads', () => {
-    const steered = ptcResult({ status: 'steered', run_id: 'run-1' });
+    const steered = analystResult({ status: 'steered', run_id: 'run-1' });
     const card = preapprovedCardOf({
       toolName: 'delegate_to_analyst',
       toolCall: { id: 'call-7', args: { question: 'Q' } },
@@ -139,20 +140,20 @@ describe('preapprovedCard', () => {
     });
     expect(card?.proposal).toMatchObject({ run_id: 'run-1', steer_id: 'steer-1' });
     // Nowhere else: not from the content, and not for a dispatch that failed.
-    expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, ptcTool({ steer_id: 'steer-1' }))?.proposal)
+    expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, analystTool({ steer_id: 'steer-1' }))?.proposal)
       .not.toHaveProperty('steer_id');
-    const failed = { content: ptcResult({ success: false }), artifact: { steer_id: 'steer-1' } };
+    const failed = { content: analystResult({ success: false }), artifact: { steer_id: 'steer-1' } };
     expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, failed)?.proposal).not.toHaveProperty('steer_id');
   });
 
   it('takes the model and effort the hand-off\'s run went out on from the artifact', () => {
     const runsOn = { id: 'claude-opus-5-5', provider: 'anthropic', effort: 'max' };
     const tool = (content: string) => ({ content, artifact: { runs_on: runsOn } });
-    expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, tool(ptcResult({ run_id: 'run-1' })))?.proposal)
+    expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, tool(analystResult({ run_id: 'run-1' })))?.proposal)
       .toMatchObject({ runs_on: runsOn });
-    expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, tool(ptcResult({ success: false })))?.proposal)
+    expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, tool(analystResult({ success: false })))?.proposal)
       .not.toHaveProperty('runs_on');
-    expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, ptcTool({ runs_on: runsOn }))?.proposal)
+    expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, analystTool({ runs_on: runsOn }))?.proposal)
       .not.toHaveProperty('runs_on');
   });
 
@@ -160,14 +161,14 @@ describe('preapprovedCard', () => {
     const card = preapprovedCardOf({
       toolName: 'delegate_to_analyst',
       toolCall: { id: 'call-7', args: { question: 'Q' } },
-      toolCallResult: { content: ptcResult({ run_id: 'run-7' }) },
+      toolCallResult: { content: analystResult({ run_id: 'run-7' }) },
     });
     expect(card?.proposal).toMatchObject({ run_id: 'run-7', tool_call_id: 'call-7' });
   });
 
   it('returns null for a hand-off that failed before anything was approved', () => {
     const result = JSON.stringify({ success: false, error: 'dispatch_failed' });
-    expect(preapprovedCard('ptc_agent', { question: 'Q' }, { content: result })).toBeNull();
+    expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, { content: result })).toBeNull();
   });
 
   it('returns null for a workspace creation approved in advance that did not succeed', () => {
@@ -176,37 +177,37 @@ describe('preapprovedCard', () => {
   });
 
   it('returns null for non-JSON content', () => {
-    expect(preapprovedCard('ptc_agent', { question: 'Q' }, { content: 'plain text result' })).toBeNull();
+    expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, { content: 'plain text result' })).toBeNull();
   });
 
   it('returns null for non-string content', () => {
-    expect(preapprovedCard('ptc_agent', { question: 'Q' }, { content: { success: true, preapproved: true } })).toBeNull();
+    expect(preapprovedCard('delegate_to_analyst', { question: 'Q' }, { content: { success: true, preapproved: true } })).toBeNull();
   });
 
   it('returns null for a tool name that is not a recognized hand-off or workspace action', () => {
-    expect(preapprovedCard('bash', {}, ptcTool())).toBeNull();
+    expect(preapprovedCard('bash', {}, analystTool())).toBeNull();
   });
 });
 
 describe('preapprovedReportBack', () => {
   it('is true only for a preapproved, dispatched result with report_back true', () => {
-    expect(preapprovedReportBack(ptcResult({ status: 'dispatched', report_back: true }))).toBe(true);
+    expect(preapprovedReportBack(analystResult({ status: 'dispatched', report_back: true }))).toBe(true);
   });
 
   it('is true for a preapproved hand-off steered into a running analyst turn', () => {
-    expect(preapprovedReportBack(ptcResult({ status: 'steered', report_back: true }))).toBe(true);
+    expect(preapprovedReportBack(analystResult({ status: 'steered', report_back: true }))).toBe(true);
   });
 
   it('is false for a steered hand-off that does not report back', () => {
-    expect(preapprovedReportBack(ptcResult({ status: 'steered', report_back: false }))).toBe(false);
+    expect(preapprovedReportBack(analystResult({ status: 'steered', report_back: false }))).toBe(false);
   });
 
   it('is false when report_back is not true', () => {
-    expect(preapprovedReportBack(ptcResult({ status: 'dispatched', report_back: false }))).toBe(false);
+    expect(preapprovedReportBack(analystResult({ status: 'dispatched', report_back: false }))).toBe(false);
   });
 
   it('is false when the status is not dispatched', () => {
-    expect(preapprovedReportBack(ptcResult({ status: 'other', report_back: true }))).toBe(false);
+    expect(preapprovedReportBack(analystResult({ status: 'other', report_back: true }))).toBe(false);
   });
 
   it('is false for a dispatched result that was not preapproved (asked first)', () => {
@@ -225,7 +226,7 @@ describe('preapprovedReportBack', () => {
 describe('preapprovedCardOf', () => {
   it('returns null when there is no result', () => {
     expect(preapprovedCardOf(undefined)).toBeNull();
-    expect(preapprovedCardOf({ toolName: 'ptc_agent' })).toBeNull();
+    expect(preapprovedCardOf({ toolName: 'delegate_to_analyst' })).toBeNull();
   });
 });
 

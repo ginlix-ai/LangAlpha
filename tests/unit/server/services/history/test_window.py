@@ -27,18 +27,18 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.types import Send
 from langsmith import tracing_context
 
-from ptc_agent.agent.state import DeltaAgentState
-from ptc_agent.agent.transcript import (
+from harness.agent.state import DeltaAgentState
+from harness.agent.transcript import (
     EarlierTurnsMissing,
     TranscriptTarget,
     Window,
     build_directory,
 )
-from ptc_agent.agent.transcript.render import split_runs
+from harness.agent.transcript.render import split_runs
 from src.server.services.history import slices
 from src.server.database.conversation import turn_slices as slices_db
 from src.server.services import transcripts
-from src.server.services.history import replay
+from src.server.services.history.replay import pages as replay
 from src.server.services.history import window as window_module
 from src.server.services.history.reader import CheckpointHistoryReader
 from tests.unit.middleware.compaction import window_harness as h

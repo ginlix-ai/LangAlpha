@@ -17,12 +17,12 @@ import uuid
 
 import pytest
 
-from ptc_agent.config.core import DaytonaConfig
-from ptc_agent.core.sandbox.platform_secrets import (
+from harness.config.core import DaytonaConfig
+from harness.core.sandbox.platform_secrets import (
     PlatformSecretDefinition,
     ResolvedPlatformSecret,
 )
-from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+from harness.core.sandbox.providers.daytona import DaytonaProvider
 
 
 pytestmark = [
@@ -181,7 +181,7 @@ async def test_hot_identity_swap_reaches_new_processes_without_restart():
     """
     import hashlib
 
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         remount_platform_secret_bindings,
     )
 

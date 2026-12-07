@@ -47,11 +47,11 @@ const M = 'modelAccess.claudeCode.medium';
 /** The docs section the view's Learn more opens, by what the view asks of
  *  the user: what a computer needs, where it runs while one is out of reach,
  *  else how it runs. */
-const LEARN_MORE: Partial<Record<ClaudeCodeSetup['state'], string>> = {
+const LEARN_MORE: Partial<Record<ClaudeCodeSetup['state'], string>> = CLAUDE_CODE_DOCS ? {
   no_computer: CLAUDE_CODE_DOCS.requirements,
   unsupported: CLAUDE_CODE_DOCS.requirements,
   offline: CLAUDE_CODE_DOCS.whereItRuns,
-};
+} : {};
 
 const glyph = (Icon: typeof Laptop) => <Icon aria-hidden="true" className="h-4 w-4" style={{ color: 'var(--color-text-secondary)' }} />;
 const iconOf = (kind: ClaudeCodeComputer['kind'] | undefined) => glyph(kind === 'helper' ? Laptop : SquareTerminal);
@@ -441,16 +441,21 @@ export function ClaudeCodeSheet({ setup, tokenRows, onRemoveToken, onCover, onLe
   return (
     <div className="flex flex-col gap-5">
       <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-        {t(S + '.lead')}{' '}
-        <a
-          href={(setup && LEARN_MORE[setup.state]) ?? CLAUDE_CODE_DOCS.howItRuns}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="tap-target inline-flex items-center gap-0.5 underline underline-offset-2 hover:opacity-80"
-        >
-          {t(S + '.learnMore')}
-          <ExternalLink aria-hidden="true" className="h-3 w-3" />
-        </a>
+        {t(S + '.lead')}
+        {CLAUDE_CODE_DOCS && (
+          <>
+            {' '}
+            <a
+              href={(setup && LEARN_MORE[setup.state]) ?? CLAUDE_CODE_DOCS.howItRuns}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="tap-target inline-flex items-center gap-0.5 underline underline-offset-2 hover:opacity-80"
+            >
+              {t(S + '.learnMore')}
+              <ExternalLink aria-hidden="true" className="h-3 w-3" />
+            </a>
+          </>
+        )}
       </p>
 
       {headline && (
@@ -531,7 +536,8 @@ export function ClaudeCodeSheet({ setup, tokenRows, onRemoveToken, onCover, onLe
         <div className={ROWS}>
           <Group subgrid title={t(S + '.waysTitle')} empty="">
             {[
-              <SetupRow
+              // From a browser the row is the way to get the app, so a product with no download page leaves it out.
+              (remoteControl || DESKTOP_DOWNLOAD_URL) && <SetupRow
                 key="mac"
                 icon={iconOf('helper')}
                 name={t(S + '.mac.name')}
@@ -540,7 +546,7 @@ export function ClaudeCodeSheet({ setup, tokenRows, onRemoveToken, onCover, onLe
                   <Button type="button" variant="outline" size="sm" className={ROW_BUTTON} onClick={() => openComputersPanel({ view: 'create', pick: 'thisMac', returnTo: 'claudeCode' })}>
                     {t(S + '.mac.turnOn')}
                   </Button>
-                ) : (
+                ) : DESKTOP_DOWNLOAD_URL && (
                   <a
                     href={DESKTOP_DOWNLOAD_URL}
                     target="_blank"

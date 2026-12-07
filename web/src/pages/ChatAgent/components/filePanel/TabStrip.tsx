@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeft, BookMarked, BookOpen, CandlestickChart, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderTree, Globe, HardDrive, LayoutDashboard, Maximize2, Minimize2, PanelRight, Plus, ScrollText, Settings, Trash2, X, XCircle, type LucideIcon } from 'lucide-react';
+import { Activity, ArrowLeft, BookMarked, BookOpen, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderTree, Globe, HardDrive, LayoutDashboard, Maximize2, Minimize2, PanelRight, Plus, ScrollText, Settings, Trash2, X, XCircle, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -8,6 +8,7 @@ import { fileGlyph } from './fileMeta';
 import { isHtmlFile } from '../../utils/filePaths';
 import { getCompletedRowTitle, getCompletedSummary, getToolIcon, isTaskTool } from '../toolDisplayConfig';
 import { isOnLoan, type FileTab } from './useFileTabs';
+import { packTabKind } from './tabKinds';
 import type { DriveTabSpec } from './types';
 import { fillLocation } from '@/lib/driveLinks';
 import { nameOf, parentOf } from '@/pages/Drive/drivePaths';
@@ -80,9 +81,9 @@ const TOOL_SUMMARY_MAX = 28;
 /**
  * How a tab reads on the strip. `name` is the pill; `detail` is what the pill
  * leaves out and the hover card gives back underneath in a quieter voice:
- * where the file lives, which port the app answers on, which interval the
- * chart is on. A running app with no title is named by its port, the only
- * thing that tells two of them apart; a chart is named by its ticker; a tool
+ * where the file lives, which port the app answers on, what a pack's kind
+ * adds. A running app with no title is named by its port, the only thing
+ * that tells two of them apart; a pack's tab as its kind names it; a tool
  * tab is named the way its row is, and a sources tab by its count. `failed`
  * is the one status a tab carries: the tool behind it did not succeed.
  */
@@ -161,8 +162,12 @@ function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | 
       return { name: t('filePanel:browserTab'), Glyph: Globe, detail: null };
     case 'preview':
       return { name: tab.title || `:${tab.port}`, Glyph: LayoutDashboard, detail: [`:${tab.port}`, tab.previewPath].filter(Boolean).join(' ') };
-    case 'chart':
-      return { name: tab.symbol, Glyph: CandlestickChart, detail: `${t('filePanel:chartTab')} · ${tab.timeframe}` };
+    case 'pack': {
+      // A live tab of a kind nothing registers cannot be opened; it reads as the empty tab it draws.
+      const kind = packTabKind(tab.packKind);
+      if (!kind) return { name: t('filePanel:emptyTab'), Glyph: FolderOpen, detail: null };
+      return { ...kind.label(tab.spec, t), Glyph: kind.icon };
+    }
     case 'tool': {
       // Named the way its row is, so the tab is found by what was clicked. A
       // record the transcript no longer holds leaves the tab with a plain name.

@@ -7,7 +7,7 @@ import { ChevronRight, MoreHorizontal, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { recordEnd, useDriveRecord, useDriveVersions } from '@/hooks/useDrive';
-import ConfirmDialog from '@/pages/Dashboard/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { chatTime, dayRangeEnds, formatBytes, formatTimestamp, formatUnitList, integer } from '@/lib/format';

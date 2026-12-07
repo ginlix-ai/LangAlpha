@@ -22,10 +22,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.agent.tools import copy_file as cf
-from ptc_agent.agent.tools.computer_reach import ComputerTarget, ComputerUnreachable
-from ptc_agent.core.paths import lexical_path
-from ptc_agent.core.project_context import ProjectContext
+from harness.agent.tools import copy_file as cf
+from harness.agent.tools.computer_reach import ComputerTarget, ComputerUnreachable
+from harness.core.paths import lexical_path
+from harness.core.project_context import ProjectContext
 from src.server.services.persistence import blobs, ship, transfer
 from src.server.services.persistence.ship import StoreUnreachable, ship_via_store
 

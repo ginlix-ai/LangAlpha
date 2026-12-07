@@ -15,18 +15,13 @@ import {
 import { Popover, PopoverDialog, PopoverTrigger } from '@/components/ui/aria-popover';
 import { useLocale } from '@/hooks/useLocale';
 import { formatTimezoneName } from '@/lib/format';
-import { dayIn, instantAt, nextOnDay, nextSlot, quickPicks, timeIn, type QuickPickId } from '../utils/moments';
+import { dayIn, instantAt, nextOnDay, nextSlot, timeIn } from '../utils/moments';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { quickPicks } from '../utils/quickPicks';
 import { MORNING, type TimeOfDay } from '../utils/timeOfDay';
 import { formatMoment, formatUpcoming, toDate } from '../utils/time';
 import { TimeInput, TimeSlotList } from './TimeField';
 import './DateTimePicker.css';
-
-const PICK_LABEL_KEY: Record<QuickPickId, string> = {
-  inAnHour: 'automation:quickInAnHour',
-  tomorrowMorning: 'automation:quickTomorrowMorning',
-  beforeOpen: 'automation:quickBeforeOpen',
-  afterClose: 'automation:quickAfterClose',
-};
 
 interface DateTimePickerProps {
   /** An ISO instant, or '' while nothing is chosen. */
@@ -56,6 +51,7 @@ export default function DateTimePicker({ value, onChange, timeZone, labelledBy }
   const at = toDate(value);
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
+  const offered = useServerPacks();
   // Days and times as the zone's clock reads them; instants only at the edges.
   const today = dayIn(now, timeZone);
   const atDay = at ? dayIn(at, timeZone) : null;
@@ -108,7 +104,7 @@ export default function DateTimePicker({ value, onChange, timeZone, labelledBy }
       <Popover placement="bottom start" offset={6} containerPadding={16} className="automation-moment-popover">
         <PopoverDialog aria-label={t('automation:pickMoment')} className="p-0">
           <div className="automation-moment-picks">
-            {quickPicks(now, timeZone).map((p) => (
+            {quickPicks(now, timeZone, offered).map((p) => (
               <button
                 key={p.id}
                 type="button"
@@ -116,7 +112,7 @@ export default function DateTimePicker({ value, onChange, timeZone, labelledBy }
                 aria-pressed={at?.getTime() === p.at.getTime()}
                 onClick={() => commit(p.at)}
               >
-                <span className="automation-moment-pick-name">{t(PICK_LABEL_KEY[p.id])}</span>
+                <span className="automation-moment-pick-name">{t(p.labelKey)}</span>
                 <span className="automation-mono automation-moment-pick-when">{formatUpcoming(p.at, locale, now.getTime(), timeZone)}</span>
               </button>
             ))}

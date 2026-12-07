@@ -12,13 +12,13 @@ import logging
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from ptc_agent.config.core import MCPServerConfig
+from harness.config.core import MCPServerConfig
 from urllib.parse import urlsplit
 
 from src.config.settings import get_mcp_descriptions_config
 from src.server.database import mcp_descriptions as db
 from src.server.database.pool import get_db_connection
-from src.server.services.brokerages import brokerage_by_name
+from src.server.services import connector_families
 from src.server.services.mcp_descriptions.keys import (
     Scope,
     described_tools,
@@ -36,7 +36,11 @@ async def owners_of(scope: Scope, user_id: str | None = None, *, conn=None) -> s
     server it is."""
     if scope.brokerage is None:
         return {user_id} if user_id else set()
-    host = urlsplit(brokerage_by_name(scope.brokerage).url).hostname or ""
+    preset = connector_families.preset(scope.brokerage)
+    if preset is None:
+        # Its pack does not run here, so no row of it is served.
+        return set()
+    host = urlsplit(preset.url).hostname or ""
     return {
         str(row["user_id"])
         for row in await db.rows_at_host(host, conn=conn)

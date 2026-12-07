@@ -660,7 +660,7 @@ async def list_models():
     from src.llms.gateway_names import gateway_index
     from src.llms.llm import get_configured_llm_models, LLM
     from src.llms.task_costs import task_cost_baseline
-    from src.server.app import setup
+    from src.server import runtime
     from src.tools.web.manifest import (
         CAPABILITY_SEARCH,
         providers_with_capability,
@@ -669,10 +669,10 @@ async def list_models():
 
     models = get_configured_llm_models()
     config = LLM.get_model_config()
-    from ptc_agent.config.agent import COMPACTION_PROFILES
+    from harness.config.agent import COMPACTION_PROFILES
     from src.server.services.llm.config import system_default_models
 
-    llm_cfg = setup.agent_config.llm if setup.agent_config and setup.agent_config.llm else None
+    llm_cfg = runtime.agent_config.llm if runtime.agent_config and runtime.agent_config.llm else None
     # Tiers are pre-resolved (env floor folded in) so clients never need to
     # know about SEARCH_PROVIDER_MIN_TIER; native_params stay server-side.
     search_providers = {

@@ -24,7 +24,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     FilesystemConfig,
@@ -33,12 +33,12 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import mcp_setup
-from ptc_agent.core.sandbox.livefs_mount import MountOutcome
-from ptc_agent.core.sandbox.livefs_runtime.protocol import MountError
-from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
-from ptc_agent.core.sandbox.runtime import ExecResult, RuntimeState
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import mcp_setup
+from harness.core.sandbox.livefs_mount import MountOutcome
+from harness.core.sandbox.livefs_runtime.protocol import MountError
+from harness.core.sandbox.sandbox import Sandbox
+from harness.core.sandbox.runtime import ExecResult, RuntimeState
 from src.server.database.livefs_tokens import Served, TokenRow
 from src.server.services.computer_manager import ComputerBinding, ComputerManager
 from src.server.services.livefs import mount
@@ -551,7 +551,7 @@ async def test_a_scrub_restart_is_recorded_for_every_worker(rows):
     }
     with (
         patch(
-            "ptc_agent.core.sandbox.platform_secrets.converge_sandbox_platform_secrets",
+            "harness.core.sandbox.platform_secrets.converge_sandbox_platform_secrets",
             AsyncMock(side_effect=scrub),
         ),
         patch(
@@ -707,7 +707,7 @@ async def test_a_reconnect_that_boots_the_sandbox_marks_it_with_no_mount():
         def is_host_unavailable(self, exc):
             return False
 
-    sandbox = PTCSandbox(_config(), None)
+    sandbox = Sandbox(_config(), None)
     sandbox.provider = _Provider()
     sandbox.livefs = object()
 
@@ -747,7 +747,7 @@ async def test_a_reconnect_to_a_running_sandbox_reads_the_mount_off_its_one_exec
         def is_transient_error(self, exc):
             return False
 
-    sandbox = PTCSandbox(_config(), None)
+    sandbox = Sandbox(_config(), None)
     sandbox.provider = _Provider()
     handle = object()
     sandbox.livefs = handle

@@ -12,8 +12,8 @@ import sys
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox.providers._ssh_shell import env_file
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox.providers._ssh_shell import env_file
 
 ROOT = "/home/u/langalpha"
 

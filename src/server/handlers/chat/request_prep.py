@@ -1,4 +1,4 @@
-"""Chat request preparation for the PTC run generator.
+"""Chat request preparation for the agent's run generator.
 
 Everything that turns a raw ``ChatRequest`` into a runnable graph invocation:
 message normalization, HITL response translation, fork/timezone resolution,
@@ -13,16 +13,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional, get_args
 
 
-from ptc_agent.agent.limits import UNBOUNDED_RECURSION_LIMIT
-from ptc_agent.agent.middleware.provenance.command_trace import REPORT_COMMAND_KEY
-from ptc_agent.agent.middleware.runtime_context import HomeAway, TurnContext, parse_surface
-from ptc_agent.agent.tools.command_handoff import JOB_ENV_KEY
+from harness.agent.limits import UNBOUNDED_RECURSION_LIMIT
+from harness.agent.middleware.provenance.command_trace import REPORT_COMMAND_KEY
+from harness.agent.middleware.runtime_context import HomeAway, TurnContext, parse_surface
+from harness.agent.tools.command_handoff import JOB_ENV_KEY
 from src.config.settings import (
     get_langsmith_metadata,
     get_langsmith_tags,
@@ -32,8 +33,8 @@ from src.observability.langsmith_tracer import with_run_tracer
 from src.server.contracts.run_times import run_settled_at
 from src.server.contracts.turn_kinds import (
     ANNOUNCED_KEYS,
-    NOTIFICATION_QUERY_TYPES,
     WAKE_QUERY_TYPE,
+    is_notification_type,
     posted_by_server,
 )
 from src.server.database import conversation as qr_db
@@ -46,15 +47,15 @@ from src.server.services.runs.pending_input import (
 )
 from src.server.database.runs import lifecycle as tl_db
 from src.server.database.runs.hook_jobs import SURFACE_META
-from src.server.models.chat import CommandReport, Device, summarize_hitl_response_map
-from src.server.utils.chart_view_context import chart_views_env
+from harness.agent.wire import Device
+from src.server.models.chat import CommandReport, summarize_hitl_response_map
 from src.server.utils.skill_context import (
     detect_slash_commands,
     parse_skill_contexts,
 )
 from src.utils.timezone_utils import zone_or_none
 from src.utils.tracking import TokenTrackingManager
-from src.tools.decorators import ToolUsageTracker
+from src.utils.tracking.tool_usage import ToolUsageTracker
 
 if TYPE_CHECKING:
     from src.server.models.chat import ChatRequest
@@ -686,7 +687,7 @@ def is_unwatched_turn(request: ChatRequest) -> bool:
     the turn it carries on instead (``carry.carried_unwatched``).
     """
     return (
-        request.query_type in NOTIFICATION_QUERY_TYPES
+        is_notification_type(request.query_type)
         or bool(request.wakeup or request.market_target)
         or (request.origin is not None and request.origin.type in ("automation", "agent"))
     )
@@ -853,7 +854,7 @@ def turn_skill_names(config) -> set[str] | None:
     """
     if config is None:
         return None
-    from ptc_agent.agent.middleware.skills.registry import (
+    from harness.agent.middleware.skills.registry import (
         build_effective_skill_registry,
     )
 
@@ -908,7 +909,7 @@ def prepare_skill_contexts(
 
     if skill_contexts:
         logger.info(
-            f"[PTC_CHAT] Skills requested: {[s.name for s in skill_contexts]}"
+            f"[AGENT_CHAT] Skills requested: {[s.name for s in skill_contexts]}"
         )
 
     return [
@@ -944,7 +945,7 @@ def _origin_metadata(request: ChatRequest, *, from_server: bool) -> dict[str, st
     believed: a person's turn labelled an automation's would drop out of the
     user traffic and pin its failures on an automation.
     """
-    if request.query_type in NOTIFICATION_QUERY_TYPES:
+    if is_notification_type(request.query_type):
         return {"origin": "system", "query_type": request.query_type}
     origin = request.origin
     if origin is None or not from_server:
@@ -971,8 +972,9 @@ def build_graph_config(
     surface: str | None = None,
     base_checkpoint_id: str | None = None,
     from_server: bool = False,
+    job_env: Mapping[str, str] | None = None,
 ) -> dict:
-    """Build the LangGraph ``config`` dict for a PTC turn.
+    """Build the LangGraph ``config`` dict for an agent turn.
 
     ``extra_configurable`` is an optional dict merged into ``configurable``.
     ``skill_contexts`` (+ ``skill_dirs``) are passed to ``SkillsMiddleware`` so it
@@ -985,13 +987,16 @@ def build_graph_config(
     reads which run and which conversation it is acting in.
     ``base_checkpoint_id`` is where a turn that names no checkpoint starts
     (``turn_start_checkpoint_id``). ``from_server`` says the server sent the
-    request, so the trace believes the origin it names.
+    request, so the trace believes the origin it names. ``job_env`` is what
+    the packs read off the request for the turn's sandbox jobs
+    (``pack_context.read``).
     """
     langsmith_tags = get_langsmith_tags(locale=request.locale)
     langsmith_metadata = get_langsmith_metadata(
         user_id=user_id,
         workspace_id=workspace_id,
         thread_id=thread_id,
+        # A trace filter outside this process matches this value exactly.
         workflow_type="ptc_agent",
         locale=request.locale,
         timezone=timezone_str,
@@ -1021,11 +1026,10 @@ def build_graph_config(
     report = request.report_source
     if isinstance(report, CommandReport):
         configurable[REPORT_COMMAND_KEY] = report.command_id
-    # The user's chart views reach the turn's sandbox jobs from here, never
-    # the prompt; a turn with no user message of its own has none.
-    job_env = chart_views_env(request.chart_views)
+    # Every tool call of the turn, a subagent's included, inherits this, so
+    # the jobs get it and the prompt never does.
     if job_env:
-        configurable[JOB_ENV_KEY] = job_env
+        configurable[JOB_ENV_KEY] = dict(job_env)
     if extra_configurable:
         configurable.update(extra_configurable)
     if skill_contexts:

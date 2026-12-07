@@ -24,8 +24,8 @@ import asyncio
 
 import pytest
 
-from ptc_agent.agent.middleware import credit_gate as credit_gate_module
-from ptc_agent.agent.middleware.credit_gate import (
+from harness.agent.middleware import credit_gate as credit_gate_module
+from harness.agent.middleware.credit_gate import (
     CreditGateMiddleware,
     CreditGateState,
     CreditLease,
@@ -104,6 +104,12 @@ class FakePort:
         self, user_id: str, run_ref: str, generation: int | None = None
     ) -> None:
         self.releases.append((user_id, run_ref, generation))
+
+    async def account_refusal(self, sender: str):
+        return None
+
+    def tool_credits(self, usage: dict) -> float:
+        return float(sum(usage.values()))
 
     async def heartbeat(self, kind: str, run_ref: str, credits: float):
         self.heartbeats.append((kind, run_ref, credits))

@@ -12,18 +12,21 @@ import re
 import pytest
 import yaml
 
-from ptc_agent.agent.middleware.skills.content import (
+from harness.agent.middleware.skills.content import (
     SkillRequest,
     build_skill_content,
     resolve_skill_dir,
 )
-from ptc_agent.agent.middleware.skills.registry import (
-    SKILL_REGISTRY,
+from harness.agent.middleware.skills.registry import (
+    builtin_skills,
     get_command_to_skill_map,
     get_skill,
     list_skills,
     skills_outside_sandbox,
 )
+
+#: Both skills are finance's.
+pytestmark = pytest.mark.pack("finance")
 
 # The user wrote nothing: the app opened the conversation for them. Import
 # from the brokerage, then propose three, one of them built on the day's
@@ -59,7 +62,7 @@ def _body(shipped_skill_md) -> str:
 
 
 def test_portfolio_diagnosis_is_a_user_visible_skill():
-    skill = SKILL_REGISTRY["portfolio-diagnosis"]
+    skill = builtin_skills()["portfolio-diagnosis"]
     assert skill.hidden is False
     assert skill.tool_names == ()
     assert skill.skill_md_path == "skills/portfolio-diagnosis/SKILL.md"
@@ -69,7 +72,7 @@ def test_portfolio_diagnosis_is_a_user_visible_skill():
 
 
 def test_onboarding_stays_hidden_but_resolves_by_name():
-    skill = SKILL_REGISTRY["onboarding"]
+    skill = builtin_skills()["onboarding"]
     assert skill.hidden is True
     assert skill.command is None
     assert "onboarding" not in {s["name"] for s in list_skills()}
@@ -82,7 +85,7 @@ def test_onboarding_description_matches_its_frontmatter(shipped_skill_md):
     match = _FRONTMATTER_RE.match(_body(shipped_skill_md))
     assert match
     frontmatter = yaml.safe_load(match.group(1))
-    assert frontmatter["description"] == SKILL_REGISTRY["onboarding"].description
+    assert frontmatter["description"] == builtin_skills()["onboarding"].description
 
 
 @pytest.mark.parametrize("name", ["onboarding", "portfolio-diagnosis"])
@@ -144,7 +147,7 @@ def test_the_skill_names_every_action_and_the_brief_block(shipped_skill_md):
 def test_the_proposal_names_the_question_tool_as_it_is_bound(shipped_skill_md):
     """The proposal step spells out the tool's arguments; they must be the
     ones the bound tool takes."""
-    from ptc_agent.agent.middleware.ask_user import AskUserMiddleware
+    from harness.agent.middleware.ask_user import AskUserMiddleware
 
     (tool,) = AskUserMiddleware().tools
     body = _body(shipped_skill_md)

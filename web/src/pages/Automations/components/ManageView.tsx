@@ -8,7 +8,7 @@ import { useScrollMemory } from '@/lib/scrollMemory';
 import type { Automation } from '@/types/automation';
 import type { OrderedGroup } from '../hooks/useOrderedGroups';
 import { useScrollReveal } from '../hooks/useScrollReveal';
-import type { WatchedReading } from '../hooks/useWatchedReadings';
+import type { TriggerReading } from '@/packs/slots/automations';
 import { PANE_CROSSFADE } from '../utils/motion';
 import AutomationInlineForm, { type AutomationInlineFormProps } from './AutomationInlineForm';
 import AutomationInspector from './AutomationInspector';
@@ -39,7 +39,7 @@ export type ManageSelection =
 
 interface ManageViewProps {
   groups: OrderedGroup[];
-  readings: Map<string, WatchedReading>;
+  readings: ReadonlyMap<string, TriggerReading>;
   selection: ManageSelection;
   onSelect: (id: string | null) => void;
   onOpenRun: (automationId: string, runId: string | null) => void;

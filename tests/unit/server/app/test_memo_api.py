@@ -19,9 +19,9 @@ import pytest
 from fastapi import HTTPException, UploadFile
 from langgraph.store.memory import InMemoryStore
 
-from ptc_agent.agent.backends import lock_for_namespace
+from harness.agent.backends import lock_for_namespace
 from src.server.app import memo as memo_mod
-from src.server.app import setup as setup_mod
+from src.server import runtime
 from src.server.app.memo import (
     MemoWriteRequest,
     delete_user_memo,
@@ -48,11 +48,11 @@ def _upload(filename: str, content: bytes, content_type: str) -> UploadFile:
 @pytest.fixture
 def store(monkeypatch):
     s = InMemoryStore()
-    monkeypatch.setattr(setup_mod, "store", s, raising=False)
+    monkeypatch.setattr(runtime, "store", s, raising=False)
     # Stub the LLM service so background tasks don't try to hit it.
     llm = MagicMock()
     llm.complete = AsyncMock(side_effect=RuntimeError("no LLM in tests"))
-    monkeypatch.setattr(setup_mod, "llm_service", llm, raising=False)
+    monkeypatch.setattr(runtime, "llm_service", llm, raising=False)
     # Sandbox-source uploads now run an ownership check via db_get_workspace.
     # By default return a workspace owned by user_abc so existing tests pass;
     # specific tests can override with their own monkeypatch.
@@ -258,7 +258,7 @@ async def test_upload_aborts_chunked_read_at_limit(store):
     already spooled by the form parser at this point; what the cap protects is
     memory, not disk.
     """
-    from ptc_agent.agent.memo.schema import MEMO_MAX_UPLOAD_BYTES
+    from harness.agent.memo.schema import MEMO_MAX_UPLOAD_BYTES
 
     # File contains 2x the cap — large enough that the chunked limit fires
     # before EOF.
@@ -391,7 +391,7 @@ async def test_upload_pdf_r2_failure_returns_502(store):
 
 @pytest.mark.asyncio
 async def test_upload_pdf_empty_extraction_returns_422(store):
-    from ptc_agent.agent.memo.pdf import MemoPdfExtractionError
+    from harness.agent.memo.pdf import MemoPdfExtractionError
 
     with patch.object(
         memo_mod,
@@ -720,8 +720,8 @@ async def test_memo_namespace_does_not_leak_memory_rows_under_postgres_semantics
     namespace.
     """
     fake = _StringPrefixStore()
-    monkeypatch.setattr(setup_mod, "store", fake, raising=False)
-    monkeypatch.setattr(setup_mod, "llm_service", None, raising=False)
+    monkeypatch.setattr(runtime, "store", fake, raising=False)
+    monkeypatch.setattr(runtime, "llm_service", None, raising=False)
 
     # Seed two rows the agent's memory tier writes — these MUST NOT show up
     # under the memo router.
@@ -755,7 +755,7 @@ async def test_memo_namespace_does_not_leak_memory_rows_under_postgres_semantics
 @pytest.mark.asyncio
 async def test_upload_rejects_oversized_raw_bytes(store):
     """Raw upload >5 MB → 413 before any extraction or store write."""
-    from ptc_agent.agent.memo.schema import MEMO_MAX_UPLOAD_BYTES
+    from harness.agent.memo.schema import MEMO_MAX_UPLOAD_BYTES
 
     oversized = b"x" * (MEMO_MAX_UPLOAD_BYTES + 1)
     with pytest.raises(HTTPException) as exc:
@@ -772,7 +772,7 @@ async def test_upload_rejects_oversized_raw_bytes(store):
 @pytest.mark.asyncio
 async def test_upload_rejects_extracted_content_too_large(store):
     """PDF extraction yields >1 MB of text → 413 with no store row."""
-    from ptc_agent.agent.memo.schema import MEMO_MAX_CONTENT_BYTES
+    from harness.agent.memo.schema import MEMO_MAX_CONTENT_BYTES
 
     huge_text = "a" * (MEMO_MAX_CONTENT_BYTES + 1)
     with patch.object(
@@ -792,7 +792,7 @@ async def test_upload_rejects_extracted_content_too_large(store):
 @pytest.mark.asyncio
 async def test_write_rejects_content_too_large(store):
     """write_user_memo content >1 MB → 413 and the existing row stays intact."""
-    from ptc_agent.agent.memo.schema import MEMO_MAX_CONTENT_BYTES
+    from harness.agent.memo.schema import MEMO_MAX_CONTENT_BYTES
 
     await _seed(store, "note.md", content="original")
     bigger = "y" * (MEMO_MAX_CONTENT_BYTES + 1)
@@ -1080,7 +1080,7 @@ async def test_kickoff_metadata_skips_task_when_handover_fails(store):
         patch.object(
             memo_mod, "_kickoff_metadata_handover", side_effect=_failing_handover,
         ),
-        patch.object(memo_mod.setup, "llm_service", fake_llm, create=True),
+        patch.object(memo_mod.runtime, "llm_service", fake_llm, create=True),
     ):
         dispatched = await memo_mod._kickoff_metadata(
             user_id="user_abc", namespace=NAMESPACE, key="redis-down.md",
@@ -1124,7 +1124,7 @@ async def test_kickoff_metadata_awaits_handover_before_creating_task(store):
         patch.object(
             memo_mod, "_kickoff_metadata_handover", side_effect=_tracking_handover,
         ),
-        patch.object(memo_mod.setup, "llm_service", fake_llm, create=True),
+        patch.object(memo_mod.runtime, "llm_service", fake_llm, create=True),
     ):
         dispatched = await memo_mod._kickoff_metadata(
             user_id="user_abc", namespace=NAMESPACE, key="regen.md",

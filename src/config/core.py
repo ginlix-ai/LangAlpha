@@ -1,7 +1,7 @@
 """
 Unified configuration loader for both infrastructure and agent configs.
 
-This module re-exports config file utilities from ptc_agent.config.file_utils
+This module re-exports config file utilities from harness.config.file_utils
 and adds server-specific infrastructure config loading.
 
 Config Files:
@@ -16,8 +16,8 @@ from typing import Optional
 
 from src.config.models import InfrastructureConfig
 
-# Re-export all config file utilities from ptc_agent (single source of truth)
-from ptc_agent.config.file_utils import (  # noqa: F401
+# Re-export all config file utilities from harness (single source of truth)
+from harness.config.file_utils import (  # noqa: F401
     AGENT_CONFIG_FILE,
     ConfigContext,
     clear_config_cache as _clear_file_cache,

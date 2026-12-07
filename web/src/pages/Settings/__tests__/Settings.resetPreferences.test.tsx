@@ -16,7 +16,7 @@ const h = vi.hoisted(() => ({
   clearPreferences: vi.fn(),
 }));
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   getCurrentUser: h.getCurrentUser,
   clearPreferences: h.clearPreferences,
 }));

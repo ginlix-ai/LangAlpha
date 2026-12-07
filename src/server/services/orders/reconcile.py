@@ -37,7 +37,7 @@ from typing import Any, Mapping
 
 from src.config.env import EGRESS_RELAY_SECRET
 from src.config.settings import get_order_reconcile_config
-from src.server.database.order_reconciliation import (
+from src.packs.finance.database.order_reconciliation import (
     Observation,
     claimed_vendor_order_ids,
     fail_undispatched_attempts,

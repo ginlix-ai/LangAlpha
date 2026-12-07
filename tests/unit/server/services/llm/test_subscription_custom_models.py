@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.config.agent import CredentialSource
+from harness.config.agent import CredentialSource
 from src.server.services import oauth_health
 from src.server.services.llm.user_models import ModelSource
 from src.server.services.oauth_protocol import TokenSet

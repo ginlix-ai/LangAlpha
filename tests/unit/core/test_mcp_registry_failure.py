@@ -13,10 +13,10 @@ import pytest
 from mcp.shared.exceptions import MCPError
 from mcp.types import CONNECTION_CLOSED
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core import mcp_registry
-from ptc_agent.core.mcp_diagnostics import classify_remote_failure
-from ptc_agent.core.mcp_registry import MCPServerConnector, classify_startup_failure
+from harness.config.core import MCPServerConfig
+from harness.core import mcp_registry
+from harness.core.mcp_diagnostics import classify_remote_failure
+from harness.core.mcp_registry import MCPServerConnector, classify_startup_failure
 
 _IMPORT_CRASH_TAIL = (
     "Traceback (most recent call last):\n"

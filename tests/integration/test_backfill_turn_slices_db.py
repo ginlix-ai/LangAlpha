@@ -20,7 +20,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import START, StateGraph
 
-from ptc_agent.agent.state import DeltaAgentState
+from harness.agent.state import DeltaAgentState
 from scripts.utils import backfill_turn_slices as backfill
 from src.server.services.history import slices
 from src.server.services.history.replay import keys
@@ -61,7 +61,7 @@ async def _thread(saver, workspace_id: str, *, dead: int | None) -> str:
         conversation_thread_id=thread_id,
         workspace_id=workspace_id,
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     for text in ("q0", "q1", "q2"):
         run_id = str(uuid.uuid4())
@@ -70,7 +70,7 @@ async def _thread(saver, workspace_id: str, *, dead: int | None) -> str:
             thread_id=thread_id,
             request_key=str(uuid.uuid4()),
             query=QuerySpec(query_id=str(uuid.uuid4()), content=text, query_type="initial"),
-            metadata={"msg_type": "ptc"},
+            metadata={"msg_type": "agent"},
         )
         turn_index = row["turn_index"]
         if turn_index == dead:
@@ -94,11 +94,11 @@ async def _thread(saver, workspace_id: str, *, dead: int | None) -> str:
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def threads(seed_workspace, test_db_pool, patched_get_db_connection, monkeypatch):
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.history.reader import CheckpointHistoryReader
 
     saver = AsyncPostgresSaver(test_db_pool)
-    monkeypatch.setattr(setup, "checkpointer", saver)
+    monkeypatch.setattr(runtime, "checkpointer", saver)
     CheckpointHistoryReader.reset_instance()
     workspace_id = str(seed_workspace["workspace_id"])
     out = SimpleNamespace(

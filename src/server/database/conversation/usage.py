@@ -7,6 +7,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
+from src.server.contracts.msg_types import AGENT_MSG_TYPE
 from src.server.database import pool
 from src.server.database.shared_workspaces import refuse_holder
 from src.server.utils.pg_sanitize import normalize_uuid
@@ -95,7 +96,7 @@ async def create_usage_record(
                 "user_id": usage_data["user_id"],
                 "conversation_thread_id": usage_data["conversation_thread_id"],
                 "workspace_id": usage_data["workspace_id"],
-                "msg_type": usage_data.get("msg_type", "ptc"),
+                "msg_type": usage_data.get("msg_type", AGENT_MSG_TYPE),
                 "status": usage_data.get("status", "completed"),
                 "token_usage": Json(usage_data.get("token_usage")),
                 "infrastructure_usage": Json(usage_data.get("infrastructure_usage")),

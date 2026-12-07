@@ -33,14 +33,14 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import drive_mount, livefs_mount
-from ptc_agent.core.sandbox.drive_mount import DriveDisk
-from ptc_agent.core.sandbox.livefs_runtime.protocol import MountError
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import drive_mount, livefs_mount
+from harness.core.sandbox.drive_mount import DriveDisk
+from harness.core.sandbox.livefs_runtime.protocol import MountError
 from src.server.database import workspace as workspace_db
 from src.server.database.shared_workspaces import is_holder
 from src.server.database.workspace_folders import is_top_level, workspace_folders_lock
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.services.egress.reachability import effective_relay_base_url
 from src.server.services.livefs import cache, drive_notices, outcomes
 from src.server.services.livefs.tracker import sandbox_id

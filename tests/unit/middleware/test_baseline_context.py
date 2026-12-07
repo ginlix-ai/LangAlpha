@@ -23,7 +23,9 @@ files, and they were appended to the system message per call until they moved
 in here, so they are pinned to freeze and to file rows the way a file does.
 """
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -33,8 +35,8 @@ from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
 
-from ptc_agent.agent.tools.context_file_policy import MAX_AGENT_MD_SIZE
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.tools.context_file_policy import MAX_AGENT_MD_SIZE
+from harness.agent.middleware.runtime_context import (
     ENVELOPE_OPEN,
     HARNESS_BLOCKS,
     RUNTIME_UPDATE_KEY,
@@ -50,13 +52,13 @@ from ptc_agent.agent.middleware.runtime_context import (
     is_runtime_update_message,
     runtime_update_from_message,
 )
-from ptc_agent.agent.middleware.runtime_context.baseline import _workspace_block
-from ptc_agent.agent.middleware.runtime_context.changes import render_diff, sha256_text
-from ptc_agent.agent.middleware.runtime_context.durable import (
+from harness.agent.middleware.runtime_context.baseline import _workspace_block
+from harness.agent.middleware.runtime_context.changes import render_diff, sha256_text
+from harness.agent.middleware.runtime_context.durable import (
     DurableUpdate,
     build_update_message,
 )
-from ptc_agent.agent.middleware.runtime_context.epoch import (
+from harness.agent.middleware.runtime_context.epoch import (
     ANALYST_MACHINE,
     HOME_MACHINE,
     HOSTED,
@@ -67,11 +69,11 @@ from ptc_agent.agent.middleware.runtime_context.epoch import (
     OTHER_COMPUTERS,
     Workspace,
 )
-from ptc_agent.agent.middleware.runtime_context.harness_blocks import (
+from harness.agent.middleware.runtime_context.harness_blocks import (
     harness_update_kind,
 )
-from ptc_agent.agent.middleware.runtime_context.profile import ProfileSnapshot, ProfileSwitches
-from ptc_agent.core.paths import (
+from harness.agent.middleware.runtime_context.profile import ProfileSnapshot, ProfileSwitches
+from harness.core.paths import (
     MEMORY_INDEX_FILENAME,
     MEMORY_USER_DIR,
     WorkspaceLayout,
@@ -80,6 +82,10 @@ from ptc_agent.core.paths import (
 STATE_BASELINE = "runtime_baseline"
 
 NOW = datetime(2026, 4, 5, 19, 42, tzinfo=UTC)
+
+#: Holdings, watchlists, the investment profile, the preferred market and the
+#: trading rules are finance's profile lines.
+finance = pytest.mark.pack("finance")
 
 
 def _unrendered(epoch: BaselineEpoch) -> dict[str, str]:
@@ -372,7 +378,9 @@ class TestTheEpoch:
         first = _middleware(session, user_profile=profile, user_data_counts={"portfolio_count": 2})
         state = await first.abefore_agent({}, None)
         _set_agent_md(session, "# Notes\nalpha\nbeta")
-        moved = _middleware(session, user_profile=profile, user_data_counts={"portfolio_count": 7})
+        moved = _middleware(
+            session, user_profile={**profile, "locale": "en-GB"}, user_data_counts={"portfolio_count": 2}
+        )
         second = await moved.abefore_agent(state, None)
         assert sorted(runtime_update_from_message(m).kind for m in _rows(second)) == [
             "agent_md_changed", "profile_changed",
@@ -397,7 +405,9 @@ class TestTheEpoch:
         profile = {"name": "Ada", "timezone": "UTC", "locale": "en-US"}
         first = _middleware(session, user_profile=profile, user_data_counts={"portfolio_count": 2})
         state = await first.abefore_agent({}, None)
-        moved = _middleware(session, user_profile=profile, user_data_counts={"portfolio_count": 7})
+        moved = _middleware(
+            session, user_profile={**profile, "locale": "en-GB"}, user_data_counts={"portfolio_count": 2}
+        )
         second = await moved.abefore_agent(state, None)
         assert [runtime_update_from_message(m).kind for m in _rows(second)] == ["profile_changed"]
 
@@ -646,7 +656,7 @@ class TestCrossWriterChanges:
 
     def test_returning_to_the_baseline_value_still_files_a_row(self):
         """Otherwise a now-wrong "changed" notice stands for the rest of the epoch."""
-        from ptc_agent.agent.middleware.runtime_context.changes import SourceRead
+        from harness.agent.middleware.runtime_context.changes import SourceRead
 
         epoch = BaselineEpoch.from_state(
             {
@@ -672,8 +682,8 @@ class TestCrossWriterChanges:
     def test_a_change_past_the_cut_does_not_show_the_hidden_part(self):
         """The row is diffed against the file as cut, so what the cut hides
         never arrives through the side door of a change row."""
-        from ptc_agent.agent.middleware.runtime_context.changes import SourceRead
-        from ptc_agent.agent.tools.context_file_policy import AGENT_MD, visible
+        from harness.agent.middleware.runtime_context.changes import SourceRead
+        from harness.agent.tools.context_file_policy import AGENT_MD, visible
 
         shown = "kept line\n" * (MAX_AGENT_MD_SIZE // 10)
         before = shown + "hidden before\n" * 50
@@ -700,6 +710,50 @@ class TestCrossWriterChanges:
 # ---------------------------------------------------------------------------
 # Supersession is chronology
 # ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Mover:
+    """One profile field moving between turns: where it is kept, its value
+    before and after, how the block shows each, and the line a row states."""
+
+    where: str
+    key: str
+    before: Any
+    after: Any
+    frozen: str
+    moved: str
+    line: str
+
+    def apply(self, profile: dict, counts: dict) -> tuple[dict, dict]:
+        if self.where == "user_profile":
+            return {**profile, self.key: self.after}, counts
+        return profile, {**counts, self.key: self.after}
+
+    def stored(self, state: dict) -> Any:
+        return state[STATE_BASELINE]["profile"][self.where][self.key]
+
+
+#: A base field, and a finance line, so the rule is pinned in either session.
+MOVERS = [
+    pytest.param(
+        _Mover(
+            "user_profile", "timezone", "Europe/Paris", "America/New_York",
+            "**Timezone**: Europe/Paris", "**Timezone**: America/New_York",
+            "Timezone: America/New_York (the frozen block says Europe/Paris)",
+        ),
+        id="timezone",
+    ),
+    pytest.param(
+        _Mover(
+            "user_data_counts", "portfolio_count", 2, 7,
+            "Portfolio: 2 holding(s)", "Portfolio: 7 holding(s)",
+            "Portfolio holdings: 7 (the frozen block says 2)",
+        ),
+        id="holdings",
+        marks=finance,
+    ),
+]
 
 
 class TestProfileFollowsTheGoldenRule:
@@ -729,22 +783,50 @@ class TestProfileFollowsTheGoldenRule:
             user_data_counts=counts,
         )
 
+    @pytest.mark.parametrize("mover", MOVERS)
     @pytest.mark.asyncio
-    async def test_the_block_keeps_the_frozen_profile_when_the_next_turn_differs(self):
+    async def test_the_block_keeps_the_frozen_profile_when_the_next_turn_differs(self, mover):
         state = await self._turn(self.PROFILE, self.COUNTS).abefore_agent({}, None)
-        assert state[STATE_BASELINE]["profile"]["user_data_counts"]["portfolio_count"] == 2
+        assert mover.stored(state) == mover.before
 
-        later = self._turn(self.PROFILE, {**self.COUNTS, "portfolio_count": 7})
+        later = self._turn(*mover.apply(self.PROFILE, self.COUNTS))
         second = await later.abefore_agent(state, None)
         merged = {**state, **second}
         text = _text(await _render(later, merged))
 
-        assert "Portfolio: 2 holding(s)" in text
-        assert "7 holding(s)" not in text
+        assert mover.frozen in text
+        assert mover.moved not in text
         assert second[STATE_BASELINE]["epoch"] == 1
 
     @pytest.mark.asyncio
     async def test_a_moved_profile_writes_one_row_with_the_delta(self):
+        state = await self._turn(self.PROFILE, self.COUNTS).abefore_agent({}, None)
+
+        later = self._turn(
+            {**self.PROFILE, "timezone": "America/New_York", "locale": "en-GB"}, self.COUNTS
+        )
+        second = await later.abefore_agent(state, None)
+
+        rows = _rows(second)
+        assert len(rows) == 1
+        row = runtime_update_from_message(rows[0])
+        assert row.kind == "profile_changed"
+        assert row.provenance == {"source": "platform", "tier": "profile"}
+        assert "Timezone: America/New_York (the frozen block says Europe/Paris)" in row.text
+        assert "Locale: en-GB (the frozen block says fr-FR)" in row.text
+        assert "Name:" not in row.text
+        assert (
+            "The user's profile changed after the copies in <user_profile> and <user_identity> were frozen"
+            in rows[0].content
+        )
+
+        # Reported once: the same profile on the following turn is silent.
+        merged = {**state, **second}
+        assert await later.abefore_agent(merged, None) is None
+
+    @finance
+    @pytest.mark.asyncio
+    async def test_moved_holdings_and_watchlists_are_lines_of_the_one_row(self):
         state = await self._turn(self.PROFILE, self.COUNTS).abefore_agent({}, None)
 
         later = self._turn(
@@ -826,6 +908,7 @@ class TestProfileFollowsTheGoldenRule:
         "sectors": ["technology"],
     }
 
+    @finance
     @pytest.mark.asyncio
     async def test_an_investment_profile_change_names_only_that_key(self):
         state = await self._turn(
@@ -849,6 +932,7 @@ class TestProfileFollowsTheGoldenRule:
         for unchanged in ("Risk level", "Sectors", "Timezone", "Preference"):
             assert unchanged not in row.text
 
+    @finance
     @pytest.mark.asyncio
     async def test_what_the_user_wants_help_with_leads_the_suggestions(self):
         profile = {**self.PROFILE, "investment_profile": {"help_with": ["ideas", "portfolio"]}}
@@ -858,6 +942,7 @@ class TestProfileFollowsTheGoldenRule:
         assert "- **Wants help with**: ideas, portfolio" in block
         assert "start from what they want help with, in the order listed." in block
 
+    @finance
     @pytest.mark.parametrize(
         "investment, guided",
         [
@@ -876,31 +961,34 @@ class TestProfileFollowsTheGoldenRule:
         block = text[start : text.index("## Financial Context")]
         assert ("Match the depth to who they are." in block) is guided
 
+    @finance
     @pytest.mark.asyncio
     async def test_an_empty_investment_profile_renders_no_section(self):
         mw = self._turn({**self.PROFILE, "investment_profile": {}}, self.COUNTS)
         text = _text(await _render(mw, await mw.abefore_agent({}, None)))
         assert "## Investment Profile" not in text
 
+    @pytest.mark.parametrize("mover", MOVERS)
     @pytest.mark.asyncio
-    async def test_compaction_catches_the_block_up(self):
+    async def test_compaction_catches_the_block_up(self, mover):
         state = await self._turn(self.PROFILE, self.COUNTS).abefore_agent({}, None)
-        later = self._turn(self.PROFILE, {**self.COUNTS, "portfolio_count": 7})
+        later = self._turn(*mover.apply(self.PROFILE, self.COUNTS))
         second = await later.abefore_agent(state, None)
         merged = {**state, **second, "_summarization_event": _compaction_event("a1")}
 
         third = await later.abefore_agent(merged, None)
         assert third[STATE_BASELINE]["epoch"] == 2
-        assert third[STATE_BASELINE]["profile"]["user_data_counts"]["portfolio_count"] == 7
+        assert mover.stored(third) == mover.after
         assert _rows(third) == []
         text = _text(await _render(later, {**merged, **third}))
-        assert "Portfolio: 7 holding(s)" in text
+        assert mover.moved in text
 
+    @pytest.mark.parametrize("mover", MOVERS)
     @pytest.mark.asyncio
-    async def test_a_rebuild_with_a_row_still_in_view_files_the_row_that_retires_it(self):
+    async def test_a_rebuild_with_a_row_still_in_view_files_the_row_that_retires_it(self, mover):
         """The old row says to trust it over the block; after the rebuild only a later row can say the block is current."""
         state = await self._turn(self.PROFILE, self.COUNTS).abefore_agent({}, None)
-        later = self._turn(self.PROFILE, {**self.COUNTS, "portfolio_count": 7})
+        later = self._turn(*mover.apply(self.PROFILE, self.COUNTS))
         second = await later.abefore_agent(state, None)
         assert len(_rows(second)) == 1
         event = {**_compaction_event("a1"), "cutoff_index": 0, "anchor_message_id": None}
@@ -913,10 +1001,11 @@ class TestProfileFollowsTheGoldenRule:
         assert "1 earlier change row(s) folded in" in rows[0].text
         assert "folded into the blocks now" in _rows(third)[0].content
 
+    @pytest.mark.parametrize("mover", MOVERS)
     @pytest.mark.asyncio
-    async def test_a_rebuild_with_no_row_in_view_files_nothing(self):
+    async def test_a_rebuild_with_no_row_in_view_files_nothing(self, mover):
         state = await self._turn(self.PROFILE, self.COUNTS).abefore_agent({}, None)
-        later = self._turn(self.PROFILE, {**self.COUNTS, "portfolio_count": 7})
+        later = self._turn(*mover.apply(self.PROFILE, self.COUNTS))
         second = await later.abefore_agent(state, None)
         event = {**_compaction_event("a1"), "cutoff_index": 1, "anchor_message_id": None}
         merged = {**state, **second, "_summarization_event": event}
@@ -943,11 +1032,12 @@ class TestProfileFollowsTheGoldenRule:
         again = self._turn(self.PROFILE, self.COUNTS)
         assert await again.abefore_agent({**state, **rebuilt}, None) is None
 
+    @pytest.mark.parametrize("mover", MOVERS)
     @pytest.mark.asyncio
-    async def test_a_rebuild_blind_to_the_profile_leaves_the_profile_row_in_force(self):
+    async def test_a_rebuild_blind_to_the_profile_leaves_the_profile_row_in_force(self, mover):
         """The rebuilt block carries the old profile, so the row that says otherwise stays the last word."""
         state = await self._turn(self.PROFILE, self.COUNTS).abefore_agent({}, None)
-        later = self._turn(self.PROFILE, {**self.COUNTS, "portfolio_count": 7})
+        later = self._turn(*mover.apply(self.PROFILE, self.COUNTS))
         second = await later.abefore_agent(state, None)
         assert len(_rows(second)) == 1
         event = {**_compaction_event("a1"), "cutoff_index": 0, "anchor_message_id": None}
@@ -959,11 +1049,11 @@ class TestProfileFollowsTheGoldenRule:
         third = await blind.abefore_agent(merged, None)
         assert third[STATE_BASELINE]["reason"] == "compaction"
         assert third[STATE_BASELINE]["incomplete"] is False
-        assert third[STATE_BASELINE]["profile"]["user_data_counts"]["portfolio_count"] == 2
+        assert mover.stored(third) == mover.before
         assert _rows(third) == []
 
         # The read that answers again measures against the row still in
-        # force, which already says 7, so there is nothing new to state.
+        # force, which already states the move, so there is nothing new to state.
         fourth = await later.abefore_agent({**merged, **third}, None)
         assert fourth is None or _rows(fourth) == []
 
@@ -976,11 +1066,12 @@ class TestProfileFollowsTheGoldenRule:
         assert row.kind == "profile_changed"
         assert row.text.endswith("Every field is back to the value in <user_profile>.")
 
+    @pytest.mark.parametrize("mover", MOVERS)
     @pytest.mark.asyncio
-    async def test_a_blind_rebuild_whose_row_was_compacted_away_measures_from_the_block(self):
+    async def test_a_blind_rebuild_whose_row_was_compacted_away_measures_from_the_block(self, mover):
         """The cutoff took the row, so the model reads the frozen copy alone."""
         state = await self._turn(self.PROFILE, self.COUNTS).abefore_agent({}, None)
-        later = self._turn(self.PROFILE, {**self.COUNTS, "portfolio_count": 7})
+        later = self._turn(*mover.apply(self.PROFILE, self.COUNTS))
         second = await later.abefore_agent(state, None)
         rows = _rows(second)
         event = {**_compaction_event("a1"), "cutoff_index": len(rows), "anchor_message_id": None}
@@ -993,16 +1084,17 @@ class TestProfileFollowsTheGoldenRule:
         fourth = await later.abefore_agent({**merged, **third}, None)
         row = runtime_update_from_message(_rows(fourth)[0])
         assert row.kind == "profile_changed"
-        assert "Portfolio holdings: 7 (the frozen block says 2)" in row.text
+        assert mover.line in row.text
 
+    @pytest.mark.parametrize("mover", MOVERS)
     @pytest.mark.asyncio
-    async def test_a_profile_that_returns_to_the_frozen_values_still_files_a_row(self):
+    async def test_a_profile_that_returns_to_the_frozen_values_still_files_a_row(self, mover):
         """A to B to A: the B row is now wrong, and only a newer row can say so."""
         state = await self._turn(self.PROFILE, self.COUNTS).abefore_agent({}, None)
 
-        moved = self._turn(self.PROFILE, {**self.COUNTS, "portfolio_count": 7})
+        moved = self._turn(*mover.apply(self.PROFILE, self.COUNTS))
         second = await moved.abefore_agent(state, None)
-        assert "Portfolio holdings: 7" in runtime_update_from_message(_rows(second)[0]).text
+        assert mover.line in runtime_update_from_message(_rows(second)[0]).text
 
         back = self._turn(self.PROFILE, self.COUNTS)
         third = await back.abefore_agent({**state, **second}, None)
@@ -1015,6 +1107,7 @@ class TestProfileFollowsTheGoldenRule:
             {**state, **second, **third}, None
         ) is None
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_moved_preferred_market_is_a_row(self):
         """The market <user_identity> states is derived from inputs that move
@@ -1041,16 +1134,18 @@ class TestProfileFollowsTheGoldenRule:
         later = self._turn({**self.PROFILE, "email": "ada@example.com"}, self.COUNTS)
         assert await later.abefore_agent(state, None) is None
 
+    @pytest.mark.parametrize("mover", MOVERS)
     @pytest.mark.asyncio
-    async def test_an_epoch_frozen_before_profiles_falls_back_to_this_turn(self):
+    async def test_an_epoch_frozen_before_profiles_falls_back_to_this_turn(self, mover):
         state = await self._turn(self.PROFILE, self.COUNTS).abefore_agent({}, None)
         state[STATE_BASELINE].pop("profile")
         state[STATE_BASELINE]["observed"].pop("profile", None)
 
-        later = self._turn(self.PROFILE, {**self.COUNTS, "portfolio_count": 7})
+        later = self._turn(*mover.apply(self.PROFILE, self.COUNTS))
         assert await later.abefore_agent(state, None) is None
-        assert "Portfolio: 7 holding(s)" in _text(await _render(later, state))
+        assert mover.moved in _text(await _render(later, state))
 
+    @finance
     @pytest.mark.asyncio
     async def test_an_epoch_stored_before_the_cursor_kept_the_profile_takes_it_from_a_quiet_read(
         self,
@@ -1160,6 +1255,18 @@ class TestRendering:
         assert "Fit how you hand back an answer to the work behind it." in text
         assert "Default to the user's locale (fr-FR)" in text
         assert "**tone**: terse" in text
+
+    @finance
+    @pytest.mark.asyncio
+    async def test_the_financial_context_renders_for_a_sandbox_agent(self):
+        mw = _middleware(
+            _session("# Notes"),
+            user_profile={"name": "Ada", "locale": "fr-FR"},
+            user_data_counts={"portfolio_count": 2, "watchlist_summary": "1:5"},
+        )
+        state = await mw.abefore_agent({}, None)
+        text = _text(await _render(mw, state))
+
         assert ".agents/user/profile/portfolio.json" in text
         assert "Portfolio: 2 holding(s)" in text
 
@@ -1440,7 +1547,11 @@ class TestRendering:
         )
         template = HOME_MACHINE if role == "chief_of_staff" else ANALYST_MACHINE
         expected = [
-            template.format(phrase=MACHINE_PHRASES[machine], root="/Users/me/a&lt;b")
+            template.format(
+                phrase=MACHINE_PHRASES[machine],
+                root="/Users/me/a&lt;b",
+                product="LangAlpha",
+            )
         ]
         if machine.endswith("_mac"):
             expected.append(MAC_TOOLS)
@@ -1460,6 +1571,7 @@ class TestRendering:
                     ANALYST_MACHINE.format(
                         phrase=MACHINE_PHRASES["personal_mac"],
                         root="/Users/me/langalpha",
+                        product="LangAlpha",
                     ),
                     MAC_TOOLS,
                 ],
@@ -1471,7 +1583,7 @@ class TestRendering:
                     MOVED.format(
                         subject="This workspace",
                         old=MACHINE_PHRASES["own_mac"],
-                        new=HOSTED,
+                        new=HOSTED.format(product="LangAlpha"),
                     )
                 ],
             ),
@@ -1486,7 +1598,9 @@ class TestRendering:
                         new="another computer",
                     ),
                     ANALYST_MACHINE.format(
-                        phrase=MACHINE_PHRASES["own"], root="/home/me/langalpha"
+                        phrase=MACHINE_PHRASES["own"],
+                        root="/home/me/langalpha",
+                        product="LangAlpha",
                     ),
                 ],
             ),
@@ -2131,7 +2245,7 @@ class TestTheChannelsParagraph:
 def test_a_summary_written_before_the_block_went_alone_restates_nothing():
     """Its text already rides with the block, so restating it after the kept
     turns would send it twice."""
-    from ptc_agent.agent.middleware.runtime_context.baseline import _compaction_note
+    from harness.agent.middleware.runtime_context.baseline import _compaction_note
     from src.llms.provider_compaction import SIDECAR_KEY
 
     def event(**marker):

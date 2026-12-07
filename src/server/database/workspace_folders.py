@@ -23,7 +23,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from ptc_agent.core.paths import SandboxLayout
+from harness.core.paths import SandboxLayout
 from src.server.database import pool
 from src.server.database.home_workspace import HOME_STAND_IN_KEY, is_home_row
 from src.server.database.pool import get_db_connection

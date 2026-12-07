@@ -479,7 +479,7 @@ class _HeldRuns:
             db,
             "INSERT INTO conversation_threads "
             "(conversation_thread_id, workspace_id, msg_type, current_status, thread_index) "
-            "VALUES (%s, %s, 'ptc', 'completed', 0)",
+            "VALUES (%s, %s, 'agent', 'completed', 0)",
             (thread_id, workspace_id),
         )
         return thread_id

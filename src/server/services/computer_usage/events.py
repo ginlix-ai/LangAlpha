@@ -102,6 +102,6 @@ def _on_runtime_start(report) -> None:
 
 
 def install_runtime_start_listener() -> None:
-    from ptc_agent.core.sandbox.start_report import set_runtime_start_listener
+    from harness.core.sandbox.start_report import set_runtime_start_listener
 
     set_runtime_start_listener(_on_runtime_start)

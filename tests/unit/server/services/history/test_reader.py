@@ -16,10 +16,10 @@ from langgraph.graph import START, StateGraph
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.types import Command, interrupt
 
-from ptc_agent.agent.middleware.compaction.types import CompactionState
-from ptc_agent.agent.state import DeltaAgentState
-from ptc_agent.agent.main_state import MainAgentState
-from ptc_agent.agent.transcript.classify import is_run_boundary_message
+from harness.agent.middleware.compaction.types import CompactionState
+from harness.agent.state import DeltaAgentState
+from harness.agent.main_state import MainAgentState
+from harness.agent.transcript.classify import is_run_boundary_message
 from src.server.services.history.reader import CheckpointHistoryReader, TaskHistory
 from src.server.utils.checkpoint_helpers import CheckpointBranchTipNotFound
 from tests.unit.server.services.history.reader_graphs import (
@@ -633,7 +633,7 @@ async def test_summarization_event_attributed_to_its_turn():
     # Auto-compaction stores its summary in the _summarization_event state key
     # (never the messages channel). The reader must materialize that private
     # channel and attribute the event to exactly the turn it landed in.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     saver = InMemorySaver()
     summary_message = build_summary_message(

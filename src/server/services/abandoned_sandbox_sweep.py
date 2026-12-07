@@ -3,7 +3,7 @@
 A Daytona create answers only once its sandbox runs, so a create the server
 stopped waiting for still comes up with no computer naming it, and Daytona
 refuses to delete it while it is mid-transition. The provider records each
-such sandbox (``ptc_agent.core.sandbox.abandoned``); each pass here deletes
+such sandbox (``harness.core.sandbox.abandoned``); each pass here deletes
 what Daytona now lets go and drops a row once nothing answers to its name.
 
 A name stays until it has been absent for ``ABSENT_FOR``: a create the API
@@ -40,7 +40,7 @@ def install_abandoned_sink() -> None:
 
     Every worker runs this from the lifespan, since a create can run on any.
     """
-    from ptc_agent.core.sandbox.abandoned import set_abandoned_sink
+    from harness.core.sandbox.abandoned import set_abandoned_sink
     from src.server.database import abandoned_sandboxes
 
     set_abandoned_sink(abandoned_sandboxes.record)
@@ -166,7 +166,7 @@ def _deployment_provider(kind: str) -> Any:
     failed named no computer; a sandbox made under an override reads as
     absent here and leaves with its row.
     """
-    from ptc_agent.core.sandbox.providers import build_provider
+    from harness.core.sandbox.providers import build_provider
     from src.server.services.computer_manager import ComputerManager
 
     manager = ComputerManager.get_instance()

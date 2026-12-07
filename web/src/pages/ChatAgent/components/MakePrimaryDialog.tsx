@@ -169,7 +169,7 @@ function copyText(copy: MakePrimaryCopy, { name, placement }: { name: string; pl
 function refusalMessage(err: unknown, t: Translate): string {
   return (
     moveRefusal(err)?.message
-    ?? apiErrorReason(err)
+    ?? apiErrorReason(err, t)
     ?? t('computer.makePrimary.failed', "Couldn't make this computer primary. Try again.")
   );
 }

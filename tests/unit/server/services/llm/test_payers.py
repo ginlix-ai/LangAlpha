@@ -302,7 +302,7 @@ def test_a_failed_turn_names_the_account_the_picker_names():
     ],
 )
 async def test_a_turn_on_the_deployment_records_its_local_server(monkeypatch, source, route, payer):
-    from ptc_agent.config.agent import CredentialSource
+    from harness.config.agent import CredentialSource
     from src.server.services.llm import clients
 
     monkeypatch.setattr("src.config.settings.HOST_MODE", "oss")

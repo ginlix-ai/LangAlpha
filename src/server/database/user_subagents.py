@@ -3,7 +3,7 @@
 A row is a custom subagent or an override of a base one; see migration 070 for
 the shape. ``fields`` holds only the keys the user set, so these functions
 store and return it as written: what a field means, and what the effective
-subagent is, are the merge's (``ptc_agent.agent.subagents.merge``).
+subagent is, are the merge's (``harness.agent.subagents.merge``).
 
 Every function here is user-tier only (``workspace_id IS NULL``), the one
 scope this version has.

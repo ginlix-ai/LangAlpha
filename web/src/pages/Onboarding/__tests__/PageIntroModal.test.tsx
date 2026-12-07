@@ -12,7 +12,7 @@ const intro: PageIntroDef = {
   steps: [
     { id: 's1', visual: 'workspaceGrid' },
     { id: 's2', visual: 'chiefOfStaffAnswer' },
-    { id: 's3', visual: 'ptcSandbox' },
+    { id: 's3', visual: 'analystThread' },
   ],
 };
 

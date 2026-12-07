@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, Optional, Tuple
 
-from ptc_agent.agent.middleware.runtime_context import HomeAway
+from harness.agent.middleware.runtime_context import HomeAway
 from src.server.database.computer import get_computer_for_workspace, get_home_computer
 from src.server.database.home_stand_in import (
     place_home_stand_in,

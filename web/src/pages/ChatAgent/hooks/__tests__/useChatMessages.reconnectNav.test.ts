@@ -3,8 +3,8 @@
  * active run, not the prior thread's stale run.
  *
  * Within one SPA session the `useChatMessages` instance is reused as the user
- * navigates threads (e.g. clicking a dispatched-PTC card in a Chief of Staff thread to
- * jump into the running PTC thread). `currentRunIdRef` keeps the last stream's
+ * navigates threads (e.g. clicking a hand-off card in a Chief of Staff thread to
+ * jump into the running analyst thread). `currentRunIdRef` keeps the last stream's
  * run_id, and `lastEventIdRef` keeps its per-stream-key cursor. On the new
  * thread's load, the reconnect path must repoint at that thread's CURRENT run
  * (from `/status`) and rewind the cursor — otherwise it attaches to a dead key
@@ -94,7 +94,7 @@ describe('useChatMessages — cross-thread navigation reconnect', () => {
   it('supersedes an in-flight stream on the prior thread so the navigated-to thread still loads', async () => {
     // Thread A's reconnect HANGS — it keeps streaming (isStreamingRef stays true).
     // This mimics a report-back streaming on the Chief of Staff thread when the user
-    // clicks the dispatch card to jump into the running PTC thread. Before the
+    // clicks the dispatch card to jump into the running analyst thread. Before the
     // fix, the thread-load effect's isStreamingRef guard would skip thread B's
     // load and it would appear blank.
     let resolveA: (() => void) | undefined;
@@ -186,7 +186,7 @@ describe('useChatMessages — cross-thread navigation reconnect', () => {
   });
 
   it('clears the "Reconnecting…" spinner once the live stream delivers events, while the run keeps streaming', async () => {
-    // The PTC-jump bug: clicking a dispatch card lands on a still-streaming PTC
+    // The analyst-jump bug: clicking a dispatch card lands on a still-streaming analyst
     // thread. Its reconnect reader stays open for the whole turn (it resolves
     // only when the run completes), so the spinner must clear as soon as events
     // arrive — not linger for the entire streaming duration even though tokens

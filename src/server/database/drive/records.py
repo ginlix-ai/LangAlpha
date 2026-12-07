@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from ptc_agent.core.sandbox.livefs_mount import CallContext
+    from harness.core.sandbox.livefs_mount import CallContext
 
 ActorKind = Literal["person", "agent", "system"]
 Via = Literal["app", "cli", "tool", "mount", "api", "import"]

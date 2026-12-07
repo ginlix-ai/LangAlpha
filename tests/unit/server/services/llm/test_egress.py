@@ -30,7 +30,7 @@ from langchain_core.messages import HumanMessage
 from src.llms.error_classification import extract_status_code, is_retryable_error
 from src.llms.llm import LLM, create_llm_from_custom
 from src.server.services.llm import clients, egress, thread_model
-from src.server.utils.egress_guard import EgressResolutionError, resolve_public_ips_sync
+from src.utils.egress_guard import EgressResolutionError, resolve_public_ips_sync
 
 PUBLIC = "93.184.215.14"
 PUBLIC_V6 = "2606:2800:21f:cb07:6820:80da:af6b:8b2c"
@@ -86,6 +86,8 @@ def _manifest_url(predicate) -> str:
         "http://100.64.0.1/v1",
         "http://localhost:1234/v1",
         "http://ollama.localhost/v1",
+        "http://localhost\u3002:1234/v1",
+        "http://ollama\uff0elocalhost./v1",
         "https://loopback.test/v1",
         "https://mixed.test/v1",
         # NAT64 and IPv4-compatible forms of internal addresses.
@@ -541,7 +543,7 @@ async def test_the_google_genai_sdk_gives_up_on_the_refusal_at_once(dns):
 async def test_the_model_retry_layer_moves_on_after_one_attempt():
     from langchain.agents.middleware import ModelRequest
 
-    from ptc_agent.agent.middleware.model_resilience import ModelResilienceMiddleware
+    from harness.agent.middleware.model_resilience import ModelResilienceMiddleware
 
     refusal = egress.EndpointRefused("The base URL cannot be used.")
     assert extract_status_code(refusal) == 422 and not is_retryable_error(refusal)

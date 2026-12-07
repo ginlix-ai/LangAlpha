@@ -17,9 +17,9 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, ToolMessage
 
-from ptc_agent.agent.state import ensure_message_ids
+from harness.agent.state import ensure_message_ids
 from src.llms.claude_code import another_model_replied_last, claude_replied_last
-from src.server.database.order_reconciliation import refuse_cut_off_proposal
+from src.server.services import pending_work
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +115,7 @@ async def _cancel_tool_calls(
     # still approve; a call that is not an order has no attempt to refuse.
     if last_ai.id:
         for call in unanswered:
-            await refuse_cut_off_proposal(user_id, last_ai.id, call["id"])
+            await pending_work.call_cut_off(user_id, last_ai.id, call["id"])
     # The update ends the step, so every call still waiting in it is answered,
     # or the next model call finds one without a result.
     cancelled = [

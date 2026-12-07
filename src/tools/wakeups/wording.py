@@ -13,8 +13,57 @@ from __future__ import annotations
 
 from typing import Sequence
 
-SCHEDULE_WAKEUP_DOC = (
-    "Come back to this conversation later, or when something happens, to carry on a task whose next step you already know: at a time, on a repeating schedule, on a price move, or when an order you placed fills or ends. Call with no arguments to see what is pending.\n"
+# What each kind of wakeup waits for, as the description's first sentence
+# lists it, and the goal that ends one, as its last sentence gives an example
+# of. A deployment offers the kinds something there fires (``schedule.kinds``),
+# so these are composed for its kinds; every constant below is the wording
+# with all of them.
+KIND_PHRASES = {
+    "at": "at a time",
+    "cron": "on a repeating schedule",
+    "price": "on a price move",
+    "order": "when an order you placed fills or ends",
+}
+KIND_GOALS = {"price": "an entry taken", "order": "an order done"}
+ALL_KINDS: tuple[str, ...] = tuple(KIND_PHRASES)
+
+
+def _any_of(items: Sequence[str]) -> str:
+    if len(items) < 3:
+        return " or ".join(items)
+    return ", ".join(items[:-1]) + ", or " + items[-1]
+
+
+def schedule_wakeup_doc(kinds: Sequence[str]) -> str:
+    goals = [KIND_GOALS[k] for k in kinds if k in KIND_GOALS]
+    return (
+        "Come back to this conversation later, or when something happens, to carry on a task whose next step you already know: "
+        + _any_of([KIND_PHRASES[k] for k in kinds])
+        + ". Call with no arguments to see what is pending.\n"
+        + _SCHEDULE_WAKEUP_BODY
+        + (f", such as {_any_of(goals)}" if goals else "")
+        + "."
+    )
+
+
+def trigger_model_doc(kinds: Sequence[str]) -> str:
+    return f"Set exactly one of {', '.join(kinds)}."
+
+
+def refused_one_of(kinds: Sequence[str]) -> str:
+    return f"- set exactly one of {', '.join(kinds)}."
+
+
+def trigger_not_object(kinds: Sequence[str]) -> str:
+    return f"- each trigger is an object with one of {', '.join(kinds)}."
+
+
+def unknown_field_other(fields: Sequence[str]) -> str:
+    """A template still, ``{key}`` filled in where an entry names it."""
+    return "- {key}: not a field; a trigger takes " + ", ".join(fields) + "."
+
+
+_SCHEDULE_WAKEUP_BODY = (
     "\n"
     "A wakeup carries nothing but what fired, so before you end the turn tell the user what you set, when it stops, and what you will do when it fires; that reply is what you will pick up from. It is not for background tasks or hand-offs, which report back on their own. At most 20 can be pending in a conversation; a series counts as one.\n"
     "\n"
@@ -26,10 +75,8 @@ SCHEDULE_WAKEUP_DOC = (
     "Returns:\n"
     "    What is pending afterwards: each wakeup's id (for cancel; the user knows it by its label), what it waits for, and when it next fires and stops or lapses.\n"
     "\n"
-    "A wakeup that fires while you are working arrives in this turn; otherwise it starts a new turn here with no user message. When that turn finds nothing the user needs to hear, end it with quiet instead of replying. Cancel your own wakeups once their goal is met, such as an entry taken or an order done."
+    "A wakeup that fires while you are working arrives in this turn; otherwise it starts a new turn here with no user message. When that turn finds nothing the user needs to hear, end it with quiet instead of replying. Cancel your own wakeups once their goal is met"
 )
-
-TRIGGER_MODEL_DOC = "Set exactly one of at, cron, price, order."
 
 PRICE_PCT_FROM = 'Only with pct_up or pct_down: measure from "now", the price when you set it, instead of the previous close. For US stocks, the previous close during after-hours trading is still the one before that day\'s session, and once trading ends it is that day\'s close.'
 
@@ -42,6 +89,13 @@ TRIGGER_FIELDS = {
     "price": "Fire when a price level or % move hits; US stocks can also hit on pre-market and after-hours trades. It lasts through its market's next full session; shortly before it lapses unhit you are woken to set it again or let it go.",
     "order": "Fire when this order first fills, even partly, or ends unfilled. For an order you placed in this conversation, its id from the brokerage's reply. For one placed elsewhere, such as in the user's own account, an object naming where you read it. It lasts until the order ends, at most 7 days.",
 }
+
+
+def trigger_fields(kinds: Sequence[str]) -> tuple[str, ...]:
+    """The fields a trigger takes where ``kinds`` are offered: each that
+    names no kind, and those kinds, in the declared order."""
+    return tuple(k for k in TRIGGER_FIELDS if k not in ALL_KINDS or k in kinds)
+
 
 ORDER_TARGET_FIELDS = {
     "id": "The order's id as the brokerage's order list shows it.",
@@ -147,7 +201,7 @@ TEMPLATES = {
     "cancel_unknown": "{id}: no pending wakeup with that id.",
     "cancel_late": "{id} already fired and is on its way to you, so it can't be cancelled.",
     "refused_header": "Not set:",
-    "refused_one_of": "- set exactly one of at, cron, price, order.",
+    "refused_one_of": refused_one_of(ALL_KINDS),
     "refused_cron_gap": "- cron {expr}: fires {gap} minutes apart; at least {least}.",
     "refused_cron_misread": "- cron {problem}",
     "refused_cron_none": "- cron {expr} in {zone}: never fires in the next 7 days.",
@@ -202,7 +256,7 @@ BUILD_TOOL_RESULTS = {
     "until_unparseable": "- until {s}: not an ISO 8601 time.",
     "cron_invalid": "- cron {expr}: not a valid cron expression.",
     "cron_until_none": "- cron {expr} in {zone}: never fires before until {raw}.",
-    "unknown_field_other": "- {key}: not a field; a trigger takes label, at, cron, until, timezone, price, order.",
+    "unknown_field_other": unknown_field_other(tuple(TRIGGER_FIELDS)),
     "price_one_kind": "- price: set exactly one of above, below, pct_up, pct_down.",
     "price_no_live": '- {desc}: no live price to measure "now" from; leave pct_from out to measure from the previous close, or set a price level.',
     "save_failed": "- {desc}: could not be saved, so it is not set.",
@@ -217,11 +271,12 @@ BUILD_TOOL_RESULTS = {
     "watch_failed": "- order {id}: reading it from the brokerage failed; try again, or set a timer to check on it.",
     "setting_off": "- wakeups are turned off in Settings, so this was not set.",
     "cancelled_in_flight": "Cancelled: {desc}; its check {n} had already fired and still reaches you.",
-    "trigger_not_object": "- each trigger is an object with one of at, cron, price, order.",
+    "trigger_not_object": trigger_not_object(ALL_KINDS),
     "nested_unknown": "- {path}: not a field.",
     "required": "- {path}: required.",
     "generic": "- {path}: {message}.",
     "cron_too_long": "- cron: at most 120 characters.",
+    "kind_unsettable": "- {kind}: this server can't set this kind of wakeup; set a timer instead.",
 }
 
 CANCEL_ARG_REFUSAL = BUILD_TOOL_RESULTS["cancel_arg"]

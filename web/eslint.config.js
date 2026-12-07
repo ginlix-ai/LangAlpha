@@ -272,7 +272,8 @@ export default [
   // Classic zod reaches nearly all of it (its methods do not tree-shake) and
   // adds its own API and English locale in a chunk of their own.
   {
-    files: ['src/**/*.{js,jsx,ts,tsx}'],
+    // A pack kept outside src/ (scripts/vite-plugins/packRoots.ts) is app code too.
+    files: ['src/**/*.{js,jsx,ts,tsx}', 'examples/packs/**/*.{js,jsx,ts,tsx}'],
     ignores: ['src/lib/framer.ts'],
     rules: {
       'no-restricted-imports': ['error', {
@@ -296,7 +297,7 @@ export default [
   // A literal that no token names on purpose (a measured physics value, a
   // loop's period) takes an eslint-disable-next-line with its reason.
   {
-    files: ['src/**/*.{ts,tsx}'],
+    files: ['src/**/*.{ts,tsx}', 'examples/packs/**/*.{ts,tsx}'],
     ignores: [
       'src/lib/motion.ts',
       '**/__tests__/**',

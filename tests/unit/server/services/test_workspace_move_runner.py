@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.server.services.computer_manager import ComputerManager
-from src.server.services.computer_errors import ComputerBusyError
+from src.server.contracts.computer_errors import ComputerBusyError
 from src.server.services.computer_manager._move import _PUT_BACK_GIVE_UP_S, _folder_held
 from src.server.services.persistence.transfer import SYNC_MARKER_NAME
 from src.server.services.workspace_move import MoveNoRoom, move_error, move_from_row

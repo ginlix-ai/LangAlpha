@@ -37,8 +37,8 @@ from fastapi import (
 )
 from pydantic import BaseModel
 
-from ptc_agent.agent.backends import lock_for_namespace, memo_namespace
-from ptc_agent.agent.memo import (
+from harness.agent.backends import lock_for_namespace, memo_namespace
+from harness.agent.memo import (
     ACCEPTED_MIME_TYPES,
     MAX_COLLISION_SUFFIX,
     MEMO_MAX_CONTENT_BYTES,
@@ -50,20 +50,20 @@ from ptc_agent.agent.memo import (
     random_collision_slug,
     slug_components,
 )
-from ptc_agent.agent.memo._time import now_iso
-from ptc_agent.agent.memo.cache_keys import (
+from harness.agent.memo._time import now_iso
+from harness.agent.memo.cache_keys import (
     memo_metadata_cancel_key,
     memo_metadata_inflight_key,
 )
-from ptc_agent.agent.memo.content_types import is_pdf, resolve_mime_type
-from ptc_agent.agent.memo.index import rebuild_memo_index
-from ptc_agent.agent.memo.metadata import generate_memo_metadata
-from ptc_agent.core.paths import MEMO_INDEX_FILENAME
+from harness.agent.memo.content_types import is_pdf, resolve_mime_type
+from harness.agent.memo.index import rebuild_memo_index
+from harness.agent.memo.metadata import generate_memo_metadata
+from harness.core.paths import MEMO_INDEX_FILENAME
 from src.config.settings import (
     get_redis_ttl_memo_metadata_cancel,
     get_redis_ttl_memo_metadata_inflight,
 )
-from src.server.app import setup
+from src.server import runtime
 from src.server.utils.http_headers import content_disposition
 from src.server.utils.uploads import read_capped
 from src.server.app._store_helpers import (
@@ -381,13 +381,13 @@ async def _rebuild_index_under_lock(
 async def _kickoff_metadata(
     *, user_id: str, namespace: tuple[str, ...], key: str
 ) -> bool:
-    """Dispatch a background LLM call. Requires setup.llm_service to be wired.
+    """Dispatch a background LLM call. Requires runtime.llm_service to be wired.
 
     Returns ``True`` when scheduled. Callers use the return value to skip
     their own placeholder rebuild — the metadata task does its own rebuild
     after the LLM resolves. ``False`` means the caller MUST rebuild itself.
     """
-    llm_service = getattr(setup, "llm_service", None)
+    llm_service = getattr(runtime, "llm_service", None)
     if llm_service is None:
         logger.warning(
             "memo: llm_service not configured; skipping metadata generation",
@@ -417,7 +417,7 @@ async def _kickoff_metadata(
 
     task = asyncio.create_task(
         generate_memo_metadata(
-            store=setup.store,
+            store=runtime.store,
             namespace=namespace,
             key=key,
             user_id=user_id,
@@ -472,7 +472,7 @@ async def upload_user_memo(
     Returns 202 immediately; description/summary generation happens in the
     background via ``LLMService.complete`` + ``rebuild_memo_index``.
     """
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
 
     mime_type = resolve_mime_type(file.content_type, file.filename)
     if mime_type not in ACCEPTED_MIME_TYPES:
@@ -724,7 +724,7 @@ async def write_user_memo(
     Binary-backed memos (PDFs) are not editable via this endpoint; re-upload
     via multipart instead.
     """
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     validate_key(body.key)
     _reject_reserved_key(body.key)
 
@@ -800,7 +800,7 @@ async def write_user_memo(
 @router.get("/user", response_model=MemoListResponse)
 async def list_user_memos(user_id: CurrentUserId) -> MemoListResponse:
     """List all memos for the caller. Excludes memo.md itself."""
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     namespace = memo_namespace(user_id)
     raw_entries, truncated = await paginate_namespace(
         store, namespace, _value_to_entry
@@ -816,7 +816,7 @@ async def read_user_memo(
 ) -> MemoReadResponse:
     """Read one memo's text content and metadata. Never returns binary blob."""
     validate_key(key)
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     item = await aget(store, memo_namespace(user_id), key)
     if item is None:
         raise HTTPException(status_code=404, detail="Memo not found")
@@ -830,7 +830,7 @@ async def download_user_memo(
 ) -> Response:
     """Stream the original file bytes (PDF) — or the text content if non-binary."""
     validate_key(key)
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     item = await aget(store, memo_namespace(user_id), key)
     if item is None:
         raise HTTPException(status_code=404, detail="Memo not found")
@@ -889,7 +889,7 @@ async def delete_user_memo(
     """Delete a memo and rebuild memo.md."""
     validate_key(key)
     _reject_reserved_key(key)
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     namespace = memo_namespace(user_id)
 
     # Pair the lock with upload's _find_by_source → aput window. Without it,
@@ -936,7 +936,7 @@ async def regenerate_user_memo_metadata(
     """Retry metadata generation for a memo (typically after a 'failed' status)."""
     validate_key(key)
     _reject_reserved_key(key)
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     namespace = memo_namespace(user_id)
 
     # Same lock as upload/write so the regenerate's RMW can't interleave with

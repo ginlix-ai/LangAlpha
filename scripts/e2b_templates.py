@@ -25,11 +25,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from ptc_agent.config.loaders import load_core_from_files  # noqa: E402
-from ptc_agent.core.sandbox.providers._image_recipe import (  # noqa: E402
+from harness.config.loaders import load_core_from_files  # noqa: E402
+from harness.core.sandbox.providers._image_recipe import (  # noqa: E402
     builtin_mcp_packages,
 )
-from ptc_agent.core.sandbox.providers.e2b import _IN_PROGRESS, E2BProvider  # noqa: E402
+from harness.core.sandbox.providers.e2b import _IN_PROGRESS, E2BProvider  # noqa: E402
 
 
 async def main() -> int:
@@ -54,6 +54,15 @@ async def main() -> int:
     # Named outright: a bare dotenv search starts from the loader's own module,
     # not from this checkout, and so misses the key.
     env_file = PROJECT_ROOT / ".env"
+    # The server's parts and host, as the server loads its config with them:
+    # they decide which bundles' servers are in the image, and which
+    # credential kinds a built-in may name. The environment first, which
+    # some of what they import reads as it loads.
+    from harness.config.utils import load_dotenv_async
+    from src.server.agent_runtime import install_agent_runtime
+
+    await load_dotenv_async(env_file if env_file.exists() else None)
+    install_agent_runtime()
     config = await load_core_from_files(env_file=env_file if env_file.exists() else None)
     settings = config.sandbox.e2b
     try:

@@ -10,12 +10,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.server.contracts.status import AGENT_STOP_ERROR_TYPE, CREDIT_STOP_ERROR_TYPE
+from harness.agent.wire import AGENT_STOP_ERROR_TYPE, CREDIT_STOP_ERROR_TYPE
 from src.server.services import cancel_dispatch
 from src.server.services.report_back import task_steer
 
 _SR = "src.server.database.runs.subagent_runs"
-_SETTLED = "src.server.services.report_back.steer.wait_run_settled"
+_SETTLED = "src.server.services.runs.settled.wait_run_settled"
 _AGENT_FAILURE = {"error": "stopped by the agent", "error_type": AGENT_STOP_ERROR_TYPE}
 _STAMPED = {"status": "in_progress", "failure": _AGENT_FAILURE}
 

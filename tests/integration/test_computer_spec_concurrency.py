@@ -13,14 +13,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.agent import AgentConfig, SkillsConfig
-from ptc_agent.config.core import (
+from harness.config.agent import AgentConfig, SkillsConfig
+from harness.config.core import (
     FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig,
 )
 from src.server.database.computer import create_computer, get_computer
 from src.server.database.computer_spec_change import claim_computer_spec_change
 from src.server.database.sql_fences import SPEC_CHANGE_STALE_SECONDS
-from src.server.services.computer_errors import ComputerBusyError, SpecChangeLostError
+from src.server.contracts.computer_errors import ComputerBusyError, SpecChangeLostError
 from src.server.services.computer_manager import ComputerManager
 from src.server.services.spec_change import SPEC_CHANGE_IN_PROGRESS
 

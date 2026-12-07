@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.toolset_runtime import units
+from harness.core.sandbox.toolset_runtime import units
 from src.server.database import computer as C
 from src.server.services import toolset as module
 from src.server.services.toolset import Answer, Outcome, RetryClock, Verdict
@@ -161,7 +161,7 @@ def test_root_runs_its_own_checked_copy_of_the_shipped_package():
     copy it makes drops all but two copies of other code."""
     argv = _argv(module.TOOLSET.command(INTERNAL_SRC, "converge"))
     assert argv[:3] == ["python3", "-I", "-c"]
-    from ptc_agent.core.sandbox.livefs_runtime import boot
+    from harness.core.sandbox.livefs_runtime import boot
 
     with open(boot.__file__) as f:
         assert argv[3] == f.read()

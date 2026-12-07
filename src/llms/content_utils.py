@@ -12,7 +12,7 @@ from various LLM message formats. These utilities are provider-agnostic and hand
 
 This module is designed to be used by:
 - LLM API call utilities (src/llms/api_call.py)
-- SSE streaming layer (src/server/content_normalizer.py)
+- SSE streaming layer (src/llms/content_normalizer.py)
 """
 
 from typing import Any, Optional, Tuple, Union, List, Dict

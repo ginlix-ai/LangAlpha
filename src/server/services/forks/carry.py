@@ -23,8 +23,8 @@ import shlex
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from ptc_agent.agent.middleware.runtime_context.turn_context import ForkNotice, TurnContext
-from ptc_agent.core.paths import WorkspaceLayout
+from harness.agent.middleware.runtime_context.turn_context import ForkNotice, TurnContext
+from harness.core.paths import WorkspaceLayout
 from src.server.database import thread_fork
 from src.server.services.forks.model import ForkLineage
 from src.server.utils.checkpoint_helpers import FORK_ROOT_CHECKPOINT_ID

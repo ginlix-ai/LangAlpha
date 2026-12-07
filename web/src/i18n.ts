@@ -1,5 +1,7 @@
 import i18n, { type BackendModule, type Resource, type ResourceKey } from 'i18next';
 import { initReactI18next } from 'react-i18next';
+import packNamespaces from 'virtual:packs/locales';
+import { BRAND_NAME } from './config/brand';
 import { detectLocale, isSupported, type Locale } from './lib/locale';
 
 // Locale resolution (cookie → browser language → English) lives in ./lib/locale,
@@ -33,13 +35,17 @@ const CATALOGS: Record<Locale, Catalog> = {
 // keys name the namespace, `setup:steps.title`, and the lazy import that first
 // reaches one loads it beside its chunk with `withCopy`. The build refuses a
 // bundle where the entry reads one or a lazy import leaves one out
-// (scripts/vite-plugins/copyNamespaces.ts).
+// (scripts/vite-plugins/copyNamespaces.ts). A selected pack's own namespaces
+// join them from `src/packs/<name>/locales/` (scripts/vite-plugins/packLocales.ts).
 const NAMESPACE_FILES = import.meta.glob<{ default: ResourceKey }>('./locales/*/*.json');
 
 const NAMESPACES: Record<string, Partial<Record<Locale, Catalog>>> = { translation: CATALOGS };
 for (const [file, load] of Object.entries(NAMESPACE_FILES)) {
   const [, ns, lng] = /^\.\/locales\/([^/]+)\/([^/]+)\.json$/.exec(file) ?? [];
   if (ns && isSupported(lng)) (NAMESPACES[ns] ??= {})[lng] = load;
+}
+for (const [ns, files] of Object.entries(packNamespaces)) {
+  for (const [lng, load] of Object.entries(files)) if (isSupported(lng)) (NAMESPACES[ns] ??= {})[lng] = load;
 }
 
 const loaderFor = (lng: string, ns: string) => (isSupported(lng) ? NAMESPACES[ns]?.[lng] : undefined);
@@ -91,7 +97,10 @@ export async function initI18n(resources?: Resource): Promise<void> {
       // Only the exact code. The default also asks the loader for `zh` and
       // `en`, which have no catalogs.
       load: 'currentOnly',
-      interpolation: { escapeValue: false },
+      // `{{brand}}` resolves in every string without each call passing it, and
+      // a call's own variables still win (react-i18next's <Trans> reverses
+      // that, so no call passes `brand`).
+      interpolation: { escapeValue: false, defaultVariables: { brand: BRAND_NAME } },
       maxRetries: 0,
       // The default reads ten namespaces at a time, and the chat page alone
       // loads twelve, so the rest waited a round trip behind the first ten.

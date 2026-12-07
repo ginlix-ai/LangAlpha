@@ -12,10 +12,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from ptc_agent.core.paths import grep_working_dir
-from ptc_agent.core.path_fold import resolve_agent_path
-from ptc_agent.core.sandbox import files
-from ptc_agent.core.sandbox.files import agrep_content
+from harness.core.paths import grep_working_dir
+from harness.core.path_fold import resolve_agent_path
+from harness.core.sandbox import files
+from harness.core.sandbox.files import agrep_content
 
 
 class _LocalRuntime:

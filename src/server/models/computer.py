@@ -15,8 +15,9 @@ from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ptc_agent.core.sandbox.browser_runtime.protocol import BringRefusal, StreamQualityName
-from ptc_agent.core.sandbox.providers.ssh_errors import MACHINE_ID_PATTERN
+from harness.core.sandbox.browser_runtime.protocol import BringRefusal, StreamQualityName
+from harness.core.sandbox.providers.ssh_errors import MACHINE_ID_PATTERN
+from src.config.product import get_product
 
 from src.server.services.persistence.sync_result import UnsavedReason
 
@@ -410,7 +411,7 @@ class ComputerSSHProbeResponse(BaseModel):
     hostname: str = Field("", description="The machine's own name for itself")
     helper: bool = Field(
         False,
-        description="LangAlpha's helper answers for the machine rather than an sshd",
+        description=f"{get_product().name}'s helper answers for the machine rather than an sshd",
     )
     claude_code_blocked: bool = Field(
         False,
@@ -580,14 +581,14 @@ class ComputerSSHInfo(BaseModel):
         False,
         description=(
             "The tunnel is down because its machine paired again, as with another "
-            "LangAlpha account or server, and let it go; reconnecting the machine "
+            f"{get_product().name} account or server, and let it go; reconnecting the machine "
             "brings it back"
         ),
     )
     helper: bool = Field(
         False,
         description=(
-            "LangAlpha's helper answers for the machine rather than an sshd, "
+            f"{get_product().name}'s helper answers for the machine rather than an sshd, "
             "as on a Mac under remote control; our key is then in the helper's "
             "own folder, never in ~/.ssh/authorized_keys"
         ),

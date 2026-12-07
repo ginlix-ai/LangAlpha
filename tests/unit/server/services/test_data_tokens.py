@@ -13,8 +13,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox._shared import REPLACE_UNLESS_NEWER_SCRIPT
-from ptc_agent.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox._shared import REPLACE_UNLESS_NEWER_SCRIPT
+from harness.core.sandbox.asset_gate import AssetGate
 from src.server.database import computer_data_tokens as db
 from src.server.services import data_token_sweep, data_tokens
 from src.server.services.data_token_sweep import DataTokenSweeper
@@ -254,7 +254,7 @@ class TestSweepClaim:
     @pytest.mark.asyncio
     async def test_a_sandbox_paused_during_the_mint_is_not_written(self):
         # Attaching resumes a paused E2B sandbox, which would undo the stop.
-        from ptc_agent.core.sandbox.runtime import RuntimeState
+        from harness.core.sandbox.runtime import RuntimeState
 
         sweeper = DataTokenSweeper()
         runtime = MagicMock()
@@ -280,7 +280,7 @@ class TestSweepClaim:
             patch.object(data_tokens, "_mint", AsyncMock(return_value=minted)),
             patch.object(db, "save", AsyncMock(return_value=db.Saved(True, 1))),
             patch.object(db, "mark_held", mark_held),
-            patch("ptc_agent.core.sandbox._shared.publish_private_file", publish),
+            patch("harness.core.sandbox._shared.publish_private_file", publish),
         ):
             assert await sweeper._write_locked(COMPUTER_ID, _row()) is False
 

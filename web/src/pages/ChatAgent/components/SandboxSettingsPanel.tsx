@@ -122,7 +122,7 @@ export function SandboxSettingsContent({ workspaceId }: { workspaceId: string })
       // Reload stats to get updated MCP list
       loadStats();
     } catch (err) {
-      setRefreshResult({ status: 'error', message: formatApiErrorDetail(err) });
+      setRefreshResult({ status: 'error', message: formatApiErrorDetail(err, t) });
     } finally {
       setRefreshing(false);
     }

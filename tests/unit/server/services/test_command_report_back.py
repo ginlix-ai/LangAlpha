@@ -373,10 +373,10 @@ async def test_a_steered_notice_stamps_the_end_before_its_job_closes():
         ):
             order.clear()
             with patch(
-                "src.server.database.runs.outbox.held_notice_jobs",
+                "src.server.database.runs.report_holds.held_notice_jobs",
                 new=AsyncMock(return_value=held),
             ), patch(_STAMP, new=stamp), patch(
-                "src.server.database.runs.outbox.confirm_jobs", new=close
+                "src.server.database.runs.steers.confirm_jobs", new=close
             ):
                 await steer.SteeredReportInbox().confirm("run-A", ["job-1"])
             stamp.assert_awaited_once_with([_ID])
@@ -392,8 +392,8 @@ async def test_no_room_for_another_claude_code_turn_asks_again_by_the_clock():
     room = AsyncMock(return_value=True)
     defer = AsyncMock(return_value="pending")
     with _verdict_env(_row()), _idle_thread_env(post), patch(
-        "src.server.database.runs.outbox.wait_for_room", new=room
-    ), patch("src.server.database.runs.outbox.defer_claimed_job", new=defer):
+        "src.server.database.runs.outbox_alerts.wait_for_room", new=room
+    ), patch("src.server.database.runs.notification_parking.defer_claimed_job", new=defer):
         await cmd.execute_command_report_back(_job())
 
     assert post.await_args.kwargs["room_fails_fast"]
@@ -410,7 +410,7 @@ async def test_a_busy_thread_parks_the_notice_without_posting():
     with _verdict_env(_row()), patch(
         "src.server.database.runs.lifecycle.get_latest_attempt",
         new=AsyncMock(return_value={"status": "in_progress", "conversation_response_id": "r0"}),
-    ), patch("src.server.database.runs.outbox.defer_claimed_job", new=defer), patch(
+    ), patch("src.server.database.runs.notification_parking.defer_claimed_job", new=defer), patch(
         "src.server.services.report_back.notify_turn.post_notification_turn", new=post
     ):
         await cmd.execute_command_report_back(_job())
@@ -427,8 +427,9 @@ def test_the_request_key_namespace_is_its_own():
 
 
 def test_the_executor_and_its_quota_are_registered():
+    from src.server.ports import outbox as outbox_port
     from src.server.services import hook_outbox
 
     cmd.register_outbox_executors()
-    assert hook_outbox._EXECUTORS["command_report_back"] is cmd._exec_command_report_back
+    assert outbox_port._EXECUTORS["command_report_back"] is cmd._exec_command_report_back
     assert hook_outbox._INFLIGHT_QUOTAS["command_report_back"] == 3

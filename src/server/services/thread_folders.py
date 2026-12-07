@@ -21,7 +21,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from ptc_agent.core.paths import WorkspaceLayout
+from harness.core.paths import WorkspaceLayout
 from src.server.database.conversation import thread_reach
 from src.server.database.shared_workspaces import is_holder
 

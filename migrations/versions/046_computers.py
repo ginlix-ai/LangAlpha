@@ -14,6 +14,7 @@ from pathlib import Path
 import yaml
 
 from alembic import op
+from sqlalchemy import text
 
 revision = "046"
 down_revision = "045"
@@ -38,15 +39,18 @@ COMPUTER_NAMES_BY_KIND = {"daytona": "Cloud computer", "docker": "Local computer
 
 
 def _backfill_config() -> dict:
-    explicit = os.getenv("PTC_CONFIG_FILE")
+    explicit = os.getenv("LANGALPHA_CONFIG_FILE")
     if explicit:
         config_path = Path(explicit)
     else:
         cwd = Path.cwd()
         root = next((p for p in (cwd, *cwd.parents) if (p / ".git").exists()), cwd)
+        xdg = os.getenv("XDG_CONFIG_HOME") or ""
+        config_dir = (Path(xdg) if xdg.startswith("/") else Path.home() / ".config") / "langalpha"
         config_path = next((p / "agent_config.yaml" for p in
-                            (cwd, root, Path.home() / ".ptc-agent")
-                            if (p / "agent_config.yaml").is_file()), None)
+                            (cwd, root, config_dir, Path.home() / ".ptc-agent")
+                            # os.path's probe reads an unsearchable folder as absent.
+                            if os.path.isfile(p / "agent_config.yaml")), None)
     if not config_path:
         return {}
     return _with_overlay(config_path, yaml.safe_load(config_path.read_text()) or {})
@@ -431,21 +435,36 @@ def _backfill(kind: str, root: str = DEFAULT_ROOT_DIR) -> None:
     """)
 
 
+#: Whether the application has moved or shared a computer's disk, which the
+#: workspace-per-sandbox layout below 046 cannot describe.
+_MOVED_OR_SHARED_SQL = """
+    SELECT EXISTS (
+        SELECT 1 FROM computers WHERE layout_version >= 4
+    ) OR EXISTS (
+        SELECT 1 FROM workspaces
+        WHERE computer_id IS NOT NULL AND status <> 'deleted'
+        GROUP BY computer_id HAVING count(*) > 1
+    )
+"""
+
+
+def downgrade_refusal(bind) -> str | None:
+    """Why the database cannot go below 046, or None. ``python -m
+    src.packs.migrate`` asks it before any revision of a downgrade runs, and
+    the downgrade again."""
+    if bind.execute(text(_MOVED_OR_SHARED_SQL)).scalar():
+        return (
+            "Cannot downgrade computer folders to workspace sandboxes; restore a "
+            "compatible database and sandbox backup instead"
+        )
+    return None
+
+
 def downgrade() -> None:
     """Old readers are safe only before the application moves or shares disks."""
-    op.execute("""
-        DO $$ BEGIN
-            IF EXISTS (
-                SELECT 1 FROM computers WHERE layout_version >= 4
-            ) OR EXISTS (
-                SELECT 1 FROM workspaces
-                WHERE computer_id IS NOT NULL AND status <> 'deleted'
-                GROUP BY computer_id HAVING count(*) > 1
-            ) THEN
-                RAISE EXCEPTION 'Cannot downgrade computer folders to workspace sandboxes; restore a compatible database and sandbox backup instead';
-            END IF;
-        END $$;
-    """)
+    refusal = downgrade_refusal(op.get_bind())
+    if refusal:
+        raise RuntimeError(refusal)
     op.execute("DROP INDEX IF EXISTS idx_sandbox_egress_grants_computer")
     op.execute("ALTER TABLE sandbox_egress_grants DROP COLUMN IF EXISTS computer_id")
     op.execute("DROP INDEX IF EXISTS idx_workspaces_computer_dir")

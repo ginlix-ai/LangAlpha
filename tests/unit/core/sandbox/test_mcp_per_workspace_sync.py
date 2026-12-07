@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     FilesystemConfig,
@@ -29,19 +29,19 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.project_context import ProjectContext
-from ptc_agent.core.sandbox.assets import asset_sync_context
-from ptc_agent.core.sandbox.providers._image_recipe import builtin_mcp_packages
-from ptc_agent.core.sandbox.runtime import ExecResult, SandboxRuntime
-from ptc_agent.core.sandbox.tool_overlay import (
+from harness.core.paths import SandboxLayout
+from harness.core.project_context import ProjectContext
+from harness.core.sandbox.assets import asset_sync_context
+from harness.core.sandbox.providers._image_recipe import builtin_mcp_packages
+from harness.core.sandbox.runtime import ExecResult, SandboxRuntime
+from harness.core.sandbox.tool_overlay import (
     _SCRIPT,
     ToolOverlayError,
     doc_name,
     install_tool_modules,
     overlay_claim_missing,
 )
-from ptc_agent.core.sandbox.vault_helper import VAULT_MODULE_SOURCE
+from harness.core.sandbox.vault_helper import VAULT_MODULE_SOURCE
 from tests.unit.core.sandbox.fake_provider import fake_provider
 
 
@@ -70,13 +70,13 @@ def _connector(name, **kw):
 
 
 def _make_sandbox(config):
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=fake_provider(),
     ):
-        sandbox = PTCSandbox(config=config)
+        sandbox = Sandbox(config=config)
     return sandbox
 
 
@@ -338,7 +338,7 @@ class TestManifestRegression:
         """tool_modules.source_versions pins MCP_CLIENT_CODEGEN_VERSION, so a
         generator-only change (invisible to the input hashes) re-uploads the
         regenerated mcp_client.py to existing sandboxes on the next sync."""
-        from ptc_agent.core.tool_generator import MCP_CLIENT_CODEGEN_VERSION
+        from harness.core.tool_generator import MCP_CLIENT_CODEGEN_VERSION
 
         config = _make_config(servers=[_builtin("yfinance")])
         sandbox = _make_sandbox(config)
@@ -434,7 +434,7 @@ class TestManifestRegression:
         import re
         from pathlib import Path
 
-        from ptc_agent.core.sandbox._shared import _MCP_SHARED_RUNTIME_FILES
+        from harness.core.sandbox._shared import _MCP_SHARED_RUNTIME_FILES
 
         repo = Path(__file__).resolve().parents[4]
         root = repo / "mcp_servers"
@@ -551,7 +551,7 @@ class TestWarmSandboxOAuthBinding:
             return remote_layout
 
         with patch(
-            "ptc_agent.core.sandbox.assets.run_layout_migrations", migrating or no_move
+            "harness.core.sandbox.assets.run_layout_migrations", migrating or no_move
         ):
             return await sandbox.sync_sandbox_assets(reusing_sandbox=True)
 
@@ -661,7 +661,7 @@ class TestWarmSandboxOAuthBinding:
         same._runtime_call = AsyncMock(side_effect=upload)
         with (
             patch(
-                "ptc_agent.core.sandbox.assets._read_vault_digest",
+                "harness.core.sandbox.assets._read_vault_digest",
                 AsyncMock(return_value=None),
             ),
             asset_sync_context(
@@ -680,7 +680,7 @@ class TestWarmSandboxOAuthBinding:
     async def test_a_sync_that_owes_a_layout_migration_holds_every_workspace_for_it(self):
         """The migration moves the folders the workspaces work in, before the
         sync has compared a single module."""
-        from ptc_agent.core.sandbox.migration import CURRENT_LAYOUT_VERSION
+        from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
 
         behind = {
             **await self._sandbox(oauth_connection_id="conn-1")._compute_sandbox_manifest(),
@@ -738,7 +738,7 @@ class TestInternalPackagesUpload:
         sandbox._write_unified_manifest = AsyncMock()
         sandbox._cleanup_legacy_manifests = AsyncMock()
         with (
-            patch("ptc_agent.core.sandbox.assets.run_layout_migrations", AsyncMock()),
+            patch("harness.core.sandbox.assets.run_layout_migrations", AsyncMock()),
             pytest.raises(RuntimeError, match="upload refused"),
         ):
             await sandbox.sync_sandbox_assets(reusing_sandbox=True)
@@ -801,7 +801,7 @@ class TestWorkspaceOverlayGate:
         sandbox.adownload_file_bytes = AsyncMock(
             return_value=json.dumps(ledger).encode("utf-8")
         )
-        with patch("ptc_agent.core.sandbox.assets.run_layout_migrations", AsyncMock()):
+        with patch("harness.core.sandbox.assets.run_layout_migrations", AsyncMock()):
             return await sandbox.sync_sandbox_assets(
                 reusing_sandbox=True,
                 project=ProjectContext(self.WORKSPACE, self.DIR),
@@ -1444,11 +1444,11 @@ def discovery_sandbox():
     runtime.upload_file = AsyncMock()
     provider = fake_provider()
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider", return_value=provider
+        "harness.core.sandbox.sandbox.create_provider", return_value=provider
     ):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
-        sandbox = PTCSandbox(config=config)
+        sandbox = Sandbox(config=config)
     sandbox.runtime = runtime
     sandbox.tool_generator = MagicMock()
     sandbox.tool_generator.generate_mcp_client_code = MagicMock(return_value="# client")

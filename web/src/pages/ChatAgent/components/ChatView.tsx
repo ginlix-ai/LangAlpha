@@ -83,13 +83,12 @@ import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { useChatTrail } from './chatView/useChatTrail';
 import Markdown from './Markdown';
 import ChatMinimap from './ChatMinimap';
-import { DispatchStatusProvider } from '../hooks/usePTCDispatchStatus';
+import { DispatchStatusProvider } from '../hooks/useAnalystDispatchStatus';
 import JumpToLatestPill from './JumpToLatestPill';
 import { useTurnEndBelowView } from './chatView/useTurnEndBelowView';
 import { TurnEndContext } from './messageList/turnEnd';
 import ShareButton from './ShareButton';
 import { WorkspaceProvider } from '../contexts/WorkspaceContext';
-import { ChartComposerContext } from '@/components/chart/chartComposer';
 import { LinkActionsContext } from '../contexts/LinkActionsContext';
 import type { BrowserUse } from '../session/stream/browserUse';
 import { RouteLeaveGuardContext } from '../contexts/RouteLeaveGuardContext';
@@ -101,7 +100,6 @@ import { TrayDock } from './chatView/trayLiquid';
 import { readComposerTray } from '@/lib/composerTray';
 import { useThreadStatusValue } from './chatView/useThreadStatusValue';
 import { ThreadStatusContext } from './chatView/threadStatus';
-import { ThreadQuotesProvider } from './chatView/threadQuotes';
 import { useHistoryBackfill } from './chatView/useHistoryBackfill';
 import { useFocusTurn } from './chatView/useFocusTurn';
 import { PaletteSearchButton } from '@/components/nav/PaletteSearchButton';
@@ -117,6 +115,7 @@ import { usePublishFile } from './chatView/usePublishFile';
 import { DockTurnStatus } from './chatView/DockTurnStatus';
 import { QueuedCommentDeck } from './artifactComments/QueuedCommentDeck';
 import { useDeckComposer } from './artifactComments/useDeckComposer';
+import { packCommentOpeners } from './artifactComments/commentTargets';
 import { useTrayFold } from './chatView/useTrayFold';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { motion, AnimatePresence, type PanInfo } from '@/lib/framer';
@@ -128,7 +127,7 @@ import { preloadableLazy } from '@/lib/lazyWithMotion';
 
 // Preloadable: a lazy panel suspends on its first render even with its code
 // in, and its boundary's 300ms reveal throttle left a preloaded panel blank.
-const FilePanel = preloadableLazy(withCopy(() => import('./FilePanel'), ['publish', 'vault']));
+const FilePanel = preloadableLazy(withCopy(() => import('./FilePanel'), ['publish', 'vault', ...__PACK_COPY_FILE_PANEL__]));
 const loadFilePanel = FilePanel.preload;
 // The panel opens on the fold spring, which leaves the chat's edge almost
 // where it was for the first frames, and shuts on the collapse curve, as a
@@ -165,9 +164,11 @@ import { publishSidebarAgents, clearSidebarAgents } from './sidebarAgentsBridge'
 import { useRightPanel } from './chatView/useRightPanel';
 import { handChatStrips, releaseChatStrips } from './filePanel/freshStrips';
 import { handOffToggleFocus } from './filePanel/panelToggleFocus';
+import { packTabView } from './filePanel/tabViews';
 import { PanelLoadingStrip } from './filePanel/PanelLoadingStrip';
 import { usePanelFiles } from './chatView/usePanelFiles';
-import { usePanelChart } from './chatView/usePanelChart';
+import { PackChatProviders, PackThreadProviders } from './chatView/packProviders';
+import { createSendContext } from './chatView/sendContext';
 import { useMessageActionBundles } from './chatView/useMessageActionBundles';
 import { useForkThread } from './chatView/useForkThread';
 import { ForkedFromLink } from './chatView/ForkedFromLink';
@@ -221,7 +222,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const { data: workspaceRecord } = useWorkspace(workspaceId);
 
   // Home, named by its row. Home runs the Chief of Staff as a full agent,
-  // and it dispatches work into other workspaces: PTC cards open the threads
+  // and it dispatches work into other workspaces: hand-off cards open the threads
   // it started, report-backs land here, and file links reach into the
   // workspaces that wrote them.
   const isHome = isHomeWorkspace(workspaceRecord);
@@ -417,8 +418,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     handleRejectCreateWorkspace,
     handleApproveStartQuestion,
     handleRejectStartQuestion,
-    handleApprovePTCAgent,
-    handleRejectPTCAgent,
+    handleApproveAnalyst,
+    handleRejectAnalyst,
     handleApproveSecretaryAction,
     handleRejectSecretaryAction,
     handleResumeCreditPause,
@@ -811,9 +812,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     }
   }, [isCompacting, isLoading, handleStop, stableStopCompaction]);
 
-  const panelChart = usePanelChart(chatInputRef);
+  const [sendContext] = useState(createSendContext);
   const pageSendParts = useStableHandler((marketWatch: boolean | null | undefined, present: Record<string, unknown>[]) =>
-    hostSendParts(!!marketWatch && marketWatchEnabled, present, panelChart.viewsForSend()));
+    hostSendParts(!!marketWatch && marketWatchEnabled, present, sendContext.collect()));
 
   // Wrapper: converts ChatInput's send into handleSendMessage(message,
   // additionalContext, attachmentMeta), the send itself the draft it gives back.
@@ -1070,8 +1071,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     browserViewFor,
     linkActions,
     handleOpenArtifactComment,
-    handleOpenChart,
-    handleOpenInMarketView,
+    handleOpenPackTab,
+    handleOpenPage,
     detailToolCall,
     transcript,
     getRecentWritePaths,
@@ -1103,7 +1104,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   });
   const deckComposer = useDeckComposer(chatInputRef);
   const openArtifactComment = useMemo(
-    () => ({ file: handleOpenArtifactComment, chart: handleOpenArtifactComment }),
+    () => ({ file: handleOpenArtifactComment, ...packCommentOpeners(handleOpenArtifactComment) }),
     [handleOpenArtifactComment],
   );
   // The queued comments ride above the text box and count as something to
@@ -1128,7 +1129,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // identity would re-create every inline prop beside it and re-render the panel.
   const openSubagentTaskFromPanel = useStableHandler(handleOpenSubagentTask);
 
-  // The dispatcher's deep-link context for PTC-agent proposal cards. Memoized:
+  // The dispatcher's deep-link context for hand-off proposal cards. Memoized:
   // a fresh object per render would defeat the bubble memo in Home.
   const dispatcherContext = useMemo(
     () => (isHome && currentThreadId ? { threadId: currentThreadId, workspaceId } : null),
@@ -1338,7 +1339,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     onRevealMessage: revealMessage,
     onOpenSources: handleOpenSourcesFromChat,
     onToolCallDetailClick: handleToolCallDetailClick,
-    onOpenChart: handleOpenChart,
+    onOpenPackTab: handleOpenPackTab,
     onOpenArtifactComment: handleOpenArtifactComment,
     onOpenSubagentTask: openSubagentTaskFromChat,
     onOpenDispatcher: openDispatcher,
@@ -1348,8 +1349,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     onRejectCreateWorkspace: handleRejectCreateWorkspace,
     onApproveStartQuestion: handleApproveStartQuestion,
     onRejectStartQuestion: handleRejectStartQuestion,
-    onApprovePTCAgent: handleApprovePTCAgent,
-    onRejectPTCAgent: handleRejectPTCAgent,
+    onApproveAnalyst: handleApproveAnalyst,
+    onRejectAnalyst: handleRejectAnalyst,
     onApproveSecretaryAction: handleApproveSecretaryAction,
     onRejectSecretaryAction: handleRejectSecretaryAction,
     onResumeCreditPause: handleResumeCreditPause,
@@ -1459,7 +1460,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     if ((location.state?.initialMessage || location.state?.hiddenOpener) && !initialMessageSentRef.current) {
       // Merge state.skills (names) into additionalContext as skill entries,
       // so hidden skills preloaded upstream (e.g. chart-annotation from
-      // MarketView) stay active on the PTC side.
+      // MarketView) stay active in the thread this send starts.
       const mergeSkills = (
         context: Record<string, unknown>[] | null | undefined,
         skills: unknown,
@@ -1489,7 +1490,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         reasoningEffort,
         fastMode,
         widgetSnapshots,
-        chartViews,
+        packContext,
         skills,
         hiddenOpener,
         threadTitle,
@@ -1506,7 +1507,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
           reasoningEffort,
           fastMode,
           widgetSnapshots,
-          chartViews,
+          packContext,
           subagentsAllowed: subagentsToSend,
           ...tuningToSend,
           sharedWithWorkspace: landingShared,
@@ -1663,10 +1664,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   }
 
   return (
-    <ChartComposerContext value={panelChart.composer}>
+    <PackChatProviders composer={chatInputRef} sendContext={sendContext}>
     <ThreadStatusContext value={threadStatus}>
-    {/* The tickers the tray follows, priced live for the tray and the panel. */}
-    <ThreadQuotesProvider contents={trayContents} active={isActive}>
+    {/* What the packs read live for the tray and the panel. */}
+    <PackThreadProviders contents={trayContents} active={isActive}>
     <WorkspaceProvider workspaceId={workspaceId} downloadFile={null} folders={chatFolders}>
     {/* A link in the transcript that changes the route unmounts the file
         panel beside it, so it leaves through the panel's guard like the
@@ -1876,7 +1877,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                         />
                         <MessageActionsProvider actions={messageActions}>
                           {/* Above the list's chunk boundary: one batched
-                              dispatch-liveness query for every PTC card in the
+                              dispatch-liveness query for every hand-off card in the
                               list, which a streamed frame does not re-render. */}
                           <DispatchStatusProvider>
                             <TurnEndContext value={setTurnEnd}>
@@ -2182,8 +2183,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
             animate={{ x: 0 }}
             transition={TWEEN.enter}
             onAnimationComplete={onSheetLanded}
-            // A chart pans with the same rightward swipe, so a chart tab closes by its button.
-            drag={activeTabKind === 'chart' ? false : 'x'}
+            // A tab that pans with the same rightward swipe (a chart) closes by its button.
+            drag={packTabView(activeTabKind)?.pans ? false : 'x'}
             dragConstraints={{ left: 0, right: 0 }}
             dragElastic={{ left: 0, right: 0.5 }}
             onDragEnd={(_: unknown, info: PanInfo) => {
@@ -2212,7 +2213,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   onTargetHandled={handleTargetHandled}
                   onTargetMemoryHandled={handleTargetMemoryHandled}
                   onTargetMemoHandled={handleTargetMemoHandled}
-                  onOpenInMarketView={handleOpenInMarketView}
+                  onOpenPage={handleOpenPage}
                   onOpenSubagentTask={openSubagentTaskFromPanel}
                   transcript={transcript}
                   onOpenFile={handleOpenFileFromChat}
@@ -2288,7 +2289,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       onTargetHandled={handleTargetHandled}
                       onTargetMemoryHandled={handleTargetMemoryHandled}
                       onTargetMemoHandled={handleTargetMemoHandled}
-                      onOpenInMarketView={handleOpenInMarketView}
+                      onOpenPage={handleOpenPage}
                       onOpenSubagentTask={openSubagentTaskFromPanel}
                       transcript={transcript}
                       onOpenFile={handleOpenFileFromChat}
@@ -2327,9 +2328,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     </LinkActionsContext>
     </RouteLeaveGuardContext>
     </WorkspaceProvider>
-    </ThreadQuotesProvider>
+    </PackThreadProviders>
     </ThreadStatusContext>
-    </ChartComposerContext>
+    </PackChatProviders>
   );
 }
 

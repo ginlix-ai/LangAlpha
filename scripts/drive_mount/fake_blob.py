@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for object storage behind signed URLs: ``GET /o/<sha>?f=<file>``
 with HTTP Range, on kept-alive HTTP/1.1 connections, plain and over TLS, with
-injected network conditions. Runs in a container of its own (``harness.py``
+injected network conditions. Runs in a container of its own (``run.py``
 starts it for the blocks suite), so what it spends never counts against the computer under test.
 
 Conditions (``POST /admin/net``, JSON): ``ttfb`` seconds before each

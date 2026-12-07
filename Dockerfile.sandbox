@@ -13,7 +13,7 @@
 FROM ubuntu:24.04
 
 # Keep NODE_VERSION and PLAYWRIGHT_VERSION in sync with SANDBOX_NODE_VERSION and
-# SANDBOX_PLAYWRIGHT_VERSION in src/ptc_agent/core/sandbox/_defaults.py (the
+# SANDBOX_PLAYWRIGHT_VERSION in src/harness/core/sandbox/_defaults.py (the
 # Daytona snapshot uses those).
 ARG NODE_VERSION=24.22.0
 ARG PLAYWRIGHT_VERSION=1.64.0
@@ -114,7 +114,7 @@ ENV MKL_NUM_THREADS=${SANDBOX_CPUS}
 ENV NUMEXPR_NUM_THREADS=${SANDBOX_CPUS}
 
 # ---------- Python packages ----------
-# Mirrors DEFAULT_DEPENDENCIES in src/ptc_agent/core/sandbox/_defaults.py
+# Mirrors DEFAULT_DEPENDENCIES in src/harness/core/sandbox/_defaults.py
 # (the list the Daytona snapshot installs). Keep both in sync.
 # yfinance and edgartools are pinned to the versions the server locks, so a
 # rebuild cannot move the sandbox's Yahoo or EDGAR client ahead of them.
@@ -156,7 +156,7 @@ RUN python3 -c "import matplotlib as mpl; import os; mpl_dir = mpl.get_configdir
 # (toolset_steps in providers/_image_recipe.py), so every image ends with the same
 # paths and the same state file. A running computer converges to the table on
 # its own, so a new tool version does not wait for this image.
-COPY src/ptc_agent/core/sandbox/toolset_runtime/*.py src/ptc_agent/core/sandbox/toolset_runtime/*.json /opt/langalpha/toolset_runtime/
+COPY src/harness/core/sandbox/toolset_runtime/*.py src/harness/core/sandbox/toolset_runtime/*.json /opt/langalpha/toolset_runtime/
 RUN python3 -I /opt/langalpha/toolset_runtime converge --strict
 
 # ---------- User & working directory ----------

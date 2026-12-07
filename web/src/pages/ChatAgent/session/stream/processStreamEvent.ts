@@ -4,6 +4,9 @@
  * StreamRuntime lane port plus cross-lane orchestration callbacks.
  */
 
+import streamParts from 'virtual:packs/chatStream';
+import { mergeLookup } from '@/packs/merge';
+import type { ResultRefresh } from '@/packs/slots/chatStream';
 import { readSender, withTurnSender } from '../turnSender';
 import { othersTurnWords, readTurnRefusal } from '@/lib/turnRefusal';
 import { rereadRules } from '@/lib/ruleRefusal';
@@ -16,7 +19,6 @@ import { noteLiveRun } from '../latestRun';
 import type { StructuredError } from '@/utils/rateLimitError';
 import { claudeCodeRefusal } from '@/lib/claudeCode';
 import type { AssistantMessage, ChatMessage } from '@/types/chat';
-import { invalidateReportedLayers } from '@/pages/MarketView/utils/chartLayerCache';
 import { CREDIT_STOP_ERROR_TYPE, isDeliveredNotice, isDeliveredReport, isDeliveredSteer } from '@/types/sse';
 import { setStoredThreadId } from '../../hooks/utils/threadStorage';
 import { createAssistantMessage, updateMessage } from '../../hooks/utils/messageHelpers';
@@ -60,21 +62,30 @@ import { BrowserUseWatch } from './browserUse';
 import type { StreamRuntime } from '../runtime';
 import { preapprovedReportBack } from '../../utils/preapprovedCards';
 import { dispatchResultFields } from '../../utils/dispatchResult';
-import { applySideChannelArtifact } from './sideChannelArtifact';
+import { applySideChannelArtifact, applyCommandReport } from './sideChannelArtifact';
 import { pinCapturedImages } from './capturedImages';
 import { noteAccountSuspended } from '@/lib/accountSuspension';
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
 
-type RefreshOnResult = 'refreshMarketWatch' | 'refreshWakeups' | 'refreshCommands';
-
 /** The tools whose result is when the chip and the Status panel re-read what
- *  the call changed, rather than at turn end. */
-const REFRESH_ON_RESULT = new Map<string, RefreshOnResult>([
-  ['watch_market', 'refreshMarketWatch'],
-  [SCHEDULE_WAKEUP, 'refreshWakeups'],
-  // A status read can stop a command.
-  ['ThreadStatus', 'refreshCommands'],
-]);
+ *  the call changed, rather than at turn end: base's, then each pack's. */
+const REFRESH_ON_RESULT: ReadonlyMap<string, ResultRefresh> = new Map(Object.entries(mergeLookup<ResultRefresh>(
+  'refresh on result',
+  {
+    [SCHEDULE_WAKEUP]: 'refreshWakeups',
+    // A status read can stop a command.
+    ThreadStatus: 'refreshCommands',
+  },
+  streamParts.map(({ pack, part }) => ({ pack, entries: part.refreshOnResult })),
+)));
+
+/** The artifact fields that say a result changed one of the thread's lists,
+ *  whichever tool returned it: each pack's. */
+const REFRESH_ON_ARTIFACT: readonly (readonly [string, ResultRefresh])[] = Object.entries(mergeLookup<ResultRefresh>(
+  'refresh on artifact',
+  {},
+  streamParts.map(({ pack, part }) => ({ pack, entries: part.refreshOnArtifact })),
+));
 
 export interface StreamRouterDeps {
   /** Fold a model-fallback event into the fallback banner state. */
@@ -178,7 +189,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
   const pendingTaskToolCallIds: string[] = [];
 
   // Those calls still to answer, by call id.
-  const pendingRefreshCalls = new Map<string, RefreshOnResult>();
+  const pendingRefreshCalls = new Map<string, ResultRefresh>();
 
   const browserUse = new BrowserUseWatch();
 
@@ -254,8 +265,8 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
           // The command it reports on has ended, which its tool card shows.
           if (source.kind === 'command_report') {
             deps.refreshCommands();
-            // Layers it published after the hand-off came with no stream.
-            invalidateReportedLayers(rt.queryClient, source.chart_layers);
+            // What it did after the hand-off came with no stream.
+            applyCommandReport(source, rt);
           }
         } else {
           // A wake, attached live, draws its opener row from this frame,
@@ -429,7 +440,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       );
       if (commandReports.length > 0) {
         deps.refreshCommands();
-        for (const source of commandReports) invalidateReportedLayers(rt.queryClient, source.chart_layers);
+        for (const source of commandReports) applyCommandReport(source, rt);
       }
 
       // 1. Roll back old assistant message to the snapshot taken at steering_accepted
@@ -1201,9 +1212,10 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         pendingRefreshCalls.delete(toolCallId);
         deps[refresh]();
       }
-      // Placing an order sets the wakeup that reports how it ends, which
-      // changes the pending list as much as a schedule_wakeup call does.
-      else if (event.artifact?.order_wakeup) deps.refreshWakeups();
+      else {
+        const marked = REFRESH_ON_ARTIFACT.find(([field]) => event.artifact?.[field]);
+        if (marked) deps[marked[1]]();
+      }
 
       // Detect navigate_to_workspace action from start_question tool result
       if (rt.onWorkspaceCreated && typeof event.content === 'string') {
@@ -1220,12 +1232,12 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       // arrives on a NEW assistant message while the proposals live on the OLD
       // one (from the interrupt turn), so setCardFields searches every bubble.
       // Match by tool_call_id for exact correlation (safe under concurrent dispatches).
-      if (rt.pendingPTCBackfillRef.current.size > 0 && typeof event.content === 'string') {
-        const backfillPid = toolCallId ? rt.pendingPTCBackfillRef.current.get(toolCallId) : undefined;
+      if (rt.pendingAnalystBackfillRef.current.size > 0 && typeof event.content === 'string') {
+        const backfillPid = toolCallId ? rt.pendingAnalystBackfillRef.current.get(toolCallId) : undefined;
         if (backfillPid) {
-          rt.pendingPTCBackfillRef.current.delete(toolCallId);
+          rt.pendingAnalystBackfillRef.current.delete(toolCallId);
           const fields = dispatchResultFields(event);
-          rt.setMessages((prev) => setCardFields(prev, 'ptcAgentProposals', backfillPid, fields));
+          rt.setMessages((prev) => setCardFields(prev, 'analystProposals', backfillPid, fields));
         }
       }
     } else if (eventType === 'interrupt') {

@@ -1,8 +1,10 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { packFolders, REPO_PACK_ROOTS } from '../../../scripts/vite-plugins/packRoots';
 import enUSMain from '../en-US.json';
+import i18n from '@/i18n';
 import { enUS, lookup, zhCN } from '@/test/catalogs';
 
 const REPO_ROOT = resolve(__dirname, '..', '..', '..');
@@ -100,8 +102,10 @@ function collectKeys(): { keys: Set<string>; perFile: Map<string, string[]> } {
 // variable in the key's strings (each plural variant, both catalogs) has to
 // be among the names the literal passes. A call whose options are a variable
 // or carry a spread is skipped, since what it passes is not in the text.
+// The instance fills its default variables (`{{brand}}`) for every call.
 
 const VAR = /\{\{\s*-?\s*([A-Za-z_$][\w$]*)/g;
+const FILLED = new Set(Object.keys(i18n.options.interpolation?.defaultVariables ?? {}));
 
 function stringVariants(obj: unknown, key: string): string[] {
   return PLURAL_SUFFIXES.map((suffix) => lookup(obj, key + suffix)).filter((v): v is string => typeof v === 'string');
@@ -205,6 +209,7 @@ describe('locale interpolation (src-wide)', () => {
 
   it('finds call sites to check (sanity check)', () => {
     expect(sites.filter((s) => s.passed.size > 0).length).toBeGreaterThan(50);
+    expect([...FILLED]).toEqual(['brand']);
   });
 
   it('every {{variable}} in a key is passed where the key is used', () => {
@@ -215,7 +220,7 @@ describe('locale interpolation (src-wide)', () => {
         for (const text of stringVariants(catalog, site.key)) {
           VAR.lastIndex = 0;
           let v: RegExpExecArray | null;
-          while ((v = VAR.exec(text)) !== null) if (!site.passed.has(v[1])) missing.add(v[1]);
+          while ((v = VAR.exec(text)) !== null) if (!site.passed.has(v[1]) && !FILLED.has(v[1])) missing.add(v[1]);
         }
         if (missing.size) offenders.push(`  - ${site.key} (${name}) needs ${[...missing].join(', ')} in ${site.file}`);
       }
@@ -302,17 +307,56 @@ function leaves(obj: unknown, prefix = ''): string[] {
 
 const PLURAL = /^(.*?)(_ordinal)?_(zero|one|two|few|many|other)$/;
 
+function unresolvedInZh(en: unknown, zh: unknown): string[] {
+  return leaves(en).filter((key) => {
+    const plural = PLURAL.exec(key);
+    if (!plural) return typeof lookup(zh, key) !== 'string';
+    const [, base, ordinal = ''] = plural;
+    return typeof lookup(zh, `${base}${ordinal}_other`) !== 'string' && typeof lookup(zh, base) !== 'string';
+  });
+}
+
 describe('zh-CN covers the whole en-US catalog', () => {
   it('every en-US key resolves in zh-CN', () => {
-    const missing = leaves(enUS).filter((key) => {
-      const plural = PLURAL.exec(key);
-      if (!plural) return typeof lookup(zhCN, key) !== 'string';
-      const [, base, ordinal = ''] = plural;
-      return typeof lookup(zhCN, `${base}${ordinal}_other`) !== 'string' && typeof lookup(zhCN, base) !== 'string';
-    });
+    const missing = unresolvedInZh(enUS, zhCN);
     if (missing.length > 0) {
       throw new Error(`en-US keys zh-CN cannot resolve (${missing.length}):\n${missing.map((k) => '  - ' + k).join('\n')}`);
     }
+  });
+});
+
+// The catalog above is what a build with the selected packs ships. Each folder
+// on disk also has to hold up alone, read raw: base's is a build with no pack,
+// and a pack's namespaces and the keys it adds to base's (`+<ns>`) ship only
+// with that pack, whichever packs this run selects.
+function catalogFolders(): string[] {
+  const subfolders = (dir: string) =>
+    readdirSync(dir).filter((f) => f !== '__tests__' && statSync(join(dir, f)).isDirectory()).map((f) => join(dir, f));
+  const base = join(SRC_DIR, 'locales');
+  const packs = [...packFolders(REPO_ROOT, REPO_PACK_ROOTS).values()]
+    .map((pack) => join(pack, 'locales'))
+    .filter((dir) => existsSync(dir));
+  return [base, ...subfolders(base), ...packs.flatMap(subfolders)];
+}
+
+/** A folder as the cases name it: under src/ without that prefix, otherwise from web/. */
+const shownFolder = (dir: string) => relative(dir.startsWith(`${SRC_DIR}/`) || dir === SRC_DIR ? SRC_DIR : REPO_ROOT, dir);
+
+describe('zh-CN covers en-US in every catalog file', () => {
+  const folders = catalogFolders();
+  const read = (file: string): unknown => JSON.parse(readFileSync(file, 'utf8'));
+
+  it('finds base’s folders and the packs’ (sanity check)', () => {
+    const shown = folders.map(shownFolder);
+    expect(shown).toContain('locales');
+    expect(shown).toContain('packs/finance/locales/+translation');
+    expect(shown).toContain('packs/finance/locales/dashboard');
+    expect(shown).toContain('examples/packs/example/locales/example');
+  });
+
+  it.each(folders.map((dir) => [shownFolder(dir), dir]))('%s', (_, dir) => {
+    expect(existsSync(join(dir, 'zh-CN.json'))).toBe(true);
+    expect(unresolvedInZh(read(join(dir, 'en-US.json')), read(join(dir, 'zh-CN.json')))).toEqual([]);
   });
 });
 

@@ -15,7 +15,7 @@ from psycopg.rows import dict_row
 
 from src.server.database.pool import get_db_connection
 from src.server.database.runs import outbox as outbox_db
-from src.server.database.wakeups.contract import HOOK_TYPE, WAKEUP_OWED_SQL
+from src.server.database.wakeups.contract import HOOK_TYPE, owed_sql
 
 # A thread holds at most ten open wakeups, a series one unread fire at a
 # time, so this only bounds a malformed backlog.
@@ -78,7 +78,7 @@ async def gather_wakeup_riders(
                   AND o.status = 'pending'
                   AND NOT (o.payload ? 'steered_run_id')
                   AND NOT (o.payload ? 'rides')
-                  AND {WAKEUP_OWED_SQL}
+                  AND {owed_sql()}
                 ORDER BY o.created_at, o.hook_outbox_id
                 LIMIT %(limit)s
                 FOR UPDATE SKIP LOCKED

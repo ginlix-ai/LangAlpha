@@ -12,7 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_mount import CallContext
 from src.server.database import computer_cli_calls
 from src.server.dependencies.principal import CALL_HEADER, _bearer, get_principal
 from src.server.services import cli_calls, cli_tokens

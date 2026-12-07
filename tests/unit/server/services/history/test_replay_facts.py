@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from src.server.services.history.replay import (
+from src.server.services.history.replay.pages import (
     CheckpointReplayUnavailable,
     build_replay_page,
     read_replay_page,

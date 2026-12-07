@@ -28,7 +28,7 @@ from src.server.services.runs.executor import (
     LocalRunExecution,
     LocalRunStatus,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTask,
     RunTasksKilled,
 )
@@ -867,7 +867,7 @@ class TestFailedFinalizeCleanup:
     async def test_a_row_its_own_finalize_settled_gets_its_terminal_effects(self):
         btm = _make_btm()
         info = self._entry(btm)
-        row = {"status": "completed", "metadata": {"msg_type": "ptc"}}
+        row = {"status": "completed", "metadata": {"msg_type": "agent"}}
 
         await self._sweep(btm, row)
 
@@ -1188,13 +1188,13 @@ class _InFlightGraph:
         return _gen()
 
 
-def _ptc_workflow(graph: _InFlightGraph):
-    """A PTC turn's stream as ptc_run composes it, over the real orchestrator."""
-    from ptc_agent.agent.middleware.background_subagent.orchestrator import (
+def _agent_workflow(graph: _InFlightGraph):
+    """A turn's stream as agent_run composes it, over the real orchestrator."""
+    from harness.agent.middleware.background_subagent.orchestrator import (
         BackgroundSubagentOrchestrator,
     )
-    from ptc_agent.agent.middleware.credit_gate import run_with_credit_gate
-    from ptc_agent.core.project_context import ProjectContext, run_with_project
+    from harness.agent.middleware.credit_gate import run_with_credit_gate
+    from harness.core.project_context import ProjectContext, run_with_project
     from src.server.services.egress.direct_tools import DirectMCPBinding
     from src.server.services.runs.sse_producer import RunSSEProducer
 
@@ -1258,7 +1258,7 @@ class TestGraphClosedBeforeTheExecutorGoesOn:
              patch.object(btm, "_teardown_subagents_on_stop", new_callable=AsyncMock):
             outer = asyncio.create_task(
                 btm._run_workflow(
-                    key[0], key[1], _ptc_workflow(graph),
+                    key[0], key[1], _agent_workflow(graph),
                     cancel_event=task_info.cancel_event,
                 )
             )
@@ -2340,7 +2340,7 @@ class TestRunEndCountsSettledSubagents:
 
     @pytest.mark.asyncio
     async def test_bills_only_tasks_whose_usage_is_final(self):
-        from ptc_agent.agent.middleware.background_subagent.registry import (
+        from harness.agent.middleware.background_subagent.registry import (
             BackgroundTaskRegistry,
         )
 
@@ -2975,7 +2975,7 @@ class TestCleanupSpillLockFence:
     have written round-2 events — a late cleanup delete would erase them."""
 
     def _task(self, claim: str | None):
-        from ptc_agent.agent.middleware.background_subagent.registry import (
+        from harness.agent.middleware.background_subagent.registry import (
             BackgroundTask,
         )
 
@@ -3076,7 +3076,7 @@ class TestReplayOwnershipRecheck:
 
     @pytest.mark.asyncio
     async def test_records_after_steal_are_dropped(self):
-        from ptc_agent.agent.middleware.background_subagent.registry import (
+        from harness.agent.middleware.background_subagent.registry import (
             BackgroundTask,
         )
 
@@ -3118,7 +3118,7 @@ class TestReplayOwnershipRecheck:
         recheck passes. The record's own run stamp is the durable fence —
         round-2 records carry round-2's id and must be dropped; unstamped
         (legacy-writer) records and own-round records pass."""
-        from ptc_agent.agent.middleware.background_subagent.registry import (
+        from harness.agent.middleware.background_subagent.registry import (
             BackgroundTask,
         )
 
