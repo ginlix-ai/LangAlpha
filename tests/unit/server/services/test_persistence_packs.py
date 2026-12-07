@@ -21,7 +21,7 @@ from harness.core.paths import SandboxLayout
 from harness.core.sandbox import wsfiles_transfer_runtime as rt
 from src.server.services.persistence import backup, blobs, resolve, restore
 from src.server.services.persistence.resolve import resolve_file_bytes
-from src.server.services.persistence.transfer import PACK_CUTOFF, PACK_MAX_BYTES, ScanEntry, ScanResult
+from src.server.services.persistence.transfer import PACK_CUTOFF, PACK_MAX_BYTES, SYNC_MARKER_NAME, ScanEntry, ScanResult
 from src.server.database.workspace_file import micros_to_datetime
 from tests.unit.server.services._no_db import NoDbConn
 
@@ -82,7 +82,11 @@ def _sandbox(provider="daytona"):
     sb = MagicMock()
     sb.working_dir = ROOT
     sb.config.sandbox.provider = provider
-    sb.adownload_file_bytes = AsyncMock(return_value=A + B)
+    # Every read hands back the bytes but the sync marker's, which is absent:
+    # the folder is unrestored, as a restore finds it.
+    sb.adownload_file_bytes = AsyncMock(
+        side_effect=lambda path: None if path.endswith(SYNC_MARKER_NAME) else A + B
+    )
     return sb
 
 

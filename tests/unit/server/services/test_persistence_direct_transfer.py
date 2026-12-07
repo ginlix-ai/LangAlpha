@@ -27,7 +27,7 @@ from src.server.services.persistence._rows import (
     _row_base,
 )
 from src.server.services.persistence.sync_result import SyncResult, UnsavedFile
-from src.server.services.persistence.transfer import ScanEntry, ScanResult
+from src.server.services.persistence.transfer import SYNC_MARKER_NAME, ScanEntry, ScanResult
 from tests.unit.server.services._no_db import NoDbConn
 
 
@@ -87,7 +87,11 @@ def _sandbox(provider="daytona"):
     sb = MagicMock()
     sb.working_dir = ROOT
     sb.config.sandbox.provider = provider
-    sb.adownload_file_bytes = AsyncMock(return_value=b"abc")
+    # Every read hands back the bytes but the sync marker's, which is absent:
+    # the folder is unrestored, as a restore finds it.
+    sb.adownload_file_bytes = AsyncMock(
+        side_effect=lambda path: None if path.endswith(SYNC_MARKER_NAME) else b"abc"
+    )
     return sb
 
 
