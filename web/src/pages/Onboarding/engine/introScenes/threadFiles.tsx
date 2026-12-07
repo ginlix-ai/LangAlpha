@@ -15,7 +15,6 @@ import {
   Globe,
   HardDrive,
   RefreshCw,
-  ScrollText,
   Search,
   Settings,
   Upload,
@@ -140,8 +139,8 @@ function Chip({ active = false, children }: { active?: boolean; children: ReactN
   );
 }
 
-/** A row pinned above the listing (`file-panel-store-row`): Memory, Memo and
-    a chart open a tab of their own, as a file does. */
+/** A row pinned above the listing (`file-panel-store-row`): Memory, the
+    Drive and a chart open a tab of their own, as a file does. */
 function StoreRow({ icon: Icon, name }: { icon: LucideIcon; name: string }) {
   return (
     <div className="flex h-[15px] min-w-0 items-center gap-[4.5px] px-[5.5px]">
@@ -160,7 +159,7 @@ function StoreRow({ icon: Icon, name }: { icon: LucideIcon; name: string }) {
  * The tree (`TreeColumn`) as an empty tab shows it: the listing is the tab,
  * laid across the panel's whole body. Its toolbar, the search field, the type
  * chips once the files are of more than one kind (`types`, which the app
- * leaves in English), Memory, Memo and Chart pinned above the listing, then
+ * leaves in English), Memory, Drive and Chart pinned above the listing, then
  * the listing. `width` is the column's while it folds away; its content keeps
  * the docked column's width and is clipped, as the app folds it.
  */
@@ -218,7 +217,7 @@ function TreeColumn({
           style={{ borderColor: 'var(--color-border-muted)' }}
         >
           <StoreRow icon={BookMarked} name={t('filePanel:tabs.memory')} />
-          <StoreRow icon={ScrollText} name={t('filePanel:tabs.memo')} />
+          <StoreRow icon={HardDrive} name={t('filePanel:tabs.drive')} />
           <StoreRow icon={CandlestickChart} name={t('filePanel:chartTab')} />
         </div>
         <div className="flex flex-col">{children}</div>

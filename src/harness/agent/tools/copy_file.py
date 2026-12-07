@@ -171,7 +171,7 @@ class CopyFileInput(BaseModel):
 
 DESCRIPTION = """Copy a file or a folder from one of the user's computers to another, or within one. Use it to move data between machines rather than reading a file out and writing it back, which works for text only.
 
-A folder's `.agents` memory, threads and tool files are left out: memory, memos, the profile, automations and workflows are the same on every computer and need no copy.
+A folder's `.agents` memory, threads and tool files are left out: memory, the profile, automations and workflows are the same on every computer and need no copy.
 
 To move rather than copy, delete the source with Bash once the copy is done."""
 

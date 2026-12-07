@@ -726,8 +726,8 @@ async def resolve_llm_config(
     points; all current callers pass it explicitly). ``enabled_subagents``
     narrows the user's subagents to the request's list; ``None`` is all of
     them, and ``role`` is the agent the turn builds, whose subagents alone get
-    clients. ``user_facing=False`` is a call no user is waiting on (a title, memo
-    metadata): nobody would see the ``model_removed`` CTA, so its own saved
+    clients. ``user_facing=False`` is a call no user is waiting on (a title):
+    nobody would see the ``model_removed`` CTA, so its own saved
     model is read like a role and nothing is scrubbed.
     """
     reads: asyncio.Task | None = None

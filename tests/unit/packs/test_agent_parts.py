@@ -776,7 +776,6 @@ def _routes(*, bare: bool = False, **gate_kwargs: Any) -> list[tuple[str, str]]:
         IdentityGates(
             user_memory=False,
             workspace_memory=False,
-            memo=False,
             user_data=False,
             workflow=False,
             workflow_fs=False,
@@ -800,7 +799,7 @@ def _routes(*, bare: bool = False, **gate_kwargs: Any) -> list[tuple[str, str]]:
 
 @pytest.mark.parametrize("server", [True, False])
 def test_the_users_files_are_the_servers_routes(installing, server):
-    """The agent alone mounts memory, memos and workflows; the user's rows,
+    """The agent alone mounts memory and workflows; the user's rows,
     chat-app settings and the Drive's refusal are the server's."""
     installing((RUNTIME,) if server else ())
 
@@ -812,12 +811,12 @@ def test_the_users_files_are_the_servers_routes(installing, server):
         "AutomationsBackend",
         "SubagentsBackend",
         "ChannelsBackend",
-        "DriveAbsent",
+        "NothingHere",
     }
     assert classes == (own | servers if server else own)
     # A build with no gate open mounts only what the server serves there.
     bare = _routes(bare=True)
-    assert [name for name, _ in bare] == (["DriveAbsent"] if server else [])
+    assert [name for name, _ in bare] == (["NothingHere"] if server else [])
 
 
 def test_two_routes_with_one_root_are_refused_naming_both(installing):
@@ -832,7 +831,7 @@ def test_two_routes_with_one_root_are_refused_naming_both(installing):
         ValueError,
         match=r"the 'probe' agent part mounts SimpleNamespace at "
         r"'/home/workspace/\.agents/drive/', where the 'runtime' agent part "
-        r"mounts DriveAbsent",
+        r"mounts NothingHere",
     ):
         _routes()
 

@@ -7,8 +7,6 @@ import {
   CASEFOLD_EXCEPTIONS,
   DRIVE_DIR,
   DRIVE_PERSONAL,
-  MEMO_INDEX_FILENAME,
-  MEMO_USER_DIR,
   MEMORY_INDEX_FILENAME,
   MEMORY_USER_DIR,
   MEMORY_WORKSPACE_DIR,
@@ -24,14 +22,16 @@ export {
   AGENT_MD_FILE,
   DRIVE_DIR,
   DRIVE_PERSONAL,
-  MEMO_INDEX_FILENAME,
-  MEMO_USER_DIR,
   MEMORY_INDEX_FILENAME,
   MEMORY_USER_DIR,
   MEMORY_WORKSPACE_DIR,
   SKILLS_DIR,
   USER_DATA_FILES,
 };
+
+/** A chat from before the Drive read the user's memos here; its tool rows and links still name it. */
+const MEMO_USER_DIR = '.agents/user/memo';
+const MEMO_INDEX_FILENAME = 'memo.md';
 
 type UserDataFileName = (typeof USER_DATA_FILES)[keyof typeof USER_DATA_FILES][number];
 type WithoutJson<F> = F extends `${infer Name}.json` ? Name : never;
@@ -675,7 +675,7 @@ export interface MemoryPathInfo {
 
 export interface MemoPathInfo {
   kind: 'memo';
-  /** Slug from the memo entry (opaque to the frontend; matches MemoEntry.key with ===). */
+  /** The memo's file name in that folder, or `memo.md`, the list the agent read. */
   key: string;
   isIndex: boolean;
   rawPath: string;
@@ -767,7 +767,7 @@ const WORKSPACE_MEMORY_DIRS = [MEMORY_WORKSPACE_DIR, LEGACY_MEMORY_WORKSPACE_DIR
  *
  * `__wsref__/<wsid>/<rest>` is unwrapped: the inner `<rest>` is re-classified
  * and the extracted `<wsid>` is attached as `crossWorkspaceId` so callers can
- * propagate the workspace context to MemoryPanel/MemoPanel/FilePanel.
+ * propagate the workspace context to MemoryPanel/FilePanel.
  */
 export function classifyAgentPath(rawPath: string, root?: string | null): AgentPathInfo {
   if (!rawPath) return { kind: 'file', rawPath };
@@ -814,8 +814,6 @@ export function classifyAgentPath(rawPath: string, root?: string | null): AgentP
   }
   if (norm.startsWith(`${MEMO_USER_DIR}/`)) {
     const key = norm.slice(MEMO_USER_DIR.length + 1);
-    // Empty-string memo key remains the documented LIST-view sentinel
-    // (`computeAgentArtifactRouting` maps it to `targetMemoKey: ''`).
     return {
       kind: 'memo',
       key,

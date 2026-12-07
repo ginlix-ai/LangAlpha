@@ -220,6 +220,8 @@ _OWN: dict[str, FeatureSpec] = {
             ),
         ),
     ),
+    # On for everyone, with no switch of the person's own: their memos live in
+    # it. A deployment turns it off for all in ``config.yaml``.
     "drive": FeatureSpec(
         key="drive",
         label="Drive",
@@ -231,21 +233,7 @@ _OWN: dict[str, FeatureSpec] = {
             "wait in the trash for up to 14 days."
         ),
         enabled=True,
-        gate=FeatureGate.OPT_IN,
-        category=FeatureCategory.TOOLS,
-        preview=True,
-        guide=FeatureGuide(
-            on_if=(
-                "you keep notes, reference files or templates you want the agent "
-                "to use across all your workspaces."
-            ),
-            off_if="your files belong to one workspace each.",
-            good_to_know=(
-                "The agent may change these files at any time. Each change shows "
-                "who made it. Only a memo keeps its earlier versions to compare "
-                "and restore; any other file keeps one copy, from before its last save."
-            ),
-        ),
+        gate=FeatureGate.NONE,
     ),
     "wakeups": FeatureSpec(
         key="wakeups",

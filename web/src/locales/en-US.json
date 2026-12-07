@@ -1851,18 +1851,7 @@
     "pastedText": "Pasted text",
     "chartInPanel": "Chart in panel",
     "pastedLines_one": "Pasted text · {{count}} line",
-    "pastedLines_other": "Pasted text · {{count}} lines",
-    "addToMemo": "Add to memo",
-    "syncWithMemo": "Sync with memo",
-    "memoAdding": "Adding \"{{name}}\" to memo",
-    "memoUploading": "Uploading…",
-    "memoAddSuccess": "Added \"{{name}}\" to memo",
-    "memoUpdateSuccess": "Synced \"{{name}}\" to latest",
-    "memoGenerating": "Generating description…",
-    "viewInMemo": "View in memo",
-    "memoAddError": "Failed to add to memo",
-    "memoUnsupportedType": "Memo only accepts .md, .txt, .csv, .json, or .pdf files.",
-    "inMemo": "In memo"
+    "pastedLines_other": "Pasted text · {{count}} lines"
   },
   "excelViewer": {
     "parsing": "Parsing spreadsheet…",
@@ -2072,7 +2061,7 @@
       "defaultModel": "Default model",
       "defaultModelDesc": "Runs every conversation, in one workspace or across all of them.",
       "backgroundModel": "Background model",
-      "backgroundModelDesc": "Runs background work: thread titles, reading web pages and summarizing memos.",
+      "backgroundModelDesc": "Runs background work: thread titles and reading web pages.",
       "backgroundPlaceholder": "Select background model...",
       "defaultsToBackground": "Defaults to the background model",
       "backgroundSameAsDefault": "Same as Default model",

@@ -38,7 +38,7 @@ class ProvenanceSource:
     """
 
     record_id: str
-    source_type: str  # web_search|web_fetch|file_read|memo_read|memory_read|sec_filing|market_data|mcp_tool
+    source_type: str  # web_search|web_fetch|file_read|memory_read|sec_filing|market_data|mcp_tool
     identifier: str  # url | file_path | symbol | "server:tool"
     timestamp: str  # ISO 8601
     title: str | None = None

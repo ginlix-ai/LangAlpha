@@ -1,9 +1,9 @@
 """Request URLs that hold user content: a file in the query, a subagent in the path.
 
 The file mount's daemon names the file it reads or saves in ``path=`` and
-``to=``, and the file panel, a share link and the memo routes name files the
-same way. An automation's file is named after the automation and a
-subagent's after the subagent, which operator records leave out
+``to=``, and the file panel and a share link name files the same way. An
+automation's file is named after the automation and a subagent's after the
+subagent, which operator records leave out
 (``harness.core.paths.logged_path``). The two records that would otherwise
 keep the whole URL, uvicorn's access line and the server span, keep its path
 alone for every mount request and for any request whose query names a file in

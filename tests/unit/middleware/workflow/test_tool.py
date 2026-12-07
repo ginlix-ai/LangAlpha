@@ -25,7 +25,6 @@ from harness.agent.middleware.background_subagent.workflow.tool import (
     create_run_workflow_tool,
 )
 from harness.core.paths import (
-    MEMO_USER_DIR,
     MEMORY_USER_DIR,
     WorkspaceLayout,
 )
@@ -330,7 +329,6 @@ async def test_script_path_guards_path_but_not_javascript_content() -> None:
     [
         f"{MEMORY_USER_DIR}/demo.js",
         f"{WorkspaceLayout.MEMORY_DIR}/demo.js",
-        f"{MEMO_USER_DIR}/demo.js",
         "work/_internal/demo.js",
     ],
 )
@@ -943,7 +941,6 @@ async def test_a_writer_that_cannot_spawn_marks_the_run_failed(
         ("_internal/x.js", True),
         ("nested/_internal/x.js", True),
         (f"{MEMORY_USER_DIR}/x.js", True),
-        (f"{MEMO_USER_DIR}/x.js", True),
         # A shared workspace member's memory, which only Read may reach.
         (".agents/members/1a2b3c/memory/notes.md", True),
     ],
@@ -976,8 +973,8 @@ class _PathBackend:
 @pytest.mark.parametrize(
     "path",
     [
-        f"{MEMO_USER_DIR}/x.js",
-        f"/home/workspace/{MEMO_USER_DIR}/x.js",
+        f"{MEMORY_USER_DIR}/x.js",
+        f"/home/workspace/{MEMORY_USER_DIR}/x.js",
         f"/{MEMORY_USER_DIR}/x.js",
         "/home/workspace/nested/_internal/x.js",
     ],
@@ -999,9 +996,9 @@ def test_canonicalization_cannot_admit_what_the_raw_check_refused() -> None:
     class _NoHelpers:
         pass
 
-    forms = tool_module._script_path_forms(_NoHelpers(), f"{MEMO_USER_DIR}/x.js")
+    forms = tool_module._script_path_forms(_NoHelpers(), f"{MEMORY_USER_DIR}/x.js")
 
-    assert forms == {f"{MEMO_USER_DIR}/x.js"}
+    assert forms == {f"{MEMORY_USER_DIR}/x.js"}
     assert any(_script_path_is_unreadable(form) for form in forms)
 
 

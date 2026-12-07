@@ -25,7 +25,6 @@ from harness.agent.tools.mount_guard import run_guarded
 from harness.agent.tools.turn_tool import input_schema
 from harness.agent.tools.utils import resource_tier_of
 from harness.core.paths import (
-    MEMO_USER_DIR,
     MEMORY_USER_DIR,
     WorkspaceLayout,
 )
@@ -49,19 +48,15 @@ from src.observability import (
 
 logger = structlog.get_logger(__name__)
 
-# Memory and memo live in the store, which the sandbox sees only while the
-# file mount serves it. Without the mount, refuse those paths so the agent
-# routes them through the file tools instead of silently dropping writes on
-# the sandbox (which would also let the agent fabricate fake memos invisible
-# to the UI).
+# Memory lives in the store, which the sandbox sees only while the file mount
+# serves it. Without the mount, refuse those paths so the agent routes them
+# through the file tools instead of silently dropping writes on the sandbox.
 _MEMORY_ROUTE_ERROR = (
     f"ERROR: Store-backed paths ({MEMORY_USER_DIR}/**, "
-    f"{WorkspaceLayout.MEMORY_DIR}/**, "
-    f"{MEMO_USER_DIR}/**) are managed by the long-term memory/memo system and "
+    f"{WorkspaceLayout.MEMORY_DIR}/**) are managed by the long-term memory system and "
     "are NOT on the workspace filesystem. Use the Write, Edit, Read, Glob, or "
-    "Grep file tools for these paths so they route to the store. Memo paths are "
-    "additionally read-only to the agent — ask the user to upload via the memo "
-    "panel. Bash will not see or persist memory or memo content."
+    "Grep file tools for these paths so they route to the store. "
+    "Bash will not see or persist memory content."
 )
 
 

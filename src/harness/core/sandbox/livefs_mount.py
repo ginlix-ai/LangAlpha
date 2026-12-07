@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 import structlog
 
 from harness.core.paths import (
-    MEMO_USER_DIR,
     MEMORY_USER_DIR,
     SandboxLayout,
     WorkspaceLayout,
@@ -215,7 +214,7 @@ def _added(output: str, more: str) -> str:
     return f"{output}\n\n{more}" if more else output
 
 
-_MEMORY_MARKERS = (f"{MEMORY_USER_DIR}/", f"{WorkspaceLayout.MEMORY_DIR}/", f"{MEMO_USER_DIR}/")
+_MEMORY_MARKERS = (f"{MEMORY_USER_DIR}/", f"{WorkspaceLayout.MEMORY_DIR}/")
 _SERVED_DIRS = (
     SandboxLayout.AUTOMATIONS_DIR,
     SandboxLayout.USER_AGENTS_DIR,
@@ -226,7 +225,7 @@ _SERVED_DIRS = (
 
 def unserved_tree(mount: MountHandle | None, text: str) -> str | None:
     """The store-backed tree a command names while no mount serves it:
-    "memory" for the memory and memo tiers, else the directory. The tool
+    "memory" for the memory tiers, else the directory. The tool
     refuses such a command: it would find no files there, and a write would
     land where nothing reads it."""
     if mount is not None:

@@ -258,7 +258,6 @@ class AgentBuilder:
         guidance: str,
         thread_id: str | None = None,
         memory_enabled: bool = True,
-        memo_enabled: bool = True,
         user_memory_enabled: bool = True,
         user_data_enabled: bool = True,
         drive_enabled: bool = False,
@@ -312,7 +311,6 @@ class AgentBuilder:
             include_anti_patterns=True,
             thread_id=thread_id or "",
             memory_enabled=memory_enabled,
-            memo_enabled=memo_enabled,
             user_memory_enabled=user_memory_enabled,
             user_data_enabled=user_data_enabled,
             drive_enabled=drive_enabled,
@@ -399,7 +397,7 @@ class AgentBuilder:
                 back to a shared namespace that would cross-pollinate
                 unauthenticated sessions.
             own_data: Whether the build may use the sender's own data (their
-                memory, memos, profile and automation files, workflows, chat
+                memory, profile and automation files, workflows, chat
                 apps). False where other people read what the agent says and
                 steer it, as in a shared workspace.
             on_agent_md_write: Invalidates the Session's agent.md cache on write
@@ -1175,7 +1173,6 @@ class AgentBuilder:
             turn.guidance,
             thread_id=short_thread_id,
             memory_enabled=gates.memory,
-            memo_enabled=gates.memo,
             **gates.prompt_vars(),
             drive_enabled=gates.drive,
             plan_enabled=plan_on,

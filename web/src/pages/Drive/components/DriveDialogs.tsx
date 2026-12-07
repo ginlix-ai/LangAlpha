@@ -1,7 +1,5 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocale } from '@/hooks/useLocale';
-import { Folder, HardDrive } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -12,16 +10,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { useDriveFolders } from '@/hooks/useDrive';
 import { isImeComposing } from '@/lib/ime';
-import { cn } from '@/lib/utils';
 import type { DriveEntry } from '@/types/drive';
-import { isWithin, parentOf, sortEntries } from '../drivePaths';
+import { isWithin, parentOf } from '../drivePaths';
 import type { NameResult } from '../useDriveActions';
+import { FolderPicker } from './FolderPicker';
 // The page's ground, as ConfirmDialog's `surface="page"` draws it.
 import '@/components/ui/confirm-dialog.css';
 
-const SURFACE = 'sm:max-w-md border dash-form';
+export const DIALOG_SURFACE = 'sm:max-w-md border dash-form';
 
 /** What the name dialog is asked for: a new folder in `dir`, or a new name for `entry`. */
 export type NameAsk = { kind: 'folder'; dir: string } | { kind: 'rename'; entry: DriveEntry };
@@ -72,7 +69,7 @@ export function NameDialog({ ask, onClose, onSubmit }: {
   const description = t(copy.body);
   return (
     <Dialog open={!!ask} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-      <DialogContent className={SURFACE}>
+      <DialogContent className={DIALOG_SURFACE}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -111,30 +108,6 @@ export function NameDialog({ ask, onClose, onSubmit }: {
   );
 }
 
-interface FolderNode {
-  path: string;
-  name: string;
-  depth: number;
-}
-
-/** The folders as an indented list, each under its parent, sorted by name. */
-function folderRows(folders: DriveEntry[], locale: string): FolderNode[] {
-  const byParent = new Map<string, DriveEntry[]>();
-  for (const f of folders) {
-    const parent = parentOf(f.path);
-    byParent.set(parent, [...(byParent.get(parent) ?? []), f]);
-  }
-  const out: FolderNode[] = [];
-  const walk = (parent: string, depth: number) => {
-    for (const f of sortEntries(byParent.get(parent) ?? [], 'name', locale)) {
-      out.push({ path: f.path, name: f.name, depth });
-      walk(f.path, depth + 1);
-    }
-  };
-  walk('', 1);
-  return out;
-}
-
 /** Pick a folder to move an entry into. A folder cannot go inside itself, so it and its own folders are left out. */
 export function MoveDialog({ space, entry, onClose, onMove }: {
   space: string | null;
@@ -143,12 +116,9 @@ export function MoveDialog({ space, entry, onClose, onMove }: {
   onMove: (entry: DriveEntry, folder: string) => Promise<NameResult>;
 }) {
   const { t } = useTranslation();
-  const { data: folders, isLoading, error } = useDriveFolders(space, !!entry);
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const current = entry ? parentOf(entry.path) : '';
-  const locale = useLocale();
-  const rows = folderRows(folders ?? [], locale).filter((f) => !(entry?.kind === 'folder' && isWithin(f.path, entry.path)));
   const target = picked ?? current;
   const submit = async () => {
     if (!entry || target === current) return;
@@ -157,38 +127,21 @@ export function MoveDialog({ space, entry, onClose, onMove }: {
     setBusy(false);
     if (moved.ok) onClose();
   };
-  const row = (path: string, name: string, depth: number, root = false) => {
-    const Icon = root ? HardDrive : Folder;
-    const here = path === current;
-    return (
-      <button
-        key={path || '/'}
-        type="button"
-        role="option"
-        aria-selected={target === path}
-        onClick={() => setPicked(path)}
-        className={cn('drive-move-row', target === path && 'is-picked')}
-        style={{ paddingLeft: 8 + depth * 14 }}
-      >
-        <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-icon-muted)' }} aria-hidden="true" />
-        <span className="truncate">{name}</span>
-        {here && <span className="drive-move-here">{t('drive:move.here')}</span>}
-      </button>
-    );
-  };
   return (
     <Dialog open={!!entry} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-      <DialogContent className={SURFACE}>
+      <DialogContent className={DIALOG_SURFACE}>
         <DialogHeader>
           <DialogTitle>{t('drive:move.title', { name: entry?.name ?? '' })}</DialogTitle>
           <DialogDescription>{t('drive:move.description')}</DialogDescription>
         </DialogHeader>
-        <div className="drive-move-list" role="listbox" aria-label={t('drive:move.folders')}>
-          {row('', t('drive:title'), 0, true)}
-          {isLoading && <p className="drive-move-note">{t('common.loading')}</p>}
-          {error && <p className="drive-move-note">{t('drive:errors.loadFailed')}</p>}
-          {rows.map((f) => row(f.path, f.name, f.depth))}
-        </div>
+        <FolderPicker
+          space={space}
+          enabled={!!entry}
+          picked={target}
+          onPick={setPicked}
+          here={current}
+          hidden={(path) => entry?.kind === 'folder' && isWithin(path, entry.path)}
+        />
         <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={busy}>{t('common.cancel')}</Button>
           <Button onClick={() => void submit()} disabled={busy || target === current}>

@@ -1,12 +1,14 @@
-import { DRIVE_ROUTE, driveHref, readDriveLocation, type DriveLocation, type ReadLocation } from '@/lib/driveLinks';
+import { DRIVE_ROUTE, readDriveLocation, type DriveLocation, type ReadLocation } from '@/lib/driveLinks';
 import {
   classifyAgentPath,
   DRIVE_PERSONAL,
   folderWorkspacePath,
   parseAgentPath,
   selectedWorkspaceLink,
+  type AgentPathInfo,
   type ComputerFolders,
   type DrivePathInfo,
+  type MemoPathInfo,
 } from './agentPaths';
 import type { UnsequencedTarget } from '../components/filePanel/types';
 
@@ -16,9 +18,19 @@ export function driveLocationOf(info: DrivePathInfo): DriveLocation {
   return info.directory || !info.path ? { space, dir: info.path } : { space, file: info.path };
 }
 
-/** The Drive page's address for a Drive path. */
-export function drivePathHref(info: DrivePathInfo): string {
-  return driveHref(driveLocationOf(info));
+const MEMO_LIST: DriveLocation = { memos: true };
+
+/**
+ * Where in the person's Drive a path opens, or null for a path outside it.
+ * The memos a chat from before the Drive read are memos in the Drive now, so
+ * such a path opens the Drive's memo list.
+ */
+export function driveDestination(info: DrivePathInfo | MemoPathInfo): DriveLocation;
+export function driveDestination(info: AgentPathInfo): DriveLocation | null;
+export function driveDestination(info: AgentPathInfo): DriveLocation | null {
+  if (info.kind === 'drive') return driveLocationOf(info);
+  if (info.kind === 'memo') return MEMO_LIST;
+  return null;
 }
 
 /**
@@ -39,14 +51,14 @@ export function driveRouteLocation(route: string): ReadLocation | null {
 /**
  * What the panel is asked to open, in the shapes its targets take
  * (`UnsequencedTarget`): a file or a folder in the Files tab, an entry in
- * the memory or memo store, or a place in the person's Drive. `''` is a real
- * answer for both a folder (the workspace root) and a memo (the memo list).
- * A click's location and pin are the caller's to add.
+ * the memory store, or a place in the person's Drive. `''` is a real answer
+ * for a folder (the workspace root). A click's location and pin are the
+ * caller's to add.
  */
 export type PanelDestination =
   | { kind: 'file'; path: string }
   | { kind: 'file'; dir: string }
-  | Extract<UnsequencedTarget, { kind: 'memory' | 'memo' }>
+  | Extract<UnsequencedTarget, { kind: 'memory' }>
   | { kind: 'drive'; loc: DriveLocation };
 
 /**
@@ -86,13 +98,12 @@ export function computeAgentArtifactRouting(
 
   switch (info.kind) {
     // The Drive is browsed beside the chat, in a Drive tab, at the folder or
-    // file the link names.
+    // file the link names; a former memo, at the memo list.
     case 'drive':
-      return panel({ kind: 'drive', loc: driveLocationOf(info) }, null);
+    case 'memo':
+      return panel({ kind: 'drive', loc: driveDestination(info) }, null);
     case 'memory':
       return panel({ kind: 'memory', key: info.key, tier: info.tier }, info.tier === 'workspace' ? named : null);
-    case 'memo':
-      return panel({ kind: 'memo', key: info.isIndex ? '' : info.key }, null);
     case 'user-data':
       return panel({ kind: 'file', path: routedPath }, null);
     case 'skill':

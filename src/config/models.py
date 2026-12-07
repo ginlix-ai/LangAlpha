@@ -155,19 +155,6 @@ class RedisTTLConfig(BaseModel):
         default=300, description="TTL for workflow cancel flag (5 minutes)"
     )
     market_watch: int = Field(default=21600, description="Market watch list TTL in seconds")
-    memo_metadata_inflight: int = Field(
-        default=300,
-        description=(
-            "TTL for the cross-worker visibility key marking a memo metadata "
-            "task as in flight (5 minutes)"
-        ),
-    )
-    memo_metadata_cancel: int = Field(
-        default=60,
-        description=(
-            "TTL for the cooperative cross-worker memo metadata cancel flag (1 minute)"
-        ),
-    )
 
 
 class RedisSWRConfig(BaseModel):

@@ -88,13 +88,6 @@ class _Sandbox:
 
 
 class TestVisualRequestRouting:
-    def test_memo_pdf_is_not_intercepted(self):
-        """Read serves memo PDFs as extracted text; they have no sandbox-FS copy,
-        so intercepting would swap real content for a not-found error."""
-        assert not _is_visual_request(".agents/user/memo/report.pdf")
-        assert not _is_visual_request("/.agents/user/memo/report.pdf")
-        assert not _is_visual_request("./.agents/user/memo/report.pdf")
-
     def test_workspace_pdf_is_intercepted(self):
         assert _is_visual_request("results/report.pdf")
 

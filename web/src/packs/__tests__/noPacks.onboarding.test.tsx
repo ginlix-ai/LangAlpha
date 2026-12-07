@@ -118,7 +118,7 @@ describe('onboarding with no pack', () => {
     expect(introAt('/dashboard')).toBeNull();
     expect(introAt('/market')).toBeNull();
     const thread = DEPLOYED_INTROS.find((intro) => intro.id === 'thread')!;
-    expect(thread.steps.map((step) => step.id)).toEqual(['filePanel', 'memory', 'memo', 'share']);
+    expect(thread.steps.map((step) => step.id)).toEqual(['filePanel', 'memory', 'share']);
     expect(INTRO_VISUALS).not.toContain('chartPanel');
     for (const intro of DEPLOYED_INTROS) expect(playableIntro(intro)).toBe(intro);
   });
@@ -127,7 +127,7 @@ describe('onboarding with no pack', () => {
     const thread = PAGE_INTROS.find((intro) => intro.id === 'thread')!;
     const [first, ...rest] = thread.steps;
     const withChart = { ...thread, steps: [first, { id: 'chart', visual: 'chartPanel' }, ...rest] as typeof thread.steps };
-    expect(playableIntro(withChart)?.steps.map((step) => step.id)).toEqual(['filePanel', 'memory', 'memo', 'share']);
+    expect(playableIntro(withChart)?.steps.map((step) => step.id)).toEqual(['filePanel', 'memory', 'share']);
     expect(playableIntro({ ...thread, steps: [{ id: 'x', visual: 'nowhere' }] })).toBeNull();
   });
 

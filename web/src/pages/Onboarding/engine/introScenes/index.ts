@@ -25,7 +25,7 @@ const threadFiles = withCopy(() => import('./threadFiles').then((m): SceneMap =>
   'filePanel', 'toolArtifact',
 ]);
 const thread = withCopy(() => import('./thread').then((m): SceneMap => m.threadScenes), [
-  'filePanel', 'memoPanel', 'toolArtifact',
+  'filePanel', 'toolArtifact',
 ]);
 const automations = withCopy(() => import('./automations').then((m): SceneMap => m.automationScenes), [
   'automation', 'toolArtifact',
@@ -40,7 +40,6 @@ const BASE_MODULES = {
   createWorkspace: workspaces,
   filePanel: threadFiles,
   memory: thread,
-  memo: thread,
   automationTrigger: automations,
   automationAsk: automations,
   automationFeed: automations,

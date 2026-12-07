@@ -80,12 +80,12 @@ describe('opening a chat link with a draft open', () => {
   const OTHER_WS = '0f1e2d3c-4b5a-4968-8776-655443322110';
   const MEMO = '.agents/user/memo/my-report.pdf';
 
-  it('opens a memo without asking', () => {
+  it("opens a memo path in the Drive's memo list without asking", () => {
     answer(false);
     const result = open();
     act(() => result.current.handleOpenFileFromChat(MEMO));
     expect(guard).not.toHaveBeenCalled();
-    expect(result.current.panelTarget).toMatchObject({ kind: 'memo', key: 'my-report.pdf' });
+    expect(result.current.panelTarget).toMatchObject({ kind: 'drive', loc: { memos: true } });
   });
 
   it('opens a file in the sibling the panel already shows without asking', () => {

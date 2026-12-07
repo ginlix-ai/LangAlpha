@@ -1,7 +1,7 @@
 """Provenance middleware — traces external data the agent reads.
 
 Wraps tool calls and emits a custom ``provenance`` stream event per accessed
-source (web result, fetched page, SEC filing, market datum, file/memo/memory
+source (web result, fetched page, SEC filing, market datum, file/memory
 read, sandbox MCP call). See :class:`ProvenanceMiddleware`.
 """
 

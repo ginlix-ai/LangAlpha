@@ -74,7 +74,7 @@ def _sandbox() -> MagicMock:
 def _files(thread_id: str, sender: str):
     composite, _ = build_filesystem_backend(
         backend=_sandbox(),
-        gates=IdentityGates(*([False] * 7)),
+        gates=IdentityGates(*([False] * 6)),
         store=None,
         user_id=HOLDER,
         workspace_id=WS,

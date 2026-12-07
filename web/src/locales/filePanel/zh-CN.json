@@ -2,7 +2,6 @@
   "tabs": {
     "files": "工作区",
     "memory": "记忆",
-    "memo": "备忘录",
     "drive": "Drive",
     "driveMemos": "备忘录",
     "driveTrash": "回收站",
@@ -180,6 +179,7 @@
   "deleteSelected": "删除所选",
   "cancelSelection": "取消选择",
   "download": "下载",
+  "saveToDrive": "保存到 Drive…",
   "downloadOptions": "下载选项",
   "downloadFailed": "无法下载文件",
   "preparing": "准备中…",
@@ -252,21 +252,6 @@
   "focusSectionMissing": "找不到章节 {{anchor}}",
   "focusJump": "跳转到引用位置",
   "focusDismiss": "清除高亮",
-  "memoBanner": {
-    "fresh": "已在备忘录中 — 内容一致。",
-    "stale": "已在备忘录中 — 工作区版本与备忘录已不一致。",
-    "checking": "已在备忘录中 — 正在检查…",
-    "unknown": "已在备忘录中。",
-    "sync": "同步到备忘录",
-    "syncing": "同步中…",
-    "viewDiff": "查看差异",
-    "diffTitle": "差异：{{name}}",
-    "diffSubtitle": "左：备忘录已保存版本。右：当前工作区文件。",
-    "diffLeftLabel": "备忘录版本",
-    "diffLeftHint": "已保存",
-    "diffRightLabel": "工作区文件",
-    "diffRightHint": "当前"
-  },
   "error": {
     "notFound": "文件未找到",
     "notFoundHint": "文件路径可能不正确，或文件已被删除。",

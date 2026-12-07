@@ -48,7 +48,6 @@ from harness.agent.middleware.background_subagent.workflow.prebuilt import (
 from harness.agent.tools.turn_tool import turn_tool
 from harness.core.paths import (
     HIDDEN_DIR_NAMES,
-    MEMO_USER_DIR,
     MEMORY_USER_DIR,
     WorkspaceLayout,
 )
@@ -65,7 +64,6 @@ logger = structlog.get_logger(__name__)
 _UNREADABLE_SCRIPT_PREFIXES: tuple[str, ...] = (
     f"{MEMORY_USER_DIR}/",
     f"{WorkspaceLayout.MEMORY_DIR}/",
-    f"{MEMO_USER_DIR}/",
     f"{WorkspaceLayout.MEMBERS_DIR}/",
 )
 
@@ -115,7 +113,7 @@ def _script_path_forms(backend: Any, path: str) -> set[str]:
     """Every spelling of ``path`` the guard has to answer for.
 
     The router picks a mount from the *normalized* path, so a guard reading
-    only the caller's text refuses `.agents/user/memo/x.js` while admitting
+    only the caller's text refuses `.agents/user/memory/x.js` while admitting
     the absolute spelling of that same file. Checking both forms rather than
     replacing one with the other keeps canonicalization able to add refusals
     and never to remove them, so a backend without these helpers degrades to
@@ -288,7 +286,7 @@ def create_run_workflow_tool(
             ):
                 raise _Refused(
                     f"script_path '{script_path}' is not on the "
-                    "workspace filesystem — memory, memo and _internal paths "
+                    "workspace filesystem — memory and _internal paths "
                     "are managed elsewhere. Pass the script inline with "
                     "'script', or save it as .agents/workflows/<name>.js and "
                     "run it by name with 'workflow'."

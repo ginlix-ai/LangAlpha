@@ -1,4 +1,4 @@
-"""Filesystem surface over a LangGraph ``BaseStore`` — used for memory and memo."""
+"""Filesystem surface over a LangGraph ``BaseStore`` — used for memory and workflows."""
 
 from __future__ import annotations
 
@@ -58,9 +58,9 @@ class StoreListingIncomplete(RuntimeError):
 class ReadOnlyStoreError(RouteRefused, PermissionError):
     """Raised when ``awrite_text`` is called against a read-only tier.
 
-    Carries a tier-specific message (e.g. "Memo is user-managed. Ask the user
-    to edit or upload via the memo panel.") so the agent's filesystem tool
-    can surface that text rather than the generic "Write operation failed".
+    Carries a tier-specific message (e.g. a prebuilt workflow's or another
+    member's memory) so the agent's filesystem tool can surface that text
+    rather than the generic "Write operation failed".
     """
 
 
@@ -104,7 +104,7 @@ def _warn_unshared_lock(store: BaseStore) -> None:
 def lock_for_namespace(namespace: tuple[str, ...]) -> asyncio.Lock:
     """Return the in-process write lock for ``namespace``.
 
-    Public so siblings (e.g. the memo router) can serialize their own
+    Public so siblings (e.g. the JSON folder routes) can serialize their own
     multi-step read-modify-write windows against the same namespace without
     rolling a parallel registry.
     """
@@ -175,10 +175,6 @@ def user_memory_namespace(user_id: str) -> tuple[str, ...]:
 
 def workspace_memory_namespace(user_id: str, workspace_id: str) -> tuple[str, ...]:
     return (store_label(user_id), "workspaces", store_label(workspace_id), "memory")
-
-
-def memo_namespace(user_id: str) -> tuple[str, ...]:
-    return (store_label(user_id), "memos")
 
 
 class StoreBackend:

@@ -24,7 +24,7 @@ from src.server.services.shared_workspaces.access import shared_org_of
 logger = logging.getLogger(__name__)
 
 # Latency-sensitive: the creation SSE holds open waiting for this call, so the
-# cap is tighter than memo metadata's 60s. On timeout the raw-query title stays.
+# cap is tight. On timeout the raw-query title stays.
 _LLM_TIMEOUT_S = 15.0
 
 # The first query can be arbitrarily long (pasted documents); a title needs

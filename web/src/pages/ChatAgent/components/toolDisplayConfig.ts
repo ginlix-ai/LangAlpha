@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Search, Globe, FilePlus, FileText, FilePen, FolderSearch, SquareChevronRight, Wrench,
   Newspaper, Brain, User, Clock, ClipboardList, Zap, Settings, Terminal,
-  Sparkles, BookText, BookMarked, HardDrive, BookPlus, Plug, Send, Contact, AlarmClock, Activity,
+  Sparkles, BookText, BookMarked, HardDrive, Plug, Send, Contact, AlarmClock, Activity,
   Copy, LayoutDashboard,
 } from 'lucide-react';
 import toolParts from 'virtual:packs/chatTools';
@@ -126,7 +126,9 @@ function classifyFromArgs(toolName: string, args: ToolCallArgs | undefined, root
   if (!FILE_PATH_TOOLS.has(toolName)) return null;
   const fp = (args.file_path || args.filePath) as string | undefined;
   if (!fp) return null;
-  return classifyAgentPath(fp, root);
+  const info = classifyAgentPath(fp, root);
+  // Memos are only ever read; a write to a memo path is an ordinary file write.
+  return info.kind === 'memo' && FILE_WRITE_TOOLS.has(toolName) ? null : info;
 }
 
 /**
@@ -224,9 +226,7 @@ const PATH_ICONS: { [K in AgentPathKind]: (info: Extract<AgentPathInfo, { kind: 
   drive: () => HardDrive,
   skill: () => Sparkles,
   memory: () => BookMarked,
-  // A "book + plus" marks a memo write, so the row shows the agent changed it
-  // even though the backend keeps memos read-only.
-  memo: (_info, write) => (write ? BookPlus : BookText),
+  memo: () => BookText,
   // Automations take the glyph check_automations uses, so the file and the
   // tool read as one surface.
   'user-data': (info) => (info.entity === 'automations' ? Clock : User),
@@ -304,12 +304,6 @@ function inProgressTextOf(info: CallInfo | null, rawToolName: string, args: Tool
           return tr?.('readingMemoIndex') ?? 'reading memo index...';
         }
         return tr?.('readingMemoSlug', { slug: info.key }) ?? `reading memo ${info.key}...`;
-      }
-      if (rawToolName === 'Write') {
-        return tr?.('writingMemoSlug', { slug: info.key }) ?? `writing memo ${info.key}...`;
-      }
-      if (rawToolName === 'Edit') {
-        return tr?.('updatingMemoSlug', { slug: info.key }) ?? `updating memo ${info.key}...`;
       }
     }
     if (info.kind === 'user-data') {
@@ -571,14 +565,6 @@ export function getCompletedRowTitle(
         if (info.isIndex) return t ? t('toolArtifact:completed.readMemoIndex') : 'Read memo index';
         return t ? t('toolArtifact:completed.readMemo') : 'Read memo';
       }
-      // Distinguish Write vs Edit verbs so a regression that lets the agent
-      // mutate a memo surfaces with the correct framing instead of "Read memo".
-      if (toolName === 'Write') {
-        return t ? t('toolArtifact:completed.wroteMemo') : 'Wrote memo';
-      }
-      if (toolName === 'Edit') {
-        return t ? t('toolArtifact:completed.updatedMemo') : 'Updated memo';
-      }
     }
     if (info.kind === 'user-data') {
       const { entity } = info;
@@ -602,11 +588,6 @@ export type ToolCategory =
   | 'memoryRead'
   | 'memoryWrite'
   | 'memo'        // Read on a memo path
-  | 'memoWrite'   // Write/Edit/Save on a memo path (rare — backend currently
-                  // restricts agents to read-only memo access — but we
-                  // surface modifications distinctly so any future regression
-                  // is visible to the user instead of being hidden behind the
-                  // generic "read N memos" framing.)
   | 'profileRead'   // Read on .agents/user/profile/{user,portfolio,watchlist,preference}.json
   | 'profileWrite'  // Write/Edit on the same paths
   | 'automationsRead'   // Read on an automation's file in .agents/user/automations/
@@ -628,7 +609,7 @@ export function categorizeTool(toolName: string, toolCall: ToolCall | undefined,
       return FILE_WRITE_TOOLS.has(toolName) ? 'memoryWrite' : 'memoryRead';
     }
     if (info.kind === 'memo') {
-      return FILE_WRITE_TOOLS.has(toolName) ? 'memoWrite' : 'memo';
+      return 'memo';
     }
     if (info.kind === 'user-data') {
       const write = FILE_WRITE_TOOLS.has(toolName);

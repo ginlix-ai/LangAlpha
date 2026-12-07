@@ -274,7 +274,7 @@ async def test_the_root_holds_user_workflows_workspaces_and_computer(tree):
 @pytest.mark.asyncio
 async def test_user_holds_the_automations_folder_which_takes_new_files(tree, automations):
     entries = (await tree.list("user")).entries
-    assert [e["name"] for e in entries] == ["memory", "memo", "profile", "automations", "agents"]
+    assert [e["name"] for e in entries] == ["memory", "profile", "automations", "agents"]
 
     listing = await tree.list("user/automations")
     assert [(e["name"], e["writable"]) for e in listing.entries] == [
@@ -348,7 +348,6 @@ async def test_new_files_are_accepted_only_where_the_file_tools_write(tree, hist
         "",
         "user",
         "user/memory",
-        "user/memo",
         "user/automations",
         "workflows",
         "workspaces",
@@ -473,7 +472,6 @@ async def test_every_file_lists_the_size_version_and_content_its_read_returns(
     store.put((USER, "memory"), "notes.md", {"content": "résumé 市场"})
     store.put((USER, "memory"), "big.md", {"content": big})
     store.put((USER, "workspaces", HERE, "memory"), "plan.md", {"content": "计划"})
-    store.put((USER, "memos"), "brief.md", {"content": "kept ✓"})
     store.put((USER, "workflows"), "daily.js", build_workflow_value("run('✓')", None))
 
     def profile(filename: str) -> SimpleNamespace:
@@ -507,7 +505,6 @@ async def test_every_file_lists_the_size_version_and_content_its_read_returns(
         assert set(listed) == {
             "user/memory/notes.md",
             "user/memory/big.md",
-            "user/memo/brief.md",
             *(f"user/profile/{name}" for name in (*UserDataBackend.data_files, "README.md")),
             "user/automations/README.md",
             AUTOMATIONS,
@@ -629,21 +626,6 @@ async def test_past_threads_refuse_every_change_as_read_only(tree, history):
     for attempt in attempts:
         refused = await _refusal(attempt)
         assert (refused.status, refused.code) == (403, "read_only")
-
-
-@pytest.mark.asyncio
-async def test_memos_refuse_changes_as_read_only(tree, store):
-    store.put((USER, "memos"), "brief.md", {"content": "kept"})
-    _, version, _ = await tree.read("user/memo/brief.md")
-    for attempt in (
-        lambda: tree.write(
-            "user/memo/brief.md", b"changed", if_match=version, if_none_match=None
-        ),
-        lambda: tree.delete("user/memo/brief.md"),
-    ):
-        refused = await _refusal(attempt)
-        assert (refused.status, refused.code) == (403, "read_only")
-    assert (await tree.read("user/memo/brief.md"))[0] == "kept"
 
 
 @pytest.mark.asyncio

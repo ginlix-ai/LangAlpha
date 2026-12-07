@@ -1,8 +1,6 @@
 # The Drive
 
-The Drive feature is currently feature-gated. A user turns it on among the experiments in their settings.
-
-It is on for you when your prompt has a `<drive_system>` section. Without one, or in a shared workspace, a call naming `.agents/drive` is refused as not available. Tell the user where to turn it on, and keep the file in the workspace until they do.
+You have the Drive when your prompt has a `<drive_system>` section. Without one, as in a shared workspace, a call naming `.agents/drive` is refused as not available: keep the file in the workspace.
 
 ## What it is
 

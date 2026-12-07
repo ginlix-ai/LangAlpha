@@ -86,12 +86,6 @@ subagent_launches = meter.create_counter(
     unit="{launch}",
 )
 
-memo_uploaded = meter.create_counter(
-    "langalpha.memo.uploaded",
-    description="Memo uploads by normalized content_type.",
-    unit="{upload}",
-)
-
 automation_executions = meter.create_counter(
     "langalpha.automations.executions",
     description="Automation execution outcomes. status: success | failure.",
@@ -293,25 +287,3 @@ redis_stream_writes_recovered = meter.create_counter(
     unit="{write}",
 )
 
-
-def normalize_content_type(content_type: str | None) -> str:
-    """Map a free-form MIME / extension to a bounded label set for memo_uploaded.
-
-    The memo upload endpoint accepts user-supplied content-types — emitting the
-    raw value as a metric label would blow up cardinality. We map to a small
-    fixed set: pdf | md | csv | json | txt | other.
-    """
-    if not content_type:
-        return "other"
-    ct = content_type.lower().strip()
-    if "pdf" in ct:
-        return "pdf"
-    if "markdown" in ct or ct.endswith("/md") or ct.endswith(".md"):
-        return "md"
-    if "csv" in ct:
-        return "csv"
-    if "json" in ct:
-        return "json"
-    if ct == "text/plain" or ct.endswith("/txt") or ct.endswith(".txt"):
-        return "txt"
-    return "other"

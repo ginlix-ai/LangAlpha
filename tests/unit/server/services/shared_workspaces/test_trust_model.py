@@ -148,7 +148,7 @@ def test_a_shared_turn_reaches_only_the_workspaces_own_memory():
         )
     assert gates.workspace_memory is True
     assert not any(
-        (gates.user_memory, gates.memo, gates.user_data, gates.workflow_fs,
+        (gates.user_memory, gates.user_data, gates.workflow_fs,
          gates.workflow_tool, gates.channels)
     )
     assert personal.user_memory and personal.user_data

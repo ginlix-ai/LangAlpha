@@ -31,7 +31,6 @@ interface ActiveTabBodyProps {
   apiAdapter: ApiAdapter | null;
   target: PanelTarget | null;
   onTargetMemoryHandled?: (seq?: number) => void;
-  onTargetMemoHandled?: (seq?: number) => void;
   onOpenFile: OpenFileHandler | null;
   onOpenSubagentTask: ((info: SubagentInfo) => void) | null;
   transcript: TranscriptReader | null;
@@ -56,7 +55,7 @@ interface ActiveTabBodyProps {
 
 /** What fills the viewer slot for the active tab. Preview panes are rendered beside this, kept mounted. */
 export function ActiveTabBody({
-  activeTab, tabs, workspaceId, apiAdapter, target, onTargetMemoryHandled, onTargetMemoHandled,
+  activeTab, tabs, workspaceId, apiAdapter, target, onTargetMemoryHandled,
   onOpenFile, onOpenSubagentTask, transcript, onAddContext,
   onOpenPage, file, onPageCount, canUpload, browser, browserComputer, commentUi, active,
 }: ActiveTabBodyProps): React.ReactNode {
@@ -96,7 +95,6 @@ export function ActiveTabBody({
         />
       );
     case 'memory':
-    case 'memo':
     case 'status':
       return (
         <StoreTab
@@ -104,7 +102,6 @@ export function ActiveTabBody({
           workspaceId={workspaceId}
           target={target}
           onTargetMemoryHandled={onTargetMemoryHandled}
-          onTargetMemoHandled={onTargetMemoHandled}
           onOpenFile={onOpenFile}
         />
       );

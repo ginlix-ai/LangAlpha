@@ -219,13 +219,14 @@ async function reopen(space: string, uploadId: string, signal: AbortSignal): Pro
  * Sends `file` to `path`, continuing `uploadId` when the server still holds
  * it open; resolves with the entry the file became (null where it went
  * before it was read back). With no file, only an upload already being checked
- * can be followed to its end.
+ * can be followed to its end. `ifNoneMatch` refuses a path that holds a file
+ * (`exists`) rather than saving over it.
  */
 export async function sendToDrive(
   space: string,
   path: string,
   given: File | null,
-  { uploadId, signal, ...events }: DriveSendEvents & { uploadId: string | null; signal: AbortSignal },
+  { uploadId, signal, ifNoneMatch = false, ...events }: DriveSendEvents & { uploadId: string | null; signal: AbortSignal; ifNoneMatch?: boolean },
 ): Promise<DriveEntry | null> {
   const open = uploadId ? await reopen(space, uploadId, signal) : null;
   if (open?.state === 'done') return entryOf(open);
@@ -239,7 +240,7 @@ export async function sendToDrive(
 
   // An upload the begin opened holds a place among the person's open ones until it ends.
   const begun = await beginUnlessAborted(
-    beginDriveUpload(space, { path, size: file.size, content_type: file.type || undefined }),
+    beginDriveUpload(space, { path, size: file.size, content_type: file.type || undefined, ...(ifNoneMatch && { if_none_match: true }) }),
     signal,
     (b) => (b.mode === 'direct' || b.mode === 'relay' ? cancelDriveUpload(space, b.upload_id) : undefined),
   );
@@ -250,6 +251,7 @@ export async function sendToDrive(
     case 'single':
       return saveFile(space, path, file, {
         contentType: file.type || undefined,
+        ifNoneMatch,
         signal,
         // Once the body is all sent the server is saving it, which a cancel no longer stops.
         onProgress: (e) => (e.loaded >= file.size ? events.onVerifying() : events.onProgress(e.loaded)),

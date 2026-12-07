@@ -32,7 +32,7 @@ import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN, type BaseTabKind, type DriveTabSpec
  * is where the reader is in the file, not what it is, so a reload opens the
  * file's document again.
  *
- * Settings, memory, memo, status and browser are each the one tab of their
+ * Settings, memory, status and browser are each the one tab of their
  * kind, and carry nothing: the body is the store itself, the live watch, or the
  * computer's browser. All but status are kept across reloads like a file; status
  * depends on a watch that may be over by then, so it is not. A browser tab that
@@ -54,7 +54,6 @@ type TabBody =
   }
   | { kind: 'settings' }
   | { kind: 'memory' }
-  | { kind: 'memo' }
   | { kind: 'status' }
   | { kind: 'browser' }
   | {
@@ -115,7 +114,7 @@ function isPersistable(tab: FileTab): tab is PersistableTab {
 }
 
 /** The kinds with one tab each, reopened by focusing it. */
-type SingletonKind = 'settings' | 'memory' | 'memo' | 'status' | 'browser';
+type SingletonKind = 'settings' | 'memory' | 'status' | 'browser';
 
 /** A tab the file tree can sit beside: the listing belongs to files and the empty tab, not to a chart, a tool result or an app. */
 export function isListingTab(tab: FileTab): boolean {
@@ -178,7 +177,6 @@ const persistedTabSchemas = {
   }),
   settings: z.object({ kind: z.literal('settings') }),
   memory: z.object({ kind: z.literal('memory') }),
-  memo: z.object({ kind: z.literal('memo') }),
   browser: z.object({ kind: z.literal('browser') }),
   drive: z.object({
     kind: z.literal('drive'),
@@ -701,7 +699,6 @@ export function useFileTabs(
   }, []);
   const openSettings = useCallback(() => openSingleton('settings'), [openSingleton]);
   const openMemory = useCallback(() => openSingleton('memory'), [openSingleton]);
-  const openMemo = useCallback(() => openSingleton('memo'), [openSingleton]);
   const openStatus = useCallback((options?: { focus?: boolean }) => openSingleton('status', options), [openSingleton]);
   const openBrowser = useCallback((options?: { focus?: boolean }) => openSingleton('browser', options), [openSingleton]);
 
@@ -920,7 +917,6 @@ export function useFileTabs(
     showListing,
     openSettings,
     openMemory,
-    openMemo,
     openStatus,
     openBrowser,
     openPreview,
@@ -939,7 +935,7 @@ export function useFileTabs(
     forgetPaths,
   }), [
     state.tabs, activeTab, openPaths,
-    activate, openFile, pinTab, closeTab, closeTabs, closeOut, newTab, showListing, openSettings, openMemory, openMemo, openStatus, openBrowser,
+    activate, openFile, pinTab, closeTab, closeTabs, closeOut, newTab, showListing, openSettings, openMemory, openStatus, openBrowser,
     openPreview, openTab, updateTab, retargetTab, openTool, openSources, openDrive, goDrive, trackDrive, patchTab, clearLocation, historyTarget, stepHistory, forgetPaths,
   ]);
 }

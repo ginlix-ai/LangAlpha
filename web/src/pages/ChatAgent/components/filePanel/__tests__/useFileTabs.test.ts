@@ -364,19 +364,29 @@ describe('useFileTabs persistence', () => {
     expect(paths(result.current.tabs)).toEqual([null]);
   });
 
-  it('keeps memory and memo across a reload, and lets the watch tab go', () => {
+  it('keeps memory across a reload, and lets the watch tab go', () => {
     const first = renderHook(() => useFileTabs('ws', 't1'));
     act(() => first.result.current.openMemory());
-    act(() => first.result.current.openMemo());
     act(() => first.result.current.openStatus());
 
     // A watch may be over by the next mount, so its tab is not written; the
-    // stores are always there to come back to.
-    expect(stored(threadTabsStorageKey('ws', 't1'))).toEqual({ tabs: [{ kind: 'memory' }, { kind: 'memo' }], active: 1 });
+    // store is always there to come back to.
+    expect(stored(threadTabsStorageKey('ws', 't1'))).toEqual({ tabs: [{ kind: 'memory' }], active: 0 });
     first.unmount();
 
     const { result } = renderHook(() => useFileTabs('ws', 't1'));
-    expect(result.current.tabs.map((t) => t.kind)).toEqual(['memory', 'memo']);
+    expect(result.current.tabs.map((t) => t.kind)).toEqual(['memory']);
+  });
+
+  it('drops a saved Memo tab, which this build has no tab for', () => {
+    userLocalStorage.setItem(threadTabsStorageKey('ws', 't1'), JSON.stringify({
+      tabs: [{ kind: 'memory' }, { kind: 'memo' }, { kind: 'file', path: 'a.md', preview: false }],
+      active: 1,
+    }));
+    const { result } = renderHook(() => useFileTabs('ws', 't1'));
+
+    expect(result.current.tabs.map((t) => t.kind)).toEqual(['memory', 'file']);
+    expect(result.current.activeTab.kind).toBe('memory');
   });
 
   it('opens each store once, and comes back to the tab it has', () => {

@@ -17,7 +17,7 @@ interface PanelTargetArgs {
   setTreeOpen: (open: boolean) => void;
   setScopeDir: (dir: string | null) => void;
   /** Called with the ask's `seq` for a kind consumed on arrival (`ONE_SHOT_KINDS`);
-   *  a memory or memo target is cleared by its tab's body instead, once it has the entry. */
+   *  a memory target is cleared by its tab's body instead, once it has the entry. */
   onTargetHandled?: (seq?: number) => void;
   /** A file ask that names a comment, or a pack's whose kind brings one forward: its comment layer shows it once its pin is placed. */
   onCommentFocus?: (ask: CommentAsk) => void;
@@ -112,15 +112,11 @@ export function usePanelTarget({
         tabs.openBrowser({ focus: target.front });
         onTargetHandled?.(target.seq);
         return;
-      // The entry a memory or memo target names is read by the tab's body,
-      // which clears the target once its list has resolved and selected it.
+      // The entry a memory target names is read by the tab's body, which
+      // clears the target once its list has resolved and selected it.
       case 'memory':
         cancelPending();
         tabs.openMemory();
-        return;
-      case 'memo':
-        cancelPending();
-        tabs.openMemo();
         return;
       default:
         return target satisfies never;

@@ -255,6 +255,16 @@
     "submit": "移到这里",
     "moving": "正在移动…"
   },
+  "saveCopy": {
+    "title": "将 {{name}} 保存到 Drive",
+    "description": "选一个文件夹来保存副本。",
+    "submit": "保存到这里",
+    "saving": "正在将 {{name}} 保存到 Drive",
+    "reading": "正在读取文件",
+    "saved": "已将 {{name}} 保存到 {{folder}}",
+    "open": "打开",
+    "failed": "没能将 {{name}} 保存到 Drive"
+  },
   "upload": {
     "title": "上传",
     "waiting": "排队中",

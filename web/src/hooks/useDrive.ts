@@ -37,9 +37,12 @@ import type { DriveClearShown, DriveEntry, DriveMemoQuery, DriveRecordItem, Driv
 /** How often the page asks what changed while it is in view. */
 export const CHANGES_POLL_MS = 5_000;
 
+/** The ref the person's own space is addressed by, which every person has. */
+export const PERSONAL_SPACE = 'personal';
+
 /** The ref a space is addressed by: `personal` for the person's own, else its id. */
 export function spaceRef(space: Pick<DriveSpace, 'id' | 'kind'>): string {
-  return space.kind === 'personal' ? 'personal' : space.id;
+  return space.kind === 'personal' ? PERSONAL_SPACE : space.id;
 }
 
 export function useDriveSpaces() {

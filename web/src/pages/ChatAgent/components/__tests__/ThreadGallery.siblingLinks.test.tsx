@@ -62,14 +62,6 @@ vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({
   SandboxSettingsContent: () => null,
 }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
-vi.mock('@/pages/ChatAgent/components/FilePanelMemo', () => ({
-  memoMimeForName: () => null,
-  useAddToMemo: () => vi.fn(),
-  useWorkspaceMemoIndex: () => new Map(),
-  useMemoStaleCheck: () => ({ status: null, sandboxText: null, refresh: () => {} }),
-  MemoStaleBanner: () => null,
-  MemoDiffModal: () => null,
-}));
 
 import * as api from '@/pages/ChatAgent/utils/api';
 import ThreadGallery from '../ThreadGallery';

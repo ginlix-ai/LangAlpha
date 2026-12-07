@@ -35,7 +35,6 @@ export type BaseIntroVisualId =
   | 'createWorkspace'
   | 'filePanel'
   | 'memory'
-  | 'memo'
   | 'automationTrigger'
   | 'automationAsk'
   | 'automationFeed'

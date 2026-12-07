@@ -875,7 +875,6 @@ const TAB_SAMPLES: Record<string, (tabs: TabsApi) => void> = {
   filePreview: (tabs) => tabs.openFile('docs/a.md'),
   settings: (tabs) => tabs.openSettings(),
   memory: (tabs) => tabs.openMemory(),
-  memo: (tabs) => tabs.openMemo(),
   status: (tabs) => tabs.openStatus(),
   browser: (tabs) => tabs.openBrowser(),
   preview: (tabs) => tabs.openPreview({ port: 3000, title: 'App', path: '/timeline.html', command: 'npm run dev' }),
@@ -936,7 +935,6 @@ function targetSamples(): Record<string, Record<string, unknown>> {
     tool: { kind: 'tool', toolCallId: 'tc1', seq: 13 },
     sources: { kind: 'sources', messageId: 'm1', seq: 14 },
     memory: { kind: 'memory', key: 'profile.md', tier: 'user', seq: 15 },
-    memo: { kind: 'memo', key: '', seq: 16 },
     status: { kind: 'status', seq: 17 },
     browserFront: { kind: 'browser', front: true, seq: 18 },
     browserBeside: { kind: 'browser', front: false, seq: 19 },
@@ -1084,7 +1082,7 @@ async function filePanelTables() {
   }
 
   // How wide the panel stands for each kind in front or landing.
-  const kinds = ['empty', 'file', 'settings', 'memory', 'memo', 'status', 'browser', 'preview', 'chart', 'drive', 'tool', 'sources', 'widget', null];
+  const kinds = ['empty', 'file', 'settings', 'memory', 'status', 'browser', 'preview', 'chart', 'drive', 'tool', 'sources', 'widget', null];
   const widths = Object.fromEntries(kinds.map((kind) => [String(kind), {
     kind: panelWidthKind(kind as Parameters<typeof panelWidthKind>[0]),
     fresh: panelWidthFor(kind as Parameters<typeof panelWidthFor>[0], {}, 640),

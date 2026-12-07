@@ -30,10 +30,6 @@
       "title": "The agent remembers how you work",
       "body": "It keeps a long-term memory across threads: how you like reports written, your risk limits, the conventions you work by. Say “remember this” to add to it."
     },
-    "memo": {
-      "title": "Ground it in your own research",
-      "body": "Upload your own research as memos: past theses, notes, models. The agent reads them when they matter, next to the filings and market data it pulls itself."
-    },
     "share": {
       "title": "Share a conversation or one file",
       "body": "Share a conversation as a read-only link, and choose whether visitors can browse and download its files. Or share one file, such as a report or a dashboard, on its own link: the conversation stays private."

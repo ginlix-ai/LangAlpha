@@ -143,7 +143,6 @@ class SandboxLayout:
     SKILLS_MANIFEST_FILE: ClassVar[str] = ".agents/skills/.skills_manifest.json"
     USER_DIR: ClassVar[str] = ".agents/user"
     MEMORY_USER_DIR: ClassVar[str] = ".agents/user/memory"
-    MEMO_USER_DIR: ClassVar[str] = ".agents/user/memo"
     USER_PROFILE_DIR: ClassVar[str] = ".agents/user/profile"
     AUTOMATIONS_DIR: ClassVar[str] = ".agents/user/automations"
     # The user's subagents, one markdown file each, plus a read-only main.md
@@ -267,10 +266,6 @@ class SandboxLayout:
     @property
     def memory_user(self) -> str:
         return self.join(self.MEMORY_USER_DIR)
-
-    @property
-    def memo_user(self) -> str:
-        return self.join(self.MEMO_USER_DIR)
 
     @property
     def user_profile(self) -> str:
@@ -582,10 +577,6 @@ BACKUP_EXCLUDE_DIRS: frozenset[str] = frozenset({
 # not sandbox files; expose them here for tooling.
 MEMORY_USER_DIR: str = SandboxLayout.MEMORY_USER_DIR
 MEMORY_INDEX_FILENAME: str = "memory.md"
-
-# User-owned memos: server API writes, agent filesystem tools only read.
-MEMO_USER_DIR: str = SandboxLayout.MEMO_USER_DIR
-MEMO_INDEX_FILENAME: str = "memo.md"
 
 # Writes fork shipped workflows into the user store, shadowing the shipped copy.
 WORKFLOW_DIR: str = SandboxLayout.WORKFLOWS_DIR

@@ -37,7 +37,6 @@ const BASE_INTROS = [
     steps: [
       { id: 'filePanel', visual: 'filePanel' },
       { id: 'memory', visual: 'memory' },
-      { id: 'memo', visual: 'memo' },
       { id: 'share', visual: 'shareThread' },
     ],
   },

@@ -30,7 +30,7 @@ _ALLOWED_CUSTOM_EVENT_TYPES = frozenset({"context_window", "provenance"})
 # Artifacts forwarded from a subagent's astream, keyed on ``artifact_type``,
 # with the payload keys each keeps; the installed parts add theirs. A
 # file_operation is a path-only ping: the client only needs which path
-# changed to refresh its file panel and memory/memo views, and the written
+# changed to refresh its file panel and memory views, and the written
 # content would bloat the per-task buffer.
 _OWN_FORWARDED_ARTIFACTS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {"file_operation": ("operation", "file_path", "sandbox_path", "error")}

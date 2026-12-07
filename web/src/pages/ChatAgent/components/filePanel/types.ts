@@ -89,7 +89,7 @@ export interface SortOption {
  * The kinds of tab the panel draws itself. A pack's tab is `pack` and names
  * its own kind (`packKind`), which is never one of these.
  */
-export const BASE_TAB_KINDS = ['empty', 'file', 'settings', 'memory', 'memo', 'status', 'browser', 'preview', 'drive', 'tool', 'sources'] as const;
+export const BASE_TAB_KINDS = ['empty', 'file', 'settings', 'memory', 'status', 'browser', 'preview', 'drive', 'tool', 'sources'] as const;
 export type BaseTabKind = (typeof BASE_TAB_KINDS)[number];
 
 export function isBaseTabKind(kind: string): kind is BaseTabKind {
@@ -182,8 +182,6 @@ export type PanelTarget =
   | { kind: 'sources'; seq: number; messageId: string }
   /** An entry in the reader's memory store, opened in the singleton Memory tab. */
   | { kind: 'memory'; seq: number; key: string; tier: MemoryTier }
-  /** An entry in the memo store; `''` opens the Memo tab on its list. */
-  | { kind: 'memo'; seq: number; key: string }
   /** The live market watch, opened in the singleton Status tab. */
   | { kind: 'status'; seq: number }
   /**
@@ -196,9 +194,9 @@ export type PanelTarget =
 
 /**
  * The kinds the panel consumes on arrival and clears once handled. A memory
- * or memo target outlives its arrival: the tab it opens selects the entry
- * once the store's list resolves, and clears the target itself then. Either
- * way the clear names the ask's `seq`, so an ask landed in between is kept.
+ * target outlives its arrival: the tab it opens selects the entry once the
+ * store's list resolves, and clears the target itself then. Either way the
+ * clear names the ask's `seq`, so an ask landed in between is kept.
  */
 export const ONE_SHOT_KINDS = ['file', 'preview', 'pack', 'drive', 'tool', 'sources', 'status', 'browser'] as const satisfies readonly PanelTarget['kind'][];
 export type OneShotKind = (typeof ONE_SHOT_KINDS)[number];

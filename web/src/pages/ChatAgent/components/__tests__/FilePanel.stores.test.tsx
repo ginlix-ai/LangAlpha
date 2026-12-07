@@ -1,5 +1,5 @@
 /**
- * Memory, Memo and Status as tabs of the file panel: one tab each, reached
+ * Memory and Status as tabs of the file panel: one tab each, reached
  * from the tree's pinned rows, a transcript target, or (for Status) the
  * market watch itself, which adds the tab without taking focus.
  */
@@ -22,25 +22,12 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
 });
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { status: 'running', name: 'ws' } }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
-vi.mock('@/pages/ChatAgent/components/FilePanelMemo', () => ({
-  memoMimeForName: () => null,
-  useAddToMemo: () => vi.fn(),
-  useWorkspaceMemoIndex: () => new Map(),
-  useMemoStaleCheck: () => ({ status: null, sandboxText: null, refresh: () => {} }),
-  MemoStaleBanner: () => null,
-  MemoDiffModal: () => null,
-}));
 vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({ SandboxSettingsContent: () => null }));
 // The bodies are the panels that used to sit behind the segments; here each
 // reports the entry it was pointed at, which is all the panel has to hand it.
 vi.mock('@/pages/ChatAgent/components/MemoryPanel', () => ({
   default: ({ targetKey, targetTier }: { targetKey?: string | null; targetTier?: string | null }) => (
     <div data-testid="memory-panel" data-key={targetKey ?? ''} data-tier={targetTier ?? ''}>memory</div>
-  ),
-}));
-vi.mock('@/pages/ChatAgent/components/MemoPanel', () => ({
-  default: ({ targetKey }: { targetKey?: string | null }) => (
-    <div data-testid="memo-panel" data-key={targetKey ?? 'none'}>memo</div>
   ),
 }));
 // The panel reads the chat view's thread status, not the file panel's props.
@@ -96,11 +83,11 @@ describe('FilePanel store tabs', () => {
     renderWithProviders(panel({ target: { kind: 'file', path: 'notes.md', seq: 1 } }));
     await screen.findByText('notes.md', { selector: '.file-panel-tab-name' });
 
-    fireEvent.click(storeRow('Memo'));
+    fireEvent.click(storeRow('Memory'));
 
-    expect(await screen.findByTestId('memo-panel')).toBeTruthy();
+    expect(await screen.findByTestId('memory-panel')).toBeTruthy();
     // A file being read keeps its tab; the store opens beside it.
-    expect(tabNames()).toEqual(['notes.md', 'Memo']);
+    expect(tabNames()).toEqual(['notes.md', 'Memory']);
   });
 
   it('opens each store once: a second ask focuses the tab it already has', async () => {
@@ -126,22 +113,14 @@ describe('FilePanel store tabs', () => {
     expect(tabNames()).toEqual(['Memory']);
   });
 
-  it('opens the Memo tab on its list for the index target', async () => {
-    renderWithProviders(panel({ target: { kind: 'memo', key: '' } }));
-
-    expect((await screen.findByTestId('memo-panel')).dataset.key).toBe('');
-    expect(tabNames()).toEqual(['Memo']);
-  });
-
   it('offers no store where the reader has none', () => {
     // A share reads through an adapter and has no workspace of its own.
     renderWithProviders(panel({ workspaceId: '', apiAdapter: {}, target: { kind: 'file', path: 'notes.md', seq: 1 } }));
 
     expect(screen.queryByRole('button', { name: 'Memory' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Memo' })).toBeNull();
   });
 
-  it('offers the stores from the strip where the panel is locked to one file', async () => {
+  it('offers the store from the strip where the panel is locked to one file', async () => {
     // A link into a sibling workspace shows only that file: no tree, so no pinned rows.
     renderWithProviders(panel({ singleFileMode: true, readOnly: true, target: { kind: 'file', path: 'notes.md', seq: 1 } }));
     await screen.findByText('notes.md', { selector: '.file-panel-tab-name' });
@@ -150,10 +129,7 @@ describe('FilePanel store tabs', () => {
     const strip = document.querySelector<HTMLElement>('.file-panel-strip-right')!;
     fireEvent.click(within(strip).getByRole('button', { name: 'Memory' }));
     expect(await screen.findByTestId('memory-panel')).toBeTruthy();
-
-    fireEvent.click(within(strip).getByRole('button', { name: 'Memo' }));
-    expect(await screen.findByTestId('memo-panel')).toBeTruthy();
-    expect(tabNames()).toEqual(['notes.md', 'Memory', 'Memo']);
+    expect(tabNames()).toEqual(['notes.md', 'Memory']);
   });
 
   it('keeps the strip clear of store buttons where the tree pins them', async () => {

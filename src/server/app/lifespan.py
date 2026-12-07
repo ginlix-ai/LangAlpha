@@ -564,7 +564,7 @@ async def _lifespan(
             )
 
         # Initialize generic one-shot LLM call wrapper. Constructed once so
-        # every server-side utility LLM call (memo metadata, thread titles,
+        # every server-side utility LLM call (thread titles,
         # follow-up suggestions, etc.) shares a single BYOK/OAuth-aware entry
         # point.
         from src.server.services.llm.service import LLMService

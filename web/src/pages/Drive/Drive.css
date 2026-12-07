@@ -838,32 +838,6 @@ body.drive-resizing iframe { pointer-events: none; }
 .drive-more { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 12px 0 4px; }
 .drive-more [role="alert"] { font-size: 0.8125rem; color: var(--color-text-secondary); }
 
-/* ====== Move picker ====== */
-.drive-move-list {
-  max-height: 320px;
-  overflow-y: auto;
-  border: 1px solid var(--color-border-muted);
-  border-radius: 8px;
-  padding: 4px;
-}
-.drive-move-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-top: 6px;
-  padding-bottom: 6px;
-  padding-right: 8px;
-  border-radius: 6px;
-  font-size: 0.8125rem;
-  text-align: left;
-  color: var(--color-text-primary);
-}
-.drive-move-row:hover { background-color: var(--color-bg-hover); }
-.drive-move-row.is-picked { background-color: var(--color-bg-hover); font-weight: 500; }
-.drive-move-here { margin-left: auto; font-size: 0.6875rem; color: var(--color-text-tertiary); }
-.drive-move-note { padding: 6px 8px; font-size: 0.75rem; color: var(--color-text-tertiary); }
-
 /* ====== The Drive in the chat's panel ====== */
 .drive-panel-tab {
   height: 100%;

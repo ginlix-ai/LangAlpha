@@ -430,16 +430,6 @@ def get_redis_ttl_market_watch() -> int:
     return get_infrastructure_config().redis.ttl.market_watch
 
 
-def get_redis_ttl_memo_metadata_inflight() -> int:
-    """Cross-worker visibility key TTL for in-flight memo metadata tasks (seconds)."""
-    return get_infrastructure_config().redis.ttl.memo_metadata_inflight
-
-
-def get_redis_ttl_memo_metadata_cancel() -> int:
-    """Cooperative cross-worker memo metadata cancel flag TTL (seconds)."""
-    return get_infrastructure_config().redis.ttl.memo_metadata_cancel
-
-
 # Fallback TTLs matching config.yaml defaults (interval_seconds × 1.5)
 _DEFAULT_OHLCV_TTLS: Dict[str, int] = {
     "1min": 90,

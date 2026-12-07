@@ -27,7 +27,7 @@ from harness.agent.tools.context_file_policy import (
 )
 from harness.agent.tools.turn_tool import turn_tool
 from harness.agent.tools.utils import mark_sandbox_raised, stamp_sandbox_served
-from harness.core.paths import MEMO_USER_DIR, logged_path
+from harness.core.paths import logged_path
 from harness.agent.transcript.reading import READ_CHARS as TRANSCRIPT_READ_CHARS
 from harness.agent.transcript.reading import cut_window, is_segment
 from src.observability.private_errors import failure
@@ -42,34 +42,6 @@ DOCUMENT_EXTENSIONS = frozenset({".pdf"})
 
 # Combined visual extensions (images + documents that need special handling)
 VISUAL_EXTENSIONS = IMAGE_EXTENSIONS | DOCUMENT_EXTENSIONS
-
-# Memo PDFs are extracted to text on upload and live in the store-backed memo
-# tier; serve their extracted text through the regular read path instead of
-# the multimodal/document middleware (which is wired to the sandbox FS, not
-# the composite memo backend).
-_MEMO_TEXT_PREFIX = f"{MEMO_USER_DIR}/"
-
-
-def is_memo_text_path(file_path: str) -> bool:
-    """Whether this path lives in the store-backed memo tier, not the sandbox FS.
-
-    Both the Read tool and MultimodalMiddleware classify against this, and they
-    have to agree: if the middleware disagrees it intercepts a memo PDF, looks
-    for it on the sandbox FS, and replaces the extracted text the tool just
-    returned with a not-found error. Note this is a location test, not a content
-    test — it answers True for a memo *image* too, which the read path then
-    serves as text. That is a pre-existing gap in the memo tier (binaries have
-    no public URL either), not something the caller can distinguish here.
-    """
-    # Glob/Grep virtualize store-backed matches as ``/.agents/...`` and users
-    # may pass ``./.agents/...`` from a relative cwd. ``lstrip`` would strip
-    # every leading ``.`` and ``/`` indiscriminately (it's a charset, not a
-    # substring), so we match each literal prefix.
-    if file_path.startswith("./"):
-        file_path = file_path[2:]
-    elif file_path.startswith("/"):
-        file_path = file_path[1:]
-    return file_path.startswith(_MEMO_TEXT_PREFIX)
 
 # Type alias for operation callback
 OperationCallback = Callable[[dict[str, Any]], None]
@@ -146,7 +118,7 @@ def create_filesystem_tools(
     """Create the Read, Write, and Edit tools bound to ``backend``.
 
     ``backend`` is either a plain ``SandboxBackend`` or a
-    ``CompositeFilesystemBackend`` that adds store-backed memory/memo routing;
+    ``CompositeFilesystemBackend`` that adds store-backed memory routing;
     the tools see a uniform interface either way. ``record_creators`` is for
     tools on the turn's own computer, whose workspace folder is the turn's.
     ``agent_md`` is the notebook this agent keeps (``agent_md_for``).
@@ -214,11 +186,8 @@ def create_filesystem_tools(
                 return f"Loading document from URL: {file_path}"
 
             # Check if this is a visual file (image or document) by extension.
-            # Memo-tier PDFs bypass the multimodal branch — extracted text lives
-            # in the store and the multimodal middleware would otherwise fail
-            # to find the file on the sandbox FS.
             suffix = Path(file_path).suffix.lower()
-            if suffix in VISUAL_EXTENSIONS and not is_memo_text_path(file_path):
+            if suffix in VISUAL_EXTENSIONS:
                 # Validate the path exists before returning acknowledgment
                 normalized_path = backend.normalize_path(file_path)
                 logger.info(

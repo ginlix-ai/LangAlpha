@@ -16,7 +16,6 @@ export const SANDBOX_ROOT_PREFIXES = [
 // Root-relative directories the path classifier keys off.
 export const MEMORY_USER_DIR = '.agents/user/memory';
 export const MEMORY_WORKSPACE_DIR = '.agents/memory';
-export const MEMO_USER_DIR = '.agents/user/memo';
 export const AUTOMATIONS_DIR = '.agents/user/automations';
 export const USER_AGENTS_DIR = '.agents/user/agents';
 export const SKILLS_DIR = '.agents/skills';
@@ -35,7 +34,6 @@ export const DRIVE_PERSONAL = 'personal';
 export const AGENT_MD_FILE = 'agent.md';
 
 export const MEMORY_INDEX_FILENAME = 'memory.md';
-export const MEMO_INDEX_FILENAME = 'memo.md';
 
 /** The directories of DB-backed files (rows in Postgres), each beside
  *  a README.md. Source: USER_DATA_DIRS. */

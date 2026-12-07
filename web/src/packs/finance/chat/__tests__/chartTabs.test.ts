@@ -253,7 +253,6 @@ describe('a stored strip read back and written again', () => {
     file: '{"tabs":[{"kind":"file","path":"a.md","preview":false}],"active":0}',
     settings: '{"tabs":[{"kind":"settings"}],"active":0}',
     memory: '{"tabs":[{"kind":"memory"}],"active":0}',
-    memo: '{"tabs":[{"kind":"memo"}],"active":0}',
     browser: '{"tabs":[{"kind":"browser"}],"active":0}',
     preview: '{"tabs":[{"kind":"preview","port":8050,"title":"Dashboard","command":"npm run dev"}],"active":0}',
     chart: '{"tabs":[{"kind":"chart","symbol":"NVDA","timeframe":"4hour"}],"active":0}',

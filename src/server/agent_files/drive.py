@@ -771,43 +771,55 @@ class DriveRoute:
         return GrepAnswer(page, notes) if notes else page
 
 
-class DriveAbsent:
-    """``.agents/drive/`` where the build has no Drive: the feature is off,
-    or the turn is a shared workspace's. A file tool's write there would make
-    a real folder where the Drive's link goes, which backups skip, so every
-    file call is refused in the line Bash's guard gives a command there
-    (``drive_refusal``). It holds no file, so no search reads it."""
+#: What a file call at the folder memos were read from before the Drive is
+#: told. A thread from then can still hold that folder in its context.
+MEMOS_ARE_DRIVE_FILES = (
+    "The user's memos are files in the Drive, under `.agents/drive/personal/`: "
+    "run `la drive memos` to list them."
+)
+
+
+class NothingHere:
+    """A folder that holds no file and must not get one: every file call
+    there is refused with ``why``, and no search reads it.
+
+    ``.agents/drive/`` is one where the build has no Drive (the feature off,
+    or a shared workspace's turn): a write would make a real folder where the
+    Drive's link goes, which backups skip, so it is refused in the line
+    Bash's guard gives a command there (``drive_refusal``), which ``why`` is
+    unless a caller names another."""
 
     refuses_writes = True
     fixed_names: tuple[str, ...] = ()
     searched_only_inside = True
 
-    def __init__(self, *, root_prefix: str) -> None:
+    def __init__(self, *, root_prefix: str, why: str = DRIVE_NOT_HERE) -> None:
         self._root_prefix = root_prefix if root_prefix.endswith("/") else root_prefix + "/"
+        self._why = why
 
     @property
     def root_prefix(self) -> str:
         return self._root_prefix
 
     async def aread_text(self, file_path: str) -> str | None:
-        raise DriveRefused(DRIVE_NOT_HERE)
+        raise DriveRefused(self._why)
 
     async def aread_range(self, file_path: str, offset: int = 0, limit: int = 2000) -> str | None:
-        raise DriveRefused(DRIVE_NOT_HERE)
+        raise DriveRefused(self._why)
 
     async def adownload_file_bytes_capped(
         self, filepath: str, cap: Callable[[bytes], int]
     ) -> bytes | None:
         # Without it the composite reads the reserved path from the disk.
-        raise DriveRefused(DRIVE_NOT_HERE)
+        raise DriveRefused(self._why)
 
     async def awrite_text(self, file_path: str, content: str) -> bool:
-        raise DriveRefused(DRIVE_NOT_HERE)
+        raise DriveRefused(self._why)
 
     async def aedit_text(
         self, file_path: str, old_string: str, new_string: str, *, replace_all: bool = False
     ) -> EditTextResult:
-        return {"success": False, "error": DRIVE_NOT_HERE}
+        return {"success": False, "error": self._why}
 
     async def aglob_paths(self, pattern: str, path: str = ".") -> list[str]:
         return []

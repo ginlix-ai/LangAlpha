@@ -205,22 +205,6 @@ class TestBaseline:
         assert "<drive " not in compiled["system_prompt"] and "<drive " not in text
         assert "drive" not in BLOCK_KINDS
 
-    def test_the_memos_ride_the_drive_section_on_the_main_agent_alone(self):
-        # One section, never both: with the Drive on, the memos are its bullet.
-        from harness.agent.prompts import init_loader
-
-        memo_bullet = "- Documents the user uploaded as their own reference"
-        loader = init_loader()
-        on = loader.get_system_prompt(drive_enabled=True, memo_enabled=True)
-        off = loader.get_system_prompt(drive_enabled=False, memo_enabled=True)
-        no_memo = loader.get_system_prompt(drive_enabled=True, memo_enabled=False)
-        sub = _compile(_context(), sandbox=SimpleNamespace(livefs=object()), drive=True)
-        assert memo_bullet in on and "<memo_system>" not in on
-        assert "<memo_system>" in off and memo_bullet not in off
-        assert memo_bullet not in no_memo and "<memo_system>" not in no_memo
-        assert "<drive_system>" in sub["system_prompt"]
-        assert memo_bullet not in sub["system_prompt"]
-
     def test_memory_switched_off_reads_no_index(self):
         with _in_task():
             text = baseline_text(_compile(_context(memory_index="- [Style](style.md)"), memory=False))

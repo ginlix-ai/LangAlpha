@@ -404,8 +404,8 @@ describe('a pack that clashes in onboarding', () => {
   });
 
   it('fails a step on an id its intro holds, an intro nothing holds, or a platform-only opening', async () => {
-    packs([['p', { introSteps: [{ intro: 'thread', place: 'end', step: { id: 'memo', visual: 'mine' } }] }]]);
-    await expect(import('@/pages/Onboarding/registry/pageIntros')).rejects.toThrow('steps of the thread intro: "memo" is claimed by base and by p');
+    packs([['p', { introSteps: [{ intro: 'thread', place: 'end', step: { id: 'memory', visual: 'mine' } }] }]]);
+    await expect(import('@/pages/Onboarding/registry/pageIntros')).rejects.toThrow('steps of the thread intro: "memory" is claimed by base and by p');
     packs([['p', { introSteps: [{ intro: 'nowhere', place: 'end', step: { id: 'a', visual: 'mine' } }] }]]);
     await expect(import('@/pages/Onboarding/registry/pageIntros')).rejects.toThrow('p adds "a" to the nowhere intro, which nothing holds');
     packs([['p', { introSteps: [{ intro: 'thread', place: { after: 'nowhere' }, step: { id: 'a', visual: 'mine' } }] }]]);
@@ -436,8 +436,8 @@ describe('a pack that clashes in onboarding', () => {
 
   it('fails the scenes on a visual base or another pack holds', async () => {
     const load = () => Promise.resolve({});
-    packs([], [['p', { scenes: { memo: load } }]]);
-    await expect(import('@/pages/Onboarding/engine/introScenes')).rejects.toThrow('intro scenes: "memo" is claimed by base and by p');
+    packs([], [['p', { scenes: { memory: load } }]]);
+    await expect(import('@/pages/Onboarding/engine/introScenes')).rejects.toThrow('intro scenes: "memory" is claimed by base and by p');
     packs([], [['p', { scenes: { mine: load } }], ['q', { scenes: { mine: load } }]]);
     await expect(import('@/pages/Onboarding/engine/introScenes')).rejects.toThrow('intro scenes: "mine" is claimed by p and by q');
   });

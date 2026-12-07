@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { DriveEntry } from '@/types/drive';
-import { drivePathKey, driveLinkPath, followMove, isWithinKey, linkedFile, sortEntries } from '../drivePaths';
+import { besidePath, drivePathKey, driveLinkPath, followMove, isWithinKey, linkedFile, sortEntries } from '../drivePaths';
 
 describe('linkedFile', () => {
   it('reads a Drive path in the space it names, and a relative one beside the file', () => {
@@ -56,5 +56,30 @@ describe('a path spelled as the URL spells it, against the server\'s', () => {
     expect(isWithinKey('Reports/Q3.md', 'reports')).toBe(true);
     expect(isWithinKey('Reports/Q3.md', 'reports/q3.md')).toBe(true);
     expect(isWithinKey('reports2/q3.md', 'reports')).toBe(false);
+  });
+});
+
+describe('besidePath', () => {
+  it('numbers the name before its extension, as the server names a file put beside another', () => {
+    expect(besidePath('Reports/q3.csv', 1)).toBe('Reports/q3.csv');
+    expect(besidePath('Reports/q3.csv', 2)).toBe('Reports/q3 (2).csv');
+    expect(besidePath('archive.tar.gz', 3)).toBe('archive.tar (3).gz');
+    expect(besidePath('notes/README', 2)).toBe('notes/README (2)');
+    expect(besidePath('.env', 2)).toBe('.env (2)');
+  });
+
+  it("shortens a long name on a character so the numbered one keeps the server's limits", () => {
+    const bytes = (text: string) => new TextEncoder().encode(text).length;
+    const long = besidePath(`Reports/${'a'.repeat(251)}.pdf`, 2);
+    expect(long).toBe(`Reports/${'a'.repeat(247)} (2).pdf`);
+    expect(bytes(long.slice('Reports/'.length))).toBe(255);
+
+    // Three bytes a character: the cut never splits one, nor ends on a space.
+    const wide = besidePath(`${'备'.repeat(84)}.md`, 12);
+    expect(wide).toBe(`${'备'.repeat(82)} (12).md`);
+    expect(besidePath(`${'a'.repeat(246)} ${'b'.repeat(4)}.pdf`, 2)).toBe(`${'a'.repeat(246)} (2).pdf`);
+
+    const deep = `${Array.from({ length: 4 }, () => 'd'.repeat(250)).join('/')}/${'n'.repeat(20)}.md`;
+    expect(bytes(besidePath(deep, 2))).toBe(1024);
   });
 });

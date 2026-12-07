@@ -47,8 +47,6 @@ OWNER_ONLY_SITES: dict[tuple[str, str, str], str] = {
     ("src/server/app/skills.py", "_require_owned_workspace", "require_workspace_owner"): _CONNECTORS,
     # The Chief of Staff runs in the caller's Home, never in a shared workspace.
     ("src/server/app/claude_code.py", "get_chief_of_staff", "require_thread_owner"): _PERSONAL,
-    # Memos are the caller's own store; a shared workspace's files go to no one's.
-    ("src/server/app/memo.py", "upload_user_memo", "require_workspace_owner"): _PERSONAL,
     # A chat app's conversation is the person's; it never becomes a shared thread.
     ("src/server/app/threads/crud.py", "stamp_thread_external_id_endpoint", "require_thread_owner"): _PERSONAL,
     # Offered only for a folder gone from the owner's own machine, which a

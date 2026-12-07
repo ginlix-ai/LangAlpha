@@ -181,7 +181,7 @@ class SandboxBackend(SandboxBackendProtocol):
     def computer_root(self) -> str:
         """The machine root the computer-tier subtrees resolve against.
 
-        Never the pin: the user memory and memo mounts are shared by every
+        Never the pin: the user memory mounts are shared by every
         workspace on the computer, so they keep their machine-root spelling
         even for a backend pinned to one folder.
         """

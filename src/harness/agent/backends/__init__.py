@@ -3,7 +3,7 @@
 ``CompositeFilesystemBackend`` prefix-routes between ``SandboxBackend``
 (default, Daytona-backed) and one or more ``StoreBackend`` instances —
 the latter wrap a LangGraph ``BaseStore`` to host the cross-workspace
-memory and memo tiers under ``.agents/user/`` and ``.agents/workspace/``.
+memory tiers under ``.agents/user/`` and ``.agents/workspace/``.
 ``RequestScopedStoreCache`` is shared across the store-backed routes and
 the read-side middleware so per-turn lookups dedupe to one round-trip.
 """
@@ -19,7 +19,6 @@ from .langgraph_store import (
     ReadOnlyStoreError,
     StoreBackend,
     lock_for_namespace,
-    memo_namespace,
     namespace_write_lock,
     user_memory_namespace,
     validate_store_key,
@@ -54,7 +53,6 @@ __all__ = [
     "StoreBackend",
     "WorkflowsBackend",
     "lock_for_namespace",
-    "memo_namespace",
     "namespace_write_lock",
     "prebuilt_workflow_backend",
     "user_memory_namespace",

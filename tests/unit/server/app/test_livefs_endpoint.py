@@ -406,17 +406,10 @@ async def test_a_write_without_a_precondition_is_refused_and_saves_nothing(clien
 # -- refusals ----------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_a_memo_write_is_refused_as_read_only(client):
-    resp = await _put(client, "user/memo/brief.md", b"x", **{"If-None-Match": "*"})
-
-    assert _refusal(resp) == (403, "read_only")
-
-
 @pytest.mark.parametrize(
     ("path", "body"),
     [
-        ("user/memory/../memo/brief.md", b"x"),
+        ("user/memory/../profile/notes.md", b"x"),
         (NOTES, b"\xff\xfe not utf-8"),
         ("user/profile/notes.txt", b"{}"),
         ("user/memory/a\x00b.md", b"x"),

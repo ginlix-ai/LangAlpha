@@ -23,7 +23,6 @@ from harness.agent.filesystem_routes import (
     subagent_backend,
 )
 from harness.core.paths import (
-    MEMO_USER_DIR,
     MEMORY_INDEX_FILENAME,
     MEMORY_USER_DIR,
     SandboxLayout,
@@ -38,7 +37,6 @@ def _gates(**overrides) -> IdentityGates:
     base = {
         "user_memory": True,
         "workspace_memory": True,
-        "memo": False,
         "user_data": False,
         "workflow": False,
         "workflow_fs": False,
@@ -188,7 +186,6 @@ class TestOtherRoutesStayOnTheComputer:
     @pytest.mark.parametrize(
         ("gate", "expected"),
         [
-            ("memo", {f"{ROOT}/{MEMO_USER_DIR}/", f"{ROOT}/.agents/drive/"}),
             (
                 "user_data",
                 {
