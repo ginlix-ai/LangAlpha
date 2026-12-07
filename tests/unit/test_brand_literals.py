@@ -121,9 +121,9 @@ WAITING: dict[str, int] = {
     "cli/src/commands/computers.ts": 1,
     "cli/src/commands/models.ts": 1,
     "cli/src/commands/threads.ts": 1,
+    "cli/src/help.ts": 1,
     "cli/src/http.ts": 1,
     "cli/src/login.ts": 1,
-    "cli/src/main.ts": 1,
     "cli/src/turn.ts": 1,
 }
 
