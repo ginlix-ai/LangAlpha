@@ -188,18 +188,37 @@ def test_the_answers_to_calls_made_at_once_hold_in_any_order() -> None:
     assert not head.holds(crossed)
 
 
+def test_a_window_hashed_in_load_order_holds_its_messages_in_any_order() -> None:
+    """A window trimmed before the digest took answers in call order is
+    hashed in an order slices cut again under a later saver need not keep,
+    and that no read can find again. Counted from the first message, it holds
+    the messages that make the same window but for the digest; a count, a
+    run or a request that differs is still refused."""
+    loaded = [*_parallel(1), *_parallel(2)]
+    stored = _answers_reversed(loaded)
+    old = Window(version=1).extend(stored)
+    kept = {k: v for k, v in old.update()["_window"].items() if k != "version"}
+    assert Window.of({"_window": kept}) == old
+    assert old.digest != Window(version=1).extend(loaded).digest
+    assert old.holds(stored) and old.holds(loaded)
+
+    assert not old.holds(loaded[:-1])
+    other = [HumanMessage("Question 9", id="h-9"), *loaded[1:]]
+    assert not old.holds(other)
+    merged = [m for m in loaded if m.id != "h-2"]
+    assert not old.holds([*merged, AIMessage("pad", id="pad")])
+    # Under the current digest every message is still checked.
+    assert not Window().extend(loaded).holds(other)
+
+
 def test_a_window_hashed_in_load_order_is_rehashed_at_its_next_trim() -> None:
-    """A window trimmed before the digest took answers in call order holds
-    only in the order it was hashed in, which slices cut again under a later
-    saver need not keep. Its next trim rehashes it from the slices, whichever
-    order they hold, and checks in full only the messages it adds."""
+    """Its next trim rehashes it from the slices, whichever order they hold,
+    and checks in full only the messages it adds."""
     loaded = [*_parallel(1), *_parallel(2), *_parallel(3)]
     stored = _answers_reversed(loaded)
     first, second = len(_parallel(1)), 2 * len(_parallel(1))
     old = Window(version=1).extend(stored[:first])
-    kept = {k: v for k, v in old.update()["_window"].items() if k != "version"}
-    assert Window.of({"_window": kept}) == old
-    assert old.holds(stored[:first]) and not old.holds(loaded[:first])
+    assert old.holds(stored[:first]) and old.holds(loaded[:first])
 
     head = old.extend_held(loaded[first:second], stored[:second])
     assert head == Window().extend(loaded[:second])
