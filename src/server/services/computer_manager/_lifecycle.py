@@ -92,6 +92,14 @@ _STOP_BACKUP_DEADLINE_S = 15 * 60
 # at 120 s) and the reconcile after a failure. Past it the stop unwinds, its
 # heartbeat lapses, and the stuck-stop sweep settles the row.
 _STOP_DEADLINE_S = _STOP_BACKUP_DEADLINE_S + 5 * 60
+# How long the stop heartbeat outlives that deadline: the unwind after it (the
+# session retire, the reconcile) has bounds of its own. A stop still running
+# past it ignored its cancel, and its heartbeat lapses rather than hold the
+# row in 'stopping' for as long as it hangs.
+_STOP_HEARTBEAT_GRACE_S = 5 * 60
+# An archive moves the whole disk to the provider's storage and has no bound
+# of its own, so its heartbeat gets a generous ceiling rather than none.
+_ARCHIVE_HEARTBEAT_MAX_S = 60 * 60
 
 
 class _MachineLeftRunning(Exception):
@@ -1877,7 +1885,9 @@ class SessionLifecycleMixin:
             # Cancel discovery before teardown to prevent dead-sandbox probes and
             # orphan schemas.
             self._cancel_mcp_discovery(computer_id)
-            async with computer_stop_heartbeat(computer_id):
+            async with computer_stop_heartbeat(
+                computer_id, max_hold_s=_STOP_DEADLINE_S + _STOP_HEARTBEAT_GRACE_S
+            ):
                 try:
                     async with asyncio.timeout(_STOP_DEADLINE_S):
                         # And an asset sync still running beside a turn that
@@ -2054,7 +2064,9 @@ class SessionLifecycleMixin:
             binding = self._binding_from_computer(workspace_id or "", computer)
             sandbox_id = computer["provider_ref"]
 
-            async with computer_stop_heartbeat(computer_id):
+            async with computer_stop_heartbeat(
+                computer_id, max_hold_s=_ARCHIVE_HEARTBEAT_MAX_S
+            ):
                 try:
                     async with self._detached_runtime(sandbox_id, binding=binding) as runtime:
                         if not runtime.archives:

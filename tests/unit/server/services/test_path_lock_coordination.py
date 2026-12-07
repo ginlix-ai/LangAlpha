@@ -126,7 +126,7 @@ async def test_stop_heartbeat_is_refreshed_and_released_with_its_token(monkeypat
         await block.wait()
 
     monkeypatch.setattr(coord.asyncio, "sleep", controlled_sleep)
-    async with coord.computer_stop_heartbeat("comp-1", cache=cache):
+    async with coord.computer_stop_heartbeat("comp-1", max_hold_s=60, cache=cache):
         await cache.client.renewed.wait()
 
     assert cache.client.renewed.is_set()
@@ -137,6 +137,25 @@ async def test_stop_heartbeat_is_refreshed_and_released_with_its_token(monkeypat
     assert renew[0] == coord._RENEW_STOP_HEARTBEAT
     assert release[0] == coord._RELEASE_STOP_HEARTBEAT
     assert renew[3] == release[3]
+
+
+@pytest.mark.asyncio
+async def test_stop_heartbeat_lapses_past_its_bound(monkeypatch, caplog):
+    """A stop hung on a call that ignores its cancel kept its heartbeat, and
+    so kept the row out of recovery, for as long as it hung. Past its
+    bound the heartbeat stops renewing, though the stop still runs."""
+    cache = _StopCache()
+    monkeypatch.setattr(coord, "STOP_HEARTBEAT_REFRESH_S", 0.01)
+    async with coord.computer_stop_heartbeat("comp-1", max_hold_s=0.05, cache=cache):
+        await asyncio.sleep(0.3)
+        renews = [c for c in cache.client.eval_calls if c[0] == coord._RENEW_STOP_HEARTBEAT]
+        assert renews, "renewed within its bound"
+        await asyncio.sleep(0.1)
+        assert [
+            c for c in cache.client.eval_calls if c[0] == coord._RENEW_STOP_HEARTBEAT
+        ] == renews, "no renew past its bound"
+    assert "outlived its" in caplog.text
+    assert cache.client.eval_calls[-1][0] == coord._RELEASE_STOP_HEARTBEAT
 
 
 @pytest.mark.asyncio
