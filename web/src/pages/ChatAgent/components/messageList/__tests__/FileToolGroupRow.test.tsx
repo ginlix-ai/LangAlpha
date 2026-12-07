@@ -48,4 +48,28 @@ describe('FileToolGroupRow', () => {
     expect(onOpenFile).not.toHaveBeenCalled();
     expect(onToolCallClick).toHaveBeenCalledWith(item);
   });
+
+  // An earlier chat's memo read names the memo store's folder; those memos are in the Drive now.
+  it('offers a memo an earlier chat read in the Drive', () => {
+    const onOpenFile = vi.fn();
+    const onToolCallClick = vi.fn();
+    renderWithProviders(<FileToolGroupRow items={[read({ file_path: '.agents/user/memo/thesis.md' })]} onOpenFile={onOpenFile} onToolCallClick={onToolCallClick} />);
+    fireEvent.click(screen.getByTitle('Open in Drive'));
+    expect(onOpenFile).toHaveBeenCalledWith('.agents/user/memo/thesis.md');
+    expect(onToolCallClick).not.toHaveBeenCalled();
+  });
+
+  it('opens the call for a memo an earlier chat read where the reader has no Drive', () => {
+    const onOpenFile = vi.fn();
+    const onToolCallClick = vi.fn();
+    const item = read({ file_path: '.agents/user/memo/thesis.md' });
+    renderWithProviders(
+      <LinkActionsContext value={{ ...NO_LINK_ACTIONS, drive: false }}>
+        <FileToolGroupRow items={[item]} onOpenFile={onOpenFile} onToolCallClick={onToolCallClick} />
+      </LinkActionsContext>,
+    );
+    fireEvent.click(screen.getByTitle('Open in Drive'));
+    expect(onOpenFile).not.toHaveBeenCalled();
+    expect(onToolCallClick).toHaveBeenCalledWith(item);
+  });
 });

@@ -1,7 +1,7 @@
 /**
- * Coverage for the per-row failed-tool-call rendering, the memo-write
- * classification surfacing in the folded summary, and the priority-fragment
- * cap that protects high-signal slots (memoWrite, memoryUpdated) from being
+ * Coverage for the per-row failed-tool-call rendering, memo reads in the
+ * folded summary, and the priority-fragment cap that protects high-signal
+ * slots (memoryUpdated) from being
  * truncated when many tool categories are present.
  *
  * Failed tool calls are rendered per-row only, the folded summary intentionally
@@ -11,7 +11,7 @@
  * Strategy: render `ActivityBlock` directly with a small set of synthesized
  * `_liveState: 'completed'` items, and assert against the rendered DOM. The
  * t() identity mock returns the i18n key as-is so the assertions can pin
- * the exact branch (e.g. `categoryCount.memoWrite`) without depending on the
+ * the exact branch (e.g. `categoryCount.memoryUpdated`) without depending on the
  * bundled English copy.
  */
 import React from 'react';
@@ -196,25 +196,10 @@ describe('ActivityBlock, failed tool calls', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Memo write/edit classification in the summary
+// Memo reads in the summary
 // ---------------------------------------------------------------------------
 
-describe('ActivityBlock, memo write/edit fragment', () => {
-  it('emits a memoWrite fragment when the agent writes a memo', () => {
-    const items: ActivityItem[] = [
-      completedTool('Write', {
-        id: 'w-1',
-        toolCall: { args: { file_path: '.agents/user/memo/notes.md' } },
-      }),
-    ];
-
-    render(<ActivityBlock items={items} isStreaming={false} />);
-    const summary = screen.getByRole('button', { name: SUMMARY_BUTTON_RE });
-    expect(summary).toHaveTextContent(/toolArtifact:categoryCount.memoWrite/i);
-    // It must NOT show as a memo read.
-    expect(summary).not.toHaveTextContent(/toolArtifact:categoryCount.memo /i);
-  });
-
+describe('ActivityBlock, memo fragment', () => {
   it('keeps memo reads in the existing memo fragment', () => {
     const items: ActivityItem[] = [
       completedTool('Read', {
@@ -226,7 +211,6 @@ describe('ActivityBlock, memo write/edit fragment', () => {
     render(<ActivityBlock items={items} isStreaming={false} />);
     const summary = screen.getByRole('button', { name: SUMMARY_BUTTON_RE });
     expect(summary).toHaveTextContent(/toolArtifact:categoryCount.memo/i);
-    expect(summary).not.toHaveTextContent(/toolArtifact:categoryCount.memoWrite/i);
   });
 });
 

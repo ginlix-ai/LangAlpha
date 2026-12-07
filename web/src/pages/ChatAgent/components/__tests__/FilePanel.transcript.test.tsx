@@ -22,14 +22,6 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
 });
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { status: 'running', name: 'ws' } }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
-vi.mock('@/pages/ChatAgent/components/FilePanelMemo', () => ({
-  memoMimeForName: () => null,
-  useAddToMemo: () => vi.fn(),
-  useWorkspaceMemoIndex: () => new Map(),
-  useMemoStaleCheck: () => ({ status: null, sandboxText: null, refresh: () => {} }),
-  MemoStaleBanner: () => null,
-  MemoDiffModal: () => null,
-}));
 
 import FilePanel from '@/pages/ChatAgent/components/FilePanel';
 import type { ToolCallProcessRecord } from '@/pages/ChatAgent/components/ToolCallDetailView';
