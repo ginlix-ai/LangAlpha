@@ -8,7 +8,8 @@ from driving a browser it can reach, so it is replaced rather than dropped: the
 path must name a token made when the bridge starts, which only the server reads
 off this machine and hands to the computer's owner. A preview capability or
 signed URL guards the way here as well, but not every computer has one, and a
-published Docker port answers anything on its host.
+published Docker port answers anything on its host. A viewer pacing the stream
+by its acks is let a few frames ahead of them (``pacing``).
 
 The bridge ends once the stream has been gone long enough that a restart is not
 what it is watching, so it stops with the browser however the browser ended.
@@ -25,7 +26,7 @@ import hmac
 import secrets
 from dataclasses import dataclass
 
-from . import care, daemon, host, screen, tabs, video
+from . import care, daemon, host, pacing, screen, tabs, video
 from .protocol import PATH_PREFIX, TOKEN_FILE, VIDEO_SUFFIX, state_file, write_state
 
 _LOG = "bridge.log"
@@ -89,6 +90,11 @@ class Upgrade:
         """The query's stream settings. On some providers the signed preview
         credential rides in the query too, so nothing else goes on."""
         return [pair for pair in self.query.split(b"&") if pair.partition(b"=")[0] in _STREAM_SETTINGS]
+
+    @property
+    def paced(self) -> bool:
+        """Whether the viewer acks each frame before the next (``pacing``)."""
+        return b"pacing=ack" in self.settings
 
     def stream_head(self) -> bytes:
         """The upgrade to send the engine's stream: the request line's target
@@ -176,6 +182,9 @@ def serve() -> int:
             await daemon.answer(writer, b"502 Bad Gateway")
             return
         up_writer.write(asked.stream_head())
+        if asked.paced:
+            await pacing.relay(reader, writer, up_reader, up_writer)
+            return
         await asyncio.gather(daemon.pipe(reader, up_writer), daemon.pipe(up_reader, writer))
 
     async def tick(up: bool) -> None:
