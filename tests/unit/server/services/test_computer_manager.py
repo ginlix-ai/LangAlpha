@@ -3110,7 +3110,7 @@ class TestBareMachine(_Base):
         events: list[str] = []
 
         @asynccontextmanager
-        async def heartbeat(_computer_id):
+        async def heartbeat(_computer_id, **_kwargs):
             events.append("heartbeat")
             yield
             events.append("heartbeat ended")

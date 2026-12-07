@@ -7,7 +7,7 @@ import logging
 from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
@@ -64,7 +64,7 @@ from src.server.services.computer_start_failure import record_start_failure
 from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.account import refuse_machine_use
-from src.server.services.computer_usage.events import note_start_path
+from src.server.services.computer_usage.events import note_start_failure, note_start_path
 from src.server.contracts.computer_errors import (
     NeedsComputer,
     ProviderNotOffered,
@@ -149,6 +149,62 @@ class MachineLifecycleMixin:
         return start_claim_expires_in(
             computer, now=datetime.now(timezone.utc), stale_after=self.reap_stuck_after
         )
+
+    async def _revert_abandoned_start(
+        self, computer_id: str, *, now: datetime | None = None
+    ) -> bool:
+        """Revert a start whose claim has gone unrenewed past
+        ``reap_stuck_after`` to 'stopped'; True when this call reverted it.
+
+        The stuck-start reaper's step, and a waiter's that finds the claim
+        stale, so the two settle it the same way and whichever comes second
+        finds the row moved and does nothing. Never raises: a failure is
+        logged and the next pass, or the waiter's next read, decides."""
+        now = now or datetime.now(timezone.utc)
+        if self._pending_lazy_start(computer_id):
+            # A lazy-start owner on THIS worker is still mid-flight. It owns
+            # the row's transition (promote on success, revert on failure);
+            # reverting here would discard its membership and no-op that
+            # promotion, leaving a ready session behind a 'stopped' row.
+            return False
+        try:
+            # Spec replacement owns this durable state while holding the
+            # cross-worker machine key. A timeout here means it is still live
+            # work, not an abandoned start.
+            async with self._machine_decision_lock(computer_id) as locked:
+                if not locked:
+                    return False
+                current = await get_computer(computer_id)
+                stuck_status = current.get("status") if current else None
+                if stuck_status not in START_CLAIM_STATUSES:
+                    return False
+                changed = await update_computer_status(
+                    computer_id,
+                    ComputerStatus.STOPPED,
+                    expected=stuck_status,
+                    updated_before=now - timedelta(seconds=self.reap_stuck_after),
+                )
+        except Exception:
+            logger.warning(
+                "Could not revert computer %s's abandoned start", computer_id, exc_info=True
+            )
+            return False
+        if changed is None:
+            # The start owner renewed after its row was read.
+            return False
+        logger.warning(
+            "Reverted computer %s's abandoned start (%r, unrenewed past %.0fs) to 'stopped'",
+            computer_id,
+            stuck_status,
+            self.reap_stuck_after,
+        )
+        machine = self._machine_if_known(computer_id)
+        if machine is not None:
+            machine.pending_lazy_sync = False
+        # Its owner died or hung, so nothing else will say the start failed:
+        # without this it reads as a claim handed back.
+        note_start_failure(computer_id, "abandoned")
+        return True
 
     @asynccontextmanager
     async def _computer_start_heartbeat(self, computer_id: str):

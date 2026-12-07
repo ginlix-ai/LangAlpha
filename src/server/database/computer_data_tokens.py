@@ -11,8 +11,9 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from src.server.database.pool import get_db_connection
-from src.server.database.sql_fences import FENCE_BINDABLE
 from src.server.database.shared_workspaces import is_holder
+from src.server.database.sql_fences import FENCE_BINDABLE
+from src.server.database.ssh_tunnels import computer_tunnel_not_live_sql
 
 
 @dataclass(frozen=True)
@@ -356,13 +357,14 @@ async def claim_due(
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 WITH due AS (
                     SELECT c.computer_id, c.user_id
                     FROM computers c
                     LEFT JOIN computer_data_tokens t
                         ON t.computer_id = c.computer_id
                     WHERE c.status = 'running' AND c.provider_ref IS NOT NULL
+                      AND NOT {computer_tunnel_not_live_sql("c.computer_id::text")}
                       AND (t.expires_at IS NULL
                            OR t.expires_at < NOW() + %(refresh_below)s
                            OR t.held_by IS DISTINCT FROM c.provider_ref)
@@ -401,3 +403,19 @@ async def claim_due(
                 },
             )
             return [dict(row) for row in await cur.fetchall()]
+
+
+async def hold_off(computer_id: str, *, due_in: timedelta, retry_after: timedelta) -> bool:
+    """Keep the sweep's claim off the computer until ``due_in`` from now: its
+    ``attempted_at`` is stamped ahead, so the claim's ``retry_after`` window
+    ends then. Only once its token has lapsed, which says the machine has been
+    out of reach for the token's life; one whose token still holds may have
+    failed once, and is tried again within the refresh window. Whether it
+    was held off."""
+    async with get_db_connection() as conn:
+        cur = await conn.execute(
+            "UPDATE computer_data_tokens SET attempted_at = NOW() + %s - %s"
+            " WHERE computer_id = %s AND (expires_at IS NULL OR expires_at <= NOW())",
+            (due_in, retry_after, computer_id),
+        )
+        return bool(cur.rowcount)

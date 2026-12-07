@@ -40,6 +40,11 @@ SWEEP_MAX_PAGES = 10
 # A computer taken up is not taken again for this long, by any worker, so one
 # whose sandbox keeps failing costs a try per interval, not one per worker.
 RETRY_AFTER = timedelta(seconds=SWEEP_INTERVAL_S)
+# A machine of the user's own that the sweep could not connect to, and whose
+# token has lapsed, is not taken again for this long. One whose tunnel is down
+# is not claimed at all; this is one the server dials directly, which gives no
+# sign it is back, or one that turned the login away, which waits on its owner.
+UNREACHABLE_RETRY_AFTER = timedelta(minutes=30)
 # A revocation sent is not sent again for this long by any worker. Shorter than
 # the interval, so the next pass on any worker after it sends it.
 REVOKE_RETRY_AFTER = timedelta(seconds=60)
@@ -83,6 +88,44 @@ async def running_machine(row: dict[str, Any]) -> AsyncIterator[tuple[Any, str] 
             yield None
         else:
             yield runtime, SandboxLayout(await runtime.fetch_working_dir()).internal_src
+
+
+def could_not_connect(exc: BaseException) -> bool:
+    """Whether a sweep failed connecting to a machine of the user's own, which
+    a try every interval does not change. Not the tunnel gateway's own outage,
+    which recovers as the service does."""
+    from harness.core.sandbox.providers.ssh_errors import connect_failure
+
+    failure = connect_failure(exc)
+    return failure is not None and failure.code != "gateway_unreachable"
+
+
+async def report_sweep_failure(
+    tag: str,
+    row: dict[str, Any],
+    exc: BaseException,
+    *,
+    hold_off: Callable[..., Awaitable[bool]],
+    retry_after: timedelta,
+) -> None:
+    """Log a computer a sweep pass failed on. One :func:`could_not_connect`
+    names whose token has lapsed is first held off the claim (``hold_off``,
+    the sweep's token table's) for ``UNREACHABLE_RETRY_AFTER``; a failed hold
+    leaves the usual retry."""
+    computer_id = row["computer_id"]
+    note = ""
+    if could_not_connect(exc):
+        try:
+            if await hold_off(
+                str(computer_id), due_in=UNREACHABLE_RETRY_AFTER, retry_after=retry_after
+            ):
+                minutes = int(UNREACHABLE_RETRY_AFTER.total_seconds() // 60)
+                note = f"; its machine is tried again in {minutes} min"
+        except Exception:
+            logger.warning("[%s] computer %s not held off", tag, computer_id, exc_info=True)
+    logger.warning(
+        "[%s] computer %s not swept (%s)%s", tag, computer_id, type(exc).__name__, note
+    )
 
 
 def token_writer(runtime: Any, path: str) -> Callable[[dict[str, Any]], Awaitable[bool]]:
@@ -231,10 +274,9 @@ class DataTokenSweeper:
                     if await self._sweep_one(row):
                         written += 1
                 except Exception as e:
-                    logger.warning(
-                        "[DataTokenSweeper] computer %s not swept (%s)",
-                        row["computer_id"],
-                        type(e).__name__,
+                    await report_sweep_failure(
+                        "DataTokenSweeper", row, e,
+                        hold_off=db.hold_off, retry_after=RETRY_AFTER,
                     )
             if len(rows) < SWEEP_BATCH_LIMIT:
                 break

@@ -105,25 +105,31 @@ _NOT_TAKING_OFF = (
 )
 
 
+# The alias the predicates below read their computer by: one no caller's
+# query uses, so a caller's ``c.computer_id`` cannot be captured by it.
+_TUNNELED = "tunneled_computer"
+
+
 def _tunneled_sql(computer_id: str, tunnel_rows: str = "TRUE") -> str:
     """SQL true while the computer ``computer_id`` (an SQL text expression)
     is not deleted and connects out through a tunnel, and ``tunnel_rows``
-    (SQL over its ``computers c`` row) holds. A computer reached directly or
+    (SQL over its ``_TUNNELED`` row) holds. A computer reached directly or
     deleted never matches."""
+    t = _TUNNELED
     return f"""EXISTS (
-        SELECT 1 FROM computers c
-        WHERE c.computer_id = ({computer_id})::uuid
-          AND c.kind = 'ssh' AND c.{FENCE_NOT_DELETED}
-          AND COALESCE(c.provider_config->>'tunnel', '') <> ''
+        SELECT 1 FROM computers {t}
+        WHERE {t}.computer_id = ({computer_id})::uuid
+          AND {t}.kind = 'ssh' AND {t}.{FENCE_NOT_DELETED}
+          AND COALESCE({t}.provider_config->>'tunnel', '') <> ''
           AND {tunnel_rows})"""
 
 
 def _no_tunnel_row_sql(tunnel_ok: str) -> str:
-    """SQL over a ``computers c`` row: no row of its tunnel that ``tunnel_ok``
+    """SQL over a ``_TUNNELED`` row: no row of its tunnel that ``tunnel_ok``
     holds for."""
     return f"""NOT EXISTS (
               SELECT 1 FROM ssh_tunnels
-              WHERE ssh_tunnels.tunnel_id::text = c.provider_config->>'tunnel'
+              WHERE ssh_tunnels.tunnel_id::text = {_TUNNELED}.provider_config->>'tunnel'
                 AND {tunnel_ok})"""
 
 
@@ -148,6 +154,16 @@ def computer_tunnel_down_sql(computer_id: str) -> str:
     evaluates it alone). A tunnel its machine was paired again past is not
     down (``_NOT_DOWN``)."""
     return _tunnel_judged_sql(computer_id, _NOT_DOWN)
+
+
+def computer_tunnel_not_live_sql(computer_id: str) -> str:
+    """SQL true while the computer ``computer_id`` (an SQL text expression)
+    connects out through a tunnel that is not live, one its machine was
+    paired again past included, for a background pass to leave it out: a dial
+    would only fail until the machine connects again, by itself or once its
+    owner reconnects it. Judged only while the gateway is settled, as
+    :func:`computer_tunnel_down_sql` is."""
+    return _tunnel_judged_sql(computer_id, _LIVE)
 
 
 async def gateway_settled(*, conn=None) -> bool:

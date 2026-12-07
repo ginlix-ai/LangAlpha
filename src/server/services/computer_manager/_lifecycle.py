@@ -92,6 +92,14 @@ _STOP_BACKUP_DEADLINE_S = 15 * 60
 # at 120 s) and the reconcile after a failure. Past it the stop unwinds, its
 # heartbeat lapses, and the stuck-stop sweep settles the row.
 _STOP_DEADLINE_S = _STOP_BACKUP_DEADLINE_S + 5 * 60
+# How long the stop heartbeat outlives that deadline: the unwind after it (the
+# session retire, the reconcile) has bounds of its own. A stop still running
+# past it ignored its cancel, and its heartbeat lapses rather than hold the
+# row in 'stopping' for as long as it hangs.
+_STOP_HEARTBEAT_GRACE_S = 5 * 60
+# An archive moves the whole disk to the provider's storage and has no bound
+# of its own, so its heartbeat gets a generous ceiling rather than none.
+_ARCHIVE_HEARTBEAT_MAX_S = 60 * 60
 
 
 class _MachineLeftRunning(Exception):
@@ -215,9 +223,13 @@ class SessionLifecycleMixin:
         # When a start this acquire claims must have promoted (loop clock).
         start_by: float | None = None
 
+        _mark("resolve")
         async with self._observed_lock(
             computer_id, "workspace.session.acquire", cached_on_entry=_was_cached
         ):
+            # Apart from the work under it: on a machine another acquire is
+            # setting up, the wait is most of the time and says whose it is.
+            _mark("lock_wait")
             session = await self._take_valid_cached_session(binding, _mark)
             if session is not None:
                 # A session this worker holds does not change when the machine
@@ -418,7 +430,7 @@ class SessionLifecycleMixin:
             return attached
 
         # Expensive sync is idempotent or self-guarded, so it runs outside the lock.
-        _mark("lock_and_init")
+        _mark("setup")
         # A lazy start's Phase 2 renews the start claim until it promotes the
         # start, so it is bounded by what the claimed restart left of the
         # start's deadline: one wedged before the promotion is reverted rather
@@ -1644,11 +1656,29 @@ class SessionLifecycleMixin:
                     # the claim would go stale, so a dead owner is given up on
                     # when the reaper would take it over.
                     expires_in = await self._start_claim_expires_in(computer_id)
+                    if expires_in <= 0:
+                        if (done := await ended()) is not None:
+                            # The owner finished between the read above and
+                            # this one, which is why its claim is gone.
+                            return done
+                        if computer_id and time.monotonic() < cap:
+                            # The owner stopped renewing, so the start is
+                            # abandoned and the reaper would revert it on its
+                            # next pass, up to its whole interval away. Revert
+                            # it here through the reaper's own step, under its
+                            # lock and with its CAS, so the caller claims a
+                            # fresh start now instead of failing the turn.
+                            # Whoever reverted it (this waiter, another on the
+                            # same start, the reaper), the row read after says
+                            # what to do: moved on, it is returned; claimed
+                            # afresh, that start is waited on.
+                            await self._revert_abandoned_start(str(computer_id))
+                            if (done := await ended()) is not None:
+                                return done
+                            expires_in = await self._start_claim_expires_in(
+                                computer_id
+                            )
                     claim_live = expires_in > 0
-                    if not claim_live and (done := await ended()) is not None:
-                        # The owner finished between the read above and
-                        # this one, which is why its claim is gone.
-                        return done
                     deadline = min(cap, time.monotonic() + min(30.0, expires_in))
 
         cause = (
@@ -1859,7 +1889,9 @@ class SessionLifecycleMixin:
             # Cancel discovery before teardown to prevent dead-sandbox probes and
             # orphan schemas.
             self._cancel_mcp_discovery(computer_id)
-            async with computer_stop_heartbeat(computer_id):
+            async with computer_stop_heartbeat(
+                computer_id, max_hold_s=_STOP_DEADLINE_S + _STOP_HEARTBEAT_GRACE_S
+            ):
                 try:
                     async with asyncio.timeout(_STOP_DEADLINE_S):
                         # And an asset sync still running beside a turn that
@@ -2036,7 +2068,9 @@ class SessionLifecycleMixin:
             binding = self._binding_from_computer(workspace_id or "", computer)
             sandbox_id = computer["provider_ref"]
 
-            async with computer_stop_heartbeat(computer_id):
+            async with computer_stop_heartbeat(
+                computer_id, max_hold_s=_ARCHIVE_HEARTBEAT_MAX_S
+            ):
                 try:
                     async with self._detached_runtime(sandbox_id, binding=binding) as runtime:
                         if not runtime.archives:
