@@ -13,6 +13,7 @@ from harness.config.core import CoreConfig
 
 from .mcp_registry import MCPRegistry, get_global_registry
 from .sandbox import Sandbox
+from .sandbox.log_context import logs_as_computer
 from .sandbox.runtime import HostUnavailablePolicy
 
 logger = structlog.get_logger(__name__)
@@ -32,8 +33,11 @@ class EgressBinding:
     user_id: str
 
 
+@logs_as_computer
 class Session:
     """Represents a conversation session with a persistent sandbox."""
+
+    computer_id: str | None = None
 
     def __init__(
         self,
@@ -213,6 +217,7 @@ class Session:
                 None,
                 resource_tier=self.resource_tier or tier,
                 host_unavailable_policy=self.host_unavailable_policy,
+                computer_id=self.computer_id,
             )
 
             try:
@@ -247,6 +252,7 @@ class Session:
                 None,
                 resource_tier=self.resource_tier or tier,
                 host_unavailable_policy=self.host_unavailable_policy,
+                computer_id=self.computer_id,
             )
 
             try:
@@ -316,6 +322,7 @@ class Session:
             mcp_registry=None,
             resource_tier=self.resource_tier,
             host_unavailable_policy=self.host_unavailable_policy,
+            computer_id=self.computer_id,
         )
         self.sandbox.start_lazy_init(sandbox_id, on_state_observed=on_state_observed)
 
@@ -548,10 +555,13 @@ class SessionManager:
             )
         else:
             logger.debug("Returning existing session", session_key=session_key)
+            session = cls._sessions[session_key]
             if computer_id is not None:
-                cls._sessions[session_key].computer_id = computer_id
+                session.computer_id = computer_id
+                if session.sandbox is not None:
+                    session.sandbox.computer_id = computer_id
             if resource_tier is not None:
-                cls._sessions[session_key].resource_tier = resource_tier
+                session.resource_tier = resource_tier
 
         return cls._sessions[session_key]
 

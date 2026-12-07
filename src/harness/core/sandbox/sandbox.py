@@ -2,6 +2,7 @@
 
 import asyncio
 import shlex
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from pathlib import Path
 from types import TracebackType
@@ -41,6 +42,7 @@ from harness.core.sandbox.livefs_mount import (
     MountHandle,
     TranscriptReach,
 )
+from harness.core.sandbox.log_context import logs_as_computer
 from harness.core.sandbox.retry import RetryPolicy, async_retry_with_backoff
 from harness.core.sandbox.runtime import (
     HostUnavailablePolicy,
@@ -81,21 +83,67 @@ from harness.core.sandbox import unreachable as _unreachable
 logger = structlog.get_logger(__name__)
 
 
+class _SetupStep:
+    """One ``[SANDBOX_SETUP]`` line per step, failed ones included, so a slow
+    first setup says which step held it. ``total`` is wall time: phases of
+    one step may overlap. The sandbox id is read at exit, since the step that
+    creates the sandbox only learns it partway."""
+
+    def __init__(self, step: str, sandbox: "Sandbox") -> None:
+        self._step = step
+        self._sandbox = sandbox
+        self._started = time.monotonic()
+        self._phases: dict[str, float] = {}
+
+    async def phase[T](self, name: str, work: Awaitable[T]) -> T:
+        started = time.monotonic()
+        try:
+            return await work
+        finally:
+            self._phases[name] = (time.monotonic() - started) * 1000
+
+    def __enter__(self) -> "_SetupStep":
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        total = (time.monotonic() - self._started) * 1000
+        detail = " ".join(f"{k}={v:.0f}ms" for k, v in self._phases.items())
+        line = (
+            f"[SANDBOX_SETUP] step={self._step} sandbox_id={self._sandbox.sandbox_id} "
+            f"total={total:.0f}ms ({detail})"
+        )
+        if exc_type is None:
+            logger.info(line)
+        else:
+            logger.warning(f"{line} failed")
+
+
+@logs_as_computer
 class Sandbox:
     """Manages sandbox for Programmatic Tool Calling (PTC) execution."""
 
     DEFAULT_DEPENDENCIES = DEFAULT_DEPENDENCIES
 
+    # Named on every line logged in a call into this sandbox (``log_context``).
+    computer_id: str | None = None
+
     def __init__(
         self, config: CoreConfig, mcp_registry: MCPRegistry | None = None,
         *, resource_tier: str | None = None,
         host_unavailable_policy: HostUnavailablePolicy | None = None,
+        computer_id: str | None = None,
     ) -> None:
         """``mcp_registry`` may be None when reconnecting to an existing sandbox.
 
         ``host_unavailable_policy`` decides when a start refused by a recovering
         host stops being worth waiting for; without one it never is."""
         self.config = config
+        self.computer_id = computer_id
         self.resource_tier = resource_tier
         self.host_unavailable_policy = host_unavailable_policy
         self.mcp_registry = mcp_registry
@@ -568,34 +616,36 @@ class Sandbox:
         platform_secret_bindings = build_platform_secret_bindings(self.config)
         sandbox_env = self._build_sandbox_env_vars(platform_secret_bindings)
 
-        # Create sandbox via provider (handles snapshot logic internally)
+        # Create sandbox via provider (handles snapshot logic internally). On
+        # a machine of the user's own the create installs the runtime.
         mcp_packages = builtin_mcp_packages(self.config)
-        self.runtime = await self._runtime_call(
-            self.provider.create,
-            env_vars=sandbox_env or None,
-            platform_secret_bindings=platform_secret_bindings or None,
-            mcp_packages=mcp_packages,
-            tier=tier,
-            auto_stop_minutes=auto_stop_minutes,
-            retry_policy=RetryPolicy.SAFE,
-            allow_reconnect=False,
-        )
+        with _SetupStep("runtime", self) as step:
+            self.runtime = await step.phase("create", self._runtime_call(
+                self.provider.create,
+                env_vars=sandbox_env or None,
+                platform_secret_bindings=platform_secret_bindings or None,
+                mcp_packages=mcp_packages,
+                tier=tier,
+                auto_stop_minutes=auto_stop_minutes,
+                retry_policy=RetryPolicy.SAFE,
+                allow_reconnect=False,
+            ))
 
-        assert self.runtime is not None
-        self.sandbox_id = self.runtime.id
-        logger.info("Sandbox created", sandbox_id=self.sandbox_id)
+            assert self.runtime is not None
+            self.sandbox_id = self.runtime.id
+            logger.info("Sandbox created", sandbox_id=self.sandbox_id)
 
-        # Set up workspace structure
-        await self._setup_workspace(dir_name)
+            # Set up workspace structure
+            await step.phase("workspace_dirs", self._setup_workspace(dir_name))
 
-        # A sandbox on a bare image (snapshots disabled, a failed snapshot
-        # build, an operator's Docker image) lacks the application packages.
-        if not self.runtime.image_prebuilt:
-            logger.warning(
-                "Sandbox image is not prebuilt; installing dependencies. The MCP "
-                "runtime packages may be missing and MCP tools may not work."
-            )
-            await self._install_dependencies()
+            # A sandbox on a bare image (snapshots disabled, a failed snapshot
+            # build, an operator's Docker image) lacks the application packages.
+            if not self.runtime.image_prebuilt:
+                logger.warning(
+                    "Sandbox image is not prebuilt; installing dependencies. The MCP "
+                    "runtime packages may be missing and MCP tools may not work."
+                )
+                await step.phase("dependencies", self._install_dependencies())
 
         logger.info("Sandbox workspace ready", sandbox_id=self.sandbox_id)
 
@@ -611,10 +661,11 @@ class Sandbox:
         # records them, and that sync skips whatever it finds recorded at the
         # same version. No prune either: a new sandbox has no stale server
         # files.
-        await asyncio.gather(
-            self._upload_mcp_server_files_impl(),  # → mcp_servers/
-            self._upload_internal_packages(),  # → _internal/src/
-        )
+        with _SetupStep("upload", self) as step:
+            await asyncio.gather(
+                step.phase("mcp_servers", self._upload_mcp_server_files_impl()),
+                step.phase("internal_packages", self._upload_internal_packages()),
+            )
 
         # No tool install and no supervisor start here. Which workspace folder
         # the overlay belongs to is not knowable on this path (a cold create

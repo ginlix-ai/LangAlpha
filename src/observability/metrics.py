@@ -118,7 +118,7 @@ chat_turn_phase_duration_ms = meter.create_histogram(
 
 # Workspace session acquire — the chunk of `session` phase that's spent inside
 # WorkspaceManager.get_session_for_workspace. Sub-phases reused from the
-# existing SESSION_TIMING log: lock_and_init | sandbox_ready
+# existing SESSION_TIMING log: resolve | lock_wait | setup | sandbox_ready
 # (+ asset_sync, file_restore on the cold_resume path).
 session_acquire_phase_duration_ms = meter.create_histogram(
     "langalpha.workspace.session.phase.duration_ms",

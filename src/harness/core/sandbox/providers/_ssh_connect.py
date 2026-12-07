@@ -22,6 +22,7 @@ from typing import Any
 import asyncssh
 import structlog
 
+from harness.core.sandbox.log_context import context_without_computer
 from harness.core.sandbox.providers.ssh_errors import (
     SSHConnectError,
     SSHMachineBusy,
@@ -259,7 +260,10 @@ class _Gateway:
         if self._dialing is None:
             if time.monotonic() < self._silent_until:
                 raise SSHConnectError("gateway_unreachable", _GATEWAY_DOWN)
-            self._dialing = asyncio.ensure_future(self._dial())
+            # Every tunneled computer's, so named for none.
+            self._dialing = asyncio.get_running_loop().create_task(
+                self._dial(), context=context_without_computer()
+            )
             self._dialing.add_done_callback(self._dialed)
         return await asyncio.shield(self._dialing)
 

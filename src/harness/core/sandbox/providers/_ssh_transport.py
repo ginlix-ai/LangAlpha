@@ -29,6 +29,7 @@ from typing import Any, Generic, Literal, NamedTuple, TypeVar
 import asyncssh
 import structlog
 
+from harness.core.sandbox.log_context import context_without_computer
 from harness.core.sandbox.providers._script_run import (
     GROUP_WAIT_S,
     ScriptResult,
@@ -445,8 +446,13 @@ class Link:
             return None
         dial = self._dials.get(want)
         if dial is None or dial.done():
-            dial = self._dials[want] = asyncio.ensure_future(self.spill(want))
-            dial.add_done_callback(self._dial_ended)
+            # The login's, shared by every computer on it, so named for none,
+            # and so is the warning its end logs.
+            shared = context_without_computer()
+            dial = self._dials[want] = asyncio.get_running_loop().create_task(
+                self.spill(want), context=shared
+            )
+            dial.add_done_callback(self._dial_ended, context=shared)
         freed = asyncio.ensure_future(self.freed.wait())
         try:
             async with asyncio.timeout_at(deadline):

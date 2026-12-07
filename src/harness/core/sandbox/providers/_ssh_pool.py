@@ -17,6 +17,7 @@ from typing import Any, Literal
 
 import structlog
 
+from harness.core.sandbox.log_context import context_without_computer
 from harness.core.sandbox.providers._ssh_connect import SSHTarget, answered_by_helper, connect
 from harness.core.sandbox.providers._ssh_transport import Link
 
@@ -60,7 +61,10 @@ class SSHPool:
             return link
         pending = self._dialing.get(key)
         if pending is None:
-            pending = asyncio.ensure_future(self._dial(target, load_key))
+            # Shared by every computer on this login, so named for none.
+            pending = asyncio.get_running_loop().create_task(
+                self._dial(target, load_key), context=context_without_computer()
+            )
             self._dialing[key] = pending
             pending.add_done_callback(lambda _: self._dialing.pop(key, None))
         return await asyncio.shield(pending)
@@ -204,7 +208,10 @@ class SSHPool:
 
     def _start_sweeper(self) -> None:
         if self._sweeper is None or self._sweeper.done():
-            self._sweeper = asyncio.ensure_future(self._sweep())
+            # The process's, so not the computer whose dial started it.
+            self._sweeper = asyncio.get_running_loop().create_task(
+                self._sweep(), context=context_without_computer()
+            )
 
     async def _sweep(self) -> None:
         while self._links or self._more:

@@ -19,9 +19,13 @@ from types import SimpleNamespace
 
 import asyncssh
 import pytest
+import structlog
+from structlog.contextvars import merge_contextvars
+from structlog.testing import capture_logs
 
 from harness.core.claude_code_clis import CLIS_DEFAULT, CLIS_MAX
-from harness.core.sandbox.providers import _ssh_pool
+from harness.core.sandbox.log_context import computer_log_scope
+from harness.core.sandbox.providers import _ssh_pool, _ssh_transport
 from harness.core.sandbox.providers._ssh_connect import HELPER_ID_PREFIX
 from harness.core.sandbox.providers._ssh_pool import _MAX_CONNECTIONS, SSHPool
 from harness.core.sandbox.providers._ssh_shell import FRAME_PGID
@@ -490,6 +494,31 @@ async def test_a_connection_that_cannot_be_dialed_leaves_the_cli_waiting_on_the_
     await held[0].aclose()
     assert (await asyncio.wait_for(waiting, 1)).link is first
     assert pool.dialed == [first]
+    for s in held[1:]:
+        await s.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_dial_for_more_clis_names_no_computer(pool, monkeypatch):
+    """The further connection serves every computer on the login, so the
+    warning its failed dial logs names none, whichever computer's CLI asked."""
+    target = _target()
+    first = await pool.link(target, _key)
+
+    async def failing():
+        raise RuntimeError("no key")
+
+    pool.dial = failing
+    held = await _held(first, CLI_SLOTS)
+    with capture_logs(processors=[merge_contextvars]) as logs:
+        monkeypatch.setattr(_ssh_transport, "logger", structlog.get_logger())
+        with computer_log_scope("comp-1"):
+            waiting = asyncio.ensure_future(first.cli_hold(5).__aenter__())
+        await asyncio.sleep(0.05)
+    failed = [e for e in logs if e["event"].startswith("SSH connection for more CLIs")]
+    assert failed and all("computer" not in e for e in failed)
+    await held[0].aclose()
+    await asyncio.wait_for(waiting, 1)
     for s in held[1:]:
         await s.aclose()
 

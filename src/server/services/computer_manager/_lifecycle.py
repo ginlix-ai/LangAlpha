@@ -223,9 +223,13 @@ class SessionLifecycleMixin:
         # When a start this acquire claims must have promoted (loop clock).
         start_by: float | None = None
 
+        _mark("resolve")
         async with self._observed_lock(
             computer_id, "workspace.session.acquire", cached_on_entry=_was_cached
         ):
+            # Apart from the work under it: on a machine another acquire is
+            # setting up, the wait is most of the time and says whose it is.
+            _mark("lock_wait")
             session = await self._take_valid_cached_session(binding, _mark)
             if session is not None:
                 # A session this worker holds does not change when the machine
@@ -426,7 +430,7 @@ class SessionLifecycleMixin:
             return attached
 
         # Expensive sync is idempotent or self-guarded, so it runs outside the lock.
-        _mark("lock_and_init")
+        _mark("setup")
         # A lazy start's Phase 2 renews the start claim until it promotes the
         # start, so it is bounded by what the claimed restart left of the
         # start's deadline: one wedged before the promotion is reverted rather

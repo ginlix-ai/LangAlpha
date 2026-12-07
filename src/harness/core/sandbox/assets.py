@@ -26,6 +26,7 @@ from src.observability import (
     sandbox_asset_sync_total_ms,
 )
 
+from harness.core.sandbox.log_context import computer_log_scope
 from harness.core.sandbox.migration import (
     CURRENT_LAYOUT_VERSION,
     run_layout_migrations,
@@ -865,6 +866,11 @@ async def sync_sandbox_assets(
             # the only place a missing one is still a real answer.
             project = replace(project, dir_name="")
         dir_name = project.dir_name
+        # The ambient project is empty here (above), so the folder's workspace
+        # reaches the log lines from the argument.
+        writing.enter_context(
+            computer_log_scope(sandbox.computer_id, project.workspace_id)
+        )
 
         # Steps 0+1+2: all three are independent — parallelize
         # _prune_disabled_tool_modules → sandbox rm (disjoint from manifest paths)
