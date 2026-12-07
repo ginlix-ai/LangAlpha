@@ -27,11 +27,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from src.config.core import get_infrastructure_config
+from src.server import runtime
 from src.server.app.drive_http import byte_range, etag_of, receive
 from src.server.database import artifacts as artifacts_db
 from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.dependencies import cli_approval
 from src.server.dependencies.principal import Principal, computer_call, require_scopes
+from src.server.handlers.chat.detached import fire_and_forget
 from src.server.models.drive import (
     ChangesOut,
     CommentCountOut,
@@ -59,7 +61,7 @@ from src.server.models.drive import (
 from src.server.services.drive import service as drive
 from src.server.services.drive.errors import http_status
 from src.server.services.drive.service import Actor, Changes, Content, DriveError, Entry, Version
-from src.server.services.drive import extract, uploads
+from src.server.services.drive import extract, former_memos, uploads
 from src.server.services.shared_workspaces import access as shared_access
 from src.server.preview_proxy.page_bridge import Bridge, bridge_for, bridged, parse_inject
 from src.server.utils.api import database_unavailable
@@ -133,6 +135,11 @@ async def list_spaces(principal: ReadPrincipal) -> SpacesOut:
     with _Errors("list Drive spaces"):
         if not await drive.enabled(principal.user_id):
             raise DriveError("not_found", "No such space")
+        # Every view of the Drive starts here, so this is where a person's
+        # former memos are asked into it; the view's change poll shows them.
+        fire_and_forget(
+            former_memos.settle(principal.user_id, runtime.store), name="former_memos"
+        )
         trash_days = get_infrastructure_config().drive.trash_days
         return SpacesOut(
             spaces=[

@@ -36,6 +36,7 @@ from src.server.services.forks.start import ThreadStart
 from src.server.database.workspace import update_workspace_activity
 from src.server.services.commands.mirror import mirror_computer
 from src.server.services.computer_disk import TURN_MEASURE_MIN_INTERVAL_SECONDS
+from src.server.services.drive import former_memos
 from src.server.services.computer_usage.causes import computer_cause, turn_cause
 from src.server.services.history.window import runs_held
 from src.server.services.llm.claude_code import run_stamp
@@ -778,6 +779,9 @@ async def astream_agent_workflow(
             update_workspace_activity(runs_in),
             name=f"update_activity_{runs_in[:8]}",
         )
+        # A person's former memos are filed into their Drive wherever it is
+        # reached: here for their agent, at the Drive's page for them.
+        _fire_and_forget(former_memos.settle(user_id, runtime.store), name="former_memos")
 
         registry_store = BackgroundRegistryStore.get_instance()
         background_registry = await registry_store.get_or_create_registry(thread_id)
