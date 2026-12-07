@@ -42,7 +42,9 @@ export function brokerageForUrl(
 
 function hostOf(url: string): string | null {
   try {
-    return new URL(url).hostname.toLowerCase();
+    // Without the root's trailing dot, as the server reads a host: it holds
+    // `agent.example.com.` to the vendor's rules, so the row is drawn as one.
+    return new URL(url).hostname.toLowerCase().replace(/\.$/, '');
   } catch {
     return null;
   }
