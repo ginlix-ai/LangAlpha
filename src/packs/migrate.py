@@ -551,6 +551,8 @@ class Postgres:
         #: in, while this object holds it.
         self._lock_conn = None
         self._lock_session: tuple[object, ...] | None = None
+        #: Why that session is known to have ended, once it is.
+        self._lock_lost: str | None = None
 
     def applied(self, chain: Chain) -> tuple[str, ...] | None:
         from sqlalchemy import text
@@ -578,24 +580,26 @@ class Postgres:
         connections of their own, so they would carry on without it while
         another container's run took the lock and moved the same chain."""
         from sqlalchemy import text
-        from sqlalchemy.exc import DBAPIError
+        from sqlalchemy.exc import SQLAlchemyError
 
         if self._lock_conn is None:
             return
-        try:
-            # Asked who it is, not only whether it answers: a connection
-            # that dropped can come back as a new session, without the lock.
-            now = tuple(self._lock_conn.execute(text(_SESSION)).one())
-        except DBAPIError as e:
-            why = _failure(e)
-        else:
-            if now == self._lock_session:
-                return
-            why = "its connection is now another session"
-        raise MigrateError(
-            f"the session holding this run's lock ended, so another run may have started; "
-            f"stopped before the {chain.name!r} chain moved. Run it again: {why}"
-        )
+        if self._lock_lost is None:
+            try:
+                # Asked who it is, not only whether it answers: a connection
+                # that dropped can come back as a new session, without the
+                # lock.
+                now = tuple(self._lock_conn.execute(text(_SESSION)).one())
+            except SQLAlchemyError as e:
+                self._lock_lost = _failure(e)
+            else:
+                if now != self._lock_session:
+                    self._lock_lost = "its connection is now another session"
+        if self._lock_lost is not None:
+            raise MigrateError(
+                f"the session holding this run's lock ended, so another run may have started; "
+                f"stopped before the {chain.name!r} chain moved. Run it again: {self._lock_lost}"
+            )
 
     @contextmanager
     def _read_only(self, *, lock_timeout: str | None = None) -> Iterator[object]:
@@ -660,7 +664,7 @@ class Postgres:
     @contextmanager
     def lock(self) -> Iterator[None]:
         from sqlalchemy import text
-        from sqlalchemy.exc import DBAPIError
+        from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
         conn = self._engine.connect().execution_options(isolation_level="AUTOCOMMIT")
         try:
@@ -698,18 +702,22 @@ class Postgres:
             try:
                 yield
             finally:
+                lost, self._lock_lost = self._lock_lost, None
                 self._lock_conn = self._lock_session = None
                 _HELD.set(_HELD.get() - {session})
-                try:
-                    conn.execute(text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
-                except DBAPIError as e:
-                    # The lock is a session's, so it went with the session;
-                    # what the run did stands.
-                    _say(f"warning: the advisory lock was not released, its session having ended: {e.orig or e}")
+                # A session already found ended holds nothing to release, and
+                # its connection takes no statement until it is closed.
+                if lost is None:
+                    try:
+                        conn.execute(text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
+                    except DBAPIError as e:
+                        # The lock is a session's, so it went with the
+                        # session; what the run did stands.
+                        _say(f"warning: the advisory lock was not released, its session having ended: {e.orig or e}")
         finally:
             try:
                 conn.close()
-            except DBAPIError:
+            except SQLAlchemyError:
                 pass
 
 

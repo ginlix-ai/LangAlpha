@@ -708,15 +708,48 @@ def test_no_chain_moves_once_the_lock_session_has_ended(monkeypatch, move):
         conn.session = (58, "t58")
         with pytest.raises(migrate.MigrateError, match="the session holding this run's lock ended"):
             getattr(db, move)(migrate.BASE_CHAIN, "head")
-
-        def gone(statement, params=None):
-            raise OperationalError(str(statement), {}, Exception("server closed the connection"))
-
-        monkeypatch.setattr(conn, "execute", gone)
-        with pytest.raises(migrate.MigrateError, match="server closed the connection"):
-            getattr(db, move)(migrate.BASE_CHAIN, "head")
-        monkeypatch.undo()
     assert moved == []
+    # Nothing to release: the lock went with the session that took it.
+    assert not any("pg_advisory_unlock" in s for s in conn.sent)
+    assert conn.sent[-1] == "close"
+
+
+def test_a_lock_session_found_ended_is_not_asked_again(monkeypatch):
+    """A connection that failed takes no statement until it is closed, so
+    asking it again, or unlocking on it, would raise in place of the refusal."""
+    from sqlalchemy.exc import PendingRollbackError
+
+    moved = _moves(monkeypatch)
+    conn = _LockConn([True], session=(41, "t41"))
+    db = _postgres(monkeypatch, conn)
+    asked = iter([OperationalError("SELECT", {}, Exception("server closed the connection"))])
+
+    def gone(statement, params=None):
+        raise next(asked, PendingRollbackError("Can't reconnect until invalid transaction is rolled back"))
+
+    with pytest.raises(migrate.MigrateError, match="server closed the connection"):
+        with db.lock():
+            monkeypatch.setattr(conn, "execute", gone)
+            with pytest.raises(migrate.MigrateError, match="server closed the connection"):
+                db.upgrade(migrate.BASE_CHAIN, "head")
+            db.downgrade(migrate.BASE_CHAIN, "-1")
+    assert moved == [] and migrate._held_here() == set()
+
+
+def test_a_lock_is_taken_afresh_after_a_run_that_lost_one(monkeypatch):
+    moved = _moves(monkeypatch)
+    conn = _LockConn([True], session=(41, "t41"))
+    db = _postgres(monkeypatch, conn)
+    with pytest.raises(migrate.MigrateError):
+        with db.lock():
+            conn.session = (58, "t58")
+            db.upgrade(migrate.BASE_CHAIN, "head")
+    again = _LockConn([True], session=(73, "t73"))
+    monkeypatch.setattr(db, "_engine", type("E", (), {"connect": lambda _self: again})())
+    with db.lock():
+        db.upgrade(migrate.BASE_CHAIN, "head")
+    assert moved == [("upgrade", "head")]
+    assert any("pg_advisory_unlock" in s for s in again.sent)
 
 
 def test_a_chain_moved_outside_a_run_asks_no_lock_session(monkeypatch):
