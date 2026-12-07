@@ -47,6 +47,7 @@ from mcp_servers._schemas import (
 from mcp_servers._yf_common import (
     boundary,
     format_datetime,
+    income_statement,
     minor_unit,
     safe_detail,
     serialize_records,
@@ -148,7 +149,7 @@ def get_income_statement(
     symbol, yf_symbol, _ = boundary(ticker)
     try:
         stock = yf.Ticker(yf_symbol)
-        df = stock.quarterly_income_stmt if quarterly else stock.income_stmt
+        df = income_statement(stock, quarterly)
         if df is None or df.empty:
             return make_error(
                 "not_found", f"No income statement for {symbol}.", symbol=symbol
@@ -464,7 +465,7 @@ def compare_financials(
         try:
             stock = yf.Ticker(yf_symbol)
             if statement_type == "income":
-                df = stock.quarterly_income_stmt if quarterly else stock.income_stmt
+                df = income_statement(stock, quarterly)
             elif statement_type == "balance":
                 df = stock.quarterly_balance_sheet if quarterly else stock.balance_sheet
             else:

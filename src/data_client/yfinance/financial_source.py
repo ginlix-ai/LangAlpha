@@ -253,6 +253,11 @@ def _get_income_statements(
     for r in _dataframe_to_records(df):
         mapped = _remap_keys(r, _INCOME_STMT_KEY_MAP)
         rev = mapped.get("revenue")
+        # Yahoo stopped publishing Total Revenue (late 2026); the same figure
+        # comes as Operating Revenue.
+        if not isinstance(rev, (int, float)) or rev == 0:
+            rev = mapped.get("operating_revenue")
+            mapped["revenue"] = rev
         # yfinance creates a row for each newly-reported quarter where only EPS
         # is populated; income line items land later. Treat any non-numeric or
         # zero revenue as an unusable row — matches FMP, which never returns one.
