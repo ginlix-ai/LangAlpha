@@ -132,9 +132,9 @@ from .attachments import attach_request_files
 from .error_handling import handle_workflow_error
 from .agent_change import cancel_tool_calls_it_lacks, opens_afresh
 from src.llms.claude_code import is_claude_code_model
-from src.llms.model_identity import client_effort
 from src.server.services.llm.clients import is_own_key_turn
 from src.server.services.llm.config import apply_fetch_override, resolve_llm_config
+from src.server.services.llm.subagents import run_effort
 from src.server.services.llm.thread_model import NamedModel
 from .steering import open_with_steers_ahead
 from .run_stream_reader import stream_from_log
@@ -1083,7 +1083,10 @@ async def astream_agent_workflow(
                 **announced(query_metadata),
                 **identity.announced(user_profile),
                 **_announced_model(
-                    effective_model, client_effort(getattr(config, "llm_client", None))
+                    effective_model,
+                    run_effort(getattr(config, "llm_client", None), effective_model)
+                    if effective_model
+                    else None,
                 ),
             },
         )

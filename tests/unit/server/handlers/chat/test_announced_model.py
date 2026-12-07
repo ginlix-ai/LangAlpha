@@ -52,5 +52,18 @@ def test_the_level_is_the_one_the_built_client_sends():
     class _Client:
         metadata = {"manifest_model": "model-1", "reasoning_effort": "medium"}
 
-    assert agent_run.client_effort(_Client()) == "medium"
-    assert agent_run.client_effort(None) is None
+    assert agent_run.run_effort(_Client(), "model-1") == "medium"
+
+
+def test_a_client_built_later_names_the_models_default_level(monkeypatch):
+    """A turn on the deployment's key with no level asked builds its client
+    only when the agent is built, after the first frame: it sends the
+    manifest's default, so that is the level named."""
+
+    class _Defaults:
+        def get_reasoning_effort_default(self, name):
+            return "medium" if name == "model-1" else None
+
+    monkeypatch.setattr(LLM, "get_model_config", classmethod(lambda cls: _Defaults()))
+    assert agent_run.run_effort(None, "model-1") == "medium"
+    assert agent_run.run_effort(None, "other") is None
