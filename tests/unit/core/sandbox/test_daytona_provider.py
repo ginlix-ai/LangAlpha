@@ -262,7 +262,7 @@ class TestDaytonaRuntime:
             )
         )
 
-        async def logs(session_id, command_id):
+        async def logs(session_id, command_id, **_):
             return MagicMock(stdout=command_id, stderr="")
 
         process.get_session_command_logs = AsyncMock(side_effect=logs)
@@ -1044,7 +1044,7 @@ class TestDaytonaProvider:
         provider._client = mock_daytona_client
         runtime = await provider.get("existing-456")
         assert isinstance(runtime, DaytonaRuntime)
-        mock_daytona_client.get.assert_called_once_with("existing-456")
+        mock_daytona_client.get.assert_called_once_with("existing-456", request_timeout=30)
 
     @pytest.mark.asyncio
     async def test_close_delegates(self, mock_daytona_client):
@@ -1223,7 +1223,7 @@ class TestDaytonaMetricsSince:
 
         [sample] = await provider.metrics_since("sbx", _T0, until=until)
 
-        provider._client.get.assert_awaited_once_with("sbx")
+        provider._client.get.assert_awaited_once_with("sbx", request_timeout=30)
         sdk_sandbox.start.assert_not_awaited()
         sdk_sandbox.get_metrics.assert_awaited_once_with(_T0, until)
         assert sample.timestamp == _T0 + timedelta(minutes=1)
@@ -1392,7 +1392,7 @@ class TestDaytonaAllocation:
 
         found = await provider.allocation("sbx")
 
-        provider._client.get.assert_awaited_once_with("sbx")
+        provider._client.get.assert_awaited_once_with("sbx", request_timeout=30)
         sdk_sandbox.start.assert_not_awaited()
         assert found.state is RuntimeState.STOPPED
         assert (found.cpu, found.memory_gb, found.disk_gb) == (4.0, 8.0, 10.0)

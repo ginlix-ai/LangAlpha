@@ -298,7 +298,7 @@ async def test_daytona_writes_whole_lines_in_order(no_reattach_delay):
     runtime, process = _daytona([[("err", MARK), None]])
     sent: list[str] = []
 
-    async def send(session_id, command_id, text):
+    async def send(session_id, command_id, text, **_):
         await asyncio.sleep(0.01 * (len(sent) % 3))
         sent.append(text)
 
@@ -334,7 +334,9 @@ async def test_daytona_holds_input_until_the_command_has_started(no_reattach_del
     process.send_session_command_input.assert_not_awaited()
     started.set()
     await asyncio.wait_for(write, 1)
-    process.send_session_command_input.assert_awaited_once_with(stream._session_id, "cmd", "hi\n")
+    process.send_session_command_input.assert_awaited_once_with(
+        stream._session_id, "cmd", "hi\n", request_timeout=30
+    )
     process.get_session_command.return_value = SimpleNamespace(exit_code=0)
     await stream.close()
 
@@ -475,7 +477,7 @@ async def test_a_cancelled_close_still_tears_down_once(no_reattach_delay):
     await stream.wait()
     gate = asyncio.Event()
 
-    async def delete(session_id):
+    async def delete(session_id, **_):
         await gate.wait()
 
     process.delete_session = AsyncMock(side_effect=delete)

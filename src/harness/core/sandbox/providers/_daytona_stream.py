@@ -14,6 +14,7 @@ import structlog
 from daytona import DaytonaNotFoundError, SessionExecuteRequest
 
 from harness.core.sandbox.providers import _streams
+from harness.core.sandbox.providers._daytona_calls import CALL_TIMEOUT_S
 from harness.core.sandbox.providers._streams import FedStream, pid_marked, stream_pid_file
 from harness.core.sandbox.runtime import ExecResult, StreamProcess
 
@@ -127,7 +128,7 @@ class LineReplay:
 async def open_daytona_stream(runtime: DaytonaRuntime, command: str) -> StreamProcess:
     process = runtime.raw.process
     session_id = f"stream-{uuid.uuid4().hex[:12]}"
-    await process.create_session(session_id)
+    await process.create_session(session_id, request_timeout=CALL_TIMEOUT_S)
     pid_file = stream_pid_file()
     request = SessionExecuteRequest(
         command=f"bash -c {shlex.quote(pid_marked(command, pid_file))}",
@@ -135,10 +136,13 @@ async def open_daytona_stream(runtime: DaytonaRuntime, command: str) -> StreamPr
         suppress_input_echo=True,
     )
     try:
-        response = await process.execute_session_command(session_id, request)
+        # Client-side only, so the detached command runs on past it.
+        response = await process.execute_session_command(
+            session_id, request, timeout=CALL_TIMEOUT_S
+        )
     except BaseException:
         with contextlib.suppress(Exception):
-            await process.delete_session(session_id)
+            await process.delete_session(session_id, request_timeout=CALL_TIMEOUT_S)
         raise
     return DaytonaStream(runtime, pid_file, session_id, response.cmd_id)
 
@@ -236,7 +240,7 @@ class DaytonaStream(FedStream):
             except TimeoutError:
                 pass
             try:
-                await self._runtime.raw.refresh_activity()
+                await self._runtime.raw.refresh_activity(request_timeout=CALL_TIMEOUT_S)
             except Exception as exc:  # noqa: BLE001 - the next tick tries again
                 logger.warning(
                     "Could not keep Daytona sandbox up for its stream",
@@ -279,7 +283,7 @@ class DaytonaStream(FedStream):
                 async with asyncio.timeout(_streams._PID_WAIT_S):
                     await self._pid_known.wait()
             await self._process.send_session_command_input(
-                self._session_id, self._command_id, text
+                self._session_id, self._command_id, text, request_timeout=CALL_TIMEOUT_S
             )
 
     async def _run_kill(self, command: str) -> ExecResult:
@@ -292,6 +296,8 @@ class DaytonaStream(FedStream):
 
     async def _release(self) -> None:
         try:
-            await self._process.delete_session(self._session_id)
+            await self._process.delete_session(
+                self._session_id, request_timeout=CALL_TIMEOUT_S
+            )
         except DaytonaNotFoundError:
             pass

@@ -28,6 +28,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
 from harness.config.core import (
@@ -323,6 +324,19 @@ class TestDockerRuntimeLifecycle:
         container.delete.assert_called_once_with(force=True)
 
     @pytest.mark.asyncio
+    async def test_a_stop_the_daemon_never_answers_times_out(
+        self, runtime, container, monkeypatch
+    ):
+        monkeypatch.setattr(docker_provider, "_STOP_MARGIN_S", 0.01)
+
+        async def never(**_):
+            await asyncio.Event().wait()
+
+        container.stop = AsyncMock(side_effect=never)
+        with pytest.raises(TimeoutError):
+            await runtime.stop(timeout=0)
+
+    @pytest.mark.asyncio
     async def test_delete_ignores_stop_error(self, runtime, container):
         """delete() should still force-remove even if stop() fails."""
         container.stop.side_effect = Exception("already stopped")
@@ -347,6 +361,20 @@ class TestDockerRuntimeLifecycle:
         container.show = AsyncMock(return_value={"State": {"Status": "something_weird"}})
         state = await runtime.get_state()
         assert state == RuntimeState.ERROR
+
+
+@pytest.mark.asyncio
+async def test_the_client_bounds_connect_and_reads_but_not_whole_requests():
+    """A request with no limit hangs forever on a daemon that went quiet; a
+    total would cut off a big archive transfer, and aiohttp's ``connect`` would
+    also cut the calls waiting for a pooled connection behind many execs."""
+    import aiohttp
+
+    with patch("aiodocker.Docker") as docker_cls:
+        await DockerProvider(DockerConfig())._get_client()
+    assert docker_cls.call_args.kwargs["timeout"] == aiohttp.ClientTimeout(
+        total=None, connect=None, sock_connect=10, sock_read=300
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -412,12 +440,50 @@ class TestDockerRuntimeExec:
 
     @pytest.mark.asyncio
     async def test_exec_timeout_returns_error(self, runtime, container):
-        import asyncio
+        """A command that runs to its own limit answers as one that failed."""
+        exec_mock = _make_exec_mock()
 
-        container.exec = AsyncMock(side_effect=asyncio.TimeoutError())
-        result = await runtime.exec("sleep 999")
+        async def never():
+            await asyncio.Event().wait()
+
+        exec_mock.start.return_value.__aenter__.return_value.read_out = AsyncMock(
+            side_effect=never
+        )
+        container.exec = AsyncMock(return_value=exec_mock)
+        result = await runtime.exec("sleep 999", timeout=0.05)
         assert result.exit_code == -1
         assert result.stderr == "timeout"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error",
+        [
+            pytest.param(asyncio.TimeoutError(), id="client-timeout"),
+            pytest.param(ConnectionRefusedError("refused"), id="socket"),
+        ],
+    )
+    async def test_a_request_that_never_reached_the_daemon_is_raised(
+        self, runtime, container, error
+    ):
+        """Said of no command, so it is raised to be retried as transient
+        rather than read as a command that failed."""
+        container.exec = AsyncMock(side_effect=error)
+        with pytest.raises(type(error)) as caught:
+            await runtime.exec("echo hi")
+        assert DockerProvider(DockerConfig()).is_transient_error(caught.value)
+
+    @pytest.mark.asyncio
+    async def test_a_lost_daemon_connection_mid_read_is_raised(self, runtime, container):
+        import aiohttp
+
+        exec_mock = _make_exec_mock()
+        exec_mock.start.return_value.__aenter__.return_value.read_out = AsyncMock(
+            side_effect=aiohttp.ServerDisconnectedError()
+        )
+        container.exec = AsyncMock(return_value=exec_mock)
+        with pytest.raises(aiohttp.ServerDisconnectedError) as caught:
+            await runtime.exec("echo hi", timeout=5)
+        assert DockerProvider(DockerConfig()).is_transient_error(caught.value)
 
     @pytest.mark.asyncio
     async def test_exec_container_gone_raises_transient(self, runtime, container):
@@ -574,6 +640,16 @@ class TestDockerRuntimeDownload:
         with pytest.raises(FileNotFoundError):
             await runtime.download_file("/home/workspace/missing.txt")
 
+    @pytest.mark.asyncio
+    async def test_a_download_the_daemon_did_not_answer_is_not_a_missing_file(
+        self, runtime, container
+    ):
+        import aiohttp
+
+        container.exec = AsyncMock(side_effect=aiohttp.ServerTimeoutError("read timed out"))
+        with pytest.raises(aiohttp.ServerTimeoutError):
+            await runtime.download_file("/home/workspace/file.txt")
+
 
 # ---------------------------------------------------------------------------
 # DockerRuntime — bind-mount upload/download
@@ -667,6 +743,20 @@ class TestDockerProvider:
         runtime = await provider.create(env_vars={"FOO": "bar"})
         assert isinstance(runtime, DockerRuntime)
         mock_client.containers.create.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_a_lost_daemon_during_the_mcp_install_still_returns_the_runtime(
+        self, provider, monkeypatch
+    ):
+        """The install is optional, and the runtime is the only owner left of
+        the container it started."""
+
+        async def lost(self, command, **kwargs):
+            raise aiohttp.ServerDisconnectedError()
+
+        monkeypatch.setattr(DockerRuntime, "exec", lost)
+        runtime = await provider.create(mcp_packages=["some-mcp"])
+        assert isinstance(runtime, DockerRuntime)
 
     @pytest.mark.asyncio
     async def test_ensure_image_builds_with_aiodocker_tar_stream(
@@ -814,6 +904,32 @@ class TestDockerProvider:
         assert "no result within" in await docker_image.pull_image(
             mock_client, registry_provider._config.image
         )
+
+    @pytest.mark.asyncio
+    async def test_a_build_that_stalls_is_bounded(
+        self, registry_provider, mock_client, monkeypatch
+    ):
+        monkeypatch.setattr(docker_image, "IMAGE_BUILD_TIMEOUT_S", 0.01)
+
+        async def build(**kwargs):
+            await asyncio.sleep(30)
+            yield {"stream": "never"}
+
+        mock_client.images.build = build
+        with pytest.raises(RuntimeError, match="did not build within"):
+            await docker_image.build_image(mock_client, registry_provider._config.image)
+
+    @pytest.mark.asyncio
+    async def test_a_connect_timeout_is_not_read_as_a_build_that_ran_out(
+        self, registry_provider, mock_client
+    ):
+        async def build(**kwargs):
+            raise TimeoutError()
+            yield {}
+
+        mock_client.images.build = build
+        with pytest.raises(RuntimeError, match="Failed to build"):
+            await docker_image.build_image(mock_client, registry_provider._config.image)
 
     @pytest.mark.parametrize(
         ("image", "named", "versioned"),
@@ -1047,6 +1163,10 @@ class TestDockerProviderTransientErrors:
 
     def test_timeout(self, provider):
         assert provider.is_transient_error(Exception("timeout"))
+
+    def test_transient_by_type_with_no_message(self, provider):
+        assert provider.is_transient_error(TimeoutError())
+        assert provider.is_transient_error(ConnectionResetError())
 
     def test_non_transient_value_error(self, provider):
         assert not provider.is_transient_error(ValueError("bad argument"))

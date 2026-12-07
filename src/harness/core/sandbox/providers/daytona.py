@@ -56,6 +56,7 @@ from harness.core.sandbox.providers.daytona_runtime import (
     DaytonaRuntime,
     _raw_state,
 )
+from harness.core.sandbox.providers._daytona_calls import CALL_TIMEOUT_S
 from harness.core.sandbox.providers._daytona_errors import (
     daytona_error_code as _daytona_error_code,
     daytona_error_status as _daytona_error_status,
@@ -74,6 +75,10 @@ _SNAPSHOT_IN_PROGRESS = frozenset(
 _SNAPSHOT_FAILED = frozenset({"build_failed", "error"})
 # The most snapshots Daytona returns on one page.
 _SNAPSHOT_PAGE = 200
+# How long a snapshot build may run here before it counts as failed; the SDK's
+# default polls for one forever. Daytona carries on with the build, and a later
+# create waits on it as on one started elsewhere.
+_SNAPSHOT_BUILD_TIMEOUT_S = 30 * 60
 
 # Every command the agent runs goes through one of these. A runner can serve
 # the wrong image for a snapshot ref (a bare busybox rootfs under Daytona's
@@ -346,7 +351,9 @@ class DaytonaProvider(SandboxProvider):
         """
         try:
             async with asyncio.timeout(_RECLAIM_BUDGET_S):
-                sdk_sandbox = await self._client.get(name)
+                sdk_sandbox = await self._client.get(
+                    name, request_timeout=CALL_TIMEOUT_S
+                )
         except Exception as e:
             await report_abandoned("daytona", name, f"{reason}; {type(e).__name__} on lookup")
             return
@@ -368,7 +375,7 @@ class DaytonaProvider(SandboxProvider):
 
     async def remove_abandoned(self, ref: str) -> bool:
         try:
-            sdk_sandbox = await self._client.get(ref)
+            sdk_sandbox = await self._client.get(ref, request_timeout=CALL_TIMEOUT_S)
         except Exception as e:
             if self.classify_error(e) is SandboxFailureKind.SANDBOX_GONE:
                 return True
@@ -419,7 +426,7 @@ class DaytonaProvider(SandboxProvider):
         raise AssertionError("unreachable")
 
     async def get(self, sandbox_id: str) -> DaytonaRuntime:
-        sdk_sandbox = await self._client.get(sandbox_id)
+        sdk_sandbox = await self._client.get(sandbox_id, request_timeout=CALL_TIMEOUT_S)
         return DaytonaRuntime(
             sdk_sandbox,
             default_working_dir=self._working_dir,
@@ -435,7 +442,7 @@ class DaytonaProvider(SandboxProvider):
         # that backend's budget. Only a container is archived; stopping a VM
         # already offloads its filesystem and frees its disk, as an archive
         # does a container's, so a stopped VM reads as archived.
-        sdk_sandbox = await self._client.get(sandbox_id)
+        sdk_sandbox = await self._client.get(sandbox_id, request_timeout=CALL_TIMEOUT_S)
         raw = _raw_state(sdk_sandbox) or ""
         if raw in _ALLOCATION_GONE_STATES:
             raise SandboxGoneError(sandbox_id, f"Daytona reports it {raw}")
@@ -472,8 +479,11 @@ class DaytonaProvider(SandboxProvider):
         # plane's (measured 2026-10-23: about 40 reads at once, then about 1/s),
         # and refuses with a bare DaytonaError whose 429 is only on its cause.
         try:
-            sdk_sandbox = await self._client.get(sandbox_id)
-            raw = await sdk_sandbox.get_metrics(since, until or datetime.now(UTC))
+            sdk_sandbox = await self._client.get(
+                sandbox_id, request_timeout=CALL_TIMEOUT_S
+            )
+            async with asyncio.timeout(CALL_TIMEOUT_S):
+                raw = await sdk_sandbox.get_metrics(since, until or datetime.now(UTC))
         except Exception as e:
             if _daytona_error_status(e) == 429:
                 raise SandboxRateLimitedError(str(e).split("\n", 1)[0]) from e
@@ -565,7 +575,8 @@ class DaytonaProvider(SandboxProvider):
     async def snapshot_state(self, name: str) -> str | None:
         """Daytona's state for the snapshot (``active``, ``building``, ...), None if absent."""
         try:
-            snapshot = await self._client.snapshot.get(name)
+            async with asyncio.timeout(CALL_TIMEOUT_S):
+                snapshot = await self._client.snapshot.get(name)
         except DaytonaNotFoundError:
             return None
         return _state_value(snapshot.state)
@@ -590,7 +601,8 @@ class DaytonaProvider(SandboxProvider):
         return once Daytona has let the name go."""
         # Another server's first create, or the prebuild, may get there first.
         with contextlib.suppress(DaytonaNotFoundError):
-            await self._client.snapshot.delete(name)
+            async with asyncio.timeout(CALL_TIMEOUT_S):
+                await self._client.snapshot.delete(name)
         for _ in range(60):
             if await self.snapshot_state(name) is None:
                 return
@@ -615,7 +627,9 @@ class DaytonaProvider(SandboxProvider):
 
     async def activate_snapshot(self, name: str) -> str:
         """Make an inactive snapshot usable again; returns the state Daytona reports for it."""
-        return _state_value((await self._client.snapshot.activate(name)).state)
+        async with asyncio.timeout(CALL_TIMEOUT_S):
+            snapshot = await self._client.snapshot.activate(name)
+        return _state_value(snapshot.state)
 
     def _recipe(self, mcp_packages: list[str] | None, resources: Resources | None) -> Recipe:
         return image_recipe(
@@ -647,6 +661,7 @@ class DaytonaProvider(SandboxProvider):
         await self._client.snapshot.create(
             CreateSnapshotParams(name=name, image=image, resources=resources),
             on_logs=on_log or (lambda log: logger.debug("Snapshot build", log=log)),
+            timeout=_SNAPSHOT_BUILD_TIMEOUT_S,
         )
 
     def _create_snapshot_image(
@@ -766,7 +781,8 @@ class DaytonaProvider(SandboxProvider):
         snapshots: list[Any] = []
         page = 1
         while True:
-            result = await self._client.snapshot.list(page=page, limit=_SNAPSHOT_PAGE)
+            async with asyncio.timeout(CALL_TIMEOUT_S):
+                result = await self._client.snapshot.list(page=page, limit=_SNAPSHOT_PAGE)
             snapshots.extend(result.items)
             if not result.items or page >= result.total_pages:
                 return snapshots

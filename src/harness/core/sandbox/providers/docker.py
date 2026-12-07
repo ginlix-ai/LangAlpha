@@ -23,6 +23,7 @@ from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
 
+import aiohttp
 import structlog
 
 from harness.config.core import DockerConfig, PlatformSecretDefinition
@@ -64,6 +65,20 @@ _DOCKER_STATE_MAP: dict[str, RuntimeState] = {
 }
 
 
+# The client's limits. No total: an archive upload or download carries a whole
+# tar. Only the socket's connect is bounded, not aiohttp's ``connect``, which
+# also bounds the wait for a free pooled connection and would fail the calls
+# queued behind many concurrent execs on one computer. aiodocker clears
+# sock_read for its long calls (an exec's stream, stop, delete, wait).
+_CLIENT_CONNECT_S = 10
+_CLIENT_SOCK_READ_S = 300
+# Stop and delete wait as long as the daemon takes, so on a daemon that took
+# the request and went quiet they would wait forever. A stop gets its grace
+# period plus this; a forced delete removes the container's files first.
+_STOP_MARGIN_S = 30
+_DELETE_TIMEOUT_S = 120
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -101,7 +116,8 @@ _FUSE_HOST_CONFIG: dict[str, Any] = {
 
 async def _remove_quietly(container: Any, name: str) -> None:
     try:
-        await container.delete(force=True)
+        async with asyncio.timeout(_DELETE_TIMEOUT_S):
+            await container.delete(force=True)
     except Exception as cleanup_error:
         logger.warning(
             "Failed to remove container after a failed start",
@@ -200,15 +216,19 @@ class DockerRuntime(ExecSessionRuntime):
         self._forwarder_pids.clear()
 
     async def stop(self, timeout: int = 60, *, force: bool = False) -> None:
+        grace = 0 if force else timeout
         with _gone_if_removed(self._id):
-            await self._container.stop(t=0 if force else timeout)
+            async with asyncio.timeout(grace + _STOP_MARGIN_S):
+                await self._container.stop(t=grace)
 
     async def delete(self) -> None:
         try:
-            await self._container.stop(t=5)
+            async with asyncio.timeout(5 + _STOP_MARGIN_S):
+                await self._container.stop(t=5)
         except Exception:
             pass
-        await self._container.delete(force=True)
+        async with asyncio.timeout(_DELETE_TIMEOUT_S):
+            await self._container.delete(force=True)
 
     @staticmethod
     def _state_from_inspect(info: dict[str, Any]) -> RuntimeState:
@@ -244,6 +264,7 @@ class DockerRuntime(ExecSessionRuntime):
         env: dict[str, str] | None = None,
         workdir: str | None = None,
     ) -> ExecResult:
+        cut = asyncio.timeout(timeout)
         try:
             exec_obj = await self._container.exec(
                 cmd=["bash", "-c", command],
@@ -254,15 +275,13 @@ class DockerRuntime(ExecSessionRuntime):
             # Read all output from the multiplexed stream
             stdout_parts: list[str] = []
 
-            async def _read_stream() -> None:
+            async with cut:
                 async with exec_obj.start() as stream:
                     while True:
                         msg = await stream.read_out()
                         if msg is None:
                             break
                         stdout_parts.append(msg.data.decode("utf-8", errors="replace"))
-
-            await asyncio.wait_for(_read_stream(), timeout=timeout)
 
             combined = "".join(stdout_parts)
 
@@ -271,11 +290,17 @@ class DockerRuntime(ExecSessionRuntime):
             exit_code = inspect.get("ExitCode", -1)
 
             return ExecResult(stdout=combined, stderr="", exit_code=exit_code)
-        except asyncio.TimeoutError:
-            return ExecResult(stdout="", stderr="timeout", exit_code=-1)
         except Exception as e:
+            if isinstance(e, TimeoutError) and cut.expired():
+                # The command ran to its own limit.
+                return ExecResult(stdout="", stderr="timeout", exit_code=-1)
             if _is_container_gone(e):
                 raise SandboxTransientError(str(e)) from e
+            # A request that never reached the daemon or lost it says nothing
+            # of the command, so it is raised to be retried as transient rather
+            # than read as a command that failed (a file read as missing).
+            if isinstance(e, (aiohttp.ClientError, OSError, TimeoutError)):
+                raise
             return ExecResult(stdout="", stderr=str(e), exit_code=-1)
 
     # -- File I/O --
@@ -632,7 +657,13 @@ class DockerProvider(SandboxProvider):
         if self._client is None:
             import aiodocker
 
-            self._client = aiodocker.Docker()
+            self._client = aiodocker.Docker(
+                timeout=aiohttp.ClientTimeout(
+                    total=None,
+                    sock_connect=_CLIENT_CONNECT_S,
+                    sock_read=_CLIENT_SOCK_READ_S,
+                )
+            )
         return self._client
 
     # -- SandboxProvider interface --
@@ -863,7 +894,12 @@ class DockerProvider(SandboxProvider):
         if mcp_packages:
             pkgs = " ".join(shlex.quote(pkg) for pkg in mcp_packages)
             logger.info("Installing MCP packages in Docker container", packages=pkgs)
-            result = await runtime.exec(f"npm install -g {pkgs}", timeout=120)
+            try:
+                result = await runtime.exec(f"npm install -g {pkgs}", timeout=120)
+            except (aiohttp.ClientError, OSError, TimeoutError) as e:
+                # As optional as a failed install, and raising would leave the
+                # started container with no owner to remove it.
+                result = ExecResult(stdout=str(e), stderr="", exit_code=-1)
             if result.exit_code != 0:
                 logger.warning(
                     "Failed to install MCP packages (npx will download on demand)",
@@ -974,6 +1010,10 @@ class DockerProvider(SandboxProvider):
         return super().classify_error(exc)
 
     def is_transient_error(self, exc: Exception) -> bool:
+        # By type first: a bare TimeoutError (a bound on a daemon call) or a
+        # lost connection to the daemon carries no words to match.
+        if isinstance(exc, (TimeoutError, ConnectionError, aiohttp.ClientConnectionError)):
+            return True
         msg = str(exc).lower()
         transient_markers = (
             "connection refused",
