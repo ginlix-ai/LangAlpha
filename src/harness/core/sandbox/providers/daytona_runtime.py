@@ -83,8 +83,13 @@ class DaytonaRuntime(SandboxRuntime):
         *,
         snapshot_name: str | None = None,
         default_working_dir: str = DEFAULT_SANDBOX_ROOT,
+        client_owner: object = None,
     ) -> None:
         self._sandbox = sdk_sandbox
+        # The provider whose SDK client the sandbox object talks through. It
+        # closes that client once it is collected, so a runtime still at work
+        # (a toolset converge outliving its session) keeps it alive.
+        self._client_owner = client_owner
         self._working_dir: str | None = None
         self._default_working_dir = default_working_dir
         self.snapshot_name: str | None = snapshot_name

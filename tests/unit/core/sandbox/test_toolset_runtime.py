@@ -557,16 +557,46 @@ def test_a_second_name_left_over_is_never_put_back_over_a_working_link(box, monk
     assert os.readlink(name) == "/new/one"
 
 
-@pytest.mark.parametrize(("revisions", "reason"), [((), "no-target"), (("1200", "1300"), "several-targets")])
-def test_a_link_that_does_not_match_exactly_one_path_fails(box, revisions, reason):
+def test_a_link_that_matches_nothing_fails(box):
     (box.base / "ms-playwright").mkdir()
-    table = box.write(box.chrome(revisions))
+    table = box.write(box.chrome(()))
 
     _, answer = box.converge()
 
-    assert answer["units"] == {"chrome-for-testing": f"failed:{reason}"}
+    assert answer["units"] == {"chrome-for-testing": "failed:no-target"}
     assert not os.path.lexists(table.units[0]["expose"][0])
     assert box.versions("chrome-for-testing") == set()
+
+
+def test_a_link_that_matches_several_revisions_takes_the_newest(box):
+    """Images built while the npm and Python Playwright pins differed carry
+    two Chromium revisions; each used to fail the unit on every converge. The
+    revision is compared as a number, so 999 is older than 1200."""
+    unit = box.chrome(("999", "1300", "1200"))
+    # An older revision of the other folder spelling, as Playwright laid out
+    # Chromium before Chrome for Testing.
+    older = box.base / "ms-playwright" / "chromium-1100" / "chrome-linux" / "chrome"
+    older.parent.mkdir(parents=True)
+    older.write_text("1100")
+    box.write(unit)
+
+    code, answer = box.converge("--strict")
+
+    assert (code, answer["units"]) == (0, {"chrome-for-testing": "installed"})
+    assert Path(unit["expose"][0]).read_text() == "1300"
+    assert box.converge()[1]["units"] == {"chrome-for-testing": "current"}
+
+
+def test_a_link_an_image_made_to_the_newest_revision_is_adopted(box):
+    unit = box.chrome(("1200", "1300"))
+    newest = box.base / "ms-playwright" / "chromium-1300" / "chrome-linux64" / "chrome"
+    link = Path(unit["expose"][0])
+    link.parent.mkdir(parents=True)
+    link.symlink_to(newest)
+    box.write(unit)
+
+    assert box.converge()[1]["units"] == {"chrome-for-testing": "adopted"}
+    assert os.readlink(link) == str(newest)
 
 
 def test_a_regular_file_an_old_image_left_is_replaced_by_the_link(box):

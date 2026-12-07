@@ -13,7 +13,10 @@ A converge that fails (a release host out of reach, a unit that will not
 install) is tried again on one clock per computer in Redis (``RetryClock``),
 which the acquire path on every worker and the sweep all read and write, under
 one lease per computer, so a machine that keeps failing is not asked by each
-sandbox object and each worker on a clock of its own.
+sandbox object and each worker on a clock of its own. A failure the machine's
+own files decide (``LASTING_FAILURES``) is not retried on that clock: the same
+runtime would answer it the same way, so it waits ``STUCK_WAIT_S`` or for a
+server shipping another runtime or table, whose clock is its own.
 """
 
 from __future__ import annotations
@@ -39,9 +42,11 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "CONVERGE_BOUND_S",
     "CONVERGE_TIMEOUT_S",
+    "LASTING_FAILURES",
     "LEASE_TTL_MS",
     "RETRY_CAP_S",
     "RETRY_FIRST_S",
+    "STUCK_WAIT_S",
     "TOOLSET",
     "Answer",
     "Claim",
@@ -89,6 +94,17 @@ RETRY_CAP_S: Final = 6 * 3600.0
 # An hour past the longest wait, so a failure count lasts through a capped
 # wait, and a computer no one tries again (stopped, deleted) leaves no key.
 _RETRY_KEY_TTL_S: Final = int(RETRY_CAP_S) + 3600
+#: What a unit fails for when the machine's own files decide it: nothing matches
+#: a link's target, no release is pinned for the machine's platform, a name's
+#: place is a folder or inside the root. Rerunning the same runtime on the same
+#: machine answers the same, so a converge whose every failure is one of these
+#: waits ``STUCK_WAIT_S`` rather than the doubling clock, which would ask again
+#: every six hours for as long as the computer runs.
+LASTING_FAILURES: Final = frozenset({"no-target", "platform", "expose"})
+# Long enough that a stuck machine costs a converge a week, short enough that
+# one a person repaired by hand is picked up without a deploy.
+STUCK_WAIT_S: Final = 7 * 24 * 3600.0
+_STUCK_KEY_TTL_S: Final = int(STUCK_WAIT_S) + 3600
 # Outlives every converge, which ``converge_and_stamp`` bounds at
 # CONVERGE_BOUND_S, so the lease never lapses under its holder.
 LEASE_TTL_MS: Final = int((CONVERGE_BOUND_S + 300) * 1000)
@@ -153,7 +169,19 @@ class Answer:
     def current(self) -> bool:
         """At the table with no unit failing: a run whose unit fails under an
         unchanged table keeps the set's version it had, which can be this one."""
-        return self.version == target() and not any(word.startswith("failed:") for word in self.units.values())
+        return self.version == target() and not self.failures
+
+    @property
+    def failures(self) -> frozenset[str]:
+        """Why each failing unit failed, as the runtime words it."""
+        return frozenset(
+            word.removeprefix("failed:") for word in self.units.values() if word.startswith("failed:")
+        )
+
+    @property
+    def stuck(self) -> bool:
+        """Every unit that failed did so for a reason no retry changes."""
+        return bool(self.failures) and self.failures <= LASTING_FAILURES
 
 
 class Outcome(enum.Enum):
@@ -163,6 +191,10 @@ class Outcome(enum.Enum):
     REFUSED_OLDER = "refused_older"
     #: A unit that failed keeps its old version; a later converge tries.
     BEHIND = "behind"
+    #: Behind for a reason the machine's own files decide (``Answer.stuck``):
+    #: tried again only after ``STUCK_WAIT_S``, on another sandbox, or by a
+    #: server shipping another runtime or table.
+    STUCK = "stuck"
     #: Current, but the row does not name this sandbox, as before a new one is
     #: bound: nothing is stamped, so the next ask, once it does, stamps it.
     UNBOUND = "unbound"
@@ -204,7 +236,7 @@ async def converge_and_stamp(
             f"[toolset] computer {computer_id} (sandbox {sandbox_id}) is not current "
             f"after a converge: {answer.units if answer else 'no answer'}"
         )
-        return Outcome.BEHIND
+        return Outcome.STUCK if answer is not None and answer.stuck else Outcome.BEHIND
     if not await stamp_computer_toolset_version(computer_id, sandbox_id, target()):
         return Outcome.UNBOUND
     return Outcome.CURRENT
@@ -217,9 +249,11 @@ def lease_key(computer_id: str) -> str:
 
 
 def retry_key(computer_id: str) -> str:
-    """Per table as well as per computer: a failure, or a newer table found
-    there, says nothing about how a server with another table will fare."""
-    return f"toolset-retry:{computer_id}:{target()}"
+    """Per package as well as per computer, the runtime's code and its table
+    both: a failure, or a newer table found there, says nothing about how a
+    server shipping another of either will fare, so a fix to the runtime
+    retries a stuck machine at once."""
+    return f"toolset-retry:{computer_id}:{TOOLSET.code}"
 
 
 def retry_wait(failures: int) -> float:
@@ -245,6 +279,8 @@ class Claim:
 
     verdict: Verdict
     computer_id: str
+    #: The sandbox the converge runs against: a stuck wait holds only it.
+    sandbox_id: str = ""
     #: Seconds until a failure's wait is up, for ``NOT_DUE``.
     retry_in: float = 0.0
     _cache: Any = field(default=None, repr=False, compare=False)
@@ -254,8 +290,10 @@ class Claim:
         one that raised): the wait before the next try after a failure, else
         None. A newer table there is no failure, but no retry from this server
         changes it, as after this server is rolled back past a table bump, so
-        it waits the longest wait without counting one. Without Redis there is
-        no count to keep, so every failure waits the first wait.
+        it waits the longest wait without counting one. A stuck machine waits
+        ``STUCK_WAIT_S``, recorded against its sandbox, since the files that
+        decide it are that sandbox's. Without Redis there is no clock to keep, so every
+        failure, a stuck one too, waits the first wait.
 
         Only a ``GO`` claim writes, under the lease, so two holders never both
         read one count and write the next."""
@@ -268,6 +306,13 @@ class Claim:
         if outcome is Outcome.REFUSED_OLDER:
             await self._cache.set(key, {"retry_at": time.time() + RETRY_CAP_S}, ttl=_RETRY_KEY_TTL_S)
             return None
+        if outcome is Outcome.STUCK:
+            await self._cache.set(
+                key,
+                {"retry_at": time.time() + STUCK_WAIT_S, "sandbox": self.sandbox_id},
+                ttl=_STUCK_KEY_TTL_S,
+            )
+            return STUCK_WAIT_S
         entry = await self._cache.get(key)
         failures = entry.get("failures") if isinstance(entry, Mapping) else None
         failures = (failures if isinstance(failures, int) else 0) + 1
@@ -298,33 +343,38 @@ class RetryClock:
         return bool(self._cache.enabled)
 
     @asynccontextmanager
-    async def claim(self, computer_id: str) -> AsyncIterator[Claim]:
-        """Whether to converge *computer_id* now, never waiting on the lease;
-        one taken is held until the block ends."""
+    async def claim(self, computer_id: str, sandbox_id: str) -> AsyncIterator[Claim]:
+        """Whether to converge *computer_id*'s machine, *sandbox_id*, now,
+        never waiting on the lease; one taken is held until the block ends."""
         key, token = lease_key(computer_id), uuid4().hex
         # The lease first: one held elsewhere means a converge is running,
         # whatever the clock says, and the clock read under the lease cannot
         # miss a failure a holder recorded just before letting go.
         taken = await self._cache.acquire_lock(key, token, LEASE_TTL_MS) if self.available else None
         if not taken:
-            yield Claim(Verdict.ELSEWHERE if taken is False else Verdict.NO_REDIS, computer_id)
+            yield Claim(Verdict.ELSEWHERE if taken is False else Verdict.NO_REDIS, computer_id, sandbox_id)
             return
         try:
-            yield await self._read(computer_id)
+            yield await self._read(computer_id, sandbox_id)
         finally:
             await self._cache.release_lock(key, token)
 
-    async def _read(self, computer_id: str) -> Claim:
+    async def _read(self, computer_id: str, sandbox_id: str) -> Claim:
         try:
             entry = await self._cache.get_strict(retry_key(computer_id))
         except Exception as e:
             logger.debug(f"[toolset] retry clock did not answer: {type(e).__name__}")
-            return Claim(Verdict.NO_REDIS, computer_id)
-        retry_at = entry.get("retry_at") if isinstance(entry, Mapping) else None
+            return Claim(Verdict.NO_REDIS, computer_id, sandbox_id)
+        entry = entry if isinstance(entry, Mapping) else {}
+        retry_at = entry.get("retry_at")
         left = retry_at - time.time() if isinstance(retry_at, (int, float)) else 0.0
+        # A stuck wait is its sandbox's: a recovery's replacement is a new
+        # machine, whose files may well converge.
+        if entry.get("sandbox", sandbox_id) != sandbox_id:
+            left = 0.0
         if left > 0:
-            return Claim(Verdict.NOT_DUE, computer_id, left)
-        return Claim(Verdict.GO, computer_id, _cache=self._cache)
+            return Claim(Verdict.NOT_DUE, computer_id, sandbox_id, left)
+        return Claim(Verdict.GO, computer_id, sandbox_id, _cache=self._cache)
 
 
 @dataclass
@@ -362,7 +412,7 @@ class _Track:
     ) -> tuple[float, bool]:
         """Seconds until this object asks again, and whether the computer is
         installing meanwhile."""
-        async with RetryClock().claim(computer_id) as claim:
+        async with RetryClock().claim(computer_id, sandbox_id) as claim:
             if claim.verdict is Verdict.NOT_DUE:
                 return claim.retry_in, False
             if claim.verdict is Verdict.ELSEWHERE:

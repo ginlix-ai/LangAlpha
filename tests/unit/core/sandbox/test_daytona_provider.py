@@ -1057,6 +1057,82 @@ class TestDaytonaProvider:
         await provider.close()
         mock_daytona_client.close.assert_called_once()
 
+    @pytest.mark.asyncio
+    async def test_a_provider_dropped_unclosed_closes_its_client(self):
+        """A retired session leaves its provider to whoever still holds it;
+        the last to let go must not leave aiohttp an open session to warn of."""
+        import asyncio
+        import gc
+
+        from harness.core.sandbox.providers import daytona as daytona_module
+
+        client = MagicMock(close=AsyncMock())
+        with patch.object(daytona_module, "AsyncDaytona", return_value=client):
+            provider = daytona_module.DaytonaProvider(DaytonaConfig(api_key="test-key"))
+        del provider
+        gc.collect()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        client.close.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_provider_dropped_on_another_thread_closes_on_its_loop(self):
+        """The collector runs on whichever thread allocates, a worker thread
+        too, where no loop runs to close the client on."""
+        import asyncio
+
+        from harness.core.sandbox.providers import daytona as daytona_module
+
+        client = MagicMock(close=AsyncMock())
+        with patch.object(daytona_module, "AsyncDaytona", return_value=client):
+            held = [daytona_module.DaytonaProvider(DaytonaConfig(api_key="test-key"))]
+        await asyncio.to_thread(held.clear)
+        for _ in range(3):
+            await asyncio.sleep(0)
+        client.close.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_runtime_still_in_use_keeps_its_providers_client_open(self):
+        """A toolset converge holds only the runtime, past the session that
+        made it; the sandbox object talks through the provider's client."""
+        import asyncio
+        import gc
+
+        from harness.core.sandbox.providers import daytona as daytona_module
+
+        client = MagicMock(close=AsyncMock(), get=AsyncMock(return_value=MagicMock(id="sb-1")))
+        with patch.object(daytona_module, "AsyncDaytona", return_value=client):
+            provider = daytona_module.DaytonaProvider(DaytonaConfig(api_key="test-key"))
+        runtime = await provider.get("sb-1")
+        del provider
+        gc.collect()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        client.close.assert_not_awaited()
+
+        del runtime
+        gc.collect()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        client.close.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_closed_provider_is_not_closed_again_when_dropped(self):
+        import asyncio
+        import gc
+
+        from harness.core.sandbox.providers import daytona as daytona_module
+
+        client = MagicMock(close=AsyncMock())
+        with patch.object(daytona_module, "AsyncDaytona", return_value=client):
+            provider = daytona_module.DaytonaProvider(DaytonaConfig(api_key="test-key"))
+        await provider.close()
+        del provider
+        gc.collect()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        client.close.assert_awaited_once()
+
     def test_is_transient_error_connection_reset(self):
         from harness.core.sandbox.providers.daytona import DaytonaProvider
 
