@@ -41,6 +41,18 @@ if os.environ.get("LANGALPHA_TEST_TRACING") != "1":
 # the committed YAML: tests run on the configuration CI runs on.
 os.environ["APP_ENV"] = ""
 
+# A shell running under Claude Code exports both for its own local proxy, and
+# the Anthropic client reads them, so every Anthropic model a test builds would
+# resolve to that host: the official-host checks (prompt-cache prefixes, native
+# compaction, the operator channel) flip and about 65 tests fail. CI sets
+# neither; a test that needs one sets it itself. The host is set empty rather
+# than removed, since ``load_dotenv()`` would refill a removed one from a
+# developer's .env, and every reader of it takes empty for unset
+# (``src/llms/endpoints.py``, langchain-anthropic). The token decides nothing
+# a test checks.
+os.environ["ANTHROPIC_BASE_URL"] = ""
+os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
+
 # LANGALPHA_TEST_PACKS runs the session as a deployment of other packs: a
 # comma-separated list, empty for none; unset leaves config.yaml's list. It
 # is set before anything loads the packs, since some state is built from them
