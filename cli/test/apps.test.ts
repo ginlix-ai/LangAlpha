@@ -150,6 +150,9 @@ describe("la <app> when the request fails", () => {
     ["a reset", coded("read ECONNRESET", "ECONNRESET")],
     ["no answer in time", coded("Headers Timeout Error", "UND_ERR_HEADERS_TIMEOUT")],
     ["a failure naming no code", new Error("terminated")],
+    ["a TLS alert, which may follow the request", coded("tlsv13 alert certificate required", "ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED")],
+    ["a handshake alert", coded("sslv3 alert handshake failure", "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE")],
+    ["a renegotiation refused", coded("TLS session renegotiation disabled for this socket", "ERR_TLS_RENEGOTIATION_DISABLED")],
   ])("after it may have been sent (%s) says not to run it again", async (_, cause) => {
     const err = await failure(failing(fetchFailed(cause)));
 
@@ -176,6 +179,9 @@ describe("la <app> when the request fails", () => {
     ["refused", Object.assign(new AggregateError([coded("connect ECONNREFUSED ::1:8000", "ECONNREFUSED"), coded("connect ECONNREFUSED 127.0.0.1:8000", "ECONNREFUSED")], ""), { code: "ECONNREFUSED" })],
     ["no such host", coded("getaddrinfo ENOTFOUND x", "ENOTFOUND")],
     ["a certificate refused", coded("certificate has expired", "CERT_HAS_EXPIRED")],
+    ["a certificate it cannot verify", coded("unable to verify the first certificate", "UNABLE_TO_VERIFY_LEAF_SIGNATURE")],
+    ["a self-signed certificate", coded("self-signed certificate", "DEPTH_ZERO_SELF_SIGNED_CERT")],
+    ["a certificate for another host", coded("Hostname/IP does not match certificate's altnames", "ERR_TLS_CERT_ALTNAME_INVALID")],
   ])("before sending (%s) stays a failure to reach the server", async (_, cause) => {
     const sent = fetchFailed(cause);
 

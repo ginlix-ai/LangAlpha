@@ -2,7 +2,7 @@
 
 A task channel is a Slack channel opened for one task. The `la slack channel` commands run it, and work only on a turn from Slack; `la slack channel <command> --help` lists each one's flags.
 
-Each command prints `status:`, then `code:` when there is one, then `channel:`, `link:` or `tab:` where they apply, then a line on what happened. Exit 0 means done or already so, 1 refused or failed, 2 a usage error. When an exit 1 says the outcome is unknown, the command may have taken effect: do not run it again, and tell the user it couldn't be confirmed. `status: unknown` with `code: in_flight` means an earlier attempt of the same command is still running: leave it to finish and tell the user it isn't confirmed yet.
+Each command prints `status:`, then `code:` when there is one, then `channel:`, `link:` or `tab:` where they apply, then a line on what happened. Exit 0 means done or already so, 1 refused or failed, 2 a usage error. A refusal before the command reaches Slack prints only `la: <why>`, with no `status:` line: exit 3 when it can't run from here (a subagent, a shared workspace, a call tied to no conversation), exit 1 when messaging isn't set up. Running it again changes nothing. When an exit 1 says the outcome is unknown, the command may have taken effect: do not run it again, and tell the user it couldn't be confirmed. `status: unknown` with `code: in_flight` means an earlier attempt of the same command is still running: leave it to finish and tell the user it isn't confirmed yet.
 
 ## The channel
 
@@ -10,7 +10,7 @@ Each command prints `status:`, then `code:` when there is one, then `channel:`, 
 - You work as the owner's account, and only the owner's messages run turns, with no @mention needed. The owner's reply in a thread in the channel continues the same conversation and is answered in that thread.
 - A teammate's message runs nothing: it gets 👀, and the first one from each teammate gets a private note saying whom you work for. It reaches you at the top of the owner's next message, under `Teammates wrote in this channel since my last message:`, one `- Name: text` line each, cut to 500 characters. The owner's own message follows.
 - The channel has no `/new`. Other work starts with a mention of the app in another channel.
-- The owner also has `/publish <path>`, `/tabs`, `/progress`, `/skill` and an Archive button in the channel; the ones that need you arrive as ordinary messages.
+- The owner also has `/publish <path>`, `/tabs`, `/progress`, `/skill` and a button that archives the channel; the ones that need you arrive as ordinary messages.
 
 ## Opening one
 
@@ -24,7 +24,7 @@ Each command prints `status:`, then `code:` when there is one, then `channel:`, 
 
 | `code:` | Why | Do |
 |---|---|---|
-| `turned_off` | The user turned task channels off in the app's Home tab in Slack | Keep working where you are |
+| `turned_off` | The user turned task channels off in the app's settings, on its page in Slack | Keep working where you are |
 | `shared_channel` | A Slack Connect channel | Keep working where you are |
 | `reauth_required` | The workspace's Slack app predates task channels | Tell the user a workspace admin must reinstall it |
 | `disabled`, `not_slack`, `no_conversation` | Not available for this turn | Keep working where you are |
@@ -51,7 +51,7 @@ The other commands, in a conversation with no channel, refuse with `no_working_c
 
 The channel also makes tabs of its own:
 
-- **Plan**: your plan, with an Archive button; its current step shows in the channel's context bar.
+- **Plan**: your plan, with a button that archives the channel; its current step shows in the channel's context bar.
 - **Report**: a final answer of about 3,900 characters or more goes in the Report tab, a canvas each later long answer rewrites in place, and the message says so.
 - An `.html` file your answer links becomes a page tab instead of an upload: the same tab as a publish of that file, following it the same way.
 
@@ -72,15 +72,15 @@ Built the NVDA DCF: base case $142, tabs "DCF" and "Sensitivity".
 EOF
 ```
 
-The summary is markdown, up to 3,000 characters: what was done and where the results are. The account's archive setting, in the app's Home tab in Slack, decides what the command does:
+The summary is markdown, up to 3,000 characters: what was done and where the results are. The account's archive setting, on the app's page in Slack, decides what the command does:
 
 | When | It | Prints |
 |---|---|---|
-| The owner archives (the default) | Posts the summary with an Archive button; the channel stays open, and a newer summary replaces the button | `status: offered` |
-| Within 30 minutes of the owner pressing Archive in the context bar or Plan tab | Posts the summary and archives | `status: archived` |
+| The owner archives (the default) | Posts the summary with a button that archives the channel; the channel stays open, and a newer summary replaces the button | `status: offered` |
+| Within 30 minutes of the owner pressing the archive button in the context bar or Plan tab | Posts the summary and archives | `status: archived` |
 | The agent may archive | Posts the summary and archives | `status: archived` |
 
-- The owner's Archive press runs a turn asking for this command. Their press on an offered summary archives with that summary, and runs no turn.
+- The owner's press on that button in the context bar or Plan tab runs a turn asking for this command. Their press on an offered summary's button archives with that summary, and runs no turn.
 - Archived mid-answer, the channel closes when the run ends: finish the answer as usual.
 - The summary also goes back to the thread the task came from, with a link to the channel. An archived channel stays readable, and the owner can reopen it from Slack.
 

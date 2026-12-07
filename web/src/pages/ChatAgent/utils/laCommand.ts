@@ -244,10 +244,18 @@ export function parseAppCommand(command: string): AppCommand | null {
   if (!feedsStdinOnly(tail)) return null;
   const words = shellWords(head);
   if (!words || words.length === 0 || !PROGRAM.test(words[0]!)) return null;
-  // Global options may come before the app, as the CLI reads them.
+  // Global options may come before the app, as the CLI reads them. Help, the
+  // version or an option the CLI refuses there ends the call before the app.
   const after = select(APP_SPECS, LA_GLOBAL_FLAGS, words.slice(1)).words;
   const app = after[0];
   if (!app || !LA_APPS.includes(app)) return null;
+  let globals: Parsed;
+  try {
+    globals = parse(words.slice(1, words.length - after.length), LA_GLOBAL_FLAGS);
+  } catch {
+    return null;
+  }
+  if (globals.values.has('help') || globals.values.has('version')) return null;
   const rest = after.slice(1);
   if (rest.includes('--help') || rest.includes('-h')) return null;
   const end = rest.findIndex((w) => w.startsWith('-'));

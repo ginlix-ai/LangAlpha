@@ -185,6 +185,8 @@ describe('parseAppCommand', () => {
     expect(parseAppCommand('langalpha slack channel open --title X')?.words).toEqual(['channel', 'open']);
     expect(parseAppCommand('/usr/local/bin/la slack channel comments')?.app).toBe('slack');
     expect(parseAppCommand('la --server http://localhost:8000 slack channel comments')?.words).toEqual(['channel', 'comments']);
+    expect(parseAppCommand('la --server=http://localhost:8000 --json slack channel comments')?.words).toEqual(['channel', 'comments']);
+    expect(parseAppCommand('la --token t slack channel open --title X')?.words).toEqual(['channel', 'open']);
     expect(parseAppCommand('la slack channel open --title "a | b; c"')?.words).toEqual(['channel', 'open']);
   });
 
@@ -213,6 +215,14 @@ describe('parseAppCommand', () => {
     expect(parseAppCommand('la slack --help')).toBeNull();
     expect(parseAppCommand('la slack channel open --help')).toBeNull();
     expect(parseAppCommand('la slack channel -h')).toBeNull();
+    // Before the app, these end the call before it runs.
+    expect(parseAppCommand('la --help slack channel open')).toBeNull();
+    expect(parseAppCommand('la -h slack channel open')).toBeNull();
+    expect(parseAppCommand('la --version slack channel open')).toBeNull();
+    expect(parseAppCommand('la --json --help slack channel open')).toBeNull();
+    expect(parseAppCommand('la --bogus slack channel open')).toBeNull();
+    expect(parseAppCommand('la -x slack channel open')).toBeNull();
+    expect(parseAppCommand('la --json=1 slack channel open')).toBeNull();
     expect(parseAppCommand('la feishu channel open')).toBeNull();
     expect(parseAppCommand('la toString channel open')).toBeNull();
     expect(parseAppCommand('cd /tmp && la slack channel comments')).toBeNull();

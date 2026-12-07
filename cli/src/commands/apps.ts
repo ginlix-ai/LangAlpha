@@ -32,8 +32,44 @@ export async function readCapped(input: Readable, max: number): Promise<string> 
  *  is a new call, which the messaging service cannot tell from the first. */
 const UNKNOWN = "Whether the command took effect is unknown. Do not run it again; tell the user it couldn't be confirmed.";
 
+/** Node's codes for a server certificate it refused, checked in the handshake
+ *  before the connection is handed over to send on. Any other TLS failure,
+ *  an ``ERR_SSL_*`` alert or a renegotiation refused, can come after the
+ *  request went out, as a server refusing this end's certificate under TLS
+ *  1.3 does, so it is not here. */
+const CERTIFICATE_REFUSED = [
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_CRL",
+  "UNABLE_TO_DECRYPT_CERT_SIGNATURE",
+  "UNABLE_TO_DECRYPT_CRL_SIGNATURE",
+  "UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY",
+  "CERT_SIGNATURE_FAILURE",
+  "CRL_SIGNATURE_FAILURE",
+  "CERT_NOT_YET_VALID",
+  "CERT_HAS_EXPIRED",
+  "CRL_NOT_YET_VALID",
+  "CRL_HAS_EXPIRED",
+  "ERROR_IN_CERT_NOT_BEFORE_FIELD",
+  "ERROR_IN_CERT_NOT_AFTER_FIELD",
+  "ERROR_IN_CRL_LAST_UPDATE_FIELD",
+  "ERROR_IN_CRL_NEXT_UPDATE_FIELD",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "CERT_CHAIN_TOO_LONG",
+  "CERT_REVOKED",
+  "INVALID_CA",
+  "PATH_LENGTH_EXCEEDED",
+  "INVALID_PURPOSE",
+  "CERT_UNTRUSTED",
+  "CERT_REJECTED",
+  "HOSTNAME_MISMATCH",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+];
+
 /** Connection failures that come before a byte of the request is sent: no
- *  address, no route, refused, or a handshake that failed. */
+ *  address, no route, refused, or a server certificate this end refused. */
 const BEFORE_SENDING = new Set([
   "ECONNREFUSED",
   "ENOTFOUND",
@@ -46,10 +82,8 @@ const BEFORE_SENDING = new Set([
   "EHOSTDOWN",
   "EADDRNOTAVAIL",
   "UND_ERR_CONNECT_TIMEOUT",
-  "DEPTH_ZERO_SELF_SIGNED_CERT",
-  "SELF_SIGNED_CERT_IN_CHAIN",
+  ...CERTIFICATE_REFUSED,
 ]);
-const TLS_CODE = /^(ERR_TLS_|ERR_SSL_|CERT_|UNABLE_TO_)/;
 
 /** The error codes under ``e``: its causes', and each of an AggregateError's. */
 function codes(e: unknown, seen = new Set<unknown>()): string[] {
@@ -64,7 +98,7 @@ function codes(e: unknown, seen = new Set<unknown>()): string[] {
  *  code it names says so. One that names none may have sent. */
 function failedBeforeSending(e: CliError): boolean {
   const found = codes(e.cause);
-  return found.length > 0 && found.every((c) => BEFORE_SENDING.has(c) || TLS_CODE.test(c));
+  return found.length > 0 && found.every((c) => BEFORE_SENDING.has(c));
 }
 
 function unknown(why: string): CliError {
