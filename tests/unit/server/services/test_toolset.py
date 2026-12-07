@@ -229,9 +229,20 @@ async def test_output_with_no_answer_is_none_and_ships_nothing():
         ({"version": "f" * 16, "refused": "older", "units": {}}, Outcome.REFUSED_OLDER),
         ({"version": None, "units": {"agent-browser": "failed:download"}}, Outcome.BEHIND),
         # A unit that fails under an unchanged table keeps the set's version.
-        ({"version": "TARGET", "units": {"chrome-for-testing": "failed:no-target"}}, Outcome.BEHIND),
+        ({"version": "TARGET", "units": {"chrome-for-testing": "failed:download"}}, Outcome.BEHIND),
+        # Failures the machine's own files decide, which no retry changes.
+        ({"version": "TARGET", "units": {"chrome-for-testing": "failed:no-target"}}, Outcome.STUCK),
+        (
+            {"version": None, "units": {"agent-browser": "failed:platform", "chrome-for-testing": "failed:expose"}},
+            Outcome.STUCK,
+        ),
+        # One failure a retry may clear keeps the doubling clock.
+        (
+            {"version": None, "units": {"agent-browser": "failed:download", "chrome-for-testing": "failed:no-target"}},
+            Outcome.BEHIND,
+        ),
     ],
-    ids=["current", "refused", "behind", "failed-at-target"],
+    ids=["current", "refused", "behind", "failed-at-target", "stuck", "stuck-several", "behind-and-stuck"],
 )
 async def test_only_a_current_machine_is_stamped(printed, outcome):
     if printed.get("version") == "TARGET":
@@ -389,7 +400,7 @@ async def test_the_shared_clock_doubles_from_five_minutes_to_six_hours_and_succe
     retry = RetryClock(redis)
 
     async def settled(outcome):
-        async with retry.claim(COMPUTER_ID) as claim:
+        async with retry.claim(COMPUTER_ID, "sb-1") as claim:
             assert claim.verdict is Verdict.GO
             return await claim.settle(outcome)
 
@@ -400,12 +411,12 @@ async def test_the_shared_clock_doubles_from_five_minutes_to_six_hours_and_succe
     assert waits == [300.0, 600.0, 1200.0, 2400.0, 4800.0, 9600.0, 19200.0, 21600.0]
     assert await settled(Outcome.BEHIND) == 21600.0
     key = module.retry_key(COMPUTER_ID)
-    assert key == f"toolset-retry:{COMPUTER_ID}:{module.target()}"
+    assert key == f"toolset-retry:{COMPUTER_ID}:{module.TOOLSET.code}"
     assert redis.values[key] == {"retry_at": clock.now + 21600.0, "failures": 9}
     # A little past the cap, so the key outlives its wait and then goes.
     assert module.RETRY_CAP_S < redis.ttls[key] <= module.RETRY_CAP_S + 3600
     clock.now += 21599.0
-    async with retry.claim(COMPUTER_ID) as claim:
+    async with retry.claim(COMPUTER_ID, "sb-1") as claim:
         assert (claim.verdict, claim.retry_in) == (Verdict.NOT_DUE, 1.0)
     assert not redis.locks
     clock.now += 1.0
@@ -435,8 +446,38 @@ async def test_a_newer_table_waits_the_longest_wait_on_this_table_s_clock(redis,
     # Settled for this object, which never asks again.
     assert track.ask_at == math.inf and not track.installing
     assert redis.values[module.retry_key(COMPUTER_ID)] == {"retry_at": clock.now + module.RETRY_CAP_S}
-    with patch.object(module, "target", lambda: "e" * 16):
+    with patch.object(module.TOOLSET, "code", "e" * 16):
         assert module.retry_key(COMPUTER_ID) not in redis.values
+
+
+@pytest.mark.asyncio
+async def test_a_stuck_machine_waits_a_week_and_another_sandbox_runtime_or_table_retries_it(redis, clock):
+    """A failure the machine's files decide answers the same on every retry, so
+    the doubling clock would ask it every six hours for as long as it runs.
+    It waits a week instead, counting no failure, unless a new sandbox replaces
+    it or the server ships another runtime or table, as a fix does, whose
+    clock is its own."""
+    stuck = _answer(version=None, target=module.target(), units={"chrome-for-testing": "failed:no-target"})
+    sandbox = _sandbox(stuck)
+    with patch(_STAMP, new=AsyncMock(return_value=True)) as stamp:
+        assert module.converge_soon(sandbox, COMPUTER_ID, None) is True
+        await _settled()
+    stamp.assert_not_awaited()
+    key = module.retry_key(COMPUTER_ID)
+    assert redis.values[key] == {"retry_at": clock.now + module.STUCK_WAIT_S, "sandbox": "sb-1"}
+    assert module.STUCK_WAIT_S < redis.ttls[key] <= module.STUCK_WAIT_S + 3600
+    assert getattr(sandbox, module._TRACK).ask_at == clock.now + module.STUCK_WAIT_S
+
+    retry = RetryClock(redis)
+    clock.now += module.RETRY_CAP_S
+    async with retry.claim(COMPUTER_ID, "sb-1") as claim:
+        assert claim.verdict is Verdict.NOT_DUE
+    with patch.object(module.TOOLSET, "code", "e" * 16):
+        async with retry.claim(COMPUTER_ID, "sb-1") as claim:
+            assert claim.verdict is Verdict.GO
+    # A recovery bound a new sandbox to the computer: its files are its own.
+    async with retry.claim(COMPUTER_ID, "sb-2") as claim:
+        assert claim.verdict is Verdict.GO
 
 
 @pytest.mark.asyncio

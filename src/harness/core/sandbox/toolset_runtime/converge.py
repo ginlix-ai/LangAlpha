@@ -16,6 +16,7 @@ import http.client
 import json
 import os
 import platform
+import re
 import shutil
 import stat
 import sys
@@ -284,11 +285,11 @@ class _Binary(_Kind):
 
 class _Link(_Kind):
     def _holds(self, path: str) -> bool:
-        found = glob.glob(self.unit["target_glob"])
+        target = _newest(self.unit["target_glob"])
         return (
-            len(found) == 1
+            target is not None
             and os.path.isfile(path)
-            and os.path.realpath(path) == os.path.realpath(found[0])
+            and os.path.realpath(path) == os.path.realpath(target)
         )
 
     def write(self, path: str) -> None:
@@ -436,14 +437,31 @@ def _has_mode(path: str, unit: Unit) -> bool:
 
 
 def _link_target(pattern: str) -> str:
-    found = glob.glob(pattern)
-    if not found:
+    target = _newest(pattern)
+    if target is None:
         raise Failed("no-target", f"nothing matches {pattern}")
-    if len(found) > 1:
-        raise Failed("several-targets", f"{len(found)} paths match {pattern}")
-    if not os.path.isfile(found[0]):
-        raise Failed("no-target", f"{found[0]} is not a file")
-    return found[0]
+    if not os.path.isfile(target):
+        raise Failed("no-target", f"{target} is not a file")
+    return target
+
+
+def _newest(pattern: str) -> str | None:
+    """The path *pattern* matches with the highest numbers in it, compared as
+    numbers: Playwright keeps each browser revision it installs beside the
+    others (``chromium-1208``, ``chromium-1248``), and images built while the
+    npm and Python Playwright pins differed carry two, so a pattern written for
+    the one revision matches each. The newest is taken: it is the build closest
+    to the engine's own, and on x64 the older one can be a plain Chromium that
+    reads no Chrome for Testing policy. ``chromium-999`` sorts below
+    ``chromium-1200``."""
+    found = glob.glob(pattern)
+    return max(found, key=_numeric_key) if found else None
+
+
+def _numeric_key(path: str) -> list[int | str]:
+    # re.split with a group alternates text and digits from the start, so two
+    # keys compare text with text and numbers with numbers at every place.
+    return [int(part) if i % 2 else part for i, part in enumerate(re.split(r"(\d+)", path))]
 
 
 def _release(unit: Unit) -> dict | None:

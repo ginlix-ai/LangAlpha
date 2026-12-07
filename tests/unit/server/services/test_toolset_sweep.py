@@ -266,6 +266,23 @@ async def test_a_failing_computer_waits_longer_each_time_and_success_resets_it(s
 
 
 @pytest.mark.asyncio
+async def test_a_computer_that_cannot_converge_is_not_asked_again_for_a_week(sweeper, clock):
+    """Computers whose image left two Chromium revisions failed the same
+    way on every pass, doubling only to six hours and then asked forever."""
+    stuck = toolset.Answer(version=None, units={"chrome-for-testing": "failed:no-target"})
+    with _World([_row()], converge=AsyncMock(return_value=stuck)) as w:
+        await sweeper.sweep_once()
+        assert w.cache.values[_retry_key()] == {"retry_at": clock.now + toolset.STUCK_WAIT_S, "sandbox": "sb-1"}
+        clock.now += toolset.STUCK_WAIT_S - 1
+        await sweeper.sweep_once()
+        w.converge.assert_awaited_once()
+        clock.now += 1
+        await sweeper.sweep_once()
+    assert w.converge.await_count == 2
+    w.stamp.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_a_machine_holding_a_newer_table_is_asked_again_only_after_the_longest_wait(sweeper, clock):
     newer = toolset.Answer(version="f" * 16, refused_older=True)
     cache = FakeRedis()
