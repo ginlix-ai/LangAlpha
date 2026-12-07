@@ -80,6 +80,10 @@ RUN extras=""; \
 # start changes it: `uv run` otherwise syncs the project first, adding the dev
 # group, so a start would install packages, and fail where it has no network.
 ENV UV_NO_SYNC=1
+# The built-in MCP servers are declared as `uv run python <file>` and start in
+# a filtered environment the setting above does not reach, so each would sync
+# on its own. They run on this environment's interpreter instead.
+ENV LANGALPHA_STDIO_OWN_PYTHON=1
 
 # tiktoken fetches a vocabulary on its first count and keeps it in the
 # temporary directory; a count is in every turn's context accounting, so a
