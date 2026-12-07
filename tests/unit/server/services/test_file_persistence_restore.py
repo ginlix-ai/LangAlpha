@@ -133,6 +133,8 @@ def _mock_sandbox(manifest: dict | None = None) -> MagicMock:
     sandbox.acreate_directories = AsyncMock(return_value=True)
     sandbox.acreate_directory = AsyncMock(return_value=True)
     sandbox.aupload_file_bytes = AsyncMock(return_value=True)
+    # No sync marker: the folder is unrestored, as a restore finds it.
+    sandbox.adownload_file_bytes = AsyncMock(return_value=None)
     # Through the real reader: the lookup sees only what it lets through.
     sandbox._runtime_call = AsyncMock(
         return_value=None if manifest is None else json.dumps(manifest).encode()
@@ -920,6 +922,27 @@ async def test_a_clean_restore_clears_the_flag_after_the_marker(mock_get, restor
     await restore.restore_to_sandbox("ws-1", sandbox, layout=LAYOUT)
 
     assert order == ["flag=True", "marker", "flag=False"]
+
+
+@pytest.mark.asyncio
+@patch("src.server.services.persistence.restore.get_files_for_workspace", new_callable=AsyncMock)
+async def test_a_restore_queued_behind_one_that_finished_lays_nothing(mock_get, restore_flag):
+    """Acquisitions that each found the marker missing queue on the lock; once
+    the first has laid the folder, the next must not lay it all again. Prod
+    2026-12-07: a second pass re-laid 1,225 files over a slow tunnel."""
+    order: list[str] = []
+    restore_flag.side_effect = lambda *a, **k: order.append(f"flag={a[1]}") or True
+    sandbox = _mock_sandbox()
+    sandbox.adownload_file_bytes = AsyncMock(return_value=b"2026")
+
+    with patch.object(restore, "_transfer_rows", new_callable=AsyncMock) as transfer:
+        result = await restore.restore_to_sandbox("ws-1", sandbox, layout=LAYOUT)
+
+    transfer.assert_not_awaited()
+    mock_get.assert_not_awaited()
+    assert result == {"restored": 0, "errors": 0}
+    # Its own raise is cleared, as a completed restore clears it.
+    assert order == ["flag=True", "flag=False"]
 
 
 @pytest.mark.asyncio

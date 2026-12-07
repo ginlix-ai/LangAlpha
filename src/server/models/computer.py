@@ -947,6 +947,15 @@ class ComputerSpecChange(BaseModel):
             "changes recorded before it existed."
         ),
     )
+    from_ref: Optional[str] = Field(
+        None,
+        description=(
+            "The sandbox the computer ran on when the change set its tier. A "
+            "change that fails after another sandbox was bound counts as "
+            "reached. Null with no sandbox, before the tier was set, or on "
+            "changes recorded before it existed."
+        ),
+    )
     took_over: bool = Field(
         False,
         description=(

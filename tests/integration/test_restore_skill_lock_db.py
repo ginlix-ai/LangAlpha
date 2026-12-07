@@ -36,7 +36,11 @@ async def test_a_restore_waits_out_a_pass_holding_nothing_backups_need(
 
     async with workspace_skill_sync_lock(ws_id):
         # A complete restore marks the sandbox populated, an empty one too.
-        sandbox = SimpleNamespace(aupload_file_bytes=AsyncMock(return_value=True))
+        # No sync marker: the folder is unrestored, as a restore finds it.
+        sandbox = SimpleNamespace(
+            aupload_file_bytes=AsyncMock(return_value=True),
+            adownload_file_bytes=AsyncMock(return_value=None),
+        )
         restore = asyncio.create_task(
             restore_to_sandbox(ws_id, sandbox, layout=_LAYOUT)
         )

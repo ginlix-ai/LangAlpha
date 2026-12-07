@@ -289,6 +289,7 @@ async def test_restore_holds_the_same_lock_across_the_flag_and_the_transfer():
     sandbox = MagicMock()
     sandbox.working_dir = ROOT
     sandbox.aupload_file_bytes = AsyncMock(return_value=True)
+    sandbox.adownload_file_bytes = AsyncMock(return_value=None)  # no sync marker
 
     with (
         patch.object(restore, "workspace_sync_lock", _lock),

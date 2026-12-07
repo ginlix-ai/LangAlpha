@@ -1760,7 +1760,7 @@ class TestSetComputerSpecDiskGuard:
                 f"{_SPEC}.claim_computer_spec_change",
                 new=AsyncMock(return_value={"spec_change": {"claim_id": "c-1"}}),
             ),
-            patch(f"{_SPEC}.settle_computer_spec_change", new=AsyncMock()) as settle,
+            patch(f"{_SPEC}.settle_computer_spec_change", new=AsyncMock(return_value=None)) as settle,
             patch(f"{_SPEC}.heartbeat_computer_spec_change", new=AsyncMock(return_value=True)),
             patch(f"{_SPEC}.publish_computer_status_change", new=AsyncMock()),
             patch(f"{_SPEC}.clear_computer_disk", new=AsyncMock(return_value=True)),

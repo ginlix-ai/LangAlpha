@@ -45,6 +45,7 @@ from harness.core.sandbox.retry import RetryPolicy, async_retry_with_backoff
 from harness.core.sandbox.runtime import (
     HostUnavailablePolicy,
     PreviewInfo,
+    READY_WAIT_S,
     RuntimeState,
     SandboxFailureKind,
     SandboxGoneError,
@@ -297,7 +298,7 @@ class Sandbox:
             return ""
         return await self._runtime_call(self.runtime.login_config_home, retry_policy=RetryPolicy.SAFE)
 
-    async def _wait_ready(self) -> None:
+    async def _wait_ready(self, timeout: float | None = READY_WAIT_S) -> None:
         """Wait for sandbox to be ready. Call at start of methods needing sandbox.
 
         Raises typed sandbox errors, never a bare ``RuntimeError``: this runs
@@ -317,10 +318,10 @@ class Sandbox:
             return
 
         try:
-            await asyncio.wait_for(self._ready_event.wait(), timeout=300)
+            await asyncio.wait_for(self._ready_event.wait(), timeout=timeout)
         except asyncio.TimeoutError:
             raise SandboxTransientError(
-                "Sandbox is still starting: initialization timed out after 300s"
+                f"Sandbox is still starting: initialization timed out after {timeout:g}s"
             )
 
         if self._init_error:
@@ -689,8 +690,9 @@ class Sandbox:
     def _safe_call(self, func: Callable[..., Any], *args: Any) -> Any:
         return self._runtime_call(func, *args, retry_policy=RetryPolicy.SAFE)
 
-    async def ensure_sandbox_ready(self) -> None:
-        await self._wait_ready()
+    async def ensure_sandbox_ready(self, *, timeout: float | None = READY_WAIT_S) -> None:
+        """Wait for a lazy init; ``timeout=None`` leaves the bound to the caller."""
+        await self._wait_ready(timeout)
 
         assert self.runtime is not None
         # Only set from config default when _work_dir is unset (fresh sandbox).
@@ -746,23 +748,31 @@ class Sandbox:
         """
         await _reconnect.reconnect(self, sandbox_id, on_state_observed)
 
-    async def _cancel_background_tasks(self) -> None:
+    async def cancel_background_tasks(self) -> None:
         """Cancel an in-flight lazy init or shared reconnect, and wait for each.
 
         A reconnect is shielded from the callers that gave up on it, so this
         is the one thing that stops it; left to finish after a stop, it would
-        start the machine again behind a computer recorded as stopped.
+        start the machine again behind a computer recorded as stopped. Their
+        failures are theirs, but a cancel of the caller still ends the wait,
+        so a deadline around it holds.
         """
-        for task in (self._init_task, self._reconnect_task):
-            if task is None or task.done() or task is asyncio.current_task():
-                continue
-            task.cancel()
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):
-                pass
+        tasks = [
+            task
+            for task in (self._init_task, self._reconnect_task)
+            if task is not None
+            and not task.done()
+            and task is not asyncio.current_task()
+        ]
         self._init_task = None
         self._reconnect_task = None
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.wait(tasks)
+            for task in tasks:
+                if not task.cancelled():
+                    task.exception()
 
     async def stop_sandbox(self) -> None:
         """Stop the sandbox without deleting it.
@@ -770,7 +780,7 @@ class Sandbox:
         Used for session persistence - stops the sandbox so it can be
         restarted quickly on the next session, rather than deleting it.
         """
-        await self._cancel_background_tasks()
+        await self.cancel_background_tasks()
 
         if not self.runtime:
             return
@@ -1080,7 +1090,7 @@ class Sandbox:
 
     async def cleanup(self) -> None:
         """Clean up and destroy the sandbox."""
-        await self._cancel_background_tasks()
+        await self.cancel_background_tasks()
 
         logger.info("Cleaning up sandbox", sandbox_id=self.sandbox_id)
 

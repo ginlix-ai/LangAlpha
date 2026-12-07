@@ -59,6 +59,7 @@ from harness.core.sandbox.providers._daytona_errors import (
     daytona_error_code as _daytona_error_code,
     daytona_error_status as _daytona_error_status,
     is_daytona_host_unavailable,
+    is_daytona_transition_in_progress,
     is_transient_daytona_error,
 )
 from harness.core.sandbox.providers.daytona_secrets import DaytonaSecretReconciler
@@ -342,7 +343,7 @@ class DaytonaProvider(SandboxProvider):
                 await self._client.delete(sdk_sandbox)
                 return True
             except Exception as e:
-                if _daytona_error_status(e) == 409:
+                if is_daytona_transition_in_progress(e):
                     return False
                 kind = self.classify_error(e)
                 if kind is SandboxFailureKind.SANDBOX_GONE:
@@ -454,6 +455,9 @@ class DaytonaProvider(SandboxProvider):
 
     def is_host_unavailable(self, exc: Exception) -> bool:
         return is_daytona_host_unavailable(exc)
+
+    def is_transition_in_progress(self, exc: Exception) -> bool:
+        return is_daytona_transition_in_progress(exc)
 
     def classify_error(self, exc: Exception) -> SandboxFailureKind:
         """Classify a Daytona failure from its structured error metadata.

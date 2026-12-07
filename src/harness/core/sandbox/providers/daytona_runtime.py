@@ -42,6 +42,18 @@ _STATE_MAP: dict[str, RuntimeState] = {
     "archiving": RuntimeState.ARCHIVING,
     "error": RuntimeState.ERROR,
 }
+# What a reconnect reads a state as. Over the map, the steps of a boot on a
+# runner that has to fetch or build the image first: read as error, they sent
+# a start into a boot already under way, which Daytona refuses (409) on every
+# open until the boot ends. The usage ledger keeps reading them through the
+# map alone, as deciding nothing (``_ALLOCATION_STATES``).
+_RUNTIME_STATES: dict[str, RuntimeState] = {
+    **_STATE_MAP,
+    **dict.fromkeys(
+        ("creating", "pulling_snapshot", "pending_build", "building_snapshot", "resuming"),
+        RuntimeState.STARTING,
+    ),
+}
 
 
 def _raw_state(sandbox: Any) -> str | None:
@@ -166,7 +178,7 @@ class DaytonaRuntime(SandboxRuntime):
         await self._sandbox.update_secrets(secrets)
 
     async def get_state(self) -> RuntimeState:
-        return _STATE_MAP.get(_raw_state(self._sandbox), RuntimeState.ERROR)
+        return _RUNTIME_STATES.get(_raw_state(self._sandbox), RuntimeState.ERROR)
 
     async def refresh_state(self) -> RuntimeState:
         await self._sandbox.refresh_data()

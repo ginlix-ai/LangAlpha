@@ -143,6 +143,7 @@ class TestBindingThroughTheMachine(_Base):
             expected_previous_provider_ref=None,
             platform_secret_version=4,
             expected_host_unavailable_since=None,
+            built_tier=None,
         )
         assert bound is row
 
@@ -429,6 +430,59 @@ class TestStopEntersThroughTheMachine(_Base):
         ):
             with pytest.raises(RuntimeError, match="Cannot archive computer"):
                 await manager._archive_machine(COMPUTER_ID, workspace_id=ws_id)
+
+
+class TestStopDeadline(_Base):
+    @pytest.mark.asyncio
+    async def test_a_backup_that_never_answers_fails_the_stop_into_the_reconcile(self):
+        """Prod 2026-12-03: a stop waited 14 h on a backup call that never
+        answered, holding the machine lock, until a deploy restarted the
+        process. Bounded, it fails into the reconcile, which leaves the machine
+        as its provider has it, and never runs the provider stop."""
+        import asyncio
+
+        manager = self._manager()
+
+        async def _never(*_a, **_kw):
+            await asyncio.Event().wait()
+
+        manager._backup_machine_files_to_db = AsyncMock(side_effect=_never)
+        manager._reconcile_provider_stop = AsyncMock(return_value=True)
+        manager._stop_result = AsyncMock(return_value={"status": "running"})
+        manager._detached_sandbox_teardown = AsyncMock()
+        manager._settle_machine_stop = AsyncMock()
+
+        with patch(f"{_LIFECYCLE}._STOP_BACKUP_DEADLINE_S", 0.05):
+            result = await asyncio.wait_for(
+                manager._finish_claimed_stop(
+                    _binding("ws-1"), workspace_id="ws-1", durable_sandbox_id="sandbox-abc"
+                ),
+                5,
+            )
+
+        assert result == {"status": "running"}
+        manager._reconcile_provider_stop.assert_awaited_once()
+        manager._detached_sandbox_teardown.assert_not_awaited()
+        manager._settle_machine_stop.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_stop_its_machine_did_not_answer_ends_the_sessions_work(self):
+        """A backup cut by its deadline on an unreachable machine settles
+        through here rather than the stop's own timeout handler, and the
+        session's reconnect or init would otherwise act on the machine after
+        its row reads stopped."""
+        manager = self._manager()
+        session = MagicMock()
+        session.sandbox.cancel_background_tasks = AsyncMock()
+        manager._cached_session = MagicMock(return_value=session)
+        manager._retire_session = AsyncMock()
+        manager._settle_machine_stop = AsyncMock()
+
+        await manager._settle_unanswered_stop("computer-1")
+
+        manager._retire_session.assert_awaited_once()
+        session.sandbox.cancel_background_tasks.assert_awaited_once()
+        manager._settle_machine_stop.assert_awaited_once()
 
 
 class TestStopOwnershipFence(_Base):

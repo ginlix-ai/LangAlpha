@@ -68,6 +68,10 @@ from src.server.contracts.computer_errors import (
 )
 from src.server.services.computer_manager import ComputerManager
 from src.server.services.computer_manager._sync_turn import wait_for_sync
+from src.server.services.computer_manager._machines import (
+    START_CLAIM_STATUSES,
+    start_claim_expires_in,
+)
 from src.server.services.account import refuse_machine_use
 from src.server.services.computer_manager._types import MachineTarget
 from src.server.services.idle_policy import spared_by_idle_sweep
@@ -1125,7 +1129,7 @@ class WorkspaceManager(ComputerManager):
         reverted = 0
 
         starting_computers: list[Dict[str, Any]] = []
-        for stuck_status in ("starting", "creating"):
+        for stuck_status in START_CLAIM_STATUSES:
             rows = await get_computers_by_status(stuck_status, limit=1000)
             if len(rows) == 1000:
                 logger.warning(
@@ -1136,13 +1140,13 @@ class WorkspaceManager(ComputerManager):
             starting_computers.extend(rows)
         for computer in starting_computers:
             stuck_status = computer["status"]
-            updated_at = computer.get("updated_at")
-            if not updated_at:
+            if start_claim_expires_in(
+                computer, now=now, stale_after=self.reap_stuck_after
+            ):
                 continue
+            updated_at = computer["updated_at"]
             if updated_at.tzinfo is None:
                 updated_at = updated_at.replace(tzinfo=timezone.utc)
-            if (now - updated_at).total_seconds() <= self.reap_stuck_after:
-                continue
 
             computer_id = str(computer["computer_id"])
             if self._pending_lazy_start(computer_id):

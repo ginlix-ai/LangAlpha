@@ -4873,7 +4873,7 @@ class TestAFailedStartRevokesWhatItWrote(_Base):
                 f"{_LIFECYCLE}.update_computer_status",
                 lambda m: m._release_lost_lazy_start("comp-1", "sandbox-abc"),
             ),
-            (f"{_LIFECYCLE}.update_workspace_status", _lazy),
+            (f"{_LIFECYCLE}.update_computer_status", _lazy),
         ],
         ids=["machine-start", "lost-lazy-start", "lazy-phase-2"],
     )
@@ -4916,7 +4916,7 @@ class TestALazyStartKeepsWhyBeforeItReverts(_Base):
                     "comp-1", "sandbox-abc", failure=f
                 ),
             ),
-            (f"{_LIFECYCLE}.update_workspace_status", _lazy),
+            (f"{_LIFECYCLE}.update_computer_status", _lazy),
         ],
         ids=["lost-lazy-start", "lazy-phase-2"],
     )
@@ -5090,7 +5090,7 @@ class TestReviewProviderAndCapacityRegressions(_Base):
                 'src.server.services.computer_manager._spec.claim_computer_spec_change',
                 AsyncMock(return_value={**computer, 'spec_change': {'claim_id': 'c-1'}}),
             ),
-            patch('src.server.services.computer_manager._spec.settle_computer_spec_change', AsyncMock()),
+            patch('src.server.services.computer_manager._spec.settle_computer_spec_change', AsyncMock(return_value=None)),
             patch('src.server.services.computer_manager._spec.heartbeat_computer_spec_change', AsyncMock(return_value=True)),
             patch('src.server.services.computer_manager._spec.publish_computer_status_change', AsyncMock()),
             patch.object(manager, '_apply_spec_change', AsyncMock()) as apply,
@@ -5731,7 +5731,7 @@ class TestAttachOnly(_Base):
             lambda m, b: m._await_in_flight_start(
                 b, user_id=None, workspace_user_id=None, on_state_observed=None, mark=lambda _p: None, attempt=0
             ),
-            lambda m, b: m._claim_and_restart(b, None, None, from_status="stopped"),
+            lambda m, b: m._claim_and_restart(b, None, None, from_status="stopped", start_by=0.0),
             lambda m, b: m._recover_sandbox(b, "user-1", None),
         ],
         ids=["stopping", "starting", "stopped", "rebuild"],

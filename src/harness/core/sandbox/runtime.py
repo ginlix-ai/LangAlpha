@@ -17,6 +17,11 @@ if TYPE_CHECKING:
     )
 
 
+# How long a call waits for a lazy init before it reports the sandbox as still
+# starting: an archived restore's own budget.
+READY_WAIT_S = 300.0
+
+
 class SandboxTransientError(RuntimeError):
     """Transient sandbox transport error.
 
@@ -828,6 +833,11 @@ class SandboxProvider(ABC):
 
         Only a backend that runs sandboxes on hosts it can lose reports this.
         """
+        return False
+
+    def is_transition_in_progress(self, exc: Exception) -> bool:
+        """True when a start was refused because the sandbox is already
+        changing state. Waiting settles it; sending the start again does not."""
         return False
 
     def classify_error(self, exc: Exception) -> SandboxFailureKind:
