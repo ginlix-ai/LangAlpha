@@ -74,7 +74,6 @@ EXPECTED_ABSOLUTE = {
     "skills_manifest": "/home/workspace/.agents/skills/.skills_manifest.json",
     "user": "/home/workspace/.agents/user",
     "memory_user": "/home/workspace/.agents/user/memory",
-    "memo_user": "/home/workspace/.agents/user/memo",
     "user_profile": "/home/workspace/.agents/user/profile",
     "workflows": "/home/workspace/.agents/workflows",
     "drive": "/home/workspace/.agents/drive",
@@ -110,7 +109,6 @@ EXPECTED_RELATIVE = {
     "SKILLS_MANIFEST_FILE": ".agents/skills/.skills_manifest.json",
     "USER_DIR": ".agents/user",
     "MEMORY_USER_DIR": ".agents/user/memory",
-    "MEMO_USER_DIR": ".agents/user/memo",
     "USER_PROFILE_DIR": ".agents/user/profile",
     "AUTOMATIONS_DIR": ".agents/user/automations",
     "USER_AGENTS_DIR": ".agents/user/agents",
@@ -573,7 +571,7 @@ class TestComputerTierFolding:
     @pytest.mark.parametrize(
         "relative",
         [
-            ".agents/user/memo/memo.md",
+            ".agents/user/memory/memory.md",
             ".agents/user/profile/preference.json",
             ".agents/workflows/daily.js",
         ],
@@ -1162,10 +1160,8 @@ class TestGeneratedFrontendModule:
             # .agents/workspace/, so the browser classifies the one path the
             # folder actually carries.
             "export const MEMORY_WORKSPACE_DIR = '.agents/memory';",
-            "export const MEMO_USER_DIR = '.agents/user/memo';",
             "export const SKILLS_DIR = '.agents/skills';",
             "export const MEMORY_INDEX_FILENAME = 'memory.md';",
-            "export const MEMO_INDEX_FILENAME = 'memo.md';",
             "  'home/workspace/',",
             "  'home/daytona/',",
             "  '.agents/user/profile': ['portfolio.json', 'watchlist.json', 'preference.json', 'user.json'],",

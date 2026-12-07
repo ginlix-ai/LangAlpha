@@ -1,6 +1,6 @@
 """Identity gating: no user identity, no user-scoped store surface.
 
-Memory, memo and the workflow store all namespace on the user id. A build
+Memory and the workflow store all namespace on the user id. A build
 without one must disable them outright rather than fall back to a shared
 namespace that would cross-pollinate unauthenticated sessions.
 """
@@ -42,7 +42,6 @@ def test_no_user_id_closes_every_user_scoped_surface(workflows):
     assert not gates.memory
     assert not gates.user_memory
     assert not gates.workspace_memory
-    assert not gates.memo
     assert not gates.user_data
     assert not gates.workflow_fs
 
@@ -61,7 +60,6 @@ def test_no_store_closes_the_store_routes_but_not_the_user_data_backend(workflow
     )
 
     assert not gates.memory
-    assert not gates.memo
     assert not gates.workflow_fs
     assert gates.user_data
 

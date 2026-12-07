@@ -44,7 +44,6 @@ def _gates() -> IdentityGates:
     return IdentityGates(
         user_memory=False,
         workspace_memory=False,
-        memo=False,
         user_data=True,
         workflow=False,
         workflow_fs=False,

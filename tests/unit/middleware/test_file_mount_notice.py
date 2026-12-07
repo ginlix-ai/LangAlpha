@@ -28,7 +28,7 @@ from harness.agent.middleware.runtime_context.durable import (
 # The wording is prompt surface.
 DOWN_TEXT = (
     "The file mount is not serving on this computer for now. Bash and code "
-    "cannot open the files kept on the server (memory, memos, profile, "
+    "cannot open the files kept on the server (memory, profile, "
     "automations, workflows); use Read, Edit and Write for them. Transcripts "
     "of past conversations are out of reach until it serves again."
 )

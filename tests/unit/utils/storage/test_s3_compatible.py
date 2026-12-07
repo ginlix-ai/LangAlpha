@@ -140,14 +140,12 @@ def test_addressing_style_trims_and_rejects_invalid(monkeypatch):
     assert addressing_for("bogus") == {"addressing_style": "virtual"}
 
 
-# --- E2E timeout → upload error mapping ----------------------------------
+# --- E2E timeout → upload result ----------------------------------------
 # The Config(...) wiring above is necessary but not sufficient. These tests
-# go through the real upload_bytes() path so we verify both halves:
-# 1. boto's ConnectTimeoutError / ReadTimeoutError get caught (they're
-#    botocore Exception subclasses, so the bare `except Exception:` in
-#    upload_bytes returns False instead of letting the exception escape).
-# 2. False from upload_bytes maps to MemoBinaryUploadError at the
-#    memo_binary_storage boundary, which the route then turns into 502.
+# go through the real upload_bytes() path: boto's ConnectTimeoutError /
+# ReadTimeoutError are botocore Exception subclasses, so the bare
+# `except Exception:` in upload_bytes returns False instead of letting the
+# exception escape.
 
 
 def _patch_put_object_to_raise(mod, exc):
@@ -171,7 +169,7 @@ def test_upload_bytes_returns_false_on_connect_timeout():
     with _patch_put_object_to_raise(mod, err):
         # Force a configured state so upload_bytes doesn't short-circuit.
         with patch.object(mod.StorageConfig, "BUCKET_NAME", "test-bucket"):
-            assert mod.upload_bytes("memo/u1/x.pdf", b"x", "application/pdf") is False
+            assert mod.upload_bytes("user-skills/u1/x.zip", b"x", "application/zip") is False
 
 
 def test_upload_bytes_returns_false_on_read_timeout():
@@ -182,20 +180,4 @@ def test_upload_bytes_returns_false_on_read_timeout():
     err = ReadTimeoutError(endpoint_url="https://r2.example/")
     with _patch_put_object_to_raise(mod, err):
         with patch.object(mod.StorageConfig, "BUCKET_NAME", "test-bucket"):
-            assert mod.upload_bytes("memo/u1/x.pdf", b"x", "application/pdf") is False
-
-
-@pytest.mark.asyncio
-async def test_store_binary_raises_upload_error_when_put_times_out(monkeypatch):
-    """A timing-out PUT goes upload_bytes→False→MemoBinaryUploadError."""
-    from src.server.services import memo_binary_storage
-
-    def fake_upload(*_a, **_k):  # mimics upload_bytes's catch-and-return-False
-        return False
-
-    monkeypatch.setattr(memo_binary_storage, "is_configured", lambda: True)
-    monkeypatch.setattr(memo_binary_storage, "_storage_upload_bytes", fake_upload)
-    with pytest.raises(memo_binary_storage.MemoBinaryUploadError):
-        await memo_binary_storage.store_binary(
-            user_id="u1", content=b"%PDF-1.4 x", content_type="application/pdf",
-        )
+            assert mod.upload_bytes("user-skills/u1/x.zip", b"x", "application/zip") is False

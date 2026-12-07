@@ -327,12 +327,12 @@ def test_a_turns_own_folder_keeps_its_virtual_spelling():
         ("/home/workspace/Home/a.md", f"its root `{MAC_ROOT}`"),
         ("../a.md", f"its root `{MAC_ROOT}`"),
         ("~/Documents/a.pdf", f'ERROR: `~` is not expanded on computer "Studio Mac". Write the path whole, under its root `{MAC_ROOT}`.'),
-        (".agents/user/memory/notes.md", "ERROR: Memory, memos, the profile, automations and workflows are the same on every computer"),
-        (f"{MAC_ROOT}/.agents/workflows/w.md", "ERROR: Memory, memos, the profile, automations and workflows are the same on every computer"),
+        (".agents/user/memory/notes.md", "ERROR: Memory, the profile, automations and workflows are the same on every computer"),
+        (f"{MAC_ROOT}/.agents/workflows/w.md", "ERROR: Memory, the profile, automations and workflows are the same on every computer"),
         # The mount links these into every workspace folder too, and where it
         # does not serve, a save there would land on plain disk.
         (f"{MAC_ROOT}/semis/.agents/memory/x.md", "ERROR: A workspace's memory and past threads are kept by the server"),
-        ("semis/.agents/user/profile/x.md", "ERROR: Memory, memos, the profile, automations and workflows are the same on every computer"),
+        ("semis/.agents/user/profile/x.md", "ERROR: Memory, the profile, automations and workflows are the same on every computer"),
         ("semis/.agents/transcripts/t.jsonl", "ERROR: A workspace's memory and past threads are kept by the server"),
         (".agents/threads.jsonl", "ERROR: A workspace's memory and past threads are kept by the server"),
     ],
@@ -474,12 +474,12 @@ async def test_the_file_tools_reach_the_whole_of_a_machine_of_the_users_own(path
     [
         ("~other/a.pdf", 'ERROR: `~other` is not expanded on computer "Studio Mac". Write the path whole.'),
         (f"{MAC_ROOT}/_internal/x", f'ERROR: The file tools do not reach {MAC_ROOT}/_internal/x on computer "Studio Mac".'),
-        (".agents/user/memory/notes.md", "ERROR: Memory, memos, the profile, automations and workflows are the same on every computer"),
-        ("/mnt/livefs/user/memory/notes.md", "ERROR: Memory, memos, the profile, automations and workflows are the same on every computer"),
-        ("/mnt/.livefs/3/user/memory/notes.md", "ERROR: Memory, memos, the profile, automations and workflows are the same on every computer"),
+        (".agents/user/memory/notes.md", "ERROR: Memory, the profile, automations and workflows are the same on every computer"),
+        ("/mnt/livefs/user/memory/notes.md", "ERROR: Memory, the profile, automations and workflows are the same on every computer"),
+        ("/mnt/.livefs/3/user/memory/notes.md", "ERROR: Memory, the profile, automations and workflows are the same on every computer"),
         # Linux reads a leading `//` as `/`, which kept as written walked past
         # every prefix test above.
-        ("//mnt/livefs/user/memory/notes.md", "ERROR: Memory, memos, the profile, automations and workflows are the same on every computer"),
+        ("//mnt/livefs/user/memory/notes.md", "ERROR: Memory, the profile, automations and workflows are the same on every computer"),
         (f"/{MAC_ROOT}/_internal/x", f'ERROR: The file tools do not reach /{MAC_ROOT}/_internal/x on computer "Studio Mac".'),
         # LangAlpha's own config there holds its Claude Code tokens.
         ("~/.config/langalpha/claude-code/c1", 'ERROR: The file tools do not reach ~/.config/langalpha/claude-code/c1 on computer "Studio Mac".'),

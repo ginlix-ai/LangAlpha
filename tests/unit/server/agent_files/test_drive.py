@@ -23,7 +23,12 @@ from langchain_core.runnables.config import var_child_runnable_config
 
 from src.server.agent_files import drive as drive_route
 from src.server.agent_files import routes as agent_file_routes
-from src.server.agent_files.drive import DriveAbsent, DriveRefused, DriveRoute
+from src.server.agent_files.drive import (
+    MEMOS_ARE_DRIVE_FILES,
+    DriveRefused,
+    DriveRoute,
+    NothingHere,
+)
 from harness.agent.filesystem_routes import (
     build_filesystem_backend,
     resolve_identity_gates,
@@ -237,7 +242,7 @@ class TestGates:
 
     def test_a_build_without_it_mounts_the_refusal(self):
         backend, _ = _build(drive=False)
-        assert isinstance(backend.route_for(NOTE), DriveAbsent)
+        assert isinstance(backend.route_for(NOTE), NothingHere)
 
     def test_a_build_with_no_other_route_still_mounts_the_refusal(self, monkeypatch):
         # No store, no user and no workflows: nothing else is routed.
@@ -252,7 +257,22 @@ class TestGates:
         backend, _ = build_filesystem_backend(
             backend=_sandbox(), gates=gates, store=None, user_id=None, workspace_id=None,
         )
-        assert isinstance(backend.route_for(NOTE), DriveAbsent)
+        assert isinstance(backend.route_for(NOTE), NothingHere)
+
+    @pytest.mark.asyncio
+    async def test_the_folder_memos_were_read_from_points_at_the_drive(self, fake, run):
+        backend, _, (read, write, _edit) = _tools()
+        run("run-1")
+        former = ".agents/user/memo/memo.md"
+
+        assert await read.ainvoke({"file_path": former}) == f"ERROR: {MEMOS_ARE_DRIVE_FILES}"
+        assert (
+            await write.ainvoke({"file_path": former, "content": "x"})
+            == f"ERROR: {MEMOS_ARE_DRIVE_FILES}"
+        )
+        backend.sandbox.awrite_text.assert_not_called()
+        # Without a Drive nothing there is said to be in one.
+        assert _build(drive=False)[0].route_for(former) is None
 
     def test_a_folder_spelling_reaches_the_computers_drive(self):
         backend, _, _ = _tools()

@@ -489,9 +489,8 @@ def _prompt_vars(guidance: str, mounted: bool, scratchpad: bool) -> dict:
         "max_concurrent_task_units": 3,
         "ask_user_enabled": True,
         "thread_id": "abcd1234",
-        # As a shared build has them: its workspace's memory, no memos.
+        # As a shared build has them: its workspace's memory.
         "memory_enabled": True,
-        "memo_enabled": False,
         "scratchpad_enabled": scratchpad,
         "files_mounted": mounted,
         "history_files": not mounted,
@@ -580,7 +579,7 @@ class TestAPersonalPromptIsUntouched:
         prompt = loader.get_system_prompt(**values, **_gates(own_data=True).prompt_vars())
         assert prompt == loader.get_system_prompt(**values)
         for pointer in (
-            "| `.agents/user/` | User profile, memory and memos; follows the user everywhere (memos read only) |",
+            "| `.agents/user/` | User profile and memory; follows the user everywhere |",
             "| User | `.agents/user/memory/` |",
             "## User Vault Secrets",
             "The user's other workspaces on this computer sit beside this one",

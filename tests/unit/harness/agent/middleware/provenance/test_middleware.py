@@ -1,7 +1,7 @@
 """Tests for ProvenanceMiddleware's per-tool source extraction + emission.
 
 Covers web_search multi-URL (shared tool_call_id), web_fetch url-from-args,
-SEC multi-filing, file/memo/memory prefix classification, the extractor-raises
+SEC multi-filing, file/memory prefix classification, the extractor-raises
 safety net, and execute_code mcp_trace extraction. Neutral placeholder data.
 """
 
@@ -341,13 +341,11 @@ async def test_market_data_no_symbol_falls_back_to_tool_name(middleware):
 @pytest.mark.parametrize(
     "path,expected",
     [
-        (".agents/user/memo/notes.md", "memo_read"),
         (".agents/user/memory/memory.md", "memory_read"),
         (".agents/memory/memory.md", "memory_read"),
         ("work/analysis/output.csv", "file_read"),
         # Absolute sandbox paths classify the same as their relative forms (the
         # agent emits absolute paths; the sandbox root is stripped first).
-        ("/home/workspace/.agents/user/memo/x.md", "memo_read"),
         ("/home/workspace/.agents/user/memory/m.md", "memory_read"),
         ("/home/daytona/work/out.csv", "file_read"),
     ],
@@ -449,7 +447,7 @@ def renamed_project():
     [
         ("/home/workspace/New Name/.agents/memory/memory.md", "memory_read"),
         ("/home/workspace/Old Name/.agents/memory/memory.md", "memory_read"),
-        ("/home/workspace/old name/.agents/user/memo/x.md", "memo_read"),
+        ("/home/workspace/old name/.agents/user/memory/x.md", "memory_read"),
         # Only an absolute path carries a folder; a relative one is already in
         # the cwd, so an `Old Name/` there is a directory inside it.
         ("Old Name/.agents/memory/memory.md", "file_read"),
@@ -485,7 +483,7 @@ def test_a_renamed_out_folder_skips_infra_like_the_current_one(
     "path,source_type,infra",
     [
         ("/home/someone/langalpha/New Name/.agents/memory/memory.md", "memory_read", False),
-        ("/home/someone/langalpha/Old Name/.agents/user/memo/x.md", "memo_read", False),
+        ("/home/someone/langalpha/Old Name/.agents/user/memory/x.md", "memory_read", False),
         ("/home/someone/langalpha/New Name/.agents/skills/x/SKILL.md", "file_read", True),
         ("/home/someone/langalpha/New Name/results/x.csv", "file_read", False),
     ],

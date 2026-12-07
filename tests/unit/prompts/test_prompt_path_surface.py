@@ -95,7 +95,6 @@ def _rendered_prompts() -> dict[str, str]:
         "guidance": "detailed",
         "max_concurrent_task_units": 3,
         "memory_enabled": True,
-        "memo_enabled": True,
         "ask_user_enabled": True,
         "crawl_enabled": True,
         "user_profile": {"name": "Demo", "timezone": "UTC", "locale": "en-US"},

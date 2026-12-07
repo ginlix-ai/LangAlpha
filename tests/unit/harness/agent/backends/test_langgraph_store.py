@@ -18,7 +18,6 @@ from harness.agent.backends.langgraph_store import (
     StoreContentInvalidError,
     StoreContentTooLargeError,
     StoreBackend,
-    memo_namespace,
     user_memory_namespace,
     workspace_memory_namespace,
 )
@@ -409,38 +408,38 @@ class TestReadOnly:
     ):
         from harness.agent.backends import ReadOnlyStoreError
 
-        custom = "Memo is user-managed. Ask the user to edit via the memo panel."
+        custom = "These files are kept by the user. Ask the user to change them."
         backend = StoreBackend(
             store=store,
-            namespace_factory=lambda: ("user_abc", "memos"),
-            root_prefix="/home/workspace/.agents/user/memo/",
+            namespace_factory=lambda: ("user_abc", "kept"),
+            root_prefix="/home/workspace/.agents/user/kept/",
             sandbox_backend=sandbox_backend,
             read_only=True,
             read_only_error=custom,
         )
         with pytest.raises(ReadOnlyStoreError) as excinfo:
             await backend.awrite_text(
-                "/home/workspace/.agents/user/memo/foo.md", "agent tried"
+                "/home/workspace/.agents/user/kept/foo.md", "agent tried"
             )
         assert str(excinfo.value) == custom
         # No store write happened.
-        assert await store.aget(("user_abc", "memos"), "foo.md") is None
+        assert await store.aget(("user_abc", "kept"), "foo.md") is None
 
     @pytest.mark.asyncio
     async def test_aedit_returns_structured_error_with_custom_message(
         self, store, sandbox_backend
     ):
-        custom = "Memo is user-managed. Ask the user to edit via the memo panel."
+        custom = "These files are kept by the user. Ask the user to change them."
         backend = StoreBackend(
             store=store,
-            namespace_factory=lambda: ("user_abc", "memos"),
-            root_prefix="/home/workspace/.agents/user/memo/",
+            namespace_factory=lambda: ("user_abc", "kept"),
+            root_prefix="/home/workspace/.agents/user/kept/",
             sandbox_backend=sandbox_backend,
             read_only=True,
             read_only_error=custom,
         )
         result = await backend.aedit_text(
-            "/home/workspace/.agents/user/memo/foo.md", "old", "new"
+            "/home/workspace/.agents/user/kept/foo.md", "old", "new"
         )
         assert result == {"success": False, "error": custom}
 
@@ -450,10 +449,10 @@ class TestReadOnly:
     ):
         # Seed directly via the store (simulates the server-side write path).
         await store.aput(
-            ("user_abc", "memos"),
+            ("user_abc", "kept"),
             "q1-thesis.md",
             {
-                "content": "memo body",
+                "content": "kept body",
                 "encoding": "utf-8",
                 "created_at": "2026-04-24T10:00:00Z",
                 "modified_at": "2026-04-24T10:00:00Z",
@@ -461,15 +460,15 @@ class TestReadOnly:
         )
         backend = StoreBackend(
             store=store,
-            namespace_factory=lambda: ("user_abc", "memos"),
-            root_prefix="/home/workspace/.agents/user/memo/",
+            namespace_factory=lambda: ("user_abc", "kept"),
+            root_prefix="/home/workspace/.agents/user/kept/",
             sandbox_backend=sandbox_backend,
             read_only=True,
         )
         content = await backend.aread_text(
-            "/home/workspace/.agents/user/memo/q1-thesis.md"
+            "/home/workspace/.agents/user/kept/q1-thesis.md"
         )
-        assert content == "memo body"
+        assert content == "kept body"
 
 
 class TestCacheInvalidation:
@@ -546,7 +545,6 @@ class TestNamespaceLabels:
         for ns in (
             user_memory_namespace(user),
             workspace_memory_namespace(user, "ws-1"),
-            memo_namespace(user),
             workflow_namespace(user),
         ):
             assert await store.asearch(ns) == []

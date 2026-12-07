@@ -237,12 +237,16 @@ class TestSearchFanOut:
         sandbox.aglob_paths.assert_not_awaited()
 
 
-MEMO_PREFIX = "/home/workspace/.agents/user/memo/"
+# A read-only store tier whose name shares memory's first letters, so a route
+# matched by string prefix would take memory's paths.
+READ_ONLY_PREFIX = "/home/workspace/.agents/user/mem/"
+READ_ONLY_NAMESPACE = ("user_abc", "mem")
+READ_ONLY_ERROR = "These files are kept by the user. Ask the user to change them."
 
 
 @pytest.fixture
 def three_route_composite(sandbox, store):
-    """Composite with memory (writable) + memo (read-only) + sandbox."""
+    """Composite with memory (writable) + a read-only tier + sandbox."""
     user_memory = StoreBackend(
         store=store,
         namespace_factory=lambda: ("user_abc", "memory"),
@@ -255,21 +259,21 @@ def three_route_composite(sandbox, store):
         root_prefix=WORKSPACE_PREFIX,
         sandbox_backend=sandbox,
     )
-    user_memo = StoreBackend(
+    read_only_tier = StoreBackend(
         store=store,
-        namespace_factory=lambda: ("user_abc", "memos"),
-        root_prefix=MEMO_PREFIX,
+        namespace_factory=lambda: READ_ONLY_NAMESPACE,
+        root_prefix=READ_ONLY_PREFIX,
         sandbox_backend=sandbox,
         read_only=True,
-        read_only_error="Memo is user-managed. Ask the user to edit via the memo panel.",
+        read_only_error=READ_ONLY_ERROR,
     )
     return CompositeFilesystemBackend(
-        sandbox=sandbox, routes=[user_memory, workspace_memory, user_memo]
+        sandbox=sandbox, routes=[user_memory, workspace_memory, read_only_tier]
     )
 
 
 class TestThreeRouteBoundary:
-    """Memory, memo, and sandbox coexist under `.agents/user/` — confirm no cross-wire."""
+    """Memory, a read-only tier, and sandbox coexist under `.agents/user/` — confirm no cross-wire."""
 
     @pytest.mark.asyncio
     async def test_write_to_memory_still_lands_in_store(
@@ -282,49 +286,49 @@ class TestThreeRouteBoundary:
         sandbox.awrite_text.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_write_to_memo_is_rejected_as_read_only(
+    async def test_write_to_the_read_only_tier_is_rejected(
         self, three_route_composite, store, sandbox
     ):
         from harness.agent.backends import ReadOnlyStoreError
 
         with pytest.raises(ReadOnlyStoreError) as excinfo:
             await three_route_composite.awrite_text(
-                MEMO_PREFIX + "doc.md", "agent tried"
+                READ_ONLY_PREFIX + "doc.md", "agent tried"
             )
-        assert "memo panel" in str(excinfo.value).lower()
-        # Nothing stored in either memory or memo namespace
-        assert await store.aget(("user_abc", "memos"), "doc.md") is None
+        assert str(excinfo.value) == READ_ONLY_ERROR
+        # Nothing stored in either namespace
+        assert await store.aget(READ_ONLY_NAMESPACE, "doc.md") is None
         assert await store.aget(("user_abc", "memory"), "doc.md") is None
         # Sandbox not touched either
         sandbox.awrite_text.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_edit_on_memo_returns_read_only_error(
+    async def test_edit_on_the_read_only_tier_returns_its_error(
         self, three_route_composite
     ):
         result = await three_route_composite.aedit_text(
-            MEMO_PREFIX + "doc.md", "old", "new"
+            READ_ONLY_PREFIX + "doc.md", "old", "new"
         )
         assert result["success"] is False
-        assert "memo panel" in result["error"].lower()
+        assert READ_ONLY_ERROR in result["error"]
 
     @pytest.mark.asyncio
-    async def test_read_on_memo_hits_memo_namespace(
+    async def test_read_on_the_read_only_tier_hits_its_namespace(
         self, three_route_composite, store
     ):
         # Server-side write to seed (bypasses the read_only flag).
         await store.aput(
-            ("user_abc", "memos"),
+            READ_ONLY_NAMESPACE,
             "q1-thesis.md",
             {
-                "content": "memo body",
+                "content": "kept body",
                 "encoding": "utf-8",
                 "created_at": "2026-04-24T10:00:00Z",
                 "modified_at": "2026-04-24T10:00:00Z",
             },
         )
-        content = await three_route_composite.aread_text(MEMO_PREFIX + "q1-thesis.md")
-        assert content == "memo body"
+        content = await three_route_composite.aread_text(READ_ONLY_PREFIX + "q1-thesis.md")
+        assert content == "kept body"
 
     @pytest.mark.asyncio
     async def test_write_outside_all_routes_goes_to_sandbox(
@@ -334,22 +338,22 @@ class TestThreeRouteBoundary:
             f"{WORKING_DIR}/work/scratch.md", "just sandbox"
         )
         sandbox.awrite_text.assert_awaited_once()
-        # Neither memory nor memo namespace touched
+        # Neither store namespace touched
         assert await store.aget(("user_abc", "memory"), "scratch.md") is None
-        assert await store.aget(("user_abc", "memos"), "scratch.md") is None
+        assert await store.aget(READ_ONLY_NAMESPACE, "scratch.md") is None
 
     @pytest.mark.asyncio
-    async def test_glob_at_user_prefix_sees_memory_and_memo(
+    async def test_glob_at_user_prefix_sees_both_tiers(
         self, three_route_composite, store
     ):
         # Seed memory
         await three_route_composite.awrite_text(USER_PREFIX + "m.md", "memory entry")
-        # Seed memo (direct store put bypasses read-only)
+        # Seed the read-only tier (direct store put bypasses read-only)
         await store.aput(
-            ("user_abc", "memos"),
+            READ_ONLY_NAMESPACE,
             "p.md",
             {
-                "content": "memo entry",
+                "content": "kept entry",
                 "encoding": "utf-8",
                 "created_at": "2026-04-24T10:00:00Z",
                 "modified_at": "2026-04-24T10:00:00Z",
@@ -359,19 +363,19 @@ class TestThreeRouteBoundary:
             "*.md", "/home/workspace/.agents/user"
         )
         assert USER_PREFIX + "m.md" in matches
-        assert MEMO_PREFIX + "p.md" in matches
+        assert READ_ONLY_PREFIX + "p.md" in matches
 
     @pytest.mark.asyncio
     async def test_similar_prefix_no_false_match(
         self, three_route_composite, store, sandbox
     ):
-        # `.agents/user/memory/x.md` MUST NOT be routed to memo even though
-        # "memo" starts the same as "memory". Regression guard for prefix matching.
+        # `.agents/user/memory/x.md` MUST NOT be routed to `mem` even though
+        # "mem" starts the same as "memory". Regression guard for prefix matching.
         await three_route_composite.awrite_text(
             USER_PREFIX + "nested.md", "still memory"
         )
         assert await store.aget(("user_abc", "memory"), "nested.md") is not None
-        assert await store.aget(("user_abc", "memos"), "nested.md") is None
+        assert await store.aget(READ_ONLY_NAMESPACE, "nested.md") is None
 
 
 WORKFLOW_PREFIX = "/home/workspace/.agents/workflows/"
@@ -381,7 +385,7 @@ class TestMountTraversalGuard:
     """`..` must not walk a mounted path back out into the sandbox FS.
 
     The guard used to name the memory tiers literally, so every later mount
-    (memo, workflows, profile) escaped silently.
+    (workflows, profile) escaped silently.
     """
 
     @pytest.fixture
@@ -467,14 +471,14 @@ class TestMountTraversalGuard:
         assert await store.aget(("user_abc", "memory"), "note.md") is None
 
     @pytest.mark.asyncio
-    async def test_traversal_write_to_memo_keeps_its_read_only_refusal(
+    async def test_traversal_write_to_the_read_only_tier_keeps_its_refusal(
         self, three_route_composite, sandbox
     ):
         """The read-only tier must not be talked out of its refusal by a `..`
         — that turned a raised error into a plain `True`."""
         with pytest.raises(ValueError, match="Path traversal"):
             await three_route_composite.awrite_text(
-                "work/../.agents/user/memo/doc.md", "agent tried"
+                "work/../.agents/user/mem/doc.md", "agent tried"
             )
         sandbox.awrite_text.assert_not_awaited()
 

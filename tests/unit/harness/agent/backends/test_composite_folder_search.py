@@ -1,6 +1,6 @@
 """Glob and Grep from the turn's own folder reach the store routes as files.
 
-A turn runs in its workspace's folder, but the user tier -- memory, memo,
+A turn runs in its workspace's folder, but the user tier -- memory,
 workflows, profile, automations -- is mounted at the computer root, and a
 relative name such as ``.agents/user/profile/preference.json`` folds onto it.
 A search from the folder has to treat those files as files at that name:
@@ -84,7 +84,6 @@ def _profile_files() -> set[str]:
 
 AUTOMATIONS = f"{ROOT}/.agents/user/automations/"
 USER_MEMORY = f"{ROOT}/.agents/user/memory/memory.md"
-MEMO = f"{ROOT}/.agents/user/memo/q1-thesis.md"
 WORKFLOW = f"{ROOT}/.agents/workflows/brief.js"
 WORKSPACE_MEMORY_ROOT = f"{FOLDER}/.agents/memory/"
 WORKSPACE_MEMORY = f"{WORKSPACE_MEMORY_ROOT}memory.md"
@@ -206,7 +205,6 @@ def _composite(sandbox, store, folder_name: str | None, root: str = ROOT):
     """Every route mounted over ``sandbox``, the turn's folder being
     ``folder_name`` under the computer root, or the root itself for None."""
     store.put((USER, "memory"), "memory.md", _envelope("Prefers ZEPH over MSFT."))
-    store.put((USER, "memos"), "q1-thesis.md", _envelope("Q1 thesis."))
     store.put(workflow_namespace(USER), "brief.js", _envelope("// morning brief"))
     store.put(
         (USER, "workspaces", WORKSPACE, "memory"), "memory.md", _envelope("Home notes.")
@@ -216,7 +214,6 @@ def _composite(sandbox, store, folder_name: str | None, root: str = ROOT):
         gates=IdentityGates(
             user_memory=True,
             workspace_memory=True,
-            memo=True,
             user_data=True,
             workflow=True,
             workflow_fs=True,
@@ -287,7 +284,7 @@ class TestGlobFromTheFolder:
         self, files
     ):
         spellings = _computer_routes(files)
-        assert {".agents/user/memory", ".agents/user/memo", ".agents/workflows"} <= set(
+        assert {".agents/user/memory", ".agents/workflows"} <= set(
             spellings
         )
         for spelled in spellings:
@@ -312,7 +309,7 @@ class TestGlobFromTheFolder:
     async def test_a_pattern_from_a_parent_spells_the_rest(self, files):
         assert set(await _glob(files, "profile/*", ".agents/user")) == _profile_files()
         assert await _glob(files, "memory/*", ".agents/user") == [USER_MEMORY]
-        assert await _glob(files, "user/memo/*", ".agents") == [MEMO]
+        assert await _glob(files, "user/memory/*", ".agents") == [USER_MEMORY]
 
     @pytest.mark.asyncio
     async def test_the_computer_root_spells_from_the_root(self, files):
@@ -355,7 +352,7 @@ class TestGlobFromTheFolder:
         found = await _glob(files, "*.md")
 
         assert {ON_DISK, WORKSPACE_MEMORY} <= set(found)
-        assert not {USER_MEMORY, MEMO, f"{PROFILE}README.md"} & set(found)
+        assert not {USER_MEMORY, f"{PROFILE}README.md"} & set(found)
 
 
 class TestGlobReachesNothingElse:
@@ -953,8 +950,8 @@ class TestGlobInsideARoute:
         assert await _glob(files, "*", path) == []
 
 
-# What a Grep for ZEPH or the memo's text finds below `.agents/user`.
-USER_TIER_HITS = ROUTE_HITS | {MEMO}
+# What a Grep for ZEPH finds below `.agents/user`.
+USER_TIER_HITS = ROUTE_HITS
 PREFERENCE = f"{PROFILE}preference.json"
 DAILY_BRIEF = f"{AUTOMATIONS}daily-brief.json"
 
@@ -970,7 +967,7 @@ class TestGrepFilterAsRgReadsIt:
     @pytest.mark.parametrize(
         ("glob", "found"),
         [
-            ("!*.json", {USER_MEMORY, MEMO}),
+            ("!*.json", {USER_MEMORY}),
             ("!*.md", {PREFERENCE, DAILY_BRIEF}),
             ("!memory", USER_TIER_HITS - {USER_MEMORY}),
             ("!memory/", USER_TIER_HITS - {USER_MEMORY}),
@@ -980,8 +977,8 @@ class TestGrepFilterAsRgReadsIt:
             ("!memory.md/", USER_TIER_HITS),
             ("!", set()),
             ("*.{md,json}", USER_TIER_HITS),
-            ("{preference.json,.agents/user/memo/*}", {MEMO}),
-            (".agents/user/{memo,memory}/*", {MEMO, USER_MEMORY}),
+            ("{preference.json,.agents/user/memory/*}", {USER_MEMORY}),
+            (".agents/user/{profile,memory}/*", {PREFERENCE, USER_MEMORY}),
             ("[^p]*.json", {DAILY_BRIEF}),
             ("[!p]*.json", {DAILY_BRIEF}),
             ("{,d}*.json", {DAILY_BRIEF}),
@@ -996,7 +993,7 @@ class TestGrepFilterAsRgReadsIt:
         empty alternative is no alternative, a ``}`` outside braces is
         dropped, and a ``#`` comment is no filter, as rg reads them."""
         assert (
-            set(await _grep(files, "ZEPH|Q1 thesis", ".agents/user", glob=glob))
+            set(await _grep(files, "ZEPH", ".agents/user", glob=glob))
             == found
         )
 
@@ -1122,7 +1119,7 @@ class TestGrepFilterTokensAsRg14:
     async def test_route_files_meet_it_as_rg_14_does(self, files, glob, found):
         """Checked against ripgrep 14.1.0; the ones 15 reads otherwise sit
         here rather than in the on-disk table."""
-        hits = await _grep(files, "ZEPH|Q1 thesis", ".agents/user", glob=glob)
+        hits = await _grep(files, "ZEPH", ".agents/user", glob=glob)
 
         assert set(hits) == found
 
@@ -1137,20 +1134,20 @@ class TestGrepTypeAsRg:
         ("file_type", "glob", "found"),
         [
             ("json", None, {PREFERENCE, DAILY_BRIEF}),
-            ("md", None, {USER_MEMORY, MEMO}),
+            ("md", None, {USER_MEMORY}),
             ("all", None, USER_TIER_HITS),
             ("make", None, set()),
-            ("json", "*.md", {USER_MEMORY, MEMO}),
+            ("json", "*.md", {USER_MEMORY}),
             ("json", "!*.md", {PREFERENCE, DAILY_BRIEF}),
             ("json", "!*.json", set()),
-            ("md", "!preference.json", {USER_MEMORY, MEMO}),
+            ("md", "!preference.json", {USER_MEMORY}),
         ],
     )
     async def test_route_files_meet_it_as_files_on_disk(
         self, files, route_greps, file_type, glob, found
     ):
         hits = await _grep(
-            files, "ZEPH|Q1 thesis", ".agents/user", glob=glob, type=file_type
+            files, "ZEPH", ".agents/user", glob=glob, type=file_type
         )
 
         assert set(hits) == found
@@ -1379,7 +1376,7 @@ class TestMatchingTakesPolynomialTime:
         draw = random.Random(1)
         for i in range(300):
             name = "".join(draw.choice(letters[:13]) for _ in range(40))
-            store.put((USER, "memos"), f"{name}-{i:03d}.md", _envelope("ZEPH"))
+            store.put((USER, "memory"), f"{name}-{i:03d}.md", _envelope("ZEPH"))
         firsts, lasts = letters[:10], letters[-10:]
         alternatives = [
             f"**/*{a}*{b}*{c}*" for a in firsts for b in firsts for c in lasts
@@ -1387,7 +1384,7 @@ class TestMatchingTakesPolynomialTime:
         glob = "{" + ",".join([*alternatives, "**/*-1*"]) + "}"
 
         started = time.perf_counter()
-        found = await _grep(files, "ZEPH", ".agents/user/memo", glob=glob)
+        found = await _grep(files, "ZEPH", ".agents/user/memory", glob=glob)
 
         assert time.perf_counter() - started < 1.0
         assert len(found) == 100
@@ -1428,9 +1425,9 @@ class TestMatchingTakesPolynomialTime:
         # so the route's files hold one line and its own grep stays out of
         # the time measured.
         for name in names:
-            store.put((USER, "memos"), name, _envelope("ZEPH"))
+            store.put((USER, "memory"), name, _envelope("ZEPH"))
         sandbox.agrep_rich.return_value = [
-            GrepLine(f"{MEMO_ROOT}{name}:{number}:ZEPH", f"{MEMO_ROOT}{name}")
+            GrepLine(f"{MEMORY_ROOT}{name}:{number}:ZEPH", f"{MEMORY_ROOT}{name}")
             for name in names
             for number in range(1, lines + 1)
         ]
@@ -1440,16 +1437,16 @@ class TestMatchingTakesPolynomialTime:
 
         assert time.perf_counter() - started < 3.0
         assert [line.path for line in found[: len(names) * lines]] == [
-            f"{MEMO_ROOT}{name}" for name in names for _ in range(lines)
+            f"{MEMORY_ROOT}{name}" for name in names for _ in range(lines)
         ]
         assert not [
             line
             for line in found[len(names) * lines :]
-            if line.path.startswith(MEMO_ROOT)
+            if line.path.startswith(MEMORY_ROOT) and line.path != USER_MEMORY
         ]
 
 
-MEMO_ROOT = f"{ROOT}/.agents/user/memo/"
+MEMORY_ROOT = f"{ROOT}/.agents/user/memory/"
 OUTPUT_MODES = ("files_with_matches", "count", "content")
 
 
@@ -1484,14 +1481,14 @@ class TestGrepNamesAFileByItsWholeName:
     NAMES = ("Q1: thesis.md", "notes", "notes-old.md", "notes-1-x.md")
 
     @pytest.fixture
-    def memos(self, store) -> list[str]:
+    def named_files(self, store) -> list[str]:
         for name in self.NAMES:
-            store.put((USER, "memos"), name, _envelope("a\nZEPH"))
-        return [f"{MEMO_ROOT}{name}" for name in self.NAMES]
+            store.put((USER, "memory"), name, _envelope("a\nZEPH"))
+        return [f"{MEMORY_ROOT}{name}" for name in self.NAMES]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("output_mode", OUTPUT_MODES)
-    @pytest.mark.parametrize("path", [".agents/user/memo", ".agents/user"])
+    @pytest.mark.parametrize("path", [".agents/user/memory", ".agents/user"])
     @pytest.mark.parametrize(
         ("glob", "kept"),
         [
@@ -1502,12 +1499,16 @@ class TestGrepNamesAFileByItsWholeName:
         ],
     )
     async def test_a_filter_meets_the_whole_name(
-        self, files, memos, output_mode, path, glob, kept
+        self, files, named_files, output_mode, path, glob, kept
     ):
         found = await _grep(files, "ZEPH", path, output_mode=output_mode, glob=glob)
 
-        named = [hit for hit in _named(found, output_mode) if hit.startswith(MEMO_ROOT)]
-        assert sorted(named) == sorted(f"{MEMO_ROOT}{name}" for name in kept)
+        named = [
+            hit
+            for hit in _named(found, output_mode)
+            if hit.startswith(MEMORY_ROOT) and hit != USER_MEMORY
+        ]
+        assert sorted(named) == sorted(f"{MEMORY_ROOT}{name}" for name in kept)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -1515,9 +1516,9 @@ class TestGrepNamesAFileByItsWholeName:
         [(mode, True) for mode in OUTPUT_MODES] + [("content", False)],
     )
     async def test_a_file_rg_lists_is_listed_once(
-        self, files, sandbox, memos, output_mode, numbered
+        self, files, sandbox, named_files, output_mode, numbered
     ):
-        listed = [f"{MEMO_ROOT}{name}" for name in ("Q1: thesis.md", "notes-1-x.md")]
+        listed = [f"{MEMORY_ROOT}{name}" for name in ("Q1: thesis.md", "notes-1-x.md")]
         sandbox.agrep_rich.return_value = _answer(
             listed, output_mode, numbered=numbered
         )
@@ -1532,12 +1533,14 @@ class TestGrepNamesAFileByItsWholeName:
 
         named = _named(found, output_mode)
         assert named[:2] == listed
-        routed = sorted(hit for hit in named if hit.startswith(MEMO_ROOT))
-        assert routed == sorted(memos)
+        routed = sorted(
+            hit for hit in named if hit.startswith(MEMORY_ROOT) and hit != USER_MEMORY
+        )
+        assert routed == sorted(named_files)
 
     @pytest.mark.asyncio
     async def test_the_tool_prints_each_line_at_its_files_spelling(
-        self, files, sandbox, memos
+        self, files, sandbox, named_files
     ):
         own = f"{FOLDER}/q-1-a: b.md"
         sandbox.agrep_rich.return_value = [
@@ -1550,18 +1553,21 @@ class TestGrepNamesAFileByItsWholeName:
             {"pattern": "ZEPH", "output_mode": "content", "B": 1}
         )
         in_route = await grep.ainvoke(
-            {"pattern": "ZEPH", "path": ".agents/user/memo", "output_mode": "content"}
+            {"pattern": "ZEPH", "path": ".agents/user/memory", "output_mode": "content"}
         )
 
         assert printed.splitlines()[2:] == ["/q-1-a: b.md-1-a", "/q-1-a: b.md:2:ZEPH"]
         assert sorted(in_route.splitlines()[2:]) == sorted(
-            f"/.agents/user/memo/{name}:2:ZEPH" for name in self.NAMES
+            [
+                *(f"/.agents/user/memory/{name}:2:ZEPH" for name in self.NAMES),
+                "/.agents/user/memory/memory.md:1:Prefers ZEPH over MSFT.",
+            ]
         )
 
 
 class TestGrepAsksOfEachFileOnce:
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("path", [".agents/user/memo", ".agents/user"])
+    @pytest.mark.parametrize("path", [".agents/user/memory", ".agents/user"])
     async def test_every_line_of_a_file_meets_the_filter_with_it(
         self, files, store, monkeypatch, path
     ):
@@ -1576,7 +1582,7 @@ class TestGrepAsksOfEachFileOnce:
 
         monkeypatch.setattr(RgWalk, "finds", spy)
         for i in range(4):
-            store.put((USER, "memos"), f"m{i}.md", _envelope("\n".join(["ZEPH"] * 50)))
+            store.put((USER, "memory"), f"m{i}.md", _envelope("\n".join(["ZEPH"] * 50)))
 
         found = await _grep(files, "ZEPH", path, output_mode="content", glob="m?.md")
 

@@ -114,6 +114,5 @@ def test_the_reserved_path_is_refused_in_every_state_but_on():
     assert (
         drive_refusal(DriveDisk.OFF)
         == DRIVE_NOT_HERE
-        == "The Drive is not available here: it is an experiment the user turns on in "
-        "Settings, under Experiments, and it does not reach shared workspaces."
+        == "The Drive is not available here. Keep the file in the workspace."
     )
