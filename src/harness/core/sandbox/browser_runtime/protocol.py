@@ -141,7 +141,10 @@ def chrome_policy() -> dict:
     access stays gated (on by default in the pinned Chrome, whose only switch
     for it is this opt-out), and WebRTC sends nothing the proxy does not carry.
     The rest of loopback stays open, where the agent's own apps run. Nothing
-    asks to be remembered.
+    asks to be remembered. A page cannot print: Chrome's print dialog is its
+    own window over the page, which the stream never shows, and it holds every
+    click until answered. The agent's PDF goes through DevTools, which prints
+    regardless.
     """
     return {
         "URLBlocklist": [
@@ -159,6 +162,7 @@ def chrome_policy() -> dict:
         "AutofillCreditCardEnabled": False,
         "BrowserSignin": 0,
         "SyncDisabled": True,
+        "PrintingEnabled": False,
     }
 
 

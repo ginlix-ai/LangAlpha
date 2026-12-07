@@ -356,6 +356,9 @@ def _internal_package_uploads(
     for browser_file in package_files(_BROWSER_SOURCE_DIR):
         files.append((browser_file, Path(browser_protocol.PACKAGE_NAME) / browser_file.name, None))
     files.append((_BROWSER_SOURCE_DIR / "agent-browser", Path(_CLI_BIN, "agent-browser"), 0o755))
+    # Run by Chrome from its PATH (``launch.APP_LINKS``), so executable.
+    app_links = Path("app_links", "xdg-settings")
+    files.append((_BROWSER_SOURCE_DIR / app_links, Path(browser_protocol.PACKAGE_NAME) / app_links, 0o755))
     for toolset_file in package_files(TOOLSET_SOURCE_DIR):
         files.append((toolset_file, Path(TOOLSET_SOURCE_DIR.name) / toolset_file.name, None))
     cli_bundle = src_dir.parent / "cli" / "dist" / "la.mjs"

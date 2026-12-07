@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "revision": 1,
+  "revision": 2,
   "units": [
     {
       "name": "chrome-policy",
-      "version": "a41121de636c",
+      "version": "10c960d2dbf3",
       "kind": "file",
       "content": {
         "URLBlocklist": [
@@ -50,7 +50,8 @@
         "AutofillAddressEnabled": false,
         "AutofillCreditCardEnabled": false,
         "BrowserSignin": 0,
-        "SyncDisabled": true
+        "SyncDisabled": true,
+        "PrintingEnabled": false
       },
       "file": "langalpha.json",
       "mode": "0644",

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Chrome asks this whether it is the default handler for a scheme, before
+# handing a link in it to the desktop (launch.APP_LINKS).
+[ "$1" = check ] && [ "$2" = default-url-scheme-handler ] && { echo yes; exit 0; }
+exit 1

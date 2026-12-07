@@ -84,6 +84,15 @@ _ENGINE_ENV = {
     # commands, which run from elsewhere, and so restart it.
     "AGENT_BROWSER_CONFIG": str(Path(__file__).with_name("engine.json")),
 }
+# Headed Chrome hands a link in a scheme it does not serve (an app's, a phone
+# number's) to the desktop's opener, first asking in a dialog that holds every
+# click on the page until it is answered. On a screen of its own no one sees it,
+# and the stream shows only the page, so the page stops taking clicks for no
+# visible reason. Nothing there could open such a link, so the browser is told
+# it handles every scheme itself, which it answers by dropping the link, as it
+# does headless. It asks through ``xdg-settings check``, run from its PATH, and
+# finds the package's own first, which answers yes (shipped executable).
+APP_LINKS = Path(__file__).with_name("app_links")
 
 
 @dataclass(frozen=True)
@@ -171,6 +180,7 @@ class Launch:
             # The engine starts its own screen only where none is set.
             for name in _DESKTOP_DISPLAY:
                 env.pop(name, None)
+            env["PATH"] = os.pathsep.join((str(APP_LINKS), env.get("PATH", os.defpath)))
         env.update(
             {
                 # Every request goes through the proxy, loopback too, which
