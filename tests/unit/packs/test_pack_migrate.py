@@ -677,6 +677,55 @@ def test_an_unlock_failing_after_the_run_leaves_its_result_standing(monkeypatch,
             raise RuntimeError("the chain failed")
 
 
+def _moves(monkeypatch):
+    """Alembic's two commands recorded, so a chain's move is seen and not made."""
+    from alembic import command
+
+    moved = []
+    monkeypatch.setattr(command, "upgrade", lambda config, target: moved.append(("upgrade", target)))
+    monkeypatch.setattr(command, "downgrade", lambda config, target: moved.append(("downgrade", target)))
+    return moved
+
+
+def test_a_chain_moves_while_the_lock_session_is_the_one_that_took_it(monkeypatch):
+    moved = _moves(monkeypatch)
+    db = _postgres(monkeypatch, _LockConn([True], session=(41, "t41")))
+    with db.lock():
+        db.upgrade(migrate.BASE_CHAIN, "head")
+        db.downgrade(migrate.BASE_CHAIN, "-1")
+    assert moved == [("upgrade", "head"), ("downgrade", "-1")]
+
+
+@pytest.mark.parametrize("move", ["upgrade", "downgrade"])
+def test_no_chain_moves_once_the_lock_session_has_ended(monkeypatch, move):
+    """The chains run on connections of their own, so a run that lost its
+    lock session would move one beside the run that took the lock after it."""
+    moved = _moves(monkeypatch)
+    conn = _LockConn([True], session=(41, "t41"))
+    db = _postgres(monkeypatch, conn)
+    with db.lock():
+        # The connection came back as another session, which holds no lock.
+        conn.session = (58, "t58")
+        with pytest.raises(migrate.MigrateError, match="the session holding this run's lock ended"):
+            getattr(db, move)(migrate.BASE_CHAIN, "head")
+
+        def gone(statement, params=None):
+            raise OperationalError(str(statement), {}, Exception("server closed the connection"))
+
+        monkeypatch.setattr(conn, "execute", gone)
+        with pytest.raises(migrate.MigrateError, match="server closed the connection"):
+            getattr(db, move)(migrate.BASE_CHAIN, "head")
+        monkeypatch.undo()
+    assert moved == []
+
+
+def test_a_chain_moved_outside_a_run_asks_no_lock_session(monkeypatch):
+    moved = _moves(monkeypatch)
+    conn = _LockConn([True])
+    _postgres(monkeypatch, conn).upgrade(migrate.BASE_CHAIN, "head")
+    assert moved == [("upgrade", "head")] and conn.sent == []
+
+
 def test_a_run_whose_unlock_fails_exits_0(monkeypatch, capsys):
     conn = _LockConn([True], unlock_fails=True)
     db = _postgres(monkeypatch, conn)

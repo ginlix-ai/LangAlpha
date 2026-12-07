@@ -60,6 +60,11 @@ LOCK_POLL_SECONDS = 1.0
 #: How often a run waiting for the lock says who holds it.
 LOCK_REPORT_SECONDS = 30.0
 
+#: TCP keepalives on the run's own connections. The session holding the lock
+#: is quiet for as long as the chains take, and a quiet connection is what a
+#: load balancer or a NAT in front of the database drops.
+_KEEPALIVE = {"keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10, "keepalives_count": 3}
+
 #: What every connection the runner opens calls itself, so a run is told
 #: apart from the server's own sessions in ``pg_stat_activity``.
 APPLICATION_NAME = "langalpha-migrate"
@@ -541,7 +546,11 @@ class Postgres:
         from sqlalchemy.pool import NullPool
 
         self.url = _named(url)
-        self._engine = create_engine(self.url, poolclass=NullPool)
+        self._engine = create_engine(self.url, poolclass=NullPool, connect_args=dict(_KEEPALIVE))
+        #: The connection holding the run's lock and the session it took it
+        #: in, while this object holds it.
+        self._lock_conn = None
+        self._lock_session: tuple[object, ...] | None = None
 
     def applied(self, chain: Chain) -> tuple[str, ...] | None:
         from sqlalchemy import text
@@ -555,12 +564,38 @@ class Postgres:
     def upgrade(self, chain: Chain, target: str) -> None:
         from alembic import command
 
+        self._refuse_a_lost_lock(chain)
         command.upgrade(chain.config(self.url), target)
 
     def downgrade(self, chain: Chain, target: str) -> None:
         from alembic import command
 
+        self._refuse_a_lost_lock(chain)
         command.downgrade(chain.config(self.url), target)
+
+    def _refuse_a_lost_lock(self, chain: Chain) -> None:
+        """Stops a run whose lock went with its session. The chains move on
+        connections of their own, so they would carry on without it while
+        another container's run took the lock and moved the same chain."""
+        from sqlalchemy import text
+        from sqlalchemy.exc import DBAPIError
+
+        if self._lock_conn is None:
+            return
+        try:
+            # Asked who it is, not only whether it answers: a connection
+            # that dropped can come back as a new session, without the lock.
+            now = tuple(self._lock_conn.execute(text(_SESSION)).one())
+        except DBAPIError as e:
+            why = _failure(e)
+        else:
+            if now == self._lock_session:
+                return
+            why = "its connection is now another session"
+        raise MigrateError(
+            f"the session holding this run's lock ended, so another run may have started; "
+            f"stopped before the {chain.name!r} chain moved. Run it again: {why}"
+        )
 
     @contextmanager
     def _read_only(self, *, lock_timeout: str | None = None) -> Iterator[object]:
@@ -659,9 +694,11 @@ class Postgres:
                         break
             session = (os.getpid(), *conn.execute(text(_SESSION)).one())
             _HELD.set(_HELD.get() | {session})
+            self._lock_conn, self._lock_session = conn, session[1:]
             try:
                 yield
             finally:
+                self._lock_conn = self._lock_session = None
                 _HELD.set(_HELD.get() - {session})
                 try:
                     conn.execute(text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)

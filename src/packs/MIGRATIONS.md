@@ -24,7 +24,7 @@ python -m src.packs.migrate revision <pack> -m "words"   # writes the pack's nex
 ```
 
 `make migrate`, the entrypoint script (`scripts/docker_entrypoint.sh`) and the integration fixture run `upgrade`. The dev image starts through that script; the backend image carries it and the base chain, and its default command starts the server alone, so a deployment of it runs the script ahead of its command or `upgrade` as a step of its own. `SKIP_MIGRATIONS=1` leaves the script's run out.
-Every pack on disk is migrated, whether or not `config.yaml` runs it, and a run holds a Postgres advisory lock for its whole pass, so two containers starting at once take turns.
+Every pack on disk is migrated, whether or not `config.yaml` runs it, and a run holds a Postgres advisory lock for its whole pass, so two containers starting at once take turns. The lock is its session's: a run whose session ended stops before its next chain moves, since another run may hold the lock by then.
 
 `alembic upgrade head` moves the base chain alone.
 Take the base chain down with `downgrade base <rev>` rather than `alembic downgrade`: it refuses to go below a base revision that an applied pack revision requires, and names the pack downgrade to run first.
