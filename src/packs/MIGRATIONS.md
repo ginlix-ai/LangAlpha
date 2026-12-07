@@ -35,7 +35,7 @@ A revision whose downgrade can refuse defines `downgrade_refusal(bind)` beside `
 
 The server reads the base chain's version table and every pack's where it starts. It refuses to start while the base chain is behind this build's head, or a pack on disk behind its chain's head, naming `python -m src.packs.migrate upgrade`. A base chain ahead of the build only logs a warning: an older build keeps serving on a newer schema while a deploy cuts over (what reads as ahead is below). The start reads no revision file, and a deployment may migrate from an image other than the one that serves, so the base head the start holds to is `BASE_HEAD` in `src/server/services/pack_migrations.py`, which a unit test keeps equal to the chain's; a new base revision moves it. For a pack, it logs a warning and starts in two cases:
 
-- the pack's chain is unrecorded (no version table), every revision of it sets `adopts_existing`, and every table the pack declares exists: a database the base chain's history built, before its first `upgrade`;
+- the pack's chain is unrecorded (no version table, or an empty one, which stepping a chain down to base leaves), every revision of it sets `adopts_existing`, and every table the pack declares exists: a database the base chain's history built, before its first `upgrade`;
 - the pack's version table holds a revision numbered after its chain's head: a later build applied it.
 
 ## An older build on a newer database
