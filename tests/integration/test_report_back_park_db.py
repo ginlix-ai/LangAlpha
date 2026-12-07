@@ -390,9 +390,10 @@ async def _card_then_send(
     if send_took_a_step:
         await _step(graph, thread, send)
     else:
-        # A stop's teardown writes its flush on top, with no run's stamp.
+        # A stop's teardown writes its flush on top, with no run's stamp,
+        # and leaves the message channels out of it (``teardown``).
         await graph.aupdate_state(
-            {"configurable": {"thread_id": thread.id}}, {"messages": []}
+            {"configurable": {"thread_id": thread.id}}, {"structured_response": None}
         )
     await _end(thread, send, status)
     return job_id

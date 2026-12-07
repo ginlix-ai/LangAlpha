@@ -1040,6 +1040,19 @@ async def test_a_fork_whose_finalize_missed_its_steps_keeps_them(thread, db_conn
     assert await _humans(thread) == ["q0", "q2", "q3 edited"]
 
 
+@pytest.fixture(autouse=True)
+def _pause_waits(monkeypatch):
+    """The graph here never asks, so the newest checkpoint stands in for the
+    pause an answer resumes; these tests are about the branch it resumes, and
+    which cards still wait is ``test_waiting_interrupts``'s."""
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(
+        "src.server.handlers.checkpoint_handler.waiting_interrupt_ids",
+        AsyncMock(return_value={"pause"}),
+    )
+
+
 async def _answer(thread, named):
     """A HITL answer, naming the checkpoint it resumes (an API client may) or
     resuming the newest, which is the paused turn's own checkpoint."""

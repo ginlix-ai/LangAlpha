@@ -130,7 +130,7 @@ from src.server.services.turn_runtime import TurnRoute
 from .admission_gate import agent_steer_of, steer_allowed, wait_or_steer
 from .attachments import attach_request_files
 from .error_handling import handle_workflow_error
-from .agent_change import cancel_tool_calls_it_lacks, opens_afresh
+from .agent_change import cancel_tool_calls_it_lacks, opens_afresh, set_aside_card
 from src.llms.claude_code import is_claude_code_model
 from src.server.services.llm.clients import is_own_key_turn
 from src.server.services.llm.config import apply_fetch_override, resolve_llm_config
@@ -896,6 +896,16 @@ async def astream_agent_workflow(
                 thread_id,
                 user_id=user_id,
                 by_name=route.role == "chief_of_staff" and not on_claude_code,
+                claude_code=on_claude_code,
+            )
+        elif request.set_aside_card_of:
+            # A report-back past a question or approval the user left.
+            cancelled_calls = await set_aside_card(
+                agent_graph,
+                thread_id,
+                card_run_id=request.set_aside_card_of,
+                run_id=run_id,
+                user_id=user_id,
                 claude_code=on_claude_code,
             )
         # Read where the turn starts, so an edit or a regenerate is briefed

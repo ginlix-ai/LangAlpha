@@ -12,6 +12,7 @@ they match.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -235,6 +236,137 @@ async def test_a_machine_gone_a_week_releases_an_analysts_watch(machine, test_db
     assert clear["payload"]["error_wake"] is True
     assert clear["payload"]["refuse_if_pointer"] is True
     assert clear["payload"]["dispatch_gen"] == 2
+
+
+async def _held_for_thread(
+    pool, machine, hook_type: str, *, age: timedelta, payload: dict | None = None,
+    ordering_key: str | None = None, parked: bool = True,
+) -> str:
+    """A report parked for its thread (``defer_claimed_job``), or queued
+    behind one unclaimed, written ``age`` ago."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO hook_outbox (conversation_thread_id, hook_type, payload,"
+            " ordering_key, idempotency_key, status, attempts, next_retry_at, created_at)"
+            " VALUES (%s, %s, %s::jsonb, %s, %s, 'pending', %s,"
+            " CASE WHEN %s THEN 'infinity'::timestamptz END, NOW() - %s)"
+            " RETURNING hook_outbox_id::text AS id",
+            (
+                machine.thread_id, hook_type, json.dumps(payload or {}),
+                ordering_key or machine.thread_id, uuid.uuid4().hex,
+                1 if parked else 0, parked, age,
+            ),
+        )
+        return (await cur.fetchone())["id"]
+
+
+async def test_a_report_parked_for_its_thread_a_week_is_closed(machine, test_db_pool):
+    """Behind a credit pause nobody tops up no turn ends to release it: past the
+    week it is closed with what waits behind it as old, and a younger row
+    behind it comes to its executor."""
+    stale = await _held_for_thread(test_db_pool, machine, "task_report_back", age=timedelta(days=8))
+    queued_old = await _held_for_thread(
+        test_db_pool, machine, "needs_input_wake", age=timedelta(days=8), parked=False
+    )
+    queued = await _held_for_thread(
+        test_db_pool, machine, "command_report_back", age=timedelta(days=6), parked=False
+    )
+    fresh = await _held_for_thread(
+        test_db_pool, machine, "task_report_back", age=timedelta(days=6),
+        ordering_key=f"other:{machine.thread_id}",
+    )
+
+    listed = {str(r["hook_outbox_id"]) for r in await parking_db.stale_parked_reports()}
+    closed = {str(r["hook_outbox_id"]) for r in await parking_db.close_stale_parked_reports()}
+
+    assert listed == closed == {stale, queued_old}
+    assert (await _job(test_db_pool, queued_old))["status"] == "done"
+    assert (await _job(test_db_pool, fresh))["status"] == "pending"
+    claimed = {str(r["hook_outbox_id"]) for r in await ob.claim_outbox_jobs(limit=500)}
+    assert queued in claimed
+    again = {str(r["hook_outbox_id"]) for r in await parking_db.close_stale_parked_reports()}
+    assert not {stale, queued_old, queued, fresh} & again
+
+
+async def test_a_stale_report_held_by_a_turn_or_awaiting_its_computer_is_left(
+    machine, test_db_pool
+):
+    """A live turn's hold is that turn's to settle, and a report parked for
+    its computer is the lost computer sweep's, which counts the machine's
+    absence rather than the report's age."""
+    held = await _held_for_thread(
+        test_db_pool, machine, "task_report_back", age=timedelta(days=8),
+        payload={"steered_run_id": str(uuid.uuid4())},
+    )
+    away = await _held_for_thread(
+        test_db_pool, machine, "task_report_back", age=timedelta(days=8),
+        payload={ob.AWAITS_COMPUTER: machine.computer_id},
+    )
+
+    closed = {str(r["hook_outbox_id"]) for r in await parking_db.close_stale_parked_reports()}
+
+    assert not {held, away} & closed
+
+
+async def test_a_stale_report_another_transaction_has_locked_is_left_for_the_next_pass(
+    machine, test_db_pool
+):
+    """A turn's ending locks its thread's rows in its own order; the sweep
+    skips a row it holds rather than wait on it and deadlock."""
+    stale = await _held_for_thread(test_db_pool, machine, "task_report_back", age=timedelta(days=8))
+    queued = await _held_for_thread(
+        test_db_pool, machine, "command_report_back", age=timedelta(days=8), parked=False
+    )
+
+    async with test_db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "SELECT 1 FROM hook_outbox WHERE hook_outbox_id = %s FOR UPDATE", (stale,)
+        )
+        closed = await asyncio.wait_for(parking_db.close_stale_parked_reports(), timeout=10)
+        # The row behind waits for its head: closing it alone would leave the
+        # head, if the lock was a turn's ending, delivered without it.
+        assert not {stale, queued} & {str(r["hook_outbox_id"]) for r in closed}
+
+    closed = {str(r["hook_outbox_id"]) for r in await parking_db.close_stale_parked_reports()}
+    assert {stale, queued} <= closed
+
+
+async def test_a_report_parked_again_lately_is_not_stale_however_old(machine, test_db_pool):
+    """A report held up on its way (a suspension) parks for its thread long
+    after it was written; its week runs from that park."""
+    job = await _held_for_thread(
+        test_db_pool, machine, "task_report_back", age=timedelta(days=10), parked=False
+    )
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE hook_outbox SET status = 'claimed' WHERE hook_outbox_id = %s", (job,)
+        )
+    assert await parking_db.defer_claimed_job(job, attempts=0) == "pending"
+    assert (await _job(test_db_pool, job))["payload"][parking_db.PARKED_AT]
+
+    closed = {str(r["hook_outbox_id"]) for r in await parking_db.close_stale_parked_reports()}
+
+    assert job not in closed
+    assert (await _job(test_db_pool, job))["waiting"] is True
+
+
+async def test_a_stale_analyst_report_releases_its_watch(machine, test_db_pool):
+    job = await _held_for_thread(
+        test_db_pool, machine, "report_back", age=timedelta(days=8),
+        payload={**_analyst(str(uuid.uuid4())), "dispatch_gen": 3},
+    )
+
+    await parking_db.close_stale_parked_reports()
+
+    async with test_db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT ordering_key, payload FROM hook_outbox"
+            " WHERE idempotency_key = %s AND hook_type = 'watch_clear'",
+            (f"{job}:stale_clear",),
+        )
+        clear = await cur.fetchone()
+    assert clear["ordering_key"] == machine.thread_id
+    assert (clear["payload"]["error_wake"], clear["payload"]["dispatch_gen"]) == (True, 3)
 
 
 async def test_a_machine_gone_a_week_has_its_agents_steers_dropped(machine, test_db_pool):

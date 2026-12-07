@@ -1144,6 +1144,8 @@ class TestAlertSweeps:
             "close_unowed_waiting_alerts": outbox_alerts_db,
             "release_for_reachable_computers": parking_db,
             "close_for_lost_computers": parking_db,
+            "close_stale_parked_reports": parking_db,
+            "release_reports_behind_idle_cards": parking_db,
         }
         mocks = {
             "park_exhausted_jobs": AsyncMock(return_value=[]),
@@ -1152,6 +1154,8 @@ class TestAlertSweeps:
             "close_unowed_waiting_alerts": AsyncMock(return_value=[]),
             "release_for_reachable_computers": AsyncMock(return_value=[]),
             "close_for_lost_computers": AsyncMock(return_value=[]),
+            "close_stale_parked_reports": AsyncMock(return_value=[]),
+            "release_reports_behind_idle_cards": AsyncMock(return_value=[]),
             "purge_terminal_jobs": AsyncMock(return_value=0),
             "claim_outbox_jobs": AsyncMock(return_value=[]),
             **overrides,
@@ -1242,6 +1246,29 @@ class TestAlertSweeps:
                 stack.enter_context(p)
             await self._passes(drainer, 3)
         mocks["close_for_lost_computers"].assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_report_parked_for_a_turn_that_never_ends_is_closed(self):
+        """A report parked behind a credit pause nobody tops up would head its
+        thread's chain for good: the sweep closes it once a minute, and its
+        type's close followup runs as for a dead one."""
+        import contextlib
+
+        drainer = HookOutboxDrainer()
+        closed = {"hook_outbox_id": "t-1", "hook_type": "task_report_back"}
+        followup = AsyncMock()
+        mocks, patches = self._sweeps(
+            close_stale_parked_reports=AsyncMock(return_value=[closed]),
+        )
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            stack.enter_context(
+                patch.dict(hook_outbox._CLOSE_FOLLOWUPS, {"task_report_back": followup})
+            )
+            await self._passes(drainer, 3)
+        mocks["close_stale_parked_reports"].assert_awaited_once()
+        followup.assert_awaited_once_with(closed)
 
     @pytest.mark.asyncio
     async def test_the_close_runs_on_a_shorter_clock_than_the_revive(self):

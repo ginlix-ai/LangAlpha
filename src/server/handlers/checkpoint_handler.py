@@ -24,6 +24,7 @@ from src.server.utils.checkpoint_helpers import (
     build_checkpoint_config,
     get_checkpointer,
     turn_base_checkpoint_id,
+    waiting_interrupt_ids,
 )
 from src.server.utils.pg_sanitize import normalize_uuid
 from src.server.models.chat import ChatRequest
@@ -313,6 +314,11 @@ async def settle_resume_request(thread_id: str, request: ChatRequest) -> ChatReq
     after this check is caught at START, which refuses the answer if a run
     started after the horizon; read first, so no fork can fall between the
     check and the horizon.
+
+    An answer to a card no longer waiting is refused the same way: a report's
+    turn set it aside, or the user's own message went past it, and resumed
+    it would run nothing. The client reloads the chat, which shows the card
+    settled.
     """
     branch = await threads_read.get_thread_branch_read(thread_id)
     checkpointer = get_checkpointer()
@@ -323,6 +329,9 @@ async def settle_resume_request(thread_id: str, request: ChatRequest) -> ChatReq
             newest is None
             or newest.config["configurable"]["checkpoint_id"] != request.checkpoint_id
         )
+    if not stale:
+        waiting = await waiting_interrupt_ids(checkpointer, thread_id, None)
+        stale = not set(request.hitl_response or ()) <= waiting
     if stale:
         raise HTTPException(status_code=409, detail=stale_fork_detail())
     return request.model_copy(update={"resume_run_horizon": branch.run_horizon})

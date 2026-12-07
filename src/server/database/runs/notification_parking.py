@@ -4,11 +4,12 @@ behind a live or interrupted thread, and one parked while the computer its turn
 runs on cannot be reached.
 """
 
+from datetime import timedelta
 from typing import Any, Dict, List, Optional, Sequence
 
 from psycopg.rows import dict_row
 
-from src.server.contracts.status import RESTART_RESUME_TTL
+from src.server.contracts.status import INTERRUPT_REASONS_AWAITING_ANSWER, RESTART_RESUME_TTL
 from src.server.database import pool
 from src.server.database.home_stand_in import home_stand_in_could_run_sql
 from src.server.database.runs._outbox_sql import (
@@ -17,6 +18,7 @@ from src.server.database.runs._outbox_sql import (
     _park_uncounted,
     _steer_due_at_sql,
 )
+from src.server.database.runs.alerts import REPORT_HOOK_TYPES
 from src.server.database.runs.alerts import sql_list as _sql_list
 from src.server.database.runs.alerts import table as alert_table
 from src.server.database.runs.command_runs import HOOK_TYPE as COMMAND_REPORT_HOOK
@@ -31,6 +33,7 @@ from src.server.database.runs.outbox import (
     _spent_sql,
     _watch_clear_insert_sql,
 )
+from src.server.database.runs.thread_activity import TURN_END_SQL
 from src.server.database.ssh_tunnels import (
     awaited_computer_back_sql,
     computer_tunnel_lost_sql,
@@ -214,6 +217,9 @@ async def defer_claimed_job(
                                 WHEN {spent} >= %(max)s THEN NOW() ELSE completed_at
                             END,
                             payload = (payload - 'steered_run_id' - 'due_at')
+                                || CASE WHEN hook_type IN {_THREAD_REPORT_TYPES_SQL}
+                                    THEN jsonb_build_object('{PARKED_AT}', NOW())
+                                    ELSE '{{}}'::jsonb END
                                 || CASE WHEN {waits} THEN jsonb_build_object(
                                     'waited',
                                     COALESCE((payload->>'waited')::int, 0) + 1
@@ -377,6 +383,199 @@ async def close_for_lost_computers() -> List[Dict[str, Any]]:
                 )
                 return [*held, *steers, *(dict(r) for r in await cur.fetchall())]
 
+
+#: How long a report-back may wait parked for its thread before it is closed
+#: undelivered (``close_stale_parked_reports``), as long as a command's notice
+#: waits for its thread's next turn and a computer's absence is waited out.
+PARKED_REPORT_TTL_DAYS = 7
+
+
+#: Stamped on a report-back each time ``defer_claimed_job`` parks it for its
+#: thread: the stale-report sweep ages it from its last park, not from when
+#: it was written, which a report delayed on the way (a suspension) outlives.
+PARKED_AT = "parked_at"
+
+_PARKED_SQL = "o.next_retry_at IS NOT DISTINCT FROM 'infinity'::timestamptz"
+_UNHELD_SQL = f"""o.status = 'pending'
+      AND NOT (o.payload ? 'steered_run_id')
+      AND NOT (o.payload ? '{AWAITS_COMPUTER}')"""
+_PAST_TTL = "< NOW() - make_interval(days => %(days)s)"
+
+# A report-back parked for its thread past the TTL, from its last park (one
+# parked before the stamp, from when it was written).
+_STALE_HEAD_SQL = f"""o.hook_type IN {_THREAD_REPORT_TYPES_SQL}
+      AND {_PARKED_SQL} AND {_UNHELD_SQL}
+      AND COALESCE((o.payload->>'{PARKED_AT}')::timestamptz, o.created_at) {_PAST_TTL}"""
+
+# A row queued unclaimed as long: a report-back, or the wake for a question,
+# which reaching its executor would post a turn about.
+_STALE_QUEUED_SQL = f"""o.hook_type IN {_sql_list((*REPORT_HOOK_TYPES, "needs_input_wake"))}
+      AND NOT ({_PARKED_SQL}) AND {_UNHELD_SQL}
+      AND o.created_at {_PAST_TTL}"""
+
+# ``o`` waits behind the head ``h`` on its chain.
+_BEHIND_SQL = (
+    "h.ordering_key = o.ordering_key"
+    " AND (h.created_at, h.hook_outbox_id) < (o.created_at, o.hook_outbox_id)"
+)
+
+# The stale heads, and the stale rows queued behind one of them.
+_STALE_REPORTS_SQL = f"""
+WITH heads AS (
+    SELECT o.hook_outbox_id, o.ordering_key, o.created_at
+    FROM hook_outbox o
+    WHERE {_STALE_HEAD_SQL}
+)
+SELECT o.hook_outbox_id, o.hook_type, o.created_at,
+       o.hook_outbox_id IN (SELECT hook_outbox_id FROM heads) AS head
+FROM hook_outbox o
+WHERE o.hook_outbox_id IN (SELECT hook_outbox_id FROM heads)
+   OR ({_STALE_QUEUED_SQL}
+       AND EXISTS (SELECT 1 FROM heads h WHERE {_BEHIND_SQL}))
+"""
+
+_CLOSE_SET_SQL = "SET status = 'done', completed_at = NOW(), next_retry_at = NULL"
+
+
+async def stale_parked_reports(ttl_days: int = PARKED_REPORT_TTL_DAYS) -> List[Dict[str, Any]]:
+    """The rows ``close_stale_parked_reports`` would close now."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(_STALE_REPORTS_SQL, {"days": ttl_days})
+            return [dict(r) for r in await cur.fetchall()]
+
+
+async def close_stale_parked_reports(ttl_days: int = PARKED_REPORT_TTL_DAYS) -> List[Dict[str, Any]]:
+    """Close the report-backs parked for their thread past ``ttl_days``, and
+    what waits behind one as old, as not owed; the rows closed. Nothing else
+    ends them (a credit pause nobody tops up, an order card, a thread nobody
+    opens again), and each holds every later notification on its chain.
+
+    Each row is checked again once locked, so a claim, hold, release or new
+    park since leaves it, and a row behind closes only with a head this
+    statement closed. A locked row waits for the next pass, so every worker
+    may run this and a turn's ending, which locks its rows in its own order,
+    never deadlocks against it.
+    """
+    clears = _watch_clear_insert_sql(
+        "closed", suffix="stale_clear", error_wake=True, refuse_if_pointer=True
+    )
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                WITH stale AS ({_STALE_REPORTS_SQL}),
+                locked AS (
+                    SELECT o.hook_outbox_id, s.head
+                    FROM hook_outbox o JOIN stale s USING (hook_outbox_id)
+                    FOR UPDATE OF o SKIP LOCKED
+                ),
+                heads AS (
+                    UPDATE hook_outbox o {_CLOSE_SET_SQL}
+                    FROM locked s
+                    WHERE o.hook_outbox_id = s.hook_outbox_id AND s.head
+                      AND {_STALE_HEAD_SQL}
+                    RETURNING o.*
+                ),
+                behind AS (
+                    UPDATE hook_outbox o {_CLOSE_SET_SQL}
+                    FROM locked s
+                    WHERE o.hook_outbox_id = s.hook_outbox_id AND NOT s.head
+                      AND {_STALE_QUEUED_SQL}
+                      AND EXISTS (SELECT 1 FROM heads h WHERE {_BEHIND_SQL})
+                    RETURNING o.*
+                ),
+                closed AS (SELECT * FROM heads UNION ALL SELECT * FROM behind),
+                clears AS ({clears})
+                SELECT * FROM closed
+                """,
+                {"days": ttl_days},
+            )
+            return [dict(r) for r in await cur.fetchall()]
+
+
+
+#: How long a question or approval may wait unanswered before the reports
+#: parked behind it go ahead and set it aside: past someone still reading or
+#: typing an answer. A credit pause or an order card is never set aside.
+CARD_IDLE = timedelta(minutes=10)
+
+#: Stamped on a report released past an idle card, naming the card's run: its
+#: claim sets that card aside, and the release runs once per card, so a report
+#: whose turn is then refused parks again rather than coming back every pass.
+CARD_RELEASED_FOR = "card_released_for"
+
+_PARKED_REPORT_SQL = f"o.hook_type IN {_THREAD_REPORT_TYPES_SQL} AND {_PARKED_SQL} AND {_UNHELD_SQL}"
+
+# The thread a report's turn runs on: an analyst's report is keyed on the
+# thread it reports to, as ``release_deferred_notifications`` matches it. A
+# key that is not a thread id finds no run rather than failing the sweep.
+_REPORTED_TO_SQL = (
+    "CASE WHEN o.hook_type <> 'report_back' THEN o.conversation_thread_id"
+    " WHEN o.ordering_key ~ '^[0-9a-fA-F-]{36}$' THEN o.ordering_key::uuid END"
+)
+
+
+async def release_reports_behind_idle_cards() -> List[Dict[str, Any]]:
+    """Make due the report-backs parked behind a question or approval that has
+    waited ``CARD_IDLE``; the rows released. Nothing else would: they wait for
+    a turn to end, and the card's own turn ended when it paused. An order card
+    is released too, since only its pack can tell it apart; the claim parks
+    it again (``card_to_set_aside``), once, as the stamp keeps it."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                WITH idle AS (
+                    SELECT o.hook_outbox_id, r.conversation_response_id::text AS card_run
+                    FROM hook_outbox o
+                    CROSS JOIN LATERAL (
+                        SELECT * FROM conversation_responses cr
+                        WHERE cr.conversation_thread_id = {_REPORTED_TO_SQL}
+                        ORDER BY cr.run_seq DESC
+                        LIMIT 1
+                    ) r
+                    WHERE {_PARKED_REPORT_SQL}
+                      AND r.status = 'interrupted'
+                      AND r.interrupt_reason IN {_sql_list(INTERRUPT_REASONS_AWAITING_ANSWER)}
+                      AND {TURN_END_SQL} < NOW() - %(idle)s
+                      AND (o.payload->>'{CARD_RELEASED_FOR}')
+                          IS DISTINCT FROM r.conversation_response_id::text
+                )
+                UPDATE hook_outbox o
+                SET next_retry_at = NOW(),
+                    payload = o.payload || jsonb_build_object('{CARD_RELEASED_FOR}', i.card_run)
+                FROM idle i
+                WHERE o.hook_outbox_id = i.hook_outbox_id AND {_PARKED_REPORT_SQL}
+                RETURNING o.hook_outbox_id, o.hook_type, o.conversation_thread_id
+                """,
+                {"idle": CARD_IDLE},
+            )
+            return [dict(r) for r in await cur.fetchall()]
+
+
+async def card_still_waits(thread_id: str, card_run_id: str, own_run_id: str) -> bool:
+    """Whether the card ``card_run_id`` paused on is still the last thing on
+    the thread before this turn (``own_run_id``): the user has neither
+    answered it nor moved on since the report was released for it."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT 1 FROM conversation_responses cr
+                WHERE cr.conversation_response_id = %(card)s::uuid
+                  AND cr.conversation_thread_id = %(thread)s::uuid
+                  AND cr.status = 'interrupted'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM conversation_responses later
+                      WHERE later.conversation_thread_id = cr.conversation_thread_id
+                        AND later.run_seq > cr.run_seq
+                        AND later.conversation_response_id <> %(own)s::uuid
+                  )
+                """,
+                {"card": card_run_id, "thread": thread_id, "own": own_run_id},
+            )
+            return await cur.fetchone() is not None
 
 async def list_open_notification_jobs(
     thread_id: str, hook_type: str | Sequence[str], *, limit: int = 20
