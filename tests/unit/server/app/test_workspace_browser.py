@@ -76,7 +76,7 @@ async def test_a_person_who_has_not_turned_the_browser_on_is_shown_none(start: b
         control = await _post(*CONTROL, *patches)
         navigate = await _post(*NAVIGATE, *patches)
 
-    assert view.json() == {"state": "unavailable", "url": None, "expires_in": None, "local_url": None, "native": False}
+    assert view.json() == {"state": "unavailable", "url": None, "expires_in": None, "local_url": None, "native": False, "video_url": None}
     assert control.json() == {"held": False}
     assert navigate.json() == {"done": False, "reason": "not_running"}
     acquire.assert_not_awaited()
@@ -94,7 +94,7 @@ async def test_a_stopped_computer_is_read_as_stopped_and_never_started():
 
     assert (view.status_code, view.json()) == (
         200,
-        {"state": "stopped", "url": None, "expires_in": None, "local_url": None, "native": False},
+        {"state": "stopped", "url": None, "expires_in": None, "local_url": None, "native": False, "video_url": None},
     )
     assert control.json() == {"held": False}
     assert navigate.json() == {"done": False, "reason": "not_running"}
@@ -109,7 +109,7 @@ async def test_only_a_start_acquires_and_access_is_checked_once():
     with patch.object(module, "browser_view", view):
         resp = await _post("/browser-view", {"start": True}, *patches)
 
-    assert resp.json() == {"state": "running", "url": "https://p.example.com/b/t", "expires_in": 3600, "local_url": None, "native": False}
+    assert resp.json() == {"state": "running", "url": "https://p.example.com/b/t", "expires_in": 3600, "local_url": None, "native": False, "video_url": None}
     reach.assert_awaited_once_with(WS, USER)
     acquire.assert_awaited_once_with(WS, USER, "browser_view")
     if_running.assert_not_awaited()
@@ -128,6 +128,19 @@ async def test_a_browser_the_desktop_app_hosts_is_said_to_be_native():
 
     assert resp.json()["native"] is True
     assert resp.json()["local_url"] == local
+
+
+async def test_the_video_the_machine_sends_is_passed_on():
+    patches, _, _ = _setup()
+    video_url = "https://p.example.com/b/t/video?t=1"
+    view = AsyncMock(
+        return_value=BrowserView("running", "https://p.example.com/b/t?t=1", 3600, video_url=video_url)
+    )
+
+    with patch.object(module, "browser_view", view):
+        resp = await _post("/browser-view", {}, *patches)
+
+    assert resp.json()["video_url"] == video_url
 
 
 async def test_a_shared_workspaces_member_gets_a_stream_minted_for_them():
