@@ -109,6 +109,7 @@ harness.agent.parts.CallContext.agent: field #5 str | None = None
 harness.agent.parts.CallContext.can_run_la: property bool
 harness.agent.parts.CallContext.for_call: method def (self, config: Mapping[str, Any] | None) -> CallContext
 harness.agent.parts.CallContext.no_bash: field #6 tuple[str, ...] = ()
+harness.agent.parts.CallContext.platform: field #7 str | None = None
 harness.agent.parts.CallContext.run_id: field #4 str | None = None
 harness.agent.parts.CallContext.sitting: property str | None
 harness.agent.parts.CallContext.thread_id: field #2 str | None = None
