@@ -64,6 +64,7 @@ function liveTurn(...placements: Array<typeof FALLBACK | null>): MessageRecord[]
     setMessages,
     queueMessages: setMessages,
     flushMessages: vi.fn(),
+    setTurnStatus: vi.fn(),
     lastEventIdRef: { current: null },
     threadIdRef: { current: 'thread-1' },
     threadId: 'thread-1',

@@ -268,12 +268,17 @@ function restoreComputerLists(queryClient: QueryClient, snapshot: ReturnType<typ
   for (const [key, data] of snapshot ?? []) queryClient.setQueryData(key, data);
 }
 
-export function useComputerActions() {
-  const { t } = useTranslation();
-  const queryClient = useQueryClient();
+/** True while `mutation` is running for the machine `computerId`: one
+ *  instance serves every machine a surface lists. */
+export function pendingFor(mutation: { isPending: boolean; variables?: { computerId: string } }, computerId: string): boolean {
+  return mutation.isPending && mutation.variables?.computerId === computerId;
+}
 
+/** Start and stop, for a surface that offers nothing else. */
+function usePowerMutation() {
+  const queryClient = useQueryClient();
   // Start is lazy: the 202 says 'starting' and the status stream reports the rest.
-  const power = useMutation({
+  return useMutation({
     mutationFn: ({ computerId, action }: { computerId: string; action: PowerAction }) =>
       action === 'start' ? startComputer(computerId, { lazy: true }) : stopComputer(computerId),
     onSuccess: (res) => {
@@ -285,6 +290,28 @@ export function useComputerActions() {
       invalidateMachineStorage(queryClient, res.computer_id);
     },
   });
+}
+
+/** One machine's Start and Stop, busy only while its own call runs, with
+ *  the last call's refusal for the surface to say. */
+export function useMachinePower(computerId: string): {
+  powerBusy: boolean;
+  power: (action: PowerAction) => void;
+  error: unknown;
+} {
+  const power = usePowerMutation();
+  return {
+    powerBusy: pendingFor(power, computerId),
+    power: (action) => power.mutate({ computerId, action }),
+    // The hook outlives a change of computer, as when the workspace moves.
+    error: power.variables?.computerId === computerId ? power.error : null,
+  };
+}
+
+export function useComputerActions() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const power = usePowerMutation();
 
   const rename = useMutation({
     mutationFn: ({ computerId, name }: { computerId: string; name: string }) => renameComputer(computerId, name),

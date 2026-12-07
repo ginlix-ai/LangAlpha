@@ -209,8 +209,8 @@ def calculate_infrastructure_credits(
 
         # Map tool name to service name. Depth-qualified keys share a service
         # with the bare key, so accumulate instead of overwriting.
-        service_name = _map_tool_to_service(tool_name)
-        prior = services.get(service_name, {})
+        service = service_name(tool_name)
+        prior = services.get(service, {})
 
         # Build service entry
         service_entry = {
@@ -231,7 +231,7 @@ def calculate_infrastructure_credits(
         elif "credits_per_op" in pricing:
             service_entry["credits_per_op"] = pricing["credits_per_op"]
 
-        services[service_name] = service_entry
+        services[service] = service_entry
 
     return {
         "total_credits": round(total_credits, 6),
@@ -239,18 +239,12 @@ def calculate_infrastructure_credits(
     }
 
 
-def _map_tool_to_service(tool_name: str) -> str:
-    """
-    Map tool class names to user-friendly service names.
+def service_name(tool_name: str) -> str:
+    """The service name a usage row's ``infrastructure_usage`` counts a
+    tracking name under ("TavilySearchTool" -> "tavily_search").
 
     Depth-qualified tracking keys ("TavilySearchTool:deep") map to the same
     service as their bare base key, preserving analytics continuity.
-
-    Args:
-        tool_name: Tool class name (e.g., "TavilySearchTool")
-
-    Returns:
-        Service name (e.g., "tavily_search")
     """
     base_name = tool_name.split(":", 1)[0]
     return TOOL_TO_SERVICE_MAPPING.get(base_name, base_name.lower())
@@ -285,22 +279,22 @@ def format_infrastructure_usage(tool_usage: Dict[str, int]) -> Dict[str, Any]:
         if count <= 0:
             continue
 
-        service_name = _map_tool_to_service(tool_name)
+        service = service_name(tool_name)
         pricing = INFRASTRUCTURE_PRICING.get(tool_name, {})
 
-        prior = services.get(service_name, {})
+        prior = services.get(service, {})
         service_entry = {"count": count + prior.get("count", 0)}
 
         # Add metadata from pricing (the depth name for search providers).
         # On the rare multi-depth collision, the largest individual count's
         # type wins regardless of iteration order.
-        if "search_type" in pricing and count > typed_max.get(service_name, 0):
+        if "search_type" in pricing and count > typed_max.get(service, 0):
             service_entry["type"] = pricing["search_type"]
-            typed_max[service_name] = count
+            typed_max[service] = count
         elif "type" in prior:
             service_entry["type"] = prior["type"]
 
-        services[service_name] = service_entry
+        services[service] = service_entry
 
     return {"services": services}
 
@@ -321,8 +315,8 @@ if __name__ == "__main__":
     print("Infrastructure Credits Calculation:")
     print(f"Total Credits: {result['total_credits']}")
     print("\nBreakdown by Service:")
-    for service_name, service_data in result['services'].items():
-        print(f"  {service_name}: {service_data}")
+    for service, service_data in result['services'].items():
+        print(f"  {service}: {service_data}")
 
     # Format for database storage
     formatted = format_infrastructure_usage(tool_usage)

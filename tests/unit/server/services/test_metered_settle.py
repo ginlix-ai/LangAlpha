@@ -106,6 +106,27 @@ async def test_a_call_with_no_thread_is_charged_to_the_starting_thread_in_the_ta
     assert all(c.kwargs["conn"] is conn for c in write.await_args_list)
 
 
+@pytest.mark.asyncio
+async def test_each_vendor_unit_is_charged_on_a_row_of_its_own():
+    """A thread's usage reads a paid row's credits as one service's, so a
+    charge spanning two vendors' units writes one row for each."""
+    conn = object()
+    write = AsyncMock(return_value=True)
+    with (
+        patch.object(metered_charges, "_units", lambda rows: {"ACredits": 3, "BCredits": 2, "C": 0}),
+        patch("src.server.services.persistence.usage.persist_between_turns", new=write),
+    ):
+        await metered_charges._charge(conn, USER, "thread", "ws", [{}])
+
+    assert [c.kwargs["tool_usage"] for c in write.await_args_list] == [
+        {"ACredits": 3}, {"BCredits": 2},
+    ]
+    assert all(
+        c.kwargs["verb"] == metered_charges.PAID_DATA_CALLS and c.kwargs["conn"] is conn
+        for c in write.await_args_list
+    )
+
+
 # ---------------------------------------------------------------------------
 # Admission: what a call is held at, and whether the hold outlives a cancel
 # ---------------------------------------------------------------------------

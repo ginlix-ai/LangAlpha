@@ -919,6 +919,72 @@
     "membersOnlyBody": "Sign in with your organization account to open it."
   },
   "chat": {
+    "statusBar": {
+      "computer": "Computer: {{name}}",
+      "computerPanel": "This thread's computer",
+      "computerNote": "This thread's commands, files and browser run here.",
+      "computerDetails": "Details",
+      "usage": "What this thread has used",
+      "tokens": "{{amount}} tokens",
+      "starting": "Starting workspace",
+      "restoring": "Restoring from storage"
+    },
+    "usagePanel": {
+      "tokens": "tokens",
+      "cacheHit": "{{percent}} cache hit",
+      "runningNote": "The turn under way is added once it ends.",
+      "loading": "Loading usage",
+      "failed": "Couldn't read this thread's usage.",
+      "parts": {
+        "cached": "Cached",
+        "cache_write": "Cache write",
+        "input": "Input",
+        "output": "Output"
+      },
+      "paidBy": "Paid by",
+      "estimate": "≈ {{amount}}",
+      "estimateNote": "Billed by your provider, not {{brand}}. ≈ is the API list price.",
+      "charged": "Charged",
+      "spent": "Spent",
+      "listValue": "Est. API value",
+      "credits": "{{amount}} credits",
+      "spentAmount": "{{amount}} spent",
+      "chargedAmount": "{{amount}} charged",
+      "view": "Usage view",
+      "breakdown": "Breakdown",
+      "subagents": "Subagents",
+      "empty": "Nothing used yet.",
+      "subagent": "Subagent",
+      "sections": {
+        "credits": "{{brand}} credits",
+        "serverKey": "Server keys",
+        "ownKeys": "Your keys",
+        "plans": "Your plans",
+        "members": "Other members",
+        "tools": "Web search and fetch"
+      },
+      "payers": {
+        "oauth": "Your plan",
+        "mixed": "Several payers"
+      },
+      "models": "Models",
+      "calls_one": "{{count}} call",
+      "calls_other": "{{count}} calls",
+      "toolKinds": {
+        "search": "Web searches",
+        "pages": "Pages read",
+        "images": "Image searches",
+        "research": "Research runs",
+        "other": "Other"
+      },
+      "dataTools": {
+        "alexandria_library_read": "Data catalog reads",
+        "firecrawl_scrape": "Scrapes",
+        "firecrawl_search": "Searches",
+        "firecrawl_crawl": "Crawls",
+        "firecrawl_map": "Site maps"
+      }
+    },
     "contextPanel": {
       "trigger": "Context window, {{percent}} used",
       "triggerDue": "Context window, {{percent}} used. Earlier messages will be summarized before your next one.",
@@ -927,12 +993,8 @@
       "title": "Context",
       "used": "{{used}} / {{threshold}} used ({{percent}})",
       "compacted": "Compacted · counted at the next reply",
+      "lastCached": "Read from cache, last reply",
       "compactAt": "Compact at",
-      "thread": "This thread",
-      "input": "Input",
-      "output": "Output",
-      "cacheHitRate": "Cache hit rate",
-      "lastCall": "last call {{percent}}",
       "counting": "Counting context",
       "computerStopped": "Breakdown is available while the computer is running.",
       "parts": {
@@ -1498,7 +1560,6 @@
     "skip": "Skip",
     "workspaceStarting": "Starting workspace...",
     "workspaceRestoring": "Restoring workspace from storage, this usually takes about 60 seconds...",
-    "workspaceStateHelp": "Why is this taking a while?",
     "workspaceStateStartingTitle": "Starting your sandbox",
     "workspaceStateStartingBody": "Your sandbox is being reconnected. It typically takes a few seconds. Your files and conversation history are preserved.",
     "workspaceStateArchivedTitle": "Restoring from cold storage",

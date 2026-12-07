@@ -377,13 +377,16 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       return;
     }
 
-    // turn_placement: a Home turn running on the user's cloud computer while
-    // the machine Home lives on can't be reached. Put on the row the turn
-    // answers, where a replay puts it from the turn's metadata. A retry back
-    // on Home sends null, which takes its first attempt's off.
+    // turn_placement: where a Home turn runs, the user's cloud computer while
+    // the machine Home lives on can't be reached, or null for its own. Kept
+    // as the turn's status, which the composer's computer reads while the
+    // turn runs, and put on the row the turn answers, where a replay puts it
+    // from the turn's metadata; a retry back on Home's own takes its first
+    // attempt's off that row.
     if (eventType === 'turn_placement') {
       const fallback = event.home_fallback === null ? null : readHomeFallback(event.home_fallback);
       if (fallback || event.home_fallback === null) {
+        rt.setTurnStatus({ homeStandIn: fallback ? fallback.cloud_computer_id : null });
         setMessagesForHandlers((prev) => stampHomeFallback(prev, assistantMessageId, fallback));
       }
       return;

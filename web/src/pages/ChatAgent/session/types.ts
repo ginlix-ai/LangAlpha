@@ -132,6 +132,10 @@ export interface TurnStatus {
   workspaceStarting: false | 'starting' | 'archived';
   turnHeld: string | null;
   cliQueue: CliQueueWait | null;
+  /** The computer a Home turn runs on, as its stream said: the cloud
+   *  computer standing in for Home's, null for Home's own, absent until the
+   *  stream says. */
+  homeStandIn?: string | null;
 }
 
 export const NO_TURN_STATUS: TurnStatus = { workspaceStarting: false, turnHeld: null, cliQueue: null };

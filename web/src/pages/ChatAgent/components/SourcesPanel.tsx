@@ -23,7 +23,7 @@ import {
 } from '@/components/ui/dialog';
 import { provenanceDisplayKey, countDedupedSources, type ProvenanceRecord } from '@/types/chat';
 import type { ProvenanceSourceType } from '@/types/sse';
-import { createFormatter, formatBytes, formatTimestamp } from '@/lib/format';
+import { formatBytes, formatCredits, formatTimestamp } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
 import { AnimatedTabs } from '@/components/ui/animated-tabs';
 import { workspaceRelativePath } from '@/pages/ChatAgent/utils/agentPaths';
@@ -72,8 +72,6 @@ const CARD_CHROME =
   'border-[color:var(--color-shell-edge,var(--color-border-muted))] bg-[color:var(--color-shell-float,var(--color-bg-card))] ' +
   'hover:border-[color:var(--color-shell-edge-hover,var(--color-border-default))] hover:bg-[color:var(--color-shell-float,var(--color-bg-elevated))] ' +
   'focus-visible:ring-2 focus-visible:ring-ring';
-
-const formatCredits = createFormatter({ maximumFractionDigits: 2 });
 
 const TERTIARY = { color: 'var(--color-text-tertiary)' as const };
 

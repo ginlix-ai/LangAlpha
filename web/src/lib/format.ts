@@ -333,3 +333,22 @@ export function formatTokenPrice(value: number, locale: string): string {
   }
   return (value < 1 || !Number.isInteger(value) ? usdCents : usdWhole)(value, locale);
 }
+
+const twoDecimals = createFormatter({ maximumFractionDigits: 2 });
+
+/** A spend in USD, in cents. Under a cent it reads "<$0.01" rather than a
+ *  zero, which would say the work was free. */
+export function formatSpendUsd(value: number, locale: string): string {
+  if (value > 0 && value < 0.01) return `<${usdCents(0.01, locale)}`;
+  return usdCents(value, locale);
+}
+
+/** A count of credits: decimals only while they are a visible share of it,
+ *  compact once the digits stop being read one by one. Under a hundredth it
+ *  reads "<0.01" rather than a zero, as a spend does. */
+export function formatCredits(value: number, locale: string): string {
+  if (value >= 10_000) return compactNumber(value, locale);
+  if (value >= 10) return integer(value, locale);
+  if (value > 0 && value < 0.01) return `<${twoDecimals(0.01, locale)}`;
+  return twoDecimals(value, locale);
+}
