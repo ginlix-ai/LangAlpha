@@ -9,15 +9,13 @@ with nothing to negotiate.
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import os
 import socket
 import struct
 from urllib.parse import urlsplit
 
-_ACCEPT_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-_TEXT, _CLOSE, _PING, _PONG = 0x1, 0x8, 0x9, 0xA
+from .websocket import CLOSE, PING, PONG, TEXT, accept_key, frame, masked
 
 
 class DevToolsError(Exception):
@@ -48,7 +46,7 @@ class DevTools:
 
     def close(self) -> None:
         try:
-            self._send(_CLOSE, b"")
+            self._send(CLOSE, b"")
         except OSError:
             pass
         self._sock.close()
@@ -57,7 +55,7 @@ class DevTools:
         """Chrome's result for *method*, or ``DevToolsError`` with its message."""
         self._next_id += 1
         call_id = self._next_id
-        self._send(_TEXT, json.dumps({"id": call_id, "method": method, "params": params or {}}).encode())
+        self._send(TEXT, json.dumps({"id": call_id, "method": method, "params": params or {}}).encode())
         while True:
             message = json.loads(self._message())
             if message.get("id") != call_id:
@@ -91,7 +89,7 @@ class DevTools:
         status, _, rest = head.partition(b"\r\n")
         if b" 101 " not in status + b" ":
             raise DevToolsError("DevTools refused the connection")
-        accept = base64.b64encode(hashlib.sha1(key + _ACCEPT_GUID).digest())
+        accept = accept_key(key)
         headers = {
             name.strip().lower(): value.strip()
             for name, _, value in (line.partition(b":") for line in rest.split(b"\r\n"))
@@ -100,16 +98,7 @@ class DevTools:
             raise DevToolsError("DevTools answered as no WebSocket")
 
     def _send(self, opcode: int, payload: bytes) -> None:
-        # A client's frames are masked, whatever the server.
-        mask = os.urandom(4)
-        size = len(payload)
-        if size < 126:
-            head = struct.pack("!BB", 0x80 | opcode, 0x80 | size)
-        elif size < 1 << 16:
-            head = struct.pack("!BBH", 0x80 | opcode, 0x80 | 126, size)
-        else:
-            head = struct.pack("!BBQ", 0x80 | opcode, 0x80 | 127, size)
-        self._sock.sendall(head + mask + _masked(payload, mask))
+        self._sock.sendall(frame(opcode, payload, mask=True))
 
     def _message(self) -> bytes:
         """The next whole text message, answering pings on the way."""
@@ -125,13 +114,13 @@ class DevTools:
             mask = self._read(4) if second & 0x80 else b""
             payload = self._read(size)
             if mask:
-                payload = _masked(payload, mask)
-            if opcode == _CLOSE:
+                payload = masked(payload, mask)
+            if opcode == CLOSE:
                 raise DevToolsError("DevTools closed the connection")
-            if opcode == _PING:
-                self._send(_PONG, payload)
+            if opcode == PING:
+                self._send(PONG, payload)
                 continue
-            if opcode == _PONG:
+            if opcode == PONG:
                 continue
             parts.append(payload)
             if first & 0x80:
@@ -154,13 +143,6 @@ class DevTools:
             self._buffer += chunk
         head, _, self._buffer = self._buffer.partition(end)
         return head
-
-
-def _masked(payload: bytes, mask: bytes) -> bytes:
-    if not payload:
-        return payload
-    repeated = (mask * (len(payload) // 4 + 1))[: len(payload)]
-    return (int.from_bytes(payload, "big") ^ int.from_bytes(repeated, "big")).to_bytes(len(payload), "big")
 
 
 def page_id(info: object) -> str | None:

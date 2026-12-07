@@ -366,6 +366,42 @@ async def test_a_signed_url_gets_the_token_path_and_keeps_its_query():
 
 
 @pytest.mark.asyncio
+async def test_a_browser_the_machine_sends_as_video_is_offered_on_the_same_link():
+    """The provider's credential rides in the query, so the video keeps it."""
+    view = await browser_view(_sandbox(_status(running=True, token=TOKEN, video=True)), "ws-1", "c-1")
+    assert view.url == f"https://p.example.com/b/{TOKEN}?t=1"
+    assert view.video_url == f"https://p.example.com/b/{TOKEN}{protocol.VIDEO_SUFFIX}?t=1"
+
+
+@pytest.mark.asyncio
+async def test_a_link_with_no_query_gets_the_video_on_its_path():
+    sandbox = _sandbox(_status(running=True, token=TOKEN, video=True), url="https://p.example.com/")
+    view = await browser_view(sandbox, "ws-1", "c-1")
+    assert view.video_url == f"https://p.example.com/b/{TOKEN}{protocol.VIDEO_SUFFIX}"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        # A runtime from before the video says nothing.
+        {},
+        {"video": False},
+        {"video": "true"},
+    ],
+)
+@pytest.mark.asyncio
+async def test_no_video_unless_the_machine_says_it_sends_it(fields: dict):
+    view = await browser_view(_sandbox(_status(running=True, token=TOKEN, **fields)), "ws-1", "c-1")
+    assert view.state == "running" and view.url and view.video_url is None
+
+
+@pytest.mark.asyncio
+async def test_a_browser_that_is_not_running_offers_no_video():
+    idle = await browser_view(_sandbox(_status(video=True)), "ws-1", "c-1")
+    assert idle.state == "idle" and idle.video_url is None
+
+
+@pytest.mark.asyncio
 async def test_reading_starts_nothing_and_only_start_opens_a_browser():
     reading = _sandbox(_status())
     await browser_view(reading, "ws-1", "c-1")

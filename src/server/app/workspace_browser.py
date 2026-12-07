@@ -114,6 +114,8 @@ class BrowserViewResponse(BaseModel):
     local_url: str | None = None
     # The desktop app on the machine hosts the browser, and shows it natively.
     native: bool = False
+    # The same page as H.264 video, where the machine can send it so.
+    video_url: str | None = None
 
 
 class BrowserControlRequest(BaseModel):
@@ -326,4 +328,5 @@ async def get_browser_view(
         expires_in=view.expires_in,
         local_url=view.local_url,
         native=view.native,
+        video_url=view.video_url,
     )

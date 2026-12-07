@@ -12,6 +12,7 @@ import importlib
 import json
 import os
 import re
+import struct
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import MISSING, asdict, dataclass, fields
@@ -107,6 +108,24 @@ BRIDGE_PORT = 9224
 PROXY_PORT = 9225
 #: What a viewer's upgrade must ask for: ``<prefix><token>``.
 PATH_PREFIX = "/b/"
+#: Added to that path, the bridge serves the page as H.264 video instead of the
+#: engine's JPEG frames (``video``), where the open browser can be watched so.
+#: A binary message is one access unit: a flags byte (``VIDEO_KEY``), the
+#: capture time in microseconds as eight big-endian bytes, then the unit in
+#: Annex B, a keyframe carrying its parameter sets. Text messages are the
+#: engine's own ``tabs`` and ``url``, and ``video`` before each new encoding
+#: (its codec, size in pixels, and the page's size in CSS pixels, which input
+#: coordinates are in), ``unavailable`` before a close that means this
+#: browser cannot be watched as video, and ``beat`` each ``VIDEO_BEAT_S``. A
+#: viewer sends the engine's own input messages, and ``keyframe`` to ask for one.
+VIDEO_SUFFIX = "/video"
+#: How often the video stream says it is there: a page at rest sends nothing
+#: else, and a link that died with no close is told from it only by silence.
+#: The viewer's watch (``VIDEO_BEAT_MS``) drops the stream after three missed.
+VIDEO_BEAT_S = 10.0
+#: The head of each binary message: its flags and capture time.
+VIDEO_HEADER = struct.Struct("!BQ")
+VIDEO_KEY = 0x01
 #: What a bridge's token looks like (``secrets.token_urlsafe(32)``), so nothing
 #: else a machine prints reaches a URL's path.
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -141,7 +160,10 @@ def chrome_policy() -> dict:
     access stays gated (on by default in the pinned Chrome, whose only switch
     for it is this opt-out), and WebRTC sends nothing the proxy does not carry.
     The rest of loopback stays open, where the agent's own apps run. Nothing
-    asks to be remembered.
+    asks to be remembered. A page cannot print: Chrome's print dialog is its
+    own window over the page, which the stream never shows, and it holds every
+    click until answered. The agent's PDF goes through DevTools, which prints
+    regardless.
     """
     return {
         "URLBlocklist": [
@@ -159,18 +181,22 @@ def chrome_policy() -> dict:
         "AutofillCreditCardEnabled": False,
         "BrowserSignin": 0,
         "SyncDisabled": True,
+        "PrintingEnabled": False,
     }
 
 
 @dataclass(frozen=True)
 class StreamQuality:
     """How the stream draws the page: frames at most ``width`` by ``height``, JPEG
-    at ``jpeg``, and Chrome rendering at ``scale`` device pixels a page pixel."""
+    at ``jpeg``, and Chrome rendering at ``scale`` device pixels a page pixel.
+    As video (``VIDEO_SUFFIX``), the page is sent at its own size in device
+    pixels, at no more than ``video_kbps``."""
 
     width: int
     height: int
     jpeg: int
     scale: int = 1
+    video_kbps: int = 6000
 
 
 #: What a person can choose for a computer's live view. Measured on one CPU at
@@ -179,10 +205,10 @@ class StreamQuality:
 #: rest sends a frame only when it changes.
 StreamQualityName = Literal["light", "standard", "sharp", "retina"]
 STREAM_QUALITIES: dict[StreamQualityName, StreamQuality] = {
-    "light": StreamQuality(960, 600, 50),
-    "standard": StreamQuality(1280, 800, 70),
-    "sharp": StreamQuality(1280, 800, 85),
-    "retina": StreamQuality(2560, 1600, 70, scale=2),
+    "light": StreamQuality(960, 600, 50, video_kbps=2500),
+    "standard": StreamQuality(1280, 800, 70, video_kbps=6000),
+    "sharp": StreamQuality(1280, 800, 85, video_kbps=10000),
+    "retina": StreamQuality(2560, 1600, 70, scale=2, video_kbps=16000),
 }
 #: The sizes, in page pixels, a page takes to fit the view it is watched in
 #: (``fit``): anything outside is brought to the nearest edge. A cloud
@@ -601,7 +627,8 @@ class Status:
     browser yet that is setting one up (``install``); ``toolset``, on a cloud
     computer with no browser, which its toolset may be bringing, what that
     toolset holds, and None from a runtime that does not report it; ``host``,
-    what hosts a running browser, ``engine`` from a runtime that does not say."""
+    what hosts a running browser, ``engine`` from a runtime that does not say;
+    ``video``, a running browser the bridge can send as video (``VIDEO_SUFFIX``)."""
 
     installed: bool
     running: bool = False
@@ -612,6 +639,7 @@ class Status:
     installing: bool = False
     toolset: Optional[Toolset] = None
     host: BrowserHost = "engine"
+    video: bool = False
 
     def to_wire(self) -> dict[str, object]:
         return asdict(self)
@@ -638,6 +666,7 @@ class Status:
             installing=answer.get("installing") is True,
             toolset=_read_toolset(answer.get("toolset")),
             host="desktop" if running and answer.get("host") == "desktop" else "engine",
+            video=running and answer.get("video") is True,
         )
 
 

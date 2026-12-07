@@ -125,3 +125,9 @@ DEFAULT_DEPENDENCIES = [
     "tqdm",
     "tabulate",
 ]
+
+# Only a cloud computer's image carries these, not a machine of the person's
+# own (``_ssh_bootstrap``): PyAV, whose screen capture and libx264 send the
+# browser's live view as video (``browser_runtime/video.py``), about 130 MB.
+# Pinned: the encoder drives its API directly.
+IMAGE_DEPENDENCIES = ["av==19.0.2"]

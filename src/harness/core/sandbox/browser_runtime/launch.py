@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import signin
+from . import screen, signin
 from .engine import for_launch
 from .host import Host
 from .protocol import (
@@ -84,6 +84,15 @@ _ENGINE_ENV = {
     # commands, which run from elsewhere, and so restart it.
     "AGENT_BROWSER_CONFIG": str(Path(__file__).with_name("engine.json")),
 }
+# Headed Chrome hands a link in a scheme it does not serve (an app's, a phone
+# number's) to the desktop's opener, first asking in a dialog that holds every
+# click on the page until it is answered. On a screen of its own no one sees it,
+# and the stream shows only the page, so the page stops taking clicks for no
+# visible reason. Nothing there could open such a link, so the browser is told
+# it handles every scheme itself, which it answers by dropping the link, as it
+# does headless. It asks through ``xdg-settings check``, run from its PATH, and
+# finds the package's own first, which answers yes (shipped executable).
+APP_LINKS = Path(__file__).with_name("app_links")
 
 
 @dataclass(frozen=True)
@@ -118,6 +127,10 @@ class Launch:
     rather than starts, and empty for a Chrome: none of Chrome's launch applies
     to it, only the stream's. It is the run the browser started in, whose
     choices were delivered, so a command never reaches a run started since.
+
+    ``display`` is the runtime's own screen a browser on one of its own draws
+    on (``screen``), large enough for its page, which the video reads; empty
+    for one the engine starts, which only the JPEG stream can show.
     """
 
     user_agent: str
@@ -131,6 +144,7 @@ class Launch:
     page_height: int = 0
     agent_sized: bool = False
     attach: str = ""
+    display: str = ""
 
     @property
     def stream(self) -> StreamQuality:
@@ -143,6 +157,13 @@ class Launch:
     @property
     def host(self) -> BrowserHost:
         return "desktop" if self.attach else "engine"
+
+    @property
+    def used_past_engine(self) -> bool:
+        """Whether a person may use the page where the engine does not see
+        their input, and so would close the browser as unused: the desktop
+        app's own view, or the video read off the runtime's screen."""
+        return bool(self.attach or self.display)
 
     @property
     def on_kept_profile(self) -> bool:
@@ -171,6 +192,10 @@ class Launch:
             # The engine starts its own screen only where none is set.
             for name in _DESKTOP_DISPLAY:
                 env.pop(name, None)
+            if self.display:
+                env["DISPLAY"] = self.display
+                env["XAUTHORITY"] = screen.auth_file()
+            env["PATH"] = os.pathsep.join((str(APP_LINKS), env.get("PATH", os.defpath)))
         env.update(
             {
                 # Every request goes through the proxy, loopback too, which
@@ -238,6 +263,10 @@ class Launch:
             # computer's disk beside the person's work.
             f"--disk-cache-size={_DISK_CACHE_BYTES}",
         ]
+        if self.display:
+            # In the corner, where the screen is sized to hold the largest
+            # window from (``screen.size_for``).
+            args.append("--window-position=0,0")
         # A window on the person's screen is drawn at the screen's own scale, which
         # any other would blur for them.
         if quality.scale != 1 and not self.window:
