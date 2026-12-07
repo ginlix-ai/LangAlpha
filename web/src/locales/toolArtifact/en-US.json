@@ -94,6 +94,7 @@
     "user": "Account",
     "sendMessage": "Send Message",
     "messageTargets": "Message Targets",
+    "appCommand": "{{app}} · {{command}}",
     "scheduleWakeup": "Wakeups"
   },
   "completed": {
@@ -191,6 +192,7 @@
     "sendingTo": "sending to {{app}}...",
     "sendingMessage": "sending message...",
     "listingMessageTargets": "listing message targets...",
+    "appCommand": "running {{app}} {{command}}...",
     "processing": "processing...",
     "la": {
       "listWorkspaces": "listing workspaces...",
