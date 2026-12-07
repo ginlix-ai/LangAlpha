@@ -1,5 +1,8 @@
 # Every path on the wildcard host goes to the backend, which picks the preview
-# by the Host header before any of its routes; no app route answers there.
+# by the Host header before any of its routes and serves the app for any other
+# host. So this belongs on the app's entry point, unless the controller
+# forwards the host it routed by (README.md, "Which providers need a public
+# address").
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

@@ -6,7 +6,8 @@ metadata:
     app.kubernetes.io/component: router
 spec:
   parentRefs:
-    # Either Gateway: no app route answers on a preview host.
+    # The app's Gateway. The public one only where it forwards the host it
+    # routed by (README.md, "Which providers need a public address").
     - name: langalpha-private
   # An overlay replaces this with its own base's wildcard.
   hostnames:

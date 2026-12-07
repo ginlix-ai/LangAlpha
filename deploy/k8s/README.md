@@ -111,9 +111,20 @@ needs the four pairing paths above, which a path prefix cannot select without
 also exposing routes that act as the owner; Traefik can (see
 [Routing](#routing)), the generic manifests cannot.
 
-**The preview host** (`ingress/preview`, `gateway-api/preview`) may sit on
-either entry point: a request there is answered by the preview proxy, by the
-capability in its host name and grant, and never reaches an app route.
+**The preview host** (`ingress/preview`, `gateway-api/preview`) sends every
+path to the backend, which answers a preview by the capability in the host
+name and its grant, and passes a request for any other host on to the app. Put
+it on the app's entry point. It may sit on a public one only where the edge
+forwards the host it routed by, as Traefik and an Envoy Gateway do. An
+nginx-based controller routes by the host in an absolute request line and
+forwards the `Host` header as it was sent, so one request there is routed as
+a preview and served as the app. To check an edge, this must not answer with
+the app's JSON:
+
+```bash
+curl --request-target http://x.preview.example.net/api/v1/features \
+  -H 'Host: app.example.net' https://<the entry point's address>/
+```
 
 ## Prerequisites
 
@@ -594,8 +605,9 @@ gateway holds this database" and exits 1.
 - **A required MCP server's outage takes every backend pod out of the
   Service** until it recovers or is marked optional.
 - **The backend runs as root**, as its image does, with a writable root
-  filesystem (logs under `/app/logs`, temporary files under `/tmp`). The web
-  image runs unprivileged on a read-only filesystem.
+  filesystem (logs under `/app/logs`, temporary files under `/tmp`), no Linux
+  capabilities and no service account token. The web image runs unprivileged
+  on a read-only filesystem.
 - **`try-it-data` is not for production**: no backups, no replication, and
   Redis keeps nothing across a restart.
 - No NetworkPolicy. The backend needs egress to Postgres, Redis, your model
