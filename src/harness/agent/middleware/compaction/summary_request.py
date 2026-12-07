@@ -8,7 +8,9 @@ of its turns and each turn headed by the transcript file that holds it.
 
 from __future__ import annotations
 
+import bisect
 import logging
+import re
 from collections.abc import Callable, Sequence
 from typing import Literal, NamedTuple, cast
 
@@ -227,7 +229,7 @@ def _family(
     return _Family(prompt(kept), *no_tail_pair(no_tail), *(no_tail_pair(carried) if carried else (None, None)))
 
 
-_SUMMARY_OPEN, _SUMMARY_END = "<summary>", "</summary>"
+_SUMMARY_END = "</summary>"
 
 # The rules added for the model that holds the conversation writing the
 # summary as text, sent as the last user message of its own request. Reading
@@ -312,16 +314,163 @@ def summary_prompt(kind: SummaryKind, keeps: bool, notes: bool = False, *, carri
 DEFAULT_SUMMARY_PROMPT = summary_prompt("transcript", True)
 
 
-def finished_summary(text: str) -> str | None:
-    """The summary a model wrote to the self-summary prompt, without its tags
-    or anything it said around them, or None when it did not reach the
-    closing line."""
-    body, closed, after = text.rpartition(_SUMMARY_END)
-    # A tag mid-line with text after it is quoted, by a summary cut off later.
-    if not closed or (after.strip() and body.rsplit("\n", 1)[-1].strip()):
+# A tag with "summary" in its name, as a model may name its own wrapper
+# (`<session_summary>`); a closing one may sit in the backticks the prompt
+# shows ours in. An opening tag counts only at the start of a line, since one
+# mid-line is quoted, and no tag inside a code fence counts, since one there
+# is an example.
+_TAG_NAME = r"[A-Za-z_-]*summary[A-Za-z_-]*"
+_CLOSING_TAG = re.compile(rf"`?</({_TAG_NAME})>`?", re.IGNORECASE)
+_OPENING_TAG = re.compile(rf"^[ \t]*<({_TAG_NAME})>", re.IGNORECASE | re.MULTILINE)
+_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$", re.MULTILINE)
+
+# The stop reasons of a reply that ended on its own: Anthropic's, OpenAI's
+# chat and its Responses API's, which reports `status` and no stop reason.
+_FINISHED_STOPS = frozenset({"end_turn", "stop_sequence", "stop", "completed"})
+
+# What a finished paragraph, list item, quote or table row ends on, in any
+# script; a reply cut off mid-word ends on none of them.
+_SENTENCE_ENDS = frozenset(".!?。！？…)）]】」』\"”'’*`|")
+
+# The shortest reply taken for a summary without its closing line. A summary
+# of a context big enough to compact runs to thousands of characters (3K to
+# 37K among the ones seen without the line), and a short reply with no line
+# is more likely the model carrying on with the task than summarizing it.
+_UNCLOSED_MIN_CHARS = 1000
+
+
+def reply_stop(metadata: dict | None) -> str | None:
+    """How the provider says its reply ended, whichever key it uses for it."""
+    metadata = metadata or {}
+    return metadata.get("stop_reason") or metadata.get("finish_reason") or metadata.get("status")
+
+
+# What a reply may say around the `<summary>` tags the prompt asks for: a
+# line of preamble before, a line of sign-off after. More than that, a
+# heading or another tag means the tags enclose a section of the summary, not
+# all of it. Around a tag the model named itself nothing may stand, since a
+# line beside a section (`Do not deploy.` before `<work_summary>`) reads the
+# same as a preamble.
+_ASIDE_MAX_CHARS = 300
+_NOT_ASIDE = re.compile(r"^[ \t]*#|<[A-Za-z/]", re.MULTILINE)
+
+
+def _summary_tags(text: str) -> tuple[list[re.Match[str]], list[re.Match[str]]]:
+    """The opening and closing summary tags that count, outside code fences.
+    A fence closes, as in Markdown, only on a bare line of its own marker at
+    least as long, so a `~~~` inside a backtick fence leaves it open; a line
+    with more backticks after its opening ones is inline code, not a fence."""
+    bounds: list[int] = []
+    marker = ""
+    for line in _FENCE.finditer(text):
+        fence, rest = line.group(1), line.group(2)
+        if not marker:
+            if fence[0] == "`" and "`" in rest:
+                continue
+            marker = fence
+            bounds.append(line.start())
+        elif fence[0] == marker[0] and len(fence) >= len(marker) and not rest.strip():
+            marker = ""
+            bounds.append(line.end())
+
+    def unfenced(tag: re.Match[str]) -> bool:
+        return bisect.bisect(bounds, tag.start()) % 2 == 0
+
+    return (
+        [m for m in _OPENING_TAG.finditer(text) if unfenced(m)],
+        [m for m in _CLOSING_TAG.finditer(text) if unfenced(m)],
+    )
+
+
+def _name(tag: re.Match[str]) -> str:
+    return tag.group(1).lower()
+
+
+def _open_at(openings: list[re.Match[str]], closings: list[re.Match[str]], until: int) -> list[re.Match[str]]:
+    """The opening tags still open at *until*, outermost first: each closing
+    tag before it closes the innermost open tag of its name, and one that
+    names none closes nothing."""
+    tags = sorted([(o.start(), True, o) for o in openings] + [(c.start(), False, c) for c in closings], key=lambda t: t[0])
+    stack: list[re.Match[str]] = []
+    for at, opens, tag in tags:
+        if at >= until:
+            break
+        if opens:
+            stack.append(tag)
+            continue
+        for depth in range(len(stack) - 1, -1, -1):
+            if _name(stack[depth]) == _name(tag):
+                del stack[depth:]
+                break
+    return stack
+
+
+def _aside(text: str) -> bool:
+    text = text.strip()
+    return len(text) <= _ASIDE_MAX_CHARS and not _NOT_ASIDE.search(text)
+
+
+def _around(tag: re.Match[str], text: str) -> bool:
+    """Whether *text* beside the summary's wrapper *tag* can be dropped."""
+    return not text.strip() or (_name(tag) == "summary" and _aside(text))
+
+
+def _wrapper(text: str, still_open: list[re.Match[str]]) -> re.Match[str] | None:
+    """The outermost open tag, when it wraps the whole summary rather than
+    opening a section after an overview, which stripping would lose."""
+    if still_open and _around(still_open[0], text[: still_open[0].start()]):
+        return still_open[0]
+    return None
+
+
+def _closed_summary(text: str, openings: list[re.Match[str]], closings: list[re.Match[str]]) -> str | None:
+    """The summary inside a tag that closes it, or None when the last closing
+    tag does not wrap the summary: one quoted mid-line, one the reply goes on
+    past, or one closing a section (`</work_summary>` inside `<summary>`, a
+    `<summary>` nested in one, or a section after an overview). It closes the
+    outermost tag still open, which may be named apart from it (`<summary>`
+    ... `</session_summary>`); with none open, the reply left the opening out."""
+    if not closings:
         return None
-    _, opened, inside = body.partition(_SUMMARY_OPEN)
-    return (inside if opened else body).strip() or None
+    closing = closings[-1]
+    body, after = text[: closing.start()], text[closing.end() :]
+    if after.strip() and body.rsplit("\n", 1)[-1].strip():
+        return None
+    still_open = _open_at(openings, closings, closing.start())
+    if not _around(still_open[0] if still_open else closing, after):
+        return None
+    if not still_open:
+        return body.strip() or None
+    closes = [depth for depth, o in enumerate(still_open) if _name(o) == _name(closing)]
+    wrapper = _wrapper(text, still_open)
+    if wrapper is None or (closes and closes[-1] != 0):
+        return None
+    return body[wrapper.end() :].strip() or None
+
+
+def finished_summary(text: str, stop: str | None = None) -> str | None:
+    """The summary a model wrote to the self-summary prompt, without its tags
+    or anything it said around them, or None when it was cut off.
+
+    The closing line shows it was not, since some providers stop mid-word
+    under a normal stop reason. Some models leave the line out of a finished
+    summary all the same (seen on DeepSeek, GLM and GPT), so one of summary
+    length that ended under a normal ``stop`` on the end of a sentence counts
+    as finished too."""
+    openings, closings = _summary_tags(text)
+    closed = _closed_summary(text, openings, closings)
+    if closed is not None:
+        return closed
+    # The summary's opening, when one was never closed; a section's was.
+    wrapper = _wrapper(text, _open_at(openings, closings, len(text)))
+    body = (text[wrapper.end() :] if wrapper is not None else text).strip()
+    if (
+        stop not in _FINISHED_STOPS
+        or len(body) < _UNCLOSED_MIN_CHARS
+        or body[-1] not in _SENTENCE_ENDS
+    ):
+        return None
+    return body
 
 
 # Appended only when the history carries transcript markers: without a

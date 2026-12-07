@@ -124,6 +124,7 @@ from harness.agent.middleware.compaction.rebuild import (
 from harness.agent.middleware.compaction.summary_request import (
     finished_summary,
     keeps_turns,
+    reply_stop,
     summary_prompt,
 )
 from harness.agent.middleware.compaction.utils import (
@@ -881,8 +882,8 @@ class CompactionMiddleware(AgentMiddleware):
         so the request opens on the prefix the provider has cached; none may
         be called. It goes to this model as sent: a fallback model would read
         none of it from a cache, and the summarizer is the fallback here. It
-        stays out of the turn's message stream. A summary that stops before
-        its closing line was cut off, and counts as none. ``scope`` places
+        stays out of the turn's message stream. A summary cut off counts as
+        none (``finished_summary``). ``scope`` places
         its cache markers (``cache_markers.cache_scope``).
         """
         with as_sent(), unstreamed(), cache_scope(scope):
@@ -898,10 +899,10 @@ class CompactionMiddleware(AgentMiddleware):
         _log_usage("self summary", message)
         if message is None or message.tool_calls:
             raise ValueError("no reply" if message is None else "called a tool")
-        text = finished_summary(summary_text(message))
+        stop = reply_stop(message.response_metadata)
+        text = finished_summary(summary_text(message), stop)
         if text is None:
-            stop = (message.response_metadata or {}).get("stop_reason")
-            raise ValueError(f"no closing line (stop reason {stop})")
+            raise ValueError(f"summary cut off (stop reason {stop})")
         return text
 
     @staticmethod

@@ -175,12 +175,23 @@ class Window:
     def holds(self, messages: Sequence[AnyMessage], base: Window | None = None) -> bool:
         """Whether ``messages`` are exactly the ones trimmed after ``base``
         (none: from the first). A fork holds nothing before the state it was
-        made with, so its trimmed messages are checked from its window there."""
+        made with, so its trimmed messages are checked from its window there.
+
+        A window counted from the first message and hashed under an older
+        digest took answers in the order they loaded, which slices cut again
+        under a later saver need not keep, and no order of them can be found
+        again. Until its next trim rehashes it (``extend_held``), it holds
+        the messages that make the same window but for the digest: as many,
+        in as many runs, opened by the same requests."""
         base = base or _EMPTY
-        return (
-            len(messages) == self.messages - base.messages
-            and self._extend(base.digest, messages) == self.digest
-        )
+        if len(messages) != self.messages - base.messages:
+            return False
+        if self._extend(base.digest, messages) == self.digest:
+            return True
+        if self.version == DIGEST_VERSION or base.messages:
+            return False
+        made = Window(version=self.version).extend(messages)
+        return replace(made, digest=self.digest) == self
 
     def extend_held(
         self,

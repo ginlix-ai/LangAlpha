@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from unittest.mock import patch
 
 import pytest
@@ -481,13 +481,10 @@ def _fanned_graph(saver):
     )
 
 
-async def test_a_thread_trimmed_before_the_saver_reordered_its_answers(monkeypatch) -> None:
-    """checkpoint-postgres 3.1 (and the in-memory saver of its day) replayed
-    a step's writes by task id, 3.2 as they were applied. A thread trimmed
-    under the old saver keeps a window and slices in task id order and now
-    loads its newer turns in call order: its next trim holds whether the
-    slices are the ones cut then or cut again now, and the read back serves
-    it."""
+async def _fanned_under_the_old_saver(monkeypatch):
+    """Four fanned turns run under a saver that replays a step's writes by
+    task id, every slice stored then: the graph, the tip, the messages in the
+    order the old saver loaded them, and in the order they load now."""
     import langgraph.checkpoint.memory as memory_saver
 
     def by_task_id(task_path, task_id="", idx=0):
@@ -507,12 +504,23 @@ async def test_a_thread_trimmed_before_the_saver_reordered_its_answers(monkeypat
         tip, stored = state.config["configurable"]["checkpoint_id"], state.values["messages"]
         assert await _store_slices(monkeypatch, saver, FANNED, tip) == 4
     loaded = (await graph.aget_state(config)).values["messages"]
+    return saver, tip, stored, loaded
+
+
+async def test_a_thread_trimmed_before_the_saver_reordered_its_answers(monkeypatch) -> None:
+    """checkpoint-postgres 3.1 (and the in-memory saver of its day) replayed
+    a step's writes by task id, 3.2 as they were applied. A thread trimmed
+    under the old saver keeps a window and slices in task id order and now
+    loads its newer turns in call order: its next trim holds whether the
+    slices are the ones cut then or cut again now, and the read back serves
+    it."""
+    saver, tip, stored, loaded = await _fanned_under_the_old_saver(monkeypatch)
     runs = split_runs(loaded)
     first, cut = len(runs[0]), sum(len(run) for run in runs[:3])
     old = Window(version=1).extend(stored[:first])
     assert [m.id for m in loaded[:cut]] != [m.id for m in stored[:cut]]
     # What the check asked before the digest took answers in call order.
-    assert not old.extend(loaded[first:cut]).holds(stored[:cut])
+    assert old.extend(loaded[first:cut]).digest != Window(version=1).extend(stored[:cut]).digest
 
     head = await window_module.runs_held(FANNED, old, loaded[first:cut])
     assert head == Window().extend(loaded[:cut])
@@ -523,6 +531,29 @@ async def test_a_thread_trimmed_before_the_saver_reordered_its_answers(monkeypat
     assert await window_module.runs_held(FANNED, old, loaded[first:cut]) == head
     read_back = await window_module.earlier_runs(FANNED, tip, head)
     assert [m.id for m in read_back or ()] == [m.id for m in loaded[:cut]]
+
+
+async def test_a_window_hashed_in_load_order_reads_back_before_its_next_trim(
+    monkeypatch,
+) -> None:
+    """A thread whose last trim hashed its answers in the order the old saver
+    loaded them, and whose slices were cut again since in call order, reads
+    its trimmed runs back for a transcript before any later trim rehashes
+    the window: as many messages, in as many runs, opened by the same
+    requests. A count or a request that differs is still refused."""
+    saver, tip, stored, loaded = await _fanned_under_the_old_saver(monkeypatch)
+    cut = sum(len(run) for run in split_runs(loaded)[:3])
+    stale = Window(version=1).extend(stored[:cut])
+    assert await _store_slices(monkeypatch, saver, FANNED, tip) == 4
+    assert stale.digest != Window(version=1).extend(loaded[:cut]).digest
+
+    read_back = await window_module.earlier_runs(FANNED, tip, stale)
+    assert [m.id for m in read_back or ()] == [m.id for m in loaded[:cut]]
+
+    two_runs = replace(stale, runs=2)
+    assert await window_module.earlier_runs(FANNED, tip, two_runs) is None
+    renamed = replace(stale, earlier={**stale.earlier, 2: "Another question"})
+    assert await window_module.earlier_runs(FANNED, tip, renamed) is None
 
 
 # ------------------------------------------------------------ manual writes

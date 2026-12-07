@@ -664,3 +664,42 @@ class TestInputTransformations:
         _patch_langchain_anthropic_context_management()
         _patch_langchain_anthropic_compaction_block()
         assert ChatAnthropic._make_message_chunk_from_anthropic_event is on_event
+
+
+class TestHttpx2ZstdDecoders:
+    """Two zstd responses decoded at once each come out whole. httpx2 2.9
+    shared one decompression context across every response in the process, so
+    a turn and its subagents streaming from a zstd endpoint broke each other
+    ("Unknown frame descriptor") or took in each other's bytes."""
+
+    @staticmethod
+    def _stream(tag: str, events: int) -> tuple[list[bytes], bytes]:
+        zstandard = pytest.importorskip("zstandard")
+        compressor = zstandard.ZstdCompressor().compressobj()
+        chunks, plain = [], b""
+        for i in range(events):
+            event = f"data: {tag}-{i} {tag * (i % 7 + 1)} {i * 7919}\n\n".encode()
+            plain += event
+            chunks.append(compressor.compress(event) + compressor.flush(zstandard.COMPRESSOBJ_FLUSH_BLOCK))
+        chunks.append(compressor.flush())
+        return chunks, plain
+
+    def test_interleaved_streams_decode_whole(self):
+        httpx2 = pytest.importorskip("httpx2")
+        from httpx2 import _decoders
+
+        if "zstd" not in _decoders.SUPPORTED_DECODERS:
+            # Without a zstd backend no response can come back zstd-encoded.
+            assert "zstd" not in httpx2.Client().headers["accept-encoding"]
+            return
+        (a, plain_a), (b, plain_b) = self._stream("A", 20), self._stream("B", 6)
+        first = _decoders.ZStandardDecoder()
+        out_a = first.decode(a[0])
+        second = _decoders.ZStandardDecoder()
+        # The second response arrives whole in one read, then the first goes on.
+        out_b = second.decode(b"".join(b))
+        for chunk in a[1:]:
+            out_a += first.decode(chunk)
+
+        assert out_a == plain_a
+        assert out_b == plain_b

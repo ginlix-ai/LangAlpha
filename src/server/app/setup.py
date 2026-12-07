@@ -45,7 +45,7 @@ from src.server.app.middleware import exempt_from_gzip, install_middleware
 from src.server.app.errors import install_exception_handlers
 from src.server.app.lifespan import lifespan, load_server_parts
 from src.observability import init_otel
-from src.observability.private_query import drop_span_query
+from src.observability.otel import FASTAPI_INSTRUMENT_KWARGS
 
 # Phase 1: install fork-safe class-level instrumentor patches BEFORE FastAPI(...)
 # is constructed. FastAPIInstrumentor patches the FastAPI class — must run
@@ -78,7 +78,7 @@ if _otel_enabled:
     try:
         from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
-        FastAPIInstrumentor.instrument_app(app, server_request_hook=drop_span_query)
+        FastAPIInstrumentor.instrument_app(app, **FASTAPI_INSTRUMENT_KWARGS)
     except Exception as _otel_exc:  # noqa: BLE001
         logger.warning("FastAPIInstrumentor.instrument_app failed: %s", _otel_exc)
 
