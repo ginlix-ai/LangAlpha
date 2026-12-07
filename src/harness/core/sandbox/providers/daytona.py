@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import contextvars
 import uuid
+import weakref
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -153,6 +154,35 @@ def _detach_event_dispatcher(client: AsyncDaytona) -> None:
     dispatcher.ensure_connected = lambda: contextvars.Context().run(ensure_connected)
 
 
+# The closes of dropped clients still running, held so none is collected
+# mid-close.
+_closing: set[asyncio.Task[None]] = set()
+
+
+def _close_dropped(client: AsyncDaytona, loop: asyncio.AbstractEventLoop | None) -> None:
+    """Close the SDK client of a provider dropped without ``close``.
+
+    Runs from the garbage collector, on whichever thread collects, so the
+    close is handed to the loop the provider was made on, whose sessions it
+    closes; with that loop gone there is nothing left to close them on."""
+    if loop is not None:
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(_start_close, client)
+
+
+def _start_close(client: AsyncDaytona) -> None:
+    task = asyncio.get_running_loop().create_task(_aclose_quietly(client))
+    _closing.add(task)
+    task.add_done_callback(_closing.discard)
+
+
+async def _aclose_quietly(client: AsyncDaytona) -> None:
+    try:
+        await client.close()
+    except Exception as e:
+        logger.debug("Failed to close a dropped Daytona client", error=str(e))
+
+
 class DaytonaProvider(SandboxProvider):
     """Provider that manages sandboxes via the Daytona SDK."""
 
@@ -161,6 +191,7 @@ class DaytonaProvider(SandboxProvider):
     scrubs_platform_secrets = True
     reports_metrics = True
     reports_allocation = True
+    _finalizer: weakref.finalize | None = None
 
     def __init__(
         self,
@@ -175,6 +206,17 @@ class DaytonaProvider(SandboxProvider):
         sdk_config = SDKDaytonaConfig(api_key=config.api_key, api_url=config.base_url)
         self._client = contextvars.Context().run(AsyncDaytona, sdk_config)
         _detach_event_dispatcher(self._client)
+        # A provider is dropped unclosed where work may still hold it: a
+        # retired session stays with the turns and subagents using it, and
+        # is let go only when the last of them, and of the runtimes it made
+        # (``client_owner``), is. The client is closed then, rather than left
+        # to aiohttp, which only warns of its open session.
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        self._finalizer = weakref.finalize(self, _close_dropped, self._client, loop)
+        self._finalizer.atexit = False
 
     # -- SandboxProvider interface --
 
@@ -257,6 +299,7 @@ class DaytonaProvider(SandboxProvider):
                     sdk_sandbox,
                     snapshot_name=snapshot_name,
                     default_working_dir=self._working_dir,
+                    client_owner=self,
                 )
             logger.warning(
                 "Daytona sandbox came up without required tools; replacing it",
@@ -380,6 +423,7 @@ class DaytonaProvider(SandboxProvider):
         return DaytonaRuntime(
             sdk_sandbox,
             default_working_dir=self._working_dir,
+            client_owner=self,
         )
 
     @property
@@ -437,6 +481,8 @@ class DaytonaProvider(SandboxProvider):
         return normalize_samples(raw, since, until)
 
     async def close(self) -> None:
+        if self._finalizer is not None:
+            self._finalizer.detach()
         try:
             await self._client.close()
         except Exception as e:
