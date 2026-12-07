@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import care, choices, daemon, desktop_host, everyday, fit, gate, hold, host, install, launch, proxy, relay, signin
+from . import care, choices, daemon, desktop_host, everyday, fit, gate, hold, host, install, launch, proxy, relay, signin, video, xinput
 from .protocol import (
     FOR_PERSON_ENV,
     HOLD_ACTIONS,
@@ -54,6 +54,8 @@ _CLOSE_COMMAND_POLL_S = 0.25
 # Letting go of what a person had down, all of it inside the server's wait for
 # the hand-back.
 _RELEASES_WAIT_S = 8.0
+# The one button the video presses on the screen itself (``video``).
+_SCREEN_RELEASE = ["mouse", "up", "left"]
 # What the bridge takes to come up after ``ensure`` starts it.
 _BRIDGE_UP_S = 2.0
 # A person's use of a page the desktop app shows natively never reaches the
@@ -91,6 +93,7 @@ def status(wait_s: float = 0.0) -> Status:
         token,
         kept=bool(launched and launched.kept),
         host=launched.host if launched else "engine",
+        video=token is not None and relay.serves_video(token) and video.available(launched),
         port=h.bridge_port,
         installing=not ready and installing(),
         # Only where the server would ask next: a cloud computer with no
@@ -266,12 +269,12 @@ def _control(holder: str, action: str, releases: list[list[str]] | None) -> bool
 
 
 def _keep_engine_up(seen: care.Look) -> None:
-    """Keep the engine of a browser the desktop app hosts from closing it as
-    unused while a person holds its page. They use it in the app's own view,
-    which the engine never sees, as it sees a stream viewer's input; their
-    hold's renewals stand in for that input, as a read the engine counts."""
+    """Keep the engine from closing as unused a browser whose page a person
+    holds where it does not see their input: in the desktop app's own view, or
+    on the video (``video``), as it sees a stream viewer's. Their hold's
+    renewals stand in for that input, as a read the engine counts."""
     launched = launch.current()
-    if launched is None or not launched.attach or _kept_lately():
+    if launched is None or not launched.used_past_engine or _kept_lately():
         return
     try:
         write_state(_ENGINE_KEPT, "")
@@ -284,7 +287,7 @@ def _keep_engine_up(seen: care.Look) -> None:
     with hold.navigating():
         now = seen.reread()
         launched = now.pin_engine(launch.current())
-        if launched is not None and launched.attach and now.live():
+        if launched is not None and launched.used_past_engine and now.live():
             try:
                 kept = launched.run(now.host, "get", "url", timeout=_KEEP_ENGINE_S) is not None
             except (subprocess.SubprocessError, OSError):
@@ -319,6 +322,8 @@ def _let_go(holder: str, releases: list[list[str]]) -> bool:
         launched = seen.pin_engine(launch.current())
         if launched is None or not (hold.holds(holder) and seen.live()):
             return True
+        if launched.display and _SCREEN_RELEASE in releases:
+            _release_on_screen(launched.display)
         for args in releases:
             left = deadline - time.monotonic()
             try:
@@ -327,6 +332,23 @@ def _let_go(holder: str, releases: list[list[str]]) -> bool:
             except (subprocess.TimeoutExpired, OSError):
                 return False
     return True
+
+
+def _release_on_screen(display: str) -> None:
+    """Let go of the left button on the browser's screen. A press through the
+    video lands on the screen itself, which the engine's release, sent to the
+    page, never reaches, and the bridge lets go of it only once no one holds
+    the page. The X server drops a release of a button that is not down."""
+    try:
+        pointer = xinput.Pointer(display)
+    except xinput.XInputError:
+        return
+    try:
+        pointer.button("left", False)
+    except xinput.XInputError:
+        pass
+    finally:
+        pointer.close()
 
 
 def choose(chosen: Choices) -> bool:

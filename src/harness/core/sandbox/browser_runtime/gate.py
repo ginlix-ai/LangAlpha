@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
-from . import care, daemon, desktop_host, engine, hold, launch, proxy, quality, relay, signin, window
+from . import care, daemon, desktop_host, engine, hold, launch, proxy, quality, relay, screen, signin, window
 from .care import Look
 from .host import Host
 from .launch import Launch
@@ -239,7 +239,7 @@ def _settle(seen: Look, use: str, user_agent: str, sizes_page: bool = False) -> 
         # too; a close opens none, and has nothing to wait for.
         if not desktop_host.close_tabs(record.attach) and use != "close":
             raise Refused(TABS_CLOSING_MESSAGE)
-    found = _chosen(seen.host, app_gate) if opens else record
+    found = _chosen(seen.host, app_gate, draws=use != "close") if opens else record
     settled = dataclasses.replace(
         found,
         user_agent=user_agent if use == "reopen" else user_agent or held_agent,
@@ -384,10 +384,11 @@ def _app_gate(h: Host, use: str) -> str:
     return gate or ""
 
 
-def _chosen(h: Host, gate: str = "") -> Launch:
+def _chosen(h: Host, gate: str = "", *, draws: bool = True) -> Launch:
     """The launch the computer's choices give a browser starting now, on the
     engine's newest version, which it keeps until it closes: in the desktop
-    app at *gate*, else Chrome."""
+    app at *gate*, else Chrome. A command that *draws* nothing, a close with
+    no browser to close, starts no screen for it."""
     chosen = quality.chosen()
     page_width, page_height = _page_max(h, STREAM_QUALITIES[chosen].scale)
     if gate:
@@ -400,16 +401,28 @@ def _chosen(h: Host, gate: str = "") -> Launch:
             page_height=page_height,
             attach=gate,
         )
+    on_screen = window.on_own_screen()
     return Launch(
         "",
         chosen,
         kept=signin.kept(),
         window=window.chosen(),
-        screen=window.on_own_screen(),
+        screen=on_screen,
         engine=engine.pinned(h),
         page_width=page_width,
         page_height=page_height,
+        display=_own_screen((page_width, page_height), STREAM_QUALITIES[chosen].scale) if on_screen and draws else "",
     )
+
+
+def _own_screen(page: tuple[int, int], scale: int) -> str:
+    """The runtime's screen for a browser starting now whose page may grow to
+    *page* at *scale*, or empty to leave the screen to the engine, which only
+    the JPEG stream can show."""
+    try:
+        return screen.ensure(*screen.size_for(page, scale)) or ""
+    except OSError:
+        return ""
 
 
 def _page_max(h: Host, scale: int) -> tuple[int, int]:

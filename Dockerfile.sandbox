@@ -133,6 +133,7 @@ RUN uv pip install --system --compile-bytecode \
     "scrapling[all]==0.4.15" "html-to-markdown>=3.5,<4" trafilatura youtube-transcript-api \
     "playwright==${PLAYWRIGHT_VERSION}" \
     cryptography tqdm tabulate \
+    av==19.0.2 \
     && uv cache clean \
     && rm -rf /root/.cache/pip
 

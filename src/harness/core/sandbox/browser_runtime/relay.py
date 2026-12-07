@@ -12,19 +12,29 @@ published Docker port answers anything on its host.
 
 The bridge ends once the stream has been gone long enough that a restart is not
 what it is watching, so it stops with the browser however the browser ended.
-While it runs it also keeps the stream on the tab the browser shows (``tabs``).
+While it runs it also keeps the stream on the tab the browser shows (``tabs``),
+and serves the same page as video (``video``) on the token's path with
+``VIDEO_SUFFIX`` added.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import secrets
+from dataclasses import dataclass
 
-from . import care, daemon, host, tabs
-from .protocol import PATH_PREFIX, TOKEN_FILE, write_state
+from . import care, daemon, host, screen, tabs, video
+from .protocol import PATH_PREFIX, TOKEN_FILE, VIDEO_SUFFIX, state_file, write_state
 
 _LOG = "bridge.log"
+# What the running bridge serves video for: its token's digest. A bridge runs
+# as long as its browser, so it can be older than the files beside it (a paused
+# computer resumes with its processes), and one from before the video records
+# nothing here, which keeps a status read from newer files from offering video
+# that bridge would refuse.
+_VIDEO_FILE = "bridge-video"
 _HEAD_LIMIT = 16 * 1024
 _HEAD_TIMEOUT_S = 5.0
 _DIAL_TIMEOUT_S = 3.0
@@ -50,14 +60,48 @@ def ensure(wait_s: float = 0.0) -> bool:
     return daemon.ensure("serve", host.current().bridge_port, _LOG, wait_s)
 
 
-def rewrite_head(head: bytes, token: str) -> tuple[bytes | None, bytes]:
-    """The upgrade to send the stream, or None and the status to answer with.
+def serves_video(token: str) -> bool:
+    """Whether the bridge that made *token* serves the video."""
+    try:
+        return state_file(_VIDEO_FILE).read_text().strip() == _mark(token)
+    except OSError:
+        return False
 
-    The request line's target loses its token, and its query keeps only the
-    stream's own settings: on some providers the signed preview credential
-    rides there too. Only the headers an upgrade needs go on, and a head a
-    parser could read two ways is refused rather than guessed at.
-    """
+
+def _mark(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Upgrade:
+    """A viewer's upgrade: to the video (``video``) or the engine's stream, the
+    query its stream settings ride in, the request's HTTP version, the header
+    lines kept for the stream, and its ``Sec-WebSocket-Key``."""
+
+    video: bool
+    query: bytes
+    version: bytes
+    kept: list[bytes]
+    key: bytes
+
+    @property
+    def settings(self) -> list[bytes]:
+        """The query's stream settings. On some providers the signed preview
+        credential rides in the query too, so nothing else goes on."""
+        return [pair for pair in self.query.split(b"&") if pair.partition(b"=")[0] in _STREAM_SETTINGS]
+
+    def stream_head(self) -> bytes:
+        """The upgrade to send the engine's stream: the request line's target
+        loses its token and keeps only the stream's settings, and only the
+        headers an upgrade needs go on."""
+        query = b"&".join(self.settings)
+        target = b"/" + (b"?" + query if query else b"")
+        return b"\r\n".join([b"GET " + target + b" " + self.version, *self.kept]) + b"\r\n\r\n"
+
+
+def read_upgrade(head: bytes, token: str) -> tuple[Upgrade | None, bytes]:
+    """The upgrade *head* asks for, or None and the status to answer with. A
+    head a parser could read two ways is refused rather than guessed at."""
     lines = daemon.split_head(head)
     if lines is None:
         return None, b"400 Bad Request"
@@ -66,11 +110,13 @@ def rewrite_head(head: bytes, token: str) -> tuple[bytes | None, bytes]:
         return None, b"400 Bad Request"
     path, _, query = parts[1].partition(b"?")
     expected = (PATH_PREFIX + token).encode()
-    if not hmac.compare_digest(path, expected):
+    video = hmac.compare_digest(path, expected + VIDEO_SUFFIX.encode())
+    if not (video or hmac.compare_digest(path, expected)):
         return None, b"403 Forbidden"
     kept = []
     upgrade = False
     hosts = 0
+    key = b""
     for line in lines[1:]:
         name, colon, value = line.partition(b":")
         if not colon or not name or name != name.strip() or line[:1] in (b" ", b"\t"):
@@ -80,17 +126,17 @@ def rewrite_head(head: bytes, token: str) -> tuple[bytes | None, bytes]:
             hosts += 1
         if name == b"upgrade" and value.strip().lower() == b"websocket":
             upgrade = True
+        if name == b"sec-websocket-key":
+            key = value.strip()
         if name in _FORWARDED:
             kept.append(line)
     if hosts != 1:
         return None, b"400 Bad Request"
     if not upgrade:
         return None, b"426 Upgrade Required"
-    query = b"&".join(
-        pair for pair in query.split(b"&") if pair.partition(b"=")[0] in _STREAM_SETTINGS
-    )
-    target = b"/" + (b"?" + query if query else b"")
-    return b"\r\n".join([b"GET " + target + b" " + parts[2], *kept]) + b"\r\n\r\n", b""
+    if video and not key:
+        return None, b"400 Bad Request"
+    return Upgrade(video, query, parts[2], kept, key), b""
 
 
 def serve() -> int:
@@ -101,6 +147,8 @@ def serve() -> int:
         return 0
     # Written by the one that listens, never by a start that lost the race.
     token = secrets.token_urlsafe(32)
+    # Before the token, so a status that reads the token finds this too.
+    write_state(_VIDEO_FILE, _mark(token))
     write_state(TOKEN_FILE, token)
     # The stream it relays shows the tab a page opens only once a command runs.
     tabs.start()
@@ -111,9 +159,12 @@ def serve() -> int:
         except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, OSError):
             await daemon.answer(writer, b"400 Bad Request")
             return
-        upgrade, refusal = rewrite_head(head, token)
-        if upgrade is None:
+        asked, refusal = read_upgrade(head, token)
+        if asked is None:
             await daemon.answer(writer, refusal)
+            return
+        if asked.video:
+            await video.serve(reader, writer, asked.key)
             return
         try:
             up_reader, up_writer = await asyncio.wait_for(
@@ -124,11 +175,18 @@ def serve() -> int:
             # The browser is restarting or has gone: a viewer reconnects.
             await daemon.answer(writer, b"502 Bad Gateway")
             return
-        up_writer.write(upgrade)
+        up_writer.write(asked.stream_head())
         await asyncio.gather(daemon.pipe(reader, up_writer), daemon.pipe(up_reader, writer))
 
     async def tick(up: bool) -> None:
         care.tend(up)
 
     asyncio.run(daemon.serve_while_stream(listener, handle, _HEAD_LIMIT, tick))
+    # The stream has gone with the browser, and the screen it drew on goes too:
+    # the next browser's launch starts one again (``screen``). Under the gate's
+    # lock, where no command is choosing a launch on it, and not while one
+    # already admitted may be starting a browser there.
+    with care.admitted() as seen:
+        if not seen.browser_up() and not seen.busy():
+            screen.end()
     return 0
