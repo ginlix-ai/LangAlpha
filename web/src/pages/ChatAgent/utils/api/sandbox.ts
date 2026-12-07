@@ -50,6 +50,9 @@ export type BrowserViewAnswer =
     /** The same stream from an app on the computer itself, past the server:
      *  a machine of the user's own, to its owner. */
     local_url?: string | null;
+    /** The same stream through the server as H.264 video, a fraction of the
+     *  frames' bytes. Absent or null where this browser offers none. */
+    video_url?: string | null;
     /** The desktop app on that Mac hosts the browser as native tabs, which it
      *  draws in its own window. Absent from an older server, which means no. */
     native?: boolean;
