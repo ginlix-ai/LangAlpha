@@ -1644,11 +1644,29 @@ class SessionLifecycleMixin:
                     # the claim would go stale, so a dead owner is given up on
                     # when the reaper would take it over.
                     expires_in = await self._start_claim_expires_in(computer_id)
+                    if expires_in <= 0:
+                        if (done := await ended()) is not None:
+                            # The owner finished between the read above and
+                            # this one, which is why its claim is gone.
+                            return done
+                        if computer_id and time.monotonic() < cap:
+                            # The owner stopped renewing, so the start is
+                            # abandoned and the reaper would revert it on its
+                            # next pass, up to its whole interval away. Revert
+                            # it here through the reaper's own step, under its
+                            # lock and with its CAS, so the caller claims a
+                            # fresh start now instead of failing the turn.
+                            # Whoever reverted it (this waiter, another on the
+                            # same start, the reaper), the row read after says
+                            # what to do: moved on, it is returned; claimed
+                            # afresh, that start is waited on.
+                            await self._revert_abandoned_start(str(computer_id))
+                            if (done := await ended()) is not None:
+                                return done
+                            expires_in = await self._start_claim_expires_in(
+                                computer_id
+                            )
                     claim_live = expires_in > 0
-                    if not claim_live and (done := await ended()) is not None:
-                        # The owner finished between the read above and
-                        # this one, which is why its claim is gone.
-                        return done
                     deadline = min(cap, time.monotonic() + min(30.0, expires_in))
 
         cause = (

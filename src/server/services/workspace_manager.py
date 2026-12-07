@@ -28,7 +28,6 @@ from src.server.database.computer import (
     get_computers_by_status,
     list_removals_after_home_moves,
     take_removal_intent,
-    update_computer_status,
 )
 from src.server.database.conversation import forget_workspace_exists
 from src.server.database.home_stand_in import stand_in_on
@@ -56,7 +55,6 @@ from src.server.database.workspace_folders import (
 )
 from src.server.database.workspace_names import checked_workspace_name
 from src.server.models.computer import ComputerRemoveResponse, ComputerStatus
-from src.server.services.computer_usage.events import note_start_failure
 from src.server.services.path_lock_coordination import STOP_HEARTBEAT_UNAVAILABLE_RECOVERY_S
 from src.server.contracts.computer_errors import (
     ComputerNotFoundError,
@@ -1139,60 +1137,12 @@ class WorkspaceManager(ComputerManager):
                 )
             starting_computers.extend(rows)
         for computer in starting_computers:
-            stuck_status = computer["status"]
             if start_claim_expires_in(
                 computer, now=now, stale_after=self.reap_stuck_after
             ):
                 continue
-            updated_at = computer["updated_at"]
-            if updated_at.tzinfo is None:
-                updated_at = updated_at.replace(tzinfo=timezone.utc)
-
-            computer_id = str(computer["computer_id"])
-            if self._pending_lazy_start(computer_id):
-                # A lazy-start owner on THIS worker is still mid-flight. It
-                # owns the row's transition (promote on success, revert on
-                # failure); reaping here would discard its membership and
-                # no-op that promotion, leaving a ready session behind a
-                # 'stopped' row. Cross-process stuck rows have no local
-                # membership and fall through to the reap below.
-                continue
-            logger.warning(
-                f"Reaping computer {computer_id} stuck in {stuck_status!r} for "
-                f"{(now - updated_at).total_seconds():.0f}s "
-                f"(threshold {self.reap_stuck_after:.0f}s); reverting to 'stopped'"
-            )
-            try:
-                # Spec replacement owns this durable state while holding the
-                # cross-worker machine key. A timeout here means it is still
-                # live work, not an abandoned start. A crashed owner releases
-                # its session lock and is recovered by the next sweep.
-                async with self._machine_decision_lock(computer_id) as locked:
-                    if not locked:
-                        continue
-                    current = await get_computer(computer_id)
-                    if current is None or current.get("status") != stuck_status:
-                        continue
-                    changed = await update_computer_status(
-                        computer_id,
-                        "stopped",
-                        expected=stuck_status,
-                        updated_before=now - timedelta(seconds=self.reap_stuck_after),
-                    )
-                if changed is None:
-                    # The start owner renewed after this sweep read its row.
-                    continue
-                machine = self._machine_if_known(computer_id)
-                if machine is not None:
-                    machine.pending_lazy_sync = False
-                # Its owner died or hung, so nothing else will say the start
-                # failed: without this it reads as a claim handed back.
-                note_start_failure(computer_id, "abandoned")
+            if await self._revert_abandoned_start(str(computer["computer_id"]), now=now):
                 reverted += 1
-            except Exception as e:
-                logger.error(
-                    f"Error reaping stuck-starting computer {computer_id}: {e}"
-                )
 
         if reverted > 0:
             logger.info(

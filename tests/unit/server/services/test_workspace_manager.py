@@ -2987,7 +2987,7 @@ class TestReapStuckStarting:
 
     @pytest.mark.asyncio
     @patch(
-        "src.server.services.workspace_manager.update_computer_status",
+        "src.server.services.computer_manager._machines.update_computer_status",
         new_callable=AsyncMock,
     )
     @patch(
@@ -2995,7 +2995,7 @@ class TestReapStuckStarting:
         new_callable=AsyncMock,
     )
     @patch(
-        "src.server.services.workspace_manager.get_computer",
+        "src.server.services.computer_manager._machines.get_computer",
         new_callable=AsyncMock,
     )
     @pytest.mark.parametrize("stuck", ["starting", "creating"])
@@ -3038,7 +3038,7 @@ class TestReapStuckStarting:
 
     @pytest.mark.asyncio
     @patch(
-        "src.server.services.workspace_manager.update_computer_status",
+        "src.server.services.computer_manager._machines.update_computer_status",
         new_callable=AsyncMock,
     )
     @patch(
@@ -3046,7 +3046,7 @@ class TestReapStuckStarting:
         new_callable=AsyncMock,
     )
     @patch(
-        "src.server.services.workspace_manager.get_computer",
+        "src.server.services.computer_manager._machines.get_computer",
         new_callable=AsyncMock,
     )
     async def test_heartbeat_wins_if_it_renews_after_the_sweep_read(
@@ -3067,7 +3067,7 @@ class TestReapStuckStarting:
 
     @pytest.mark.asyncio
     @patch(
-        "src.server.services.workspace_manager.update_computer_status",
+        "src.server.services.computer_manager._machines.update_computer_status",
         new_callable=AsyncMock,
     )
     @patch(
@@ -3092,7 +3092,7 @@ class TestReapStuckStarting:
 
     @pytest.mark.asyncio
     @patch(
-        "src.server.services.workspace_manager.update_computer_status",
+        "src.server.services.computer_manager._machines.update_computer_status",
         new_callable=AsyncMock,
     )
     @patch(
@@ -3129,7 +3129,7 @@ class TestReapStuckStarting:
 
     @pytest.mark.asyncio
     @patch(
-        "src.server.services.workspace_manager.update_computer_status",
+        "src.server.services.computer_manager._machines.update_computer_status",
         new_callable=AsyncMock,
     )
     @patch(
@@ -3154,7 +3154,7 @@ class TestReapStuckStarting:
 
     @pytest.mark.asyncio
     @patch(
-        "src.server.services.workspace_manager.update_computer_status",
+        "src.server.services.computer_manager._machines.update_computer_status",
         new_callable=AsyncMock,
     )
     @patch(
@@ -5630,6 +5630,86 @@ class TestMultiWorkerStartMutex:
 
         read.assert_awaited_once_with(_STUB_COMPUTER_ID)
         assert got["status"] == "running"
+
+    @pytest.mark.asyncio
+    @cm_patch("db_get_workspace")
+    @pytest.mark.parametrize("lock_taken", [True, False])
+    async def test_wait_helper_reverts_a_stale_claim_through_the_reaper_step(
+        self, mock_get_ws, lock_taken
+    ):
+        """A dead owner's claim goes stale before the reaper's next pass, up to
+        its whole interval later. The waiter reverts it through the reaper's own
+        step and hands back the stopped row, which its caller claims again; a
+        step that cannot take the machine's decision lock leaves it stuck."""
+        manager = self._make_manager()
+        manager.start_wait_timeout = 0.05
+        manager.start_wait_poll_interval = 0.02
+        manager._machine_decision_lock = _decision_lock(lock_taken)
+        manager._start_claim_expires_in = AsyncMock(return_value=0.0)
+        ws_id = str(uuid.uuid4())
+        starting_ws = _make_workspace(workspace_id=ws_id, status="starting", computer_id="c-1")
+        stopped_ws = _make_workspace(workspace_id=ws_id, status="stopped", computer_id="c-1")
+        reverted = {"done": False}
+
+        async def _revert(*_args, **_kwargs):
+            reverted["done"] = True
+            return {"status": "stopped"}
+
+        mock_get_ws.side_effect = lambda _id: stopped_ws if reverted["done"] else starting_ws
+        stale = {
+            "status": "starting",
+            "updated_at": datetime.now(timezone.utc) - timedelta(hours=1),
+        }
+        with (
+            patch(f"{_MACHINES}.get_computer", new=AsyncMock(return_value=stale)),
+            patch(f"{_MACHINES}.update_computer_status", new=AsyncMock(side_effect=_revert)) as cas,
+            patch(f"{_MACHINES}.note_start_failure") as noted,
+        ):
+            if lock_taken:
+                result = await manager._wait_for_start_completion(ws_id)
+                assert result["status"] == "stopped"
+                cas.assert_awaited_once_with(
+                    "c-1", "stopped", expected="starting", updated_before=ANY
+                )
+                noted.assert_called_once_with("c-1", "abandoned")
+            else:
+                with pytest.raises(RuntimeError, match="stuck in 'starting'"):
+                    await manager._wait_for_start_completion(ws_id)
+                cas.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @cm_patch("db_get_workspace")
+    @pytest.mark.parametrize("after", ["stopped", "claimed_afresh"])
+    async def test_a_waiter_that_loses_the_revert_follows_the_row(self, mock_get_ws, after):
+        """Two turns waiting on one dead start reach the stale claim together;
+        the one whose revert finds the row moved reads it again: stopped, it is
+        handed back to claim; claimed afresh by the other, that start is waited
+        on rather than failed."""
+        manager = self._make_manager()
+        manager.start_wait_timeout = 0.05
+        manager.start_wait_poll_interval = 0.02
+        manager._revert_abandoned_start = AsyncMock()
+        ws_id = str(uuid.uuid4())
+        starting = _make_workspace(workspace_id=ws_id, status="starting", computer_id="c-1")
+        moved = _make_workspace(workspace_id=ws_id, status="stopped", computer_id="c-1")
+        running = _make_workspace(workspace_id=ws_id, status="running", computer_id="c-1")
+        # Stale when first read; then, for the waiter that lost, claimed afresh.
+        claims = iter([0.0])
+        manager._start_claim_expires_in = AsyncMock(side_effect=lambda _cid: next(claims, 30.0))
+        reads = {"n": 0}
+
+        async def _ws(_id):
+            reads["n"] += 1
+            if after == "stopped":
+                return moved if manager._revert_abandoned_start.await_count else starting
+            # Claimed afresh by the other waiter, whose start then lands.
+            return running if reads["n"] > 8 else starting
+
+        mock_get_ws.side_effect = _ws
+        result = await asyncio.wait_for(manager._wait_for_start_completion(ws_id), 5)
+
+        manager._revert_abandoned_start.assert_awaited()
+        assert result["status"] == ("stopped" if after == "stopped" else "running")
 
     @pytest.mark.asyncio
     @cm_patch("db_get_workspace")
