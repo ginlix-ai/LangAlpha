@@ -306,9 +306,11 @@ def _is_service_request(raw_request: Request | None) -> bool:
 # without a reply) or as file comments it does not carry, forge a report-back
 # watch's cleanup, or settle a parked steer as its own turn; ``surface_rules``
 # is a channel gateway's, whose text rides the operator role on providers with
-# a native channel.
+# a native channel. ``set_aside_card_of`` sets aside a card the user has not
+# answered, which only a report-back's turn decides.
 _SERVER_ONLY_FIELDS = (
     "query_type",
+    "set_aside_card_of",
     *ANNOUNCED_KEYS,
     # Either name a client sends fills this one field
     # (``ChatRequest.report_back_analyst_thread_id``), so clearing it here

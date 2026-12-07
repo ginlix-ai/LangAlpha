@@ -589,6 +589,14 @@ class ChatRequest(BaseModel):
         description="Override query_type for this request. Internal use only.",
     )
 
+    # Internal: the run whose question or approval a report-back's turn sets
+    # aside before it runs, once the card has waited unanswered
+    # (``agent_change.set_aside_card``).
+    set_aside_card_of: Optional[str] = Field(
+        default=None,
+        description="Run whose waiting card this turn sets aside. Internal use only.",
+    )
+
     # Internal: the analyst thread whose report-back this run consumes. When
     # a report-back run (dispatched once the analyst's run ends) finishes, its
     # completion hook clears the durable watch-set entry for that thread. A

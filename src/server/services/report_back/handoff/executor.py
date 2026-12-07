@@ -193,9 +193,14 @@ async def execute_report_back(job: dict) -> None:
     else:
         # A live turn on the thread takes the report in as a steer before its
         # next model call (``report_back.steer``), as a task's report-back
-        # does. The summary turn runs in Home, on Home's computer.
-        from src.server.services.report_back.notify_turn import park_unless_ready
+        # does. The summary turn runs in Home, on Home's computer, and sets
+        # aside a card the user left there as a task's report does.
+        from src.server.services.report_back.notify_turn import (
+            card_to_set_aside,
+            park_unless_ready,
+        )
 
+        card_run = await card_to_set_aside(payload, dispatcher_thread_id)
         if await park_unless_ready(
             job_id,
             attempts,
@@ -203,6 +208,7 @@ async def execute_report_back(job: dict) -> None:
             workspace_id=origin.get(ORIGIN_WORKSPACE_FIELD),
             log_prefix="[HANDOFF_REPORT_BACK]",
             subject=f"analyst thread {analyst_thread_id}",
+            wait_for_thread=card_run is None,
         ):
             return
 
@@ -224,6 +230,7 @@ async def execute_report_back(job: dict) -> None:
             heartbeat=_fence,
             dispatch_gen=dispatch_gen,
             still_due=_still_due,
+            set_aside_card_of=card_run,
         )
 
         if outcome == "lost":
@@ -530,6 +537,7 @@ async def _post_report_back(
     heartbeat=None,
     dispatch_gen: str | None = None,
     still_due=None,
+    set_aside_card_of: str | None = None,
 ) -> tuple[str, str | None]:
     """POST the synthetic report-back message to the Chief of Staff thread.
 
@@ -576,6 +584,8 @@ async def _post_report_back(
         ]
     if request_key:
         body["request_key"] = request_key
+    if set_aside_card_of:
+        body["set_aside_card_of"] = set_aside_card_of
     return await post_notification_turn(
         thread_id=owed.dispatcher_thread_id,
         body=body,

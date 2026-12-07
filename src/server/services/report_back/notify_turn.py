@@ -72,36 +72,38 @@ async def waits_on_user(thread_id: str, latest: Mapping[str, Any]) -> bool:
     return await _card_waits(thread_id)
 
 
-async def _card_waits(thread_id: str) -> bool:
-    """Whether the step the thread's next turn starts from holds a pending
-    interrupt.
+async def card_to_set_aside(payload: Mapping[str, Any], thread_id: str) -> Optional[str]:
+    """The run of the card a report's turn sets aside rather than waits on,
+    or None: the idle-card sweep released the report past that card
+    (``release_reports_behind_idle_cards``), it is still the thread's latest
+    run, and it is not an order, which only the user decides."""
+    from src.server.database.runs import lifecycle as tl_db
+    from src.server.database.runs.notification_parking import CARD_RELEASED_FOR
+    from src.server.services import pending_work
 
-    That step is read where a turn starts (``turn_base_checkpoint_id``, so a
-    fork that pinned the branch back to a card counts) and beneath an update
-    on top that marked no node as run, as a stop's flush wrote one. An update
-    written as the waiting node (an agent change answering its calls) ended
-    the step, so nothing beneath it waits.
-    """
+    card_run = payload.get(CARD_RELEASED_FOR)
+    if not card_run:
+        return None
+    latest = await tl_db.get_latest_attempt(thread_id)
+    if card_run != str((latest or {}).get("conversation_response_id")):
+        return None
+    if await pending_work.awaits_app_answer(thread_id):
+        return None
+    return card_run
+
+async def _card_waits(thread_id: str) -> bool:
+    """Whether the thread's next turn would find a card waiting, read where a
+    turn starts (``turn_base_checkpoint_id``), so a fork that pinned the
+    branch back to a card counts."""
     from src.server.utils.checkpoint_helpers import (
-        build_checkpoint_config,
         get_checkpointer,
-        interrupt_records,
         turn_base_checkpoint_id,
+        waiting_interrupt_ids,
     )
 
     checkpointer = get_checkpointer()
     base = await turn_base_checkpoint_id(checkpointer, thread_id)
-    cp = await checkpointer.aget_tuple(build_checkpoint_config(thread_id, base))
-    while cp is not None and (cp.metadata or {}).get("source") == "update":
-        if cp.parent_config is None:
-            return False
-        parent = await checkpointer.aget_tuple(cp.parent_config)
-        if parent is None or (
-            parent.checkpoint["versions_seen"] != cp.checkpoint["versions_seen"]
-        ):
-            return False
-        cp = parent
-    return cp is not None and bool(interrupt_records(cp.pending_writes))
+    return bool(await waiting_interrupt_ids(checkpointer, thread_id, base))
 
 
 @dataclass(frozen=True)
@@ -307,6 +309,7 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
         # claimed releases nothing for it, and this is how a capped wait
         # below tells that one ended meanwhile.
         at_claim = run_marker(await tl_db.get_latest_attempt(thread_id))
+        card_run = await card_to_set_aside(payload, thread_id)
 
         # A live turn takes the report in as a steer before its next model
         # call (``report_back.steer``).
@@ -317,11 +320,18 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
             workspace_id=verdict.workspace_id,
             log_prefix=log,
             subject=subject,
-            wait_for_thread=p.parks,
+            wait_for_thread=p.parks and card_run is None,
         ):
             return None
 
         route, body = p.turn(verdict, p.request_key(job_id))
+        if card_run is not None:
+            logger.info(
+                f"{log} Setting aside the card of run {card_run} on thread "
+                f"{thread_id} for {subject}: unanswered past "
+                f"{parking_db.CARD_IDLE.total_seconds() / 60:.0f} min"
+            )
+            body = {**body, "set_aside_card_of": card_run}
 
         async def _still_due() -> bool:
             return not isinstance(await p.verdict(job), NotOwed)

@@ -584,6 +584,31 @@ async def test_execute_parks_while_the_watcher_thread_is_busy():
 
 
 @pytest.mark.asyncio
+async def test_a_report_released_past_homes_idle_card_sets_it_aside():
+    """The idle-card sweep released it past a card the user left in Home:
+    the summary turn goes past the busy thread and sets that card aside."""
+    cache = _FakeCache()
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+
+    h = _ExecHarness(cache, thread_busy=True)
+    with (
+        patch(
+            "src.server.database.runs.lifecycle.get_latest_attempt",
+            AsyncMock(return_value={"conversation_response_id": "card-run"}),
+        ),
+        patch(
+            "src.server.services.pending_work.awaits_app_answer",
+            AsyncMock(return_value=False),
+        ),
+    ):
+        await h.run(_job(analyst, job_id="job-42", card_released_for="card-run"))
+
+    h.park.assert_not_awaited()
+    assert h.post.await_args.kwargs["set_aside_card_of"] == "card-run"
+
+
+@pytest.mark.asyncio
 async def test_execute_parks_while_homes_computer_is_away():
     """Posted now, the summary turn would fail at the connect of Home's
     computer and the report would be lost: it waits, still owed, for that

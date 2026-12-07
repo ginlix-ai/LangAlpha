@@ -71,6 +71,8 @@ def _make_request():
     # A truthy one would claim page comments in the DB.
     req.artifact_comment_ids = None
     req.artifact_comments = None
+    # A truthy one would set aside a card the thread is not waiting on.
+    req.set_aside_card_of = None
     return req
 
 

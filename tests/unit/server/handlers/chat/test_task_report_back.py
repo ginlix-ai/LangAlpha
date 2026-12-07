@@ -291,6 +291,52 @@ async def test_park_self_releases_when_parent_finalized_meanwhile():
     release.assert_awaited_once()
 
 
+_CARD = {"conversation_response_id": "card-run-1", "status": "interrupted"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "released_for, order_waits, sets_aside",
+    [
+        ("card-run-1", False, True),
+        ("card-run-1", True, False),
+        ("an-earlier-card", False, False),
+        (None, False, False),
+    ],
+    ids=["released-past-this-card", "an-order-card", "released-past-another", "not-released"],
+)
+async def test_a_report_sets_a_card_aside_only_once_released_past_it(
+    released_for, order_waits, sets_aside
+):
+    """The idle-card sweep decides; the claim checks the card it was released
+    for is still the thread's latest run, and never sets an order aside."""
+    post = AsyncMock(return_value=("dispatched", "rb-run-1"))
+    defer = AsyncMock(return_value="pending")
+    job = _arb_job()
+    if released_for:
+        job["payload"]["card_released_for"] = released_for
+    with (
+        _arb_env(
+            run_row={"status": "completed", "result_delivered_at": None},
+            latest_statuses=[_CARD] * 4,
+            post=post,
+            defer=defer,
+        ),
+        patch(
+            "src.server.services.pending_work.awaits_app_answer",
+            AsyncMock(return_value=order_waits),
+        ),
+    ):
+        await execute_task_report_back(job)
+
+    if sets_aside:
+        defer.assert_not_awaited()
+        assert post.await_args.kwargs["body"]["set_aside_card_of"] == "card-run-1"
+    else:
+        post.assert_not_awaited()
+        defer.assert_awaited_once()
+
+
 @pytest.mark.asyncio
 async def test_dispatch_proceeds_for_undelivered_run_on_settled_parent():
     post = AsyncMock(return_value=("dispatched", "rb-run-1"))

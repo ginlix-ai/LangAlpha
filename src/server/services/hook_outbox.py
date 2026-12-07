@@ -98,6 +98,14 @@ LOST_COMPUTER_INTERVAL = 60.0
 # computer could not be reached, once it connects again: a wake or a
 # report-back arrives within this of the machine coming back.
 COMPUTER_RELEASE_INTERVAL = 15.0
+# How often the drainer releases report-backs parked behind a question or
+# approval unanswered past ``notification_parking.CARD_IDLE``: the report comes
+# within this of the card's ten minutes.
+IDLE_CARD_INTERVAL = 30.0
+# How often the drainer closes report-backs parked for their thread past
+# ``PARKED_REPORT_TTL_DAYS``, and what waits behind one as old. Days late
+# either way.
+STALE_REPORT_INTERVAL = 60.0
 
 
 # ---------------------------------------------------------------------------
@@ -174,6 +182,13 @@ async def _log_released_for_computer(row: Dict[str, Any]) -> None:
     logger.info(
         f"[HookOutbox] released job={row.get('hook_outbox_id')} "
         f"type={row.get('hook_type')}: its turn can run now"
+    )
+
+
+async def _log_released_behind_idle_card(row: Dict[str, Any]) -> None:
+    logger.info(
+        f"[HookOutbox] released job={row.get('hook_outbox_id')} "
+        f"type={row.get('hook_type')}: the card it waits behind is unanswered"
     )
 
 
@@ -285,6 +300,22 @@ class HookOutboxDrainer:
                 "computer release", COMPUTER_RELEASE_INTERVAL,
                 lambda: parking_db.release_for_reachable_computers(),
                 _log_released_for_computer,
+            ),
+            # A report parked behind a question or approval the user has left
+            # unanswered past ``CARD_IDLE`` is due again: its turn sets the
+            # card aside and runs (``agent_change.set_aside_card``).
+            _Sweep(
+                "idle card", IDLE_CARD_INTERVAL,
+                lambda: parking_db.release_reports_behind_idle_cards(),
+                _log_released_behind_idle_card,
+            ),
+            # A report parked for a turn that never ends (a credit pause nobody
+            # tops up, a thread nobody opens again) is closed after a week,
+            # so it stops heading its thread's chain.
+            _Sweep(
+                "stale report", STALE_REPORT_INTERVAL,
+                lambda: parking_db.close_stale_parked_reports(),
+                self._closed_stale_report,
             ),
             # Retention: purge terminal rows past every read-back window so
             # the table (and the sweeps above) stays flat on a long-lived
@@ -423,6 +454,14 @@ class HookOutboxDrainer:
             await self._exhaust_followup(gave_up)
         elif gave_up.get("status") == "done":
             await self._close_followup(gave_up)
+
+    async def _closed_stale_report(self, closed: Dict[str, Any]) -> None:
+        logger.info(
+            f"[HookOutbox] closed job={closed.get('hook_outbox_id')} "
+            f"type={closed.get('hook_type')}: undelivered for over "
+            f"{parking_db.PARKED_REPORT_TTL_DAYS} days behind a turn that never ended"
+        )
+        await self._close_followup(closed)
 
     async def _wait_for_nudge(self) -> None:
         try:
