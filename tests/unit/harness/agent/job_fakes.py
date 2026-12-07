@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, get_args
 
@@ -23,6 +24,18 @@ LOST = (
     "computer is rebuilt, so whether it finished is unknown. Check what it was "
     "meant to produce before running it again."
 )
+
+
+@dataclass(frozen=True)
+class _Aged(JobHandle):
+    """A handle as old as the test made it, whenever it is asked. The real one
+    reads the clock, so a result that names seconds would count however long
+    the worker stalled on the way to it."""
+
+    age_s: float = 0.0
+
+    def ran_for(self) -> float:
+        return self.age_s
 
 
 def job_ref(command_id: str = COMMAND_ID) -> JobRef:
@@ -52,8 +65,8 @@ def outcome(
     trace = tuple(mcp_trace or ())
     started_at = datetime.now(UTC) - timedelta(seconds=duration_s)
     if not done:
-        return Running(JobHandle(job_ref(command_id), started_at, trace))
-    handle = JobHandle(job_ref(command_id), started_at)
+        return Running(_Aged(job_ref(command_id), started_at, trace, age_s=duration_s))
+    handle = _Aged(job_ref(command_id), started_at, age_s=duration_s)
     if failure is not None:
         if failure in get_args(FailReason):
             return Failed(handle, failure, output, trace=trace)  # type: ignore[arg-type]
