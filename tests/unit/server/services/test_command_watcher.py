@@ -277,9 +277,11 @@ class _Harness:
         return {c.args[0]: c.args[1] for c in self.calls.finalize.call_args_list}
 
 
-async def _pass(h, rows, coverage=None):
+async def _pass(h, rows, coverage=None, holdable=None):
     cov = {THREAD: coverage or settle.Coverage(last_end=NOW - timedelta(minutes=5))}
-    return await w.CommandWatcher()._check_computer(COMPUTER, h.rows(rows), cov, NOW)
+    return await w.CommandWatcher()._check_computer(
+        COMPUTER, h.rows(rows), cov, NOW, {} if holdable is None else holdable
+    )
 
 
 @pytest.mark.asyncio
@@ -470,7 +472,7 @@ async def test_a_pass_sets_the_next_check_only_for_the_computers_it_reached():
     reached = _row("bg-00000000000a", next_check_at=lease)
     dark = {**_row("bg-00000000000b", next_check_at=lease), "computer_id": "dark"}
 
-    async def check_computer(self, computer_id, rows, coverage, now):
+    async def check_computer(self, computer_id, rows, coverage, now, holdable):
         if computer_id == "dark":
             raise TimeoutError("connect")
         return 0
@@ -491,7 +493,7 @@ async def test_a_claim_with_more_slow_computers_than_slots_ends_inside_its_budge
     ends before another worker's claim can take the same rows."""
     rows = [{**_row(f"bg-00000000{i:04d}"), "computer_id": f"c{i}"} for i in range(20)]
 
-    async def check_computer(self, computer_id, rows, coverage, now):
+    async def check_computer(self, computer_id, rows, coverage, now, holdable):
         await asyncio.sleep(3600)
 
     loop = asyncio.get_running_loop()
@@ -603,7 +605,7 @@ async def test_an_away_machines_commands_are_looked_at_again_quietly_without_a_d
     reached = _row("bg-00000000000a", next_check_at=lease)
     asleep = {**_row("bg-00000000000b", next_check_at=lease), "computer_id": "away"}
 
-    async def check_computer(self, computer_id, rows, coverage, now):
+    async def check_computer(self, computer_id, rows, coverage, now, holdable):
         if computer_id == "away":
             return w._StillAway(w.AWAY_RECHECK_S)
         return 0

@@ -300,13 +300,14 @@ async def claim_due(*, limit: int = 200, interval_s: float = 15) -> List[Dict[st
 
 async def schedule_next_check(
     leases: Sequence[Tuple[str, datetime]], in_s: float
-) -> None:
+) -> List[Dict[str, Any]]:
     """Move each claimed row's next check to ``in_s`` from now, where it
     still holds the lease its claim set (``leases``: id and that
-    ``next_check_at``). A row a stop marked since keeps the stop's grace, and
+    ``next_check_at``); the rows moved, as they now read, which a holder of
+    the lease renews by. A row a stop marked since keeps the stop's grace, and
     one that ended has no check. Its computer was read, so none of that
     computer's commands is away any more (``away_since``)."""
-    await _schedule(leases, in_s, away=False)
+    return await _schedule(leases, in_s, away=False)
 
 
 async def schedule_away_check(
@@ -320,9 +321,9 @@ async def schedule_away_check(
 
 async def _schedule(
     leases: Sequence[Tuple[str, datetime]], in_s: float, *, away: bool
-) -> None:
+) -> List[Dict[str, Any]]:
     if not leases:
-        return
+        return []
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -335,11 +336,12 @@ async def _schedule(
                 WHERE c.command_id = t.command_id
                   AND c.status = 'running'
                   AND c.next_check_at = t.lease
-                RETURNING c.computer_id
+                RETURNING c.*
                 """,
                 (float(in_s), away, [c for c, _ in leases], [lease for _, lease in leases]),
             )
-            held = {row["computer_id"] for row in await cur.fetchall()}
+            moved = [dict(row) for row in await cur.fetchall()]
+            held = {row["computer_id"] for row in moved}
             if not away and held:
                 # The read answered for the whole machine: a command on it
                 # not due this pass would otherwise keep an old stamp and give
@@ -354,6 +356,9 @@ async def _schedule(
                     """,
                     (list(held),),
                 )
+                for row in moved:
+                    row["away_since"] = None
+            return moved
 
 
 async def finalize(

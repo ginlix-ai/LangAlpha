@@ -547,14 +547,38 @@ def watch_script(ref: JobRef, wait_s: int, nonce: str) -> str:
     )
 
 
-def states_script(refs: Sequence[JobRef], tail_bytes: int, nonce: str) -> str:
-    """One record per job: its status, exit code, stop mark and log tail."""
+def states_script(
+    refs: Sequence[JobRef], tail_bytes: int, nonce: str, *, hold_s: int = 0
+) -> str:
+    """One record per job: its status, exit code, stop mark and log tail.
+
+    With ``hold_s``, the records are printed once any job is no longer
+    running, or after that many seconds: the exec that runs it is how the
+    watcher hears of an end as it happens, rather than at its next read."""
     lines = [
         f"{_PREAMBLE}N={nonce}\n{_STATUS_SH}",
         'jo() { js "$1"; local x=-; [ ! -e "$1/stop" ] || x=stop; '
         'printf "\\n%s S %s %s %s %s\\n" "$N" "$3" "$s" "${e:--}" "$x"; '
         f'tail -c {int(tail_bytes)} "$2"; }}\n',
     ]
+    if hold_s > 0:
+        # Once a second, a look at each job's records with no process forked
+        # (``ja``), so the loop costs a machine one ``sleep`` a second however
+        # many jobs it holds: a job that exits writes its code within the
+        # second. Every tenth, the full status (``jl``), which proves each
+        # process is still the job's and so catches one killed before it could
+        # write. A shell held for minutes at a time is the watcher's, not a
+        # tool call's, so it stamps no ``waited`` record.
+        dirs = " ".join(_q(ref.state_dir) for ref in refs)
+        lines.append(
+            'ja() { for d in "$@"; do [ ! -f "$d/exit" ] && [ ! -f "$d/reaped" ] '
+            "|| return 1; done; }\n"
+            'jl() { for d in "$@"; do js "$d"; [ "$s" = running ] || return 1; done; }\n'
+            f"i=0; end=$(( $(date +%s) + {int(hold_s)} ))\n"
+            f"while ja {dirs}; do [ $i -lt {int(hold_s)} ] || break; i=$((i+1)); "
+            f'[ $((i % 10)) != 0 ] || {{ jl {dirs} && [ "$(date +%s)" -lt $end ]; }} || break; '
+            "sleep 1; done\n"
+        )
     for ref in refs:
         lines.append(
             f"jo {_q(ref.state_dir)} {_q(ref.log_path)} {_q(ref.command_id)}\n"
