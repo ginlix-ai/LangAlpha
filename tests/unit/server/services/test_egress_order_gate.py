@@ -385,3 +385,17 @@ async def test_a_read_frame_claims_nothing():
     assert response.status_code == 200
     claim.assert_not_awaited()
     client.send.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_frame_the_vendor_answered_with_a_question_hands_its_dispatch_back():
+    """The vendor ran nothing, so the call's continuation, the same order sent
+    again with the answer, is the frame that may take the dispatch."""
+    prepared, _ = await _prepare(headers={EXECUTION_HEADER: _token()})
+    with patch(
+        "src.packs.finance.order_frames.reopen_dispatch",
+        AsyncMock(return_value="submitting"),
+    ) as reopen:
+        await prepared.governed.reopen()
+
+    reopen.assert_awaited_once_with(ATTEMPT_ID)
