@@ -20,6 +20,9 @@ from pydantic import BaseModel, Field
 from src.server.services.shared_workspaces.access import workspace_access
 from src.server.database.shared_workspaces import is_holder
 from src.server.utils.api import CurrentUserId
+from src.server.contracts.backup_failure import BackupFailure
+from src.server.services.persistence.backup import backup_failure_code
+from src.server.services.persistence.runtime_call import TransferRuntimeError
 from src.server.services.persistence.transfer import held_bytes_budget, scan_cap_bytes
 from src.server.agent_files.db_json_route import DbJsonRoute
 from harness.core.sandbox.file_version import FileStamp
@@ -1251,6 +1254,15 @@ _RESTORE_OFFER_STANDS = (
 )
 
 
+_BACKUP_FAILED: dict[BackupFailure, str] = {
+    "result_too_large": (
+        "The backup could not finish: this folder has too many files to list in one pass."
+    ),
+    "unreachable": "The backup could not finish: the computer did not answer.",
+    "failed": "The backup could not finish. Try again in a moment.",
+}
+
+
 @router.post("/{workspace_id}/files/backup")
 async def backup_workspace_files(
     workspace_id: str,
@@ -1287,6 +1299,12 @@ async def backup_workspace_files(
                 f"Sandbox unreachable syncing {workspace_id}: {single_line(str(e))}"
             )
             raise sandbox_failure_http(e) from None
+        except TransferRuntimeError as e:
+            # The machine answered but the transfer runtime failed; the pass
+            # already recorded the failure on the workspace, under this code.
+            code = backup_failure_code(e)
+            logger.warning(f"Backup of {workspace_id} failed ({code}): {single_line(str(e))}")
+            raise HTTPException(status_code=502, detail=_BACKUP_FAILED[code]) from None
     if result.held:
         # The pass found the folder gone and offered its restore instead.
         raise HTTPException(status_code=409, detail=_RESTORE_OFFER_STANDS)

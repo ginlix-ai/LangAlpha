@@ -2,29 +2,23 @@
 
 The runtime (``wsfiles_transfer_runtime.py``, shipped to
 ``_internal/src/wsfiles_transfer.py``) walks, hashes and moves workspace
-files inside the sandbox. This module hands it a JSON spec, runs it, and
-reads the JSON it writes back. The server never holds file bytes on this
-path; it holds paths, digests and presigned URLs.
-
-The two JSON files travel through ``_internal/`` with the raw runtime calls
-rather than the agent-facing upload helpers: ``_internal`` is on the agent's
-denylist by design, and this exchange is the server's, not the agent's.
+files inside the sandbox. This module holds the rules and budgets its ops
+run under and the spec and answer of each op; ``runtime_call.py`` makes the
+call. The server never holds file bytes on this path; it holds paths,
+digests and presigned URLs.
 """
 
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import json
 import logging
 import shlex
-import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
 from typing import Any
 
 from harness.core.paths import (
@@ -36,15 +30,14 @@ from harness.core.paths import (
     WorkspaceLayout,
 )
 from harness.core.path_fold import BACKUP_EXCLUDE_AGENT_SUBDIRS
-from harness.core.sandbox._shared import (
-    _TRANSFER_RUNTIME_SOURCE,
-    TRANSFER_RUNTIME_SANDBOX_NAME,
-)
-from harness.core.sandbox.wsfiles_transfer_runtime import RESULT_MARKER
+from harness.core.sandbox import RetryPolicy
 from harness.core.sandbox.providers import MACHINE_KINDS
-from harness.core.sandbox.retry import RetryPolicy
-from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.database.blob_keys import INLINE_MAX_BYTES, RELAY_MAX_BYTES
+from src.server.services.persistence.runtime_call import (
+    TransferRuntimeError,
+    run_transfer_op,
+    runtime_digest,
+)
 from src.utils.storage import get_blob_transfer_mode
 
 logger = logging.getLogger(__name__)
@@ -372,10 +365,6 @@ def held_bytes_budget() -> ByteBudget:
     return budget
 
 
-class TransferRuntimeError(Exception):
-    """The runtime itself could not run or answer; not a per-item failure."""
-
-
 @dataclass(slots=True)
 class ScanEntry:
     path: str
@@ -535,11 +524,6 @@ def exclusion_spec(
     }
 
 
-@lru_cache(maxsize=1)
-def _runtime_digest() -> str:
-    return hashlib.sha256(_TRANSFER_RUNTIME_SOURCE.read_bytes()).hexdigest()
-
-
 @dataclass(frozen=True, slots=True)
 class ScanRules:
     """What a scan could see and store, as one fingerprint a mark can carry.
@@ -567,7 +551,7 @@ class ScanRules:
         canonical = json.dumps(
             {
                 "exclusions": exclusion_spec(max_file_bytes, max_history_bytes),
-                "runtime": _runtime_digest(),
+                "runtime": runtime_digest(),
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -575,129 +559,6 @@ class ScanRules:
         return cls(
             max_file_bytes, max_history_bytes, hashlib.sha256(canonical.encode()).hexdigest()[:16]
         )
-
-
-def _script_path(sandbox: Any) -> str:
-    layout = SandboxLayout(sandbox.working_dir)
-    return f"{layout.internal_src}/{TRANSFER_RUNTIME_SANDBOX_NAME}"
-
-
-async def _upload_runtime(sandbox: Any) -> None:
-    """Ship the runtime to a sandbox that lacks it or runs a stale copy.
-
-    The asset sync delivers it on every fresh sandbox and on the first sync
-    after a deploy; a warm sandbox between those two moments still needs it.
-    """
-    script = _script_path(sandbox)
-    source = _TRANSFER_RUNTIME_SOURCE.read_bytes()
-    await sandbox._upload_call(source, script, retry_policy=RetryPolicy.SAFE)
-    logger.info(f"Uploaded the file transfer runtime to {script}")
-
-
-# A single argv string tops out at 128 KiB on Linux; below this the spec rides
-# on the command line and the op is one round trip to the sandbox.
-INLINE_SPEC_LIMIT = 96 * 1024
-
-
-def _parse_result(stdout: str) -> dict[str, Any] | None:
-    """The runtime's result line, or None when no result was printed."""
-    for line in reversed((stdout or "").splitlines()):
-        if line.startswith(RESULT_MARKER):
-            return json.loads(line[len(RESULT_MARKER):])
-    return None
-
-
-def _slowest(out: dict[str, Any]) -> str:
-    """Suffix with the per-item latency spread, for the transfer timing line."""
-    results = out.get("results")
-    if not isinstance(results, dict) or not results:
-        return ""
-    timed = sorted(
-        ((r or {}).get("ms") or 0, key) for key, r in results.items() if (r or {}).get("ms")
-    )
-    if not timed:
-        return ""
-    q = lambda f: timed[min(len(timed) - 1, int(f * len(timed)))][0]  # noqa: E731
-    ms, key = timed[-1]
-    return f", per item p50={q(0.5)} p90={q(0.9)} p99={q(0.99)} max={ms} ms ({key})"
-
-
-async def run_transfer_op(
-    sandbox: Any,
-    op: str,
-    spec: dict[str, Any],
-    *,
-    timeout_s: int,
-    reports: tuple[str, ...] = (),
-) -> dict[str, Any]:
-    """Run one runtime subcommand and return its output document.
-
-    One exec when the spec fits an argument, two when it has to be uploaded.
-    A sandbox without the runtime, or with one that predates this exchange,
-    exits 2 without a result line; the runtime is uploaded and the op rerun.
-    ``reports`` names keys only a runtime that honours the whole spec
-    returns: one that predates them ignores the keys it does not know and
-    answers anyway, so a result without them is treated the same way.
-    """
-    script = _script_path(sandbox)
-    runtime = sandbox.runtime
-    if runtime is None:
-        # A lazy start names its sandbox before the runtime that reaches it is
-        # attached. Typed, so a caller that did not wait for readiness meets a
-        # sandbox condition rather than an AttributeError the funnel calls a bug.
-        raise SandboxTransientError("Sandbox runtime is not attached yet")
-    payload = json.dumps(spec, separators=(",", ":")).encode("utf-8")
-    encoded = base64.b64encode(payload).decode("ascii")
-    started = time.monotonic()
-    # One path for every attempt: the runtime removes the spec file once it
-    # has read it, and a rerun after a runtime upload reuses the name so a
-    # copy a stale runtime never read is taken by the one that replaces it.
-    layout = SandboxLayout(sandbox.working_dir)
-    in_path = f"{layout.wsfiles}/{op}-{uuid.uuid4().hex}.json"
-
-    async def _run() -> Any:
-        if len(encoded) <= INLINE_SPEC_LIMIT:
-            cmd = f"python3 {shlex.quote(script)} {op} --spec-b64 {encoded}"
-        else:
-            await sandbox._upload_call(payload, in_path, retry_policy=RetryPolicy.SAFE)
-            cmd = f"python3 {shlex.quote(script)} {op} {shlex.quote(in_path)}"
-        return await sandbox._exec_call(cmd, timeout_s, retry_policy=RetryPolicy.SAFE)
-
-    def stale(out: Any) -> bool:
-        if out is None:
-            return res.exit_code == 2
-        return isinstance(out, dict) and not out.get("error") and any(k not in out for k in reports)
-
-    res = await _run()
-    out = _parse_result(res.stdout)
-    if stale(out):
-        await _upload_runtime(sandbox)
-        res = await _run()
-        out = _parse_result(res.stdout)
-    if out is None:
-        tail = (res.stdout or "")[-2000:]
-        raise TransferRuntimeError(
-            f"wsfiles_transfer {op} exited {res.exit_code} without a result: {tail}"
-        )
-    if not isinstance(out, dict):
-        raise TransferRuntimeError(f"wsfiles_transfer {op} wrote a non-object")
-    if out.get("error"):
-        # The runtime caught its own crash and reported it instead of
-        # a result set; nothing below is trustworthy.
-        raise TransferRuntimeError(f"wsfiles_transfer {op} failed: {out['error']}")
-    if missing := [k for k in reports if k not in out]:
-        raise TransferRuntimeError(f"wsfiles_transfer {op} reported no {missing[0]}")
-    hs = out.get("handshakes") or {}
-    hs_note = (
-        f", tls full={hs.get('full', 0)} resumed={hs.get('resumed', 0)}"
-        if isinstance(hs, dict) and hs
-        else ""
-    )
-    logger.info(
-        f"wsfiles_transfer {op}: {len(spec.get('items') or [])} item(s) in "
-        f"{time.monotonic() - started:.1f}s{_slowest(out)}{hs_note}"
-    )
-    return out
 
 
 async def scan_workspace(
@@ -1003,17 +864,34 @@ async def pack_direct(
     if not members:
         return {"chunks": [], "changed": []}
     total = sum(int(m.get("size") or 0) for m in members)
+    # Named here, so a rerun of the call writes over the chunks of an attempt
+    # whose answer was cut, and the last attempt's can be removed below.
+    op_dir = f"op-{uuid.uuid4().hex}"
     spec = {
         **_transfer_roots(layout),
         # ``out_dir`` rides along for a runtime that predates ``pack_root``.
         "out_dir": PACK_DIR,
+        "op_dir": op_dir,
         "max_bytes": PACK_MAX_BYTES,
         "members": members,
         "release": release or [],
     }
-    out = await run_transfer_op(
-        sandbox, "pack", spec, timeout_s=transfer_timeout_s(total)
-    )
+    try:
+        out = await run_transfer_op(
+            sandbox, "pack", spec, timeout_s=transfer_timeout_s(total)
+        )
+    except TransferRuntimeError:
+        # The chunks may be written without an answer naming them (cut, or
+        # a result file that did not check out), so no release list will
+        # ever hold them. Only this call's directory, which may hold nothing.
+        path = shlex.quote(f"{layout.root}/{PACK_DIR}/{op_dir}")
+        try:
+            await sandbox._exec_call(
+                f"rm -rf {path}", 30, retry_policy=RetryPolicy.SAFE, retries=1
+            )
+        except Exception as e:
+            logger.info(f"Could not remove the chunks of a pack whose answer was not read: {e}")
+        raise
     return {"chunks": out.get("chunks") or [], "changed": out.get("changed") or []}
 
 

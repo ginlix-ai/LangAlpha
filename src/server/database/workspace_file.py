@@ -17,6 +17,7 @@ from psycopg.types.json import Json
 from src.server.database.pool import get_db_connection
 from src.server.database.session_lock import release_session_lock
 from src.server.database.sql_fences import FENCE_LIVE_WORKSPACE
+from src.server.contracts.backup_failure import BackupFailure
 from src.server.utils.pg_sanitize import strip_pg_nul_str
 
 logger = logging.getLogger(__name__)
@@ -703,10 +704,41 @@ async def set_files_scan_mark(
 
 
 async def mark_files_backed_up(workspace_id: str, *, conn) -> None:
+    # A complete backup ends any run of failed ones.
     async with conn.cursor() as cur:
         await cur.execute(
-            "UPDATE workspaces SET files_backed_up_at = NOW() WHERE workspace_id = %s",
+            """
+            UPDATE workspaces
+            SET files_backed_up_at = NOW(),
+                files_backup_failed_at = NULL,
+                files_backup_error = NULL
+            WHERE workspace_id = %s
+            """,
             (workspace_id,),
+        )
+
+
+async def record_files_backup_failure(workspace_id: str, code: BackupFailure) -> None:
+    """Note that a backup of the workspace failed with ``code``.
+
+    The time stays at the first failure of the run, so it says how long the
+    backups have been failing; the code is the latest one's. A failure time
+    a later complete backup outdates (one a build before this column wrote
+    without clearing it) starts a new run. Its own connection: the pass that
+    failed may have left its own unusable.
+    """
+    async with get_db_connection() as conn, conn.cursor() as cur:
+        await cur.execute(
+            """
+            UPDATE workspaces
+            SET files_backup_failed_at = CASE
+                    WHEN files_backup_failed_at IS NULL
+                      OR files_backed_up_at >= files_backup_failed_at
+                    THEN NOW() ELSE files_backup_failed_at END,
+                files_backup_error = %s
+            WHERE workspace_id = %s
+            """,
+            (code, workspace_id),
         )
 
 
