@@ -1007,6 +1007,19 @@ describe('useFileTabs Drive tabs', () => {
     expect(result.current.activeTab.kind === 'drive' && result.current.activeTab.loc.memos).toBeFalsy();
   });
 
+  it("keeps a file's pane kept beside a folder through an open of that folder, and counts closing it as a step", () => {
+    const { result } = renderHook(() => useFileTabs('ws'));
+    act(() => result.current.openDrive({ loc: { dir: 'research', pane: true }, pin: true }));
+    // An open of the place that names no pane leaves the reader's.
+    act(() => result.current.openDrive({ loc: { dir: 'research' } }));
+    expect(result.current.activeTab).toMatchObject({ kind: 'drive', loc: { dir: 'research', pane: true } });
+
+    act(() => result.current.goDrive(result.current.activeId, { dir: 'research', pane: false }));
+    expect(result.current.activeTab.kind === 'drive' && result.current.activeTab.loc.pane).toBe(false);
+    act(() => result.current.stepHistory(result.current.activeId, 'back'));
+    expect(result.current.activeTab).toMatchObject({ kind: 'drive', loc: { dir: 'research', pane: true } });
+  });
+
   it('closes a loaned tab corrected onto a place another tab shows, and shows that tab', () => {
     const { result } = renderHook(() => useFileTabs('ws'));
     act(() => result.current.openDrive({ loc: { dir: 'research' }, pin: true }));

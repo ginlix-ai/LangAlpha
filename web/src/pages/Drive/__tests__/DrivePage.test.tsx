@@ -2,7 +2,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { useLocation, useNavigate } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getChanges, getEntry, getSpaces, listEntries, listMemos, listTrash, listVersions, purgeTrash } from '@/api/drive';
+import { getChanges, getEntry, getSpaces, listEntries, listMemos, listTrash, listVersions, purgeTrash, restoreTrash } from '@/api/drive';
 import { toast } from '@/components/ui/use-toast';
 import { runAuthResets } from '@/lib/authResets';
 import { queryKeys } from '@/lib/queryKeys';
@@ -24,6 +24,7 @@ vi.mock('@/api/drive', async (importOriginal) => ({
   listVersions: vi.fn(),
   listTrash: vi.fn(),
   purgeTrash: vi.fn(),
+  restoreTrash: vi.fn(),
 }));
 vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }));
 
@@ -81,14 +82,14 @@ describe('Drive page: back from an open file, on a phone', () => {
     is_text: true, expires_at: null, text: 'text' as const,
     actor: { kind: 'person' as const, user_id: 'u', agent: null, via: 'app', thread_id: null, thread_title: null, run_id: null, workspace_id: null },
   });
-  const setup = (route: string) => {
+  const setup = (route: string, beside?: React.ReactNode) => {
     vi.mocked(getSpaces).mockResolvedValue([space] as never);
     vi.mocked(listEntries).mockResolvedValue([]);
     vi.mocked(listMemos).mockResolvedValue({ memos: [], next: null });
     vi.mocked(getEntry).mockResolvedValue(file as never);
     vi.mocked(getChanges).mockResolvedValue({ cursor: 0, entries: [], resync: false } as never);
     vi.mocked(listVersions).mockResolvedValue({ versions: [3, 2, 1].map(version), history_bytes: 0, too_large_for_history: false, clearable: 2 });
-    renderWithProviders(<><Drive /><Where /></>, { route });
+    renderWithProviders(<><Drive /><Where />{beside}</>, { route });
   };
 
   it('returns to the memo list a file was opened from', async () => {
@@ -173,6 +174,21 @@ describe('Drive page: back from an open file, on a phone', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Document' }));
     expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
     expect(await screen.findByTestId('editor')).toBeInTheDocument();
+  });
+
+  it('drops the question about unsaved changes once another file comes into view, which has none of them', async () => {
+    keepDraft(file.id, { base: { sha: 'a'.repeat(64), content: 'base' }, draft: 'mine', note: '', sitting: 's' });
+    function ToOtherFile() {
+      const navigate = useNavigate();
+      return <button type="button" onClick={() => navigate('/drive?file=notes%2Fq3.md')}>to another file</button>;
+    }
+    setup('/drive?file=research%2Faapl.md', <ToOtherFile />);
+    await screen.findByRole('button', { name: 'Save' });
+    fireEvent.click(screen.getByRole('button', { name: 'Back to folder' }));
+    expect(await screen.findByText('Discard your unsaved changes?')).toBeInTheDocument();
+    // Back, a link: a way there that asks nothing, as the editor's draft is kept.
+    fireEvent.click(screen.getByText('to another file'));
+    await vi.waitFor(() => expect(screen.queryByText('Discard your unsaved changes?')).toBeNull());
   });
 
   it('drops a version and a tab from the address of a plain file', async () => {
@@ -316,6 +332,28 @@ describe('Drive page: spaces', () => {
       expect(screen.queryByText('Delete 1 item for good? This cannot be undone.')).toBeNull();
       expect(screen.queryByText('a.md')).toBeNull();
       expect(purgeTrash).not.toHaveBeenCalled();
+    });
+
+    it('stays in the trash it moved to when a restore made in the last one lands', async () => {
+      stub([personal, org, team]);
+      let land!: (restored: Awaited<ReturnType<typeof restoreTrash>>) => void;
+      vi.mocked(restoreTrash).mockReturnValue(new Promise((resolve) => { land = resolve; }));
+      vi.mocked(listTrash).mockImplementation((space) => (
+        space === 'sp-team' ? new Promise(() => {}) : Promise.resolve({ items: [item], more: false } as never)
+      ));
+      function ToTeamTrash() {
+        const navigate = useNavigate();
+        return <button type="button" onClick={() => navigate('/drive?space=sp-team&trash=1')}>to team trash</button>;
+      }
+      renderWithProviders(<><Drive /><ToTeamTrash /><Where /></>, { route: '/drive?trash=1' });
+      await screen.findByText('a.md');
+      fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+      await vi.waitFor(() => expect(restoreTrash).toHaveBeenCalledWith('personal', 't1'));
+      fireEvent.click(screen.getByRole('button', { name: 'to team trash' }));
+      await vi.waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/drive\?space=sp-team&trash=1$/));
+      // Followed, it would take the person out of the team's trash to the personal file's folder.
+      await act(async () => land([{ ...item.entry, kind: 'file' }] as never));
+      expect(screen.getByTestId('where')).toHaveTextContent(/^\/drive\?space=sp-team&trash=1$/);
     });
   });
 });
