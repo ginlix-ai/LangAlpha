@@ -1,0 +1,9 @@
+POST /api/v1/computers/ssh/tunnels/7c9e6679-7425-40de-944b-e07fc1f90ae7/report
+X-Helper-Timestamp: 1765202531
+X-Helper-Signature: <base64 signature by the tunnel key over the three lines below, as SSH encodes it for the key's type>
+
+7c9e6679-7425-40de-944b-e07fc1f90ae7
+1765202531
+<lowercase hex SHA-256 of the body>
+
+{"version":"0.2.0","os":"linux","failing_since":"2026-12-08T13:50:02Z","attempts":31,"last_error":"connect to tunnel.example.com:2022 timed out","checks":[{"name":"dns_gateway","ok":true,"failure":null},{"name":"tcp_gateway","ok":false,"failure":"timed_out"},{"name":"https_api","ok":true,"failure":null}]}

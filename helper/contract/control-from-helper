@@ -1,0 +1,10 @@
+{"type":"hello","version":"0.2.0","os":"macos","arch":"aarch64","wsl":false,"boot_id":"5b2f0c1e-8d7a-4c3b-9e6f-1a2b3c4d5e6f","last_run":"clean","last_run_detail":null,"uptime_s":0,"slept_s":412}
+{"type":"hello","version":"0.2.0","os":"linux","arch":"x86_64","wsl":true,"boot_id":"e09cc560-c401-4caa-94c9-2b50d2c92d9a","last_run":"unclean","last_run_detail":"panicked at src/tunnel.rs:212: no forward","uptime_s":3,"slept_s":null}
+{"type":"state","attempts":1,"last_error":null,"transport":"2022"}
+{"type":"state","attempts":7,"last_error":"connect to tunnel.example.com:2022 timed out","transport":"2022"}
+{"type":"sleeping","cause":"system sleep"}
+{"type":"stopping","cause":"shutdown"}
+{"type":"stopping","cause":"stopped"}
+{"type":"stopping","cause":"update"}
+{"type":"stopping","cause":"uninstall"}
+{"type":"diagnostics","id":"9f1c2d3e-4b5a-6978-8796-a5b4c3d2e1f0","checks":[{"name":"dns_gateway","ok":true,"failure":null},{"name":"tcp_gateway","ok":false,"failure":"timed_out"},{"name":"https_api","ok":true,"failure":null},{"name":"gateway_host_key","ok":true,"failure":null},{"name":"clock","ok":true,"failure":null},{"name":"service","ok":true,"failure":null},{"name":"sftp","ok":true,"failure":null}],"log_tail":["2026-12-08T14:02:11Z WARN Tunnel down: connect to tunnel.example.com:2022 timed out"]}
