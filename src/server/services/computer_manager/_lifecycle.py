@@ -38,7 +38,6 @@ from src.server.database.computer import (
     stamp_running_computer,
     try_bind_computer_provider_ref,
     update_computer_activity,
-    update_computer_status,
 )
 from src.server.database.home_workspace import is_unbound
 from src.server.database.workspace import (
@@ -57,7 +56,6 @@ from src.server.services.computer_manager._sync_turn import wait_for_sync
 from src.server.services.account import refuse_machine_use
 from src.server.services.computer_manager._types import ComputerBinding
 from src.server.services.computer_usage.events import note_stop_phases
-from src.server.services.computer_start_failure import record_start_failure
 from src.server.services.path_lock_coordination import (
     STOP_HEARTBEAT_UNAVAILABLE_RECOVERY_S,
     computer_stop_heartbeat,
@@ -141,6 +139,10 @@ class SessionLifecycleMixin:
             platform_secret_version=platform_secret_version,
             expected_host_unavailable_since=expected_host_unavailable_since,
             built_tier=built_tier,
+            start_claim=binding.start_claim,
+            # A bind holding no claim is a reconnect's or a rebuild's of a
+            # running row, never a landing in another start's 'starting'.
+            expected_running=binding.start_claim is None,
         )
         if computer is None:
             return None
@@ -155,11 +157,14 @@ class SessionLifecycleMixin:
 
     async def _claim_machine_for_start(
         self, binding: ComputerBinding, *, from_status: str
-    ) -> Optional[Dict[str, Any]]:
+    ) -> Optional[tuple[ComputerBinding, Dict[str, Any]]]:
         """Claim on the machine so sibling projects cannot start it twice.
 
         ``from_status`` is the state the caller saw, so a shadow that lagged
-        loses its CAS instead of starting a machine that has moved on."""
+        loses its CAS instead of starting a machine that has moved on. The
+        binding handed back carries the claim, and the project row is the
+        one the claim wrote; None when the claim was lost, or stands with no
+        project to start it for, which the reaper hands back."""
         workspace_id = binding.workspace_id
         computer = await self._claim_start_with_capacity(
             binding.computer_id, from_status=from_status
@@ -173,7 +178,8 @@ class SessionLifecycleMixin:
                 f"Computer {binding.computer_id} claimed for start but workspace "
                 f"{workspace_id} is gone; leaving it to the reaper"
             )
-        return claimed
+            return None
+        return replace(binding, start_claim=computer["start_claim_id"]), claimed
 
     async def _acquire_session(
         self,
@@ -250,11 +256,14 @@ class SessionLifecycleMixin:
                             f"Lazy init failed for workspace {workspace_id}: "
                             f"{init_err}. Clearing session for recovery."
                         )
+                        # The clear forgets a lazy start's claim, which the
+                        # recovery's bind still has to hold.
+                        lazy_claim = machine.lazy_start_claim
                         await self._clear_session(computer_id)
 
                         if isinstance(init_err, SandboxGoneError):
                             recovered = await self._recover_sandbox(
-                                binding,
+                                replace(binding, start_claim=lazy_claim),
                                 workspace_user_id,
                                 self._core_config_for(binding),
                                 outage_since=host_outage_of(init_err),
@@ -859,9 +868,12 @@ class SessionLifecycleMixin:
             # A lazy start's attach, recorded at its restore on the strength
             # of the catch-up it is handed to after the promotion.
             attach_key = None
-            if needs_deferred_sync:
+            if needs_deferred_sync and machine.pending_lazy_sync:
+                # Its claim, which this Phase 2's writes fence on, whichever
+                # acquire took it.
+                binding = replace(binding, start_claim=machine.lazy_start_claim)
                 await heartbeat_stack.enter_async_context(
-                    self._computer_start_heartbeat(computer_id)
+                    self._computer_start_heartbeat(computer_id, binding.start_claim)
                 )
             try:
                 # Reclaim outside the Phase 1 lock to avoid blocking other operations during
@@ -948,16 +960,23 @@ class SessionLifecycleMixin:
                     # and the sandbox id are the computer's, and the workspace
                     # columns are shadows of them.
                     # Publish running only after readiness, assets and files are complete, so
-                    # SSE close means usable. Non-lazy starts already promoted and are not pending.
-                    if machine.pending_lazy_sync:
+                    # SSE close means usable. Only the claim this Phase 2 took: a
+                    # non-lazy start promoted already and took none, and the
+                    # machine's flag may by now be a replacement start's.
+                    if binding.start_claim is not None:
                         await self._publish_workspace_running_with_current_always_on(
                             binding,
                             session,
                             fallback_sandbox_id=binding.provider_ref,
                         )
                         # Promoted: from here a deadline or an error must not
-                        # revert a computer other workers may already be using.
-                        machine.pending_lazy_sync = False
+                        # revert a computer other workers may already be using,
+                        # and a recovery binds as any other, the claim gone.
+                        # Only its own: a stop and a restart during the
+                        # publish's awaits may have put the next start's here.
+                        if machine.lazy_start_claim == binding.start_claim:
+                            machine.lazy_start_claim = None
+                        binding = replace(binding, start_claim=None)
                         if start_deadline is not None:
                             start_deadline.reschedule(None)
                         await update_workspace_activity(workspace_id)
@@ -1026,8 +1045,7 @@ class SessionLifecycleMixin:
                 )
                 # The clear below forgets this start's claim, which a failed
                 # recovery must still release or the row waits on the reaper.
-                was_unpromoted_lazy = machine.pending_lazy_sync
-                claimed_sandbox_id = self._session_sandbox_id(session)
+                lost_claim = binding.start_claim
                 # Phase 2 can race replacement. Check identity here and across cleanup
                 # awaits via evict_session, or a healthy replacement could be destroyed.
                 if self._cached_session(computer_id) is session:
@@ -1046,12 +1064,12 @@ class SessionLifecycleMixin:
                             outage_since=host_outage_of(e),
                         )
                 except BaseException as recovery_error:
-                    if was_unpromoted_lazy:
+                    if lost_claim is not None:
+                        # A recovery that bound, here or on another worker,
+                        # took the row out of this claim's 'starting'.
                         release = asyncio.create_task(
-                            self._release_lost_lazy_start(
-                                computer_id,
-                                claimed_sandbox_id,
-                                failure=recovery_error,
+                            self._release_start(
+                                computer_id, lost_claim, failure=recovery_error
                             )
                         )
                         try:
@@ -1070,9 +1088,8 @@ class SessionLifecycleMixin:
                         f"Phase 2 init exhausted retries for {workspace_id}: "
                         f"{e}. Clearing session for fresh recovery."
                     )
-                    # Revert before cleanup drops pending_lazy_sync, or reversion becomes a
-                    # no-op. Guard identity here and across cleanup awaits so a concurrent
-                    # replacement survives.
+                    # Revert on this Phase 2's own claim. Guard identity here and across
+                    # cleanup awaits so a concurrent replacement survives.
                     await self._revert_unpromoted_lazy_start(binding, failure=e)
                     if self._cached_session(computer_id) is session:
                         await self._clear_session(computer_id, evict_session=session)
@@ -1081,12 +1098,15 @@ class SessionLifecycleMixin:
                     f"Phase 2 sync transient for workspace {workspace_id} "
                     f"(will retry next request): {e}"
                 )
-                # Capture before reverting, the revert clears pending_lazy_sync.
-                was_unpromoted_lazy = machine.pending_lazy_sync
+                # This Phase 2's own unpromoted start, never the machine's
+                # flag, which a replacement start may have set.
+                was_unpromoted_lazy = binding.start_claim is not None
                 await self._revert_unpromoted_lazy_start(binding, failure=e)
-                if was_unpromoted_lazy:
+                if was_unpromoted_lazy or self._cached_session(computer_id) is not session:
                     # Returning a healthy sandbox after reverting its row to stopped lets
-                    # another worker claim and spawn a duplicate; force clean reacquisition.
+                    # another worker claim and spawn a duplicate; force clean
+                    # reacquisition. Nor a session this worker no longer holds,
+                    # which a failed tier reclaim leaves on a destroyed sandbox.
                     raise
                 # An already-running sandbox remains usable; retry periodic sync next request.
             except asyncio.CancelledError:
@@ -1103,12 +1123,14 @@ class SessionLifecycleMixin:
                 raise
             except Exception as e:
                 logger.warning(f"Phase 2 sync failed for workspace {workspace_id}: {e}")
-                # Capture before reverting, the revert clears pending_lazy_sync.
-                was_unpromoted_lazy = machine.pending_lazy_sync
+                # This Phase 2's own unpromoted start, never the machine's
+                # flag, which a replacement start may have set.
+                was_unpromoted_lazy = binding.start_claim is not None
                 await self._revert_unpromoted_lazy_start(binding, failure=e)
-                if was_unpromoted_lazy:
-                    # Never return a half-synced sandbox whose row was reverted to stopped;
-                    # raise so the caller reclaims cleanly.
+                if was_unpromoted_lazy or self._cached_session(computer_id) is not session:
+                    # Never return a half-synced sandbox whose row was reverted to
+                    # stopped, nor one this worker no longer holds; raise so the
+                    # caller reclaims cleanly.
                     raise
                 # An already-running sandbox remains usable; retry periodic sync next request.
             finally:
@@ -1142,66 +1164,15 @@ class SessionLifecycleMixin:
         """Release failed lazy-start claims so other workers can retry immediately.
 
         Waiters otherwise spend start_wait_timeout on a stranded starting row.
-        pending_lazy_sync restricts reversion to unpromoted lazy starts, and
-        only such a start records *failure* as the machine's: first, while the
-        row is still this start's, so a client reading it on the stopped frame
-        finds the reason. Only a row still starting is reverted: a cancel can
-        land after the running write committed, while the publish that wrote
-        it still awaits its events, and other workers may be on it by then."""
-        machine = self._machine_if_known(binding.computer_id)
-        if machine is None or not machine.pending_lazy_sync:
+        Only an unpromoted lazy start holds a claim to release, and only such
+        a start records *failure* as the machine's. The claim is the one Phase
+        2 took onto its binding, never the machine's at cleanup: by then a stop
+        and restart on this worker may have put a replacement start's there."""
+        if binding.start_claim is None:
             return
-        machine.pending_lazy_sync = False
-        workspace_id = binding.workspace_id
-        if failure is not None:
-            await record_start_failure(binding.computer_id, failure)
-        try:
-            reverted = await update_computer_status(
-                binding.computer_id, ComputerStatus.STOPPED, expected="starting"
-            )
-        except Exception:
-            # Do not mask the sync failure; a failed revert leaves waiters to time out.
-            logger.exception(
-                "Failed to revert workspace %s to 'stopped' after Phase 2 failure",
-                workspace_id,
-            )
-            return
-        if reverted is not None:
-            # The sync wrote a token beside it into a sandbox left running.
-            await self._revoke_computer_tokens(binding.computer_id)
-
-    async def _release_lost_lazy_start(
-        self,
-        computer_id: str,
-        sandbox_id: str | None,
-        *,
-        failure: BaseException | None = None,
-    ) -> None:
-        """Only while the row is still this start's. A recovery on another
-        worker may have bound its own sandbox meanwhile, and that start's
-        status is not this one's to revert. *failure* is recorded first, so a
-        client reading the row on the stopped frame finds the reason; a
-        recovery that won clears it as it reaches running."""
-        if failure is not None and not isinstance(failure, asyncio.CancelledError):
-            await record_start_failure(computer_id, failure)
-        try:
-            released = await update_computer_status(
-                computer_id,
-                ComputerStatus.STOPPED,
-                expected="starting",
-                expected_provider_ref=sandbox_id,
-                require_provider_ref=True,
-            )
-        except Exception:
-            # Do not mask the recovery failure; the reaper releases it later.
-            logger.exception(
-                "Failed to release the lazy start of computer %s after its "
-                "recovery failed",
-                computer_id,
-            )
-            return
-        if released is not None:
-            await self._revoke_computer_tokens(computer_id)
+        await self._release_start(
+            binding.computer_id, binding.start_claim, failure=failure
+        )
 
     async def _publish_workspace_running_with_current_always_on(
         self,
@@ -1210,7 +1181,8 @@ class SessionLifecycleMixin:
         *,
         fallback_sandbox_id: str | None = None,
     ) -> None:
-        """Apply always-on and publish running with a CAS on the value applied."""
+        """Apply always-on and publish running with a CAS on the value applied,
+        and on the start's claim when the binding carries one."""
         computer_id = binding.computer_id
         runtime = (
             getattr(session.sandbox, "runtime", None) if session.sandbox else None
@@ -1234,6 +1206,7 @@ class SessionLifecycleMixin:
                 workspace_id=binding.workspace_id,
                 status="running",
                 expected_computer_always_on=current_always_on,
+                start_claim=binding.start_claim,
             )
             if published is not None:
                 return
@@ -1526,9 +1499,10 @@ class SessionLifecycleMixin:
         Phase 2 shares."""
         refuse_start(binding.computer_id)
         workspace_id = binding.workspace_id
-        claimed = await self._claim_machine_for_start(binding, from_status=from_status)
-        if claimed is None:
+        claim = await self._claim_machine_for_start(binding, from_status=from_status)
+        if claim is None:
             return None
+        binding, claimed = claim
         claimed_computer_id = binding.computer_id
 
         def _observe_and_broadcast(state: str) -> None:
@@ -1558,7 +1532,7 @@ class SessionLifecycleMixin:
             # restart wedged on a call that never answers is reverted below
             # rather than held as a live start until the worker restarts.
             async with self._computer_start_heartbeat(
-                claimed_computer_id
+                claimed_computer_id, binding.start_claim
             ), asyncio.timeout_at(start_by):
                 return await self._restart_workspace(
                     binding,
@@ -1571,23 +1545,12 @@ class SessionLifecycleMixin:
             # Do not mask the start error if revert fails; waiters still have the 300s timeout.
             # CancelledError included: a dropped SSE client mid-provision must
             # not leave the claim standing for every sibling on the machine.
-            # The failure goes on the row first, so the stopped frame finds
-            # it, and both under one shield, so a cancel cannot skip the revert.
-            # Only a row still starting: a restart publishes running before it
-            # returns, and other workers may be on it once it has.
-            async def _settle(error: BaseException) -> None:
-                if not isinstance(error, asyncio.CancelledError):
-                    await record_start_failure(claimed_computer_id, error)
-                await update_computer_status(
-                    claimed_computer_id, ComputerStatus.STOPPED, expected="starting"
-                )
-
-            try:
-                await asyncio.shield(_settle(e))
-            except Exception:
-                logger.exception(
-                    f"Failed to revert workspace {workspace_id} status after start error"
-                )
+            # Shielded, so a cancel cannot skip the release. Only a row still
+            # this claim's: a restart publishes running before it returns,
+            # and other workers may be on it once it has.
+            await asyncio.shield(
+                self._release_start(claimed_computer_id, binding.start_claim, failure=e)
+            )
             raise
 
     async def _wait_for_start_completion(
@@ -1709,7 +1672,9 @@ class SessionLifecycleMixin:
             logger.info(
                 f"Workspace {workspace_id} has no sandbox yet; provisioning one"
             )
-            return await self._provision_first_sandbox(workspace, user_id)
+            return await self._provision_first_sandbox(
+                workspace, user_id, start_claim=binding.start_claim
+            )
 
         # Reconnect uses persisted size; Phase 2 must recheck elevated entitlements
         # outside the workspace lock. Mark here while the row is available.
@@ -1753,7 +1718,8 @@ class SessionLifecycleMixin:
                         sandbox_id=sandbox_id,
                         on_state_observed=on_state_observed,
                     )
-                    self._machine(computer_id).pending_lazy_sync = True
+                    # Pending from here: its Phase 2 promotes or releases it.
+                    self._machine(computer_id).lazy_start_claim = binding.start_claim
                     logger.debug(
                         f"Session lazy-initialized for workspace {workspace_id}"
                     )
@@ -1798,8 +1764,6 @@ class SessionLifecycleMixin:
                     session,
                     workspace,
                     expected_hash=expected_hash,
-                    # Restart already owns the starting transition.
-                    transition_already_owned=True,
                 )
                 if migrated is not None:
                     return migrated
@@ -1807,10 +1771,25 @@ class SessionLifecycleMixin:
             # Keep lazy starts at starting so file/public routes use safe fallbacks
             # until Phase 2 is usable. Non-lazy promotion must also stamp activity.
             if lazy_init:
-                await update_workspace_status(
-                    workspace_id=workspace_id,
-                    status="starting",
-                )
+                if (
+                    await update_workspace_status(
+                        workspace_id=workspace_id,
+                        status="starting",
+                        start_claim=binding.start_claim,
+                    )
+                    is None
+                ):
+                    # The claim was taken over: the row is another start's,
+                    # so this one caches and attaches nothing, and drops the
+                    # handle initialize_lazy cached, which a later start here
+                    # would otherwise reuse unreconnected. The sandbox stays:
+                    # the start that holds the row may be on it.
+                    await self._retire_session_and_tasks(
+                        computer_id, session, reason="start claim lost"
+                    )
+                    raise SandboxTransientError(
+                        f"Computer {computer_id} lost its start claim while starting"
+                    )
                 self._put_session(computer_id, session, workspace_id=workspace_id)
                 # The idle sweep only visits running rows, so starting needs no activity stamp.
                 logger.info(f"Workspace {workspace_id} restart initiated (lazy)")
@@ -2017,7 +1996,7 @@ class SessionLifecycleMixin:
 
             machine = self._machine_if_known(computer_id)
             if machine is not None:
-                machine.pending_lazy_sync = False
+                machine.lazy_start_claim = None
                 machine.last_sync_at = None
 
             await self._settle_machine_stop(computer_id, ComputerStatus.STOPPED)

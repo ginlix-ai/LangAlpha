@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
@@ -29,7 +30,6 @@ import pytest
 from harness.config.core import FilesystemConfig
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from harness.core.sandbox.runtime import RuntimeState, SandboxTransientError
-from src.server.models.computer import ComputerStatus
 from src.server.services.computer_manager import ComputerBinding, ComputerManager
 from src.server.services.workspace_manager import WorkspaceManager
 from tests.computer_manager_patch import cm_patch
@@ -133,7 +133,7 @@ class TestBindingThroughTheMachine(_Base):
         )
         with bind as machine_bind, read:
             bound = await manager._bind_machine_identity(
-                _binding(ws_id),
+                replace(_binding(ws_id), start_claim="claim-1"),
                 sandbox_id="sandbox-abc",
                 expected_previous_sandbox_id=None,
                 platform_secret_version=4,
@@ -146,6 +146,8 @@ class TestBindingThroughTheMachine(_Base):
             platform_secret_version=4,
             expected_host_unavailable_since=None,
             built_tier=None,
+            start_claim="claim-1",
+            expected_running=False,
         )
         assert bound is row
 
@@ -198,16 +200,21 @@ class TestClaimingTheStart(_Base):
         ws_id = str(uuid.uuid4())
         row = _workspace(ws_id, status="starting")
         _bind, claim, read = _patch_statements(
-            computer_row=_computer(shadowed=[ws_id], status="starting"),
+            computer_row={
+                **_computer(shadowed=[ws_id], status="starting"),
+                "start_claim_id": "claim-1",
+            },
             workspace_row=row,
         )
         with claim as machine_claim, read:
-            claimed = await manager._claim_machine_for_start(
+            claimed_binding, claimed = await manager._claim_machine_for_start(
                 _binding(ws_id), from_status="stopped"
             )
 
         machine_claim.assert_awaited_once_with(COMPUTER_ID, from_status="stopped")
         assert claimed is row
+        # The binding carries the claim the machine's row was given.
+        assert claimed_binding.start_claim == "claim-1"
 
     @pytest.mark.asyncio
     async def test_the_claim_fences_on_the_state_the_caller_saw(self):
@@ -216,7 +223,10 @@ class TestClaimingTheStart(_Base):
         manager = self._manager()
         ws_id = str(uuid.uuid4())
         _bind, claim, read = _patch_statements(
-            computer_row=_computer(shadowed=[ws_id], status="starting"),
+            computer_row={
+                **_computer(shadowed=[ws_id], status="starting"),
+                "start_claim_id": "claim-1",
+            },
             workspace_row=_workspace(ws_id, status="starting"),
         )
         with claim as machine_claim, read:
@@ -576,14 +586,17 @@ class TestStartHeartbeatSpansTheRestart(_Base):
         """A first build on a slow link can take minutes, and the claim was
         renewed only through the first provision, so other workers' waiters
         read the start as abandoned. The heartbeat now spans the whole
-        restart, and ends with it however it ends."""
+        restart, renews this start's own claim, and ends with it however it
+        ends."""
         manager = self._manager()
-        manager._claim_machine_for_start = AsyncMock(return_value={"status": "starting"})
+        manager._claim_machine_for_start = AsyncMock(
+            return_value=(replace(_binding("ws-1"), start_claim="claim-1"), {"status": "starting"})
+        )
         events = []
 
         @asynccontextmanager
-        async def _heartbeat(computer_id):
-            events.append(("enter", computer_id))
+        async def _heartbeat(computer_id, start_claim):
+            events.append(("enter", computer_id, start_claim))
             try:
                 yield
             finally:
@@ -602,19 +615,16 @@ class TestStartHeartbeatSpansTheRestart(_Base):
         )
 
         assert got == "session"
-        assert events == [("enter", COMPUTER_ID), "restart", ("exit", COMPUTER_ID)]
+        assert events == [("enter", COMPUTER_ID, "claim-1"), "restart", ("exit", COMPUTER_ID)]
 
         events.clear()
         manager._restart_workspace = AsyncMock(side_effect=RuntimeError("boot failed"))
-        with (
-            patch(f"{_LIFECYCLE}.record_start_failure", AsyncMock()),
-            patch(f"{_LIFECYCLE}.update_computer_status", AsyncMock()),
-            pytest.raises(RuntimeError, match="boot failed"),
-        ):
+        manager._release_start = AsyncMock()
+        with pytest.raises(RuntimeError, match="boot failed"):
             await manager._claim_and_restart(
                 _binding("ws-1"), "user-1", None, from_status="stopped", start_by=start_by
             )
-        assert events == [("enter", COMPUTER_ID), ("exit", COMPUTER_ID)]
+        assert events == [("enter", COMPUTER_ID, "claim-1"), ("exit", COMPUTER_ID)]
 
     @pytest.mark.asyncio
     async def test_a_restart_wedged_past_the_start_deadline_is_reverted(self):
@@ -623,11 +633,13 @@ class TestStartHeartbeatSpansTheRestart(_Base):
         The start's deadline ends it: the heartbeat lets go and the claim is
         handed back, so the next caller starts afresh."""
         manager = self._manager()
-        manager._claim_machine_for_start = AsyncMock(return_value={"status": "starting"})
+        manager._claim_machine_for_start = AsyncMock(
+            return_value=(replace(_binding("ws-1"), start_claim="claim-1"), {"status": "starting"})
+        )
         events = []
 
         @asynccontextmanager
-        async def _heartbeat(computer_id):
+        async def _heartbeat(computer_id, start_claim):
             events.append("enter")
             try:
                 yield
@@ -639,12 +651,8 @@ class TestStartHeartbeatSpansTheRestart(_Base):
 
         manager._computer_start_heartbeat = _heartbeat
         manager._restart_workspace = AsyncMock(side_effect=_never)
-        reverted = AsyncMock()
-        with (
-            patch(f"{_LIFECYCLE}.record_start_failure", AsyncMock()),
-            patch(f"{_LIFECYCLE}.update_computer_status", reverted),
-            pytest.raises(TimeoutError),
-        ):
+        manager._release_start = AsyncMock()
+        with pytest.raises(TimeoutError):
             await asyncio.wait_for(
                 manager._claim_and_restart(
                     _binding("ws-1"),
@@ -657,7 +665,10 @@ class TestStartHeartbeatSpansTheRestart(_Base):
             )
 
         assert events == ["enter", "exit"]
-        reverted.assert_awaited_once_with(COMPUTER_ID, ComputerStatus.STOPPED, expected="starting")
+        manager._release_start.assert_awaited_once()
+        released_id, released_claim = manager._release_start.await_args.args
+        assert (released_id, released_claim) == (COMPUTER_ID, "claim-1")
+        assert isinstance(manager._release_start.await_args.kwargs["failure"], TimeoutError)
 
 
 class TestStopOwnershipFence(_Base):

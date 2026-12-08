@@ -420,7 +420,9 @@ class TestReplacementClaim:
         with (
             patch(
                 f"{_SPEC}.try_claim_computer_for_start",
-                AsyncMock(return_value={"status": "starting"}),
+                AsyncMock(
+                    return_value={"status": "starting", "start_claim_id": "claim-1"}
+                ),
             ),
             patch(f"{_SPEC}.update_computer_status", AsyncMock()) as status,
         ):
@@ -435,7 +437,9 @@ class TestReplacementClaim:
             ):
                 raise RuntimeError("backup failed")
         status.assert_awaited_once_with(
-            "comp-1", ComputerStatus.RUNNING, expected=ComputerStatus.STARTING
+            "comp-1",
+            ComputerStatus.RUNNING,
+            start_claim="claim-1",
         )
 
     async def test_hands_it_back_stopped_once_teardown_began(self, manager, status):
@@ -446,7 +450,9 @@ class TestReplacementClaim:
                 claim.release_to = ComputerStatus.STOPPED
                 raise RuntimeError("recreate failed")
         status.assert_awaited_once_with(
-            "comp-1", ComputerStatus.STOPPED, expected=ComputerStatus.STARTING
+            "comp-1",
+            ComputerStatus.STOPPED,
+            start_claim="claim-1",
         )
 
     async def test_releases_on_cancellation(self, manager, status):
@@ -472,7 +478,9 @@ class TestReplacementClaim:
         ):
             pass
         status.assert_awaited_once_with(
-            "comp-1", ComputerStatus.STOPPED, expected=ComputerStatus.STARTING
+            "comp-1",
+            ComputerStatus.STOPPED,
+            start_claim="claim-1",
         )
 
     async def test_a_lost_claim_refuses_busy(self, manager):

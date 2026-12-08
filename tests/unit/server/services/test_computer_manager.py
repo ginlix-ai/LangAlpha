@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import uuid
 from contextlib import ExitStack, asynccontextmanager, contextmanager
+from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
@@ -1339,7 +1340,7 @@ class TestSplitBinding(_Base):
         """The record's ``pending_lazy_sync`` flag is the ownership token: the
         machine reads 'starting' because this request is starting it."""
         manager = _make_manager()
-        manager._machine("comp-1").pending_lazy_sync = True
+        manager._machine("comp-1").lazy_start_claim = "claim-1"
 
         assert (
             manager._computer_identity_is_stale(
@@ -2862,15 +2863,16 @@ class TestComputerSurface(_Base):
         manager = _make_manager(reap_stuck_after=0.3)
         renewed = asyncio.Event()
 
-        async def touch(_computer_id):
+        async def touch(_computer_id, *, start_claim):
             renewed.set()
             return True
 
         mock_touch.side_effect = touch
-        async with manager._computer_start_heartbeat("comp-1"):
+        async with manager._computer_start_heartbeat("comp-1", "claim-1"):
             await asyncio.wait_for(renewed.wait(), timeout=1)
 
-        mock_touch.assert_awaited_with("comp-1")
+        # Only its own claim: renewing another start's would keep it from the reaper.
+        mock_touch.assert_awaited_with("comp-1", start_claim="claim-1")
 
 
 class TestHomeJoinsThePrimary(_Base):
@@ -3212,7 +3214,7 @@ class TestBareMachine(_Base):
         is the write that moved the status, so only its row carries 'starting'."""
         manager = _make_manager()
         mock_get_computer.return_value = _make_computer(status="stopped")
-        claimed = _make_computer(status="starting")
+        claimed = {**_make_computer(status="starting"), "start_claim_id": "claim-1"}
         mock_claim.return_value = claimed
         session = _make_session()
         manager._build_machine_session = AsyncMock(return_value=session)
@@ -3221,6 +3223,8 @@ class TestBareMachine(_Base):
 
         mock_claim.assert_awaited_once_with("comp-1", from_status="stopped")
         assert manager._build_machine_session.await_args.args[0] is claimed
+        # The build is the claim's, so its writes fence on it.
+        assert manager._build_machine_session.await_args.kwargs["start_claim"] == "claim-1"
 
     @pytest.mark.asyncio
     @cm_patch("try_claim_computer_for_start")
@@ -3232,7 +3236,10 @@ class TestBareMachine(_Base):
         provisioned, so refusing that status would leave it unstartable."""
         manager = _make_manager()
         mock_get_computer.return_value = _make_computer(status="creating")
-        mock_claim.return_value = _make_computer(status="starting")
+        mock_claim.return_value = {
+            **_make_computer(status="starting"),
+            "start_claim_id": "claim-1",
+        }
         manager._build_machine_session = AsyncMock(return_value=_make_session())
 
         await manager._start_machine("comp-1")
@@ -3259,17 +3266,39 @@ class TestBareMachine(_Base):
     async def test_a_failed_start_hands_the_claim_back(
         self, mock_get_computer, mock_claim, mock_status
     ):
-        """Compare-and-set on 'starting', so the next attempt is not blocked and
-        a machine someone else already moved is left alone."""
+        """Compare-and-set on its own claim, so the next attempt is not blocked
+        and a machine someone else already moved is left alone. The failure
+        lands in the same write."""
         manager = _make_manager()
         mock_get_computer.return_value = _make_computer(status="stopped")
-        mock_claim.return_value = _make_computer(status="starting")
+        mock_claim.return_value = {
+            **_make_computer(status="starting"),
+            "start_claim_id": "claim-1",
+        }
         manager._build_machine_session = AsyncMock(side_effect=RuntimeError("boom"))
 
         with pytest.raises(RuntimeError, match="boom"):
             await manager._start_machine("comp-1")
 
-        mock_status.assert_awaited_once_with("comp-1", "stopped", expected="starting")
+        mock_status.assert_awaited_once_with(
+            "comp-1", "stopped", start_claim="claim-1", start_failure=ANY
+        )
+        assert mock_status.await_args.kwargs["start_failure"]["code"] == "start_failed"
+
+    @pytest.mark.asyncio
+    @patch(f"{_MACHINES}.update_computer_status")
+    @patch(f"{_MACHINES}.get_computer")
+    async def test_a_failed_reconnect_reverts_no_start(self, mock_get_computer, mock_status):
+        """A running row's reconnect holds no claim, so a 'starting' row it
+        finds on failing is another start's."""
+        manager = _make_manager()
+        mock_get_computer.return_value = _make_computer(status="running")
+        manager._build_machine_session = AsyncMock(side_effect=RuntimeError("boom"))
+
+        with pytest.raises(RuntimeError, match="boom"):
+            await manager._start_machine("comp-1")
+
+        mock_status.assert_not_awaited()
 
     def test_a_handle_on_another_sandbox_is_not_reused(self):
         """The split-binding window: the row is authoritative about which
@@ -3417,7 +3446,7 @@ class TestShutdown(_Base):
         manager = _make_manager()
         manager._put_session("comp-1", _make_session(), workspace_id="ws-a")
         machine = manager._machine("comp-1")
-        machine.pending_lazy_sync = True
+        machine.lazy_start_claim = "claim-1"
         machine.resolve_superseded = True
         machine.last_sync_at = 1.0
 
@@ -3769,11 +3798,13 @@ class TestTheFirstProvision(_Base):
             manager, "_provision_first_sandbox", AsyncMock(return_value=session)
         ) as provision:
             got = await manager._restart_workspace(
-                _make_binding("ws-a", provider_ref=None), workspace, "user-1"
+                replace(_make_binding("ws-a", provider_ref=None), start_claim="claim-1"),
+                workspace,
+                "user-1",
             )
 
         assert got is session
-        provision.assert_awaited_once_with(workspace, "user-1")
+        provision.assert_awaited_once_with(workspace, "user-1", start_claim="claim-1")
 
     @pytest.mark.asyncio
     async def test_the_provision_runs_the_recovery_path(self):
@@ -3802,11 +3833,16 @@ class TestTheFirstProvision(_Base):
             patch.object(manager, "_seed_agent_md", AsyncMock()) as seed,
         ):
             assert (
-                await manager._provision_first_sandbox(workspace, "user-1") is session
+                await manager._provision_first_sandbox(
+                    workspace, "user-1", start_claim="claim-1"
+                )
+                is session
             )
 
         binding, user_id, _core_config = recover.await_args.args
         assert (binding.workspace_id, binding.computer_id) == ("ws-a", "comp-1")
+        # The bind is the start's, so it fences on the start's claim.
+        assert binding.start_claim == "claim-1"
         assert user_id == "user-1"
         seed.assert_awaited_once_with(session.sandbox, "Research", "research-ab12")
 
@@ -4847,102 +4883,209 @@ class TestStartAnswersToEntitlement(_Base):
         manager._apply_autostop_for_always_on.assert_awaited_once()
 
 
-class TestAFailedStartRevokesWhatItWrote(_Base):
+class TestAFailedStartReleasesItsClaim(_Base):
     """A start writes the token before it can still fail, into a sandbox the
-    unwind leaves running. Landing the row at stopped revokes it, as a stop
-    does; an unwind whose CAS misses leaves another start's token alone."""
+    release leaves running. The release revokes it while the row still reads
+    the claim's 'starting', as a stop does; a release whose claim is gone
+    leaves another start's token alone. The failure goes in the release's own
+    write, so a start the reaper took over neither records nor counts a
+    failure on the next start's row."""
 
     @staticmethod
-    def _lazy(manager):
-        manager._machine_if_known = MagicMock(
-            return_value=SimpleNamespace(pending_lazy_sync=True)
-        )
+    def _claim_on_binding(manager, failure=None):
+        # Another acquire's clear dropped the machine's claim mid Phase 2.
+        manager._machine("comp-1").lazy_start_claim = None
         return manager._revert_unpromoted_lazy_start(
-            _make_binding(computer_id="comp-1")
+            _make_binding(computer_id="comp-1", start_claim="claim-1"),
+            failure=failure,
         )
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("target", "unwind"),
+        "unwind",
         [
-            (
-                f"{_MACHINES}.update_computer_status",
-                lambda m: m._revert_machine_start("comp-1"),
-            ),
-            (
-                f"{_LIFECYCLE}.update_computer_status",
-                lambda m: m._release_lost_lazy_start("comp-1", "sandbox-abc"),
-            ),
-            (f"{_LIFECYCLE}.update_computer_status", _lazy),
+            lambda m, f: m._release_start("comp-1", "claim-1", failure=f),
+            _claim_on_binding,
         ],
-        ids=["machine-start", "lost-lazy-start", "lazy-phase-2"],
+        ids=["release", "phase-2-claim-on-binding"],
     )
-    @pytest.mark.parametrize("landed", [True, False], ids=["landed", "missed"])
-    async def test_only_an_unwind_that_lands_stopped_revokes(
-        self, target, unwind, landed
+    @pytest.mark.parametrize("held", [True, False], ids=["held", "gone"])
+    async def test_only_a_start_still_holding_its_claim_revokes_and_counts(
+        self, unwind, held
     ):
         manager = _make_manager()
-        manager._revoke_data_token = AsyncMock()
-
-        with patch(target, AsyncMock(return_value={"status": "stopped"} if landed else None)):
-            await unwind(manager)
-
-        if landed:
-            manager._revoke_data_token.assert_awaited_once_with("comp-1")
-        else:
-            manager._revoke_data_token.assert_not_awaited()
-
-
-class TestALazyStartKeepsWhyBeforeItReverts(_Base):
-    """The revert publishes stopped, and a client reads the row on that frame,
-    so the failure is on the row before the status write, not after it."""
-
-    @staticmethod
-    def _lazy(manager, failure):
-        manager._machine_if_known = MagicMock(
-            return_value=SimpleNamespace(pending_lazy_sync=True)
-        )
-        return manager._revert_unpromoted_lazy_start(
-            _make_binding(computer_id="comp-1"), failure=failure
-        )
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("target", "unwind"),
-        [
-            (
-                f"{_LIFECYCLE}.update_computer_status",
-                lambda m, f: m._release_lost_lazy_start(
-                    "comp-1", "sandbox-abc", failure=f
-                ),
-            ),
-            (f"{_LIFECYCLE}.update_computer_status", _lazy),
-        ],
-        ids=["lost-lazy-start", "lazy-phase-2"],
-    )
-    async def test_the_failure_is_recorded_before_the_stopped_write(
-        self, target, unwind
-    ):
-        manager = _make_manager()
-        manager._revoke_data_token = AsyncMock()
         order: list[str] = []
-        failure = RuntimeError("boom")
-
-        async def _record(computer_id, exc):
-            assert (computer_id, exc) == ("comp-1", failure)
-            order.append("record")
-
-        async def _status(*_a, **_k):
-            order.append("stopped")
-            return {"status": "stopped"}
+        manager._revoke_computer_tokens = AsyncMock(
+            side_effect=lambda *_a: order.append("revoke")
+        )
+        touch = AsyncMock(side_effect=lambda *_a, **_k: order.append("renew") or held)
+        status = AsyncMock(
+            side_effect=lambda *_a, **_k: order.append("release") or {"status": "stopped"}
+        )
 
         with (
-            patch(f"{_LIFECYCLE}.record_start_failure", AsyncMock(side_effect=_record)),
-            patch(target, AsyncMock(side_effect=_status)),
+            patch(f"{_MACHINES}.touch_computer_starting", touch),
+            patch(f"{_MACHINES}.update_computer_status", status),
+            patch(f"{_MACHINES}.note_start_failure") as noted,
         ):
-            await unwind(manager, failure)
+            await unwind(manager, RuntimeError("boom"))
 
-        assert order == ["record", "stopped"]
+        touch.assert_awaited_once_with("comp-1", start_claim="claim-1")
+        if held:
+            # Revoked before the row leaves 'starting', so no start can have
+            # minted a token in between.
+            assert order == ["renew", "revoke", "release"]
+            status.assert_awaited_once_with(
+                "comp-1", "stopped", start_claim="claim-1", start_failure=ANY
+            )
+            assert status.await_args.kwargs["start_failure"]["code"] == "start_failed"
+            noted.assert_called_once_with("comp-1", "start_failed")
+        else:
+            assert order == ["renew"]
+            noted.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_phase_2_that_took_no_claim_releases_none(self):
+        """A warm sync owns no claim, and the machine's may by its cleanup be
+        a replacement start's, put there by a stop and restart on this worker."""
+        manager = _make_manager()
+        manager._machine("comp-1").lazy_start_claim = "claim-of-the-replacement"
+        manager._release_start = AsyncMock()
+
+        await manager._revert_unpromoted_lazy_start(
+            _make_binding(computer_id="comp-1"), failure=RuntimeError("boom")
+        )
+
+        manager._release_start.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_revoke_that_hangs_does_not_hold_the_release(self):
+        manager = _make_manager()
+
+        async def hangs(*_a):
+            await asyncio.sleep(3600)
+
+        manager._revoke_computer_tokens = hangs
+        status = AsyncMock(return_value={"status": "stopped"})
+        with (
+            patch(f"{_MACHINES}._RELEASE_REVOKE_TIMEOUT_S", 0.01),
+            patch(f"{_MACHINES}.touch_computer_starting", AsyncMock(return_value=True)),
+            patch(f"{_MACHINES}.update_computer_status", status),
+        ):
+            await asyncio.wait_for(
+                manager._release_start("comp-1", "claim-1", failure=RuntimeError("x")),
+                timeout=5,
+            )
+
+        status.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_is_no_failure_of_the_machines(self):
+        manager = _make_manager()
+        manager._revoke_computer_tokens = AsyncMock()
+        status = AsyncMock(return_value={"status": "stopped"})
+
+        with (
+            patch(f"{_MACHINES}.touch_computer_starting", AsyncMock(return_value=True)),
+            patch(f"{_MACHINES}.update_computer_status", status),
+        ):
+            await manager._release_start(
+                "comp-1", "claim-1", failure=asyncio.CancelledError()
+            )
+
+        assert status.await_args.kwargs["start_failure"] is None
+
+    @pytest.mark.asyncio
+    async def test_a_release_that_cannot_be_written_never_raises(self):
+        """The start's own error is what its caller sees."""
+        manager = _make_manager()
+        manager._revoke_computer_tokens = AsyncMock()
+        status = AsyncMock(side_effect=OSError("db"))
+        with (
+            patch(f"{_MACHINES}.touch_computer_starting", AsyncMock(return_value=True)),
+            patch(f"{_MACHINES}.update_computer_status", status),
+            patch(f"{_MACHINES}.asyncio.sleep", AsyncMock()),
+        ):
+            await manager._release_start("comp-1", "claim-1", failure=RuntimeError("x"))
+
+        assert status.await_count == 3
+
+    @pytest.mark.asyncio
+    async def test_a_release_whose_write_fails_once_is_retried(self):
+        """A lost write would leave the row 'starting' under a dead claim
+        until the reaper, refusing the user's /start meanwhile."""
+        manager = _make_manager()
+        manager._revoke_computer_tokens = AsyncMock()
+        status = AsyncMock(side_effect=[OSError("db"), {"status": "stopped"}])
+        with (
+            patch(f"{_MACHINES}.touch_computer_starting", AsyncMock(return_value=True)),
+            patch(f"{_MACHINES}.update_computer_status", status),
+            patch(f"{_MACHINES}.asyncio.sleep", AsyncMock()),
+        ):
+            await manager._release_start("comp-1", "claim-1", failure=RuntimeError("x"))
+
+        assert status.await_count == 2
+        assert all(c.kwargs["start_claim"] == "claim-1" for c in status.await_args_list)
+
+    @pytest.mark.asyncio
+    async def test_a_token_revoke_that_fails_still_releases(self):
+        manager = _make_manager()
+        manager._revoke_computer_tokens = AsyncMock(side_effect=OSError("redis"))
+        status = AsyncMock(return_value={"status": "stopped"})
+        with (
+            patch(f"{_MACHINES}.touch_computer_starting", AsyncMock(return_value=True)),
+            patch(f"{_MACHINES}.update_computer_status", status),
+        ):
+            await manager._release_start("comp-1", "claim-1")
+
+        status.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_lazy_start_that_fails_before_its_phase_2_leaves_no_claim(self):
+        """A lazy start marks itself pending before writes that can still
+        fail. Its release must end that, or the next start on this worker
+        runs the dead start's Phase 2: every promotion on the old claim
+        misses and a healthy computer fails the user's turn."""
+        manager = _make_manager()
+        manager._revoke_computer_tokens = AsyncMock()
+        binding = _make_binding(computer_id="comp-1")
+        manager._claim_machine_for_start = AsyncMock(
+            return_value=(replace(binding, start_claim="claim-a"), _make_workspace())
+        )
+
+        async def restart(claimed_binding, _claimed, **_kw):
+            manager._machine("comp-1").lazy_start_claim = claimed_binding.start_claim
+            raise OSError("the starting write failed")
+
+        manager._restart_workspace = restart
+        with (
+            patch(f"{_MACHINES}.touch_computer_starting", AsyncMock(return_value=True)),
+            patch(
+                f"{_MACHINES}.update_computer_status",
+                AsyncMock(return_value={"status": "stopped"}),
+            ),
+            pytest.raises(OSError),
+        ):
+            await manager._claim_and_restart(
+                binding,
+                None,
+                None,
+                from_status="stopped",
+                start_by=asyncio.get_running_loop().time() + 60,
+            )
+
+        assert not manager._pending_lazy_start("comp-1")
+
+    @pytest.mark.asyncio
+    async def test_a_release_of_another_claim_leaves_the_machines_lazy_start(self):
+        manager = _make_manager()
+        manager._machine("comp-1").lazy_start_claim = "claim-b"
+        with patch(
+            f"{_MACHINES}.touch_computer_starting", AsyncMock(return_value=False)
+        ):
+            await manager._release_start("comp-1", "claim-a")
+
+        assert manager._machine("comp-1").lazy_start_claim == "claim-b"
 
 
 class TestFreshBuildSettlesEachRestoreAfterTheBind(_Base):
@@ -5274,6 +5417,18 @@ def _no_computer_to_promote():
 
 
 @pytest.fixture(autouse=True)
+def _start_claim_held():
+    """A release renews its claim before it revokes and writes, and these
+    pool-less tests hold the claim; whether the release lands is the status
+    mock's answer."""
+    with patch(
+        "src.server.services.computer_manager._machines.touch_computer_starting",
+        new=AsyncMock(return_value=True),
+    ):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _local_lifecycle_capacity(monkeypatch):
     # Lifecycle fakes have no platform or database; admission is tested separately.
     monkeypatch.setattr("src.server.services.platform_client.platform_gating_active", lambda: False)
@@ -5388,7 +5543,7 @@ async def test_stopped_replacement_does_not_delete_after_incomplete_backup():
     manager._destroy_sandbox = AsyncMock()
     with (
         patch("src.server.services.computer_manager._spec.Session", return_value=session),
-        patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting"})),
+        patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"})),
         patch("src.server.services.computer_manager._spec.update_computer_status", AsyncMock()) as status,
         patch("src.server.services.computer_manager._spec.heartbeat_computer_spec_change", AsyncMock(return_value=True)),
     ):
@@ -5397,7 +5552,9 @@ async def test_stopped_replacement_does_not_delete_after_incomplete_backup():
     manager._destroy_sandbox.assert_not_awaited()
     session.stop.assert_awaited_once()
     assert manager._backup_machine_files_to_db.await_args.kwargs["strict"] is True
-    status.assert_awaited_once_with(binding.computer_id, "stopped", expected="starting")
+    status.assert_awaited_once_with(
+        binding.computer_id, "stopped", start_claim="claim-1"
+    )
 
 
 @pytest.mark.asyncio
@@ -5414,7 +5571,7 @@ async def test_a_replacement_for_platform_secrets_backs_up_strictly_with_no_spec
     manager._destroy_sandbox = AsyncMock()
     manager._recover_sandbox = AsyncMock()
     with (
-        patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting"})),
+        patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"})),
         patch("src.server.services.computer_manager._spec.update_computer_status", AsyncMock()),
         patch("src.server.services.computer_manager._spec.clear_computer_disk", AsyncMock()),
     ):
@@ -5518,7 +5675,7 @@ async def test_stopped_replacement_session_gets_no_host_policy():
     with (
         patch("src.server.services.computer_manager._spec.Session", return_value=session) as session_cls,
         patch("src.server.services.computer_manager._spec.clear_computer_disk", AsyncMock()),
-        patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting"})),
+        patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"})),
         patch("src.server.services.computer_manager._spec.update_computer_status", AsyncMock()),
         patch("src.server.services.computer_manager._spec.heartbeat_computer_spec_change", AsyncMock(return_value=True)),
     ):
@@ -5547,7 +5704,7 @@ async def test_stopped_replacement_drops_the_reading_of_the_sandbox_it_replaced(
     manager._destroy_sandbox = AsyncMock(side_effect=lambda *_a, **_k: order.append("destroy"))
     with (
         patch("src.server.services.computer_manager._spec.Session", return_value=session),
-        patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting"})),
+        patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"})),
         patch("src.server.services.computer_manager._spec.update_computer_status", AsyncMock()),
         patch("src.server.services.computer_manager._spec.heartbeat_computer_spec_change", AsyncMock(return_value=True)),
         patch(
@@ -5582,7 +5739,7 @@ async def test_a_stopped_computers_backup_brings_no_mount_up():
         patch(f"{_MACHINES}.sandbox_skill_sync_params", AsyncMock(return_value={})),
         patch(f"{_MACHINES}.get_workspace_dir_names_for_computer", AsyncMock(return_value=())),
         patch("src.server.services.computer_manager._spec.Session", return_value=session),
-        patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting"})),
+        patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"})),
         patch("src.server.services.computer_manager._spec.update_computer_status", AsyncMock()),
         patch("src.server.services.computer_manager._spec.heartbeat_computer_spec_change", AsyncMock(return_value=True)),
         patch("src.server.services.computer_manager._spec.clear_computer_disk", AsyncMock()),
@@ -5603,7 +5760,7 @@ async def test_a_failed_stopped_replacement_keeps_the_reading():
     manager._destroy_sandbox = AsyncMock()
     with (
         patch("src.server.services.computer_manager._spec.Session", return_value=session),
-        patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting"})),
+        patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"})),
         patch("src.server.services.computer_manager._spec.update_computer_status", AsyncMock()),
         patch("src.server.services.computer_manager._spec.clear_computer_disk", AsyncMock()) as clear,
     ):

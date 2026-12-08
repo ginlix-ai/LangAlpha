@@ -233,25 +233,19 @@ async def test_a_failed_start_is_on_the_row_before_its_frame_goes_out(row):
         "remedy": "reinstall",
         "at": "2026-10-25T16:33:00+00:00",
     }
-    starting = {**row, "status": "starting"}
+    # The start handed its claim back with the failure before it raised.
     settled = {**row, "status": "stopped", "start_failure": stored}
-
-    async def record(computer_id, exc):
-        events.append(("record", computer_id))
 
     async def publish(computer_id, status, *, extra):
         events.append(("publish", status, extra))
 
     with (
-        patch.object(computers, "get_computer", AsyncMock(side_effect=[starting, settled])),
-        patch.object(computers, "update_computer_status", AsyncMock(return_value=settled)),
-        patch.object(computers, "record_start_failure", record),
+        patch.object(computers, "get_computer", AsyncMock(return_value=settled)),
         patch.object(computers, "publish_computer_status_change", publish),
     ):
         await computers._report_start_failure(COMPUTER_ID, RuntimeError("boom"))
 
-    assert events[0] == ("record", COMPUTER_ID)
-    kind, status, extra = events[1]
+    [(kind, status, extra)] = events
     assert (kind, status) == ("publish", "error")
     assert extra["start_failure"]["code"] == "folder_marked"
     assert extra["start_failure"]["owner"] == FOREIGN

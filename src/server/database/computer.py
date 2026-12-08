@@ -37,7 +37,9 @@ from src.server.database.sql_fences import (
     FENCE_LIVE_WORKSPACE,
     FENCE_NOT_DELETED,
     SHADOWED_IDS,
+    StartClaim,
     shadowed_write,
+    start_claim_fence,
 )
 from src.server.utils.pg_sanitize import normalize_uuid
 
@@ -140,6 +142,8 @@ def bind_provider_ref_statement(
     returning: str,
     guard_always_on: bool = False,
     guard_host_outage: bool = False,
+    guard_start_claim: bool = False,
+    guard_running: bool = False,
 ) -> str:
     """Share identity and lifecycle fences so computer and workspace binds cannot diverge.
 
@@ -153,6 +157,10 @@ def bind_provider_ref_statement(
     computer bind also records the tier its sandbox was built at
     (``built_tier``, null for one it did not build), which is how the
     change's settle tells a rebuild at its target from any other bind.
+    A start's bind lands only while the row is still its 'starting', so a
+    start the reaper took over cannot bind into the one that claimed the row
+    after it, nor into the running row that start left. A rebuild that holds
+    no claim binds only over a running row, so not into another's start.
     """
     always_on_guard = (
         "\n                  AND c.is_always_on = %(expected_always_on)s"
@@ -165,6 +173,11 @@ def bind_provider_ref_statement(
         if guard_host_outage
         else ""
     )
+    claim_guard = (
+        f"\n                  AND {start_claim_fence('c')}" if guard_start_claim else ""
+    )
+    if guard_running:
+        claim_guard += "\n                  AND c.status = 'running'"
     common = {
         "computer_set": (
             "status = 'running',\n"
@@ -172,7 +185,8 @@ def bind_provider_ref_statement(
             "                    platform_secret_version = %(platform_secret_version)s,\n"
             "                    host_unavailable_since = NULL,\n"
             "                    start_failure = NULL,\n"
-            "                    toolset_version = NULL"
+            "                    toolset_version = NULL,\n"
+            "                    start_claim_id = NULL"
         ),
         "workspace_set": (
             "status = 'running',\n"
@@ -184,7 +198,7 @@ def bind_provider_ref_statement(
         "computer_guard": (
             "\n                  AND c.provider_ref IS NOT DISTINCT FROM"
             " %(expected_previous)s"
-            f"{always_on_guard}{outage_guard}"
+            f"{always_on_guard}{outage_guard}{claim_guard}"
         ),
     }
     if authority == "computer":
@@ -896,29 +910,6 @@ async def record_machine_facts(
         return cur.rowcount > 0
 
 
-async def record_computer_start_failure(
-    computer_id: str, failure: Dict[str, Any], *, conn=None
-) -> bool:
-    """Keep why a start failed, stamped on the database clock.
-
-    Not on a running row: a start that won on another worker has already
-    cleared it, and a failure of this one's is no longer the machine's
-    state. Leaves ``updated_at`` alone, since the start fences on it.
-    """
-    async with _computer_cursor(conn) as cur:
-        await cur.execute(
-            f"""
-            UPDATE computers
-            SET start_failure = %s::jsonb || jsonb_build_object('at', NOW())
-            WHERE computer_id = %s
-              AND {FENCE_NOT_DELETED}
-              AND status <> 'running'
-            """,
-            (Json(failure), computer_id),
-        )
-        return cur.rowcount > 0
-
-
 async def clear_computer_start_failure(computer_id: str, *, conn=None) -> bool:
     """Forget the last failed start, for a repair accepted to try again."""
     async with _computer_cursor(conn) as cur:
@@ -1062,6 +1053,8 @@ async def update_computer_status(
     drop_config_key: str | None = None,
     unless_config_key: str | None = None,
     merge_config: dict[str, Any] | None = None,
+    start_claim: Optional[StartClaim] = None,
+    start_failure: dict[str, Any] | None = None,
     conn=None,
 ) -> Optional[Dict[str, Any]]:
     """Only try_bind_computer_provider_ref may change the durable machine binding.
@@ -1077,14 +1070,23 @@ async def update_computer_status(
     the row holds unless_config_key by then. merge_config lands with the
     status in the one write, so a transition that must carry why it was
     taken is never seen without it, and a write the guard refuses leaves
-    nothing behind.
+    nothing behind. A start writes on its own claim with start_claim in place
+    of expected (``start_claim_fence``), and start_failure records why it
+    failed in the same write, so a start the reaper took over can neither
+    move the next start's row nor leave its failure on it.
     """
     if status not in COMPUTER_STATUSES:
         raise ValueError(f"Not a computer status: {status!r}")
+    if start_claim is not None and expected is not None:
+        raise ValueError("A start's claim is its expectation; pass one or the other")
+    if start_failure is not None and status == "running":
+        raise ValueError("A running computer has no failed start to record")
 
     expected_clause = ""
     if expected is not None:
         expected_clause = "\n                  AND c.status = ANY(%(expected)s)"
+    if start_claim is not None:
+        expected_clause = f"\n                  AND {start_claim_fence('c')}"
     if updated_before is not None:
         expected_clause += "\n                  AND c.updated_at <= %(updated_before)s"
     if expected_always_on is not None:
@@ -1117,6 +1119,13 @@ async def update_computer_status(
         if status == "running"
         else ""
     )
+    # The claim names a start, and a row out of 'starting' is no start's.
+    claim_clause = "" if status == "starting" else ", start_claim_id = NULL"
+    failure_clause = (
+        ", start_failure = %(failure)s::jsonb || jsonb_build_object('at', NOW())"
+        if start_failure is not None
+        else ""
+    )
 
     params: Dict[str, Any] = {
         "computer_id": computer_id,
@@ -1128,6 +1137,8 @@ async def update_computer_status(
         "drop_key": drop_config_key,
         "unless_key": unless_config_key,
         "merge": Json(merge_config or {}),
+        "start_claim": start_claim,
+        "failure": Json(start_failure) if start_failure is not None else None,
     }
     async with _computer_cursor(conn) as cur:
         await cur.execute(
@@ -1135,7 +1146,7 @@ async def update_computer_status(
                 authority="computer",
                 computer_set=(
                     f"status = %(status)s{stopped_clause}{primary_clause}"
-                    f"{running_clause}{config_clause}"
+                    f"{running_clause}{claim_clause}{failure_clause}{config_clause}"
                 ),
                 workspace_set=f"status = %(status)s{stopped_clause}",
                 computer_guard=expected_clause,
@@ -1166,7 +1177,9 @@ async def try_claim_computer_for_start(
 
     Only the UPDATE winner owns the transition; losers wait for running or error.
     require_provider_ref is separate because None is a valid expected identity for
-    a never-provisioned computer.
+    a never-provisioned computer. The row carries ``start_claim_id``, a fresh
+    id the start's own writes fence on (``start_claim_fence``); no other read
+    returns it, since only the start that took it may act on it.
     """
     if from_status not in COMPUTER_STATUSES:
         raise ValueError(f"Not a computer status: {from_status!r}")
@@ -1187,16 +1200,19 @@ async def try_claim_computer_for_start(
         await cur.execute(
             shadowed_write(
                 authority="computer",
-                computer_set="status = 'starting'",
+                computer_set="status = 'starting', start_claim_id = gen_random_uuid()",
                 workspace_set="status = 'starting'",
                 computer_fence="status = %(from_status)s",
                 computer_guard=ref_guard,
                 # Only the projects that were down move; a sibling left behind in
                 # another state is not this claim's to reinterpret.
                 workspace_fence="status = %(from_status)s",
-                computer_returning=_COMPUTER_COLS,
+                computer_returning=f"{_COMPUTER_COLS}, start_claim_id",
                 workspace_returning="w.workspace_id",
-                select=f"SELECT {_COMPUTER_COLS}, {SHADOWED_IDS} FROM comp",
+                select=(
+                    f"SELECT {_COMPUTER_COLS}, start_claim_id::text AS start_claim_id,"
+                    f" {SHADOWED_IDS} FROM comp"
+                ),
             ),
             params,
         )
@@ -1219,12 +1235,15 @@ async def try_bind_computer_provider_ref(
     expected_always_on: Optional[bool] = None,
     expected_host_unavailable_since: Optional[datetime] = None,
     built_tier: Optional[str] = None,
+    start_claim: Optional[StartClaim] = None,
+    expected_running: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """The sole provider_ref writer uses CAS to prevent orphaned concurrent provisions.
 
     A losing caller must delete its own machine. Always replace platform_secret_version:
     0 means uncertified and possibly plaintext (021); inheriting the old generation
-    would hide that machine from the fleet sweeper.
+    would hide that machine from the fleet sweeper. A start passes its
+    ``start_claim``, and loses to another start's claim the same way.
     """
     async with _computer_cursor() as cur:
         await cur.execute(
@@ -1233,6 +1252,8 @@ async def try_bind_computer_provider_ref(
                 returning=_COMPUTER_COLS,
                 guard_always_on=expected_always_on is not None,
                 guard_host_outage=expected_host_unavailable_since is not None,
+                guard_start_claim=start_claim is not None,
+                guard_running=expected_running,
             ),
             {
                 "computer_id": computer_id,
@@ -1242,6 +1263,7 @@ async def try_bind_computer_provider_ref(
                 "expected_always_on": expected_always_on,
                 "expected_host_unavailable_since": expected_host_unavailable_since,
                 "built_tier": built_tier,
+                "start_claim": start_claim,
             },
         )
         row = await cur.fetchone()
@@ -1716,19 +1738,23 @@ async def clear_computer_disk(
 async def touch_computer_starting(
     computer_id: str,
     *,
+    start_claim: StartClaim,
     conn=None,
 ) -> bool:
-    """Renew the durable start claim while a slow provider restore is alive."""
+    """Renew the durable start claim while a slow provider restore is alive.
+
+    Only the start's own claim: renewing another start's would keep it from
+    the reaper on behalf of a start that is no longer there.
+    """
     async with _computer_cursor(conn) as cur:
         await cur.execute(
             f"""
             UPDATE computers
             SET updated_at = NOW()
-            WHERE computer_id = %s
-              AND status = 'starting'
-              AND {FENCE_NOT_DELETED}
+            WHERE computer_id = %(computer_id)s
+              AND {start_claim_fence()}
             """,
-            (computer_id,),
+            {"computer_id": computer_id, "start_claim": start_claim},
         )
         return cur.rowcount > 0
 

@@ -3515,31 +3515,28 @@ async def _drain_start_tasks():
 
 
 @pytest.mark.asyncio
-async def test_a_failed_lazy_start_settles_the_row_and_publishes_the_reason(
+async def test_a_failed_lazy_start_publishes_the_reason(
     client, sample_computer_dict, mock_computer_manager
 ):
     """The 202 is a promise that something will be published. A start that
     raises is the one transition the row cannot describe on its own, so the
-    failure goes out on the machine's channel with its reason, and the claim is
-    handed back first so a client re-reading on 'error' sees 'stopped'."""
+    failure goes out on the machine's channel with its reason. The start
+    hands its own claim back before it raises; the route writes nothing."""
     stopped = sample_computer_dict(computer_id=COMPUTER_ID, status="stopped")
-    starting = sample_computer_dict(computer_id=COMPUTER_ID, status="starting")
     mock_computer_manager.start_computer = AsyncMock(
         side_effect=ValueError("provider https://user:synthetic-password@private.invalid/sandbox/private-id")
     )
     publish = AsyncMock()
-    status_write = AsyncMock()
 
     with (
         patch(
             "src.server.app.computers.get_computer",
-            AsyncMock(side_effect=[stopped, starting]),
+            AsyncMock(side_effect=[stopped, stopped]),
         ),
         patch(
             "src.server.app.computers._computer_manager",
             return_value=mock_computer_manager,
         ),
-        patch("src.server.app.computers.update_computer_status", status_write),
         patch("src.server.app.computers.publish_computer_status_change", publish),
     ):
         resp = await client.post(f"/api/v1/computers/{COMPUTER_ID}/start?lazy=true")
@@ -3547,40 +3544,11 @@ async def test_a_failed_lazy_start_settles_the_row_and_publishes_the_reason(
         assert resp.json()["detail"] == "Sandbox is not reachable: please retry in a moment"
         await _drain_start_tasks()
 
-    status_write.assert_awaited_once_with(COMPUTER_ID, "stopped", expected="starting")
     publish.assert_awaited_once_with(
         COMPUTER_ID,
         "error",
         extra={"error": "Sandbox is not reachable: please retry in a moment"},
     )
-
-
-@pytest.mark.asyncio
-async def test_a_claim_already_handed_back_is_not_written_again(
-    sample_computer_dict, mock_computer_manager
-):
-    """The claim's own revert usually wins the race, and a row that has moved
-    on belongs to whoever moved it."""
-    from src.server.app import computers
-
-    stopped = sample_computer_dict(computer_id=COMPUTER_ID, status="stopped")
-    mock_computer_manager.start_computer = AsyncMock(side_effect=RuntimeError("boom"))
-    publish = AsyncMock()
-    status_write = AsyncMock()
-
-    with (
-        patch("src.server.app.computers.get_computer", AsyncMock(return_value=stopped)),
-        patch.object(
-            computers, "_computer_manager", return_value=mock_computer_manager
-        ),
-        patch.object(computers, "update_computer_status", status_write),
-        patch.object(computers, "publish_computer_status_change", publish),
-    ):
-        computers.schedule_computer_start(COMPUTER_ID)
-        await _drain_start_tasks()
-
-    status_write.assert_not_awaited()
-    publish.assert_awaited_once_with(COMPUTER_ID, "error", extra={"error": "Sandbox is not reachable: please retry in a moment"})
 
 
 @pytest.mark.asyncio
@@ -3693,13 +3661,11 @@ async def test_lazy_start_preserves_capacity_denial(client, sample_computer_dict
         patch("src.server.app.computers.get_computer", AsyncMock(return_value=stopped)),
         patch("src.server.app.computers._computer_manager", return_value=mock_computer_manager),
         patch("src.server.app.computers.publish_computer_status_change", AsyncMock()),
-        patch("src.server.app.computers.update_computer_status", AsyncMock()) as update,
     ):
         response = await client.post(f"/api/v1/computers/{COMPUTER_ID}/start?lazy=true")
         await _drain_start_tasks()
     assert response.status_code == 429
     assert response.json()["detail"] == "capacity exhausted"
-    update.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

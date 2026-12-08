@@ -109,7 +109,7 @@ class ProvisioningMixin:
         attached_sandbox_id = self._session_sandbox_id(session)
         machine = self._machine_if_known(computer_id)
         if machine is not None:
-            machine.pending_lazy_sync = False
+            machine.lazy_start_claim = None
             machine.last_sync_at = None
         self._cancel_mcp_discovery(computer_id)
 
@@ -1493,11 +1493,11 @@ class ProvisioningMixin:
         workspace: Dict[str, Any],
         *,
         expected_hash: str | None = None,
-        transition_already_owned: bool = False,
     ) -> Session | None:
         """Restart callers already own starting and must not reclaim from running.
 
-        transition_already_owned bypasses that impossible replacement claim.
+        A binding that carries a start claim is such a caller's, so the
+        replacement runs under that claim instead of taking its own.
         Reuse the resolved binding and expected_hash to keep migration tied to the
         machine already read by the caller."""
         workspace_id = binding.workspace_id
@@ -1574,19 +1574,23 @@ class ProvisioningMixin:
         # The machine owns the transition, so the claim is its CAS: claiming on
         # the project would let a lagging shadow replace a machine that has
         # meanwhile stopped.
-        with computer_cause("rebuild"):
-            claimed = transition_already_owned or await try_claim_computer_for_start(
-                binding.computer_id,
-                from_status="running",
-                expected_provider_ref=old_sandbox_id,
-                require_provider_ref=True,
-            )
-        if not claimed:
-            logger.warning(
-                f"Skipping migration for {workspace_id}: could not claim the "
-                f"replacement (sandbox {old_sandbox_id})"
-            )
-            return None
+        owns_claim = binding.start_claim is None
+        if owns_claim:
+            with computer_cause("rebuild"):
+                claimed = await try_claim_computer_for_start(
+                    binding.computer_id,
+                    from_status="running",
+                    expected_provider_ref=old_sandbox_id,
+                    require_provider_ref=True,
+                )
+            if not claimed:
+                logger.warning(
+                    f"Skipping migration for {workspace_id}: could not claim the "
+                    f"replacement (sandbox {old_sandbox_id})"
+                )
+                return None
+            # Its release, revert and the new sandbox's bind are this claim's.
+            binding = replace(binding, start_claim=claimed["start_claim_id"])
 
         # A sibling can enter while the strict backup is running. Once this
         # claim lands, new admissions are blocked; recheck before deleting the
@@ -1599,11 +1603,11 @@ class ProvisioningMixin:
                 f"Deferring sandbox migration for computer {binding.computer_id}: "
                 "a bound workspace became active during backup"
             )
-            if not transition_already_owned:
+            if owns_claim:
                 await update_computer_status(
                     binding.computer_id,
                     ComputerStatus.RUNNING,
-                    expected=ComputerStatus.STARTING,
+                    start_claim=binding.start_claim,
                 )
             return None
 
@@ -1635,12 +1639,14 @@ class ProvisioningMixin:
         except (Exception, asyncio.CancelledError):
             # stopped permits recovery from the backup; error would block starts.
             # Catch CancelledError explicitly: it is a BaseException and would otherwise
-            # strand starting on disconnect or shutdown.
-            await update_computer_status(
-                binding.computer_id,
-                ComputerStatus.STOPPED,
-                expected=ComputerStatus.STARTING,
-            )
+            # strand starting on disconnect or shutdown. A restart's claim is
+            # the restart's to release, with the failure on the row.
+            if owns_claim:
+                await update_computer_status(
+                    binding.computer_id,
+                    ComputerStatus.STOPPED,
+                    start_claim=binding.start_claim,
+                )
             raise
 
         logger.info(f"Migration complete for workspace {workspace_id}")
