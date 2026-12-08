@@ -454,7 +454,8 @@ class TestStop:
         message = await _call(stop="bg-000000000001")
 
         assert message.content == (
-            "ERROR: Could not stop bg-000000000001, so it may still be running: no route"
+            "ERROR: Could not stop bg-000000000001, so it may still be running. Call stop "
+            "again in a moment; if it fails again, tell the user."
         )
 
     @pytest.mark.asyncio

@@ -56,9 +56,9 @@ logger = logging.getLogger(__name__)
 TOOL_NAME = "ThreadStatus"
 
 THREAD_STATUS_DOC = """\
-What is running or set to report back to this conversation: background commands and code runs, subagent tasks, wakeups, automations that run here, and analysts you handed work to.
+Lists what is running or set to report back to this conversation (background commands and code runs, subagent tasks, wakeups, automations that run here, and analysts you handed work to), and stops a background command.
 
-Use it before waiting on, restarting, or answering a question about work already under way.
+Use it before waiting on, restarting, or answering a question about work already under way. A command whose end it shows you does not report back again.
 
 Args:
     type: Only this type: command (Bash and ExecuteCode), task, wakeup, automation or analyst.
@@ -340,9 +340,12 @@ class _Reader:
     async def _stop(self, command_id: str) -> tuple[str, Mapping[str, Any], str | None]:
         try:
             result = await control.stop_thread_command(self.thread_id, command_id, by="agent")
-        except Exception as e:
+        except Exception:
             logger.warning("[ThreadStatus] stop of %s failed", command_id, exc_info=True)
-            return f"ERROR: Could not stop {command_id}, so it may still be running: {e}", {}, None
+            return (
+                f"ERROR: Could not stop {command_id}, so it may still be running. Call stop "
+                "again in a moment; if it fails again, tell the user."
+            ), {}, None
         row = result.row or {}
         return await self._stopped(command_id, result.outcome, row), row, result.outcome
 
@@ -364,7 +367,10 @@ class _Reader:
                     f"ends within a minute. It does not report back. {wrote}"
                 )
             case "stopping":
-                return f"ERROR: Could not stop {command_id} just now; it is still running."
+                return (
+                    f"ERROR: Could not stop {command_id} just now; it is still running. "
+                    "Call stop again in a moment."
+                )
             case "ended":
                 await self.saw_end([command_id])
                 return (
