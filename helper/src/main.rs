@@ -25,6 +25,7 @@ mod tests;
 mod tls;
 mod tunnel;
 mod update;
+mod watchdog;
 
 use std::path::PathBuf;
 

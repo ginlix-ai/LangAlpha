@@ -22,11 +22,14 @@ use crate::folder::{self, Connection, Identity, Outcome, Paired, Request, State}
 use crate::marker::{self, LastRun};
 use crate::pair::{self, LOCAL_FAILURE, PairError};
 use crate::server::Machine;
-use crate::tunnel::{self, Gateway};
+use crate::tunnel::{self, Gateway, Link};
 use crate::update::{self, Busy, Executable, Hold};
+use crate::watchdog;
 
 // How often the folder is looked at for a request.
 const POLL: Duration = Duration::from_secs(1);
+// How often the watchdog is told the runtime turns and how the tunnel stands.
+const BEAT: Duration = Duration::from_secs(5);
 // How often the executable is looked at for an update, and once one replaced
 // it, how often the helper looks for nothing under way and how long it waits
 // for that before it restarts anyway.
@@ -55,6 +58,7 @@ pub async fn run(dir: &Path) -> Result<()> {
     } else {
         info!(last_run = last_run.word(), "Starting");
     }
+    watchdog::start(dir.to_path_buf())?;
     let account = Account::current()?;
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -90,7 +94,7 @@ struct Held {
     paired: Paired,
     identity: Arc<Identity>,
     gateway: Arc<Gateway>,
-    connection: watch::Receiver<Connection>,
+    link: watch::Receiver<Link>,
     task: JoinHandle<()>,
 }
 
@@ -104,13 +108,13 @@ impl Held {
             busy.clone(),
         )
         .for_folder(dir);
-        let (publish, connection) = watch::channel(Connection::Connecting);
+        let (publish, link) = watch::channel(Link::default());
         let task = tokio::spawn(tunnel::hold(gateway.clone(), Arc::new(machine), publish));
         Ok(Self {
             paired,
             identity,
             gateway,
-            connection,
+            link,
             task,
         })
     }
@@ -199,9 +203,17 @@ impl Service {
 
     async fn serve(&mut self) {
         let mut pairing: Option<Pairing> = None;
+        let mut beat = tokio::time::interval(BEAT);
         loop {
             self.publish(self.connection());
+            watchdog::beat();
+            watchdog::tunnel(
+                self.held
+                    .as_ref()
+                    .and_then(|held| held.link.borrow().latest_login()),
+            );
             tokio::select! {
+                _ = beat.tick() => {}
                 () = tokio::time::sleep(POLL), if pairing.is_none() => pairing = self.claim(),
                 result = finished(&mut pairing) => {
                     if let Some((id, _, hold)) = pairing.take() {
@@ -273,7 +285,7 @@ impl Service {
     fn connection(&self) -> Connection {
         self.held
             .as_ref()
-            .map_or(Connection::Unpaired, |held| *held.connection.borrow())
+            .map_or(Connection::Unpaired, |held| held.link.borrow().connection())
     }
 
     /// Writes `state` when it changed.
@@ -369,7 +381,7 @@ async fn finished(pairing: &mut Option<Pairing>) -> Attempt {
 /// Until the tunnel held says it stands otherwise; never, with none.
 async fn changed(held: &mut Option<Held>) {
     if let Some(held) = held
-        && held.connection.changed().await.is_ok()
+        && held.link.changed().await.is_ok()
     {
         return;
     }
