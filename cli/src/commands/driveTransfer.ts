@@ -10,7 +10,7 @@ import { CliError, Exit, exitFor } from "../errors.js";
 import type { Api } from "../http.js";
 import { printable } from "../output.js";
 import { rawResponse } from "../rawHttp.js";
-import { type Entry, reword } from "./driveApi.js";
+import { type Entry, findSpace, reword, type Space } from "./driveApi.js";
 
 const MIB = 1024 * 1024;
 /** The part size the server asks for below 10,000 parts; the md5 of each part is
@@ -141,7 +141,7 @@ const REFUSALS: Record<string, (limit?: number) => string> = {
     "Eight uploads are already open. Run the same command again to continue an interrupted one; an upload nobody touches closes after a day.",
   mismatch: () =>
     "The stored bytes did not match the file's hash, so nothing was saved. Run the same command again; if it keeps failing, the file is changing while it is read.",
-  unavailable: () => "The Drive's storage did not answer. Run the same command again; it continues where it stopped.",
+  unavailable: () => "The Drive did not answer. Run the same command again; it continues where it stopped.",
 };
 
 const refusalText = (reason: string, limit?: number) => REFUSALS[reason]?.(limit);
@@ -154,30 +154,6 @@ export function explain(e: unknown, limit?: number): unknown {
  *  began, read from its status. It exits as the same refusal answered at once. */
 function failedWith(type: string, message: string, status: number, limit?: number): CliError {
   return new CliError(refusalText(type, limit) ?? message, exitFor(status, type), { status, reason: type });
-}
-
-export interface Space {
-  id: string;
-  kind: string;
-  usage: {
-    bytes: number;
-    /** Bytes only the trash holds; they do not count toward ``max_bytes``. */
-    trash_bytes?: number;
-    entries: number;
-    max_bytes: number | null;
-    max_entries: number;
-    max_upload_bytes?: number;
-  };
-  trash_days: number;
-}
-
-/** The space ``want`` names, by id or kind; the person's own when it names none. */
-export async function findSpace(api: Api, want: string | undefined): Promise<Space> {
-  const name = want ?? "personal";
-  const { spaces } = await api.json<{ spaces: Space[] }>("GET", "/api/v1/drive/spaces");
-  const space = spaces.find((s) => s.id === name || s.kind === name);
-  if (!space) throw new CliError(`No Drive space ${name}`, Exit.notFound);
-  return space;
 }
 
 /** The most one file may be, from the usage the server reports; undefined when it does not say. */

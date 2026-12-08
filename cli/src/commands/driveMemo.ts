@@ -2,7 +2,7 @@ import { usage } from "../errors.js";
 import type { Flag } from "../args.js";
 import { print, table } from "../output.js";
 import type { Command, Ctx, Row } from "./command.js";
-import { base, by, driveCommand, type Entry, NOTE, noteOf, paged, reword, sh, SPACE, type Version, versionNote, type Who, when } from "./driveApi.js";
+import { base, by, driveCommand, type Entry, NOTE, noteOf, paged, reword, sh, SPACE, spaceFlag, type Version, versionNote, type Who, when } from "./driveApi.js";
 
 type Status = "draft" | "final";
 const STATUSES = ["draft", "final"] as const;
@@ -167,7 +167,7 @@ export const driveMemo: Command[] = [
       const list = tickers(args.str("tickers"));
       if (st === undefined && list === undefined) throw usage("Pass --status or --tickers");
       const path = args.op("path");
-      const entry = await setMemo(ctx, path, { status: st, tickers: list }, `${path} is not a memo. Mark it first: la drive memo mark ${sh(path)}`);
+      const entry = await setMemo(ctx, path, { status: st, tickers: list }, `${path} is not a memo. Mark it first: la drive memo mark ${sh(path)}${spaceFlag(ctx)}`);
       print(ctx.json, entry, () => {
         const m = entry.memo;
         const lines: string[] = [];
@@ -292,7 +292,8 @@ export const driveMemo: Command[] = [
       const path = ctx.args.op("path");
       const text = ctx.args.opt("reason");
       const carry = ctx.args.has("continue");
-      const forms = `la drive checkout ${sh(path)} '<what you are changing and why>'  or  la drive checkout ${sh(path)} --continue`;
+      const there = spaceFlag(ctx);
+      const forms = `la drive checkout ${sh(path)} '<what you are changing and why>'${there}  or  la drive checkout ${sh(path)} --continue${there}`;
       if (text && carry) throw usage(`Pass a reason or --continue, not both: ${forms}`);
       if (!text && !carry) throw usage(`Say what you are changing and why, or pass --continue: ${forms}`);
       const done = await ctx.api.json<Change>("POST", `${base(ctx)}/memo/checkout`, {
@@ -302,7 +303,7 @@ export const driveMemo: Command[] = [
         // Either form adopts a save the chat made through the mount with no check-out.
         const adopted = done.adopted_seq != null ? `v${done.adopted_seq}, the save already made, now has this reason.\n` : "";
         if (carry) return `${adopted}Carrying on: "${done.reason}". Edits to the memo are saved under it.`;
-        return `${adopted}Checked out. Edit the memo where it is; each edit is saved to it under this reason. Later edits that are part of this change need no new check-out, and a different change to the memo gets its own. The check-out ends once this conversation has been quiet for an hour; la drive checkout ${sh(path)} --continue then carries the same change on.`;
+        return `${adopted}Checked out. Edit the memo where it is; each edit is saved to it under this reason. Later edits that are part of this change need no new check-out, and a different change to the memo gets its own. The check-out ends once this conversation has been quiet for an hour; la drive checkout ${sh(path)} --continue${there} then carries the same change on.`;
       });
     },
   }),

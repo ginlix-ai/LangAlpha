@@ -2,14 +2,18 @@
 // route prefix, the flags that name a space and a reason, and how a refusal is
 // put in the CLI's words.
 import type { Flag, Flags } from "../args.js";
-import { CliError } from "../errors.js";
-import { p } from "../http.js";
+import { CliError, Exit } from "../errors.js";
+import { type Api, p } from "../http.js";
 import { type Command, command, type Ctx } from "./command.js";
 import { type Parsed, operandSpec } from "../grammar.js";
 
 /** A person, or the agent (with its name and thread) that acted for one. */
 export interface Who {
   kind: string;
+  /** Whether the person (the one an agent acted for) is the caller. */
+  yours?: boolean;
+  /** That person's name, when the server has it. */
+  user_name?: string | null;
   agent?: string | null;
   thread_id?: string | null;
 }
@@ -51,7 +55,7 @@ export interface Version {
   is_text?: boolean;
 }
 
-export const SPACE: Flag = { type: "string", value: "SPACE", help: "the Drive space (default: personal)" };
+export const SPACE: Flag = { type: "string", value: "SPACE", help: "the Drive space: its folder name under .agents/drive/ or its id (default: personal); `la drive spaces` lists them" };
 export const NOTE: Flag = {
   type: "string",
   value: "WHY",
@@ -59,6 +63,12 @@ export const NOTE: Flag = {
 };
 
 export const base = (ctx: Pick<Ctx, "api" | "args">) => p`/api/v1/drive/${ctx.args.str("space") ?? "personal"}`;
+
+/** The `--space` a command this one prints must carry to act in the same space: nothing for the personal one. */
+export function spaceFlag(ctx: Pick<Ctx, "args">): string {
+  const space = ctx.args.str("space");
+  return space === undefined || space === "personal" ? "" : ` --space ${sh(space)}`;
+}
 
 export async function stat(ctx: Pick<Ctx, "api" | "args">, path: string): Promise<Entry> {
   return ctx.api.json<Entry>("GET", `${base(ctx)}/entry`, { query: { path } });
@@ -93,11 +103,17 @@ export const versionNote = (v: Pick<Version, "note" | "restored_from">) =>
 
 export const when = (iso: string) => iso.slice(0, 16).replace("T", " ");
 
-/** A person, or the agent that wrote it, with its name when the server has it. */
+/**
+ * Who made a change. The caller's own side reads `person` or `agent <name>`;
+ * in a space other people share, a colleague reads by name and their agent as
+ * `agent <name> of <colleague>`.
+ */
 export function by(who: Who | null | undefined): string {
   if (!who) return "-";
-  if (who.kind !== "agent") return who.kind;
-  return who.agent ? `agent ${who.agent}` : "agent";
+  const other = who.yours === false ? who.user_name || "a colleague" : null;
+  if (who.kind !== "agent") return other ?? who.kind;
+  const agent = who.agent ? `agent ${who.agent}` : "agent";
+  return other ? `${agent} of ${other}` : agent;
 }
 
 /** A Drive file as the agent's computer shows it, in the file mount: `.agents/drive/<space>/<path>`,
@@ -110,19 +126,55 @@ const MOUNT_FORM = /^(?:(?:~|\.{0,2})\/(?:.*?\/)?)?\.agents\/drive\/([^/]+)\/(.*
 /** The operands `la drive` commands name their Drive files by. */
 const DRIVE_PATHS = ["path", "from", "to"];
 
+/** The one value ``fromMount`` adds to the parsed values: the folder a mount path names, kept only when
+ *  `--space` is an id, whose space can be compared with the folder's only through the spaces list (an
+ *  async call, made in ``driveCommand``'s run). Its name holds a space, so no flag can be named it. */
+const MOUNT_FOLDER = "mount folder";
+
+/** A space's folder name under `.agents/drive/`, as against its id. */
+const isFolderName = (s: string) => s === "personal" || s === "org" || s.startsWith("team-");
+
+const twoSpaces = (a: string, b: string) =>
+  new CliError(
+    `This command names two Drive spaces, ${a} and ${b}, and acts in one. To move a file between spaces, use \`mv\` in Bash where it reaches the Drive, or \`la drive get\` the file, \`la drive put\` it with \`--space ${b}\`, then \`la drive rm\` it with \`--space ${a}\`.`,
+    Exit.usage,
+  );
+
 /** ``parsed`` with each Drive path in the mount's form as the Drive path it stands for, and the space it
- *  names as `--space` when none was given. A path whose space disagrees with `--space` stays as typed
- *  and the server answers. */
+ *  names as `--space` when none was given. A command acts in one space, so paths that name two, or one
+ *  that names another than `--space`, are refused here: left as typed, the server would take the second
+ *  for a path inside the first space and move the file into folders of that name. Two different folder
+ *  names are two spaces; a `--space` that is an id is compared with the folder in ``driveCommand``. */
 export function fromMount(parsed: Parsed, operands: readonly string[]): Parsed {
   const words = [...parsed.operands];
   let space = parsed.values.get("space");
+  let folder: string | undefined;
+  let pending = false;
   operands.forEach((spec, i) => {
     const m = DRIVE_PATHS.includes(operandSpec(spec).name) && words[i] !== undefined ? MOUNT_FORM.exec(words[i]!) : null;
-    if (!m || (space !== undefined && space !== m[1])) return;
-    space = m[1];
+    if (!m) return;
+    if (folder !== undefined && folder !== m[1]) throw twoSpaces(folder, m[1]!);
+    if (typeof space === "string" && space !== m[1]) {
+      if (isFolderName(space)) throw twoSpaces(space, m[1]!);
+      pending = true;
+    }
+    folder = m[1];
+    space ??= m[1];
     words[i] = m[2]!;
   });
-  return { operands: words, values: space === undefined ? parsed.values : new Map(parsed.values).set("space", space) };
+  const values = space === undefined ? parsed.values : new Map(parsed.values).set("space", space);
+  return { operands: words, values: pending && folder !== undefined ? new Map(values).set(MOUNT_FOLDER, folder) : values };
+}
+
+/** Refuses a command whose `--space` (an id) and mount path name different spaces; the same space by two names runs. */
+async function sameSpace(ctx: Pick<Ctx, "api" | "args">): Promise<void> {
+  const folder = ctx.args.str(MOUNT_FOLDER);
+  const space = ctx.args.str("space");
+  if (folder === undefined || space === undefined) return;
+  // Both must name a space: the folder is already off the path, so one that names none (a team left or
+  // renamed) would otherwise run the command on the same path in the other.
+  const spaces = await spacesOf(ctx.api);
+  if (spaceNamed(spaces, space).id !== spaceNamed(spaces, folder).id) throw twoSpaces(space, folder);
 }
 
 /** A list the server answers a page at a time, read on until ``limit`` items or its end: `items` and
@@ -144,5 +196,60 @@ export async function paged<T>(
 
 /** A `la drive` command: ``command``, taking its Drive paths in the mount's form too. */
 export function driveCommand<const O extends readonly string[] = [], F extends Flags = {}>(c: Command<O, F>): Command<O, F> {
-  return command({ ...c, prepare: (parsed) => fromMount(parsed, c.operands ?? []) });
+  return command({
+    ...c,
+    prepare: (parsed) => fromMount(parsed, c.operands ?? []),
+    run: async (ctx) => {
+      await sameSpace(ctx);
+      return c.run(ctx);
+    },
+  });
+}
+
+export interface Space {
+  id: string;
+  kind: "personal" | "team" | "org";
+  /** The team's or organization's name; null for a personal space. */
+  name?: string | null;
+  /** The one path segment under `.agents/drive/`, and what `--space` takes: `personal`, `org` or `team-<slug>`. */
+  folder: string;
+  usage: {
+    bytes: number;
+    /** Bytes only the trash holds; they do not count toward ``max_bytes``. */
+    trash_bytes?: number;
+    entries: number;
+    /** A team or org space: the organization's whole allowance, shared by all its spaces. */
+    max_bytes: number | null;
+    /** What every space of the organization uses together; null for a personal space. */
+    pool_bytes?: number | null;
+    max_entries: number;
+    max_upload_bytes?: number;
+  };
+  trash_days: number;
+}
+
+/** Bytes left of the allowance: the organization's pool for a team or org space, the space itself for a personal one; null without a limit. */
+export function roomLeft(u: Space["usage"]): number | null {
+  return u.max_bytes == null ? null : Math.max(0, u.max_bytes - (u.pool_bytes ?? u.bytes));
+}
+
+/** What the server sends for a space: an older one sends no folder. */
+type SpaceRow = Omit<Space, "folder"> & { folder?: string };
+
+/** The spaces the caller reaches. A server that sends no folder has one space of each kind, whose kind names it. */
+export async function spacesOf(api: Api): Promise<Space[]> {
+  const { spaces } = await api.json<{ spaces: SpaceRow[] }>("GET", "/api/v1/drive/spaces");
+  return spaces.map((s) => ({ ...s, folder: s.folder ?? s.kind }));
+}
+
+/** The space ``want`` names, by id or folder; the person's own when it names none. A kind is not a name:
+ *  several teams share one. */
+export async function findSpace(api: Api, want: string | undefined): Promise<Space> {
+  return spaceNamed(await spacesOf(api), want ?? "personal");
+}
+
+function spaceNamed(spaces: readonly Space[], name: string): Space {
+  const space = spaces.find((s) => s.id === name || s.folder === name);
+  if (!space) throw new CliError(`No Drive space ${name}`, Exit.notFound);
+  return space;
 }
