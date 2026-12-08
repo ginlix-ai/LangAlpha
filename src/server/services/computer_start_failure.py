@@ -33,6 +33,8 @@ START_FAILED = "start_failed"
 # it again would only send its owner through setup for nothing.
 _REINSTALL_CODES = frozenset({SSHFolderMarked.code_name, "root_dir"})
 _RECONNECT_CODES = frozenset({"paired_elsewhere", "auth_failed", "host_key_mismatch"})
+# The failures only a repair fixes, reinstall or reconnect.
+REPAIR_CODES = _REINSTALL_CODES | _RECONNECT_CODES
 
 
 def remedy_for(code: str, *, kind: Optional[str]) -> StartFailureRemedy:

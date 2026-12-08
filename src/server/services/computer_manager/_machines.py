@@ -67,6 +67,7 @@ from src.server.services.activity import Action
 from src.server.services.account import refuse_machine_use
 from src.server.services.computer_usage.events import note_start_failure, note_start_path
 from src.server.contracts.computer_errors import (
+    MachineLockTimeout,
     NeedsComputer,
     ProviderNotOffered,
     UnknownResourceTier,
@@ -1264,7 +1265,7 @@ class MachineLifecycleMixin:
             return
 
     async def _claim_start_with_capacity(
-        self, computer_id: str, *, from_status: str,
+        self, computer_id: str, *, from_status: str, guard: Any = None,
     ) -> Optional[Dict[str, Any]]:
         from src.server.services.platform_client import platform_gating_active
         from src.server.dependencies.usage_limits import enforce_computer_limit
@@ -1272,17 +1273,23 @@ class MachineLifecycleMixin:
         # Creating already consumes capacity; running replacements consume no
         # additional slot. Stopped -> starting is the allocation boundary.
         if from_status != "stopped" or not platform_gating_active():
-            return await try_claim_computer_for_start(computer_id, from_status=from_status)
+            return await try_claim_computer_for_start(
+                computer_id, from_status=from_status, guard=guard
+            )
         computer = await get_computer(computer_id)
         if computer is None:
             return None
         if not provider_class(computer["kind"]).metered:
-            return await try_claim_computer_for_start(computer_id, from_status=from_status)
+            return await try_claim_computer_for_start(
+                computer_id, from_status=from_status, guard=guard
+            )
         if is_holder(computer["user_id"]):
             # A shared workspace's computer counts for nobody's limit: its
             # owner is no account of the auth service's, and the
             # organization's cap on shared workspaces bounds them instead.
-            return await try_claim_computer_for_start(computer_id, from_status=from_status)
+            return await try_claim_computer_for_start(
+                computer_id, from_status=from_status, guard=guard
+            )
         async with computer_capacity_lock(computer["user_id"]) as conn:
             current = await get_computer(computer_id, conn=conn)
             if current is None or current["status"] != from_status:
@@ -1291,7 +1298,7 @@ class MachineLifecycleMixin:
             # Autocommit publishes starting before the next admission can
             # ask the platform, whose active count includes this claim.
             return await try_claim_computer_for_start(
-                computer_id, from_status=from_status, conn=conn,
+                computer_id, from_status=from_status, guard=guard, conn=conn,
             )
 
     def _read_machine_facts_soon(self, computer_id: str, kind: str, runtime: Any) -> None:
@@ -1325,14 +1332,19 @@ class MachineLifecycleMixin:
         user_id: str | None = None,
         on_state_observed: Callable[[str], None] | None = None,
         on_start_claimed: Callable[[], None] | None = None,
+        claim_guard: Any = None,
     ) -> Optional[Session]:
         """Another start owner publishes progress, so losing the claim returns None.
 
         Ownership of a transition is whatever the row's CAS says. A machine mid
         transition is left to its owner even on this worker, because the machine
         lock above already serialises a same-worker re-entry behind it, and
-        reap_stuck_starting_workspaces is what covers an owner that died."""
-        async with self._observed_lock(computer_id, "computer.start"):
+        reap_stuck_starting_workspaces is what covers an owner that died.
+        A ``claim_guard`` start waits on no other operation here: its caller
+        holds the decision lock, which that operation may wait on next."""
+        async with self._observed_lock(
+            computer_id, "computer.start", timeout=0 if claim_guard is not None else 60.0
+        ):
             computer = await get_computer(computer_id)
             if computer is None:
                 raise ValueError(f"Computer {computer_id} not found")
@@ -1352,7 +1364,7 @@ class MachineLifecycleMixin:
 
             if status in CLAIMABLE_FOR_START:
                 claimed = await self._claim_start_with_capacity(
-                    computer_id, from_status=status
+                    computer_id, from_status=status, guard=claim_guard
                 )
                 if claimed is None:
                     return None
@@ -1516,11 +1528,24 @@ class MachineLifecycleMixin:
         computer_id: str,
         *,
         on_start_claimed: Callable[[], None] | None = None,
+        claim_guard: Any = None,
     ) -> Optional[Dict[str, Any]]:
-        """Starting a computer must not require a project folder."""
-        session = await self._start_machine(
-            computer_id, on_start_claimed=on_start_claimed
-        )
+        """Starting a computer must not require a project folder.
+
+        ``claim_guard`` (a SQL predicate on the computer ``c``) makes the
+        claim conditional: a start the row no longer calls for is not made,
+        and one another start owns, or another operation here holds, is left
+        to it rather than waited on, so None says this call started nothing."""
+        try:
+            session = await self._start_machine(
+                computer_id, on_start_claimed=on_start_claimed, claim_guard=claim_guard
+            )
+        except MachineLockTimeout:
+            if claim_guard is None:
+                raise
+            return None
+        if session is None and claim_guard is not None:
+            return None
         if session is None:
             deadline = asyncio.get_running_loop().time() + self.start_wait_timeout
             computer = await self._wait_while(

@@ -68,6 +68,7 @@ from src.server.services.commands.control import (
     stop_marked,
 )
 from src.server.services.commands.mirror import take_owed
+from src.server.services.own_machine_status import stopped_away
 from src.server.services.commands.settle import (
     AFTER_TURN_LIMIT,
     GONE,
@@ -121,9 +122,10 @@ DIAL_RECHECK_S = 300.0
 #: How long a machine may stay away before its commands settle as lost, so
 #: one that never comes back stops being looked at.
 AWAY_LIMIT = timedelta(days=AWAY_GIVE_UP_DAYS)
-#: As ``AWAY_LIMIT``, for a stopped computer on a machine dialed directly: its
-#: owner stopped it, and only a stop the machine missed could have left a job
-#: there, which a day of unanswered dials gives up on.
+#: As ``AWAY_LIMIT``, for a stopped computer on a machine dialed directly that
+#: did not stop for going away (``stopped_away``): a repair, or a stop from
+#: before its status was its connection's, and only a stop the machine missed
+#: could have left a job there, which a day of unanswered dials gives up on.
 STOPPED_DIAL_LIMIT = timedelta(days=1)
 # How long a claim's computers have, counted from the claim: a computer still
 # waiting for a slot or still answering when it runs out is left to its
@@ -202,7 +204,7 @@ def _away_too_long(
     since = [r["away_since"] for r in rows if r.get("away_since") is not None]
     if not since:
         return False
-    stopped = computer.get("status") == "stopped"
+    stopped = computer.get("status") == "stopped" and not stopped_away(computer)
     limit = STOPPED_DIAL_LIMIT if dialed and stopped else AWAY_LIMIT
     return now - min(since) >= limit
 

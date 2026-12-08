@@ -115,6 +115,7 @@ from src.server.services.spec_change import (
 )
 from src.server.services.ssh_computers import (
     SSH_KIND,
+    is_own_computer,
     SSHComputerLimit,
     SSHFolderTaken,
     SSHKeyMissing,
@@ -398,6 +399,29 @@ async def _reached_computer(
     computer = await get_computer(computer_id)
     await computer_access(computer, user_id, manage=manage)
     return computer  # type: ignore[return-value]
+
+
+OWN_MACHINE = "own_machine"
+
+
+def _refuse_own_machine(computer: Dict[str, Any], done: str) -> None:
+    """A machine of the user's own is not started or stopped by asking.
+
+    Its status is its connection's: it runs while it is connected, or while
+    the server reaches it, and stops when it goes away, and work on it brings
+    it back as work on a stopped cloud computer starts it.
+    """
+    if is_own_computer(computer):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": OWN_MACHINE,
+                "message": (
+                    f"Your own machine can't be {done} here. It runs while it "
+                    "is on and connected, and stops when it goes away."
+                ),
+            },
+        )
 
 
 async def _report_start_failure(computer_id: str, exc: Exception) -> None:
@@ -1028,6 +1052,7 @@ async def start_computer(
     async with _computer_action_errors("start", computer_id):
         manager = _computer_manager()
         computer = await _reached_computer(computer_id, x_user_id)
+        _refuse_own_machine(computer, "started")
         if computer["status"] == "stopping":
             await manager.reconcile_stopping_computer(computer_id)
             computer = await _reached_computer(computer_id, x_user_id)
@@ -1082,7 +1107,8 @@ async def start_computer(
 @router.post("/{computer_id}/stop", response_model=ComputerActionResponse)
 async def stop_computer(computer_id: str, x_user_id: ComputerEndUserId):
     async with _computer_action_errors("stop", computer_id):
-        await _reached_computer(computer_id, x_user_id, manage=True)
+        computer = await _reached_computer(computer_id, x_user_id, manage=True)
+        _refuse_own_machine(computer, "stopped")
         with computer_cause("user"):
             updated = await _computer_manager().stop_computer(computer_id)
         logger.info(f"Stopped computer {computer_id}")
@@ -1317,12 +1343,27 @@ def _repair_refusals():
         ) from None
 
 
-async def _accepted_repair_start(computer_id: str, message: str) -> ComputerActionResponse:
-    """Start the repaired computer as a lazy start does, answering once its
-    claim is on the row."""
-    with computer_cause("repair"):
-        status = await _schedule_claimed_start(computer_id)
-    return ComputerActionResponse(computer_id=computer_id, status=status, message=message)
+class _RepairStart:
+    """The repaired computer's start, scheduled as a lazy start is and handed
+    to the repair, which claims it before letting the machine's decision lock
+    go; ``status`` is the row's once the claim is on it."""
+
+    def __init__(self, computer_id: str) -> None:
+        self.computer_id = computer_id
+        self.status: Optional[str] = None
+
+    async def __call__(self) -> None:
+        self.status = await _schedule_claimed_start(self.computer_id)
+
+    async def accepted(self, message: str) -> ComputerActionResponse:
+        if self.status is None:
+            # A repair that returned without starting (none of its paths do
+            # today) still answers with a start.
+            with computer_cause("repair"):
+                await self()
+        return ComputerActionResponse(
+            computer_id=self.computer_id, status=self.status, message=message
+        )
 
 
 @router.post(
@@ -1333,7 +1374,7 @@ async def reinstall_computer(
     request: ComputerReinstallRequest,
     x_user_id: CurrentUserId,
 ):
-    """Give a stopped ssh computer a folder it may have, then start it.
+    """Give an ssh computer a folder it may have, then start it.
 
     For a start refused because the computer's folder is another computer's
     (``start_failure.remedy`` ``reinstall``). ``take_back`` clears that other
@@ -1345,14 +1386,18 @@ async def reinstall_computer(
     ``new`` moves this computer to ``root_dir``, which must be missing or empty
     (422 ``root_dir``) and no other computer's (409 ``folder_marked`` with its
     ``owner``, unless ``take_over`` names it, or ``folder_owned``); each
-    workspace's files are then restored there from its backup. Refused with 400
-    ``not_ssh``, 409 ``not_stopped``, ``spec_in_progress`` or ``busy``, and 503
-    when the machine does not answer. Accepted, the start is scheduled as a
-    lazy start is and its outcome lands on the row.
+    workspace's files are then restored there from its backup. A computer
+    found running or errored is stopped first, since its owner has no stop to
+    ask for. Refused with 400 ``not_ssh``, 409 ``not_stopped`` (starting,
+    stopping or being removed), ``spec_in_progress`` or ``busy`` (changed
+    meanwhile, or work still running on it), and 503 when the machine does not
+    answer. Accepted, the start is scheduled as a lazy start is and its outcome
+    lands on the row.
     """
     async with _computer_action_errors("reinstall", computer_id):
         await _owned_computer(computer_id, x_user_id)
         settings = _sandbox_config().settings_for(SSH_KIND)
+        start = _RepairStart(computer_id)
         with _repair_refusals():
             with computer_cause("repair"):
                 await _computer_manager().reinstall_computer(
@@ -1361,6 +1406,7 @@ async def reinstall_computer(
                     root_dir=request.root_dir,
                     settings=settings,
                     take_over=request.take_over,
+                    start=start,
                 )
         logger.info(
             "Reinstalled computer %s (%s) for user %s",
@@ -1368,7 +1414,7 @@ async def reinstall_computer(
             request.folder,
             x_user_id,
         )
-        return await _accepted_repair_start(computer_id, "Computer reinstalled; starting")
+        return await start.accepted("Computer reinstalled; starting")
 
 
 @router.post(
@@ -1379,7 +1425,7 @@ async def reconnect_computer(
     request: ComputerReconnectRequest,
     x_user_id: CurrentUserId,
 ):
-    """Point a stopped ssh computer at its machine as a pairing reached it again, then start it.
+    """Point an ssh computer at its machine as a pairing reached it again, then start it.
 
     For a start refused because the machine no longer answers as it was paired
     (``start_failure.remedy`` ``reconnect``). ``ssh`` is the ready pairing's
@@ -1399,10 +1445,11 @@ async def reconnect_computer(
     async with _computer_action_errors("reconnect", computer_id):
         await _owned_computer(computer_id, x_user_id)
         settings = _sandbox_config().settings_for(SSH_KIND)
+        start = _RepairStart(computer_id)
         with _repair_refusals():
             with computer_cause("repair"):
                 updated, before = await _computer_manager().reconnect_computer(
-                    computer_id, request.ssh, settings=settings
+                    computer_id, request.ssh, settings=settings, start=start
                 )
         left = tunnel_of(before)
         if left and left != tunnel_of(updated):
@@ -1411,4 +1458,4 @@ async def reconnect_computer(
                 lambda: release_tunnel(x_user_id, before, settings=settings),
             )
         logger.info("Reconnected computer %s for user %s", computer_id, x_user_id)
-        return await _accepted_repair_start(computer_id, "Computer reconnected; starting")
+        return await start.accepted("Computer reconnected; starting")

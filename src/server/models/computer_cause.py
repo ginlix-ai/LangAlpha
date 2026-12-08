@@ -43,11 +43,15 @@ StartCause = Literal[
     "duplicate",
     "rebuild",
     "platform_secret",
+    "connection",
     "unknown",
 ]
 
 #: Why a stop happens, beside the reasons its writer names directly (``idle``).
-StopCause = Literal["user", "archive", "spec_change", "unknown"]
+#: ``connection`` is a machine of the user's own going away or coming back,
+#: which its connection decides rather than anyone's ask; ``repair`` is one
+#: stopped so its owner's reinstall or reconnect can change it.
+StopCause = Literal["user", "archive", "spec_change", "repair", "connection", "unknown"]
 
 #: The app a request came from (``utils/request_client.py``); None for one the
 #: server started itself.

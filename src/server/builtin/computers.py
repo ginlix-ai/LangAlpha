@@ -35,6 +35,9 @@ PACK = Pack(
             # Takes tunnels no computer uses off their machines; a claim on each
             # tunnel's row in Postgres dedups it across workers.
             singleton("TunnelSweeper", "src.server.services.ssh_tunnel_sweep"),
+            # Keeps a tunneled machine's status with its connection; the
+            # status write's fence in Postgres dedups it across workers.
+            singleton("TunnelStatusReconciler", "src.server.services.ssh_tunnel_status"),
             # Deletes sandboxes a create gave up on once their provider lets it; a
             # claim on each row in Postgres dedups it across workers.
             singleton("AbandonedSandboxSweeper", "src.server.services.abandoned_sandbox_sweep"),
