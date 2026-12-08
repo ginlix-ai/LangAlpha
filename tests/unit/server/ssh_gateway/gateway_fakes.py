@@ -71,6 +71,10 @@ class _Tunnels:
     async def get_tunnel(self, tunnel_id: str) -> dict | None:
         return self.tunnel_rows.get(tunnel_id)
 
+    async def control_requests(self):
+        await asyncio.Event().wait()
+        yield ""  # pragma: no cover
+
 
 class _Conn:
     def __init__(self, peer: str = "203.0.113.7") -> None:

@@ -868,7 +868,7 @@ class TestSupersede:
         async with _serving(gateway):
             forwarding, _ = await TestWhatALoginMayHold._logged_in(gateway)
             assert await forwarding.server_requested("langalpha", 22)
-            assert forwarding.session_requested() is False
+            assert not isinstance(forwarding.session_requested(), server._Supersede)
 
             superseding, _ = await TestWhatALoginMayHold._logged_in(gateway)
             assert superseding.session_requested()

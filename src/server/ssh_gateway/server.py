@@ -27,6 +27,7 @@ from src.config.encryption import check_key_at_boot, encryption_configured
 from src.server.database.pool import get_db_connection, get_or_create_pool
 from src.server.ssh_gateway import admission, algorithms
 from src.server.ssh_gateway.admission import Admission
+from src.server.ssh_gateway.control import Controls, ControlSession
 from src.server.ssh_gateway.endings import Ending, loss_cause, tunnel_event
 from src.server.ssh_gateway.relay import AbandonedOpens, open_relay
 from src.server.ssh_gateway.tally import Tally
@@ -186,6 +187,15 @@ class Gateway:
         self._swept = asyncio.Event()
         self._lock_lost = False
         self._stopping = False
+        self.controls = Controls(
+            lock=self._lock,
+            spawn=self._spawn,
+            # A share of its own, so a machine that talks a lot never holds
+            # up another's login; sized as the dials', a share they also need.
+            lookups=asyncio.Semaphore(_dial_lookup_slots()),
+            ready_forward=self._ready_forward,
+            close=lambda login: self.close_login(login, None),
+        )
 
     # -- Connections ----------------------------------------------------------
 
@@ -245,13 +255,23 @@ class Gateway:
 
         ``cause`` when the gateway chose the close; None when asyncssh closes
         the forward as the connection ends, which the login's loss explains.
+        A machine whose tunnel was removed is told so first, so its helper
+        stops rather than connect again.
         """
         if cause is not None and login.closed_for is None:
             login.closed_for = cause
+        told = (
+            cause is Ending.REMOVED
+            and login.control is not None
+            and login.control.send({"type": "removed"})
+        )
         self.login_lost(login)
         if login.forward is not None:
             self.forward_closed(login.forward)
-        login.conn.close()
+        if told and login.control is not None:
+            self._spawn(login.control.close_when_gone(login.conn.close))
+        else:
+            login.conn.close()
 
     # -- Forwards ---------------------------------------------------------------
 
@@ -569,6 +589,7 @@ class Gateway:
         held on *lock_conn*.
         """
         heartbeat: asyncio.Task[None] | None = None
+        listener: asyncio.Task[None] | None = None
         try:
             closed = await tunnels_db.gateway_started()
             tunnel_event("gateway_start")
@@ -576,11 +597,13 @@ class Gateway:
                 logger.info("Marked %d tunnels down from the previous run", closed)
             self._swept.set()
             heartbeat = asyncio.create_task(self._heartbeat(lock_conn, stop))
+            listener = asyncio.create_task(self.controls.listen())
             await stop.wait()
         finally:
             self._stopping = True
-            if heartbeat is not None:
-                heartbeat.cancel()
+            for task in (heartbeat, listener):
+                if task is not None:
+                    task.cancel()
             for acceptor in acceptors:
                 acceptor.close()
             await self._shutdown()
@@ -660,7 +683,8 @@ class _Login(asyncssh.SSHServer):
 
     The login decides what the connection may do. The dialer may only open
     channels to machines, and a machine's login may be put to one use: its
-    forward, or ``supersede`` once the machine paired again. Shells, SFTP,
+    forward, or ``supersede`` once the machine paired again. Once its forward
+    is up it may also open one control channel (``control``). Shells, SFTP,
     agent and X11 forwarding and Unix socket forwarding stay refused, as
     asyncssh's defaults have them.
     """
@@ -683,10 +707,15 @@ class _Login(asyncssh.SSHServer):
         self._superseding = False
         self._forward_due: asyncio.TimerHandle | None = None
         self._peer: tuple | None = None
-        # Why the gateway closed it, and whether its machine paired again
-        # since: what its end is told by (``ending``), kept with the login.
+        # Why the gateway closed it, why its machine said it was going, and
+        # whether its machine paired again since: what its end is told by
+        # (``ending``), kept with the login itself.
         self.closed_for: Ending | None = None
+        self.announced: str | None = None
         self.superseded = False
+        # Its one control channel, taken whatever the session then asks for,
+        # so a refused one is not tried again on the same login.
+        self.control: ControlSession | None = None
         self._ended: tuple[str, str | None] | None = None
 
     @property
@@ -709,8 +738,8 @@ class _Login(asyncssh.SSHServer):
 
     def ending(self) -> tuple[str | None, str | None]:
         """Why the login ended, and a dropped one's error: the gateway's reason
-        when it chose the close, else its machine's newer pairing, else how
-        asyncssh reported the loss. None before then,
+        when it chose the close, else what the machine announced, else its
+        newer pairing, else how asyncssh reported the loss. None before then,
         for a close the gateway did not choose."""
         if self.closed_for is not None:
             return self.closed_for, None
@@ -749,7 +778,9 @@ class _Login(asyncssh.SSHServer):
 
     def _end(self, exc: Exception | None) -> None:
         """Say why a machine's login that held a forward ended."""
-        if self.superseded:
+        if self.announced is not None:
+            self._ended = self.announced, None
+        elif self.superseded:
             self._ended = Ending.SUPERSEDED, None
         else:
             self._ended = loss_cause(exc)
@@ -889,12 +920,23 @@ class _Login(asyncssh.SSHServer):
             and not self._superseding
         )
 
-    def session_requested(self) -> _Supersede | bool:
-        if not self._unused():
-            return False
-        assert self._tunnel_id is not None
-        self._superseding = True
-        return _Supersede(self._gateway, self._tunnel_id)
+    def session_requested(self) -> _Supersede | ControlSession | bool:
+        """A machine's login runs ``supersede`` before any forward, or its one
+        control channel once its forward is up; any other session is refused."""
+        if self._unused():
+            assert self._tunnel_id is not None
+            self._superseding = True
+            return _Supersede(self._gateway, self._tunnel_id)
+        if (
+            self._authed
+            and self._tunnel_id is not None
+            and self._forward is not None
+            and self._forward.ready
+            and self.control is None
+        ):
+            self.control = ControlSession(self._gateway.controls, self)
+            return self.control
+        return False
 
     def server_requested(self, listen_host: str, listen_port: int):
         if not self._unused():
