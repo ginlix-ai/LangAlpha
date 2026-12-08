@@ -46,7 +46,13 @@ _FIELDS = {
     "binary": _COMMON | {"platforms", "mode"},
     "link": _COMMON | {"target_glob"},
     "file": _COMMON | {"content", "mode"},
+    # A Python wheel, unpacked into its version's folder, which ``file``, a
+    # ``.pth`` file written beside it, puts first on ``sys.path``. Each expose
+    # path is that file's name in a site-packages folder of the image's Python.
+    "wheel": _COMMON | {"platforms"},
 }
+#: The folder a wheel unpacks into, beside its ``.pth`` file.
+WHEEL_SITE = "site"
 _PLATFORM_FIELDS = {"url", "sha256"}
 _PLATFORM_OPTIONAL = {"size"}
 
@@ -179,12 +185,19 @@ def _check(unit: object) -> None:
         raise UnitsError(f"{name}: expose is a list of absolute paths")
     if "mode" in required and not (isinstance(unit["mode"], str) and _MODE.fullmatch(unit["mode"])):
         raise UnitsError(f"{name}: mode {unit['mode']!r} is not an octal mode like 0755")
-    if kind == "binary":
+    if kind in ("binary", "wheel"):
         _check_platforms(name, unit["platforms"])
+    if kind == "wheel":
+        # site reads a folder's ``.pth`` files and nothing else, so a wheel
+        # exposed under any other name never reaches ``sys.path``.
+        if not unit["file"].endswith(".pth"):
+            raise UnitsError(f"{name}: a wheel's file is its .pth file")
+        if not all(path.endswith(".pth") for path in expose):
+            raise UnitsError(f"{name}: a wheel is exposed as .pth files")
     elif kind == "link":
         if not (isinstance(unit["target_glob"], str) and _absolute(unit["target_glob"])):
             raise UnitsError(f"{name}: target_glob is an absolute pattern")
-    elif _content_version(name, unit) != unit["version"]:
+    elif kind == "file" and _content_version(name, unit) != unit["version"]:
         # A file's version is its content's, so an edit cannot ship under the
         # old version and be taken for what the machine already has.
         raise UnitsError(f"{name}: version is not {content_version(unit)}, its content's")

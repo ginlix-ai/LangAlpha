@@ -7,6 +7,7 @@ gets the new one, and nothing is ever half there. Nothing running is ended.
 
 from __future__ import annotations
 
+import compileall
 import contextlib
 import errno
 import fcntl
@@ -23,6 +24,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import zipfile
 from dataclasses import dataclass, field
 from typing import Callable, Iterator
 
@@ -43,6 +45,11 @@ _CHUNK = 1 << 20
 #: The most a release the table pins no size for may download: far past any
 #: engine, so only a host sending more than a release can fill the disk.
 _MAX_UNSIZED = 512 << 20
+#: The most a wheel may unpack to, so an archive that inflates past any real
+#: package cannot fill the computer's disk.
+_MAX_UNPACKED = 2 << 30
+#: In a wheel's folder, the release it was unpacked from, written last.
+_WHEEL_MARK = ".langalpha-wheel"
 #: How long a converge waits for one already holding the lock: longer than a
 #: run's every download, shorter than the server waits on the call, so one stuck
 #: holder costs later runs an answer, not a process each left waiting on it.
@@ -216,7 +223,9 @@ def status(root: str, table: units.Table) -> dict[str, object]:
 
 def _converge_unit(root: str, unit: Unit, held: str | None) -> str:
     """The one place that decides between current, adopted and installed."""
-    kind, slot = _KINDS[unit["kind"]](unit), _Slot(root, unit)
+    slot = _Slot(root, unit)
+    kind = _KINDS[unit["kind"]](unit, slot.version_dir)
+    kind.ready(unit["expose"])
     is_held = held == units.pin(unit)
     if is_held and slot.in_place():
         return CURRENT
@@ -247,8 +256,15 @@ class _Kind:
     """How one kind of unit is checked and written; nothing else differs
     between kinds."""
 
-    def __init__(self, unit: Unit) -> None:
+    def __init__(self, unit: Unit, version_dir: str) -> None:
         self.unit = unit
+        #: Where this version's folder is once renamed in, which ``write``
+        #: fills under another name first.
+        self.version_dir = version_dir
+
+    def ready(self, expose: list[str]) -> None:
+        """Fail the unit before anything is made, where its names cannot
+        work on this machine."""
 
     def holds(self, path: str) -> bool:
         """Whether *path* carries exactly this version: asked of the expose
@@ -313,7 +329,62 @@ class _File(_Kind):
         os.chmod(path, units.mode(self.unit))
 
 
-_KINDS = {"binary": _Binary, "link": _Link, "file": _File}
+class _Wheel(_Kind):
+    """A wheel unpacked in its version's folder, which the ``.pth`` file
+    beside it puts first on ``sys.path``.
+
+    The file names that version's folder, not ``current``: a process keeps the
+    folder it started with, so a module it imports after an update comes from
+    the same release as the ones it loaded. The line also takes a shared lock
+    on the release's mark for the life of the process, which is how
+    ``_drop_older`` sees a process whose ``sys.path`` names it, though it may
+    not have imported from it yet; nothing else outside a process shows its
+    path. First, so the release the table pins wins over a copy an image
+    installed."""
+
+    def ready(self, expose: list[str]) -> None:
+        for path in expose:
+            folder = os.path.dirname(path)
+            if not os.path.isdir(folder):
+                # The image's Python makes its site-packages folder, so one
+                # that is missing is a Python the wheel was not pinned for.
+                raise Failed("python", f"{folder} is not on this machine")
+
+    def _line(self) -> bytes:
+        site = os.path.join(self.version_dir, units.WHEEL_SITE)
+        mark = os.path.join(site, _WHEEL_MARK)
+        # site runs a .pth line that starts with "import" and must not fail it.
+        # Python opens the mark close-on-exec, so a program the process runs
+        # does not hold it, and a fork does, with the same path.
+        return (
+            f"import fcntl, os, sys; sys.path.insert(0, {site!r}); "
+            f"os.path.isfile({mark!r}) and fcntl.flock(os.open({mark!r}, os.O_RDONLY), fcntl.LOCK_SH)\n"
+        ).encode("utf-8")
+
+    def _holds(self, path: str) -> bool:
+        release = _release(self.unit)
+        if release is None or not os.path.isfile(path) or _read(path) != self._line():
+            return False
+        mark = os.path.join(self.version_dir, units.WHEEL_SITE, _WHEEL_MARK)
+        return _regular(mark) and _read(mark) == release["sha256"].encode("ascii")
+
+    def write(self, path: str) -> None:
+        staging = os.path.dirname(path)
+        wheel = os.path.join(staging, ".wheel")
+        site = os.path.join(staging, units.WHEEL_SITE)
+        _fetch(self.unit, wheel)
+        try:
+            _unpack(wheel, site)
+        finally:
+            _remove(wheel)
+        _compile(site)
+        # Written last, so a folder renamed in with its files cut short is
+        # never taken for this release.
+        _write_new(os.path.join(site, _WHEEL_MARK), _release(self.unit)["sha256"].encode("ascii"))
+        _write_new(path, self._line())
+
+
+_KINDS = {"binary": _Binary, "link": _Link, "file": _File, "wheel": _Wheel}
 
 
 class _Slot:
@@ -533,6 +604,80 @@ def _fetch(unit: Unit, path: str) -> None:
         raise Failed("digest", f"{url} is not the release the table pins")
 
 
+def _unpack(wheel: str, site: str) -> None:
+    """Unpack *wheel* into *site*, refusing any member that would land
+    outside it or is no plain file, and more than ``_MAX_UNPACKED`` in all."""
+    try:
+        with zipfile.ZipFile(wheel) as archive:
+            members = archive.infolist()
+            if sum(m.file_size for m in members) > _MAX_UNPACKED:
+                raise Failed("size", f"{wheel} unpacks past {_MAX_UNPACKED} bytes")
+            _make_dirs(site)
+            for member in members:
+                parts = member.filename.split("/")
+                if (
+                    member.filename.startswith("/")
+                    or "\\" in member.filename
+                    or any(part in ("..", ".") for part in parts)
+                ):
+                    raise Failed("wheel", f"{member.filename} is outside the wheel")
+                parts = _library_parts(member.filename, parts)
+                target = os.path.join(site, *parts)
+                if member.is_dir() or not parts[-1]:
+                    _make_dirs(target)
+                    continue
+                if stat.S_ISLNK(member.external_attr >> 16):
+                    raise Failed("wheel", f"{member.filename} is a link")
+                _make_dirs(os.path.dirname(target))
+                with archive.open(member) as src, open(target, "wb") as out:
+                    shutil.copyfileobj(src, out, _CHUNK)
+                    # On disk before the mark that vouches for it.
+                    _sync(out)
+                # Libraries and scripts keep their execute bit; nothing is
+                # writable but by root, who installed it.
+                executable = (member.external_attr >> 16) & 0o111
+                os.chmod(target, 0o755 if executable else 0o644)
+    except Failed:
+        raise
+    except Exception as exc:
+        # zipfile raises past OSError for a stream it cannot decode (zlib.error,
+        # an unknown compression, an encrypted member), and any of them is this
+        # unit's failure, not the run's.
+        raise Failed("wheel", f"{wheel}: {exc}") from exc
+
+
+def _library_parts(name: str, parts: list[str]) -> list[str]:
+    """Where a member lands under ``site``: a wheel may carry its package
+    under ``<name>.data/purelib`` or ``platlib``, which an installer spreads
+    into site-packages, so it is spread here too. The ``.data`` folder's other
+    schemes (scripts, headers, data) install outside site-packages, where no
+    ``.pth`` reaches, so a wheel with them is refused rather than taken as
+    installed without them."""
+    if not parts[0].endswith(".data"):
+        return parts
+    if len(parts) <= 2 and not parts[-1]:
+        return [""]  # the .data folder itself, or a scheme folder
+    if len(parts) > 2 and parts[1] in ("purelib", "platlib"):
+        return parts[2:]
+    raise Failed("wheel", f"{name} installs outside site-packages")
+
+
+def _compile(site: str) -> None:
+    """Write the wheel's bytecode now, as the image's ``--compile-bytecode``
+    does: the computer's user cannot write in root's folder, so a module never
+    compiled here is compiled again on every import. Best effort: bytecode is
+    tagged with the Python that wrote it, and another one ignores it."""
+    with contextlib.suppress(Exception):
+        compileall.compile_dir(site, quiet=2, workers=1)
+
+
+def _write_new(path: str, data: bytes) -> None:
+    with open(path, "wb") as out:
+        out.write(data)
+        _sync(out)
+    os.chmod(path, 0o644)
+
+
 def swap_link(value: str, path: str) -> None:
     """Make ``path`` a symlink to ``value`` in one step, over whatever file
     or link is there. One name needs no second name to go back to: a replace
@@ -686,10 +831,17 @@ def _drop_older(unit_dir: str, keep: set) -> None:
 
 
 def _running_from(unit_dir: str) -> set:
-    """The versions under *unit_dir* a live process executes, read from
-    ``/proc``; none where there is no ``/proc``."""
+    """The versions under *unit_dir* a live process executes or maps, read
+    from ``/proc`` (none where there is no ``/proc``), and each wheel release
+    a live Python holds."""
     prefix = os.path.realpath(unit_dir) + os.sep
-    found = set()
+    found = {entry for entry in _entries(unit_dir) if _wheel_held(os.path.join(unit_dir, entry))}
+
+    def note(path: str) -> None:
+        at = path.find(prefix)
+        if at >= 0:
+            found.add(path[at + len(prefix):].split(os.sep, 1)[0].rstrip("\n"))
+
     try:
         pids = [p for p in os.listdir("/proc") if p.isdigit()]
     except OSError:
@@ -699,11 +851,41 @@ def _running_from(unit_dir: str) -> set:
         if exe is None:
             continue
         # Linux names a file replaced under a running process "<path> (deleted)".
-        if exe.endswith(" (deleted)"):
-            exe = exe[: -len(" (deleted)")]
-        if exe.startswith(prefix):
-            found.add(exe[len(prefix):].split(os.sep, 1)[0])
+        note(exe.removesuffix(" (deleted)"))
+        # A process that loaded a wheel's libraries runs from its folder too,
+        # though its executable is Python. Another process may map a file whose
+        # name is not UTF-8, which must not end the run.
+        with contextlib.suppress(OSError), open(f"/proc/{pid}/maps", errors="surrogateescape") as maps:
+            for line in maps:
+                note(line)
     return found
+
+
+def _entries(folder: str) -> list[str]:
+    try:
+        return os.listdir(folder)
+    except OSError:
+        return []
+
+
+def _wheel_held(version_dir: str) -> bool:
+    """Whether a live Python holds this wheel release: its ``.pth`` line
+    takes a shared lock on the release's mark for the life of the process,
+    whether or not it imported from it yet. A lock needs no look into
+    another user's processes, which root cannot take without ``SYS_PTRACE``."""
+    try:
+        fd = os.open(os.path.join(version_dir, units.WHEEL_SITE, _WHEEL_MARK), os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    return False
 
 
 def _remove(path: str) -> None:

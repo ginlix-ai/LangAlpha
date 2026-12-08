@@ -96,11 +96,12 @@ RETRY_CAP_S: Final = 6 * 3600.0
 _RETRY_KEY_TTL_S: Final = int(RETRY_CAP_S) + 3600
 #: What a unit fails for when the machine's own files decide it: nothing matches
 #: a link's target, no release is pinned for the machine's platform, a name's
-#: place is a folder or inside the root. Rerunning the same runtime on the same
-#: machine answers the same, so a converge whose every failure is one of these
-#: waits ``STUCK_WAIT_S`` rather than the doubling clock, which would ask again
-#: every six hours for as long as the computer runs.
-LASTING_FAILURES: Final = frozenset({"no-target", "platform", "expose"})
+#: place is a folder or inside the root, a wheel's Python is not on the image.
+#: Rerunning the same runtime on the same machine answers the same, so a
+#: converge whose every failure is one of these waits ``STUCK_WAIT_S`` rather
+#: than the doubling clock, which would ask again every six hours for as long
+#: as the computer runs.
+LASTING_FAILURES: Final = frozenset({"no-target", "platform", "expose", "python"})
 # Long enough that a stuck machine costs a converge a week, short enough that
 # one a person repaired by hand is picked up without a deploy.
 STUCK_WAIT_S: Final = 7 * 24 * 3600.0
