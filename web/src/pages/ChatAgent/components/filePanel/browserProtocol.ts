@@ -25,6 +25,9 @@ export interface PageEvent {
   loading: boolean | null;
   /** Every tab the browser has open, in the order they opened; null when unsaid. */
   tabs: BrowserTab[] | null;
+  /** How many tabs the computer closed to leave room for new ones while this
+   *  browser was open; null when unsaid. */
+  closedForRoom: number | null;
 }
 
 /** One of the browser's tabs, which the panel shows one at a time. */
@@ -35,6 +38,8 @@ export interface BrowserTab {
   title: string;
   /** The one the panel shows. */
   active: boolean;
+  /** Its page is loading, or it is still opening onto one. */
+  loading: boolean;
 }
 
 /** A new encoding starts on the video stream: at its start, and whenever the
@@ -255,8 +260,8 @@ function positive(value: unknown): number | null {
   return typeof value === 'number' && value > 0 ? value : null;
 }
 
-function activeTab(tabs: unknown): PageEvent {
-  if (!Array.isArray(tabs)) return { kind: 'page', url: null, tab: null, loading: null, tabs: null };
+function activeTab(tabs: unknown, closedForRoom: unknown): PageEvent {
+  if (!Array.isArray(tabs)) return { kind: 'page', url: null, tab: null, loading: null, tabs: null, closedForRoom: null };
   const active = (tabs.find((tab) => (tab as { active?: unknown })?.active === true) ?? tabs[0]) as
     | { url?: unknown; targetId?: unknown; tabId?: unknown; loading?: unknown }
     | undefined;
@@ -268,22 +273,24 @@ function activeTab(tabs: unknown): PageEvent {
     url: typeof active?.url === 'string' ? active.url : null,
     tab: typeof tab === 'string' ? tab : null,
     loading: typeof active?.loading === 'boolean' ? active.loading : null,
-    tabs: tabs.flatMap((tab: { targetId?: unknown; url?: unknown; title?: unknown; active?: unknown } | null) =>
+    tabs: tabs.flatMap((tab: { targetId?: unknown; url?: unknown; title?: unknown; active?: unknown; loading?: unknown } | null) =>
       typeof tab?.targetId === 'string'
         ? [{
             id: tab.targetId,
             url: typeof tab.url === 'string' ? tab.url : '',
             title: typeof tab.title === 'string' ? tab.title : '',
             active: tab === active,
+            loading: tab.loading === true,
           }]
         : []),
+    closedForRoom: typeof closedForRoom === 'number' && Number.isInteger(closedForRoom) && closedForRoom >= 0 ? closedForRoom : null,
   };
 }
 
 /** A message off the stream, or null for one the viewer has no use for. */
 export function readStreamMessage(raw: unknown): StreamEvent | null {
   let message: {
-    type?: unknown; seq?: unknown; data?: unknown; metadata?: { deviceWidth?: unknown } | null; tabs?: unknown; url?: unknown;
+    type?: unknown; seq?: unknown; data?: unknown; metadata?: { deviceWidth?: unknown } | null; tabs?: unknown; url?: unknown; closedForRoom?: unknown;
     codec?: unknown; width?: unknown; height?: unknown; pageWidth?: unknown;
   };
   try {
@@ -291,10 +298,10 @@ export function readStreamMessage(raw: unknown): StreamEvent | null {
   } catch {
     return null;
   }
-  if (message.type === 'tabs') return activeTab(message.tabs);
+  if (message.type === 'tabs') return activeTab(message.tabs, message.closedForRoom);
   // The showing tab went to another page: the engine names its tabs only after
   // a command, so a person following a link there is known by this alone.
-  if (message.type === 'url') return typeof message.url === 'string' ? { kind: 'page', url: message.url, tab: null, loading: null, tabs: null } : null;
+  if (message.type === 'url') return typeof message.url === 'string' ? { kind: 'page', url: message.url, tab: null, loading: null, tabs: null, closedForRoom: null } : null;
   if (message.type === 'video') {
     const width = positive(message.width);
     const height = positive(message.height);

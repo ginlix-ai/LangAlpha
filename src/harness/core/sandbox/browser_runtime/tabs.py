@@ -55,6 +55,10 @@ _LOOKS_AT_ONCE = 8
 # Whether Chrome shows the page, and whether the window it shows it in has focus:
 # with more than one window, each shows a tab.
 _SHOWN = "[document.visibilityState === 'visible', document.hasFocus()]"
+# The most tabs left open. Each holds a renderer's memory and runs its page,
+# while the panel shows one at a time, so tabs a person or the agent never
+# closes would pile up out of sight until the computer slows.
+MAX_TABS = 8
 
 
 def start() -> None:
@@ -127,6 +131,50 @@ def _follow(changed: threading.Event) -> None:
             time.sleep(_LOOK_AGAIN_S)
 
 
+# When each open tab was last seen shown, or opened, read at each change.
+_last_seen: dict[str, float] = {}
+# How many tabs ``_keep_few`` has closed while this bridge ran, which the live
+# view tells its viewers (``video``), so a tab never leaves unsaid.
+closed_for_room = 0
+
+
+def _keep_few(address: str | None) -> None:
+    """Close the tabs past ``MAX_TABS`` that were shown least lately. Runs as
+    tabs open or close, between the agent's commands, so none loses its tab
+    mid-command. A tab the person moved to meanwhile is read stale, so the tab
+    shown and the one that opened it are kept whatever their time."""
+    global closed_for_room
+    open_pages = pages(address) if address is not None else None
+    if not open_pages:
+        return
+    now = time.monotonic()
+    for gone in set(_last_seen) - set(open_pages):
+        del _last_seen[gone]
+    for target in open_pages:
+        _last_seen.setdefault(target, now)
+    here = shown(address, open_pages)
+    if here is not None:
+        _last_seen[here] = now
+    extra = to_close(open_pages, here, _last_seen, MAX_TABS)
+    # Counted first: each close reaches the live view as the tab going.
+    closed_for_room += len(extra)
+    for target in extra:
+        close(address, target)
+
+
+def to_close(
+    open_pages: dict[str, dict[str, object]], here: str | None, last_seen: dict[str, float], most: int
+) -> list[str]:
+    """Which of *open_pages* to close to leave *most*: those shown least lately
+    by *last_seen*, never *here*, the tab shown, nor its opener, which Back
+    returns to. None while the tab shown is unknown, as any could be it."""
+    if here is None or len(open_pages) <= most:
+        return []
+    kept = {here, open_pages.get(here, {}).get("openerId")}
+    others = sorted((target for target in open_pages if target not in kept), key=lambda t: last_seen.get(t, 0.0))
+    return others[: len(open_pages) - most]
+
+
 def _read_tabs() -> bool | None:
     """Run a command that reads the tab list, which moves the stream to the
     active tab; False while a command runs, whose end may come before the
@@ -141,10 +189,14 @@ def _read_tabs() -> bool | None:
             record = seen.pin_engine(launch.current())
             if record is None or record.closing:
                 return True
+            address = devtools_address(seen)
             try:
-                return align(record, seen.host, devtools_address(seen), _STEP_S)
+                aligned = align(record, seen.host, address, _STEP_S)
             except (OSError, subprocess.SubprocessError):
                 return None
+            if aligned:
+                _keep_few(address)
+            return aligned
     except OSError:
         return False
 

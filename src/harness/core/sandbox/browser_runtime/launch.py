@@ -262,6 +262,14 @@ class Launch:
             # The cache sits in the profile, which on the kept one stays on the
             # computer's disk beside the person's work.
             f"--disk-cache-size={_DISK_CACHE_BYTES}",
+            # Chrome for Testing's notice bar sits over a tab's page, so a tab
+            # with it is shorter than one without and the view resizes between
+            # them; it has no buttons, which is what this flag still hides.
+            "--disable-infobars",
+            # A browser the computer's memory ran out under, or a computer
+            # stopped with it open, would offer to restore it over every page:
+            # a kept profile keeps its sessions without that.
+            "--hide-crash-restore-bubble",
         ]
         if self.display:
             # In the corner, where the screen is sized to hold the largest

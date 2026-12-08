@@ -487,6 +487,7 @@ export class StreamSurface implements PageSurface {
         pageUrl: event.url,
         ...(event.loading === null ? {} : { pageLoading: event.loading }),
         ...(event.tabs === null ? {} : { tabs: event.tabs }),
+        ...(event.closedForRoom === null ? {} : { closedForRoom: event.closedForRoom }),
       });
       // The page takes the view's shape as soon as a stream is up to show it, a
       // browser that just opened being at the agent's size.

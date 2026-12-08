@@ -2301,6 +2301,8 @@ def test_every_request_goes_through_the_proxy_loopback_included(engine, monkeypa
         # engine's own 1280 by 720 window left a strip 577 tall.
         "--window-size=1280,943",
         "--disk-cache-size=67108864",
+        "--disable-infobars",
+        "--hide-crash-restore-bubble",
     ]
     # As large as the largest page the browser was launched to fit a view to.
     assert (env["AGENT_BROWSER_STREAM_MAX_WIDTH"], env["AGENT_BROWSER_STREAM_MAX_HEIGHT"]) == ("1280", "800")
@@ -3610,6 +3612,31 @@ def test_the_person_s_navigation_lands_on_the_tab_they_see(engine_runs, monkeypa
 def test_back_closes_a_tab_a_link_opened_while_it_has_been_only_through_the_opener_s_site(before, back_closes):
     """A step back to the redirect only sends the tab on to the same page again."""
     assert tabs.came_from(before, "https://www.bing.com/search?q=x") is back_closes
+
+
+def test_too_many_tabs_close_the_ones_shown_least_lately_keeping_the_shown_tab_and_its_opener():
+    open_pages = {target: {"openerId": "S"} if target == "R" else {} for target in "ABCSR"}
+    last_seen = {"A": 5.0, "B": 1.0, "C": 3.0, "S": 0.0, "R": 9.0}
+    # R is shown and S opened it, so B and C go though S was seen first.
+    assert tabs.to_close(open_pages, "R", last_seen, 3) == ["B", "C"]
+    assert tabs.to_close(open_pages, "R", last_seen, 5) == []
+    # Which tab is shown unknown, any could be it.
+    assert tabs.to_close(open_pages, None, last_seen, 3) == []
+
+
+def test_tabs_past_the_limit_close_between_the_agent_s_commands(monkeypatch):
+    """Only once the read moved the engine, under the gate, and counted for the live view."""
+    closed: list[str] = []
+    monkeypatch.setattr(tabs, "MAX_TABS", 2)
+    monkeypatch.setattr(tabs, "_last_seen", {})
+    monkeypatch.setattr(tabs, "closed_for_room", 0)
+    monkeypatch.setattr(tabs, "pages", lambda address: {t: {} for t in ("A", "B", "C", "D")})
+    monkeypatch.setattr(tabs, "shown", lambda address, open_pages: "D")
+    monkeypatch.setattr(tabs, "close", lambda address, target: closed.append(target) or True)
+    tabs._keep_few("ws://127.0.0.1:1/devtools/browser/x")
+    # None was seen shown before but D, so the first opened go first.
+    assert closed == ["A", "B"]
+    assert tabs.closed_for_room == 2
 
 
 def test_a_tab_with_no_opener_open_goes_back_as_usual(monkeypatch):

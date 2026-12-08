@@ -94,6 +94,17 @@ const CAPTION_MAX_MS = 60000;
 /** How long a visit waits for someone to watch: a panel opening for it watches
  *  within a moment, and one remounting watches again as fast. */
 const WATCH_WAIT_MS = 10000;
+/** How long a tab switch or close the computer did stays shown as on its way,
+ *  waiting for the stream to list the tabs so: the two reach the app apart. */
+const LAND_WAIT_MS = 2000;
+
+/** Whether the stream's *tabs* show *navigation* done; anything but a tab's is
+ *  done once the computer answers, the page then saying it loads. */
+function landed(navigation: BrowserNavigation, tabs: BrowserTab[]): boolean {
+  if (navigation.action === 'show_tab') return tabs.some((tab) => tab.id === navigation.tab && tab.active);
+  if (navigation.action === 'close_tab') return !tabs.some((tab) => tab.id === navigation.tab);
+  return true;
+}
 
 /** What the panel shows of the browser. It outlives a watch, as what was on screen does. */
 export interface BrowserViewState {
@@ -105,6 +116,12 @@ export interface BrowserViewState {
   pageLoading: boolean;
   /** The browser's tabs, as the stream last listed them. */
   tabs: BrowserTab[];
+  /** How many tabs the computer has closed to leave room for new ones, as the
+   *  stream last said; it only rises while one browser stays open. */
+  closedForRoom: number | null;
+  /** The person's navigations on their way to the computer, oldest first, which
+   *  the panel shows as taken before the page says so. */
+  pending: BrowserNavigation[];
   control: BrowserControl;
   /** The frame on the canvas; input is mapped through it. */
   frame: FrameGeometry | null;
@@ -174,7 +191,7 @@ export class BrowserViewSession {
    *  it never touches a hold another viewer took. */
   readonly holder = randomUUID();
   private state: BrowserViewState = {
-    phase: 'checking', pageUrl: null, pageLoading: false, tabs: [], control: 'none', frame: null, agent: null, visiting: null, native: null,
+    phase: 'checking', pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, pending: [], control: 'none', frame: null, agent: null, visiting: null, native: null,
   };
   private readonly listeners = new Set<() => void>();
   /** What a visit waits on, rechecked on every change. */
@@ -439,7 +456,7 @@ export class BrowserViewSession {
       // As any answer with no browser running (``land``): the next one may
       // start in this run of the app, whichever run hosted the last.
       this.nativeElsewhere = null;
-      this.update({ phase: 'idle', frame: null, pageUrl: null, pageLoading: false, tabs: [], ...this.showOn(this.stream) });
+      this.update({ phase: 'idle', frame: null, pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, ...this.showOn(this.stream) });
     } else if (!this.stream.dialed && this.timer === null) {
       this.check();
     }
@@ -460,7 +477,10 @@ export class BrowserViewSession {
       .then(() => (ours() ? server.navigate(this.holder, navigation) : 'not_held' as const))
       .catch(() => 'failed' as const);
     this.going = going;
+    this.update({ pending: [...this.state.pending, navigation] });
     const refusal = await going;
+    if (refusal === null) await this.until(() => (this.server !== server || landed(navigation, this.state.tabs) ? true : undefined), LAND_WAIT_MS);
+    this.update({ pending: this.state.pending.filter((one) => one !== navigation) });
     if (refusal === 'not_held' && ours()) this.update({ control: 'none' });
     return refusal;
   }
@@ -705,7 +725,7 @@ export class BrowserViewSession {
     // No browser to hold, and the hold went with it. The next one may start in
     // this run of the app, whichever run hosted the last.
     this.nativeElsewhere = null;
-    this.update({ phase: answer.state, frame: null, pageUrl: null, pageLoading: false, tabs: [], control: 'none', ...this.showOn(this.stream) });
+    this.update({ phase: answer.state, frame: null, pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, control: 'none', ...this.showOn(this.stream) });
     // A download takes minutes, and nothing else says when it ends.
     if (answer.state === 'installing') {
       this.redial = null;

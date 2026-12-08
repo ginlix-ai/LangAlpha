@@ -506,6 +506,8 @@ class _Hub:
                 }
                 for tab in sorted(self.tabs.values(), key=lambda tab: tab.order)
             ],
+            # A count that rises when tabs closed to leave room for new ones.
+            "closedForRoom": tabs.closed_for_room,
         }
 
     # -- the screen -----------------------------------------------------------
