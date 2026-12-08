@@ -1,0 +1,5 @@
+# A member's own context in a shared workspace
+
+**A member's own context in a shared workspace** (`middleware/member_context/`, `src/server/services/shared_workspaces/member_context.py`): where the member's organization grants the `shared_workspaces_member_context` feature, the workspace's managers have not turned it off, and neither has the member (their own switch in Settings, `own_context_in_shared_workspaces` in `other_preference`, on unless they turn it off), the main agent gets that member's answer preferences and memory index on calls in their streak, added to the request copy and never to state, which every member reads. Their memory files are read-only to Read and Glob at `.agents/members/<short id>/memory/`, each file and folder under an alias keyed with a server key migration 149 mints (`member_memory_alias`) so no real name is shown, and the thread keeps only a stub of each such read, filled back in on that member's calls; Bash, code, Grep and subagents never reach them, nor does a Claude Code turn.
+
+_Bare paths are relative to `src/harness/agent/`._

@@ -389,6 +389,9 @@ async def fetch_market_movers(
         return _movers_error(str(e))
 
 
+_MAX_QUOTE_SYMBOLS = 20
+
+
 async def fetch_quote(
     symbols: List[str],
     asset_type: str = "stocks",
@@ -402,9 +405,16 @@ async def fetch_quote(
         asset_type = "stocks"
     asset_class = AssetClass.INDEX if asset_type == "indices" else AssetClass.EQUITY
     # Two spellings of one listing (BRK.B, BRK-B) ask for it once.
-    syms = list(dict.fromkeys(display_spelling(s) for s in (symbols or []) if s and s.strip()))[:20]
+    syms = list(dict.fromkeys(display_spelling(s) for s in (symbols or []) if s and s.strip()))
     if not syms:
         return "No symbols provided.", empty
+    # Refused rather than cut: a quietly dropped tail reads as quoted.
+    if len(syms) > _MAX_QUOTE_SYMBOLS:
+        return (
+            f"Too many symbols: {len(syms)} given, up to {_MAX_QUOTE_SYMBOLS} per call. "
+            f"Split them into calls of {_MAX_QUOTE_SYMBOLS} or fewer.",
+            empty,
+        )
     try:
         # The class decides a bare alias: on the stocks path COMP is Compass,
         # not the Nasdaq Composite. A spelling only an index has (^GSPC, I:SPX,

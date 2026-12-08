@@ -1,0 +1,5 @@
+# Scratchpad
+
+**Scratchpad** (feature `scratchpad`, on unless the user turns it off, `agent/middleware/compaction/notes.py`): a per-thread folder at `.agents/scratchpad/<thread id8>/` for throwaway files, with `note/` for the agent's checkpoint note on each task (the request, then anything significant the context could lose: what the user decided, approaches and why, findings, work delegated and its id, and on a long task the plan and what remains, kept current). Its absolute path reaches the model through the per-thread baseline, since the static prompt is shared across threads. Backed up with the workspace, restored in the deferred second pass, removed from the sandbox when the thread is archived or deleted. For the main agent, one runtime-context row asks for a checkpoint once per summary, when the room left under the summary trigger falls to 40k tokens or 15% of it, whichever is larger, though never before the context is half full. Another checks in after 30 tool calls with no write to the notes, and each summary names the note files after the transcript pointer rather than copying them in.
+
+_Paths without a leading `src/` are relative to `src/harness/`._
