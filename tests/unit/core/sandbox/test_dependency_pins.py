@@ -18,7 +18,6 @@ import pytest
 
 from harness.core.sandbox._defaults import (
     DEFAULT_DEPENDENCIES,
-    IMAGE_DEPENDENCIES,
     SANDBOX_PLAYWRIGHT_VERSION,
 )
 
@@ -75,7 +74,7 @@ def _dockerfile_install_packages() -> list[str]:
 
 def test_dockerfile_mirrors_default_dependencies():
     packages = _dockerfile_install_packages()
-    assert set(packages) == {*DEFAULT_DEPENDENCIES, *IMAGE_DEPENDENCIES}
+    assert set(packages) == set(DEFAULT_DEPENDENCIES)
     assert len(packages) == len(set(packages)), "duplicate package in Dockerfile.sandbox"
 
 
@@ -153,7 +152,7 @@ async def test_every_install_command_quotes_the_list():
         for command in step.commands
         if "uv pip install --system" in command
     )
-    assert _install_args(recipe) == [*DEFAULT_DEPENDENCIES, *IMAGE_DEPENDENCIES]
+    assert _install_args(recipe) == DEFAULT_DEPENDENCIES
 
     sandbox = MagicMock()
     sandbox._exec_call = AsyncMock(return_value=MagicMock(exit_code=0, stdout=""))

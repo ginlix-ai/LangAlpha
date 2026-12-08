@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 from harness.core.mcp_sanitize import is_untrusted_server
 from harness.core.sandbox._defaults import (
     DEFAULT_DEPENDENCIES,
-    IMAGE_DEPENDENCIES,
     SANDBOX_FALLBACK_CPU,
     SANDBOX_IMAGE_ENV,
     SANDBOX_NODE_VERSION,
@@ -351,7 +350,7 @@ def image_recipe(
                 # uv writes no bytecode by default, so every new sandbox would
                 # compile pandas, yfinance and the rest on its first import.
                 "uv pip install --system --compile-bytecode "
-                + " ".join(shlex.quote(d) for d in (*dependencies, *IMAGE_DEPENDENCIES))
+                + " ".join(shlex.quote(d) for d in dependencies)
                 + " && uv cache clean && rm -rf /root/.cache/pip",
                 # Scrapling browser setup (Camoufox for StealthyFetcher). Its
                 # Chromium is the one npx already placed in the shared
