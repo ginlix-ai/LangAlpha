@@ -5,7 +5,9 @@ import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { Args } from "../src/args.js";
 import { drive } from "../src/commands/drive.js";
-import { buffersFor, getFile, pool, writeAll } from "../src/commands/driveTransfer.js";
+import { by, fromMount } from "../src/commands/driveApi.js";
+import { buffersFor, getFile, maxUpload, pool, writeAll } from "../src/commands/driveTransfer.js";
+import { findSpace } from "../src/commands/driveApi.js";
 import { bind, command, parseFor, select } from "../src/commands/command.js";
 import { Api } from "../src/http.js";
 import { COMMANDS } from "../src/commands/index.js";
@@ -677,7 +679,7 @@ describe("drive history and usage", () => {
 
   it("shows the trash apart from the counted space", async () => {
     const usage = { bytes: 1024 * 1024, trash_bytes: 5 * 1024 * 1024, entries: 4, max_bytes: 1024 ** 3, max_entries: 100 };
-    fetchMock.mockResolvedValueOnce(json(200, { spaces: [{ id: "s1", kind: "personal", usage, trash_days: 14 }] }));
+    fetchMock.mockResolvedValueOnce(json(200, { spaces: [{ id: "s1", kind: "personal", folder: "personal", usage, trash_days: 14 }] }));
     await run(["drive", "usage"]);
     const text = out.join("");
     expect(text).toContain("1.0 MB of 1.0 GB used.");
@@ -715,5 +717,71 @@ describe("operand types", () => {
         void [a, b];
       },
     });
+  });
+});
+
+describe("drive spaces", () => {
+  const MB = 1024 * 1024;
+  const spaces = [
+    { id: "s1", kind: "personal", name: null, folder: "personal", usage: { bytes: 2 * MB, entries: 1, max_bytes: 10 * MB, pool_bytes: null, max_entries: 100, max_upload_bytes: 5 * MB }, trash_days: 14 },
+    { id: "s2", kind: "team", name: "Macro", folder: "team-macro", usage: { bytes: MB, entries: 1, max_bytes: 100 * MB, pool_bytes: 40 * MB, max_entries: 100, max_upload_bytes: 7 * MB }, trash_days: 14 },
+    { id: "s3", kind: "org", name: "Acme", folder: "org", usage: { bytes: 0, entries: 0, max_bytes: null, pool_bytes: 40 * MB, max_entries: 100 }, trash_days: 14 },
+  ];
+
+  it("lists each space with its folder, name, kind, use and room left, the pool's for a team", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { spaces }));
+    await run(["drive", "spaces"]);
+    expect(out.join("")).toBe(
+      ["FOLDER      NAME   KIND      USED    LEFT", "personal    -      personal  2.0 MB  8.0 MB", "team-macro  Macro  team      1.0 MB  60 MB", "org         Acme   org       0 B     -"].join("\n") + "\n",
+    );
+    expect(String(fetchMock.mock.calls[0]![0])).toContain("/api/v1/drive/spaces");
+  });
+
+  it("finds a space by id or folder, never by kind", async () => {
+    for (const [want, id] of [["team-macro", "s2"], ["s2", "s2"], ["org", "s3"], [undefined, "s1"]] as const) {
+      fetchMock.mockResolvedValueOnce(json(200, { spaces }));
+      expect((await findSpace(new Api(credential), want)).id).toBe(id);
+    }
+    fetchMock.mockResolvedValueOnce(json(200, { spaces }));
+    await expect(findSpace(new Api(credential), "team")).rejects.toMatchObject({ code: Exit.notFound });
+  });
+
+  it("takes the upload limit of the named team folder", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { spaces }));
+    expect(await maxUpload(new Api(credential), "team-macro")).toBe(7 * MB);
+  });
+
+  it("shows a team space's bytes beside the organization's pool", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { spaces }));
+    await run(["drive", "usage", "--space", "team-macro"]);
+    expect(out.join("")).toContain("This space holds 1.0 MB. All of the organization's spaces together use 40 MB of its 100 MB.");
+  });
+});
+
+describe("by", () => {
+  it("names a colleague and their agent, and keeps the caller's own side as it reads alone", () => {
+    expect(by({ kind: "person", yours: true, user_name: "Ada Lovelace" })).toBe("person");
+    expect(by({ kind: "person" })).toBe("person");
+    expect(by({ kind: "person", yours: false, user_name: "Ada Lovelace" })).toBe("Ada Lovelace");
+    expect(by({ kind: "person", yours: false, user_name: null })).toBe("a colleague");
+    expect(by({ kind: "agent", yours: true, user_name: "Ada Lovelace", agent: "research" })).toBe("agent research");
+    expect(by({ kind: "agent", yours: false, user_name: "Ada Lovelace", agent: "research" })).toBe("agent research of Ada Lovelace");
+    expect(by({ kind: "agent", yours: false, user_name: "Ada Lovelace" })).toBe("agent of Ada Lovelace");
+    expect(by(null)).toBe("-");
+  });
+});
+
+describe("fromMount spaces", () => {
+  const parse = (typed: string) => fromMount({ operands: [typed], values: new Map() }, ["path"]);
+
+  it("takes the first folder under .agents/drive as the space, for org and team folders too", () => {
+    for (const [typed, space, path] of [
+      [".agents/drive/org/notes/a.md", "org", "notes/a.md"],
+      ["/home/x/ws/.agents/drive/team-macro/a.md", "team-macro", "a.md"],
+      ["~/.agents/drive/team-macro/", "team-macro", ""],
+    ] as const) {
+      const got = parse(typed);
+      expect([got.values.get("space"), got.operands[0]]).toEqual([space, path]);
+    }
   });
 });
