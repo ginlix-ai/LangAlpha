@@ -270,6 +270,7 @@ describe('reading the state file', () => {
       waiting: '',
       last_run: 'clean',
       last_run_detail: '',
+      report: '',
       log: '/Users/a/Library/Logs/LangAlpha/helper.log',
     })
     assert.deepEqual(state.toStatus('on', parsed, () => true), {
@@ -295,6 +296,7 @@ describe('reading the state file', () => {
       waiting: '',
       last_run: 'unclean',
       last_run_detail: 'panicked at src/tunnel.rs:212: no forward',
+      report: 'sent 2026-12-08T13:52:03Z',
       log: '/Users/a/Library/Logs/LangAlpha/helper.log',
     })
     assert.equal(state.toStatus('on', parsed, () => true).paired, false)

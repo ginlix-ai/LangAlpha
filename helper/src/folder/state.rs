@@ -10,6 +10,7 @@ use anyhow::Result;
 use super::{STATE, field, one_line, put};
 use crate::clock;
 use crate::marker::LastRun;
+use crate::report::ReportOutcome;
 use crate::tunnel::{Link, Phase, Since, Wait};
 
 /// How the tunnel stands, as `state=` names it.
@@ -112,6 +113,7 @@ impl State {
         let link = self.link.as_ref();
         let last_error = link.and_then(|link| link.last_error.as_deref());
         let waiting = link.and_then(Link::waiting).map_or("", Wait::word);
+        let report = link.and_then(|link| link.report.as_ref());
         let log = self.log.as_ref().map(|log| log.display().to_string());
         // `supersedes` tells the app a pairing asked of a paired folder keeps
         // the old pairing until the new one lands and then tells the gateway
@@ -120,7 +122,7 @@ impl State {
             "state={}\npairing_id={}\npairing={pairing}\npairing_detail={}\n\
              tunnel_id={}\nfingerprint={}\nsupersedes=1\npid={pid}\nversion={version}\n\
              since={}\nattempts={}\nlast_error={}\nwaiting={waiting}\nlast_run={}\n\
-             last_run_detail={}\nlog={}\n",
+             last_run_detail={}\nreport={}\nlog={}\n",
             self.connection.word(),
             self.pairing_id,
             one_line(detail),
@@ -131,6 +133,7 @@ impl State {
             one_line(last_error.unwrap_or_default()),
             self.last_run.word(),
             one_line(self.last_run.detail().unwrap_or_default()),
+            one_line(&report.map(ReportOutcome::render).unwrap_or_default()),
             one_line(&log.unwrap_or_default()),
         )
     }
@@ -153,15 +156,23 @@ impl State {
             None => None,
             Some(word) => Some(Wait::parse(word)?),
         };
+        let report = match get("report") {
+            None => None,
+            Some(text) => Some(ReportOutcome::parse(text)?),
+        };
         let attempts = get("attempts").map_or(Some(0), |n| n.parse().ok())?;
         let last_error = get("last_error").map(String::from);
         let tunnel_id = get("tunnel_id").unwrap_or_default();
-        let held =
-            !tunnel_id.is_empty() || attempts > 0 || last_error.is_some() || waiting.is_some();
+        let held = !tunnel_id.is_empty()
+            || attempts > 0
+            || last_error.is_some()
+            || waiting.is_some()
+            || report.is_some();
         let link = held.then(|| Link {
             phase: Phase::shown(connection, waiting, Since::at_wall(since)),
             attempts,
             last_error,
+            report,
         });
         let state = Self {
             connection,
@@ -210,6 +221,7 @@ mod tests {
                 },
                 attempts: 3,
                 last_error: Some("connect to tunnel.example.com:2022 timed out".into()),
+                report: None,
             }),
             last_run: LastRun::Clean,
             log: Some("/Users/a/Library/Logs/LangAlpha/helper.log".into()),
@@ -228,7 +240,10 @@ mod tests {
             )),
             tunnel_id: String::new(),
             fingerprint: FINGERPRINT.into(),
-            link: None,
+            link: Some(Link {
+                report: ReportOutcome::parse("sent 2026-12-08T13:52:03Z"),
+                ..Link::default()
+            }),
             last_run: LastRun::Unclean(Some("panicked at src/tunnel.rs:212:\n no forward".into())),
             log: Some("/Users/a/Library/Logs/LangAlpha/helper.log".into()),
         };

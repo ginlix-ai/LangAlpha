@@ -13,4 +13,5 @@ last_error=
 waiting=
 last_run=unclean
 last_run_detail=panicked at src/tunnel.rs:212: no forward
+report=sent 2026-12-08T13:52:03Z
 log=/Users/a/Library/Logs/LangAlpha/helper.log

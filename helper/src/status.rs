@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 use crate::folder::{Connection, State, Written};
 use crate::marker::LastRun;
+use crate::report::ReportOutcome;
 use crate::tunnel::Link;
 use crate::{clock, doctor};
 
@@ -67,12 +68,16 @@ fn lines(written: &Written, running: Option<u32>, now: SystemTime) -> Vec<(&'sta
         None => "the terminal it was started from".into(),
         Some(path) => path.display().to_string(),
     };
-    vec![
+    let mut lines = vec![
         ("Helper", helper),
         ("Tunnel", tunnel),
         ("Prior run", last_run),
-        ("Log", log),
-    ]
+    ];
+    if let Some(report) = link.and_then(|link| link.report.as_ref()) {
+        lines.push(("Report", ReportOutcome::render(report)));
+    }
+    lines.push(("Log", log));
+    lines
 }
 
 #[cfg(test)]
@@ -103,6 +108,7 @@ mod tests {
         let link = Link {
             attempts: 31,
             last_error: Some("connect to tunnel.example.com:2022 timed out".into()),
+            report: ReportOutcome::parse("failed 2026-12-08T13:52:03Z: timed_out: timeout"),
             ..Link::default()
         };
         let now = clock::parse_iso("2026-12-08T14:02:05Z").unwrap();
@@ -123,6 +129,10 @@ mod tests {
                 (
                     "Prior run",
                     "ended unexpectedly: panicked at src/x.rs:1: no".into()
+                ),
+                (
+                    "Report",
+                    "failed 2026-12-08T13:52:03Z: timed_out: timeout".into()
                 ),
                 ("Log", "/tmp/helper.log".into()),
             ]

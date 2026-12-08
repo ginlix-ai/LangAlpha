@@ -23,6 +23,7 @@ use crate::log;
 use crate::marker::{self, LastRun};
 use crate::pair::{self, LOCAL_FAILURE, PairError};
 use crate::power::{self, Power, Shared, StopCause};
+use crate::report::{self, Reporter};
 use crate::server::Machine;
 use crate::tunnel::{self, Gateway, Link, Told};
 use crate::update::{self, Busy, Executable, Hold};
@@ -126,6 +127,8 @@ struct Held {
     link: watch::Receiver<Link>,
     told: watch::Receiver<Told>,
     task: JoinHandle<()>,
+    // None for a pairing that kept no API to report to.
+    reports: Option<JoinHandle<()>>,
 }
 
 impl Held {
@@ -146,6 +149,8 @@ impl Held {
         )
         .for_folder(dir);
         let (publish, link) = watch::channel(Link::default());
+        let reports = Reporter::new(&paired, identity.tunnel_key.clone())
+            .map(|reporter| tokio::spawn(report::watch(reporter, publish.clone())));
         let task = tokio::spawn(tunnel::hold(gateway.clone(), Arc::new(machine), publish));
         Ok(Self {
             paired,
@@ -154,6 +159,7 @@ impl Held {
             gateway,
             link,
             task,
+            reports,
         })
     }
 
@@ -174,6 +180,9 @@ impl Held {
 impl Drop for Held {
     fn drop(&mut self) {
         self.task.abort();
+        if let Some(reports) = &self.reports {
+            reports.abort();
+        }
     }
 }
 

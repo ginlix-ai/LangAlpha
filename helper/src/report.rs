@@ -1,0 +1,368 @@
+//! The failure report. The control channel rides the tunnel, so it says
+//! nothing when the tunnel cannot come up, which is the case people get stuck
+//! on. Then the helper tells the deployment's API instead, over HTTPS, once
+//! the tunnel has failed for 2 minutes and at most every 10 while it keeps
+//! failing: doctor's checks, the attempts and the last error, signed with the
+//! tunnel's own key, which the server knows the tunnel by. The request is
+//! fixed by example in `contract/report`.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Result, bail};
+use data_encoding::{BASE64, HEXLOWER};
+use russh::keys::PrivateKey;
+use russh::keys::signature::Signer;
+use russh::keys::ssh_key::Signature;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::sync::watch;
+use tracing::{info, warn};
+
+use crate::clock;
+use crate::doctor::{self, Check, Serving, Target};
+use crate::folder::Paired;
+use crate::http::{self, Redirects};
+use crate::tunnel::{Link, update};
+
+const FIRST: Duration = Duration::from_secs(120);
+const EVERY: Duration = Duration::from_secs(600);
+// The last error as the report carries it, well inside the server's 16 KiB.
+const ERROR_LIMIT: usize = 500;
+const WITHIN: Duration = Duration::from_secs(15);
+
+/// How the latest report went, as `state` shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReportOutcome {
+    Sent(SystemTime),
+    Failed(SystemTime, String),
+}
+
+impl ReportOutcome {
+    pub fn render(&self) -> String {
+        match self {
+            Self::Sent(at) => format!("sent {}", clock::iso(*at)),
+            Self::Failed(at, e) => format!("failed {}: {e}", clock::iso(*at)),
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        if let Some(at) = text.strip_prefix("sent ") {
+            return Some(Self::Sent(clock::parse_iso(at)?));
+        }
+        let (at, e) = text.strip_prefix("failed ")?.split_once(": ")?;
+        Some(Self::Failed(clock::parse_iso(at)?, e.into()))
+    }
+}
+
+/// The report's body.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Report {
+    version: String,
+    os: String,
+    failing_since: String,
+    attempts: u32,
+    last_error: Option<String>,
+    checks: Vec<Check>,
+}
+
+/// Where and as whom the tunnel's reports go.
+pub struct Reporter {
+    url: String,
+    tunnel_id: String,
+    key: Arc<PrivateKey>,
+    target: Target,
+}
+
+impl Reporter {
+    /// None for a pairing that kept no API to report to.
+    pub fn new(paired: &Paired, key: PrivateKey) -> Option<Self> {
+        let api = paired.api.as_deref()?;
+        Some(Self {
+            url: format!("{api}/computers/ssh/tunnels/{}/report", paired.tunnel_id),
+            tunnel_id: paired.tunnel_id.clone(),
+            key: Arc::new(key),
+            target: Target::of(paired).ok()?,
+        })
+    }
+
+    async fn send(&self, link: &Link) -> Result<()> {
+        let Some(since) = link.failing_since() else {
+            bail!("the tunnel is not failing");
+        };
+        let body = Report {
+            version: env!("CARGO_PKG_VERSION").into(),
+            os: std::env::consts::OS.into(),
+            failing_since: clock::iso(since.wall),
+            attempts: link.attempts,
+            last_error: link
+                .last_error
+                .as_deref()
+                .map(|e| e.chars().take(ERROR_LIMIT).collect()),
+            checks: doctor::run(Some(&self.target), Serving::Here).await,
+        };
+        let body = serde_json::to_string(&body)?;
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let signature = sign(&self.key, &self.tunnel_id, timestamp, body.as_bytes())?;
+        let url = self.url.clone();
+        let status = http::blocking(move || {
+            // A signed body goes only where the pairing said.
+            let response = http::agent(&url, WITHIN, Redirects::Refuse)
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .header("X-Helper-Timestamp", timestamp.to_string())
+                .header("X-Helper-Signature", signature)
+                .send(body.as_bytes())
+                .map_err(|e| anyhow::anyhow!("{}: {e}", doctor::http_failure(&e)))?;
+            anyhow::Ok(response.status().as_u16())
+        })
+        .await??;
+        if !(200..300).contains(&status) {
+            bail!("http_{status}");
+        }
+        Ok(())
+    }
+}
+
+/// The signature `contract/report` asks for: of the tunnel id, the Unix
+/// timestamp and the body's SHA-256 in lowercase hex, one per line, by the
+/// tunnel's key, as SSH encodes it for the key's type (an older folder's
+/// Ed25519, or the P-384 a pairing makes now), in standard base64.
+fn sign(key: &PrivateKey, tunnel_id: &str, timestamp: u64, body: &[u8]) -> Result<String> {
+    let digest = HEXLOWER.encode(&Sha256::digest(body));
+    let message = format!("{tunnel_id}\n{timestamp}\n{digest}");
+    let signature: Signature = key.try_sign(message.as_bytes())?;
+    Ok(BASE64.encode(signature.as_bytes()))
+}
+
+/// Reports the tunnel `link` says how it stands, for as long as it is held,
+/// and notes how each report went in it. Only a tunnel down while its holder
+/// means to bring it up is reported: not one asleep, stopping, refused or
+/// removed, which the deployment already knows of or which are no failure.
+pub async fn watch(reporter: Reporter, link: watch::Sender<Link>) {
+    let mut seen = link.subscribe();
+    let mut sent: Option<Instant> = None;
+    loop {
+        let now = seen.borrow_and_update().clone();
+        let Some(since) = now.failing_since() else {
+            if seen.changed().await.is_err() {
+                return;
+            }
+            continue;
+        };
+        // A report sent before this spell of failing began counts for none.
+        let due = match sent.filter(|at| *at >= since.at) {
+            Some(at) => at + EVERY,
+            None => since.at + FIRST,
+        };
+        tokio::select! {
+            () = tokio::time::sleep_until(due.into()) => {
+                sent = Some(Instant::now());
+                let outcome = match reporter.send(&now).await {
+                    Ok(()) => {
+                        info!("Reported the failing tunnel to the deployment");
+                        ReportOutcome::Sent(SystemTime::now())
+                    }
+                    Err(e) => {
+                        warn!("Could not report the failing tunnel: {e:#}");
+                        ReportOutcome::Failed(SystemTime::now(), format!("{e:#}"))
+                    }
+                };
+                update(&link, |link| link.report = Some(outcome));
+            }
+            changed = seen.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    use russh::keys::Algorithm;
+    use russh::keys::signature::Verifier;
+
+    use super::*;
+
+    const TUNNEL: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    const CONTRACT: &str = include_str!("../contract/report");
+
+    #[test]
+    fn signs_the_three_lines_the_contract_names() -> Result<()> {
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let body = br#"{"version":"0.2.0"}"#;
+        let signed = sign(&key, TUNNEL, 1_765_202_531, body)?;
+
+        let digest = HEXLOWER.encode(&Sha256::digest(body));
+        let message = format!("{TUNNEL}\n1765202531\n{digest}");
+        let raw = BASE64.decode(signed.as_bytes())?;
+        assert_eq!(raw.len(), 64, "a raw ed25519 signature");
+        let signature = Signature::new(Algorithm::Ed25519, raw)?;
+        Verifier::verify(key.public_key(), message.as_bytes(), &signature)?;
+        let tampered = format!("{message}x");
+        assert!(Verifier::verify(key.public_key(), tampered.as_bytes(), &signature).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn signs_with_the_p384_key_a_pairing_makes() -> Result<()> {
+        let key = PrivateKey::random(&mut rand::rng(), crate::folder::KEY_ALGORITHM)?;
+        let body = br#"{"version":"0.2.0"}"#;
+        let signed = sign(&key, TUNNEL, 1_765_202_531, body)?;
+
+        let digest = HEXLOWER.encode(&Sha256::digest(body));
+        let message = format!("{TUNNEL}\n1765202531\n{digest}");
+        // SSH's ECDSA blob, r and s as mpints, which the server reads.
+        let signature = Signature::new(
+            crate::folder::KEY_ALGORITHM,
+            BASE64.decode(signed.as_bytes())?,
+        )?;
+        Verifier::verify(key.public_key(), message.as_bytes(), &signature)?;
+        Ok(())
+    }
+
+    /// A pairing whose gateway's port is closed, as a blocked one would be.
+    fn paired(api: &str) -> Result<Paired> {
+        let gateway = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let line = gateway.public_key().to_openssh()?;
+        let answer = format!(
+            "tunnel_id={TUNNEL}\ngateway_host=127.0.0.1\ngateway_port=9\nknown_hosts=[127.0.0.1]:9 {line}"
+        );
+        Ok(Paired::new(&answer, line)?.with_api(Some(api)))
+    }
+
+    /// A deployment answering its report with `status`, and what it got.
+    /// Doctor's `GET /health` before it is answered 200.
+    fn deployment(status: u16) -> (String, std::thread::JoinHandle<(Vec<String>, String)>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = format!("http://{}/api/v1", listener.local_addr().unwrap());
+        let got = std::thread::spawn(move || {
+            loop {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut head = Vec::new();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    head.push(line.trim().to_string());
+                }
+                if head[0].starts_with("GET /health ") {
+                    write!(stream, "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").unwrap();
+                    continue;
+                }
+                let length: usize = head
+                    .iter()
+                    .find_map(|h| {
+                        h.to_lowercase()
+                            .strip_prefix("content-length: ")?
+                            .parse()
+                            .ok()
+                    })
+                    .unwrap();
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                write!(stream, "HTTP/1.1 {status} X\r\ncontent-length: 0\r\n\r\n").unwrap();
+                return (head, String::from_utf8(body).unwrap());
+            }
+        });
+        (api, got)
+    }
+
+    #[tokio::test]
+    async fn posts_a_signed_report_as_the_contract_has_it() -> Result<()> {
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let (api, got) = deployment(202);
+        let paired = paired(&api)?;
+        let reporter = Reporter::new(&paired, key.clone()).unwrap();
+        let link = Link {
+            attempts: 31,
+            last_error: Some("connect to tunnel.example.com:2022 timed out".into()),
+            ..Link::default()
+        };
+        reporter.send(&link).await?;
+
+        let (head, body) = got.join().unwrap();
+        assert_eq!(
+            head[0],
+            format!("POST /api/v1/computers/ssh/tunnels/{TUNNEL}/report HTTP/1.1")
+        );
+        let header = |name: &str| {
+            head.iter()
+                .find_map(|h| h.strip_prefix(&format!("{name}: ")))
+                .unwrap()
+                .to_string()
+        };
+        let timestamp = header("x-helper-timestamp");
+        let digest = HEXLOWER.encode(&Sha256::digest(body.as_bytes()));
+        let raw = BASE64.decode(header("x-helper-signature").as_bytes())?;
+        Verifier::verify(
+            key.public_key(),
+            format!("{TUNNEL}\n{timestamp}\n{digest}").as_bytes(),
+            &Signature::new(Algorithm::Ed25519, raw)?,
+        )?;
+
+        // Shaped as the contract's example, key for key.
+        let example: serde_json::Value = serde_json::from_str(CONTRACT.lines().last().unwrap())?;
+        let sent: serde_json::Value = serde_json::from_str(&body)?;
+        let keys =
+            |v: &serde_json::Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(keys(&sent), keys(&example));
+        serde_json::from_value::<Report>(sent.clone())?;
+        assert_eq!(sent["attempts"], 31);
+        let tcp = sent["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "tcp_gateway");
+        assert_eq!(tcp.unwrap()["ok"], false);
+        let https = sent["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "https_api");
+        assert_eq!(https.unwrap()["ok"], true);
+        assert!(!body.contains("log_tail"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_refused_report_fails_with_its_status() -> Result<()> {
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let (api, _got) = deployment(401);
+        let paired = paired(&api)?;
+        let e = Reporter::new(&paired, key)
+            .unwrap()
+            .send(&Link::default())
+            .await;
+        assert_eq!(format!("{:#}", e.unwrap_err()), "http_401");
+        Ok(())
+    }
+
+    #[test]
+    fn the_contracts_body_is_one_it_sends() -> Result<()> {
+        let example: serde_json::Value = serde_json::from_str(CONTRACT.lines().last().unwrap())?;
+        let typed: Report = serde_json::from_value(example.clone())?;
+        assert_eq!(serde_json::to_value(&typed)?, example);
+        Ok(())
+    }
+
+    #[test]
+    fn says_how_a_report_went_as_state_shows_it() {
+        for line in [
+            "sent 2026-12-08T13:52:03Z",
+            "failed 2026-12-08T13:52:03Z: timed_out: timeout",
+        ] {
+            let outcome = ReportOutcome::parse(line).unwrap();
+            assert_eq!(outcome.render(), line);
+        }
+        assert_eq!(ReportOutcome::parse("lost 2026-12-08T13:52:03Z"), None);
+    }
+}

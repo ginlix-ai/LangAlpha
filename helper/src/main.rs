@@ -24,6 +24,7 @@ mod marker;
 mod pair;
 mod power;
 mod process;
+mod report;
 mod server;
 mod service;
 mod status;

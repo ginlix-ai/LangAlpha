@@ -1,11 +1,13 @@
 //! How the tunnel stands, as its holder says it: what `state` shows, the
-//! control channel's `state` says and the watchdog times.
+//! control channel's `state` says, the watchdog times and the failure report
+//! is sent for.
 
 use std::time::{Instant, SystemTime};
 
 use tokio::sync::watch;
 
 use crate::folder::Connection;
+use crate::report::ReportOutcome;
 
 /// A moment on both clocks: the monotonic one to time it, which stops while
 /// the machine sleeps, and the wall one to show it.
@@ -114,6 +116,8 @@ pub struct Link {
     /// Logins tried since the tunnel was last up, the one up now included.
     pub attempts: u32,
     pub last_error: Option<String>,
+    /// How the latest failure report went, if one was sent.
+    pub report: Option<ReportOutcome>,
 }
 
 impl Default for Link {
@@ -122,6 +126,7 @@ impl Default for Link {
             phase: Phase::trying(),
             attempts: 0,
             last_error: None,
+            report: None,
         }
     }
 }
@@ -145,6 +150,14 @@ impl Link {
     pub fn waiting(&self) -> Option<Wait> {
         match self.phase {
             Phase::Waiting { why, .. } => Some(why),
+            _ => None,
+        }
+    }
+
+    /// Since when the tunnel has been down while wanted: what is reported.
+    pub fn failing_since(&self) -> Option<Since> {
+        match self.phase {
+            Phase::Trying { since, .. } => Some(since),
             _ => None,
         }
     }
@@ -235,6 +248,7 @@ mod tests {
         link.down(Some("the tunnel dropped after 3h00m up".into()));
         let login = link.latest_login().unwrap();
         assert!(login >= dropped, "timed from the login before the drop");
+        assert_eq!(link.failing_since().map(|since| since.at), Some(login));
         // The error that ended it is kept; the count starts over.
         assert_eq!(
             link.last_error.as_deref(),
@@ -243,13 +257,13 @@ mod tests {
         assert_eq!(link.attempts, 0);
         assert_eq!(link.connection(), Connection::Connecting);
 
-        // A failing tunnel stays down since the drop, each login timed from
-        // its own start.
-        let since = link.phase.since();
+        // A failing tunnel keeps failing since the drop, each login timed
+        // from its own start.
+        let failing = link.failing_since();
         std::thread::sleep(Duration::from_millis(20));
         link.log_in();
         link.down(Some("connect timed out".into()));
-        assert_eq!(link.phase.since(), since);
+        assert_eq!(link.failing_since(), failing);
         assert!(link.latest_login().unwrap() > login);
         assert_eq!(link.attempts, 1);
         assert_eq!(link.last_error.as_deref(), Some("connect timed out"));
@@ -262,6 +276,7 @@ mod tests {
         link.up();
         link.wait(Wait::Asleep);
         assert_eq!(link.latest_login(), None);
+        assert_eq!(link.failing_since(), None);
         assert_eq!(link.connection(), Connection::Connecting);
         assert_eq!((link.attempts, link.last_error.as_deref()), (0, None));
 

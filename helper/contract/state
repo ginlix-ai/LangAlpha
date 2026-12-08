@@ -13,4 +13,5 @@ last_error=connect to tunnel.example.com:2022 timed out
 waiting=
 last_run=clean
 last_run_detail=
+report=
 log=/Users/a/Library/Logs/LangAlpha/helper.log
