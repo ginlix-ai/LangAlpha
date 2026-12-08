@@ -34,8 +34,8 @@ from src.server.services.persistence.resolve import FileBytesUnavailable
 from src.server.services.persistence.transfer import (
     DEFERRED_LEDGER,
     DEFERRED_MARKER,
-    TransferRuntimeError,
 )
+from src.server.services.persistence.runtime_call import TransferRuntimeError
 
 import hashlib
 from tests.unit.sandbox_call_fakes import with_call_helpers

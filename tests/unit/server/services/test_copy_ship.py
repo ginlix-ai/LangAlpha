@@ -25,8 +25,9 @@ import pytest
 from harness.agent.tools import copy_file as cf
 from harness.agent.tools.computer_reach import ComputerTarget, ComputerUnreachable
 from harness.core.paths import lexical_path
+from harness.core.sandbox.runtime import ExecResult
 from harness.core.project_context import ProjectContext
-from src.server.services.persistence import blobs, ship, transfer
+from src.server.services.persistence import blobs, runtime_call, ship
 from src.server.services.persistence.ship import StoreUnreachable, ship_via_store
 from tests.unit.sandbox_call_fakes import FakeSandboxCalls
 
@@ -127,7 +128,7 @@ class Machine(FakeSandboxCalls):
         done = await asyncio.to_thread(
             subprocess.run, ["bash", "-c", command], capture_output=True, text=True, timeout=timeout
         )
-        return SimpleNamespace(stdout=done.stdout, exit_code=done.returncode)
+        return ExecResult(stdout=done.stdout, stderr=done.stderr, exit_code=done.returncode)
 
     async def _upload(self, content: bytes, path: str) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -454,12 +455,12 @@ sys.exit(rt._main(sys.argv))
 async def test_a_runtime_from_before_a_copys_rules_is_replaced_before_it_scans(machines, store):
     mac, cloud, a, b = machines
     top = _project(a)
-    script = Path(transfer._script_path(mac.sandbox))
+    script = Path(runtime_call._script_path(mac.sandbox))
     script.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text(_STALE_RUNTIME.format(real=str(transfer._TRANSFER_RUNTIME_SOURCE)))
+    script.write_text(_STALE_RUNTIME.format(real=str(runtime_call._TRANSFER_RUNTIME_SOURCE)))
     await cf.copy_file(mac, "proj", cloud, "ws/proj", ship=_ship)
     assert _tree(b / "ws/proj") == _carried(_tree(top))
-    assert script.read_bytes() == transfer._TRANSFER_RUNTIME_SOURCE.read_bytes()
+    assert script.read_bytes() == runtime_call._TRANSFER_RUNTIME_SOURCE.read_bytes()
 
 
 @pytest.mark.asyncio

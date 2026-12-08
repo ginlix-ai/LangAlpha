@@ -11,7 +11,9 @@ import hashlib
 import os
 import socket
 import stat
+import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -948,6 +950,89 @@ def test_cli_prints_result_line_and_exit_codes(tmp_path, capsys):
     assert res is None and "invalid input" in err
     assert rt._main(["x", "bogus", "--spec-b64", inline]) == 2
     assert rt._main(["x", "scan"]) == 2
+
+
+def _run_main(spec, capsys):
+    import json
+
+    inline = base64.b64encode(json.dumps(spec).encode()).decode()
+    assert rt._main(["x", "scan", "--spec-b64", inline]) == 0
+    return capsys.readouterr().out.strip().splitlines()[-1]
+
+
+def test_a_large_result_goes_to_the_named_file_behind_its_own_marker(tmp_path, capsys, monkeypatch):
+    """Stdout an SSH exec keeps is capped; past the inline limit the result
+    is the file the spec names, announced by digest and size."""
+    import gzip
+    import json
+
+    monkeypatch.setattr(rt, "_RESULT_INLINE_MAX", 200)
+    for i in range(20):
+        _write(tmp_path, f"ws/f{i}.txt", b"x")
+    result_file = str(tmp_path / "wsfiles" / ("scan-1" + rt.RESULT_FILE_SUFFIX))
+    line = _run_main({"root": str(tmp_path / "ws"), "result_file": result_file}, capsys)
+
+    assert line.startswith(rt.RESULT_FILE_MARKER)
+    digest, size = line[len(rt.RESULT_FILE_MARKER):].split(" ")
+    data = (tmp_path / "wsfiles" / ("scan-1" + rt.RESULT_FILE_SUFFIX)).read_bytes()
+    assert int(size) == len(data) and digest == _sha(data)
+    assert len(json.loads(gzip.decompress(data))["entries"]) == 20
+
+
+def test_writing_a_result_file_sweeps_stale_results_and_crash_left_writes(tmp_path, capsys, monkeypatch):
+    """A result the server never fetched, or a write a crash cut short, goes
+    once older than any transfer; a fresh one and other files stay."""
+    monkeypatch.setattr(rt, "_RESULT_INLINE_MAX", 10)
+    _write(tmp_path, "ws/a.txt", b"a")
+    wsfiles = tmp_path / "wsfiles"
+    old = time.time() - rt._PACK_STALE_S - 60
+    stale = [wsfiles / "scan-old.result", wsfiles / "scan-old.result.123.tmp"]
+    kept = [wsfiles / "scan-new.result", wsfiles / "pull-old.json"]
+    for path in stale + kept:
+        _write(tmp_path, str(path.relative_to(tmp_path)), b"x")
+    for path in [*stale, kept[1]]:
+        os.utime(path, (old, old))
+    _run_main({"root": str(tmp_path / "ws"), "result_file": str(wsfiles / "scan-1.result")}, capsys)
+    assert not any(p.exists() for p in stale)
+    assert all(p.exists() for p in kept)
+
+
+def test_a_python_without_zlib_answers_inline(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(rt, "_RESULT_INLINE_MAX", 10)
+    monkeypatch.setitem(sys.modules, "gzip", None)
+    _write(tmp_path, "ws/a.txt", b"a")
+    result_file = tmp_path / "wsfiles" / "scan-1.result"
+    line = _run_main({"root": str(tmp_path / "ws"), "result_file": str(result_file)}, capsys)
+    assert line.startswith(rt.RESULT_MARKER)
+    assert not result_file.exists()
+
+
+def test_a_spec_without_result_file_is_answered_inline_at_any_size(tmp_path, capsys, monkeypatch):
+    """A server from before the key reads only the inline line."""
+    monkeypatch.setattr(rt, "_RESULT_INLINE_MAX", 200)
+    for i in range(20):
+        _write(tmp_path, f"ws/f{i}.txt", b"x")
+    line = _run_main({"root": str(tmp_path / "ws")}, capsys)
+    assert line.startswith(rt.RESULT_MARKER)
+
+
+def test_a_small_result_stays_inline_even_when_a_file_is_offered(tmp_path, capsys):
+    _write(tmp_path, "ws/a.txt", b"a")
+    result_file = tmp_path / "wsfiles" / ("scan-1" + rt.RESULT_FILE_SUFFIX)
+    line = _run_main({"root": str(tmp_path / "ws"), "result_file": str(result_file)}, capsys)
+    assert line.startswith(rt.RESULT_MARKER)
+    assert not result_file.exists()
+
+
+def test_a_result_file_that_cannot_be_written_falls_back_inline(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(rt, "_RESULT_INLINE_MAX", 10)
+    _write(tmp_path, "ws/a.txt", b"a")
+    blocker = tmp_path / "blocker"
+    blocker.write_bytes(b"")
+    line = _run_main(
+        {"root": str(tmp_path / "ws"), "result_file": str(blocker / "scan.result")}, capsys
+    )
+    assert line.startswith(rt.RESULT_MARKER)
 
 
 def test_pull_file_places_a_staged_relay_upload(tmp_path):
