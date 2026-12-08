@@ -9,6 +9,7 @@ import { MemoChanges } from '../components/MemoChanges';
 import { MemoMarkDialog } from '../components/MemoMarkDialog';
 import { MemosView } from '../components/MemosView';
 import { DriveContext, type DriveContextValue } from '../driveContext';
+import { personalHere } from './spaceFixture';
 import type { DriveActions } from '../useDriveActions';
 
 vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({
@@ -43,7 +44,7 @@ const v = (seq: number, actor: DriveVersion['actor'] = person, created_at = '202
 
 function withContext(ui: React.ReactElement, over: Partial<DriveContextValue> = {}) {
   const ctx = {
-    space: 'personal', actions: { pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const,
+    here: personalHere(), actions: { pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const,
     ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
     ...over,
   } as DriveContextValue;
