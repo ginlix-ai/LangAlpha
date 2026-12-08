@@ -27,7 +27,10 @@ import time
 import uuid
 
 from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from cryptography.hazmat.primitives.serialization import load_ssh_public_key
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import ValidationError
@@ -65,28 +68,59 @@ _REPORT_WINDOW_S = 60
 _ASK_WINDOW_S = 10
 
 
-def _signed(tunnel_id: str, timestamp: str, body: bytes) -> list[bytes]:
+def _signed(tunnel_id: str, timestamp: str, body: bytes) -> bytes:
     """The text a report's signature covers: the tunnel id, the timestamp
-    and the body's SHA-256 in lowercase hex, one per line. Taken with and
-    without a final newline, as a helper writes its lines either way."""
-    text = f"{tunnel_id}\n{timestamp}\n{hashlib.sha256(body).hexdigest()}"
-    return [text.encode(), f"{text}\n".encode()]
+    and the body's SHA-256 in lowercase hex, joined by newlines with none
+    after the last (``helper/contract/report``)."""
+    return f"{tunnel_id}\n{timestamp}\n{hashlib.sha256(body).hexdigest()}".encode()
 
 
-def _verified(public_key: str, signature: bytes, signed: list[bytes]) -> bool:
+# SSH's ECDSA hashes with the size its curve names (RFC 5656 section 6.2.1).
+_ECDSA_HASHES = {
+    "secp256r1": hashes.SHA256,
+    "secp384r1": hashes.SHA384,
+    "secp521r1": hashes.SHA512,
+}
+
+
+def _ecdsa_der(blob: bytes) -> bytes | None:
+    """An SSH ECDSA signature blob, ``r`` and ``s`` each an mpint (RFC 5656
+    section 3.1.2), as the DER that ``cryptography`` verifies; None for one
+    that is not exactly two."""
+    values = []
+    rest = blob
+    for _ in range(2):
+        if len(rest) < 4:
+            return None
+        size = int.from_bytes(rest[:4], "big")
+        if len(rest) < 4 + size:
+            return None
+        values.append(int.from_bytes(rest[4 : 4 + size], "big"))
+        rest = rest[4 + size :]
+    return None if rest else encode_dss_signature(*values)
+
+
+def _verified(public_key: str, signature: bytes, signed: bytes) -> bool:
+    """Whether *signature*, as SSH encodes it for the key's type, is the
+    tunnel key's over *signed*: an Ed25519 key's raw 64 bytes, or for an
+    ECDSA key (a helper makes P-384 ones) its blob of ``r`` and ``s``."""
     try:
         key = load_ssh_public_key(public_key.encode())
     except (ValueError, TypeError):
         return False
-    if not isinstance(key, Ed25519PublicKey):
+    try:
+        if isinstance(key, Ed25519PublicKey):
+            key.verify(signature, signed)
+        elif isinstance(key, ec.EllipticCurvePublicKey) and key.curve.name in _ECDSA_HASHES:
+            der = _ecdsa_der(signature)
+            if der is None:
+                return False
+            key.verify(der, signed, ec.ECDSA(_ECDSA_HASHES[key.curve.name]()))
+        else:
+            return False
+    except (InvalidSignature, ValueError):
         return False
-    for text in signed:
-        try:
-            key.verify(signature, text)
-            return True
-        except InvalidSignature:
-            continue
-    return False
+    return True
 
 
 async def _report_body(request: Request) -> bytes:
@@ -109,7 +143,7 @@ async def _report_body(request: Request) -> bytes:
 async def report_tunnel_failure(tunnel_id: str, request: Request) -> Response:
     """A helper's report that its tunnel has failed to come up, with its checks.
 
-    No user signs in: the signature, by the tunnel's own ed25519 key over the
+    No user signs in: the signature, by the tunnel's own key over the
     tunnel id, ``X-Helper-Timestamp`` and the body's SHA-256, is the
     credential, checked against the key the tunnel logs in with. 401 for a
     signature that does not verify (or a tunnel there is not), 400 for a

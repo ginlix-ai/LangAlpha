@@ -32,7 +32,7 @@ CONTRACT = Path(__file__).resolve().parents[4] / "helper" / "contract"
 BODY = (CONTRACT / "report").read_text().split("\n\n")[-1].strip().encode()
 
 
-def _public_line(key: Ed25519PrivateKey) -> str:
+def _public_line(key) -> str:
     return key.public_key().public_bytes(
         serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
     ).decode()
@@ -104,14 +104,23 @@ def _report(client, body=BODY, headers=None, tunnel=TUNNEL):
 
 class TestTheReport:
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("newline", [False, True])
-    async def test_a_report_signed_by_the_tunnels_key_is_kept(self, client, db, newline):
-        resp = await _report(client, headers=_signed(BODY, newline=newline))
+    async def test_a_report_signed_by_the_tunnels_key_is_kept(self, client, db):
+        resp = await _report(client)
 
         assert resp.status_code == 204
         ((tunnel, report), _) = db["record"].await_args
         assert tunnel == TUNNEL
         assert report.model_dump(mode="json") == json.loads(BODY)
+
+    @pytest.mark.asyncio
+    async def test_a_signature_over_the_lines_with_a_final_newline_is_refused(
+        self, client, db
+    ):
+        """The contract's form is exact, so both sides sign one text."""
+        resp = await _report(client, headers=_signed(BODY, newline=True))
+
+        assert resp.status_code == 401
+        db["record"].assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_another_keys_signature_is_refused(self, client, db):
@@ -190,17 +199,53 @@ class TestTheReport:
         db["record"].assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_a_key_that_is_not_ed25519_is_refused(self, client, db):
+    async def test_a_p384_tunnel_keys_report_is_kept(self, client, db):
+        """A helper paired now has a P-384 key, and signs as SSH encodes it."""
+        from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
-        db["row"]["public_key"] = (
-            ec.generate_private_key(ec.SECP256R1())
-            .public_key()
-            .public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH)
-            .decode()
+        key = ec.generate_private_key(ec.SECP384R1())
+        db["row"]["public_key"] = _public_line(key)
+        ts = int(time.time())
+        text = f"{TUNNEL}\n{ts}\n{hashlib.sha256(BODY).hexdigest()}".encode()
+        r, s = decode_dss_signature(key.sign(text, ec.ECDSA(hashes.SHA384())))
+        blob = b"".join(
+            len(v).to_bytes(4, "big") + v
+            for v in (n.to_bytes(n.bit_length() // 8 + 1, "big") for n in (r, s))
         )
+        headers = {
+            "X-Helper-Timestamp": str(ts),
+            "X-Helper-Signature": base64.b64encode(blob).decode(),
+        }
+
+        assert (await _report(client, headers=headers)).status_code == 204
+
+    @pytest.mark.asyncio
+    async def test_a_key_of_another_type_is_refused(self, client, db):
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        db["row"]["public_key"] = _public_line(rsa.generate_private_key(65537, 2048))
 
         assert (await _report(client)).status_code == 401
+
+
+def test_the_helpers_own_p384_signature_verifies():
+    """A signature the helper made with a P-384 tunnel key, as ``report.rs``
+    sends it, over the contract's three lines for ``{"version":"0.2.0"}``."""
+    from src.server.app.computers_ssh_health import _signed, _verified
+
+    key = (
+        "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBJQdh8jA4eSzWmmd3VfZ1kKeJpk2MwAMT1ijNriU8kLtKY7/MItodIj631i4yuwvKsytIpfNkb5w5i2SQW776yYWfzeSKcx3Duik6xEIV7cIXTsbI6xUHbPG0a3EVYdKig=="
+    )
+    signature = base64.b64decode(
+        "AAAAMQCoeyFnF7lWnHV3hnsQMdzlrBI8K/7qly/O3YoobYmnJVDRaTTFD73Ow5h6lFVTwF0AAAAxAIIsDTMdBtrvG4KHAL8ijaj01vhq6VUDv8UBiu5wExfeMQNn1sgbPfS5silerHJPbA=="
+    )
+    signed = _signed(TUNNEL, "1765202531", b'{"version":"0.2.0"}')
+
+    assert _verified(key, signature, signed)
+    assert not _verified(key, signature, signed + b"x")
+    assert not _verified(key, signature[:-1], signed)
 
 
 def _ssh_computer(sample_computer_dict, **config):

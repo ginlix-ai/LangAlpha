@@ -53,7 +53,10 @@ it acts on.
 `report` is what the helper sends to the deployment's API, not the gateway,
 when its tunnel has failed for 2 minutes, and then at most every 10 minutes
 while it keeps failing. It signs the tunnel id, the Unix timestamp and the
-body's SHA-256, one per line, with the tunnel's own key, which the server
-checks against `ssh_tunnels.public_key`. The server refuses a timestamp more
-than 5 minutes off, and a second report within a minute (429). The body's
-checks are the same as in `diagnostics`; it never carries log lines.
+body's SHA-256, joined by newlines with none after the last, with the
+tunnel's own key, which the server checks against `ssh_tunnels.public_key`.
+The signature is as SSH encodes it for the key's type: an Ed25519 key's 64
+raw bytes, or for the P-384 key a helper makes now, ECDSA's `r` and `s` as
+two mpints. The server refuses a timestamp more than 5 minutes off, and a
+second report within a minute (429). The body's checks are the same as in
+`diagnostics`; it never carries log lines.
