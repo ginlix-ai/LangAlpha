@@ -13,6 +13,12 @@
   "backToFolder": "返回文件夹",
   "backToMemos": "返回备忘录",
   "openInDrive": "在 Drive 中打开",
+  "pane": {
+    "label": "文件",
+    "empty": "选择一个文件，在这里查看。",
+    "close": "关闭面板",
+    "closeFile": "关闭文件"
+  },
   "retrying": "服务器繁忙，正在重试",
   "columns": {
     "modified": "修改时间",

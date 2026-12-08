@@ -17,6 +17,8 @@
 }
 .drive-shell:not(.has-file) {
   --drive-gutter: clamp(16px, 3vw, 32px);
+  /* The width the Automations list reads at, the app's other page of rows. */
+  --drive-list-max: 1180px;
 }
 
 /* ====== Left pane: a folder, or the trash ====== */
@@ -31,7 +33,7 @@
 /* Alone, the pane reads in a column like the app's other list pages. */
 .drive-shell:not(.has-file) .drive-pane > * {
   width: 100%;
-  max-width: 960px;
+  max-width: var(--drive-list-max);
   margin-left: auto;
   margin-right: auto;
 }
@@ -87,9 +89,8 @@ body.drive-resizing iframe { pointer-events: none; }
 .drive-pane-title-row {
   display: flex;
   align-items: center;
-  /* The title, the view switch and the actions each keep their own width;
-     where the list is too narrow for all three, the actions go to a row of
-     their own under them, kept to the right edge, rather than over the tabs. */
+  /* Where the pane is too narrow for the title and the actions, the actions
+     go to a row of their own under it, kept to the right edge. */
   flex-wrap: wrap;
   gap: 6px 8px;
   min-height: 32px;
@@ -102,6 +103,8 @@ body.drive-resizing iframe { pointer-events: none; }
   font-weight: 600;
   color: var(--color-text-primary);
   margin-right: auto;
+  /* The height of the row's actions, so a row without them (the memos) is no shorter. */
+  padding: 1px 0;
 }
 /* The space switcher: the title itself, its name cut short before the
    row wraps, so a long team name never pushes the views off the row.
@@ -135,14 +138,23 @@ body.drive-resizing iframe { pointer-events: none; }
   flex-shrink: 0;
   color: var(--color-text-tertiary);
 }
-/* The Files / Memos switch takes the room after the title. */
-.drive-title.has-views { margin-right: 10px; }
+/* The Files / Memos switch has the row under the title (PaneFrame), so it
+   stands in one place whatever the space is called: beside the title it
+   moved with every name. In a narrow pane the title's row holds nothing
+   after it, so a long name is cut short there and never wraps. */
+.drive-pane-views-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
 .drive-views {
   display: flex;
   gap: 2px;
   margin-right: auto;
   flex-shrink: 0;
 }
+.drive-pane.is-compact .drive-pane-title-row { flex-wrap: nowrap; }
 .drive-views .drive-tab { padding: 4px 6px 5px; }
 .drive-pane-actions {
   display: flex;
@@ -473,7 +485,7 @@ body.drive-resizing iframe { pointer-events: none; }
 }
 .drive-shell:not(.has-file) .drive-pane > .drive-uploads {
   width: calc(100% - 2 * var(--drive-gutter));
-  max-width: calc(960px - 2 * var(--drive-gutter));
+  max-width: calc(var(--drive-list-max) - 2 * var(--drive-gutter));
   margin: 0 auto 8px;
 }
 .drive-uploads-head {
@@ -573,6 +585,15 @@ body.drive-resizing iframe { pointer-events: none; }
   flex-direction: column;
   /* Its own ground, so the pane slides over the list as a sheet rather than a pane of glass. */
   background-color: var(--color-bg-page);
+}
+/* Nothing open: the close stands where a file's does, over a quiet line in the pane's middle. */
+.drive-file.is-empty .drive-file-head { justify-content: flex-end; min-height: calc(var(--page-top) + 50px); }
+.drive-file-empty {
+  margin: auto;
+  padding: 0 24px 70px;
+  font-size: 0.8125rem;
+  color: var(--color-text-tertiary);
+  text-align: center;
 }
 .drive-file-top {
   flex-shrink: 0;

@@ -250,7 +250,8 @@
 }
 
 /* Memos list */
-.drive-memos-filters { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+/* The crumbs' height, so the rows start where a folder's do. */
+.drive-memos-filters { display: flex; align-items: center; gap: 8px; margin-top: 8px; height: 24px; }
 .drive-memos-columns,
 .drive-memos-row:not(.is-compact) {
   display: grid;

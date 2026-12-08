@@ -64,7 +64,7 @@ const viewing = { session: null, dirty: false, theirs: null, behind: false, edit
 const noVersions = { data: undefined, isPending: false, error: null } as unknown as UseQueryResult<DriveVersions>;
 const ctx = {
   here: personalHere(), actions: { pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(), trash: vi.fn(),
-  leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
+  leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
 } as DriveContextValue;
 
 const pane = (entry: DriveEntry, head: UseQueryResult<FileBody>) => (

@@ -14,6 +14,12 @@
   "backToFolder": "Back to folder",
   "backToMemos": "Back to memos",
   "openInDrive": "Open in Drive",
+  "pane": {
+    "label": "File",
+    "empty": "Select a file to read it here.",
+    "close": "Close pane",
+    "closeFile": "Close file"
+  },
   "retrying": "Server busy, retrying",
   "columns": {
     "modified": "Changed",

@@ -20,6 +20,8 @@ export interface DriveContextValue {
    */
   back: () => void;
   backTo: 'memos' | 'folder';
+  /** Shows the list's other view; an open file stays open beside it. */
+  showView: (view: 'files' | 'memos') => void;
   /** Opens an entry: a folder in the list, a file beside it. */
   open: (entry: DriveEntry) => void;
   /** Moves an entry to the trash, leaving the open file when it went with it. */

@@ -3,11 +3,11 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { objectUrlAt } from '@/api/drive';
 import { apiErrorStatus } from '@/api/errors';
-import { spaceLink, useDriveChanges, useDriveEntryById, useDriveList } from '@/hooks/useDrive';
+import { spaceLink, spaceRef, useDriveChanges, useDriveEntryById, useDriveList } from '@/hooks/useDrive';
 import { usePageTabLeaveGuard } from '@/components/PageTabs/usePageTabLeaveGuard';
 import { cn } from '@/lib/utils';
 import { useLatestRef } from '@/hooks/useLatestRef';
-import { withFile, type DriveLocation, type ReadLocation } from '@/lib/driveLinks';
+import { showsPane, withFile, type DriveLocation, type ReadLocation } from '@/lib/driveLinks';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { LinkActionsContext, useLinkActions, type LinkActions } from '@/pages/ChatAgent/contexts/LinkActionsContext';
 import { driveLocationOf, driveRouteLocation } from '@/pages/ChatAgent/utils/agentArtifactRouting';
@@ -15,10 +15,12 @@ import { classifyAgentPath } from '@/pages/ChatAgent/utils/agentPaths';
 import type { OpenFileHandler } from '@/pages/ChatAgent/utils/fileLocation';
 import type { DriveEntry } from '@/types/drive';
 import { DriveFilePane } from './components/DriveFilePane';
+import { EmptyFilePane } from './components/EmptyFilePane';
 import { DriveList } from './components/DriveList';
 import { MemosView } from './components/MemosView';
 import { DriveTrash } from './components/DriveTrash';
 import { ListDivider } from './components/ListDivider';
+import { ListFoot } from './components/ListFoot';
 import { UploadTray } from './components/UploadTray';
 import { DriveProvider } from './DriveProvider';
 import type { DriveHost } from './driveContext';
@@ -82,17 +84,36 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   useLostSpace(loc.space, inView, missing);
   const { ref: space, space: current } = inView;
   const usage = current?.usage ?? null;
+  // The list is a column beside the file's pane: a file is open, or its pane was kept.
+  const paned = showsPane(loc, single);
   /**
    * The place `next` names, filled in: the space this view is in unless it
    * names another, and beside the memo list, a file opened from it, or moved
-   * while open, keeps the list in view.
+   * while open, keeps the list in view. A list beside the file's pane stays
+   * beside it wherever it goes (another folder, view or space), the pane
+   * empty until a file is picked: only closing the pane (`pane: false`)
+   * gives the list its width back, so moving about never changes the layout.
+   * The trash takes the whole view and hands the pane back when it is left.
    */
   const placeOf = (next: DriveLocation): DriveLocation => ({
     ...next,
     space: next.space !== undefined ? next.space : current ? spaceLink(current) : null,
     memos: next.memos ?? (!!next.file && loc.memos),
+    pane: !next.file && (next.pane ?? (!single && (paned || loc.pane))),
   });
-  const correct = (next: DriveLocation) => navigate(placeOf(next), { replace: true });
+  // Where the view is now, for what settles after a request: a move or a
+  // trash follows the place it changed only while the view still shows it.
+  const here = useLatestRef({ space, file, dir, loc });
+  /**
+   * Takes the view to `next`, unless the render that asks is of a space no
+   * longer in view: a request made in one space that settles after the
+   * person moved to another has nowhere to take them, and the same path
+   * there is another file.
+   */
+  const moveTo = (next: DriveLocation, opts: { replace?: boolean }) => {
+    if (here.current.space === space) navigate(next, opts);
+  };
+  const correct = (next: DriveLocation) => moveTo(placeOf(next), { replace: true });
 
   const list = useDriveList(space, dir);
   // The file as its folder's listing has it, matched as the server matches names.
@@ -102,10 +123,13 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   const { entry, fileEntry, versions, shown, head, editor, fileView, settled } = useOpenDriveFile(space, file, loc, listed);
 
   // Leaving unsaved edits asks first; the answer runs what was asked for.
-  const [leaving, setLeaving] = useState<{ then?: () => void } | null>(null);
+  const [leaving, setLeaving] = useState<{ space: string | null; file: string | null; then?: () => void } | null>(null);
+  // The question was about the file then open: with another in view (Back,
+  // a link, a space lost) there is nothing of it left to discard.
+  if (leaving && (leaving.space !== space || leaving.file !== file)) setLeaving(null);
   const leaveEditor = (then?: () => void) => {
     if (editor.dirty) {
-      setLeaving({ then });
+      setLeaving({ space, file, then });
       return;
     }
     editor.close();
@@ -113,7 +137,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   };
   const go = (to: DriveLocation, opts: { replace?: boolean } = {}) => {
     const next = placeOf(to);
-    const land = () => navigate(next, opts);
+    const land = () => moveTo(next, opts);
     // The same path in another space is another file.
     if (editor.session && (next.file !== file || next.space !== placeOf({}).space)) leaveEditor(land);
     else land();
@@ -136,13 +160,11 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   // Not while editing (the editor keeps its own keys), nor just after an
   // Escape the comment layer took (`useEscapeClosesFile`). In the chat's
   // panel Escape is the chat's.
-  const closeFile = () => go(loc.memos ? { memos: true } : { dir });
-  const fileOpen = !loc.trash && !!file;
-  useEscapeClosesFile(host === 'page' && fileOpen && !editor.session, closeFile);
+  const closeFile = () => go(loc.memos ? { memos: true, pane: false } : { dir, pane: false });
+  useEscapeClosesFile(host === 'page' && paned && !editor.session, closeFile);
+  // The list's other view, the open file staying open beside it in the view it was in.
+  const showView = (view: 'files' | 'memos') => go({ ...(file ? withFile(loc, file) : {}), memos: view === 'memos' });
 
-  // Where the view is now, for what settles after a request: a move or a
-  // trash follows the place it changed only while the view still shows it.
-  const here = useLatestRef({ file, dir, loc });
   const onMoved = (from: string, to: string) => {
     const now = here.current;
     // Matched as the server matches names, since the address may spell them otherwise.
@@ -218,7 +240,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
     // Only if the view still shows what it showed when asked: a move made
     // while the trash was under way stays where the reader took it. The
     // address may spell the open file in another case than the server does.
-    if (file && here.current.file === file && isWithinKey(file, target.path)) {
+    if (file && here.current.space === space && here.current.file === file && isWithinKey(file, target.path)) {
       editor.close();
       correct({ dir: parentOf(target.path) });
     }
@@ -230,21 +252,21 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
     return objectUrlAt(at.space, at.path);
   };
 
-  // In a panel a Drive page link in an open document moves this tab, as a
-  // Drive path does, rather than opening the place in another one or leaving
-  // for the page; any other route is the host's to open.
+  // A Drive page link in an open document moves this view, as a Drive path
+  // does: in a panel rather than opening the place in another tab or leaving
+  // for the page, and on the page as any other move, so the list keeps the
+  // layout it has. Any other route is the host's to open.
   const outerLinks = useLinkActions();
-  const links: LinkActions = host === 'panel'
-    ? {
-        ...outerLinks,
-        openAppRoute: (route) => {
-          const to = driveRouteLocation(route);
-          if (!to) return outerLinks.openAppRoute?.(route) ?? false;
-          go(to);
-          return true;
-        },
-      }
-    : outerLinks;
+  const links: LinkActions = {
+    ...outerLinks,
+    openAppRoute: (route) => {
+      const to = driveRouteLocation(route);
+      if (!to) return outerLinks.openAppRoute?.(route) ?? false;
+      // A link that names no pane says nothing about it: the view keeps its own.
+      go({ ...to, pane: to.pane || undefined });
+      return true;
+    },
+  };
 
   const onOpenLink: OpenFileHandler = (href, _workspaceId, _location, opts) => {
     const info = classifyAgentPath(href);
@@ -268,8 +290,9 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   const canonical = fileAddress(shown);
   const differs = canonical.tab !== loc.tab || canonical.version !== loc.version || canonical.against !== loc.against;
   const respelled = !!current && placeOf({}).space !== loc.space;
-  const correction: DriveLocation | null = missing ? { space: null }
-    : isFolder ? { dir: file }
+  const correction: DriveLocation | null = missing ? { space: null, pane: false }
+    // The folder alone: nothing was being read beside it.
+    : isFolder ? { dir: file, pane: false }
     : file && fileEntry && settled && !swapOpen && (differs || stale) ? { file, ...canonical, ask: loc.ask }
     : respelled ? { ...loc, space: undefined }
     : null;
@@ -285,9 +308,24 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   const showFile = !loc.trash && !!file;
   // One pane at a time, the file takes the view only once it can show: until
   // then the folder side shows the spaces loading, or failing to, with its retry.
-  const fileTakesPage = single ? showFile && !!space : showFile;
-  // A list beside a file, or alone in a narrow view, is narrow: one column, its actions as icons.
-  const compact = showFile || single;
+  const fileTakesPage = single ? showFile && !!space : paned;
+  // A list beside the file's pane, or alone in a narrow view, is narrow: one column, its actions as icons.
+  const compact = paned || single;
+  // One foot under the files and the memos, so the switch between them moves nothing.
+  const foot = (
+    <>
+      <UploadTray
+        items={uploads.items}
+        usage={(of) => inView.spaces?.find((s) => spaceRef(s) === of)?.usage ?? null}
+        onCancel={uploads.cancel}
+        onRetry={uploads.retry}
+        onResume={uploads.resume}
+        onDiscard={uploads.discard}
+        onDismiss={uploads.dismiss}
+      />
+      <ListFoot usage={usage} />
+    </>
+  );
   const entryError = seeking ? null : lookupFailed ? 'failed' : entry.error ? readError(entry.error) : null;
   return (
     <LinkActionsContext value={links}>
@@ -298,6 +336,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
         leaveEditor={leaveEditor}
         backTo={loc.memos ? 'memos' : 'folder'}
         back={closeFile}
+        showView={showView}
         trash={(target) => void trash(target)}
         open={(target) => go(target.kind === 'folder' ? { dir: target.path } : { file: target.path })}
         host={host}
@@ -312,12 +351,14 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
           >
             {loc.trash ? (
               <DriveTrash
+                // A new space is a new trash: no rows, open confirmation or page count carried over from the last one.
+                key={space ?? ''}
                 trashDays={current?.trash_days ?? 14}
                 trashBytes={usage?.trash_bytes ?? null}
                 onRestored={(path, kind) => go({ dir: kind === 'folder' ? path : parentOf(path) })}
               />
             ) : (!single || !fileTakesPage) && loc.memos ? (
-              <MemosView openPath={file} compact={compact} />
+              <MemosView openPath={file} compact={compact} foot={foot} />
             ) : (!single || !fileTakesPage) && (
               <DriveList
                 dir={dir}
@@ -326,24 +367,15 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
                 error={spaces.error ? 'failed' : readError(list.error)}
                 openPath={file}
                 compact={compact}
-                usage={usage}
                 upload={(files, into, folders) => void uploads.upload(files, into, folders)}
                 onRetry={() => void (spaces.error ? spaces.refetch() : list.refetch())}
-                tray={<UploadTray
-                    items={uploads.items}
-                    usage={usage}
-                    onCancel={uploads.cancel}
-                    onRetry={uploads.retry}
-                    onResume={uploads.resume}
-                    onDiscard={uploads.discard}
-                    onDismiss={uploads.dismiss}
-                  />}
+                foot={foot}
               />
             )}
             {fileTakesPage && !single && <ListDivider width={listWidth.width} onChange={listWidth.change} />}
             {showFile && space && (
               <DriveFilePane
-                key={file}
+                key={`${space}:${file}`}
                 path={file}
                 entry={resolvingSwap ? undefined : fileEntry}
                 entryError={entryError}
@@ -360,6 +392,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
                 onCommentAsked={() => correct(withFile(loc, file))}
               />
             )}
+            {paned && !showFile && <EmptyFilePane />}
           </div>
         </div>
         <ConfirmDialog

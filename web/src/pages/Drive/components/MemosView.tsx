@@ -90,7 +90,12 @@ function MemoRow({ memo, compact, active, onTicker }: {
  * status, tickers, and who last revised it and when. Sorted by a column,
  * filtered by status or by a ticker picked from a row.
  */
-export function MemosView({ openPath, compact }: { openPath: string | null; compact: boolean }) {
+export function MemosView({ openPath, compact, foot }: {
+  openPath: string | null;
+  compact: boolean;
+  /** Pinned under the rows, as under the files (`DriveList`). */
+  foot?: React.ReactNode;
+}) {
   const { t } = useTranslation();
   const { here: { ref: space } } = useDriveContext();
   const [query, setQuery] = useState<DriveMemoQuery>({ sort: 'revised', order: 'desc', status: null, ticker: null });
@@ -173,6 +178,7 @@ export function MemosView({ openPath, compact }: { openPath: string | null; comp
       className={cn('drive-memos', compact && 'is-compact')}
       title={<SpaceTitle />}
       views={<DriveViews current="memos" />}
+      compact={compact}
       below={(
         <div className="drive-memos-filters">
           <SegmentedControl<DriveMemoStatus | 'all'>
@@ -199,6 +205,7 @@ export function MemosView({ openPath, compact }: { openPath: string | null; comp
           )}
         </div>
       )}
+      foot={foot}
     >
       <div className="drive-pane-pad">{body}</div>
     </PaneFrame>

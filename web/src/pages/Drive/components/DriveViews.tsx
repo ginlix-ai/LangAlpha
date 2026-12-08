@@ -9,10 +9,10 @@ import { useDriveContext } from '../driveContext';
  */
 export function DriveViews({ current }: { current: 'files' | 'memos' }) {
   const { t } = useTranslation();
-  const { go } = useDriveContext();
+  const { showView } = useDriveContext();
   const views = [
-    { key: 'files', label: t('drive:views.files'), to: {} },
-    { key: 'memos', label: t('drive:memos.title'), to: { memos: true } },
+    { key: 'files', label: t('drive:views.files') },
+    { key: 'memos', label: t('drive:memos.title') },
   ] as const;
   return (
     <nav className="drive-views" aria-label={t('drive:views.label')}>
@@ -23,7 +23,7 @@ export function DriveViews({ current }: { current: 'files' | 'memos' }) {
           className={cn('drive-tab', current === v.key && 'is-active')}
           aria-current={current === v.key ? 'page' : undefined}
           onClick={() => {
-            if (current !== v.key) go(v.to);
+            if (current !== v.key) showView(v.key);
           }}
         >
           {v.label}

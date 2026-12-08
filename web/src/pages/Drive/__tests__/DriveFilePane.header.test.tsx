@@ -40,7 +40,7 @@ function head(data: FileBody | undefined, isPending = false): UseQueryResult<Fil
 function renderPane(entry: DriveEntry, body: UseQueryResult<FileBody>) {
   const ctx = {
     here: personalHere(), actions: { pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(), trash: vi.fn(),
-    leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
+    leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
   } as DriveContextValue;
   renderWithProviders(
     <DriveContext value={ctx}>

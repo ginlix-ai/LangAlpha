@@ -25,7 +25,7 @@ import { EntryMenuItems } from './EntryMenuItems';
 import { EntryName } from './EntryName';
 import { MemoChip } from './MemoBadges';
 import { Crumbs } from './Crumbs';
-import { BackButton, ICON_BUTTON, PaneAction } from './PaneFrame';
+import { BackButton, ClosePane, ICON_BUTTON, PaneAction } from './PaneFrame';
 
 /** The save's quiet mark beside the editor's buttons. */
 function useSaveMark(editor: DriveEditor): string {
@@ -94,9 +94,10 @@ export function FileHeader({ path, entry, mobile, editor, edit, html, comments, 
           {/* The line is there before the entry is, so the header never grows under the reader. */}
           <p className="drive-file-meta" title={entry ? formatTimestamp(entry.modified_at, locale) : undefined}>{meta || '\u00a0'}</p>
         </div>
-        {entry && (
+        {/* Beside the list the pane closes here, read or not; on a phone the back button does it. */}
+        {(entry || !mobile) && (
           <div className="drive-file-actions">
-            {session ? (
+            {!entry ? null : session ? (
               <>
                 <span className="drive-save-state" aria-live="polite">{mark}</span>
                 {editor.asksWhy && (
@@ -151,6 +152,7 @@ export function FileHeader({ path, entry, mobile, editor, edit, html, comments, 
                 </DropdownMenu>
               </>
             )}
+            {!mobile && !session && <ClosePane label={t('drive:pane.closeFile')} />}
           </div>
         )}
       </div>

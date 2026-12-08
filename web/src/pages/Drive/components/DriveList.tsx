@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FolderPlus, FolderUp, Trash2, Upload } from 'lucide-react';
+import { FolderPlus, FolderUp, Upload } from 'lucide-react';
 import { HeaderButton, ListError } from '@/components/mcp/McpPrimitives';
 import {
   DropdownMenu,
@@ -9,10 +9,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useLocale } from '@/hooks/useLocale';
-import { integer } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { EmptyState } from '@/pages/Plugins/components/EmptyState';
-import type { DriveEntry, DriveUsage } from '@/types/drive';
+import type { DriveEntry } from '@/types/drive';
 import { canKeepHandles, pickWithHandles } from '@/lib/fileHandles';
 import { useDriveContext } from '../driveContext';
 import { drivePathKey, nameOf, sortEntries, type SortKey } from '../drivePaths';
@@ -24,7 +23,6 @@ import { RowsSkeleton } from './RowsSkeleton';
 import { DriveViews } from './DriveViews';
 import { PaneAction, PaneFrame } from './PaneFrame';
 import { SpaceTitle } from './SpaceSwitcher';
-import { usageLine, usedBytes } from '../driveUsage';
 
 type Upload = (files: PickedFile[], dir: string, folders?: string[]) => void;
 
@@ -80,40 +78,11 @@ function Columns({ sort, onSort }: { sort: SortKey; onSort: (key: SortKey) => vo
   );
 }
 
-function ListFoot({ usage }: { usage: DriveUsage | null }) {
-  const { t } = useTranslation();
-  const locale = useLocale();
-  const { go, here } = useDriveContext();
-  const line = usage ? usageLine(t, usage, locale, here.orgName) : '';
-  return (
-    <div className="drive-pane-foot">
-      <button type="button" className="drive-foot-link" onClick={() => go({ trash: true })}>
-        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-        {t('drive:trash.title')}
-      </button>
-      {usage && (
-        // A narrow pane cuts the line short; its title holds all of it.
-        <span
-          className="drive-usage"
-          title={`${line}\n${t('drive:usage.entries', { count: usage.entries, max: integer(usage.max_entries, locale) })}`}
-        >
-          {usage.max_bytes !== null && (
-            <span className="drive-usage-bar" aria-hidden="true">
-              <span style={{ width: `${Math.min(100, (usedBytes(usage) / Math.max(1, usage.max_bytes)) * 100)}%` }} />
-            </span>
-          )}
-          <span className="drive-usage-text">{line}</span>
-        </span>
-      )}
-    </div>
-  );
-}
-
 /**
  * One folder of the Drive: its crumbs and actions, then its entries, folders
  * first, then the trash link and the usage at its foot.
  */
-export function DriveList({ dir, entries, loading, error, openPath, compact, usage, upload, onRetry, tray }: {
+export function DriveList({ dir, entries, loading, error, openPath, compact, upload, onRetry, foot }: {
   dir: string;
   entries: DriveEntry[] | undefined;
   loading: boolean;
@@ -123,11 +92,10 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, usa
   openPath: string | null;
   /** Beside an open file: one column, each row's details on a second line. */
   compact: boolean;
-  usage: DriveUsage | null;
   upload: Upload;
   onRetry: () => void;
-  /** The uploads tray, pinned above the foot. */
-  tray?: React.ReactNode;
+  /** Pinned under the rows: the uploads tray, then the trash link and the usage. */
+  foot?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const { ask, go, actions, here } = useDriveContext();
@@ -186,6 +154,7 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, usa
     <PaneFrame
       title={<SpaceTitle />}
       views={<DriveViews current="files" />}
+      compact={compact}
       className={cn('drive-list', compact && 'is-compact', drop.filesOver && 'is-files-over')}
       {...drop.listProps}
       actions={(
@@ -214,12 +183,7 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, usa
           {pickers.inputs}
         </>
       )}
-      foot={(
-        <>
-          {tray}
-          <ListFoot usage={usage} />
-        </>
-      )}
+      foot={foot}
     >
       {body}
       {drop.filesOver && (

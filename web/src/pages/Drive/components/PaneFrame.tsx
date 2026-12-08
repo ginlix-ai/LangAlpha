@@ -1,5 +1,5 @@
 import type React from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, X } from 'lucide-react';
 import { HeaderButton } from '@/components/mcp/McpPrimitives';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -42,9 +42,30 @@ export function BackButton({ label, onClick }: { label: string; onClick: () => v
 }
 
 /**
+ * Closes the file's pane, which gives the list its width back: the one thing
+ * on the page that does, since moving about beside the pane keeps it open.
+ */
+export function ClosePane({ label }: { label: string }) {
+  const { back } = useDriveContext();
+  // The button goes with its pane: focus moves to the list's view switch first, so a keyboard keeps its place.
+  const close = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.closest('.drive-shell')?.querySelector<HTMLElement>('.drive-views [aria-current="page"]')?.focus({ preventScroll: true });
+    back();
+  };
+  return (
+    <Button type="button" variant="ghost" size="icon" className={ICON_BUTTON} onClick={close} aria-label={label} title={label}>
+      <X className="h-4 w-4" aria-hidden="true" />
+    </Button>
+  );
+}
+
+/**
  * The left pane's frame, shared by a folder, the memo list and the trash: a
- * title row with its actions and the host's, whatever sits under it, the
- * scrolling body, and anything pinned at the foot. On the page the row starts
+ * title row with its actions and the host's, the views' row under it,
+ * whatever sits under that, the scrolling body, and anything pinned at the
+ * foot. The views have a row of their own so they stand in one place
+ * whatever the title's length; in a narrow pane (`compact`) the actions end
+ * that row and the title keeps its own. On the page the row starts
  * with the hidden sidebar's toggle; in the chat's panel the panel has its own.
  */
 export function PaneFrame({
@@ -52,6 +73,7 @@ export function PaneFrame({
   back,
   views,
   actions,
+  compact = false,
   below,
   children,
   foot,
@@ -61,30 +83,39 @@ export function PaneFrame({
   /** The pane's name: a string, or the space switcher (`SpaceTitle`). */
   title: React.ReactNode;
   back?: { label: string; onClick: () => void };
-  /** Beside the title: the switch between the Drive's views. */
+  /** Under the title: the switch between the Drive's views. */
   views?: React.ReactNode;
   actions?: React.ReactNode;
+  /** A narrow pane: beside a file's pane, or one pane at a time. */
+  compact?: boolean;
   /** Under the title row: crumbs, a subtitle, a confirmation. */
   below?: React.ReactNode;
   children: React.ReactNode;
   foot?: React.ReactNode;
 } & Omit<React.HTMLAttributes<HTMLDivElement>, 'title'>) {
   const { host, pageAction } = useDriveContext();
+  const acts = (actions || pageAction) && (
+    <div className="drive-pane-actions">
+      {actions}
+      {pageAction}
+    </div>
+  );
+  const actsUnder = !!views && compact;
   return (
     <div className={cn('drive-pane', className)} {...rest}>
       <div className="drive-pane-head">
         <div className="drive-pane-title-row">
           {host === 'page' && <SidebarReveal />}
           {back && <BackButton {...back} />}
-          <h1 className={cn('drive-title', !!views && 'has-views')}>{title}</h1>
-          {views}
-          {(actions || pageAction) && (
-            <div className="drive-pane-actions">
-              {actions}
-              {pageAction}
-            </div>
-          )}
+          <h1 className="drive-title">{title}</h1>
+          {!actsUnder && acts}
         </div>
+        {views && (
+          <div className="drive-pane-views-row">
+            {views}
+            {actsUnder && acts}
+          </div>
+        )}
         {below}
       </div>
       <div className="drive-pane-scroll">{children}</div>

@@ -3,10 +3,10 @@ import { prefersReducedMotion } from '@/lib/reducedMotion';
 
 /**
  * How the page moves between its two layouts. Opening a file folds the list
- * into a column and brings the file in beside it; closing one gives the list
- * its width back. On a phone the file is pushed over the list and popped off
- * it. Anything else (another file, another folder in the same layout) is no
- * change of layout and moves nothing.
+ * into a column and brings the file's pane in beside it; closing the pane
+ * gives the list its width back. On a phone the file is pushed over the list
+ * and popped off it. Anything else (another file, folder, view or space
+ * beside the pane, `showsPane`) is no change of layout and moves nothing.
  */
 export type DriveMotion = 'open' | 'close' | 'push' | 'pop';
 
@@ -18,10 +18,10 @@ const SETTLE_CAP_MS = 300;
 
 let release: (() => void) | null = null;
 
-export function motionBetween(fileWasOpen: boolean, fileOpens: boolean, phone: boolean): DriveMotion | null {
-  if (fileWasOpen === fileOpens) return null;
-  if (phone) return fileOpens ? 'push' : 'pop';
-  return fileOpens ? 'open' : 'close';
+export function motionBetween(wasPaned: boolean, paned: boolean, phone: boolean): DriveMotion | null {
+  if (wasPaned === paned) return null;
+  if (phone) return paned ? 'push' : 'pop';
+  return paned ? 'open' : 'close';
 }
 
 function animates(): boolean {
