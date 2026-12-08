@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import secrets
 import shlex
 from datetime import datetime, timedelta, timezone
@@ -53,6 +54,8 @@ from src.server.services.ssh_computers import (
 from src.utils.cache.redis_cache import get_cache_client
 
 PAIRING_TTL_S = 15 * 60
+logger = logging.getLogger(__name__)
+
 # Not the prefix a pairing stored as one JSON string had, so a worker still
 # reading those during a deploy finds no pairing rather than the wrong type.
 _KEY_PREFIX = "ssh:pairing-v2:"
@@ -382,15 +385,45 @@ async def settle(
     script that stopped; a report's dial, under way as the script stopped,
     does not.
     """
-    return await _write(
+    written = await _write(
         state,
         {_result_field(state.attempt): result.model_dump_json()},
         clear=("stopped",) if supersede_stop else (),
     )
+    if written and result.error is not None:
+        _log_failed(state, result.error.code)
+    return written
 
 
-async def stop(state: PairingState, message: str) -> bool:
-    return await _write(state, {"stopped": message})
+async def stop(state: PairingState, message: str, reason: str = SCRIPT_FAILED) -> bool:
+    """Fail the pairing with *message*, as its script stopping does. *reason*
+    is the log's word for why, which the owner's message does not carry as a
+    code: the script's own failure, or the server's refusal of its report."""
+    stopped = await _write(state, {"stopped": message})
+    if stopped:
+        _log_failed(state, reason)
+    return stopped
+
+
+def _log_failed(state: PairingState, code: str) -> None:
+    """One line per failed pairing, for the logs: its reason is otherwise kept
+    only with the pairing in Redis, which lapses with it. The failure's code,
+    how the server was reaching the machine (the helper, which reports
+    ``tunnel_only``, the script's tunnel, or a dial of its address) and id
+    prefixes alone, never the machine's account or name."""
+    machine = state.machine
+    tunnel_id = state.tunnel_id or (machine.tunnel_id if machine else None)
+    if machine is not None and machine.tunnel_only:
+        path = "helper"
+    else:
+        path = "script_tunnel" if tunnel_id else "direct"
+    logger.info(
+        "SSH pairing failed: reason=%s path=%s pairing=%s tunnel=%s",
+        code,
+        path,
+        state.token[:6],
+        tunnel_id[:8] if tunnel_id else "-",
+    )
 
 
 async def hand_out_tunnel(state: PairingState, tunnel_id: str) -> bool:

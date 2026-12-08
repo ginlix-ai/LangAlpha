@@ -170,6 +170,31 @@ async def test_a_tunnel_just_handed_out_is_waited_for(monkeypatch):
     assert missed[0].failure.code == "not_connected"
 
 
+@pytest.mark.asyncio
+async def test_a_tunnel_is_waited_for_through_a_gateway_restart(monkeypatch):
+    """A restarting gateway answers unreachable, then starting (worded the
+    same), until its machines are back: a pairing made then waits it out."""
+    monkeypatch.setattr(dial, "_TUNNEL_RETRY_S", 0.01)
+    answers = ["gateway_unreachable", "gateway_unreachable", "not_connected"]
+
+    async def probe(private_key, *, tunnel_id, **_):
+        if answers:
+            raise SSHConnectError(answers.pop(0), "not yet")
+        return "found"
+
+    monkeypatch.setattr(dial, "probe", probe)
+
+    reached, _ = await dial.first_reachable(
+        "k",
+        _machine(),
+        [dial.Candidate("box", 22, _TUNNEL)],
+        settings=_SETTINGS,
+        wait_s=1.0,
+    )
+
+    assert reached is not None and not answers
+
+
 def _missed(*codes):
     return [
         dial.Missed(f"198.51.100.{i}", 22, SSHConnectError(c, c))
@@ -965,3 +990,88 @@ def test_an_address_the_connect_never_dials_is_no_candidate(address):
     machine = _machine(addresses=[address, "203.0.113.10"])
     tried = dial.candidates(machine, settings=_ANYWHERE, tunnel_id=None)
     assert [c.host for c in tried] == ["203.0.113.10"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["not_connected", "gateway_unreachable"])
+async def test_an_older_tunnel_not_answered_for_is_set_up_again(
+    redis, monkeypatch, answer
+):
+    """A run of the command again on a machine whose tunnel is not up here,
+    as while the gateway restarts, sets the tunnel up again and waits on it."""
+    monkeypatch.setattr(flow, "client_key", AsyncMock(return_value="k"))
+    monkeypatch.setattr(flow, "tunnels_enabled", lambda: True)
+    monkeypatch.setattr(dial, "tunnels_enabled", lambda: True)
+    monkeypatch.setattr(flow, "renew_tunnel", AsyncMock(return_value=True))
+
+    async def probe(private_key, **_):
+        raise SSHConnectError(answer, "not answered")
+
+    monkeypatch.setattr(dial, "probe", probe)
+    await _store()
+
+    status, _ = await flow.report(
+        "abc",
+        _report(**_CHECKED_IN, tunnel_id=_TUNNEL, can_tunnel="1"),
+        sources=[],
+        settings=_ANYWHERE,
+    )
+
+    assert status == 202
+
+
+@pytest.mark.asyncio
+async def test_a_failed_pairing_logs_why_and_by_which_path(redis, monkeypatch, caplog):
+    """The reason otherwise lapses with the pairing in Redis. The line names
+    no account or machine."""
+
+    async def nothing():
+        pass
+
+    _dial_meanwhile(monkeypatch, nothing)
+    await _store()
+    caplog.set_level("INFO", logger=state.logger.name)
+
+    status, _ = await flow.report(
+        "abc", _report(**_CHECKED_IN), sources=[], settings=_ANYWHERE
+    )
+
+    assert status == 422
+    failed = [r.getMessage() for r in caplog.records if "pairing failed" in r.getMessage()]
+    assert failed == [
+        "SSH pairing failed: reason=unreachable path=direct pairing=abc tunnel=-"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_pairing_refused_or_stopped_logs_once_as_its_owner_sees_it(redis, caplog):
+    """Every refusal stops the pairing, which its owner sees as the script's
+    failure, so it is logged there, once."""
+    pairing = await _store()
+    caplog.set_level("INFO", logger=state.logger.name)
+
+    assert await state.stop(pairing, "The machine's account cannot log in.")
+
+    failed = [r.getMessage() for r in caplog.records if "pairing failed" in r.getMessage()]
+    assert failed == [
+        "SSH pairing failed: reason=script_failed path=direct pairing=abc tunnel=-"
+    ]
+
+
+@pytest.mark.parametrize(
+    "fields,tunnel_id,path",
+    [
+        ({"tunnel_only": True}, _TUNNEL, "helper"),
+        ({}, _TUNNEL, "script_tunnel"),
+        ({}, None, "direct"),
+    ],
+)
+def test_a_pairing_is_reached_by_helper_tunnel_or_dial(fields, tunnel_id, path, caplog):
+    pairing = _pairing().model_copy(
+        update={"machine": _machine(**fields), "tunnel_id": tunnel_id}
+    )
+    caplog.set_level("INFO", logger=state.logger.name)
+
+    state._log_failed(pairing, "unreachable")
+
+    assert f" path={path} " in caplog.records[-1].getMessage()

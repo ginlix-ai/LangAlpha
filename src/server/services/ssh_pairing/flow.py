@@ -146,14 +146,14 @@ async def report(
         return await _script_failed(pairing, form.failed, run=form.run.strip()[:64])
     refused = await _bound_not_repairable(pairing)
     if refused is not None:
-        return await _refuse(pairing, 409, refused)
+        return await _refuse(pairing, 409, refused, "not_repairable")
     try:
         machine = dial.parse_report(form, sources)
     except ValueError as e:
         if pairing.bound is not None:
             # Not the bound login's run, which names the same account each time.
             return 422, str(e)
-        return await _refuse(pairing, 422, str(e))
+        return await _refuse(pairing, 422, str(e), "bad_report")
     binding = await state.bind(pairing, machine)
     if binding is None:
         return 404, state.expired()
@@ -166,18 +166,18 @@ async def report(
         return await _unpinned(pairing, machine)
     tunnels = tunnels_enabled()
     if machine.tunnel_only and not tunnels:
-        return await _refuse(pairing, 422, _NO_TUNNEL)
+        return await _refuse(pairing, 422, _NO_TUNNEL, "no_tunnel")
     tunnel_id = machine.tunnel_id if tunnels else None
     if tunnel_id:
         # Paired again now, so no take-off claimed before this one runs.
         renewed = await renew_tunnel(pairing.user_id, tunnel_id)
         if renewed is False:
-            return await _refuse(pairing, 409, _TAKING_OFF)
+            return await _refuse(pairing, 409, _TAKING_OFF, "taking_off")
         if renewed is None:
             if await get_tunnel(tunnel_id) is not None:
                 # Another account's: setting up one of this account's in its
                 # place would leave that account's computers here unreachable.
-                return await _refuse(pairing, 409, await _tunnel_taken())
+                return await _refuse(pairing, 409, await _tunnel_taken(), "tunnel_taken")
             tunnel_id = None
     tried = dial.candidates(machine, settings=settings, tunnel_id=tunnel_id)
     # Before anything is dialed: a report is the machine's word, and anyone
@@ -189,7 +189,7 @@ async def report(
             settings=settings,
         )
     except SSHDialBudgetExceeded as e:
-        return await _refuse(pairing, 429, str(e))
+        return await _refuse(pairing, 429, str(e), "dial_budget")
     fresh = tunnel_id is not None and tunnel_id == pairing.tunnel_id
     pairing = await state.check_in(pairing, machine, tunneling=fresh)
     if pairing is None:
@@ -244,14 +244,15 @@ async def report(
         return 202, f"{KEY_CUE}\n{_named(_OLDER_LINE)}"
     if on_older:
         missed = dial.on_the_older_line(missed)
-    # Through a tunnel, only one that was not up is set up again: any other
-    # failure is the machine's answer.
+    # Through a tunnel, only one that was not up (or that a restarting gateway
+    # could not answer for) is set up again: any other failure is the
+    # machine's answer.
     if (
         reached is None
         and dial.may_tunnel(machine, missed)
         and (
             tunnel_id is None
-            or (not fresh and missed[0].failure.code == "not_connected")
+            or (not fresh and missed[0].failure.code in dial.TUNNEL_PENDING)
         )
     ):
         if tunnel_id is None:
@@ -296,13 +297,15 @@ async def _unpinned(pairing: PairingState, machine: ReportedMachine) -> Tuple[in
     return 422, _named(_NO_HOST_KEY)
 
 
-async def _refuse(pairing: PairingState, status: int, message: str) -> Tuple[int, str]:
+async def _refuse(
+    pairing: PairingState, status: int, message: str, reason: str
+) -> Tuple[int, str]:
     """Answer a report the server will not dial for, and fail its pairing.
 
     The script stops on any answer but 200 or 202 without telling the server,
     so the dialog hears it here or keeps waiting until the command expires.
     """
-    if not await state.stop(pairing, message):
+    if not await state.stop(pairing, message, reason):
         return 404, state.expired()
     return status, message
 

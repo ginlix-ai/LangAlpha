@@ -42,6 +42,11 @@ _TUNNEL_RETRY_S = 1.0
 _KEY_REFUSED = frozenset({"auth_failed", "key_line_refused", "key_type_refused"})
 # A refusal whose sentence says more than any generic one can.
 _TELLING = ("key_line_refused", "key_type_refused")
+# What a tunnel not up yet answers, tried again within the wait. The gateway
+# says it is unreachable while it restarts, and for minutes after, until it
+# can tell a machine away from one still connecting back: a pairing made then
+# waits for it as for its own tunnel.
+TUNNEL_PENDING = frozenset({"not_connected", "gateway_unreachable"})
 
 _IP = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -240,7 +245,7 @@ async def first_reachable(
     no address to keep: once one logs in, those ranked above it (where the
     report came from, first) get ``_PREFER_WAIT_S`` more to log in too.
     ``wait_s`` is for a tunnel the script has only just started, tried again
-    for as long as the gateway has no tunnel from it yet.
+    for as long as the gateway has no tunnel from it yet, or is restarting.
     """
     loop = asyncio.get_running_loop()
     give_up = loop.time() + wait_s
@@ -262,7 +267,10 @@ async def first_reachable(
                     candidate.host, candidate.port, candidate.tunnel_id, found
                 )
             except SSHConnectError as e:
-                if e.code != "not_connected" or loop.time() + _TUNNEL_RETRY_S > give_up:
+                if (
+                    e.code not in TUNNEL_PENDING
+                    or loop.time() + _TUNNEL_RETRY_S > give_up
+                ):
                     return Missed(candidate.host, candidate.port, e)
             await asyncio.sleep(_TUNNEL_RETRY_S)
 
