@@ -1130,3 +1130,56 @@ async def test_a_report_lock_a_killed_shell_left_is_broken(shell, computer):
     assert isinstance(outcome, jobs.Ended) and outcome.output == "done\n"
     assert time.monotonic() - began < 15
     assert not Path(spec.ref.state_dir, "rd").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_held_read_returns_as_soon_as_a_job_ends_and_stamps_no_wait(shell, computer):
+    """The watcher's held exec: back within about a second of an end, not
+    at the end of its hold, and not taken for a waiting call."""
+    long = computer.spec(f"sleep 3{secrets.randbelow(10**6):06d}")
+    short = computer.spec("sleep 1")
+    await jobs.run_job(shell, long, 0)
+    await jobs.run_job(shell, short, 0)
+    waited = Path(short.ref.state_dir, "waited").stat().st_mtime
+
+    began = time.monotonic()
+    states = await jobs.read_job_states(shell, [long.ref, short.ref], hold_s=20)
+
+    assert time.monotonic() - began < 5
+    assert states[short.ref.command_id].exit_code == 0
+    assert states[long.ref.command_id].running
+    assert Path(short.ref.state_dir, "waited").stat().st_mtime == waited
+    await jobs.end_jobs(shell, computer.layout.system_jobs, [long.ref.command_id], mark=True)
+
+
+@pytest.mark.asyncio
+async def test_a_held_read_of_jobs_that_keep_running_returns_after_its_hold(shell, computer):
+    spec = computer.spec(f"sleep 3{secrets.randbelow(10**6):06d}")
+    await jobs.run_job(shell, spec, 0)
+
+    began = time.monotonic()
+    states = await jobs.read_job_states(shell, [spec.ref], hold_s=2)
+
+    assert 1.5 <= time.monotonic() - began < 6
+    assert states[spec.ref.command_id].running
+    await jobs.end_jobs(shell, computer.layout.system_jobs, [spec.ref.command_id], mark=True)
+
+
+@pytest.mark.asyncio
+async def test_a_held_read_finds_a_job_killed_before_it_could_write_its_code(shell, computer):
+    """The per-second look sees only the records a job writes; the full
+    status every ten seconds proves the process gone."""
+    spec = computer.spec(f"sleep 3{secrets.randbelow(10**6):06d}")
+    await jobs.run_job(shell, spec, 0)
+    record = Path(spec.ref.state_dir, "pid")
+    for _ in range(100):
+        if record.exists() and record.read_text().strip():
+            break
+        await asyncio.sleep(0.05)
+    os.killpg(int(record.read_text().split()[0]), signal.SIGKILL)
+
+    began = time.monotonic()
+    state = (await jobs.read_job_states(shell, [spec.ref], hold_s=30))[spec.ref.command_id]
+
+    assert time.monotonic() - began < 15
+    assert state.vanished

@@ -567,19 +567,23 @@ async def continue_job(
 
 
 async def read_job_states(
-    exec_fn: ExecFn, refs: Sequence[JobRef], *, tail_bytes: int = 4096
+    exec_fn: ExecFn, refs: Sequence[JobRef], *, tail_bytes: int = 4096, hold_s: float = 0
 ) -> dict[str, JobState]:
     """Every job's state in one exec, keyed by command id.
 
-    A job missing from the reply reads as not found.
+    A job missing from the reply reads as not found. ``hold_s`` keeps the
+    exec until any job is no longer running, up to that long (at most a
+    chunk, ``WAIT_CHUNK_S``). Nothing is reaped or stamped, so an exec given
+    up leaves nothing to release.
     """
     if not refs:
         return {}
     nonce = _nonce()
+    hold = _chunk(hold_s)
     states = await _ask(
         exec_fn,
-        states_script(refs, tail_bytes, nonce),
-        EXEC_MARGIN_S,
+        states_script(refs, tail_bytes, nonce, hold_s=hold),
+        hold + EXEC_MARGIN_S,
         lambda r: parse_states_reply(r, nonce),
     )
     missing = JobState(found=False, exit_code=None, vanished=False, tail="")
