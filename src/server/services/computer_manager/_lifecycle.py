@@ -864,6 +864,10 @@ class SessionLifecycleMixin:
                     f"Phase 2 (status={ws_after['status'] if ws_after else 'deleted'})"
                 )
 
+            # A stop keeps the session for the sandbox it pauses, and a
+            # restart puts a new one on it, so the sandbox is what says which
+            # start this Phase 2 synced.
+            synced_sandbox = session.sandbox
             heartbeat_stack = AsyncExitStack()
             # A lazy start's attach, recorded at its restore on the strength
             # of the catch-up it is handed to after the promotion.
@@ -1140,6 +1144,15 @@ class SessionLifecycleMixin:
                 await heartbeat_stack.aclose()
                 # Wake waiters without evicting a newer caller's event from the registry.
                 self._release_phase2_gate(computer_id, phase2_event)
+            if session.sandbox is not synced_sandbox:
+                # A stop, and perhaps a restart, took the session meanwhile:
+                # this Phase 2 never waited on or restored what it holds now.
+                # The revert is fenced on its claim, a no-op past the stop.
+                await self._revert_unpromoted_lazy_start(binding)
+                raise SandboxTransientError(
+                    f"Computer {computer_id} was stopped while workspace "
+                    f"{workspace_id} synced it"
+                )
         elif phase2_owner and phase2_event is not None:
             # Concurrent stop may remove the sandbox after gate installation. Release
             # the orphaned gate or waiters exhaust start_wait_timeout with no owner.
