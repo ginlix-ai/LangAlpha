@@ -2303,6 +2303,7 @@ def test_every_request_goes_through_the_proxy_loopback_included(engine, monkeypa
         "--disk-cache-size=67108864",
         "--disable-infobars",
         "--hide-crash-restore-bubble",
+        "--disable-blink-features=AutomationControlled",
     ]
     # As large as the largest page the browser was launched to fit a view to.
     assert (env["AGENT_BROWSER_STREAM_MAX_WIDTH"], env["AGENT_BROWSER_STREAM_MAX_HEIGHT"]) == ("1280", "800")

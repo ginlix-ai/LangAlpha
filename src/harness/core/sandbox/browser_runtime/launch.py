@@ -270,6 +270,10 @@ class Launch:
             # stopped with it open, would offer to restore it over every page:
             # a kept profile keeps its sessions without that.
             "--hide-crash-restore-bubble",
+            # The engine starts Chrome as automated, which every page reads as
+            # navigator.webdriver, and Google refuses to sign a person in to
+            # such a browser ("This browser or app may not be secure").
+            "--disable-blink-features=AutomationControlled",
         ]
         if self.display:
             # In the corner, where the screen is sized to hold the largest
