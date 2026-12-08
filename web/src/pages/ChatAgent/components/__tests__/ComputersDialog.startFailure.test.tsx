@@ -1,7 +1,7 @@
 /**
  * A start that failed, as the Computers dialog keeps it: the card and the
- * details say why next to Stopped, with the fix the server named beside
- * Start, and the two fixes an SSH computer has: Reinstall (take its folder
+ * details say why next to Disconnected, with the fix the server named, and
+ * the two fixes an SSH computer has: Reinstall (take its folder
  * back, or move to a new one) and Reconnect (pair its machine again).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -104,16 +104,18 @@ beforeEach(() => {
 });
 
 describe('a failed start on the card', () => {
-  it('reads Stopped with why, and leads with Reinstall beside Start', async () => {
+  // A machine the user brings is never started from here: its status is its
+  // connection, so it offers the fix alone.
+  it('reads Disconnected with why, and offers Reinstall but no Start', async () => {
     listWith(box({ start_failure: MARKED }));
     open();
     const card = await boxCard();
-    expect(within(card).getByText('Stopped')).toBeInTheDocument();
+    expect(within(card).getByText('Disconnected')).toBeInTheDocument();
     expect(within(card).queryByText('Error')).not.toBeInTheDocument();
     const note = within(card).getByTestId('computer-start-failure');
-    expect(note).toHaveTextContent(`Couldn't start. ${MARKED.message}`);
+    expect(note).toHaveTextContent(`Couldn't connect. ${MARKED.message}`);
     expect(within(card).getByRole('button', { name: 'Reinstall…' })).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Start' })).toBeEnabled();
+    expect(within(card).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: 'Reconnect…' })).not.toBeInTheDocument();
   });
 
@@ -123,17 +125,29 @@ describe('a failed start on the card', () => {
     const card = await boxCard();
     expect(within(card).getByTestId('computer-start-failure')).toHaveTextContent(NOT_CONNECTED.message);
     expect(within(card).getByRole('button', { name: 'Reconnect…' })).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Start' })).toBeEnabled();
+    expect(within(card).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
   });
 
-  it('offers only Start where trying again is the fix', async () => {
+  // A failed try at a machine that comes back by itself says nothing its
+  // connection line, in its details, does not.
+  it('shows no failure where trying again is the fix, which a next use does', async () => {
     listWith(box({ start_failure: { ...NOT_CONNECTED, code: 'timeout', message: 'The connection timed out.', remedy: 'retry' } }));
     open();
     const card = await boxCard();
-    expect(within(card).getByTestId('computer-start-failure')).toHaveTextContent('The connection timed out.');
+    expect(within(card).queryByTestId('computer-start-failure')).not.toBeInTheDocument();
+    expect(within(card).queryByTestId('computer-connection')).not.toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: 'Reinstall…' })).not.toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: 'Reconnect…' })).not.toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Start' })).toBeEnabled();
+    expect(within(card).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+  });
+
+  it('says how the machine connects in its details, not on its card', async () => {
+    listWith(box({ start_failure: { ...NOT_CONNECTED, code: 'timeout', message: 'The connection timed out.', remedy: 'retry' } }));
+    const user = userEvent.setup();
+    open();
+    await openDetails(user, 'build box');
+    expect(await screen.findByTestId('computer-connection')).toHaveAttribute('data-state', 'stopped');
+    expect(screen.queryByTestId('computer-start-failure')).not.toBeInTheDocument();
   });
 
   it('says why a computer in error failed, but offers no repair the routes would refuse', async () => {
@@ -145,12 +159,15 @@ describe('a failed start on the card', () => {
     expect(within(card).queryByRole('button', { name: 'Reconnect…' })).not.toBeInTheDocument();
   });
 
-  it('drops the failure while a new start is under way', async () => {
+  // Dropped as the attempt began and put back if it failed, the line would
+  // move everything under it twice.
+  it('keeps the failure and its fix, held, while a new connection is tried', async () => {
     listWith(box({ status: 'starting', provider_ref: 'box', start_failure: MARKED }));
     open();
     const card = await boxCard();
-    expect(within(card).queryByTestId('computer-start-failure')).not.toBeInTheDocument();
-    expect(within(card).queryByRole('button', { name: 'Reinstall…' })).not.toBeInTheDocument();
+    expect(within(card).getByText('Connecting')).toBeInTheDocument();
+    expect(within(card).getByTestId('computer-start-failure')).toHaveTextContent(MARKED.message);
+    expect(within(card).getByRole('button', { name: 'Reinstall…' })).toBeDisabled();
   });
 
   it('says it in full in the details too, with the same fix', async () => {
@@ -160,7 +177,7 @@ describe('a failed start on the card', () => {
     await openDetails(user, 'build box');
     expect(await screen.findByTestId('computer-start-failure')).toHaveTextContent(MARKED.message);
     expect(screen.getByRole('button', { name: 'Reinstall…' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
   });
 });
 
@@ -189,7 +206,7 @@ describe('Reinstall', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reinstall build box' })).not.toBeInTheDocument());
     // The 202 arms the status stream, and the failure it fixed is gone.
     const card = await boxCard();
-    expect(within(card).getByText('Starting')).toBeInTheDocument();
+    expect(within(card).getByText('Connecting')).toBeInTheDocument();
     expect(within(card).queryByTestId('computer-start-failure')).not.toBeInTheDocument();
   });
 
@@ -402,7 +419,7 @@ describe('Reconnect over SSH', () => {
     });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reconnect build box' })).not.toBeInTheDocument());
     const card = await boxCard();
-    expect(within(card).getByText('Starting')).toBeInTheDocument();
+    expect(within(card).getByText('Connecting')).toBeInTheDocument();
     expect(within(card).queryByTestId('computer-start-failure')).not.toBeInTheDocument();
   });
 

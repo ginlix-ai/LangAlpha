@@ -1033,3 +1033,64 @@ describe('threadLifecycleFeed: vendor terms waiting on the user', () => {
     expect(queryClient.getQueryState(pendingKey)?.isInvalidated).toBe(false);
   });
 });
+
+describe('threadLifecycleFeed: computer status', () => {
+  const listKey = queryKeys.computers.lists();
+  const machine = (status: string) => ({
+    computers: [{ computer_id: 'c-ml', kind: 'ssh', name: 'ml-server', status }],
+    total: 1,
+  });
+  const statusOf = () =>
+    queryClient.getQueryData<{ computers: { status: string }[] }>(listKey)?.computers[0].status;
+
+  it('writes a computer_status event into the cached list and reads the list again', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    queryClient.setQueryData(listKey, machine('running'));
+
+    const stoppedAt = '2026-12-08T09:30:00Z';
+    conns[0].emit({
+      event: 'thread_lifecycle', type: 'computer_status', computer_id: 'c-ml', status: 'stopped', stopped_at: stoppedAt,
+    });
+    await flush();
+
+    expect(statusOf()).toBe('stopped');
+    // The server's time, so "Disconnected since" names this stop and not the one before.
+    expect(queryClient.getQueryData<{ computers: { stopped_at?: string | null }[] }>(listKey)?.computers[0].stopped_at)
+      .toBe(stoppedAt);
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+  });
+
+  it('ignores an event that names no computer or status', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    queryClient.setQueryData(listKey, machine('running'));
+
+    conns[0].emit({ event: 'thread_lifecycle', type: 'computer_status', status: 'stopped' });
+    conns[0].emit({ event: 'thread_lifecycle', type: 'computer_status', computer_id: 'c-ml' });
+    await flush();
+
+    expect(statusOf()).toBe('running');
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(false);
+  });
+
+  it("reads the computers again on a connection's first snapshot, a missed event having no replay", async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    queryClient.setQueryData(listKey, machine('running'));
+
+    const filesKey = queryKeys.workspaceFiles.byWs('ws-1');
+    queryClient.setQueryData(filesKey, { files: [] });
+
+    conns[0].emit({ event: 'snapshot', as_of_seq: 1, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    // A panel left on a backup while the feed was down reads its files again.
+    expect(queryClient.getQueryState(filesKey)?.isInvalidated).toBe(true);
+
+    queryClient.setQueryData(listKey, machine('running'));
+    conns[0].emit({ event: 'snapshot', as_of_seq: 2, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(false);
+  });
+});

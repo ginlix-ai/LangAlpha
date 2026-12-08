@@ -431,20 +431,21 @@ describe('WorkspaceGallery, machine line', () => {
     expect(await within(beta).findByTestId('computer-badge')).toHaveTextContent(/^·This Mac$/);
   });
 
-  it('gives a running machine its dot and no word to read past', async () => {
+  // The second machine is the user's own Mac, so its status reads as its connection.
+  it('gives a connected machine its dot and no word to read past', async () => {
     onTwoMachines();
     renderWithProviders(<WorkspaceGallery onWorkspaceSelect={vi.fn()} />);
     const [, beta] = await cards();
-    expect(await within(beta).findByText('Running')).toHaveClass('sr-only');
+    expect(await within(beta).findByText('Connected')).toHaveClass('sr-only');
     expect(within(beta).queryByTestId('machine-state')).toBeNull();
   });
 
-  it('spells out a stopped machine on its cards', async () => {
+  it('spells out a disconnected machine on its cards, never as stopped', async () => {
     onTwoMachines({}, { status: 'stopped' });
     renderWithProviders(<WorkspaceGallery onWorkspaceSelect={vi.fn()} />);
 
     const [alpha, beta] = await cards();
-    expect(await within(beta).findByTestId('machine-state')).toHaveTextContent('Stopped');
+    expect(await within(beta).findByTestId('machine-state')).toHaveTextContent('Disconnected');
     expect(within(alpha).queryByTestId('machine-state')).toBeNull();
   });
 

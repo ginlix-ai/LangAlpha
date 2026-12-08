@@ -1,7 +1,7 @@
 /**
  * A turn whose own machine did not answer names that machine and what brings
- * it back: "your Mac" only for a Mac, the desktop app only for one under
- * Remote control, the computer's name for any other.
+ * it back: "your Mac" only for a Mac, that it reconnects with the app closed
+ * for one under Remote control, the computer's name for any other.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen } from '@testing-library/react';
@@ -41,11 +41,11 @@ function renderCard(code = 'not_connected') {
 describe('TurnErrorCard: a computer that did not answer', () => {
   beforeEach(() => { computer = null; computers = null; });
 
-  it('tells a Mac under Remote control to open the desktop app', () => {
+  it('tells a Mac under Remote control it reconnects without the app', () => {
     computer = { kind: 'ssh', name: 'work-mac', ssh: ssh({ helper: true }) as Computer['ssh'] };
     renderCard();
     expect(screen.getByText("Couldn't reach your Mac")).toBeInTheDocument();
-    expect(screen.getByText('Wake your Mac and make sure the desktop app is open on it, then try again.')).toBeInTheDocument();
+    expect(screen.getByText("Wake your Mac and check that it's online, then try again. It connects by itself, even with the app closed.")).toBeInTheDocument();
     // The provider's sentence is the server's English, not shown.
     expect(screen.queryByText('work-mac is not connected.')).not.toBeInTheDocument();
   });

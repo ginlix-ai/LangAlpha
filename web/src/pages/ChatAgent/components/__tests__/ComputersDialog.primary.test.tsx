@@ -110,7 +110,9 @@ beforeEach(() => {
 
 describe('ComputersDialog: making a machine the user brings primary', () => {
   it("holds Make primary on a machine that can't be reached, and says why", async () => {
+    // Its status is its connection, which the server writes as stopped.
     mockGetComputers.mockResolvedValue(ownMachine({
+      status: 'stopped',
       ssh: { host: 'office', port: 22, username: 'dev', fingerprint: 'SHA256:x', tunnel: true, tunnel_connected: false, helper: true },
     }));
     const user = userEvent.setup();

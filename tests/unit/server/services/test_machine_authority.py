@@ -211,7 +211,7 @@ class TestClaimingTheStart(_Base):
                 _binding(ws_id), from_status="stopped"
             )
 
-        machine_claim.assert_awaited_once_with(COMPUTER_ID, from_status="stopped")
+        machine_claim.assert_awaited_once_with(COMPUTER_ID, from_status="stopped", guard=None)
         assert claimed is row
         # The binding carries the claim the machine's row was given.
         assert claimed_binding.start_claim == "claim-1"
@@ -234,7 +234,7 @@ class TestClaimingTheStart(_Base):
                 _binding(ws_id), from_status="creating"
             )
 
-        machine_claim.assert_awaited_once_with(COMPUTER_ID, from_status="creating")
+        machine_claim.assert_awaited_once_with(COMPUTER_ID, from_status="creating", guard=None)
 
     @pytest.mark.asyncio
     async def test_a_lost_claim_reads_nothing_back(self):

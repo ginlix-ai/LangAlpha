@@ -7,7 +7,7 @@ import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -660,16 +660,26 @@ async def test_a_refused_report_fails_its_pairing_for_the_dialog(redis):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "computer_status,refused",
-    [("stopped", False), ("starting", True), ("running", True)],
+    "computer_status,working,refused",
+    [
+        ("stopped", False, None),
+        ("stopped", True, "This computer has work running. Try again once it ends."),
+        ("running", False, None),
+        ("running", True, "This computer has work running. Try again once it ends."),
+        ("starting", False, "This computer is starting or stopping. Try again in a moment."),
+        ("stopping", False, "This computer is starting or stopping. Try again in a moment."),
+    ],
 )
 async def test_a_bound_report_is_refused_once_its_computer_started(
-    redis, monkeypatch, computer_status, refused
+    redis, monkeypatch, computer_status, working, refused
 ):
-    """Started meanwhile (another tab, a turn): pairing the machine again
-    would drop the tunnel the running computer is reached through, and the
-    reconnect naming the new one would be refused. Refused before the
-    machine takes the new key and tunnel, which it does only on an answer."""
+    """Starting or stopping meanwhile (another tab, a turn): pairing the
+    machine again would drop the tunnel the computer is reached through, and
+    the reconnect naming the new one would be refused. Refused before the
+    machine takes the new key and tunnel, which it does only on an answer. A
+    running one is not, as its reconnect stops it first, unless work runs
+    there, which refuses that stop. Nor is a stopped one still working, as its
+    connection leaves it."""
     pairing = _pairing()
     minted = {
         "user_id": pairing.user_id,
@@ -686,6 +696,9 @@ async def test_a_bound_report_is_refused_once_its_computer_started(
         "config": {},
     }
     monkeypatch.setattr(flow, "get_computer", AsyncMock(return_value=computer))
+    executor = MagicMock()
+    executor.has_active_tasks_for_computer = AsyncMock(return_value=working)
+    monkeypatch.setattr(flow.LocalRunExecutor, "get_instance", lambda: executor)
 
     status, message = await flow.report(
         "abc", _report(user="dev@corp.example", hostname="box"), sources=[],
@@ -693,7 +706,7 @@ async def test_a_bound_report_is_refused_once_its_computer_started(
     )
 
     if refused:
-        assert (status, message) == (409, "Stop the computer before you repair it.")
+        assert (status, message) == (409, refused)
         view = (await state.load("abc")).view()
         assert (view.status, view.error.message) == ("failed", message)
     else:

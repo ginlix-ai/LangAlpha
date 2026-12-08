@@ -10,6 +10,7 @@ Focus on the contract callers depend on:
 
 import asyncio
 import json
+from datetime import datetime, timezone
 
 import pytest
 
@@ -150,6 +151,42 @@ async def test_computer_publish_names_only_the_machine(monkeypatch):
     channel, payload = client.published[0]
     assert channel == status_channel("comp-1")
     assert json.loads(payload) == {"computer_id": "comp-1", "status": "stopped"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stopped_at", "sent"),
+    [
+        (datetime(2026, 12, 8, 7, 0, tzinfo=timezone.utc), "2026-12-08T07:00:00+00:00"),
+        (None, None),
+    ],
+)
+async def test_the_owners_feed_hears_the_change_with_when_it_stopped(
+    monkeypatch, stopped_at, sent
+):
+    """The web shows an own machine that went away by when it went, without
+    a read of the row."""
+    from unittest.mock import AsyncMock
+
+    from src.server.ports import thread_lifecycle_feed
+
+    _install_cache(monkeypatch, _FakeCache(enabled=True, client=_FakeRedisClient()))
+    feed = AsyncMock()
+    monkeypatch.setattr(thread_lifecycle_feed, "publish_user_event", feed)
+
+    await publish_computer_status_change(
+        "comp-1", "stopped", owner="user-1", stopped_at=stopped_at
+    )
+
+    feed.assert_awaited_once_with(
+        "user-1",
+        {
+            "type": "computer_status",
+            "computer_id": "comp-1",
+            "status": "stopped",
+            "stopped_at": sent,
+        },
+    )
 
 
 @pytest.mark.asyncio

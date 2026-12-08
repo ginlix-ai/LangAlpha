@@ -84,7 +84,7 @@ async def test_a_reinstall_answers_once_its_start_is_claimed(client, manager):
     assert resp.status_code == 202
     assert resp.json()["status"] == "starting"
     manager.reinstall_computer.assert_awaited_once_with(
-        COMPUTER_ID, folder="take_back", root_dir=None, settings=ANY, take_over=None
+        COMPUTER_ID, folder="take_back", root_dir=None, settings=ANY, take_over=None, start=ANY
     )
     manager.start_computer.assert_awaited_once_with(COMPUTER_ID, on_start_claimed=ANY)
 

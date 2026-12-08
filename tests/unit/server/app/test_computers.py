@@ -2045,6 +2045,30 @@ async def test_stop_forbidden_for_another_user(
     mock_computer_manager.stop_computer.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("action", "status"), [("start", "stopped"), ("stop", "running")]
+)
+async def test_an_own_machine_is_not_started_or_stopped_by_asking(
+    client, sample_computer_dict, mock_computer_manager, action, status
+):
+    """Its connection decides its status, so the buttons have nothing to do."""
+    own = sample_computer_dict(computer_id=COMPUTER_ID, kind="ssh", status=status)
+    with (
+        patch("src.server.app.computers.get_computer", AsyncMock(return_value=own)),
+        patch(
+            "src.server.app.computers._computer_manager",
+            return_value=mock_computer_manager,
+        ),
+    ):
+        resp = await client.post(f"/api/v1/computers/{COMPUTER_ID}/{action}?lazy=true")
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "own_machine"
+    mock_computer_manager.start_computer.assert_not_awaited()
+    mock_computer_manager.stop_computer.assert_not_awaited()
+
+
 # ---------------------------------------------------------------------------
 # Remove: an empty computer other than the primary, sandbox and all
 # ---------------------------------------------------------------------------
