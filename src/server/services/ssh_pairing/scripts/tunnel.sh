@@ -127,6 +127,8 @@ EOF
       "$d" "$gateway" "$gateway_port" "$tid" "$sshd_port"
     cat <<'EOF'
 log="$d/tunnel.log"
+# One try's ssh output, read for a refusal before it joins the log.
+try_log="$d/try.log"
 child=
 # A stop takes down whatever runs at the moment, ssh or the wait between tries.
 trap 'kill "$child" 2>/dev/null; exit 0' TERM INT
@@ -148,10 +150,18 @@ draw_pause() {
 # end on X25519. Only those this ssh lists are passed, since a name it does
 # not know stops it, and they are asked at every try, since ssh may be updated.
 kex_wanted='TUNNEL_KEX'
+stamp() {
+  date -u +%Y-%m-%dT%H:%M:%SZ
+}
 delay=5
+refused=0
 while [ -d "$d" ]; do
   started=$(date +%s)
-  date > "$log"
+  # Each try is added to the log, which is kept to about a megabyte: past
+  # half of that, it moves aside to tunnel.log.1 and starts again.
+  size=$(wc -c 2>/dev/null < "$log" | tr -cd 0-9)
+  [ "${size:-0}" -lt 524288 ] || mv -f "$log" "$log.1"
+  echo "$(stamp) connecting to $gateway:$port" >> "$log"
   kex=$(ssh -Q kex 2>/dev/null | W="$kex_wanted" awk '
     { have[$0] = 1 }
     END {
@@ -165,20 +175,28 @@ while [ -d "$d" ]; do
     -o CheckHostIP=no -o IdentitiesOnly=yes -o IdentityFile="$d/id_ed25519" \
     -o IdentityAgent=none ${kex:+-o KexAlgorithms=$kex} \
     -p "$port" -R "langalpha:22:localhost:$sshd_port" \
-    "$login@$gateway" 2>> "$log" &
+    "$login@$gateway" 2> "$try_log" &
   child=$!
   wait "$child"
+  code=$?
+  held=$(($(date +%s) - started))
+  cat "$try_log" >> "$log" 2>/dev/null
   # A connection that held for a minute starts the waits over.
-  [ $(($(date +%s) - started)) -lt 60 ] || delay=5
-  if grep -q 'Permission denied' "$log"; then
-    # Most likely this tunnel was removed. Asked again now and then rather
-    # than never, in case it was refused by mistake.
-    draw_pause 600
+  [ "$held" -lt 60 ] || delay=5
+  if grep -q 'Permission denied' "$try_log" 2>/dev/null; then
+    # Refused again and again, this tunnel was most likely removed, and is
+    # asked again now and then rather than never, in case that was a mistake.
+    # A single refusal is tried again soon: waiting ten minutes on one that
+    # lasted seconds left a machine away for up to fifteen.
+    refused=$((refused + 1))
+    if [ "$refused" -lt 2 ]; then draw_pause 30; else draw_pause 600; fi
   else
+    refused=0
     draw_pause "$delay"
     delay=$((delay * 2))
     [ "$delay" -le 30 ] || delay=30
   fi
+  echo "$(stamp) ssh exited $code after ${held}s; trying again in ${pause}s" >> "$log"
   sleep "$pause" &
   child=$!
   wait "$child"
