@@ -20,7 +20,7 @@ use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tracing::{info, warn};
 
-pub use link::{Link, Wait, update};
+pub use link::{Link, Phase, Since, Wait, update};
 pub(crate) use socket::WriteWatch;
 
 use crate::clock;
@@ -262,6 +262,10 @@ pub async fn hold(gateway: Arc<Gateway>, machine: Arc<Machine>, link: watch::Sen
 pub(crate) struct Pinned(PublicKey);
 
 impl Pinned {
+    pub(crate) fn new(pin: PublicKey) -> Self {
+        Self(pin)
+    }
+
     fn admits(&self, key: &PublicKeyOrCertificate) -> bool {
         matches!(
             key,

@@ -10,6 +10,7 @@ use std::io::IsTerminal;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -21,6 +22,14 @@ use crate::folder;
 const LIMIT: u64 = 1 << 20;
 const CHECK: Duration = Duration::from_secs(10);
 
+// Where output goes, when not to a terminal.
+static PATH: OnceLock<PathBuf> = OnceLock::new();
+
+/// The log's file; none when output goes to a terminal.
+pub fn path() -> Option<&'static Path> {
+    PATH.get().map(PathBuf::as_path)
+}
+
 pub fn init(dir: &Path, log: Option<PathBuf>) -> Result<()> {
     let terminal = std::io::stderr().is_terminal();
     if !terminal {
@@ -28,6 +37,7 @@ pub fn init(dir: &Path, log: Option<PathBuf>) -> Result<()> {
             Some(log) => folder::in_home(log)?,
             None => dir.join(folder::LOG),
         };
+        let _ = PATH.set(path.clone());
         if let Some(parent) = path.parent() {
             DirBuilder::new()
                 .recursive(true)

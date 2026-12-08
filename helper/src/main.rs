@@ -11,7 +11,11 @@ mod account;
 mod address;
 mod clock;
 mod desktop;
+mod doctor;
+#[cfg(test)]
+mod fake_gateway;
 mod folder;
+mod http;
 mod keys;
 mod log;
 mod login_env;
@@ -20,6 +24,7 @@ mod pair;
 mod process;
 mod server;
 mod service;
+mod status;
 #[cfg(test)]
 mod tests;
 mod tls;
@@ -57,6 +62,17 @@ enum Command {
         #[arg(long)]
         log: Option<PathBuf>,
     },
+    /// Checks what the helper needs to reach its deployment, and prints what
+    /// it found. Exits 1 when any check fails.
+    Doctor {
+        #[arg(long)]
+        dir: PathBuf,
+    },
+    /// Prints how the folder's helper and its tunnel stand.
+    Status {
+        #[arg(long)]
+        dir: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -64,6 +80,15 @@ async fn main() -> Result<()> {
     let (dir, url, log) = match Command::parse() {
         Command::Pair { url, dir } => (dir, Some(url), None),
         Command::Run { dir, log } => (dir, None, log),
+        // Read only: the folder belongs to the helper serving it.
+        Command::Doctor { dir } => {
+            let passed = doctor::print(&folder::in_home(dir)?).await?;
+            std::process::exit(if passed { 0 } else { 1 });
+        }
+        Command::Status { dir } => {
+            status::print(&folder::in_home(dir)?);
+            return Ok(());
+        }
     };
     let dir = folder::open(dir)?;
     log::init(&dir, log)?;

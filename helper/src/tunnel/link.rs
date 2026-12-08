@@ -22,6 +22,15 @@ impl Since {
             wall: SystemTime::now(),
         }
     }
+
+    /// The moment a record says, timed from now.
+    pub fn at_wall(wall: SystemTime) -> Self {
+        let ago = SystemTime::now().duration_since(wall).unwrap_or_default();
+        Self {
+            at: Instant::now().checked_sub(ago).unwrap_or_else(Instant::now),
+            wall,
+        }
+    }
 }
 
 /// Why the holder is not trying to connect, while it waits on purpose.
@@ -29,6 +38,18 @@ impl Since {
 pub enum Wait {
     /// The gateway refused the login, as it does once the tunnel was removed.
     Refused,
+}
+
+impl Wait {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Refused => "refused",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Self> {
+        [Self::Refused].into_iter().find(|wait| wait.word() == word)
+    }
 }
 
 /// Each phase carries when it was entered.
@@ -51,11 +72,29 @@ pub enum Phase {
 }
 
 impl Phase {
+    pub fn since(&self) -> Since {
+        match *self {
+            Self::Trying { since, .. } | Self::Up { since } | Self::Waiting { since, .. } => since,
+        }
+    }
+
     fn trying() -> Self {
         let since = Since::now();
         Self::Trying {
             since,
             login: since.at,
+        }
+    }
+
+    /// The phase a record shows, entered when it says.
+    pub fn shown(connection: Connection, waiting: Option<Wait>, since: Since) -> Self {
+        match (waiting, connection) {
+            (Some(why), _) => Self::Waiting { why, since },
+            (None, Connection::Connected) => Self::Up { since },
+            (None, _) => Self::Trying {
+                since,
+                login: since.at,
+            },
         }
     }
 }
@@ -192,16 +231,11 @@ mod tests {
 
         // A failing tunnel stays down since the drop, each login timed from
         // its own start.
-        let phase = link.phase;
+        let since = link.phase.since();
         std::thread::sleep(Duration::from_millis(20));
         link.log_in();
         link.down(Some("connect timed out".into()));
-        let (Phase::Trying { since: was, .. }, Phase::Trying { since: now, .. }) =
-            (phase, link.phase)
-        else {
-            panic!("not trying");
-        };
-        assert_eq!(was, now);
+        assert_eq!(link.phase.since(), since);
         assert!(link.latest_login().unwrap() > login);
         assert_eq!(link.attempts, 1);
         assert_eq!(link.last_error.as_deref(), Some("connect timed out"));

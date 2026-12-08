@@ -10,16 +10,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::folder;
+use crate::folder::{self, CRASH, MARKER, one_line};
 
-// Named clear of what the desktop app keeps in the same folder
-// (`browser-host`, `desktop-choices`).
-const MARKER: &str = "helper.running";
-const CRASH: &str = "helper.crash";
 // Rust's own exit status for a panic, so a supervisor's log reads as usual.
 const PANIC_EXIT: i32 = 101;
-// The cause travels in `hello` and `state`; a panic's message can be long.
-const DETAIL_LIMIT: usize = 500;
 
 /// How the run before this one ended.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +40,16 @@ impl LastRun {
             _ => None,
         }
     }
+
+    /// The inverse of [`LastRun::word`] and [`LastRun::detail`].
+    pub fn parse(word: &str, detail: Option<&str>) -> Option<Self> {
+        Some(match word {
+            "first" => Self::First,
+            "clean" => Self::Clean,
+            "unclean" => Self::Unclean(detail.map(String::from)),
+            _ => return None,
+        })
+    }
 }
 
 /// Reads how the last run ended and marks this one started. Read before the
@@ -55,7 +59,7 @@ pub fn begin(dir: &Path) -> Result<LastRun> {
     let last = if dir.join(MARKER).exists() {
         let detail = fs::read_to_string(dir.join(CRASH))
             .ok()
-            .map(|detail| clip(detail.trim()))
+            .map(|detail| one_line(&detail))
             .filter(|detail| !detail.is_empty());
         LastRun::Unclean(detail)
     } else if folder::has_state(dir) {
@@ -77,7 +81,7 @@ pub fn end(dir: &Path) {
 
 /// Keeps why this run is ending abnormally, for the next start to report.
 pub fn record_crash(dir: &Path, detail: &str) {
-    let _ = fs::write(dir.join(CRASH), clip(detail));
+    let _ = fs::write(dir.join(CRASH), one_line(detail));
 }
 
 /// Has a panic anywhere end the process, its message kept for the next start.
@@ -98,16 +102,6 @@ fn describe(info: &PanicHookInfo) -> String {
         Some(at) => format!("panicked at {}:{}: {message}", at.file(), at.line()),
         None => format!("panicked: {message}"),
     }
-}
-
-fn clip(detail: &str) -> String {
-    detail
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(DETAIL_LIMIT)
-        .collect()
 }
 
 #[cfg(test)]

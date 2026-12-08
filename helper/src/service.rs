@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use tokio::signal::unix::{SignalKind, signal};
@@ -19,6 +19,7 @@ use tracing::{info, warn};
 
 use crate::account::Account;
 use crate::folder::{self, Connection, Identity, Outcome, Paired, Request, State};
+use crate::log;
 use crate::marker::{self, LastRun};
 use crate::pair::{self, LOCAL_FAILURE, PairError};
 use crate::server::Machine;
@@ -63,7 +64,7 @@ pub async fn run(dir: &Path) -> Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let busy = Busy::default();
-    let mut service = Service::start(dir, account, busy.clone());
+    let mut service = Service::start(dir, account, busy.clone(), last_run);
     let update = update::restart_due(executable, &busy, UPDATE_CHECK, IDLE_POLL, IDLE_PATIENCE);
     tokio::select! {
         () = service.serve() => {}
@@ -164,17 +165,21 @@ struct Service {
     // The connection, tunnel and fingerprint are read from `held` as it is
     // written.
     state: State,
-    written: Option<State>,
+    written: Option<String>,
 }
 
 impl Service {
-    fn start(dir: &Path, account: Account, busy: Busy) -> Self {
+    fn start(dir: &Path, account: Account, busy: Busy, last_run: LastRun) -> Self {
         let mut state = State {
             connection: Connection::Unpaired,
+            since: SystemTime::now(),
             pairing_id: String::new(),
             pairing: None,
             tunnel_id: String::new(),
             fingerprint: String::new(),
+            link: None,
+            last_run,
+            log: log::path().map(Path::to_path_buf),
         };
         if let Some(id) = Request::abandoned(dir) {
             warn!("A pairing was cut short by the end of an earlier run");
@@ -290,7 +295,16 @@ impl Service {
 
     /// Writes `state` when it changed.
     fn publish(&mut self, connection: Connection) {
+        if connection != self.state.connection {
+            self.state.since = SystemTime::now();
+        }
         self.state.connection = connection;
+        self.state.link = self.held.as_ref().map(|held| held.link.borrow().clone());
+        if let Some(link) = &self.state.link
+            && connection == link.connection()
+        {
+            self.state.since = link.phase.since().wall;
+        }
         self.state.tunnel_id = self
             .held
             .as_ref()
@@ -301,12 +315,13 @@ impl Service {
             .as_ref()
             .map(|held| held.identity.fingerprint())
             .unwrap_or_default();
-        if self.written.as_ref() == Some(&self.state) {
+        let text = self.state.render();
+        if self.written.as_ref() == Some(&text) {
             return;
         }
         // Left unwritten, it is tried again on the next turn of the loop.
-        match self.state.write(&self.dir) {
-            Ok(()) => self.written = Some(self.state.clone()),
+        match State::write(&self.dir, &text) {
+            Ok(()) => self.written = Some(text),
             Err(e) => warn!("Could not write the state: {e:#}"),
         }
     }

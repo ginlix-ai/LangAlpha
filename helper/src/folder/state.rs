@@ -1,0 +1,255 @@
+//! `state`, which the helper writes for the app and for `status`, and reads
+//! back for `status` and `doctor`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use anyhow::Result;
+
+use super::{STATE, field, one_line, put};
+use crate::clock;
+use crate::marker::LastRun;
+use crate::tunnel::{Link, Phase, Since, Wait};
+
+/// How the tunnel stands, as `state=` names it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Connection {
+    Unpaired,
+    Connecting,
+    Connected,
+    /// The gateway refused the tunnel's login, as it does once the tunnel was
+    /// removed.
+    Refused,
+    Stopped,
+}
+
+impl Connection {
+    const ALL: [Self; 5] = [
+        Self::Unpaired,
+        Self::Connecting,
+        Self::Connected,
+        Self::Refused,
+        Self::Stopped,
+    ];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Unpaired => "unpaired",
+            Self::Connecting => "connecting",
+            Self::Connected => "connected",
+            Self::Refused => "refused",
+            Self::Stopped => "stopped",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.word() == word)
+    }
+}
+
+/// How the last pairing asked for went.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    Running,
+    Done,
+    /// With the sentence the person who asked is shown.
+    Failed(String),
+}
+
+/// What the app reads in `state`: the connection, the last pairing asked for
+/// and how it went, and what tells this machine's computer apart. The rest is
+/// for `langalpha-helper status`, which a person runs on the machine.
+#[derive(Clone, Debug, PartialEq)]
+pub struct State {
+    pub connection: Connection,
+    /// When the connection last changed.
+    pub since: SystemTime,
+    pub pairing_id: String,
+    pub pairing: Option<Outcome>,
+    pub tunnel_id: String,
+    pub fingerprint: String,
+    /// How the tunnel held stands; None with none held.
+    pub link: Option<Link>,
+    /// How the run before this one ended.
+    pub last_run: LastRun,
+    /// Where the log goes; None when it goes to a terminal.
+    pub log: Option<PathBuf>,
+}
+
+/// A `state` as a helper wrote it, with which helper.
+#[derive(Debug, PartialEq)]
+pub struct Written {
+    pub state: State,
+    pub pid: u32,
+    pub version: String,
+}
+
+impl State {
+    /// As this process writes it.
+    pub fn render(&self) -> String {
+        self.render_as(std::process::id(), env!("CARGO_PKG_VERSION"))
+    }
+
+    /// Writes `text`, as [`State::render`] made it.
+    pub fn write(dir: &Path, text: &str) -> Result<()> {
+        put(&dir.join(STATE), text)
+    }
+
+    /// Reads the `state` a helper wrote; None with none, or one that cannot
+    /// be read.
+    pub fn read(dir: &Path) -> Option<Written> {
+        Self::parse(&fs::read_to_string(dir.join(STATE)).ok()?)
+    }
+
+    fn render_as(&self, pid: u32, version: &str) -> String {
+        let (pairing, detail) = match &self.pairing {
+            None => ("", ""),
+            Some(Outcome::Running) => ("running", ""),
+            Some(Outcome::Done) => ("done", ""),
+            Some(Outcome::Failed(detail)) => ("failed", detail.as_str()),
+        };
+        let link = self.link.as_ref();
+        let last_error = link.and_then(|link| link.last_error.as_deref());
+        let waiting = link.and_then(Link::waiting).map_or("", Wait::word);
+        let log = self.log.as_ref().map(|log| log.display().to_string());
+        // `supersedes` tells the app a pairing asked of a paired folder keeps
+        // the old pairing until the new one lands and then tells the gateway
+        // it was superseded, so the app need not take the folder down first.
+        format!(
+            "state={}\npairing_id={}\npairing={pairing}\npairing_detail={}\n\
+             tunnel_id={}\nfingerprint={}\nsupersedes=1\npid={pid}\nversion={version}\n\
+             since={}\nattempts={}\nlast_error={}\nwaiting={waiting}\nlast_run={}\n\
+             last_run_detail={}\nlog={}\n",
+            self.connection.word(),
+            self.pairing_id,
+            one_line(detail),
+            self.tunnel_id,
+            self.fingerprint,
+            clock::iso(self.since),
+            link.map_or(0, |link| link.attempts),
+            one_line(last_error.unwrap_or_default()),
+            self.last_run.word(),
+            one_line(self.last_run.detail().unwrap_or_default()),
+            one_line(&log.unwrap_or_default()),
+        )
+    }
+
+    /// The inverse of [`State::render`].
+    fn parse(text: &str) -> Option<Written> {
+        let get = |name| field(text, name);
+        let connection = Connection::parse(get("state")?)?;
+        let since = clock::parse_iso(get("since")?)?;
+        let pairing = match get("pairing") {
+            None => None,
+            Some("running") => Some(Outcome::Running),
+            Some("done") => Some(Outcome::Done),
+            Some("failed") => Some(Outcome::Failed(
+                get("pairing_detail").unwrap_or_default().into(),
+            )),
+            Some(_) => return None,
+        };
+        let waiting = match get("waiting") {
+            None => None,
+            Some(word) => Some(Wait::parse(word)?),
+        };
+        let attempts = get("attempts").map_or(Some(0), |n| n.parse().ok())?;
+        let last_error = get("last_error").map(String::from);
+        let tunnel_id = get("tunnel_id").unwrap_or_default();
+        let held =
+            !tunnel_id.is_empty() || attempts > 0 || last_error.is_some() || waiting.is_some();
+        let link = held.then(|| Link {
+            phase: Phase::shown(connection, waiting, Since::at_wall(since)),
+            attempts,
+            last_error,
+        });
+        let state = Self {
+            connection,
+            since,
+            pairing_id: get("pairing_id").unwrap_or_default().into(),
+            pairing,
+            tunnel_id: tunnel_id.into(),
+            fingerprint: get("fingerprint").unwrap_or_default().into(),
+            link,
+            last_run: LastRun::parse(get("last_run")?, get("last_run_detail"))?,
+            log: get("log").map(PathBuf::from),
+        };
+        Some(Written {
+            state,
+            pid: get("pid")?.parse().ok()?,
+            version: get("version").unwrap_or_default().into(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FINGERPRINT: &str = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU";
+    const PAIRING_ID: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+    const STATE_EXAMPLE: &str = include_str!("../../contract/state");
+    const FAILED_EXAMPLE: &str = include_str!("../../contract/state-failed");
+
+    fn since() -> SystemTime {
+        clock::parse_iso("2026-12-08T13:50:02Z").unwrap()
+    }
+
+    #[test]
+    fn renders_the_state_the_app_reads() {
+        let state = State {
+            connection: Connection::Connected,
+            since: since(),
+            pairing_id: PAIRING_ID.into(),
+            pairing: Some(Outcome::Done),
+            tunnel_id: "7c9e6679-7425-40de-944b-e07fc1f90ae7".into(),
+            fingerprint: FINGERPRINT.into(),
+            link: Some(Link {
+                phase: Phase::Up {
+                    since: Since::at_wall(since()),
+                },
+                attempts: 3,
+                last_error: Some("connect to tunnel.example.com:2022 timed out".into()),
+            }),
+            last_run: LastRun::Clean,
+            log: Some("/Users/a/Library/Logs/LangAlpha/helper.log".into()),
+        };
+        assert_eq!(state.render_as(4242, "0.2.0"), STATE_EXAMPLE);
+    }
+
+    #[test]
+    fn renders_a_failed_pairing_the_app_reads() {
+        let state = State {
+            connection: Connection::Unpaired,
+            since: since(),
+            pairing_id: PAIRING_ID.into(),
+            pairing: Some(Outcome::Failed(
+                "That pairing command has expired.\nStart again from LangAlpha.".into(),
+            )),
+            tunnel_id: String::new(),
+            fingerprint: FINGERPRINT.into(),
+            link: None,
+            last_run: LastRun::Unclean(Some("panicked at src/tunnel.rs:212:\n no forward".into())),
+            log: Some("/Users/a/Library/Logs/LangAlpha/helper.log".into()),
+        };
+        assert_eq!(state.render_as(4242, "0.2.0"), FAILED_EXAMPLE);
+    }
+
+    #[test]
+    fn reads_back_what_it_wrote() {
+        for example in [STATE_EXAMPLE, FAILED_EXAMPLE] {
+            let written = State::parse(example).expect(example);
+            assert_eq!((written.pid, written.version.as_str()), (4242, "0.2.0"));
+            assert_eq!(written.state.render_as(4242, "0.2.0"), example);
+        }
+        let waiting = State::parse(&STATE_EXAMPLE.replace("waiting=", "waiting=refused")).unwrap();
+        assert_eq!(
+            waiting.state.link.and_then(|link| link.waiting()),
+            Some(Wait::Refused)
+        );
+        assert_eq!(
+            State::parse("state=gone\nsince=2026-12-08T13:50:02Z\n"),
+            None
+        );
+    }
+}
