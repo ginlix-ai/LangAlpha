@@ -294,6 +294,10 @@ src.server.pack_api.connectors.Preset.exclusive_connection: field #5 bool = Fals
 src.server.pack_api.connectors.Preset.label: required field #2 str
 src.server.pack_api.connectors.Preset.name: required field #1 str
 src.server.pack_api.connectors.Preset.url: required field #3 str
+src.server.pack_api.connectors.ReopenableFrame: protocol
+src.server.pack_api.connectors.ReopenableFrame.audit: implement method def (self, machine: str, status: int) -> None
+src.server.pack_api.connectors.ReopenableFrame.claim: implement method async def (self) -> None
+src.server.pack_api.connectors.ReopenableFrame.reopen: implement method async def (self) -> None
 src.server.pack_api.db: module
 src.server.pack_api.db.SafeJson: class
 src.server.pack_api.db.UpdateQueryBuilder: class

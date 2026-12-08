@@ -12,6 +12,7 @@ from src.server.services.connector_families import GovernedFrame as GovernedFram
 from src.server.services.connector_families import Group as Group
 from src.server.services.connector_families import Level as Level
 from src.server.services.connector_families import Preset as Preset
+from src.server.services.connector_families import ReopenableFrame as ReopenableFrame
 
 __all__ = [
     "ApprovalScheme",
@@ -21,4 +22,5 @@ __all__ = [
     "Group",
     "Level",
     "Preset",
+    "ReopenableFrame",
 ]

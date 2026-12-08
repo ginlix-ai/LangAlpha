@@ -295,6 +295,81 @@ async def claim_dispatch(attempt_id: str) -> str | None:
             return str(row["attempt_id"]) if row else None
 
 
+async def reopen_dispatch(attempt_id: str) -> str | None:
+    """Hand back a claimed dispatch whose frame the vendor answered by asking
+    for input: the attempt's status after, or None if there was none to hand
+    back.
+
+    The vendor ran nothing for that frame, so the attempt is again one whose
+    frame has not left: its continuation claims the dispatch as the frame
+    that can run, and a second copy of that one is refused as any is. A
+    refusal that waited on the frame (``_AWAITS_DISPATCH``: the connection
+    changed, or orders like it started asking, while it was out) lands here
+    instead, since the attempt is now known to have run nothing.
+    """
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                UPDATE order_attempts
+                   SET dispatched_at = CASE WHEN failure->>'code' = ANY(%(held)s)
+                                            THEN dispatched_at END,
+                       status = CASE WHEN failure->>'code' = ANY(%(held)s)
+                                     THEN 'refused' ELSE status END,
+                       completed_at = CASE WHEN failure->>'code' = ANY(%(held)s)
+                                           THEN NOW() ELSE completed_at END,
+                       updated_at = NOW()
+                 WHERE attempt_id = %(attempt_id)s
+                   AND status = 'submitting'
+                   AND dispatched_at IS NOT NULL
+                RETURNING status
+                """,
+                {"held": list(_AWAITS_DISPATCH), "attempt_id": attempt_id},
+            )
+            row = await cur.fetchone()
+            return str(row["status"]) if row else None
+
+
+async def _refuse_unsent(
+    cur, failure: dict[str, Any], where: str, params: tuple, waiting: Sequence[str]
+) -> list[str]:
+    """Refuse the attempts ``where`` names that no frame carries, and mark the
+    ones whose frame is out with the vendor; the ids refused.
+
+    A frame that is out may run, so the refusal cannot settle it; but if the
+    vendor answers it with a question, the attempt has run nothing and its
+    continuation would carry the order under what changed. ``reopen_dispatch``
+    reads the mark and refuses it there; any other answer overwrites it.
+
+    One statement, so a hand-back cannot fall between refusing and marking:
+    a row ``reopen_dispatch`` changes under it is read again as that
+    statement left it, refused if it is no longer out and marked if it is.
+    """
+    await cur.execute(
+        f"""
+        UPDATE order_attempts
+           SET status = CASE WHEN dispatched_at IS NULL THEN 'refused' ELSE status END,
+               failure = %s,
+               decided_at = CASE WHEN dispatched_at IS NULL
+                                 THEN COALESCE(decided_at, NOW()) ELSE decided_at END,
+               completed_at = CASE WHEN dispatched_at IS NULL
+                                   THEN NOW() ELSE completed_at END,
+               updated_at = NOW()
+         WHERE {where}
+           AND (status = ANY(%s)
+                OR (status = 'submitting'
+                    AND (dispatched_at IS NULL OR failure IS NULL)))
+        RETURNING attempt_id, status
+        """,
+        (SafeJson(failure), *params, list(waiting)),
+    )
+    return [
+        str(row["attempt_id"])
+        for row in await cur.fetchall()
+        if row["status"] == "refused"
+    ]
+
+
 async def complete_attempt(
     attempt_id: str, outcome: OrderOutcome, result_sha256: str | None = None
 ) -> dict[str, Any] | None:
@@ -425,25 +500,17 @@ async def refuse_attempts_on_connection_change(
     for. Run inside the connection write's transaction: the relay reads the
     bearer before it claims the dispatch, so a bearer from the new login always
     meets a refused row. A dispatched row may be held by the vendor and is
-    reconciliation's to settle.
+    reconciliation's to settle, unless the vendor answers it with a question:
+    it is marked so its hand-back refuses it (``_refuse_unsent``).
     """
     async with conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(
-            """
-            UPDATE order_attempts
-               SET status = 'refused',
-                   failure = %s,
-                   decided_at = COALESCE(decided_at, NOW()),
-                   completed_at = NOW(),
-                   updated_at = NOW()
-             WHERE user_id = %s AND server = %s
-               AND (status IN ('proposed', 'approved')
-                    OR (status = 'submitting' AND dispatched_at IS NULL))
-            RETURNING attempt_id
-            """,
-            (SafeJson(_CONNECTION_CHANGED), user_id, server),
+        refused = await _refuse_unsent(
+            cur,
+            _CONNECTION_CHANGED,
+            "user_id = %s AND server = %s",
+            (user_id, server),
+            ("proposed", "approved"),
         )
-        refused = [str(row["attempt_id"]) for row in await cur.fetchall()]
     if refused:
         logger.info(
             "[ORDERS] user=%s server=%s: connection changed, refused attempts %s",
@@ -460,6 +527,9 @@ _APPROVAL_CHANGED = {
         "proposed, so it was not sent; propose it again"
     ),
 }
+
+# The refusals that wait on a frame out with the vendor (``_refuse_unsent``).
+_AWAITS_DISPATCH = (_CONNECTION_CHANGED["code"], _APPROVAL_CHANGED["code"])
 
 # Salted so the key cannot collide with another per-user lock.
 _APPROVAL_LOCK_KEY_PREFIX = "orders:approval:"
@@ -531,25 +601,14 @@ async def refuse_unasked_attempts(
     """
     async with conn.cursor(row_factory=dict_row) as cur:
         await _lock_order_approval(cur, user_id)
-        await cur.execute(
-            """
-            UPDATE order_attempts
-               SET status = 'refused',
-                   failure = %s,
-                   decided_at = COALESCE(decided_at, NOW()),
-                   completed_at = NOW(),
-                   updated_at = NOW()
-             WHERE user_id = %s
-               AND NOT approval_required
-               AND mode = ANY(%s)
-               AND (%s::text IS NULL OR server = %s)
-               AND (status = 'approved'
-                    OR (status = 'submitting' AND dispatched_at IS NULL))
-            RETURNING attempt_id
-            """,
-            (SafeJson(_APPROVAL_CHANGED), user_id, list(modes), server, server),
+        refused = await _refuse_unsent(
+            cur,
+            _APPROVAL_CHANGED,
+            "user_id = %s AND NOT approval_required AND mode = ANY(%s)"
+            " AND (%s::text IS NULL OR server = %s)",
+            (user_id, list(modes), server, server),
+            ("approved",),
         )
-        refused = [str(row["attempt_id"]) for row in await cur.fetchall()]
     if refused:
         logger.info(
             "[ORDERS] user=%s server=%s: approval turned on, refused attempts %s",
