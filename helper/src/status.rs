@@ -133,17 +133,16 @@ mod tests {
     fn says_a_helper_waits_on_purpose() {
         let link = Link {
             phase: Phase::Waiting {
-                why: Wait::Refused,
+                why: Wait::Asleep,
                 since: Since::now(),
             },
             ..Link::default()
         };
         let now = clock::parse_iso("2026-12-08T13:51:02Z").unwrap();
-        let tunnel = &lines(&written(Connection::Refused, Some(link)), None, now)[1].1;
+        let tunnel = &lines(&written(Connection::Connecting, Some(link)), None, now)[1].1;
         assert_eq!(
             tunnel,
-            "refused by the gateway since 2026-12-08T13:50:02Z (1m00s ago); \
-             this machine may have been removed"
+            "not connecting while asleep since 2026-12-08T13:50:02Z (1m00s ago)"
         );
     }
 }

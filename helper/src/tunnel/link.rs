@@ -36,19 +36,28 @@ impl Since {
 /// Why the holder is not trying to connect, while it waits on purpose.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Wait {
+    Asleep,
+    Stopping,
     /// The gateway refused the login, as it does once the tunnel was removed.
     Refused,
+    /// The deployment said it removed this machine.
+    Removed,
 }
 
 impl Wait {
     pub fn word(self) -> &'static str {
         match self {
+            Self::Asleep => "asleep",
+            Self::Stopping => "stopping",
             Self::Refused => "refused",
+            Self::Removed => "removed",
         }
     }
 
     pub fn parse(word: &str) -> Option<Self> {
-        [Self::Refused].into_iter().find(|wait| wait.word() == word)
+        [Self::Asleep, Self::Stopping, Self::Refused, Self::Removed]
+            .into_iter()
+            .find(|wait| wait.word() == word)
     }
 }
 
@@ -121,9 +130,14 @@ impl Link {
     pub fn connection(&self) -> Connection {
         match self.phase {
             Phase::Up { .. } => Connection::Connected,
-            Phase::Trying { .. } => Connection::Connecting,
+            Phase::Trying { .. }
+            | Phase::Waiting {
+                why: Wait::Asleep | Wait::Stopping,
+                ..
+            } => Connection::Connecting,
             Phase::Waiting {
-                why: Wait::Refused, ..
+                why: Wait::Refused | Wait::Removed,
+                ..
             } => Connection::Refused,
         }
     }
@@ -245,8 +259,14 @@ mod tests {
     fn waits_on_purpose_without_failing() {
         let mut link = Link::default();
         link.log_in();
-        link.wait(Wait::Refused);
+        link.up();
+        link.wait(Wait::Asleep);
         assert_eq!(link.latest_login(), None);
+        assert_eq!(link.connection(), Connection::Connecting);
+        assert_eq!((link.attempts, link.last_error.as_deref()), (0, None));
+
+        link.log_in();
+        link.wait(Wait::Refused);
         assert_eq!(link.connection(), Connection::Refused);
         assert_eq!(link.attempts, 1, "a refused login is counted");
     }

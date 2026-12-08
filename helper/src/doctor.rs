@@ -4,6 +4,7 @@
 //! failure report. Only a person running `doctor` sees the notes beside them,
 //! which may name hosts and addresses.
 
+use std::borrow::Cow;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::Result;
 use russh::client;
 use russh::keys::PublicKey;
+use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 
 use crate::folder::{Connection, Paired, State};
@@ -27,19 +29,23 @@ const WITHIN: Duration = Duration::from_secs(10);
 // header's whole seconds and the time in flight.
 const SKEW_LIMIT: Duration = Duration::from_secs(60);
 
-#[derive(Clone, Debug, PartialEq)]
+/// One check, as `diagnostics` and the failure report carry it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Check {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
+    pub ok: bool,
     /// The failure's kind; None when the check passed.
     pub failure: Option<String>,
-    /// For a person: what was found or tried.
+    /// For a person: what was found or tried. Never sent.
+    #[serde(skip)]
     pub note: String,
 }
 
 impl Check {
     fn ok(name: &'static str, note: impl Into<String>) -> Self {
         Self {
-            name,
+            name: name.into(),
+            ok: true,
             failure: None,
             note: note.into(),
         }
@@ -47,14 +53,15 @@ impl Check {
 
     fn failed(name: &'static str, failure: impl Into<String>, note: impl Into<String>) -> Self {
         Self {
-            name,
+            name: name.into(),
+            ok: false,
             failure: Some(failure.into()),
             note: note.into(),
         }
     }
 
     pub fn passed(&self) -> bool {
-        self.failure.is_none()
+        self.ok
     }
 }
 
@@ -78,9 +85,10 @@ impl Target {
     }
 }
 
-/// Who answers for the folder's service: a person's `doctor` asks the
-/// folder.
+/// Who answers for the folder's service: this process, which knows how it
+/// was started, or a person's `doctor`, which asks the folder.
 pub enum Serving<'a> {
+    Here,
     Folder(&'a Path),
 }
 
@@ -296,6 +304,12 @@ fn clock_check(there: SystemTime, here: SystemTime) -> Check {
 
 fn service(serving: Serving) -> Check {
     match serving {
+        Serving::Here if supervised() => Check::ok("service", "started by the service manager"),
+        Serving::Here => Check::failed(
+            "service",
+            "missing",
+            "started by hand; nothing restarts it if it stops",
+        ),
         Serving::Folder(dir) => match running(dir) {
             Some(pid) => Check::ok(
                 "service",
@@ -304,6 +318,16 @@ fn service(serving: Serving) -> Check {
             None => Check::failed("service", "missing", "no helper is running for this folder"),
         },
     }
+}
+
+/// Whether a service manager started this process and will restart it:
+/// launchd started it as a job, which names its label, or systemd set the
+/// unit's invocation id. A process a shell left behind also has launchd for
+/// its parent, but a label of `0` or none.
+fn supervised() -> bool {
+    let launchd = unsafe { libc::getppid() } == 1
+        && std::env::var("XPC_SERVICE_NAME").is_ok_and(|label| !label.is_empty() && label != "0");
+    launchd || std::env::var_os("INVOCATION_ID").is_some()
 }
 
 /// The pid of the helper serving `dir`, read from its `state`, if it runs.
@@ -423,7 +447,7 @@ mod tests {
     async fn checks_the_gateway_the_pairing_pinned() -> Result<()> {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let target = gateway(key.clone(), key.public_key().clone()).await?;
-        let checks = run(Some(&target), Serving::Folder(Path::new("/nonexistent"))).await;
+        let checks = run(Some(&target), Serving::Here).await;
         let named = |name| checks.iter().find(|c| c.name == name).cloned();
         assert!(named("dns_gateway").is_some_and(|c| c.passed()));
         assert!(named("tcp_gateway").is_some_and(|c| c.passed()));
@@ -438,7 +462,7 @@ mod tests {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let other = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let target = gateway(key, other.public_key().clone()).await?;
-        let checks = run(Some(&target), Serving::Folder(Path::new("/nonexistent"))).await;
+        let checks = run(Some(&target), Serving::Here).await;
         let host_key = checks.iter().find(|c| c.name == "gateway_host_key");
         assert_eq!(
             host_key.and_then(|c| c.failure.as_deref()),
@@ -459,8 +483,8 @@ mod tests {
             pin: key.public_key().clone(),
             api: None,
         };
-        let checks = run(Some(&target), Serving::Folder(Path::new("/nonexistent"))).await;
-        let names: Vec<_> = checks.iter().map(|c| c.name).collect();
+        let checks = run(Some(&target), Serving::Here).await;
+        let names: Vec<&str> = checks.iter().map(|c| c.name.as_ref()).collect();
         assert_eq!(&names[..2], ["dns_gateway", "tcp_gateway"]);
         assert_eq!(checks[1].failure.as_deref(), Some("refused"));
         assert!(!names.contains(&"gateway_host_key"));

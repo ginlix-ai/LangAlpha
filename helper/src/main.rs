@@ -10,6 +10,7 @@
 mod account;
 mod address;
 mod clock;
+mod control;
 mod desktop;
 mod doctor;
 #[cfg(test)]
@@ -21,6 +22,7 @@ mod log;
 mod login_env;
 mod marker;
 mod pair;
+mod power;
 mod process;
 mod server;
 mod service;

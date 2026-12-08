@@ -1,7 +1,8 @@
-//! A gateway on loopback for the tests: it shows its host key, takes the
-//! tunnel's login with the tunnel's key, answers what a login runs, and says
-//! what it saw.
+//! A gateway on loopback for the tests: it takes the tunnel's login with the
+//! tunnel's key, grants the forward and the control channel as the real one
+//! does, answers what a login runs, and says what it saw.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,9 +10,11 @@ use anyhow::Result;
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
 use russh::server::{self, Auth, Msg, Session};
 use russh::{Channel, ChannelId, MethodKind, MethodSet};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
+use crate::control::SUBSYSTEM;
 use crate::doctor::Target;
 use crate::folder::Paired;
 
@@ -21,6 +24,9 @@ pub const TUNNEL: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 #[derive(Debug)]
 pub enum Seen {
     Login,
+    /// A control channel opened, with a way to write to the helper.
+    Control(mpsc::UnboundedSender<String>),
+    Line(serde_json::Value),
     Ran(String),
 }
 
@@ -29,6 +35,10 @@ pub struct FakeGateway {
     pub host_key: PrivateKey,
     /// The key the tunnel logs in with.
     pub tunnel_key: PublicKey,
+    pub refuses_control: bool,
+    /// Never answers the control channel's request, as a gateway gone
+    /// unresponsive would not.
+    pub stalls_control: bool,
     /// The exit status of what a login runs.
     pub answer: u32,
     /// What it negotiates.
@@ -40,6 +50,8 @@ pub struct Listening {
     pub port: u16,
     pub host_key: PublicKey,
     pub seen: mpsc::UnboundedReceiver<Seen>,
+    /// One for each control channel the helper ended.
+    pub closed: mpsc::UnboundedReceiver<()>,
 }
 
 impl FakeGateway {
@@ -47,6 +59,8 @@ impl FakeGateway {
         Self {
             host_key: PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap(),
             tunnel_key,
+            refuses_control: false,
+            stalls_control: false,
             answer: 0,
             preferred: russh::Preferred::default(),
         }
@@ -63,13 +77,23 @@ impl FakeGateway {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         let (seen, events) = mpsc::unbounded_channel();
-        let (tunnel_key, answer) = (self.tunnel_key, self.answer);
+        let (closed, closes) = mpsc::unbounded_channel();
+        let (tunnel_key, refuses_control, stalls_control, answer) = (
+            self.tunnel_key,
+            self.refuses_control,
+            self.stalls_control,
+            self.answer,
+        );
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let handler = Handler {
                     tunnel_key: tunnel_key.clone(),
+                    refuses_control,
+                    stalls_control,
                     answer,
                     seen: seen.clone(),
+                    closed: closed.clone(),
+                    sessions: HashMap::new(),
                 };
                 let config = config.clone();
                 tokio::spawn(async move {
@@ -83,6 +107,7 @@ impl FakeGateway {
             port,
             host_key,
             seen: events,
+            closed: closes,
         })
     }
 }
@@ -117,12 +142,33 @@ impl Listening {
             .expect("the gateway saw nothing more")
             .expect("the gateway stopped")
     }
+
+    /// The next line the helper said, which is of type `kind`.
+    pub async fn line(&mut self, kind: &str) -> serde_json::Value {
+        match self.next().await {
+            Seen::Line(line) if line["type"] == kind => line,
+            other => panic!("wanted {kind}, the gateway saw {other:?}"),
+        }
+    }
+
+    /// A login and its control channel, and a way to write to the helper.
+    pub async fn login(&mut self) -> mpsc::UnboundedSender<String> {
+        assert!(matches!(self.next().await, Seen::Login));
+        match self.next().await {
+            Seen::Control(to_helper) => to_helper,
+            other => panic!("wanted a control channel, the gateway saw {other:?}"),
+        }
+    }
 }
 
 struct Handler {
     tunnel_key: PublicKey,
+    refuses_control: bool,
+    stalls_control: bool,
     answer: u32,
     seen: mpsc::UnboundedSender<Seen>,
+    closed: mpsc::UnboundedSender<()>,
+    sessions: HashMap<ChannelId, Channel<Msg>>,
 }
 
 impl server::Handler for Handler {
@@ -146,13 +192,18 @@ impl server::Handler for Handler {
         Ok(auth)
     }
 
+    async fn tcpip_forward(&mut self, _: &str, _: &mut u32, _: &mut Session) -> Result<bool> {
+        Ok(true)
+    }
+
     async fn channel_open_session(
         &mut self,
-        _: Channel<Msg>,
+        channel: Channel<Msg>,
         reply: server::ChannelOpenHandle,
         _: &mut Session,
     ) -> Result<()> {
         reply.accept().await;
+        self.sessions.insert(channel.id(), channel);
         Ok(())
     }
 
@@ -167,6 +218,43 @@ impl server::Handler for Handler {
         session.channel_success(id)?;
         session.exit_status_request(id, self.answer)?;
         session.close(id)?;
+        Ok(())
+    }
+
+    async fn subsystem_request(
+        &mut self,
+        id: ChannelId,
+        name: &str,
+        session: &mut Session,
+    ) -> Result<()> {
+        if self.stalls_control {
+            return Ok(());
+        }
+        let channel = self.sessions.remove(&id);
+        let Some(channel) = channel.filter(|_| !self.refuses_control && name == SUBSYSTEM) else {
+            session.channel_failure(id)?;
+            return Ok(());
+        };
+        session.channel_success(id)?;
+        let (read, mut write) = tokio::io::split(channel.into_stream());
+        let (to_helper, mut lines_out) = mpsc::unbounded_channel::<String>();
+        self.seen.send(Seen::Control(to_helper))?;
+        tokio::spawn(async move {
+            while let Some(line) = lines_out.recv().await {
+                let sent = write.write_all(format!("{line}\n").as_bytes()).await;
+                if sent.is_err() || write.flush().await.is_err() {
+                    return;
+                }
+            }
+        });
+        let (seen, closed) = (self.seen.clone(), self.closed.clone());
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(read).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = seen.send(Seen::Line(serde_json::from_str(&line).unwrap()));
+            }
+            let _ = closed.send(());
+        });
         Ok(())
     }
 }

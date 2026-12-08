@@ -242,10 +242,10 @@ mod tests {
             assert_eq!((written.pid, written.version.as_str()), (4242, "0.2.0"));
             assert_eq!(written.state.render_as(4242, "0.2.0"), example);
         }
-        let waiting = State::parse(&STATE_EXAMPLE.replace("waiting=", "waiting=refused")).unwrap();
+        let waiting = State::parse(&STATE_EXAMPLE.replace("waiting=", "waiting=asleep")).unwrap();
         assert_eq!(
             waiting.state.link.and_then(|link| link.waiting()),
-            Some(Wait::Refused)
+            Some(Wait::Asleep)
         );
         assert_eq!(
             State::parse("state=gone\nsince=2026-12-08T13:50:02Z\n"),

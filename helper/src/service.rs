@@ -22,6 +22,7 @@ use crate::folder::{self, Connection, Identity, Outcome, Paired, Request, State}
 use crate::log;
 use crate::marker::{self, LastRun};
 use crate::pair::{self, LOCAL_FAILURE, PairError};
+use crate::power::{self, Power, Shared, StopCause};
 use crate::server::Machine;
 use crate::tunnel::{self, Gateway, Link};
 use crate::update::{self, Busy, Executable, Hold};
@@ -45,6 +46,8 @@ const OUTCOME_SEEN: Duration = Duration::from_secs(5);
 // seconds the app waits for one (the desktop's `timing.pair`), with room to
 // tell the deployment it stopped and to write the outcome for the app to read.
 const PAIRING_DEADLINE: Duration = Duration::from_secs(80);
+// How long a stop waits for the tunnel to say `stopping` and close.
+const FAREWELL_WAIT: Duration = Duration::from_secs(5);
 
 /// Serves the folder until told to stop, or until an update replaced this
 /// helper.
@@ -64,29 +67,54 @@ pub async fn run(dir: &Path) -> Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let busy = Busy::default();
-    let mut service = Service::start(dir, account, busy.clone(), last_run);
+    let shared = Arc::new(Shared::new(last_run.clone()));
+    power::start(shared.clone());
+    let mut service = Service::start(dir, account, busy.clone(), last_run, shared.clone());
     let update = update::restart_due(executable, &busy, UPDATE_CHECK, IDLE_POLL, IDLE_PATIENCE);
-    tokio::select! {
-        () = service.serve() => {}
-        _ = terminate.recv() => {}
-        _ = interrupt.recv() => {}
+    let cause = tokio::select! {
+        () = service.serve() => StopCause::Stopped,
+        _ = terminate.recv() => stop_cause().await,
+        _ = interrupt.recv() => StopCause::Stopped,
         () = update => {
-            // Not `stopped`, which tells the app remote control was turned
-            // off. The new helper writes `state` as it starts.
             info!(
                 in_flight = busy.in_flight(),
                 "This helper was updated; exiting for the service manager to start the new one"
             );
-            marker::end(dir);
-            return Ok(());
+            StopCause::Update
         }
+    };
+    // Said before the tunnel closes, so the deployment reads the close as
+    // announced rather than lost.
+    shared.power.send_replace(Power::Stopping(cause));
+    let closing = shared.clone();
+    let _ = tokio::task::spawn_blocking(move || closing.until_down(FAREWELL_WAIT)).await;
+    if cause != StopCause::Update {
+        // The service manager's stop, as when the service is turned off. The
+        // state says so, or it would go on saying the tunnel is up. Not after
+        // an update, where `stopped` would tell the app remote control was
+        // turned off; the new helper writes `state` as it starts.
+        info!(cause = cause.word(), "Stopped");
+        service.publish(Connection::Stopped);
     }
-    // The service manager's stop, as when the service is turned off. The state says so, or it
-    // would go on saying the tunnel is up.
-    info!("Stopped");
-    service.publish(Connection::Stopped);
     marker::end(dir);
     Ok(())
+}
+
+/// Why a stop signal came: the system shutting down, as systemd says while
+/// it stops, or someone stopping the helper.
+async fn stop_cause() -> StopCause {
+    #[cfg(target_os = "linux")]
+    {
+        let asked = tokio::process::Command::new("systemctl")
+            .arg("is-system-running")
+            .output();
+        if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(1), asked).await
+            && String::from_utf8_lossy(&out.stdout).trim() == "stopping"
+        {
+            return StopCause::Shutdown;
+        }
+    }
+    StopCause::Stopped
 }
 
 /// A tunnel being held, and the pairing it was made from. Dropping it lets
@@ -100,8 +128,15 @@ struct Held {
 }
 
 impl Held {
-    fn start(paired: Paired, identity: Arc<Identity>, dir: &Path, busy: &Busy) -> Result<Self> {
-        let gateway = Arc::new(Gateway::new(&paired, identity.tunnel_key.clone())?);
+    fn start(
+        paired: Paired,
+        identity: Arc<Identity>,
+        dir: &Path,
+        busy: &Busy,
+        shared: &Arc<Shared>,
+    ) -> Result<Self> {
+        let key = identity.tunnel_key.clone();
+        let gateway = Arc::new(Gateway::new(&paired, key, shared.clone())?);
         let machine = Machine::new(
             identity.account.clone(),
             identity.host_key.clone(),
@@ -160,6 +195,7 @@ struct Service {
     dir: PathBuf,
     account: Account,
     busy: Busy,
+    shared: Arc<Shared>,
     held: Option<Held>,
     staged: Option<Staged>,
     // The connection, tunnel and fingerprint are read from `held` as it is
@@ -169,7 +205,13 @@ struct Service {
 }
 
 impl Service {
-    fn start(dir: &Path, account: Account, busy: Busy, last_run: LastRun) -> Self {
+    fn start(
+        dir: &Path,
+        account: Account,
+        busy: Busy,
+        last_run: LastRun,
+        shared: Arc<Shared>,
+    ) -> Self {
         let mut state = State {
             connection: Connection::Unpaired,
             since: SystemTime::now(),
@@ -188,7 +230,9 @@ impl Service {
         }
         let held = Identity::load(dir).and_then(|loaded| {
             loaded
-                .map(|(identity, paired)| Held::start(paired, Arc::new(identity), dir, &busy))
+                .map(|(identity, paired)| {
+                    Held::start(paired, Arc::new(identity), dir, &busy, &shared)
+                })
                 .transpose()
         });
         let held = held.unwrap_or_else(|e| {
@@ -199,6 +243,7 @@ impl Service {
             dir: dir.to_path_buf(),
             account,
             busy,
+            shared,
             held,
             staged: None,
             state,
@@ -249,8 +294,9 @@ impl Service {
                     Instant::now() + PAIRING_DEADLINE.saturating_sub(Request::waited(&self.dir));
                 let busy = self.busy.clone();
                 let hold = busy.hold();
+                let shared = self.shared.clone();
                 let task = tokio::spawn(async move {
-                    pair_with(&url, staged, account, deadline, &dir, &busy).await
+                    pair_with(&url, staged, account, deadline, &dir, &busy, &shared).await
                 });
                 Some((id, task, hold))
             }
@@ -342,6 +388,7 @@ async fn pair_with(
     deadline: Instant,
     dir: &Path,
     busy: &Busy,
+    shared: &Arc<Shared>,
 ) -> Attempt {
     // Kept staged keys stay kept until a try shows they are another account's.
     let account_key = match pair::account_key(url, deadline).await {
@@ -364,7 +411,7 @@ async fn pair_with(
     let offer = pair::offer(url, &identity, account_key.clone(), deadline)
         .await
         .map_err(|e| (e, keep()))?;
-    let held = match Held::start(offer.paired.clone(), identity.clone(), dir, busy) {
+    let held = match Held::start(offer.paired.clone(), identity.clone(), dir, busy, shared) {
         Ok(held) => held,
         Err(e) => return Err((offer.stop(PairError::Local(e)).await, keep())),
     };
