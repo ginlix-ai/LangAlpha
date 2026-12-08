@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -19,8 +20,11 @@ __all__ = [
     "CLIENT_INFO_META",
     "JsonRpcRejected",
     "CanonicalRequest",
+    "answers",
+    "asks_for_input",
     "canonicalize_request",
     "editable_frame",
+    "is_response",
     "is_tool_error",
     "reframed",
     "tool_result",
@@ -37,7 +41,9 @@ class JsonRpcRejected(ValueError):
 @dataclass(frozen=True)
 class CanonicalRequest:
     body: bytes
-    method: str
+    # None for a response: the client answering a request the server made of
+    # it (``_canonical_response``), which runs nothing.
+    method: str | None
     tool_name: str | None  # params.name when method == "tools/call"
     is_notification: bool
     # params.arguments when method == "tools/call". Kept because the order
@@ -85,7 +91,10 @@ def canonicalize_request(
         raise JsonRpcRejected("JSON-RPC body must be a single object")
     if parsed.get("jsonrpc") != "2.0":
         raise JsonRpcRejected('JSON-RPC body must declare "jsonrpc": "2.0"')
+    _refuse_respellings(parsed, _FRAME_KEYS)
 
+    if is_response(parsed):
+        return _canonical_response(parsed)
     method = parsed.get("method")
     if not isinstance(method, str) or not method:
         raise JsonRpcRejected("JSON-RPC body must carry a string method")
@@ -96,6 +105,7 @@ def canonicalize_request(
         params = parsed.get("params")
         if not isinstance(params, dict):
             raise JsonRpcRejected("tools/call requires an object params")
+        _refuse_respellings(params, _CALL_KEYS)
         name = params.get("name")
         if not isinstance(name, str) or not name:
             raise JsonRpcRejected("tools/call requires a string params.name")
@@ -109,6 +119,51 @@ def canonicalize_request(
         tool_name=tool_name,
         is_notification="id" not in parsed,
         arguments=arguments,
+        frame=parsed,
+    )
+
+
+_FRAME_KEYS = frozenset({"jsonrpc", "id", "method", "params", "result", "error"})
+_RESPONSE_KEYS = frozenset({"jsonrpc", "id", "result", "error"})
+_CALL_KEYS = frozenset({"name", "arguments", "_meta"})
+
+
+def _refuse_respellings(obj: dict[str, Any], keys: frozenset[str]) -> None:
+    """Refuse a key spelled as one of ``keys`` in another case.
+
+    The checks here read the exact key, while a vendor whose parser matches
+    keys case-insensitively (Go's ``encoding/json``) reads ``Method`` or
+    ``Name`` as the field itself: a frame the relay judged as one thing
+    would run as another.
+    """
+    for key in obj:
+        if key not in keys and key.casefold() in keys:
+            raise JsonRpcRejected(f"JSON-RPC key {key!r} respells a reserved one")
+
+
+def _canonical_response(parsed: dict[str, Any]) -> CanonicalRequest:
+    """The client answering a request the server made of it mid-call.
+
+    A server on a session-era revision (2025-11-25 and earlier) asks its
+    questions as requests on the call's own stream, elicitation the one a
+    brokerage sends to confirm an order, and the client posts its answer as a
+    response frame. That frame runs nothing on the server: it has no method,
+    so every check keyed on one (the tool policy, the order gate, a
+    built-in's method list) passes it by or refuses it as it would any method
+    it does not name.
+    """
+    if extra := sorted(set(parsed) - _RESPONSE_KEYS):
+        raise JsonRpcRejected(f"a JSON-RPC response carries no {extra[0]!r}")
+    request_id = parsed.get("id")
+    if isinstance(request_id, bool) or not isinstance(request_id, (str, int)):
+        raise JsonRpcRejected("a JSON-RPC response must carry a string or number id")
+    if ("result" in parsed) == ("error" in parsed):
+        raise JsonRpcRejected("a JSON-RPC response carries exactly one of result and error")
+    return CanonicalRequest(
+        body=_serialised(parsed),
+        method=None,
+        tool_name=None,
+        is_notification=False,
         frame=parsed,
     )
 
@@ -176,18 +231,77 @@ def with_client(
     return reframed(canonical, frame)
 
 
-def _reply_result(body: bytes) -> Any:
-    """The last ``result`` in a reply, SSE-framed or not; None without one."""
+def is_response(message: Any) -> bool:
+    """Whether a JSON-RPC message answers a request (a result or an error)
+    rather than making one."""
+    return (
+        isinstance(message, dict)
+        and "method" not in message
+        and ("result" in message or "error" in message)
+    )
+
+
+_SSE_LINE_END = re.compile(r"\r\n|\r|\n")
+
+
+def _messages(body: bytes) -> list[Any]:
+    """Each JSON message a reply carries, in order: every SSE event's, its
+    ``data:`` lines joined as an SSE reader joins them, or the body's own
+    when it has none."""
     text = body.decode("utf-8", errors="replace")
-    frames = [line[5:].strip() for line in text.splitlines() if line.startswith("data:")]
-    for raw in reversed(frames or [text]):
+    payloads: list[str] = []
+    data: list[str] = []
+    framed = False
+    for line in _SSE_LINE_END.split(text):
+        if line == "":
+            if data:
+                payloads.append("\n".join(data))
+            data = []
+        elif line.startswith("data:"):
+            framed = True
+            data.append(line[5:].removeprefix(" "))
+    if data:
+        payloads.append("\n".join(data))
+    messages = []
+    for raw in payloads if framed else [text]:
         try:
-            message = json.loads(raw)
+            messages.append(json.loads(raw))
         except ValueError:
             continue
+    return messages
+
+
+def answers(body: bytes) -> bool:
+    """Whether a reply, or one SSE event of it, holds an answer to a request."""
+    return any(is_response(message) for message in _messages(body))
+
+
+def _reply_result(body: bytes) -> Any:
+    """The last ``result`` in a reply, SSE-framed or not; None without one."""
+    for message in reversed(_messages(body)):
         if isinstance(message, dict) and "result" in message:
             return message["result"]
     return None
+
+
+def asks_for_input(body: bytes, request_id: Any) -> bool:
+    """Whether a reply answers the request ``request_id`` by asking the client
+    for input before the tool runs (a 2026-07-28 ``input_required`` result).
+
+    Such a reply ran nothing: the server runs the tool only when the same
+    call comes again carrying the answers and the reply's ``requestState``.
+    Matched on the id, type included, so no other message on the stream can
+    stand in for the call's own answer.
+    """
+    for message in reversed(_messages(body)):
+        if not is_response(message):
+            continue
+        answer_id = message.get("id")
+        if type(answer_id) is not type(request_id) or answer_id != request_id:
+            continue
+        result = message.get("result")
+        return isinstance(result, dict) and result.get("resultType") == "input_required"
+    return False
 
 
 def is_tool_error(body: bytes) -> bool:
