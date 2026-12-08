@@ -236,13 +236,18 @@ async def test_output_with_no_answer_is_none_and_ships_nothing():
             {"version": None, "units": {"agent-browser": "failed:platform", "chrome-for-testing": "failed:expose"}},
             Outcome.STUCK,
         ),
+        # A wheel pinned for a Python the image does not carry.
+        (
+            {"version": None, "units": {"pyav": "failed:python", "chrome-for-testing": "failed:no-target"}},
+            Outcome.STUCK,
+        ),
         # One failure a retry may clear keeps the doubling clock.
         (
             {"version": None, "units": {"agent-browser": "failed:download", "chrome-for-testing": "failed:no-target"}},
             Outcome.BEHIND,
         ),
     ],
-    ids=["current", "refused", "behind", "failed-at-target", "stuck", "stuck-several", "behind-and-stuck"],
+    ids=["current", "refused", "behind", "failed-at-target", "stuck", "stuck-several", "stuck-python", "behind-and-stuck"],
 )
 async def test_only_a_current_machine_is_stamped(printed, outcome):
     if printed.get("version") == "TARGET":
