@@ -25,7 +25,7 @@ pub use link::{Link, Phase, Since, Wait, update};
 pub(crate) use socket::WriteWatch;
 
 use crate::clock;
-use crate::control;
+use crate::control::{self, SettingsPatch};
 use crate::doctor::Target;
 use crate::folder::Paired;
 use crate::power::{Power, Shared, StopCause};
@@ -54,6 +54,14 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 // A connection that held this long starts the waits between logins over.
 const HELD: Duration = Duration::from_secs(60);
 
+/// What the gateway told of this tunnel's computer, as `settings` carries
+/// it, for the service to keep with the pairing and act on. None is what it
+/// has not told.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Told {
+    pub keep_awake: Option<bool>,
+}
+
 pub struct Gateway {
     host: String,
     port: u16,
@@ -66,6 +74,7 @@ pub struct Gateway {
     shared: Arc<Shared>,
     // What `collect` checks.
     target: Target,
+    told: watch::Sender<Told>,
     // The wake the latest `hello` was said in, so each sleep is said once.
     greeted: AtomicU64,
 }
@@ -159,8 +168,14 @@ impl Gateway {
             superseded: AtomicBool::new(false),
             shared,
             target: Target::of(paired)?,
+            told: watch::Sender::new(Told::default()),
             greeted: AtomicU64::new(0),
         })
+    }
+
+    /// What the gateway told, as it tells it.
+    pub fn told(&self) -> watch::Receiver<Told> {
+        self.told.subscribe()
     }
 
     pub(crate) fn shared(&self) -> &Shared {
@@ -169,6 +184,15 @@ impl Gateway {
 
     pub(crate) fn target(&self) -> Target {
         self.target.clone()
+    }
+
+    /// Takes in what `settings` said.
+    pub(crate) fn hear(&self, patch: SettingsPatch) {
+        self.told.send_if_modified(|told| {
+            let before = told.clone();
+            told.keep_awake = patch.keep_awake.or(told.keep_awake);
+            *told != before
+        });
     }
 
     /// How long the machine slept before a connect made in `power`, said

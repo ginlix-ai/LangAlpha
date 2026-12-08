@@ -186,9 +186,7 @@ pub async fn converse(
                         }
                         asks.push((id, logs));
                     }
-                    Ok(FromGateway::Settings(patch)) => {
-                        info!(keep_awake = patch.keep_awake, "The gateway told the computer's settings");
-                    }
+                    Ok(FromGateway::Settings(patch)) => gateway.hear(patch),
                     Ok(FromGateway::Ack { .. } | FromGateway::Other) => {}
                     Err(_) => warn!("The gateway sent an unreadable control line"),
                 }

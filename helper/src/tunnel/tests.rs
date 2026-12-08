@@ -154,6 +154,23 @@ async fn talks_over_the_control_channel_beside_the_forward() -> Result<()> {
     let tcp = checks.iter().find(|c| c["name"] == "tcp_gateway").unwrap();
     assert_eq!(tcp["ok"], true);
 
+    let mut told = gateway.told();
+    to_helper.send(r#"{"type":"settings","keep_awake":true}"#.into())?;
+    to_helper.send(r#"{"type":"something_new"}"#.into())?;
+    told.changed().await?;
+    assert_eq!(told.borrow_and_update().keep_awake, Some(true));
+    to_helper.send(r#"{"type":"settings"}"#.into())?;
+    // Answered once what came before it was heard.
+    to_helper.send(r#"{"type":"collect","id":"c2","logs":false}"#.into())?;
+    fake.line("diagnostics").await;
+    assert_eq!(
+        *told.borrow(),
+        Told {
+            keep_awake: Some(true)
+        },
+        "a setting left out was changed"
+    );
+
     // Asleep: it says so, closes once heard, and makes nothing until the
     // machine wakes.
     power.send_replace(Power::Sleeping);

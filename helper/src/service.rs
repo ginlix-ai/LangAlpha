@@ -24,7 +24,7 @@ use crate::marker::{self, LastRun};
 use crate::pair::{self, LOCAL_FAILURE, PairError};
 use crate::power::{self, Power, Shared, StopCause};
 use crate::server::Machine;
-use crate::tunnel::{self, Gateway, Link};
+use crate::tunnel::{self, Gateway, Link, Told};
 use crate::update::{self, Busy, Executable, Hold};
 use crate::watchdog;
 
@@ -124,6 +124,7 @@ struct Held {
     identity: Arc<Identity>,
     gateway: Arc<Gateway>,
     link: watch::Receiver<Link>,
+    told: watch::Receiver<Told>,
     task: JoinHandle<()>,
 }
 
@@ -149,6 +150,7 @@ impl Held {
         Ok(Self {
             paired,
             identity,
+            told: gateway.told(),
             gateway,
             link,
             task,
@@ -202,6 +204,8 @@ struct Service {
     // written.
     state: State,
     written: Option<String>,
+    // Whether this machine is kept awake, as last asked of the OS.
+    awake: bool,
 }
 
 impl Service {
@@ -239,7 +243,7 @@ impl Service {
             warn!("This folder's tunnel cannot be held: {e:#}");
             None
         });
-        Self {
+        let mut service = Self {
             dir: dir.to_path_buf(),
             account,
             busy,
@@ -248,7 +252,10 @@ impl Service {
             staged: None,
             state,
             written: None,
-        }
+            awake: false,
+        };
+        service.keep_told();
+        service
     }
 
     async fn serve(&mut self) {
@@ -268,14 +275,68 @@ impl Service {
                 result = finished(&mut pairing) => {
                     if let Some((id, _, hold)) = pairing.take() {
                         self.settle(id, result);
+                        self.keep_told();
                         tokio::spawn(async move {
                             tokio::time::sleep(OUTCOME_SEEN).await;
                             drop(hold);
                         });
                     }
                 }
-                () = changed(&mut self.held) => {}
+                // What the gateway told is not kept while a pairing runs,
+                // which may move a new `paired` in between this reading the
+                // folder's and writing it back, but once it settles.
+                () = changed(&mut self.held) => if pairing.is_none() {
+                    self.keep_told();
+                } else {
+                    self.keep_awake();
+                },
             }
+        }
+    }
+
+    /// Keeps what the held tunnel's gateway told in its `paired`, and acts
+    /// on it.
+    fn keep_told(&mut self) {
+        self.keep_awake();
+        let Some(held) = self.held.as_mut() else {
+            return;
+        };
+        let told = held.told.borrow().clone();
+        let kept = Paired {
+            keep_awake: told.keep_awake.or(held.paired.keep_awake),
+            ..held.paired.clone()
+        };
+        if kept == held.paired {
+            return;
+        }
+        // Written only over this tunnel's own record: the folder may still
+        // hold the one before, until the next start moves this one in.
+        let ours = matches!(Paired::load(&self.dir), Ok(Some(folder)) if folder.tunnel_id == kept.tunnel_id);
+        if ours && let Err(e) = kept.save(&self.dir) {
+            warn!("Could not keep what the gateway told: {e:#}");
+        }
+        held.paired = kept;
+    }
+
+    /// Keeps the machine awake while the held tunnel's computer asks for it,
+    /// and lets it sleep otherwise, a new pairing's included. A tunnel the
+    /// gateway refuses or removed serves no computer, so it keeps nothing
+    /// awake until it is up again.
+    fn keep_awake(&mut self) {
+        let wanted = self.held.as_ref().is_some_and(|held| {
+            let told = held.told.borrow().keep_awake;
+            held.link.borrow().connection() != Connection::Refused
+                && told.or(held.paired.keep_awake).unwrap_or(false)
+        });
+        if wanted == self.awake {
+            return;
+        }
+        match power::keep_awake(wanted) {
+            Ok(()) => {
+                info!(keep_awake = wanted, "Settings applied");
+                self.awake = wanted;
+            }
+            Err(e) => warn!("Could not keep this machine awake: {e:#}"),
         }
     }
 
@@ -440,12 +501,17 @@ async fn finished(pairing: &mut Option<Pairing>) -> Attempt {
     }
 }
 
-/// Until the tunnel held says it stands otherwise; never, with none.
+/// Until the tunnel held says it stands otherwise, or its gateway told
+/// something; never, with none.
 async fn changed(held: &mut Option<Held>) {
-    if let Some(held) = held
-        && held.link.changed().await.is_ok()
-    {
-        return;
+    if let Some(held) = held {
+        let changed = tokio::select! {
+            changed = held.link.changed() => changed,
+            changed = held.told.changed() => changed,
+        };
+        if changed.is_ok() {
+            return;
+        }
     }
     std::future::pending().await
 }

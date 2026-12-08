@@ -1,5 +1,5 @@
 //! What a pairing leaves: the tunnel, the gateway's pin and the deployment's
-//! key line.
+//! key line, with what the gateway told of the computer since.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -27,6 +27,11 @@ pub struct Paired {
     /// where the failure report goes. None for a pairing made before the
     /// helper kept it.
     pub api: Option<String>,
+    /// Whether the computer's owner asked for the machine to be kept awake,
+    /// as the gateway last told it: kept so a restart acts on it before the
+    /// gateway is reached again, and gone with the pairing, so another
+    /// computer never inherits it. None until told.
+    pub keep_awake: Option<bool>,
 }
 
 impl Paired {
@@ -42,6 +47,7 @@ impl Paired {
             gateway_pin: required(answer, "known_hosts")?.into(),
             authorized_key,
             api: None,
+            keep_awake: None,
         };
         // These go into a login and a host name, so nothing else may.
         for (name, value) in [
@@ -79,8 +85,11 @@ impl Paired {
 
     fn parse(text: &str) -> Result<Self> {
         let paired = Self::new(text, required(text, "authorized_key")?.into())?;
-        // Only a convenience: an unusable one means no failure report.
-        Ok(paired.with_api(field(text, "api")))
+        // Only conveniences: an unusable API means no failure report.
+        Ok(Self {
+            keep_awake: field(text, "keep_awake").and_then(|on| on.parse().ok()),
+            ..paired.with_api(field(text, "api"))
+        })
     }
 
     /// With the API at `api`, if it is a URL it can use.
@@ -96,8 +105,11 @@ impl Paired {
             .api
             .as_ref()
             .map_or(String::new(), |api| format!("api={api}\n"));
+        let keep_awake = self
+            .keep_awake
+            .map_or(String::new(), |on| format!("keep_awake={on}\n"));
         format!(
-            "tunnel_id={}\ngateway_host={}\ngateway_port={}\nknown_hosts={}\nauthorized_key={}\n{api}",
+            "tunnel_id={}\ngateway_host={}\ngateway_port={}\nknown_hosts={}\nauthorized_key={}\n{api}{keep_awake}",
             self.tunnel_id,
             self.gateway_host,
             self.gateway_port,
@@ -124,7 +136,7 @@ pub fn usable_api(api: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::folder::tests::key_line;
+    use crate::folder::tests::{key_line, paired};
 
     #[test]
     fn keeps_the_paired_record_whole() -> Result<()> {
@@ -150,6 +162,24 @@ mod tests {
         paired.save(dir.path())?;
         assert_eq!(Paired::load(dir.path())?, Some(paired.clone()));
         assert_eq!(paired.clone().with_api(Some("ftp://x")).api, None);
+        Ok(())
+    }
+
+    #[test]
+    fn keeps_what_the_gateway_told_of_the_computer() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let record = Paired {
+            keep_awake: Some(false),
+            ..paired("7c9e6679-7425-40de-944b-e07fc1f90ae7")?
+        };
+        record.save(dir.path())?;
+        assert_eq!(Paired::load(dir.path())?, Some(record.clone()));
+        let told = Paired {
+            keep_awake: Some(true),
+            ..record.with_api(Some("https://app.example.com/api/v1"))
+        };
+        told.save(dir.path())?;
+        assert_eq!(Paired::load(dir.path())?, Some(told));
         Ok(())
     }
 

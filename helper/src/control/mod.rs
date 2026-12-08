@@ -18,6 +18,7 @@ use russh::client::{self, Handle};
 use russh::{Channel, ChannelMsg};
 
 pub use converse::converse;
+pub use wire::SettingsPatch;
 
 pub const SUBSYSTEM: &str = "langalpha-control";
 // A line longer than this from the gateway ends the channel, and the helper
