@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import asyncssh
 import pytest
@@ -39,6 +39,8 @@ from tests.unit.server.ssh_gateway.gateway_fakes import (
     _Session,
     _until,
 )
+
+_SLEPT = datetime(2026, 12, 8, 14, 0, tzinfo=timezone.utc)
 
 
 class TestOrdering:
@@ -896,10 +898,12 @@ class TestSupersede:
         [
             ({"state": "paired_elsewhere"}, "paired elsewhere"),
             ({"state": "down"}, "not connected"),
+            ({"state": "down", "health": "asleep", "health_since": _SLEPT}, "not connected asleep 1796738400"),
+            ({"state": "unsettled", "health": "asleep", "health_since": _SLEPT}, "not connected asleep 1796738400"),
             ({"state": "unsettled"}, "starting"),
             (None, "not connected"),
         ],
-        ids=["superseded", "down", "gateway-settling", "gone"],
+        ids=["superseded", "down", "asleep", "asleep-gateway-settling", "gateway-settling", "gone"],
     )
     async def test_a_dial_to_a_tunnel_with_none_up_says_why(self, tunnels, row, reason):
         if row is not None:

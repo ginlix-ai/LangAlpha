@@ -1,10 +1,11 @@
 """The SSH machine models of a computer: its key, probe, pairing and details."""
 
 from datetime import datetime
-from typing import Any, List, Literal, Optional
+from typing import Any, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator
 
+from harness.core.sandbox.providers.ssh_errors import TunnelAwayReason
 from src.config.product import get_product
 
 
@@ -206,6 +207,63 @@ class ComputerSSHTunnelRequest(_ScriptForm):
     hostname: str = ""
 
 
+ComputerSSHHealthReason = Union[Literal["connected"], TunnelAwayReason]
+
+
+class ComputerSSHCheck(BaseModel):
+    name: str = Field(description="A fixed check name, as dns_gateway or tcp_gateway")
+    ok: bool
+    failure: Optional[str] = Field(None, description="A fixed failure kind when not ok")
+
+
+class ComputerSSHHealthDetail(BaseModel):
+    """What came with a machine's health: a hello's and its state's fields
+    while connected, an announcement's cause, or a signed report's body."""
+
+    last_run: Optional[str] = Field(
+        None, description="How the helper's previous run ended: clean, unclean or first"
+    )
+    last_run_detail: Optional[str] = Field(None, description="Its panic message, when there was one")
+    wsl: Optional[bool] = None
+    arch: Optional[str] = None
+    transport: Optional[str] = None
+    attempts: Optional[int] = None
+    last_error: Optional[str] = None
+    cause: Optional[str] = Field(
+        None, description="As the helper announced it: system sleep, shutdown, stopped, update or uninstall"
+    )
+    version: Optional[str] = None
+    os: Optional[str] = None
+    failing_since: Optional[datetime] = None
+    checks: Optional[List[ComputerSSHCheck]] = None
+
+
+class ComputerSSHHealth(BaseModel):
+    """What a tunneled machine's helper last said of itself, or that it has
+    said nothing for a while, for the sentence its owner is shown."""
+
+    reason: ComputerSSHHealthReason = Field(
+        description=(
+            "connected (its helper said hello on the live tunnel), asleep, shut_down, "
+            "stopped (its owner stopped the helper), updating, removed (the helper "
+            "was uninstalled), blocked (its signed report shows the gateway "
+            "unreachable), failing (its report shows another failure), or silent "
+            "(down 15 minutes with no word from it)"
+        )
+    )
+    since: Optional[datetime] = Field(
+        None, description="Since when the reason holds; for silent, when the tunnel was last up"
+    )
+    detail: ComputerSSHHealthDetail = Field(default_factory=ComputerSSHHealthDetail)
+    helper_version: Optional[str] = None
+    crashes_24h: int = Field(
+        0, description="Runs of the helper that followed an unclean end in the last 24 hours"
+    )
+    reported_at: Optional[datetime] = Field(
+        None, description="When the machine last sent a signed failure report"
+    )
+
+
 class ComputerSSHInfo(BaseModel):
     """Where an ssh computer's machine is, as its owner entered it."""
 
@@ -232,6 +290,17 @@ class ComputerSSHInfo(BaseModel):
             "The tunnel is down because its machine paired again, as with another "
             f"{get_product().name} account or server, and let it go; reconnecting the machine "
             "brings it back"
+        ),
+    )
+    health: Optional[ComputerSSHHealth] = Field(
+        None,
+        description="Why the tunnel is up or down, as its helper last said; null when not known",
+    )
+    keep_awake: Optional[bool] = Field(
+        None,
+        description=(
+            "Whether the machine is kept awake while plugged in, so the agent can reach it; "
+            "null on a machine reached directly, or until its owner chose"
         ),
     )
     helper: bool = Field(
@@ -267,4 +336,40 @@ class ComputerSSHInfo(BaseModel):
             "a sentence: that it cannot carry a restriction this deployment "
             "asks of it; null when there is nothing to say"
         ),
+    )
+
+
+class ComputerSSHKeepAwakeRequest(BaseModel):
+    keep_awake: bool = Field(
+        description=(
+            "Whether the machine is kept awake while plugged in, so the agent can reach it; "
+            "a machine's choice, shared by every computer on it, and sent to its helper at once"
+        )
+    )
+
+
+class ComputerSSHDiagnosticsRequest(BaseModel):
+    """What the owner asks the machine's helper for."""
+
+    logs: bool = Field(
+        False,
+        description=(
+            "Also its last log lines, which name the machine's user, host name, folders "
+            "and addresses; never the agent's commands or files"
+        ),
+    )
+
+
+class ComputerSSHDiagnosticsAsked(BaseModel):
+    id: str = Field(description="The ask's id, which the diagnostics it brings back carry")
+
+
+class ComputerSSHDiagnostics(BaseModel):
+    """The diagnostics a machine's helper last sent back."""
+
+    id: Optional[str] = Field(None, description="The id of the ask it answered")
+    collected_at: datetime
+    checks: List[ComputerSSHCheck] = Field(default_factory=list)
+    log_tail: Optional[List[str]] = Field(
+        None, description="Its last log lines; null unless the ask included them"
     )

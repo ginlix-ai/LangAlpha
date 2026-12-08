@@ -1,0 +1,355 @@
+"""A helper's signed failure report, the owner's diagnostics, and keep-awake.
+
+The report's signature, by the tunnel's own key, is its only credential, so
+every way a report can be forged or replayed is refused here. The owner's
+asks are written to the tunnel's row, which kicks the gateway; these tests
+stop at that write.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+import pytest_asyncio
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from httpx import ASGITransport, AsyncClient
+
+from tests.conftest import create_test_app
+
+TUNNEL = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+COMPUTER_ID = "11111111-1111-4111-8111-111111111111"
+USER = "test-user-123"
+CONTRACT = Path(__file__).resolve().parents[4] / "helper" / "contract"
+# The contract's example body, as the helper sends it.
+BODY = (CONTRACT / "report").read_text().split("\n\n")[-1].strip().encode()
+
+
+def _public_line(key: Ed25519PrivateKey) -> str:
+    return key.public_key().public_bytes(
+        serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
+    ).decode()
+
+
+TUNNEL_KEY = Ed25519PrivateKey.generate()
+
+
+def _signed(body: bytes, *, ts: int | None = None, key=TUNNEL_KEY, newline=False):
+    ts = int(time.time()) if ts is None else ts
+    text = f"{TUNNEL}\n{ts}\n{hashlib.sha256(body).hexdigest()}" + ("\n" if newline else "")
+    return {
+        "X-Helper-Timestamp": str(ts),
+        "X-Helper-Signature": base64.b64encode(key.sign(text.encode())).decode(),
+    }
+
+
+@pytest_asyncio.fixture
+async def client():
+    from src.server.app.computers import router as computers_router
+    from src.server.app.computers_ssh_health import router
+
+    app = create_test_app(router, computers_router)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+
+
+@pytest.fixture
+def db():
+    """The tunnel's row as the routes read it, and their writes."""
+    from src.server.app import computers_ssh_health as module
+
+    row = {"tunnel_id": TUNNEL, "public_key": _public_line(TUNNEL_KEY), "state": "down"}
+
+    async def public_key(tunnel_id):
+        return row["public_key"] if row.get("tunnel_id") else None
+
+    async def computer_tunnel(computer_id, tunnel_id):
+        return not row.get("live"), (row if row.get("tunnel_id") else None)
+
+    with (
+        patch.object(module.tunnels_db, "tunnel_public_key", public_key),
+        patch.object(module.tunnels_db, "computer_tunnel", computer_tunnel),
+        patch.object(
+            module.tunnels_db, "record_report", AsyncMock(return_value=True)
+        ) as record,
+        patch.object(module.tunnels_db, "ask_diagnostics", AsyncMock(return_value=True)) as ask,
+        patch.object(module.tunnels_db, "get_diagnostics", AsyncMock(return_value=None)),
+        patch.object(module.tunnels_db, "set_keep_awake", AsyncMock(return_value=True)) as keep,
+        patch.object(module, "throttle", AsyncMock(return_value=True)) as throttle,
+    ):
+        yield {
+            "row": row,
+            "record": record,
+            "ask": ask,
+            "keep": keep,
+            "throttle": throttle,
+            "module": module,
+        }
+
+
+def _report(client, body=BODY, headers=None, tunnel=TUNNEL):
+    return client.post(
+        f"/api/v1/computers/ssh/tunnels/{tunnel}/report",
+        content=body,
+        headers=headers if headers is not None else _signed(body),
+    )
+
+
+class TestTheReport:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("newline", [False, True])
+    async def test_a_report_signed_by_the_tunnels_key_is_kept(self, client, db, newline):
+        resp = await _report(client, headers=_signed(BODY, newline=newline))
+
+        assert resp.status_code == 204
+        ((tunnel, report), _) = db["record"].await_args
+        assert tunnel == TUNNEL
+        assert report.model_dump(mode="json") == json.loads(BODY)
+
+    @pytest.mark.asyncio
+    async def test_another_keys_signature_is_refused(self, client, db):
+        resp = await _report(client, headers=_signed(BODY, key=Ed25519PrivateKey.generate()))
+
+        assert resp.status_code == 401
+        db["record"].assert_not_awaited()
+        # A forged report never spends the tunnel's one report a minute.
+        db["throttle"].assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_body_changed_after_signing_is_refused(self, client, db):
+        resp = await _report(client, body=BODY + b" ", headers=_signed(BODY))
+
+        assert resp.status_code == 401
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("signature", ["", "not base64!", base64.b64encode(b"x" * 64).decode()])
+    async def test_a_missing_or_malformed_signature_is_refused(self, client, db, signature):
+        headers = {**_signed(BODY), "X-Helper-Signature": signature}
+
+        assert (await _report(client, headers=headers)).status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_a_tunnel_there_is_not_is_refused_alike(self, client, db):
+        db["row"]["tunnel_id"] = None
+
+        assert (await _report(client)).status_code == 401
+        assert (await _report(client, tunnel="not-a-tunnel")).status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_a_tunnel_removed_as_its_report_lands_is_refused_not_throttled(
+        self, client, db
+    ):
+        db["record"].return_value = False
+
+        assert (await _report(client)).status_code == 401
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("skew", [-301, 301])
+    async def test_a_timestamp_more_than_five_minutes_off_is_refused(self, client, db, skew):
+        resp = await _report(client, headers=_signed(BODY, ts=int(time.time()) + skew))
+
+        assert resp.status_code == 400
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("timestamp", ["", "12a", "1" * 400])
+    async def test_a_timestamp_that_is_not_unix_seconds_is_a_400(self, client, db, timestamp):
+        headers = {**_signed(BODY), "X-Helper-Timestamp": timestamp}
+
+        assert (await _report(client, headers=headers)).status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_a_body_past_16_kib_is_refused(self, client, db):
+        body = b"{}" + b" " * (16 * 1024)
+
+        assert (await _report(client, body=body, headers=_signed(body))).status_code == 413
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("body", [b"[]", b"not json", b'{"checks": [{"name": 1}]}'])
+    async def test_a_body_that_is_not_a_report_is_refused(self, client, db, body):
+        assert (await _report(client, body=body, headers=_signed(body))).status_code == 400
+        db["record"].assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_second_report_within_a_minute_is_refused_before_it_is_kept(
+        self, client, db
+    ):
+        db["throttle"].return_value = False
+
+        resp = await _report(client)
+
+        assert resp.status_code == 429
+        assert resp.headers["retry-after"] == "60"
+        db["throttle"].assert_awaited_once_with(f"ssh_tunnel_report:{TUNNEL}", 1, 60)
+        db["record"].assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_key_that_is_not_ed25519_is_refused(self, client, db):
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        db["row"]["public_key"] = (
+            ec.generate_private_key(ec.SECP256R1())
+            .public_key()
+            .public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH)
+            .decode()
+        )
+
+        assert (await _report(client)).status_code == 401
+
+
+def _ssh_computer(sample_computer_dict, **config):
+    return sample_computer_dict(
+        computer_id=COMPUTER_ID,
+        kind="ssh",
+        provider_config={"host": "box", "port": 22, "username": "dev", "tunnel": TUNNEL},
+        config=config,
+    )
+
+
+@pytest.fixture
+def owned(sample_computer_dict):
+    computer = _ssh_computer(sample_computer_dict)
+    with patch(
+        "src.server.app.computers.get_computer", AsyncMock(return_value=computer)
+    ):
+        yield computer
+
+
+class TestDiagnostics:
+    @pytest.mark.asyncio
+    async def test_an_ask_of_a_connected_machine_reaches_the_gateway(self, client, db, owned):
+        db["row"].update(state="live", live=True, health="connected")
+
+        resp = await client.post(
+            f"/api/v1/computers/{COMPUTER_ID}/ssh/diagnostics", json={"logs": True}
+        )
+
+        assert resp.status_code == 202
+        asked = resp.json()["id"]
+        db["ask"].assert_awaited_once_with(TUNNEL, asked, logs=True)
+
+    @pytest.mark.asyncio
+    async def test_a_second_ask_within_ten_seconds_is_refused(self, client, db, owned):
+        db["row"].update(state="live", live=True, health="connected")
+        db["throttle"].return_value = False
+
+        resp = await client.post(f"/api/v1/computers/{COMPUTER_ID}/ssh/diagnostics", json={})
+
+        assert resp.status_code == 429
+        assert resp.headers["retry-after"] == "10"
+        db["ask"].assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_machine_not_connected_says_why_in_one_sentence(self, client, db, owned):
+        db["row"].update(
+            state="down",
+            live=False,
+            health="asleep",
+            health_since=datetime(2026, 12, 8, 14, 2, tzinfo=timezone.utc),
+        )
+        resp = await client.post(f"/api/v1/computers/{COMPUTER_ID}/ssh/diagnostics", json={})
+
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == (
+            "The machine has been asleep since 14:02 UTC on Dec 8. It reconnects "
+            "when it wakes."
+        )
+        db["ask"].assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_machine_whose_helper_said_nothing_cannot_be_asked(self, client, db, owned):
+        db["row"].update(state="live", live=True)
+
+        resp = await client.post(f"/api/v1/computers/{COMPUTER_ID}/ssh/diagnostics", json={})
+
+        assert resp.status_code == 409
+        db["ask"].assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_what_came_back_is_read_and_none_is_404(self, client, db, owned):
+        url = f"/api/v1/computers/{COMPUTER_ID}/ssh/diagnostics"
+        assert (await client.get(url)).status_code == 404
+
+        at = datetime(2026, 12, 8, 14, 3, tzinfo=timezone.utc)
+        checks = [{"name": "tcp_gateway", "ok": False, "failure": "timed_out"}]
+        db["module"].tunnels_db.get_diagnostics.return_value = {
+            "diagnostics": {"id": "a1", "checks": checks, "log_tail": None},
+            "diagnostics_at": at,
+        }
+        resp = await client.get(url)
+
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "id": "a1",
+            "collected_at": "2026-12-08T14:03:00Z",
+            "checks": checks,
+            "log_tail": None,
+        }
+
+    @pytest.mark.asyncio
+    async def test_only_the_owner_asks(self, client, db, sample_computer_dict):
+        theirs = {**_ssh_computer(sample_computer_dict), "user_id": "someone-else"}
+        with patch("src.server.app.computers.get_computer", AsyncMock(return_value=theirs)):
+            resp = await client.post(
+                f"/api/v1/computers/{COMPUTER_ID}/ssh/diagnostics", json={"logs": True}
+            )
+
+        assert resp.status_code in (403, 404)
+        db["ask"].assert_not_awaited()
+
+
+class TestKeepAwake:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("keep_awake", [True, False])
+    async def test_the_choice_is_written_on_the_machines_tunnel(
+        self, client, db, owned, keep_awake
+    ):
+        resp = await client.put(
+            f"/api/v1/computers/{COMPUTER_ID}/ssh/keep-awake", json={"keep_awake": keep_awake}
+        )
+
+        assert resp.status_code == 204
+        db["keep"].assert_awaited_once_with(TUNNEL, keep_awake)
+
+    @pytest.mark.asyncio
+    async def test_a_machine_with_no_tunnel_cannot_be_kept_awake(
+        self, client, db, sample_computer_dict
+    ):
+        for computer in (
+            sample_computer_dict(computer_id=COMPUTER_ID),
+            sample_computer_dict(
+                computer_id=COMPUTER_ID, kind="ssh", provider_config={"host": "box"}
+            ),
+        ):
+            with patch(
+                "src.server.app.computers.get_computer", AsyncMock(return_value=computer)
+            ):
+                resp = await client.put(
+                    f"/api/v1/computers/{COMPUTER_ID}/ssh/keep-awake",
+                    json={"keep_awake": True},
+                )
+
+            assert resp.status_code == 409
+        db["keep"].assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_tunnel_gone_meanwhile_is_a_conflict(self, client, db, owned):
+        db["keep"].return_value = False
+
+        resp = await client.put(
+            f"/api/v1/computers/{COMPUTER_ID}/ssh/keep-awake", json={"keep_awake": True}
+        )
+
+        assert resp.status_code == 409
+
+    @pytest.mark.asyncio
+    async def test_a_rename_takes_only_a_name_again(self, client, owned):
+        resp = await client.patch(f"/api/v1/computers/{COMPUTER_ID}", json={"keep_awake": True})
+
+        assert resp.status_code == 422

@@ -38,7 +38,6 @@ from src.server.database.computer import (
     hold_stopped_computer_failure,
     update_computer_status,
 )
-from src.server.database.ssh_tunnels import computer_tunnel_down
 from src.server.models.computer import ComputerStatus
 from src.server.models.computer_cause import StopCause
 from src.server.services.computer_start_failure import (
@@ -49,7 +48,7 @@ from src.server.services.computer_usage.causes import computer_cause
 from src.server.services.ssh_computers import (
     SSH_KIND,
     is_own_computer,
-    not_connected_error,
+    tunnel_not_connected,
     tunnel_of,
 )
 
@@ -188,9 +187,10 @@ async def away_error(
         return None
     computer_id = str(computer["computer_id"])
     label = name or "The machine"
-    tunneled = bool(tunnel_of(dict(computer)))
-    if tunneled and await computer_tunnel_down(computer_id):
-        return not_connected_error(label, computer_id=computer_id)
+    tunnel_id = tunnel_of(dict(computer))
+    tunneled = bool(tunnel_id)
+    if tunneled and (down := await tunnel_not_connected(computer_id, tunnel_id, name=label)):
+        return down
     row = await get_computer(computer_id)
     if row is None or row.get("status") != ComputerStatus.STOPPED:
         return None

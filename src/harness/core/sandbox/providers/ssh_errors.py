@@ -6,6 +6,8 @@ module imports nothing that loads asyncssh.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 ConnectErrorCode = Literal[
@@ -59,6 +61,18 @@ TunnelAwayReason = Literal[
     "failing",
     "silent",
 ]
+
+
+@dataclass(frozen=True)
+class TunnelAway:
+    """Why a tunneled machine's tunnel is down, and since when, for the
+    sentence a dial to it gets. ``helper`` says whether a helper runs there,
+    so a silent machine is pointed at the right thing to check; the gateway's
+    refusal cannot say, and leaves it False."""
+
+    reason: TunnelAwayReason
+    since: datetime | None = None
+    helper: bool = False
 
 
 class SSHConnectError(RuntimeError):

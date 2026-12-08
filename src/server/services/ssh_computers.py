@@ -17,6 +17,7 @@ import hashlib
 import logging
 import posixpath
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from typing import (
     Any,
     AsyncIterator,
@@ -30,10 +31,16 @@ from typing import (
     Optional,
 )
 
+from pydantic import ValidationError
+
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers import ssh as ssh_provider
 from harness.core.sandbox.providers._ssh_connect import not_connected_error
-from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from harness.core.sandbox.providers.ssh_errors import (
+    SSHConnectError,
+    SSHFolderMarked,
+    TunnelAway,
+)
 from src.server.database.computer import (
     count_live_computers_of_kind,
     get_computer_for_workspace,
@@ -47,6 +54,7 @@ from src.server.database.ssh_keys import (
     insert_user_ssh_key,
 )
 from src.server.database.ssh_tunnels import (
+    computer_tunnel,
     computer_tunnel_down,
     gateway_settled,
     get_tunnels,
@@ -59,6 +67,8 @@ from src.server.models.computer import (
     ComputerSSHSpec,
     ROOT_DIR_MAX,
 )
+from src.server.models.computer_ssh import ComputerSSHHealth
+from src.server.contracts import tunnel_health
 from src.server.services.ssh_dial_budget import spend_dials
 from src.server.services.ssh_key_install import key_line_refused
 from src.server.services.ssh_tunnels import tunnels_enabled
@@ -852,6 +862,38 @@ async def computer_unreachable(computer: Optional[Mapping[str, Any]], *, conn=No
     )
 
 
+def not_connected_for(
+    row: Optional[Mapping[str, Any]],
+    *,
+    name: str = "The machine",
+    computer_id: Optional[str] = None,
+) -> SSHConnectError:
+    """What a dial gets for a machine whose tunnel, *row* as ``ssh_tunnels``
+    selects it (None when gone), is not up: worded for why where its helper
+    said, or it has been silent a while."""
+    reading = tunnel_health.read(row, datetime.now(timezone.utc))
+    away = None
+    if reading is not None and reading.reason != tunnel_health.CONNECTED:
+        away = TunnelAway(
+            reading.reason,  # type: ignore[arg-type]
+            reading.since,
+            helper=bool(row and row.get("helper_version")),
+        )
+    return not_connected_error(name, computer_id=computer_id, away=away)
+
+
+async def tunnel_not_connected(
+    computer_id: str, tunnel_id: str, *, name: str = "The machine"
+) -> Optional[SSHConnectError]:
+    """What a dial to the computer *computer_id* on the tunnel *tunnel_id*
+    gets while that tunnel is down (``computer_tunnel_down``), known without
+    the dial; None when it is not down. One read of the tunnel's row."""
+    down, row = await computer_tunnel(str(computer_id), tunnel_id)
+    if not down:
+        return None
+    return not_connected_for(row, name=name, computer_id=str(computer_id))
+
+
 async def refuse_if_tunnel_down(
     computer_id: Optional[str], kind: Optional[str], provider_config: Any
 ) -> None:
@@ -860,8 +902,12 @@ async def refuse_if_tunnel_down(
     ``computer_unreachable`` frame. One Postgres read, and none for a
     computer without a tunnel.
     """
-    if await _tunnel_down(computer_id, kind, provider_config):
-        raise not_connected_error("The machine", computer_id=str(computer_id))
+    tunnel_id = (provider_config or {}).get("tunnel")
+    if not computer_id or kind != SSH_KIND or not tunnel_id:
+        return
+    error = await tunnel_not_connected(str(computer_id), tunnel_id)
+    if error is not None:
+        raise error
 
 
 async def computer_away(workspace_id: str, *, conn=None) -> Optional[Dict[str, Any]]:
@@ -972,8 +1018,18 @@ def ssh_info(
     tunnel_id = tunnel_of(computer)
     connected = None
     paired_elsewhere = False
+    health = None
+    keep_awake = None
     if tunnel_id and tunnels is not None:
         row = tunnels.get(tunnel_id) or {}
+        reading = tunnel_health.read(row, datetime.now(timezone.utc))
+        if reading is not None:
+            try:
+                health = ComputerSSHHealth.model_validate(reading, from_attributes=True)
+            except ValidationError as e:
+                # Only what a helper wrote can fail here; the list stays whole.
+                logger.warning("Unreadable health on tunnel %s: %s", tunnel_id, e)
+        keep_awake = row.get("keep_awake")
         state: TunnelState = row.get("state", "down")
         # A machine last seen connected shows so; one not seen is not known
         # while the gateway is not settled, as it is not down then.
@@ -990,6 +1046,8 @@ def ssh_info(
         tunnel=bool(tunnel_id),
         tunnel_connected=connected,
         paired_elsewhere=paired_elsewhere,
+        health=health,
+        keep_awake=keep_awake,
         helper=bool(config.get("helper")),
         os=config.get("os") or None,
         model=shown.get("model") or None,

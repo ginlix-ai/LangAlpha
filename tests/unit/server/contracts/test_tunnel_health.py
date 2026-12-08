@@ -200,18 +200,25 @@ class TestHowItReads:
         assert health.read({"state": "down"}, NOW) is None
         assert health.read(None, NOW) is None
 
-    def test_a_reading_counts_the_crashes_of_the_last_day(self):
+    def test_a_reading_is_what_the_api_carries(self):
+        from src.server.models.computer_ssh import ComputerSSHHealth
+
         unclean = [NOW - timedelta(hours=h) for h in (1, 2, 3, 4, 30)]
         row = _row(
             live=True,
             state="live",
             health="connected",
             health_since=NOW,
-            health_detail={"last_run": "unclean"},
+            health_detail={"last_run": "unclean", "attempts": 2, "recent_unclean": []},
             unclean_runs=unclean,
             helper_version="0.2.0",
         )
 
-        reading = health.read(row, NOW)
-        assert (reading.reason, reading.since, reading.crashes_24h) == ("connected", NOW, 4)
-        assert (reading.detail, reading.helper_version) == ({"last_run": "unclean"}, "0.2.0")
+        shown = ComputerSSHHealth.model_validate(health.read(row, NOW), from_attributes=True)
+        assert shown.model_dump(exclude_none=True) == {
+            "reason": "connected",
+            "since": NOW,
+            "detail": {"last_run": "unclean", "attempts": 2},
+            "helper_version": "0.2.0",
+            "crashes_24h": 4,
+        }

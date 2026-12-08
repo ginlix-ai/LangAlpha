@@ -1,5 +1,7 @@
 import pytest
 
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+
 from harness.core.sandbox.providers._ssh_authorized_key import authorized_key_line
 
 from src.server.services.ssh_computers import (
@@ -372,6 +374,97 @@ def test_a_listing_says_when_the_machine_paired_elsewhere(state, connected, else
     info = ssh_info(computer, {tunnel_id: {"state": state}})
     assert info.tunnel_connected is connected
     assert info.paired_elsewhere is elsewhere
+
+
+def _asleep_row(tunnel_id: str, since, **fields) -> dict:
+    return {
+        "tunnel_id": tunnel_id,
+        "state": "down",
+        "live": False,
+        "health": "asleep",
+        "health_since": since,
+        "health_detail": {"cause": "system sleep"},
+        "helper_version": "0.2.0",
+        "disconnected_at": since,
+        **fields,
+    }
+
+
+def test_a_listing_says_why_the_machine_is_away_as_its_helper_said():
+    from datetime import datetime, timedelta, timezone
+
+    from src.server.services.ssh_computers import ssh_info
+
+    tunnel_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    computer = _ssh("/Users/alex/langalpha", host="mac")
+    computer["provider_config"]["tunnel"] = tunnel_id
+    since = datetime.now(timezone.utc) - timedelta(minutes=3)
+    row = _asleep_row(tunnel_id, since, keep_awake=False)
+
+    info = ssh_info(computer, {tunnel_id: row})
+    assert info.health.model_dump(exclude_none=True) == {
+        "reason": "asleep",
+        "since": since,
+        "detail": {"cause": "system sleep"},
+        "helper_version": "0.2.0",
+        "crashes_24h": 0,
+    }
+    assert info.keep_awake is False
+    # Unknown with no tunnel rows read, as whether it is up is.
+    assert ssh_info(computer).health is None
+    assert ssh_info(computer).keep_awake is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("row", "says"),
+    [
+        (None, "The machine is not connected."),
+        ("asleep", "The machine has been asleep since"),
+        ("silent-helper", "with Remote control on."),
+        ("silent-script", "check that it has internet; it reconnects by itself."),
+    ],
+)
+async def test_a_tunnel_down_says_why_from_one_read_of_its_row(monkeypatch, row, says):
+    """The not-connected error every caller gets is worded from the same row
+    the down check reads, and names the helper only where one runs."""
+    from datetime import datetime, timedelta, timezone
+
+    import src.server.services.ssh_computers as module
+
+    tunnel_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    lost = datetime.now(timezone.utc) - timedelta(hours=1)
+    rows = {
+        None: None,
+        "asleep": _asleep_row(tunnel_id, lost),
+        "silent-helper": _asleep_row(tunnel_id, lost, health=None),
+        "silent-script": _asleep_row(tunnel_id, lost, health=None, helper_version=None),
+    }
+    reads = []
+
+    async def computer_tunnel(computer_id, tunnel):
+        reads.append((computer_id, tunnel))
+        return True, rows[row]
+
+    monkeypatch.setattr(module, "computer_tunnel", computer_tunnel)
+    with pytest.raises(SSHConnectError) as raised:
+        await module.refuse_if_tunnel_down("c1", "ssh", {"tunnel": tunnel_id})
+
+    assert reads == [("c1", tunnel_id)]
+    assert raised.value.code == "not_connected"
+    assert says in str(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_a_tunnel_that_is_not_down_is_dialed(monkeypatch):
+    import src.server.services.ssh_computers as module
+
+    async def computer_tunnel(computer_id, tunnel):
+        return False, None
+
+    monkeypatch.setattr(module, "computer_tunnel", computer_tunnel)
+    assert await module.tunnel_not_connected("c1", "t1") is None
+    await module.refuse_if_tunnel_down("c1", "ssh", {"tunnel": "t1"})
 
 
 @pytest.mark.parametrize(("settled", "connected"), [(True, False), (False, None)])

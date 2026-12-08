@@ -1,14 +1,17 @@
 """A tunnel's stored health and its owner's asks, against real Postgres.
 
 The fold runs at the database's clock under the row's lock, a connect clears
-what was said before it, and a signed report is kept only while the tunnel
-is down.
+what was said before it, and the owner's asks live in the row: an answer
+lands only on the ask it names, and the gateway is kicked only by a write
+that landed.
 """
 
 from __future__ import annotations
 
+import json
 import uuid
 
+import psycopg
 import pytest
 import pytest_asyncio
 
@@ -57,6 +60,24 @@ async def tunnel(patched_get_db_connection, test_db_pool):
 async def _row(tunnel_id: str) -> dict:
     found = await db.get_tunnels([tunnel_id])
     return found[tunnel_id]
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def kicks(test_db_uri):
+    """The gateway's listener: the kicks the workers' writes sent."""
+    conn = await psycopg.AsyncConnection.connect(test_db_uri, autocommit=True)
+    await conn.execute(f"LISTEN {db.GATEWAY_CONTROL_CHANNEL}")
+
+    async def heard() -> list[dict]:
+        return [
+            json.loads(note.payload)
+            async for note in conn.notifies(timeout=0.5)
+        ]
+
+    try:
+        yield heard
+    finally:
+        await conn.close()
 
 
 async def test_one_unclean_run_is_counted_once_across_its_reconnects(tunnel):
@@ -113,3 +134,72 @@ async def test_a_report_is_kept_only_while_the_tunnel_is_down(tunnel, test_db_po
     async with test_db_pool.connection() as conn:
         await conn.execute("DELETE FROM ssh_tunnels WHERE tunnel_id = %s", (tunnel,))
     assert not await db.record_report(tunnel, report)
+
+
+async def test_an_answer_lands_only_on_its_ask_and_keeps_logs_only_when_asked(
+    tunnel, kicks
+):
+    checks = [{"name": "tcp_gateway", "ok": True, "failure": None}]
+    assert not await db.record_diagnostics(tunnel, "nobody", checks, ["a line"])
+
+    assert await db.ask_diagnostics(tunnel, "a1", logs=False)
+    assert await kicks() == [{"tunnel_id": tunnel, "send": "collect"}]
+    assert await db.diagnostics_ask(tunnel) == {"id": "a1", "logs": False}
+    assert await db.get_diagnostics(tunnel) is None
+
+    assert not await db.record_diagnostics(tunnel, "a0", checks, ["a line"])
+    assert await db.record_diagnostics(tunnel, "a1", checks, ["a line"])
+    found = await db.get_diagnostics(tunnel)
+    assert found["diagnostics"]["checks"] == checks
+    assert found["diagnostics"]["log_tail"] is None
+    assert await db.diagnostics_ask(tunnel) is None
+
+    assert await db.ask_diagnostics(tunnel, "a2", logs=True)
+    assert await db.get_diagnostics(tunnel) is None  # the last answer is not this ask's
+    assert await db.record_diagnostics(tunnel, "a2", checks, ["a line"])
+    assert (await db.get_diagnostics(tunnel))["diagnostics"]["log_tail"] == ["a line"]
+
+
+async def test_keep_awake_is_the_tunnels_and_kicks_the_gateway(tunnel, kicks):
+    assert await db.tunnel_keep_awake(tunnel) is None
+
+    assert await db.set_keep_awake(tunnel, True)
+
+    assert await db.tunnel_keep_awake(tunnel) is True
+    assert (await _row(tunnel))["keep_awake"] is True
+    assert await kicks() == [{"tunnel_id": tunnel, "send": "settings"}]
+    assert not await db.set_keep_awake(str(uuid.uuid4()), False)
+    assert await kicks() == []
+
+
+async def test_a_computers_tunnel_is_read_with_whether_it_is_down(tunnel, test_db_pool):
+    from src.server.database.computer import create_computer
+
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO ssh_gateway_state (singleton, started_at, seen_at)"
+            " VALUES (TRUE, NOW() - interval '1 hour', NOW()) ON CONFLICT (singleton)"
+            " DO UPDATE SET started_at = EXCLUDED.started_at, seen_at = EXCLUDED.seen_at"
+        )
+    computer = await create_computer(
+        USER,
+        kind="ssh",
+        name=f"mini-{uuid.uuid4().hex[:6]}",
+        status="running",
+        provider_ref="mini-1",
+        provider_config={"tunnel": tunnel},
+    )
+    computer_id = str(computer["computer_id"])
+    try:
+        down, row = await db.computer_tunnel(computer_id, tunnel)
+        assert (down, row["tunnel_id"], row["live"]) == (False, tunnel, True)
+
+        await db.mark_disconnected(tunnel)
+        down, row = await db.computer_tunnel(computer_id, tunnel)
+        assert (down, row["live"]) == (True, False)
+
+        assert await db.computer_tunnel(computer_id, str(uuid.uuid4())) == (True, None)
+    finally:
+        async with test_db_pool.connection() as conn:
+            await conn.execute("DELETE FROM computers WHERE user_id = %s", (USER,))
+            await conn.execute("DELETE FROM ssh_gateway_state")

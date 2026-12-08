@@ -5,6 +5,8 @@ sentence. A tunnel a newer pairing superseded is a machine that moved, which
 waiting will not bring back, so it reads as answered, unlike one that is away.
 """
 
+from datetime import datetime, timezone
+
 import asyncssh
 import pytest
 
@@ -14,7 +16,10 @@ from harness.core.sandbox.providers._ssh_connect import (
     GATEWAY_STARTING,
     SSHTarget,
     _tunnel_error,
+    not_connected_error,
+    not_connected_reason,
 )
+from harness.core.sandbox.providers.ssh_errors import TunnelAway
 
 _TARGET = SSHTarget(host="mac", port=22, username="alex", host_key=None, key_owner="u1")
 
@@ -92,3 +97,87 @@ def test_a_machine_that_answers_clears_the_silence_an_earlier_call_left():
         assert watch.failure is None
         note_call(sandbox, RuntimeError("a command failed"))
         assert watch.failure is None
+
+
+_SINCE = datetime(2026, 12, 8, 14, 2, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    ("reason", "says"),
+    [
+        ("asleep", "mac has been asleep since 14:02 UTC on Dec 8. It reconnects when it wakes."),
+        ("shut_down", "mac shut down at 14:02 UTC on Dec 8. It reconnects when it starts again."),
+        (
+            "stopped",
+            "LangAlpha's helper on mac was stopped at 14:02 UTC on Dec 8. Start it "
+            "again to use this machine.",
+        ),
+        (
+            "silent",
+            "No word from mac since 14:02 UTC on Dec 8. It may be off or offline. If "
+            "it is on, check that it has internet; it reconnects by itself.",
+        ),
+        (
+            "blocked",
+            "mac is on but cannot reach LangAlpha's connection server, so its network "
+            "may block it. Run langalpha-helper doctor there.",
+        ),
+    ],
+)
+def test_a_machine_whose_gateway_said_why_it_is_away_is_told_so(reason, says):
+    """Still not_connected, so the sweeps and waits read it as any machine
+    away; only the sentence changes."""
+    refusal = not_connected_reason(TunnelAway(reason, _SINCE))
+    assert refusal == f"{GATEWAY_NOT_CONNECTED} {reason} {int(_SINCE.timestamp())}"
+
+    exc = _tunnel_error(
+        _TARGET, asyncssh.ChannelOpenError(asyncssh.OPEN_CONNECT_FAILED, refusal)
+    )
+
+    assert (exc.code, exc.machine_silent) == ("not_connected", True)
+    assert exc.for_owner == says
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        f"{GATEWAY_NOT_CONNECTED} moved_to_mars 1765202531",
+        f"{GATEWAY_NOT_CONNECTED} asleep",
+        f"{GATEWAY_NOT_CONNECTED} asleep 1 extra",
+    ],
+)
+def test_a_reason_the_worker_cannot_read_keeps_the_plain_sentence(refusal):
+    exc = _tunnel_error(
+        _TARGET, asyncssh.ChannelOpenError(asyncssh.OPEN_CONNECT_FAILED, refusal)
+    )
+
+    assert exc.code == "not_connected"
+    assert str(exc).startswith("mac is not connected.")
+
+
+def test_a_reason_with_no_since_says_none():
+    refusal = not_connected_reason(TunnelAway("updating"))
+    assert refusal == f"{GATEWAY_NOT_CONNECTED} updating -"
+
+    exc = _tunnel_error(
+        _TARGET, asyncssh.ChannelOpenError(asyncssh.OPEN_CONNECT_FAILED, refusal)
+    )
+    assert str(exc) == "mac is updating its LangAlpha helper and reconnects in a moment."
+
+
+def test_a_silent_machine_with_a_helper_is_pointed_at_it():
+    exc = not_connected_error("mac", away=TunnelAway("silent", _SINCE, helper=True))
+
+    assert str(exc).endswith(
+        "If it is on, check that LangAlpha is still installed there with Remote control on."
+    )
+
+
+@pytest.mark.parametrize("reason", ["blocked", "failing"])
+def test_the_apps_helper_sends_its_owner_to_the_checks_the_app_shows(reason):
+    """The helper inside the Mac app is not on the PATH, so no command is given."""
+    helper = not_connected_error("mac", away=TunnelAway(reason, _SINCE, helper=True))
+    script = not_connected_error("mac", away=TunnelAway(reason, _SINCE))
+
+    assert str(helper).endswith("Its checks are in the computer's details.")
+    assert str(script).endswith("Run langalpha-helper doctor there.")

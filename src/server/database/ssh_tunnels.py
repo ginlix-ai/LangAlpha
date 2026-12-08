@@ -835,6 +835,18 @@ _LISTEN_KEEPALIVES = dict(
 _HEALTH_COLUMNS = "health, health_detail, health_since, helper_version, helper_os, unclean_runs"
 
 
+def _kick(send: str) -> str:
+    """SQL notifying the gateway, at commit, to send *send* to the machine of
+    the row a CTE named ``kicked`` returned (with its ``tunnel_id``)."""
+    assert send in KICKS
+    return (
+        "SELECT pg_notify("
+        f"'{GATEWAY_CONTROL_CHANNEL}', "
+        f"json_build_object('tunnel_id', tunnel_id::text, 'send', '{send}')::text"
+        ") FROM kicked"
+    )
+
+
 def _health_values(new: tunnel_health.Stored) -> Dict[str, Any]:
     return {
         "health": new.health,
@@ -851,6 +863,26 @@ _SET_HEALTH = (
     "health_since = %(health_since)s, helper_version = %(helper_version)s, "
     "helper_os = %(helper_os)s, unclean_runs = %(unclean_runs)s::timestamptz[]"
 )
+
+
+async def computer_tunnel(
+    computer_id: str, tunnel_id: str, *, conn=None
+) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    """Whether the computer's tunnel is down (:func:`computer_tunnel_down_sql`)
+    and the tunnel's row, None when it is gone, in one read."""
+    async with get_db_connection(conn) as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"SELECT {computer_tunnel_down_sql('%(computer_id)s')} AS down, t.* "
+                "FROM (SELECT 1) AS one LEFT JOIN LATERAL ("
+                f"SELECT {_COLUMNS} FROM ssh_tunnels "
+                "WHERE tunnel_id = %(tunnel_id)s::uuid) AS t ON TRUE",
+                {"computer_id": str(computer_id), "tunnel_id": tunnel_id},
+            )
+            row = await cur.fetchone()
+    assert row is not None
+    down = bool(row.pop("down"))
+    return down, row if row.get("tunnel_id") else None
 
 
 async def record_control(tunnel_id: str, messages: List[Mapping[str, Any]]) -> None:
@@ -876,6 +908,19 @@ async def record_control(tunnel_id: str, messages: List[Mapping[str, Any]]) -> N
                 )
 
 
+async def tunnel_public_key(tunnel_id: str) -> Optional[str]:
+    """The key a tunnel logs in with, which signs its reports; None when the
+    tunnel is gone."""
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                "SELECT public_key FROM ssh_tunnels WHERE tunnel_id = %s::uuid",
+                (tunnel_id,),
+            )
+            row = await cur.fetchone()
+            return row["public_key"] if row else None
+
+
 async def record_report(tunnel_id: str, report: tunnel_health.HelperReport) -> bool:
     """Write a signed failure report as the tunnel's health; False when the
     row is gone. A tunnel that is live meanwhile keeps its health: the report
@@ -898,6 +943,23 @@ async def record_report(tunnel_id: str, report: tunnel_health.HelperReport) -> b
                 {**_health_values(new), "tunnel_id": tunnel_id},
             )
             return True
+
+
+async def ask_diagnostics(tunnel_id: str, ask_id: str, *, logs: bool) -> bool:
+    """Record the owner's ask for diagnostics in place of the last answer,
+    and have the gateway send it to the machine; False when the tunnel is
+    gone. Whether logs were asked lives with the ask, so an answer carrying
+    log lines nobody asked for drops them (:func:`record_diagnostics`)."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "WITH kicked AS (UPDATE ssh_tunnels SET diagnostics = jsonb_build_object("
+                "'id', %(id)s::text, 'logs', %(logs)s::boolean, 'asked_at', NOW()), "
+                "diagnostics_at = NULL WHERE tunnel_id = %(tunnel_id)s::uuid "
+                f"RETURNING tunnel_id) {_kick(KICK_COLLECT)}",
+                {"id": ask_id, "logs": logs, "tunnel_id": tunnel_id},
+            )
+            return await cur.fetchone() is not None
 
 
 async def diagnostics_ask(tunnel_id: str) -> Optional[Dict[str, Any]]:
@@ -953,6 +1015,19 @@ async def get_diagnostics(tunnel_id: str) -> Optional[Dict[str, Any]]:
                 (tunnel_id,),
             )
             return await cur.fetchone()
+
+
+async def set_keep_awake(tunnel_id: str, keep_awake: bool) -> bool:
+    """Whether the tunnel's machine is kept awake, as its owner asked, sent
+    to it by the gateway at commit; False when the tunnel is gone."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "WITH kicked AS (UPDATE ssh_tunnels SET keep_awake = %s "
+                f"WHERE tunnel_id = %s::uuid RETURNING tunnel_id) {_kick(KICK_SETTINGS)}",
+                (keep_awake, tunnel_id),
+            )
+            return await cur.fetchone() is not None
 
 
 async def tunnel_keep_awake(tunnel_id: str) -> Optional[bool]:

@@ -9,6 +9,7 @@ import re
 import signal
 import sys
 import weakref
+from datetime import datetime, timezone
 from typing import NoReturn
 
 import asyncssh
@@ -19,12 +20,15 @@ from harness.core.sandbox.providers._ssh_connect import (
     GATEWAY_NOT_CONNECTED,
     GATEWAY_PAIRED_ELSEWHERE,
     GATEWAY_STARTING,
+    not_connected_reason,
 )
+from harness.core.sandbox.providers.ssh_errors import TunnelAway
 from src.config.logging_config import configure_logging
 from src.config.settings import get_conversation_pool_max
 from src.server.database import ssh_tunnels as tunnels_db
 from src.config.encryption import check_key_at_boot, encryption_configured
 from src.server.database.pool import get_db_connection, get_or_create_pool
+from src.server.contracts import tunnel_health
 from src.server.ssh_gateway import admission, algorithms
 from src.server.ssh_gateway.admission import Admission
 from src.server.ssh_gateway.control import Controls, ControlSession
@@ -412,7 +416,8 @@ class Gateway:
         """Fail a dial to a tunnel with no connection open: paired elsewhere
         when a newer pairing of its machine superseded it, starting while
         this gateway is too new to judge a tunnel (its machine may still be
-        connecting back), else not connected.
+        connecting back), else not connected, with why where its helper said
+        or it has been silent a while (``not_connected_reason``).
 
         The row is read in a small share of the pool of its own and briefly,
         since a worker may dial a machine that is away every second: a read
@@ -432,7 +437,15 @@ class Gateway:
             )
             row = None
         if row is not None:
-            reason = _UNANSWERED_REASONS.get(row["state"], reason)
+            reading = tunnel_health.read(row, datetime.now(timezone.utc))
+            if reading is not None and reading.reason != tunnel_health.CONNECTED:
+                away = TunnelAway(reading.reason, reading.since)  # type: ignore[arg-type]
+                reason = not_connected_reason(away)
+            # What the machine said before it went holds while this gateway
+            # settles: a connect would have cleared it.
+            said = reading is not None and reading.reason in tunnel_health.SAID_GOING
+            if not (said and row["state"] == "unsettled"):
+                reason = _UNANSWERED_REASONS.get(row["state"], reason)
         raise asyncssh.ChannelOpenError(asyncssh.OPEN_CONNECT_FAILED, reason)
 
     async def supersede(self, tunnel_id: str) -> bool:
