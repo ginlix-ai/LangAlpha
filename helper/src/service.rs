@@ -19,6 +19,7 @@ use tracing::{info, warn};
 
 use crate::account::Account;
 use crate::folder::{self, Connection, Identity, Outcome, Paired, Request, State};
+use crate::marker::{self, LastRun};
 use crate::pair::{self, LOCAL_FAILURE, PairError};
 use crate::server::Machine;
 use crate::tunnel::{self, Gateway};
@@ -46,6 +47,14 @@ const PAIRING_DEADLINE: Duration = Duration::from_secs(80);
 pub async fn run(dir: &Path) -> Result<()> {
     let executable = Executable::current();
     folder::prepare(dir)?;
+    let last_run = marker::begin(dir)?;
+    marker::on_panic(dir.to_path_buf());
+    if let LastRun::Unclean(_) = last_run {
+        let cause = last_run.detail().unwrap_or("no cause recorded");
+        warn!("The last run ended without a clean stop: {cause}");
+    } else {
+        info!(last_run = last_run.word(), "Starting");
+    }
     let account = Account::current()?;
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -63,6 +72,7 @@ pub async fn run(dir: &Path) -> Result<()> {
                 in_flight = busy.in_flight(),
                 "This helper was updated; exiting for the service manager to start the new one"
             );
+            marker::end(dir);
             return Ok(());
         }
     }
@@ -70,6 +80,7 @@ pub async fn run(dir: &Path) -> Result<()> {
     // would go on saying the tunnel is up.
     info!("Stopped");
     service.publish(Connection::Stopped);
+    marker::end(dir);
     Ok(())
 }
 

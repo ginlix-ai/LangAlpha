@@ -534,6 +534,11 @@ impl State {
     }
 }
 
+/// Whether a run ever wrote `state` here.
+pub fn has_state(dir: &Path) -> bool {
+    dir.join(STATE).exists()
+}
+
 /// Writes a file whole under another name and moves it over, so a crash
 /// never leaves half of one that every later start fails to read.
 fn put(path: &Path, text: &str) -> Result<()> {
