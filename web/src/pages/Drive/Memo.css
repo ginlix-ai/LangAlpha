@@ -215,11 +215,12 @@
   border-bottom: 1px solid var(--color-border-muted);
 }
 
-/* Who wrote what: a narrow label column, then the lines that run wrote. */
+/* Who wrote what: a narrow label column, then the lines that run wrote.
+   Wide enough for a person's name and the day on one line. */
 .drive-authors { padding: 8px 0 24px; }
 .drive-authors-run {
   display: grid;
-  grid-template-columns: 128px minmax(0, 1fr);
+  grid-template-columns: 160px minmax(0, 1fr);
   column-gap: 12px;
   border-top: 1px solid var(--color-border-muted);
 }

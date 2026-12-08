@@ -37,7 +37,7 @@ export default function SaveToDrive({ name, read, onClose, onOpenFolder }: SaveT
           <DialogTitle>{t('drive:saveCopy.title', { name })}</DialogTitle>
           <DialogDescription>{t('drive:saveCopy.description')}</DialogDescription>
         </DialogHeader>
-        <FolderPicker space={PERSONAL_SPACE} enabled picked={folder} onPick={setFolder} />
+        <FolderPicker space={PERSONAL_SPACE} rootName={t('drive:title')} enabled picked={folder} onPick={setFolder} />
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button>
           <Button onClick={() => { onClose(); void save({ name, read, folder }); }}>

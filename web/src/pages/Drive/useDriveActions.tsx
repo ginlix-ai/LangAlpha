@@ -34,12 +34,14 @@ export function useDriveActions(space: string | null, usage: DriveUsage | null, 
   const say = ({ toast: body }: Refusal) => toast({ variant: 'destructive', ...body });
 
   const trash = async (entry: DriveEntry): Promise<boolean> => {
+    // The toast outlives a move to another space, and its Undo restores here.
+    const from = space ?? undefined;
     try {
       const trashId = await m.trash.mutateAsync(entry.path);
       toast({
         description: t('drive:trash.moved', { name: entry.name }),
         action: (
-          <ToastAction altText={t('drive:trash.undo')} onClick={() => void undo(trashId, entry)}>
+          <ToastAction altText={t('drive:trash.undo')} onClick={() => void undo(trashId, entry, from)}>
             {t('drive:trash.undo')}
           </ToastAction>
         ),
@@ -51,9 +53,9 @@ export function useDriveActions(space: string | null, usage: DriveUsage | null, 
     }
   };
 
-  const undo = async (trashId: string, entry: DriveEntry) => {
+  const undo = async (trashId: string, entry: DriveEntry, from?: string) => {
     try {
-      await m.restore.mutateAsync(trashId);
+      await m.restore.mutateAsync({ trashId, from });
     } catch (err) {
       say(refused(err, entry.name, t('drive:errors.restoreFailed', { name: entry.name }), entry.size));
     }
@@ -105,7 +107,7 @@ export function useDriveActions(space: string | null, usage: DriveUsage | null, 
   const restoreFromTrash = async (item: DriveTrashItem): Promise<DriveEntry | null> => {
     const { entry } = item;
     try {
-      const restored = await m.restore.mutateAsync(item.trash_id);
+      const restored = await m.restore.mutateAsync({ trashId: item.trash_id });
       const top = restored.find((e) => e.id === entry.id) ?? restored[0] ?? null;
       // A taken name restores beside it, suffixed or shortened: say so, or
       // the person looks for the old name and finds the one in the way.
@@ -130,8 +132,8 @@ export function useDriveActions(space: string | null, usage: DriveUsage | null, 
       await m.purge.mutateAsync(item?.trash_id);
       if (!item) toast({ description: t('drive:trash.emptied') });
       return true;
-    } catch {
-      toast({ variant: 'destructive', title: t('drive:errors.purgeFailed') });
+    } catch (err) {
+      say(refused(err, item?.entry.name ?? '', t('drive:errors.purgeFailed')));
       return false;
     }
   };
@@ -203,7 +205,7 @@ export function useDriveActions(space: string | null, usage: DriveUsage | null, 
 
   const pending = {
     /** The trash item being restored. */
-    restore: m.restore.isPending ? (m.restore.variables ?? null) : null,
+    restore: m.restore.isPending ? (m.restore.variables?.trashId ?? null) : null,
     /** The trash item being deleted for good; `all` while the trash empties. */
     purge: m.purge.isPending ? (m.purge.variables ?? 'all') : null,
     restoreVersion: m.restoreTo.isPending,

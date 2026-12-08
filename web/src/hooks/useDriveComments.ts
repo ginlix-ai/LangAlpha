@@ -16,6 +16,16 @@ import type { DriveCommentCount, DriveCommentCounts } from '@/types/drive';
 export const COMMENTS_SPACE = 'personal';
 
 /**
+ * Whether files in a space (as its routes address it) take comments: the one
+ * gate for every comment affordance on the Drive (the list's counts, the open
+ * file's tools, layer, composer and selection, the page bridge they need). A
+ * team or organization space takes none yet: the server answers not found.
+ */
+export function spaceTakesComments(space: string | null): boolean {
+  return space === COMMENTS_SPACE;
+}
+
+/**
  * One file's counts, or null where it has none to show. Every file's come in
  * one read, shared by the rows that mark them, and each row takes its own
  * from it (`select`), so a count that moves redraws that row alone. A comment
@@ -26,7 +36,7 @@ export function useDriveCommentCount(space: string | null, entryId: string): Dri
   const { data } = useQuery({
     queryKey: queryKeys.drive.commentCounts(space ?? ''),
     queryFn: () => getCommentCounts(space!),
-    enabled: space === COMMENTS_SPACE,
+    enabled: spaceTakesComments(space),
     staleTime: 30_000,
     // A server without comments on the Drive answers 404: no markers, and no retries.
     retry: retryUnlessClientError,
@@ -72,8 +82,9 @@ export interface DrivePageText {
  */
 export function useDrivePage(space: string | null, page: DrivePageRead | null) {
   const queryClient = useQueryClient();
-  const home = useQuery({ ...homeWorkspaceQuery(queryClient), enabled: space === COMMENTS_SPACE });
-  const waitsForHome = page?.inject === 'view' && space === COMMENTS_SPACE && home.isPending;
+  const takes = spaceTakesComments(space);
+  const home = useQuery({ ...homeWorkspaceQuery(queryClient), enabled: takes });
+  const waitsForHome = page?.inject === 'view' && takes && home.isPending;
   const keyAt = (sha: string) => queryKeys.drive.page(space ?? '', page?.entryId ?? '', sha, page?.inject ?? '', page?.seq ?? null);
   return useQuery({
     queryKey: keyAt(page?.sha ?? ''),

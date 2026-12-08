@@ -103,6 +103,38 @@ body.drive-resizing iframe { pointer-events: none; }
   color: var(--color-text-primary);
   margin-right: auto;
 }
+/* The space switcher: the title itself, its name cut short before the
+   row wraps, so a long team name never pushes the views off the row.
+   The title takes the trigger's pull to the left, not the trigger, whose
+   negative margins would leave the title narrower than its name. */
+.drive-title:has(.drive-space-trigger) { min-width: 0; max-width: 100%; margin-left: -6px; }
+.drive-space-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: 6px;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  transition: background-color var(--motion-quick) var(--ease-out);
+}
+.drive-space-trigger:hover,
+.drive-space-trigger[data-state='open'] { background-color: var(--color-bg-hover); }
+.drive-space-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drive-space-chevron {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+}
 /* The Files / Memos switch takes the room after the title. */
 .drive-title.has-views { margin-right: 10px; }
 .drive-views {
@@ -388,6 +420,7 @@ body.drive-resizing iframe { pointer-events: none; }
   flex-shrink: 0;
 }
 .drive-foot-link {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -399,13 +432,20 @@ body.drive-resizing iframe { pointer-events: none; }
 .drive-foot-link:hover { color: var(--color-text-secondary); background-color: var(--color-bg-hover); }
 .drive-usage {
   margin-left: auto;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.drive-usage-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .drive-usage-bar {
+  flex-shrink: 0;
   width: 48px;
   height: 3px;
   border-radius: 2px;

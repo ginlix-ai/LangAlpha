@@ -215,6 +215,7 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["drive","history","clear"],"operands":["path"],"flags":{"before":{"type":"int"},"space":{"type":"string"}}},
   {"words":["drive","history"],"operands":["path"],"flags":{"space":{"type":"string"}}},
   {"words":["drive","usage"],"operands":[],"flags":{"space":{"type":"string"}}},
+  {"words":["drive","spaces"],"operands":[],"flags":{}},
   {"words":["drive","restore"],"operands":["path"],"flags":{"rev":{"type":"int","required":true},"note":{"type":"string"},"space":{"type":"string"}}},
   {"words":["drive","trash","restore"],"operands":["trash_id"],"flags":{"space":{"type":"string"}}},
   {"words":["drive","trash"],"operands":[],"flags":{"space":{"type":"string"}}},

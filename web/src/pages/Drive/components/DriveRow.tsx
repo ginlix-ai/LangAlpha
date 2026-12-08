@@ -54,7 +54,7 @@ export function DriveRow({ entry, compact, active, drop }: {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
-  const { space, open, ask, trash } = useDriveContext();
+  const { here: { ref: space }, open, ask, trash } = useDriveContext();
   const prefetchList = usePrefetchDriveList();
   const folder = entry.kind === 'folder';
   const state = memoState(entry);

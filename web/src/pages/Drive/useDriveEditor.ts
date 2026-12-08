@@ -43,8 +43,10 @@ export function useDriveEditor(
   const [raw, dispatch] = useReducer(editReducer, VIEWING);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
 
-  // A session belongs to one file: another file in view is not being edited.
-  const session: EditSession | null = raw.mode === 'editing' && raw.path === path ? raw : null;
+  // A session belongs to one file: another file in view is not being edited,
+  // and the same path in another space is another file.
+  const inView = raw.mode === 'editing' && raw.space === space && raw.path === path;
+  const session: EditSession | null = inView ? raw : null;
   const state = session ?? VIEWING;
   const setNote = (text: string) => dispatch({ type: 'note', note: text });
   const dirty = isDirty(state);
@@ -75,8 +77,8 @@ export function useDriveEditor(
     if (modelPath) disposeEditorModel(modelPath);
   }, [modelPath]);
   useEffect(() => {
-    if (raw.mode === 'editing' && raw.path !== path) dispatch({ type: 'close' });
-  }, [raw, path]);
+    if (raw.mode === 'editing' && !inView) dispatch({ type: 'close' });
+  }, [raw, inView]);
 
   /**
    * Writes the model too, since a kept model only takes its first value from
@@ -113,8 +115,8 @@ export function useDriveEditor(
   // answers its save with the conflict, never a silent rebase.
   const resume = useEffectEvent((id: string) => {
     const kept = draftOf(id);
-    if (!kept || !path) return;
-    dispatch({ type: 'open', path, entryId: id, sitting: newSitting(), modelPath: newEditorModelPath(path), base: kept.base, note: kept.note });
+    if (!kept || !space || !path) return;
+    dispatch({ type: 'open', space, path, entryId: id, sitting: newSitting(), modelPath: newEditorModelPath(path), base: kept.base, note: kept.note });
     dispatch({ type: 'change', draft: kept.draft });
   });
   const resumable = !session && atHeadDocument && entryId;
@@ -135,8 +137,8 @@ export function useDriveEditor(
   }, [followSha]);
 
   const start = () => {
-    if (!path || !headContent) return;
-    dispatch({ type: 'open', path, entryId, sitting: newSitting(), modelPath: newEditorModelPath(path), base: headContent });
+    if (!space || !path || !headContent) return;
+    dispatch({ type: 'open', space, path, entryId, sitting: newSitting(), modelPath: newEditorModelPath(path), base: headContent });
   };
 
   /** Ends the session as the person asked, unsaved text and all. */

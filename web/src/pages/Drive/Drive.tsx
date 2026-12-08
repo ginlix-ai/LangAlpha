@@ -3,7 +3,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { driveHref, readDriveLocation, type DriveLocation } from '@/lib/driveLinks';
 import { DriveView } from './DriveView';
 import { useDriveMove } from './useDriveMove';
-import { useDriveSpace } from './useOpenDriveFile';
+import { useDriveSpace } from './driveSpaces';
 
 /**
  * /drive: the person's window onto the files their agent works in. The place
@@ -16,8 +16,8 @@ function Drive() {
   const [params] = useSearchParams();
   const mobile = useIsMobile();
   const loc = readDriveLocation(params);
-  const { space } = useDriveSpace(loc.space);
-  const move = useDriveMove({ space, at: loc, mobile });
+  const { here } = useDriveSpace(loc.space);
+  const move = useDriveMove({ space: here.ref, at: loc, mobile });
   const navigate = (to: DriveLocation, { replace = false }: { replace?: boolean }) => {
     const href = driveHref(to);
     if (replace) routerNavigate(href, { replace: true });

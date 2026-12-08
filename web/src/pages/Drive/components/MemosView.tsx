@@ -23,6 +23,7 @@ import { RowOpener } from './RowOpener';
 import { RowsSkeleton } from './RowsSkeleton';
 import { MemoStatus, TickerChips } from './MemoBadges';
 import { PaneFrame } from './PaneFrame';
+import { SpaceTitle } from './SpaceSwitcher';
 
 const COLUMNS: { sort: DriveMemoSort; label: string; className: string }[] = [
   { sort: 'name', label: 'common.name', className: 'drive-memos-name' },
@@ -38,9 +39,9 @@ function MemoRow({ memo, compact, active, onTicker }: {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
-  const { open } = useDriveContext();
+  const { open, here } = useDriveContext();
   const { entry } = memo;
-  const folder = parentOf(entry.path);
+  const folder = parentOf(entry.path) || here.title;
   const when = relativeTime(entry.modified_at, locale, now);
   const who = whoLabel(t, entry.modified_by);
   // The list holds live memos only; a row whose mark went meanwhile shows none.
@@ -60,9 +61,7 @@ function MemoRow({ memo, compact, active, onTicker }: {
             </span>
             <span className="drive-row-sub">
               <span className="drive-row-facts">
-                {compact
-                  ? [folder || t('drive:title'), when].join(' · ')
-                  : folder || t('drive:title')}
+                {compact ? [folder, when].join(' · ') : folder}
               </span>
             </span>
           </span>
@@ -93,7 +92,7 @@ function MemoRow({ memo, compact, active, onTicker }: {
  */
 export function MemosView({ openPath, compact }: { openPath: string | null; compact: boolean }) {
   const { t } = useTranslation();
-  const { space } = useDriveContext();
+  const { here: { ref: space } } = useDriveContext();
   const [query, setQuery] = useState<DriveMemoQuery>({ sort: 'revised', order: 'desc', status: null, ticker: null });
   const memos = useDriveMemos(space, query);
   const rows = memos.data?.pages.flatMap((p) => p.memos) ?? [];
@@ -172,7 +171,7 @@ export function MemosView({ openPath, compact }: { openPath: string | null; comp
   return (
     <PaneFrame
       className={cn('drive-memos', compact && 'is-compact')}
-      title={t('drive:title')}
+      title={<SpaceTitle />}
       views={<DriveViews current="memos" />}
       below={(
         <div className="drive-memos-filters">

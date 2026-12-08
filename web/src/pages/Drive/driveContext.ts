@@ -2,13 +2,15 @@ import type React from 'react';
 import { createContext, use } from 'react';
 import type { DriveLocation } from '@/lib/driveLinks';
 import type { DriveEntry } from '@/types/drive';
+import type { SpaceInView } from './driveSpaces';
 import type { DriveActions } from './useDriveActions';
 
 /** Where the Drive is shown: its own page, or a tab of the chat's panel. */
 export type DriveHost = 'page' | 'panel';
 
 export interface DriveContextValue {
-  space: string | null;
+  /** The space in view: `here.ref` addresses it, the rest says what the page names and offers by it. */
+  here: SpaceInView;
   actions: DriveActions;
   /** Goes to a place on the page; leaving a file with unsaved edits asks first. */
   go: (next: DriveLocation, opts?: { replace?: boolean }) => void;

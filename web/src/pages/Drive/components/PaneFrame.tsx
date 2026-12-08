@@ -58,7 +58,8 @@ export function PaneFrame({
   className,
   ...rest
 }: {
-  title: string;
+  /** The pane's name: a string, or the space switcher (`SpaceTitle`). */
+  title: React.ReactNode;
   back?: { label: string; onClick: () => void };
   /** Beside the title: the switch between the Drive's views. */
   views?: React.ReactNode;
@@ -67,7 +68,7 @@ export function PaneFrame({
   below?: React.ReactNode;
   children: React.ReactNode;
   foot?: React.ReactNode;
-} & React.HTMLAttributes<HTMLDivElement>) {
+} & Omit<React.HTMLAttributes<HTMLDivElement>, 'title'>) {
   const { host, pageAction } = useDriveContext();
   return (
     <div className={cn('drive-pane', className)} {...rest}>

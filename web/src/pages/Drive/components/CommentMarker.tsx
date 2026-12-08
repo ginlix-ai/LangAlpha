@@ -13,7 +13,7 @@ import { useDriveContext } from '../driveContext';
  */
 export function CommentMarker({ entry }: { entry: Pick<DriveEntry, 'id' | 'path'> }) {
   const { t } = useTranslation();
-  const { space, go } = useDriveContext();
+  const { here: { ref: space }, go } = useDriveContext();
   const count = useDriveCommentCount(space, entry.id);
   if (!count) return null;
   const open = count.open > 0 ? t('drive:comments.open', { count: count.open }) : null;

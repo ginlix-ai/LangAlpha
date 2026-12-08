@@ -8,8 +8,9 @@
  * version shown or compared and `?vs=` what it is compared with. On any
  * file, `?comment=` opens one of its comments, once, and `?comments=open`
  * its comment list, once, at the first answer not read yet. `space`
- * names a space by id and is left out for the personal one, the only one
- * there is for now.
+ * names a team's or the organization's space by id and is left out for the
+ * personal one; an agent's link may name it by its folder (`team-<slug>`),
+ * which the page writes back as the id.
  */
 export interface DriveLocation {
   space?: string | null;

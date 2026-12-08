@@ -9,7 +9,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useLocale } from '@/hooks/useLocale';
-import { formatBytes, integer } from '@/lib/format';
+import { integer } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { EmptyState } from '@/pages/Plugins/components/EmptyState';
 import type { DriveEntry, DriveUsage } from '@/types/drive';
@@ -23,6 +23,8 @@ import { DriveRow } from './DriveRow';
 import { RowsSkeleton } from './RowsSkeleton';
 import { DriveViews } from './DriveViews';
 import { PaneAction, PaneFrame } from './PaneFrame';
+import { SpaceTitle } from './SpaceSwitcher';
+import { usageLine, usedBytes } from '../driveUsage';
 
 type Upload = (files: PickedFile[], dir: string, folders?: string[]) => void;
 
@@ -81,7 +83,8 @@ function Columns({ sort, onSort }: { sort: SortKey; onSort: (key: SortKey) => vo
 function ListFoot({ usage }: { usage: DriveUsage | null }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const { go } = useDriveContext();
+  const { go, here } = useDriveContext();
+  const line = usage ? usageLine(t, usage, locale, here.orgName) : '';
   return (
     <div className="drive-pane-foot">
       <button type="button" className="drive-foot-link" onClick={() => go({ trash: true })}>
@@ -89,15 +92,17 @@ function ListFoot({ usage }: { usage: DriveUsage | null }) {
         {t('drive:trash.title')}
       </button>
       {usage && (
-        <span className="drive-usage" title={t('drive:usage.entries', { count: usage.entries, max: integer(usage.max_entries, locale) })}>
+        // A narrow pane cuts the line short; its title holds all of it.
+        <span
+          className="drive-usage"
+          title={`${line}\n${t('drive:usage.entries', { count: usage.entries, max: integer(usage.max_entries, locale) })}`}
+        >
           {usage.max_bytes !== null && (
             <span className="drive-usage-bar" aria-hidden="true">
-              <span style={{ width: `${Math.min(100, (usage.bytes / Math.max(1, usage.max_bytes)) * 100)}%` }} />
+              <span style={{ width: `${Math.min(100, (usedBytes(usage) / Math.max(1, usage.max_bytes)) * 100)}%` }} />
             </span>
           )}
-          {usage.max_bytes === null
-            ? t('drive:usage.usedNoCap', { used: formatBytes(usage.bytes, locale) })
-            : t('drive:usage.used', { used: formatBytes(usage.bytes, locale), max: formatBytes(usage.max_bytes, locale) })}
+          <span className="drive-usage-text">{line}</span>
         </span>
       )}
     </div>
@@ -125,9 +130,9 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, usa
   tray?: React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const { ask, go, actions } = useDriveContext();
+  const { ask, go, actions, here } = useDriveContext();
   const [sort, setSort] = useState<SortKey>('name');
-  const drop = useDriveDrop(dir, entries, upload, actions.moveInto);
+  const drop = useDriveDrop(here.space?.id ?? null, dir, entries, upload, actions.moveInto);
   const pickers = useFilePickers(dir, upload);
   const locale = useLocale();
   const sorted = entries ? sortEntries(entries, sort, locale) : [];
@@ -179,7 +184,7 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, usa
 
   return (
     <PaneFrame
-      title={t('drive:title')}
+      title={<SpaceTitle />}
       views={<DriveViews current="files" />}
       className={cn('drive-list', compact && 'is-compact', drop.filesOver && 'is-files-over')}
       {...drop.listProps}
@@ -219,7 +224,7 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, usa
       {body}
       {drop.filesOver && (
         <div className="drive-drop-hint" aria-hidden="true">
-          {t('drive:dropHere', { folder: dir ? nameOf(dir) : t('drive:title') })}
+          {t('drive:dropHere', { folder: dir ? nameOf(dir) : here.title })}
         </div>
       )}
     </PaneFrame>

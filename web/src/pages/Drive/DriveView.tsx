@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { objectUrlAt } from '@/api/drive';
 import { apiErrorStatus } from '@/api/errors';
-import { useDriveChanges, useDriveEntryById, useDriveList } from '@/hooks/useDrive';
+import { spaceLink, useDriveChanges, useDriveEntryById, useDriveList } from '@/hooks/useDrive';
 import { usePageTabLeaveGuard } from '@/components/PageTabs/usePageTabLeaveGuard';
 import { cn } from '@/lib/utils';
 import { useLatestRef } from '@/hooks/useLatestRef';
@@ -26,7 +26,8 @@ import { useListWidth } from './listWidth';
 import { driveLinkPath, drivePathKey, followMove, isWithinKey, linkedFile, parentOf } from './drivePaths';
 import { fileAddress } from './memoMarks';
 import { useDriveActions } from './useDriveActions';
-import { useDriveSpace, useOpenDriveFile } from './useOpenDriveFile';
+import { useDriveSpace, useLostSpace } from './driveSpaces';
+import { useOpenDriveFile } from './useOpenDriveFile';
 import { useEscapeClosesFile } from './useEscapeClosesFile';
 import { useDriveUpload } from './useDriveUpload';
 import './Drive.css';
@@ -77,7 +78,10 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   const file = loc.file;
   const dir = file ? parentOf(file) : loc.dir;
 
-  const { spaces, current, space, usage, missing } = useDriveSpace(loc.space);
+  const { spaces, here: inView, missing } = useDriveSpace(loc.space);
+  useLostSpace(loc.space, inView, missing);
+  const { ref: space, space: current } = inView;
+  const usage = current?.usage ?? null;
   /**
    * The place `next` names, filled in: the space this view is in unless it
    * names another, and beside the memo list, a file opened from it, or moved
@@ -85,7 +89,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
    */
   const placeOf = (next: DriveLocation): DriveLocation => ({
     ...next,
-    space: next.space !== undefined ? next.space : current && current.kind !== 'personal' ? current.id : null,
+    space: next.space !== undefined ? next.space : current ? spaceLink(current) : null,
     memos: next.memos ?? (!!next.file && loc.memos),
   });
   const correct = (next: DriveLocation) => navigate(placeOf(next), { replace: true });
@@ -288,7 +292,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   return (
     <LinkActionsContext value={links}>
       <DriveProvider
-        space={space}
+        here={inView}
         actions={actions}
         go={go}
         leaveEditor={leaveEditor}
