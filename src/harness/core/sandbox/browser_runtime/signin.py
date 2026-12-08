@@ -22,6 +22,9 @@ from .protocol import state_file
 #: The kept profile, beside the machine's other state, outside the runtime's
 #: ``src`` that each ship replaces and outside every workspace folder.
 _PROFILE = "profile"
+#: Where Chrome writes the tabs it reopens, each of which it restores from:
+#: the plain one, and the encrypted one newer versions write beside it.
+_SESSION_FOLDERS = ("Sessions", "Sessions_Encrypted")
 
 
 def profile() -> str:
@@ -45,7 +48,8 @@ def forget_last_tabs(kept: str) -> None:
     go, and it starts on one blank page with the cookies alone. Only while no
     browser runs on the profile, which would write them back as it closed.
     """
-    shutil.rmtree(Path(kept) / "Default" / "Sessions", ignore_errors=True)
+    for folder in _SESSION_FOLDERS:
+        shutil.rmtree(Path(kept) / "Default" / folder, ignore_errors=True)
 
 
 def erase() -> None:

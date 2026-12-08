@@ -2706,12 +2706,14 @@ def test_the_kept_profile_continues_where_it_left_off_but_on_no_earlier_tabs(sta
     assert "--restore-last-session" in kept["AGENT_BROWSER_ARGS"].split("\n")
     assert "--restore-last-session" not in _STANDARD._browser_env()["AGENT_BROWSER_ARGS"]
     default = Path(signin.profile()) / "Default"
-    (default / "Sessions").mkdir(parents=True)
-    (default / "Sessions" / "Tabs_1").write_text("last session")
+    for folder in ("Sessions", "Sessions_Encrypted"):
+        (default / folder).mkdir(parents=True)
+        (default / folder / "Tabs_1").write_text("last session")
     (default / "Preferences").write_text("{}")
     with care.admitted() as seen:
         seen.ready_profile()
     assert not (default / "Sessions").exists()
+    assert not (default / "Sessions_Encrypted").exists()
     assert (default / "Preferences").read_text() == "{}"
 
 
