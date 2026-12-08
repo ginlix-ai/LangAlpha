@@ -36,7 +36,6 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 
 from src.config.product import get_product
-from src.config.urls import host_class
 from src.server.models.computer import (
     ComputerSSHPairingError,
     ComputerSSHPairingMachine,
@@ -45,7 +44,7 @@ from src.server.models.computer import (
     ComputerSSHPairingTarget,
     ComputerSSHProbeResponse,
 )
-from src.server.services.egress.reachability import effective_relay_base_url
+from src.server.services.egress.reachability import machine_base
 from src.server.services.ssh_computers import (
     SSH_KIND,
     SSHUnavailable,
@@ -66,11 +65,6 @@ SCRIPT_FAILED = "script_failed"
 def expired() -> str:
     """What every step of a pairing whose command has expired answers."""
     return f"This command has expired. Copy a new one from {get_product().name} and run it again."
-
-
-# Names Docker and Podman give the host inside a container. A base on one
-# serves the local Docker sandboxes and resolves nowhere else.
-_CONTAINER_HOSTS = ("host.docker.internal", "host.containers.internal")
 
 
 class PairingNotFound(LookupError):
@@ -439,15 +433,7 @@ def pairing_base(request_base: str) -> str:
     gives way to the address the dialog's browser reached this server at,
     which at least the machine running that browser can dial.
     """
-    base = effective_relay_base_url(SSH_KIND)
-    host = (urlsplit(base).hostname or "").lower()
-    if (
-        host_class(base) in ("none", "loopback")
-        or host in _CONTAINER_HOSTS
-        or host.endswith(".docker.internal")
-    ):
-        base = request_base
-    return base.rstrip("/")
+    return machine_base(SSH_KIND) or request_base.rstrip("/")
 
 
 def script_url(token: str, base: str) -> str:

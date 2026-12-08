@@ -41,7 +41,10 @@ them, so neither side can drift alone.
 - `settings` carries the machine's choices the helper acts on. A setting
   absent from it is left as it was; `keep_awake` is absent until the owner
   chooses. The gateway sends it after every `hello` and whenever the owner
-  changes a choice.
+  changes a choice, with `api`, the deployment's API as the pairing's URL
+  names it, when the deployment has one a machine elsewhere can reach; the
+  helper keeps that in `paired` when it differs, so a helper paired before
+  it kept one can still send a `report`.
 - `removed` comes just before the gateway closes a tunnel whose computer was
   removed. The helper then stops rather than connect again.
 

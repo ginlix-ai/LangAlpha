@@ -24,6 +24,7 @@ import asyncssh
 from src.server.contracts import tunnel_health
 from src.server.database import ssh_tunnels as tunnels_db
 from src.server.database.ssh_tunnels import KICK_COLLECT, KICK_SETTINGS
+from src.server.services.ssh_tunnels import helper_api
 
 if TYPE_CHECKING:
     from src.server.ssh_gateway.server import _Forward, _Login
@@ -216,9 +217,11 @@ class Controls:
     # -- What the gateway sends ----------------------------------------------------
 
     async def _settings(self, tunnel_id: str) -> Optional[dict]:
-        """The ``settings`` a machine is sent, from its tunnel's row; None
-        with nothing to tell."""
+        """The ``settings`` a machine is sent, from its tunnel's row, and
+        where the deployment's API is; None with nothing to tell."""
         settings: dict = {"type": "settings"}
+        if api := helper_api():
+            settings["api"] = api
         try:
             async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
                 keep_awake = await tunnels_db.tunnel_keep_awake(tunnel_id)

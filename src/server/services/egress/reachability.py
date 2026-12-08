@@ -53,6 +53,27 @@ def effective_relay_base_url(provider: str) -> str:
     return env.SERVER_BASE_URL
 
 
+# Names Docker and Podman give the host inside a container. A base on one
+# serves the local Docker sandboxes and resolves nowhere else.
+_CONTAINER_HOSTS = ("host.docker.internal", "host.containers.internal")
+
+
+def machine_base(provider: str) -> str | None:
+    """The relay base a machine elsewhere can dial, without its trailing slash,
+    or None when the configured one has no host, is loopback, or names a host
+    only containers resolve, since a machine dialing it would reach itself or
+    nothing."""
+    base = effective_relay_base_url(provider)
+    host = (urlsplit(base).hostname or "").lower()
+    if (
+        host_class(base) in ("none", "loopback")
+        or host in _CONTAINER_HOSTS
+        or host.endswith(".docker.internal")
+    ):
+        return None
+    return base.rstrip("/")
+
+
 def unreachable_from_sandbox(provider: str, url: str) -> str | None:
     """The class of *url*'s host when sandboxes on a remote *provider* cannot dial
     it, else None.

@@ -43,6 +43,7 @@ def _examples(name: str) -> list[dict]:
 
 FROM_HELPER = _examples("control-from-helper")
 FROM_GATEWAY = _examples("control-from-gateway")
+API = next(m["api"] for m in FROM_GATEWAY if "api" in m)
 
 
 def _shape(message: dict) -> tuple:
@@ -90,6 +91,7 @@ def tunnels(monkeypatch: pytest.MonkeyPatch) -> _Heard:
     fake = _Heard()
     monkeypatch.setattr(server, "tunnels_db", fake)
     monkeypatch.setattr(control, "tunnels_db", fake)
+    monkeypatch.setattr(control, "helper_api", lambda: None)
     return fake
 
 
@@ -205,7 +207,7 @@ def test_what_is_not_a_message_is_none():
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
-    tunnels, machine
+    tunnels, machine, monkeypatch
 ):
     """Both ways: each message the gateway sends has the shape of one of
     ``control-from-gateway``'s lines, and each of those lines is one it sends."""
@@ -221,13 +223,15 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
     # The machine stays to hear the rest after its farewells.
     monkeypatch.setattr(control, "_TOLD_WAIT_S", 60)
     async with _machine(machine) as (gateway, box):
-        # Settings: on a hello, and when the owner's choice changes.
-        tunnels.keep_awake = True
+        # Settings: the API alone, the owner's choice alone, then both.
+        monkeypatch.setattr(control, "helper_api", lambda: API)
         box.say(of("hello")[0])
         sent += await box.heard()
-        tunnels.keep_awake = False
+        monkeypatch.setattr(control, "helper_api", lambda: None)
+        tunnels.keep_awake = True
         _kick(gateway, "settings")
         sent += await box.heard()
+        monkeypatch.setattr(control, "helper_api", lambda: API)
         _kick(gateway, "settings")
         sent += await box.heard()
 
@@ -310,6 +314,19 @@ async def test_a_channel_past_its_rate_is_closed(tunnels, machine, monkeypatch):
         await asyncio.wait_for(_until(lambda: gateway.controls.session_of(TUNNEL) is None or not gateway.controls.session_of(TUNNEL)._open), 2)
 
     assert tunnels.said == []
+
+
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_a_hello_is_told_the_api_before_the_owner_chose(
+    tunnels, machine, monkeypatch
+):
+    """A helper paired before it kept the API learns it on its next connect."""
+    monkeypatch.setattr(control, "helper_api", lambda: API)
+    async with _machine(machine) as (gateway, box):
+        box.say(FROM_HELPER[0])
+
+        assert await box.heard() == [{"type": "settings", "api": API}]
 
 
 @pytest.mark.enable_socket

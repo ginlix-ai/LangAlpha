@@ -12,7 +12,9 @@ import pytest
 
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers._ssh_authorized_key import authorized_key_line
+from src.server.services.egress import reachability
 from src.server.services.ssh_pairing import script, state
+from src.server.services import ssh_tunnels
 from tests.unit.server.services.ssh_pairing_fakes import (
     _FAKE_CURL,
     _KEY,
@@ -729,6 +731,26 @@ def test_a_loopback_base_makes_a_command_for_this_machine_only(base, local):
 def test_a_base_only_containers_resolve_gives_way_to_the_browsers(
     monkeypatch, configured, expected
 ):
-    monkeypatch.setattr(state, "effective_relay_base_url", lambda kind: configured)
+    monkeypatch.setattr(reachability, "effective_relay_base_url", lambda kind: configured)
 
     assert state.pairing_base("http://127.0.0.1:8000/") == expected
+
+
+@pytest.mark.parametrize(
+    "configured,expected",
+    [
+        ("https://app.example.com/", "https://app.example.com/api/v1"),
+        ("http://192.168.1.20:8000", "http://192.168.1.20:8000/api/v1"),
+        ("http://localhost:8000", None),
+        ("http://host.docker.internal:8000", None),
+        ("", None),
+    ],
+)
+def test_a_helper_is_told_the_api_only_where_a_machine_elsewhere_reaches_it(
+    monkeypatch, configured, expected
+):
+    """No request names this server to the gateway, so a base no machine can
+    dial is left untold rather than told as an address that reaches nothing."""
+    monkeypatch.setattr(reachability, "effective_relay_base_url", lambda kind: configured)
+
+    assert ssh_tunnels.helper_api() == expected

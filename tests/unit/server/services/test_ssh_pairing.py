@@ -16,6 +16,7 @@ from src.server.models.computer import (
 )
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
 from src.server.services import ssh_computers
+from src.server.services.egress import reachability
 from src.server.services.ssh_pairing import dial, flow, state
 from src.server.services.ssh_tunnels import GatewayAddress
 from tests.unit.server.services.ssh_pairing_fakes import (
@@ -771,7 +772,7 @@ async def test_the_command_hands_curl_its_url_on_stdin(
     list, as the script's own requests keep it."""
     monkeypatch.setattr(state, "ensure_client_key", AsyncMock())
     monkeypatch.setattr(
-        state, "effective_relay_base_url", lambda kind: "https://example.com"
+        reachability, "effective_relay_base_url", lambda kind: "https://example.com"
     )
     pairing = await state.create_pairing("u", request_base="https://example.com")
 
@@ -966,7 +967,7 @@ async def test_a_pairing_for_a_computer_suggests_that_computers_folder(
 @pytest.mark.asyncio
 async def test_a_bound_pairing_keeps_its_computer_across_workers(redis, monkeypatch):
     monkeypatch.setattr(state, "ensure_client_key", AsyncMock())
-    monkeypatch.setattr(state, "effective_relay_base_url", lambda kind: "https://example.com")
+    monkeypatch.setattr(reachability, "effective_relay_base_url", lambda kind: "https://example.com")
 
     minted = await state.create_pairing(
         "u", request_base="https://example.com", computer_id="c-1"
