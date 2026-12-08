@@ -60,6 +60,10 @@ export function BrowserCrumbs({
     if (refusal !== null) toastBrowserRefusal(t, refusal);
     return refusal === null;
   };
+  const onTab = async (navigation: Extract<BrowserNavigation, { action: 'show_tab' | 'close_tab' }>) => {
+    const refusal = await view.actOnTab(navigation);
+    if (refusal !== null) toastBrowserRefusal(t, refusal);
+  };
   const close = async () => {
     const refusal = await view.closeBrowser();
     if (refusal !== null) toastBrowserCloseRefusal(t, refusal);
@@ -140,9 +144,9 @@ export function BrowserCrumbs({
       <BrowserTabStrip
         tabs={tabs}
         pending={pending}
-        steering={steering}
-        onShow={(tab) => void go({ action: 'show_tab', tab })}
-        onClose={(tab) => void go({ action: 'close_tab', tab })}
+        held={holding}
+        onShow={(tab) => void onTab({ action: 'show_tab', tab })}
+        onClose={(tab) => void onTab({ action: 'close_tab', tab })}
       />
     )}
     </>

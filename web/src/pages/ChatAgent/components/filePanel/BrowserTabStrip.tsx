@@ -11,21 +11,21 @@ import type { BrowserTab } from './browserProtocol';
  * The browser's tabs in a row under its toolbar, once there is more than one.
  * The panel shows one tab at a time, so a link that opens a tab leaves the one
  * before running out of sight, using the computer's memory; here each stays in
- * view. Switching and closing are the person's only while they hold the page,
- * as back and forward are, and show at once, before the computer has done them.
+ * view. Switching or closing one takes the page from the agent, as going to an
+ * address does, and shows at once, before the computer has done it.
  */
 export function BrowserTabStrip({
   tabs,
   pending,
-  steering,
+  held,
   onShow,
   onClose,
 }: {
   tabs: BrowserTab[];
   /** The person's navigations on their way to the computer. */
   pending: BrowserNavigation[];
-  /** The person holds the page, so the tabs are theirs to switch and close. */
-  steering: boolean;
+  /** The person holds the page already; otherwise a switch or close takes it. */
+  held: boolean;
   onShow: (tab: string) => void;
   onClose: (tab: string) => void;
 }): React.ReactElement | null {
@@ -48,7 +48,7 @@ export function BrowserTabStrip({
   if (tabs.length < 2) return null;
   const name = (tab: BrowserTab) =>
     tab.title || (isBlankPage(tab.url) ? '' : showAddress(tab.url)?.host) || t('filePanel:browser.newTab', 'New tab');
-  const hint = steering ? undefined : t('filePanel:browser.tabsHint', 'Take control to switch or close tabs.');
+  const hint = held ? null : t('filePanel:browser.tabsHint', 'Switching or closing a tab takes control from the agent. Shift+Esc hands it back.');
   const closeLabel = t('filePanel:browser.closeTab', 'Close tab');
   return (
     <div ref={strip} className="browser-tab-strip" role="tablist" aria-label={t('filePanel:browser.tabsLabel', 'Browser tabs')}>
@@ -64,14 +64,14 @@ export function BrowserTabStrip({
             className="browser-tab"
             data-active={active || undefined}
             data-closing={going || undefined}
-            title={hint ?? name(tab)}
+            title={hint ? `${name(tab)}\n${hint}` : name(tab)}
           >
             <button
               type="button"
               role="tab"
               aria-selected={active}
               className="browser-tab-main"
-              disabled={!steering || going}
+              disabled={going}
               onClick={() => { if (!active) onShow(tab.id); }}
             >
               {busy
@@ -80,7 +80,7 @@ export function BrowserTabStrip({
               <span className="min-w-0 truncate">{name(tab)}</span>
             </button>
             {/* The last tab open closes with the browser, from the menu. */}
-            {steering && !going && open.length > 1 && (
+            {!going && open.length > 1 && (
               <button
                 type="button"
                 className="browser-tab-close"

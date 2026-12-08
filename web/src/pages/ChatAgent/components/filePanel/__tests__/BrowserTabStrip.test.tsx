@@ -10,14 +10,14 @@ const TABS = [tab('A', 'Results', true), tab('B', 'Article')];
 function strip(props: Partial<Parameters<typeof BrowserTabStrip>[0]> = {}) {
   const onShow = vi.fn();
   const onClose = vi.fn();
-  render(<BrowserTabStrip tabs={TABS} pending={[]} steering onShow={onShow} onClose={onClose} {...props} />);
+  render(<BrowserTabStrip tabs={TABS} pending={[]} held onShow={onShow} onClose={onClose} {...props} />);
   return { onShow, onClose };
 }
 
 describe('BrowserTabStrip', () => {
   it('shows nothing for one tab', () => {
     const { container } = render(
-      <BrowserTabStrip tabs={[tab('A', 'Results', true)]} pending={[]} steering onShow={vi.fn()} onClose={vi.fn()} />,
+      <BrowserTabStrip tabs={[tab('A', 'Results', true)]} pending={[]} held onShow={vi.fn()} onClose={vi.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
@@ -46,11 +46,13 @@ describe('BrowserTabStrip', () => {
     expect(screen.queryByRole('button', { name: /Close tab/ })).toBeNull();
   });
 
-  it('leaves the tabs to read only while the person does not hold the page', () => {
-    const { onShow } = strip({ steering: false });
-    expect(screen.getByRole('tab', { name: 'Article' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('tab', { name: 'Article' }));
-    expect(onShow).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: /Close tab/ })).toBeNull();
+  it('lets the person switch and close while the agent has the page, saying that takes it', () => {
+    const { onShow, onClose } = strip({ held: false });
+    const article = screen.getByRole('tab', { name: 'Article' });
+    expect(article.parentElement).toHaveAttribute('title', expect.stringContaining('takes control from the agent'));
+    fireEvent.click(article);
+    expect(onShow).toHaveBeenCalledWith('B');
+    fireEvent.click(screen.getByRole('button', { name: /Article$/ }));
+    expect(onClose).toHaveBeenCalledWith('B');
   });
 });

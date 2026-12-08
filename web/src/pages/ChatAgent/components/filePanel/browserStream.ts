@@ -185,6 +185,7 @@ type Ask = 'look' | 'start' | 'recheck' | 'chrome';
 
 /** How a take ended; `gone` is a take its watch, or the hold's state, moved past. */
 type Take = 'held' | 'refused' | 'failed' | 'gone';
+type TabNavigation = Extract<BrowserNavigation, { action: 'show_tab' | 'close_tab' }>;
 
 export class BrowserViewSession {
   /** Whose hold this view's is, for its whole life: a renewal or a release from
@@ -477,7 +478,7 @@ export class BrowserViewSession {
       .then(() => (ours() ? server.navigate(this.holder, navigation) : 'not_held' as const))
       .catch(() => 'failed' as const);
     this.going = going;
-    this.update({ pending: [...this.state.pending, navigation] });
+    if (!this.state.pending.includes(navigation)) this.update({ pending: [...this.state.pending, navigation] });
     const refusal = await going;
     if (refusal === null) await this.until(() => (this.server !== server || landed(navigation, this.state.tabs) ? true : undefined), LAND_WAIT_MS);
     this.update({ pending: this.state.pending.filter((one) => one !== navigation) });
@@ -562,6 +563,28 @@ export class BrowserViewSession {
     if (refusal && !carried()) return 'unwatched';
     // A visit asked for after this one has the last word, toast included.
     return current() ? refusal : null;
+  }
+
+  /** Show or close one of the browser's tabs for the person, taking the page
+   *  on the way as going to an address does: the row of tabs is where they ask
+   *  for it, with no reason to look for the hold first. Shown as on its way
+   *  from the click. Resolves to why nothing was done, or null. */
+  async actOnTab(navigation: TabNavigation): Promise<BrowserNavigateRefusal | null> {
+    const server = this.server;
+    if (!server || this.state.phase !== 'live') return 'not_running';
+    this.update({ pending: [...this.state.pending, navigation] });
+    const drop = () => this.update({ pending: this.state.pending.filter((one) => one !== navigation) });
+    if (this.state.control !== 'held') {
+      const taken = await (this.state.control === 'taking'
+        ? this.until<Take>(() => (this.state.control === 'held' ? 'held' : this.state.control === 'none' ? 'refused' : undefined))
+        : this.take(server));
+      if (taken !== 'held' || this.server !== server) {
+        drop();
+        // The person handed back or took again while it was out: theirs is the last word.
+        return taken === 'gone' || this.server !== server ? null : 'failed';
+      }
+    }
+    return this.navigate(navigation);
   }
 
   takeControl(): void {

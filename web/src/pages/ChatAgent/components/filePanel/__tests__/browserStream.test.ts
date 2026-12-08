@@ -905,6 +905,29 @@ describe('control of the page', () => {
     expect(session.getSnapshot().pending).toEqual([]);
   });
 
+  it('takes the page on the way to a tab the person switches to or closes', async () => {
+    const { session, navigate, control, controls, settle } = await live();
+    const closing = session.actOnTab({ action: 'close_tab', tab: 'B' });
+    // Shown as on its way from the click, before the hold comes back.
+    expect(session.getSnapshot().pending).toEqual([{ action: 'close_tab', tab: 'B' }]);
+    await settle();
+    await closing;
+    expect(control).toHaveBeenLastCalledWith(session.holder, 'take');
+    expect(controls.at(-1)).toBe('held');
+    expect(navigate).toHaveBeenLastCalledWith(session.holder, { action: 'close_tab', tab: 'B' });
+    expect(session.getSnapshot().pending).toEqual([]);
+  });
+
+  it('leaves the tabs as they are when the page could not be taken', async () => {
+    const { session, navigate, control, settle } = await live();
+    control.mockResolvedValueOnce(false);
+    const switching = session.actOnTab({ action: 'show_tab', tab: 'B' });
+    await settle();
+    await expect(switching).resolves.toBe('failed');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(session.getSnapshot().pending).toEqual([]);
+  });
+
   it('lets go of a hold the machine says has lapsed', async () => {
     const { session, navigate, controls, settle } = await live();
     session.takeControl();
