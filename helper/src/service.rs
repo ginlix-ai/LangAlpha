@@ -61,12 +61,12 @@ pub async fn run(dir: &Path) -> Result<()> {
             // off. The new helper writes `state` as it starts.
             info!(
                 in_flight = busy.in_flight(),
-                "This helper was updated; exiting for launchd to start the new one"
+                "This helper was updated; exiting for the service manager to start the new one"
             );
             return Ok(());
         }
     }
-    // launchd's stop when the service is turned off. The state says so, or it
+    // The service manager's stop, as when the service is turned off. The state says so, or it
     // would go on saying the tunnel is up.
     info!("Stopped");
     service.publish(Connection::Stopped);

@@ -24,7 +24,7 @@ const TUNNEL_CUE: &str = "tunnel";
 // something like a proxy's error page.
 const SENTENCE_LIMIT: usize = 500;
 /// What a failure on this machine shows; its cause is in the log.
-pub const LOCAL_FAILURE: &str = "This Mac could not finish pairing. Its log has the details.";
+pub const LOCAL_FAILURE: &str = "This machine could not finish pairing. Its log has the details.";
 
 #[derive(Debug)]
 pub enum PairError {
@@ -254,7 +254,7 @@ fn confirmed(code: u16, body: &str) -> Result<(), PairError> {
 /// The deployment's refusal in its own sentence, where it gave one.
 fn refused(code: u16, body: &str) -> PairError {
     PairError::Deployment(if body.is_empty() || body.len() > SENTENCE_LIMIT {
-        format!("LangAlpha could not pair this Mac (error {code}). Try again.")
+        format!("LangAlpha could not pair this machine (error {code}). Try again.")
     } else {
         body.into()
     })
@@ -427,7 +427,7 @@ mod tests {
         let page = format!("<html>{}</html>", "x".repeat(SENTENCE_LIMIT));
         assert_eq!(
             refused(502, &page).user_message(),
-            "LangAlpha could not pair this Mac (error 502). Try again."
+            "LangAlpha could not pair this machine (error 502). Try again."
         );
         assert_eq!(
             PairError::Unreachable(host("https://example.com:8443/api/script").into())

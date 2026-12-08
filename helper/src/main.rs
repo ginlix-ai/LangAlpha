@@ -9,6 +9,7 @@
 
 mod account;
 mod address;
+mod clock;
 mod desktop;
 mod folder;
 mod keys;

@@ -21,6 +21,7 @@ use tokio::sync::watch;
 use tokio::time::Sleep;
 use tracing::{info, warn};
 
+use crate::clock;
 use crate::folder::{Connection, Paired};
 use crate::server::{self, Machine};
 
@@ -121,7 +122,13 @@ impl Gateway {
             .context("the gateway refused the forward")?;
         info!("Tunnel up");
         connection.send_replace(Connection::Connected);
-        handle.await?;
+        let up = Instant::now();
+        // An end without an error is the gateway's own close, as when it
+        // restarts; logged too, or the tunnel would go down without a word.
+        let ended = handle.await;
+        let held = clock::human(up.elapsed());
+        ended.with_context(|| format!("the tunnel dropped after {held} up"))?;
+        info!("The gateway ended the tunnel after {held} up");
         Ok(Ended::Dropped)
     }
 
@@ -168,19 +175,27 @@ pub async fn hold(
     connection: watch::Sender<Connection>,
 ) {
     let mut step = 5;
+    // Logins tried since the tunnel was last up.
+    let mut attempt = 0;
     loop {
         if gateway.superseded.load(Ordering::Relaxed) {
+            info!("No longer holding the tunnel: a newer pairing superseded it");
             return;
         }
         let started = Instant::now();
+        attempt += 1;
         let ended = gateway
             .hold_once(&machine, &connection)
             .await
             .unwrap_or_else(|e| {
-                warn!("Tunnel down: {e:#}");
+                warn!(attempt, "Tunnel down: {e:#}");
                 Ended::Dropped
             });
+        if *connection.borrow() == Connection::Connected {
+            attempt = 0;
+        }
         if gateway.superseded.load(Ordering::Relaxed) {
+            info!("No longer holding the tunnel: a newer pairing superseded it");
             return;
         }
         // A connection that held for a minute starts the waits over.
