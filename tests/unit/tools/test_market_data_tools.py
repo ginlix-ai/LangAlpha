@@ -3083,6 +3083,16 @@ class TestFetchQuote:
         assert artifact["quotes"] == []
 
     @pytest.mark.asyncio
+    async def test_more_than_twenty_symbols_are_refused_not_cut(self):
+        provider = _make_fake_snapshot_provider([])
+        symbols = [f"S{i:02d}" for i in range(21)] + ["S00"]
+        with patch(f"{_QCS_MOD}.get_market_data_provider", return_value=provider):
+            content, artifact = await fetch_quote(symbols)
+        assert "21 given, up to 20 per call" in content
+        assert artifact["quotes"] == []
+        provider.get_snapshots.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_asset_type_coerced_to_known_values(self):
         """LLM-supplied asset_type reaches the provider request path — anything
         outside the two documented values is coerced, never forwarded."""
