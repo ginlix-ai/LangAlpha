@@ -937,6 +937,7 @@ harness.core.sandbox.runtime.SandboxHostUnavailableError
 harness.core.sandbox.runtime.SandboxProvider
 harness.core.sandbox.runtime.SandboxRateLimitedError
 harness.core.sandbox.runtime.SandboxRuntime
+harness.core.sandbox.runtime.SandboxStillStartingError
 harness.core.sandbox.runtime.SandboxTransientError
 harness.core.sandbox.runtime.SessionCommandResult
 harness.core.sandbox.runtime.SessionState

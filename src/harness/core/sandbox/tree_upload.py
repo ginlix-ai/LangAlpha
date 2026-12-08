@@ -98,9 +98,7 @@ async def upload_tree(
     # Under the computer's own files, which the agent's tools never list, and
     # under the working dir, where every provider's upload can write.
     remote = f"{sandbox.layout.internal}/.tree-upload-{uuid.uuid4().hex}.tar.gz"
-    await sandbox._runtime_call(
-        sandbox.runtime.upload_file, archive, remote, retry_policy=RetryPolicy.SAFE
-    )
+    await sandbox._upload_call(archive, remote, retry_policy=RetryPolicy.SAFE)
 
     quoted = shlex.quote(remote)
     steps = [
@@ -110,9 +108,7 @@ async def upload_tree(
         f"trap {shlex.quote(f'rm -f {quoted}')} EXIT",
         f"tar -xzf {quoted} -C / --no-same-owner",
     ]
-    result = await sandbox._runtime_call(
-        sandbox.runtime.exec, " && ".join(steps), retry_policy=RetryPolicy.SAFE
-    )
+    result = await sandbox._exec_call(" && ".join(steps), retry_policy=RetryPolicy.SAFE)
     if result.exit_code != 0:
         raise TreeUploadError(
             f"Unpacking {len(files)} files failed (exit {result.exit_code}): "

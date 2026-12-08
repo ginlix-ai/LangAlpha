@@ -29,6 +29,7 @@ from src.server.services.persistence._rows import (
 from src.server.services.persistence.sync_result import SyncResult, UnsavedFile
 from src.server.services.persistence.transfer import SYNC_MARKER_NAME, ScanEntry, ScanResult
 from tests.unit.server.services._no_db import NoDbConn
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 
 @pytest.fixture(autouse=True)
@@ -547,7 +548,7 @@ async def test_restore_relay_mode_never_presigns(restore_db):
 
 def _exec_sandbox(*responses):
     """A sandbox whose runtime.exec yields ``responses`` in order."""
-    sandbox = MagicMock()
+    sandbox = with_call_helpers(MagicMock())
     sandbox.working_dir = "/home/workspace"
     sandbox.runtime.exec = AsyncMock(
         side_effect=[MagicMock(stdout=out, exit_code=code) for out, code in responses]

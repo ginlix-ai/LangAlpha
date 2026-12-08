@@ -29,6 +29,7 @@ from src.server.services.workspace_manager import WorkspaceManager
 from tests.computer_manager_patch import cm_patch
 from tests.unit.server.mcp_builders import resolved_mcp
 from tests.unit.server.services.conftest import _patch_identity, _patch_machine_bind
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 _NOT_SSH = MachineTarget(kind="daytona")
 
@@ -2106,13 +2107,13 @@ class TestVaultPushPublishesTheOwnersVault:
                     await release.wait()
                 files[target] = content
 
-            sandbox = SimpleNamespace(
+            sandbox = with_call_helpers(SimpleNamespace(
                 runtime=SimpleNamespace(exec=run, upload_file=upload),
                 layout=SimpleNamespace(vault_secrets=path),
                 _tool_refresh_lock=asyncio.Lock(),
                 _wait_ready=AsyncMock(),
                 _runtime_call=lambda fn, *args, **_: fn(*args),
-            )
+            ))
             manager = McpSecretsMixin()
             manager._live_session_computer = lambda wid: "comp-1"
             manager.get_session_if_ready_for_work = AsyncMock(

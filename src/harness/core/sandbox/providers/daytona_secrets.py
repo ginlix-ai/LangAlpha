@@ -1,5 +1,6 @@
 """Daytona organization-Secret reconciliation, split from the provider proper."""
 
+import asyncio
 from typing import Any
 
 import structlog
@@ -11,6 +12,7 @@ from harness.core.sandbox.platform_secrets import (
     ReconciledPlatformSecret,
     ResolvedPlatformSecret,
 )
+from harness.core.sandbox.providers._daytona_calls import CALL_TIMEOUT_S
 from harness.core.sandbox.providers._daytona_errors import (
     daytona_error_status,
     is_transient_daytona_error,
@@ -20,7 +22,11 @@ logger = structlog.get_logger(__name__)
 
 
 class DaytonaSecretReconciler(PlatformSecretReconciler):
-    """Creates or updates organization-scoped Daytona Secrets idempotently."""
+    """Creates or updates organization-scoped Daytona Secrets idempotently.
+
+    Every call is bounded: this runs at server boot, which a Daytona API that
+    took the request and went quiet would otherwise hold.
+    """
 
     label = "Daytona"
     key_error_statuses = frozenset({403})
@@ -38,14 +44,15 @@ class DaytonaSecretReconciler(PlatformSecretReconciler):
         existing = await self._find_secret_exact(secret.name)
         if existing is None:
             try:
-                created_secret = await self._client.secret.create(
-                    CreateSecretParams(
-                        name=secret.name,
-                        value=secret.value,
-                        description=secret.definition.description,
-                        hosts=list(secret.definition.hosts),
+                async with asyncio.timeout(CALL_TIMEOUT_S):
+                    created_secret = await self._client.secret.create(
+                        CreateSecretParams(
+                            name=secret.name,
+                            value=secret.value,
+                            description=secret.definition.description,
+                            hosts=list(secret.definition.hosts),
+                        )
                     )
-                )
                 logger.info(
                     "Created Daytona platform Secret",
                     secret_name=secret.name,
@@ -64,14 +71,15 @@ class DaytonaSecretReconciler(PlatformSecretReconciler):
                 if existing is None:
                     raise
 
-        updated = await self._client.secret.update(
-            existing.id,
-            UpdateSecretParams(
-                value=secret.value,
-                description=secret.definition.description,
-                hosts=list(secret.definition.hosts),
-            ),
-        )
+        async with asyncio.timeout(CALL_TIMEOUT_S):
+            updated = await self._client.secret.update(
+                existing.id,
+                UpdateSecretParams(
+                    value=secret.value,
+                    description=secret.definition.description,
+                    hosts=list(secret.definition.hosts),
+                ),
+            )
         logger.info(
             "Updated Daytona platform Secret",
             secret_name=secret.name,
@@ -100,11 +108,12 @@ class DaytonaSecretReconciler(PlatformSecretReconciler):
     async def _find_secret_exact(self, name: str) -> Any | None:
         cursor: str | None = None
         while True:
-            page = await self._client.secret.list(
-                cursor=cursor,
-                limit=200,
-                name=name,
-            )
+            async with asyncio.timeout(CALL_TIMEOUT_S):
+                page = await self._client.secret.list(
+                    cursor=cursor,
+                    limit=200,
+                    name=name,
+                )
             for item in page.items:
                 if item.name == name:
                     return item

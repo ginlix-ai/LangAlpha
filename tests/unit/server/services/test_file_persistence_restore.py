@@ -38,6 +38,7 @@ from src.server.services.persistence.transfer import (
 )
 
 import hashlib
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 ROOT = "/workspace"
 DIR_NAME = "relay-ab12"
@@ -128,7 +129,7 @@ def _file(path: str, text: str = "hello") -> dict:
 
 
 def _mock_sandbox(manifest: dict | None = None) -> MagicMock:
-    sandbox = MagicMock()
+    sandbox = with_call_helpers(MagicMock())
     sandbox.working_dir = ROOT
     sandbox.acreate_directories = AsyncMock(return_value=True)
     sandbox.acreate_directory = AsyncMock(return_value=True)

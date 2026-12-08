@@ -37,6 +37,7 @@ from src.server.services.workspace_upload_pull import (
     pull_upload,
     sweep_once,
 )
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 UPLOAD_ID = "00000000-0000-4000-8000-000000000001"
 KEY = f"uploads/user-1/{UPLOAD_ID}"
@@ -304,6 +305,7 @@ def _sandbox_pull(
         return MagicMock(stdout=f"{found}\n", exit_code=0)
 
     sandbox._runtime_call = AsyncMock(side_effect=runtime_call)
+    with_call_helpers(sandbox)
 
     async def free_disk(*_args):
         events.append(("disk",))
@@ -521,7 +523,7 @@ def _shell_sandbox():
         done = subprocess.run(["sh", "-c", command], capture_output=True, text=True)
         return SimpleNamespace(stdout=done.stdout, exit_code=done.returncode)
 
-    return SimpleNamespace(_runtime_call=runtime_call, runtime=SimpleNamespace(exec=None))
+    return with_call_helpers(SimpleNamespace(_runtime_call=runtime_call, runtime=SimpleNamespace(exec=None)))
 
 
 @pytest.mark.asyncio

@@ -66,6 +66,7 @@ from harness.core.sandbox.glob_runtime import agent_glob_pattern
 from harness.core.sandbox.grep_render import GrepLine
 from src.server.services.subagents import file as subagents_file
 from tests.unit.packs.deployment import runs
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 ROOT = "/home/workspace"
 FOLDER = f"{ROOT}/Home"
@@ -1710,7 +1711,7 @@ class _LocalRuntime:
 def _agents_glob(runtime_call):
     """The agent's Glob in the sandbox (``SandboxBackend.aglob_paths``),
     whose command goes to ``runtime_call``."""
-    sandbox = SimpleNamespace(
+    sandbox = with_call_helpers(SimpleNamespace(
         _wait_ready=AsyncMock(),
         config=SimpleNamespace(
             filesystem=SimpleNamespace(enable_path_validation=False)
@@ -1718,7 +1719,7 @@ def _agents_glob(runtime_call):
         _normalize_search_path=lambda searched: searched,
         runtime=_LocalRuntime(),
         _runtime_call=runtime_call,
-    )
+    ))
     backend = SimpleNamespace(
         sandbox=SimpleNamespace(aglob_files=functools.partial(aglob_files, sandbox))
     )

@@ -18,6 +18,10 @@ logger = structlog.get_logger(__name__)
 
 # The sandbox image is gigabytes, over whatever connection its owner has.
 IMAGE_PULL_TIMEOUT_S = 20 * 60
+# A bound against a daemon that wedged, not a budget for a build: a first
+# build on slow hardware, under emulation or through slow mirrors installs the
+# whole toolchain and can take most of an hour.
+IMAGE_BUILD_TIMEOUT_S = 2 * 60 * 60
 # The checkout this module sits in, whose layout the Dockerfile's COPY lines
 # name: the build context is rooted there wherever the Dockerfile was found.
 _CHECKOUT = Path(__file__).resolve().parents[5]
@@ -120,6 +124,7 @@ async def build_image(client: Any, image: str) -> None:
 
     # Use aiodocker to build. It expects a tar stream via ``fileobj`` and
     # the Dockerfile path via ``path_dockerfile``.
+    build_cut = asyncio.timeout(IMAGE_BUILD_TIMEOUT_S)
     try:
         build_tar = io.BytesIO()
         with tarfile.open(fileobj=build_tar, mode="w") as tar:
@@ -133,23 +138,31 @@ async def build_image(client: Any, image: str) -> None:
                         tar.add(path, arcname=path.relative_to(_CHECKOUT).as_posix())
         build_tar.seek(0)
 
-        async for log_line in client.images.build(
-            fileobj=build_tar,
-            path_dockerfile=dockerfile_basename,
-            tag=image_tag,
-            rm=True,
-            stream=True,
-            encoding="identity",
-        ):
-            if isinstance(log_line, dict) and "stream" in log_line:
-                line = log_line["stream"].strip()
-                if line:
-                    logger.debug("Docker build", log=line)
-            elif isinstance(log_line, dict) and "error" in log_line:
-                raise RuntimeError(f"Docker build failed: {log_line['error']}")
+        async with build_cut:
+            async for log_line in client.images.build(
+                fileobj=build_tar,
+                path_dockerfile=dockerfile_basename,
+                tag=image_tag,
+                rm=True,
+                stream=True,
+                encoding="identity",
+            ):
+                if isinstance(log_line, dict) and "stream" in log_line:
+                    line = log_line["stream"].strip()
+                    if line:
+                        logger.debug("Docker build", log=line)
+                elif isinstance(log_line, dict) and "error" in log_line:
+                    raise RuntimeError(f"Docker build failed: {log_line['error']}")
     except RuntimeError:
         raise
     except Exception as e:
+        # Only the build's own cut: the socket's connect limit raises a
+        # TimeoutError too, which says nothing of how long the build ran.
+        if build_cut.expired():
+            raise RuntimeError(
+                f"Docker image {image_tag!r} did not build within "
+                f"{IMAGE_BUILD_TIMEOUT_S // 60} minutes"
+            ) from e
         raise RuntimeError(f"Failed to build Docker image {image_tag!r}: {e}") from e
 
     logger.info("Docker sandbox image built", image=image_tag)

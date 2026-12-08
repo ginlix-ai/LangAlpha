@@ -27,6 +27,7 @@ from harness.core.sandbox import assets
 from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
 from harness.core.sandbox.runtime import SandboxRuntime
 from tests.unit.core.sandbox.fake_provider import fake_provider
+from tests.unit.sandbox_call_fakes import with_runtime_deadlines
 
 WORK_DIR = "/home/workspace"
 PROJECT = ProjectContext("ws-1", "acme-ab12")
@@ -51,7 +52,7 @@ def _make_sandbox(order: list[str]):
     sandbox._work_dir = WORK_DIR
     sandbox.mcp_registry = MagicMock()
     sandbox._compute_tool_schema_hash = MagicMock(return_value="schema")
-    runtime = AsyncMock(spec=SandboxRuntime)
+    runtime = with_runtime_deadlines(AsyncMock(spec=SandboxRuntime))
     runtime.working_dir = WORK_DIR
     sandbox.runtime = runtime
     sandbox._wait_ready = AsyncMock()

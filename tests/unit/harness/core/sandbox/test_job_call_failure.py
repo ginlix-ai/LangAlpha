@@ -16,6 +16,7 @@ from harness.core.sandbox.jobs import runner as jobs
 from harness.core.sandbox._shared import SANDBOX_TIMEOUT
 from harness.core.sandbox.runtime import SandboxTransientError
 from tests.unit.harness.agent.job_fakes import job_ref
+from tests.unit.sandbox_call_fakes import with_runtime_deadlines
 from tests.unit.harness.core.sandbox.test_turn_cwd import (  # noqa: F401 - fixtures
     runtime,
     sandbox,
@@ -123,9 +124,10 @@ async def test_a_reply_no_script_wrote_is_judged_on_its_exec(sandbox, detail, ra
 async def test_an_upload_is_judged_on_its_own_call_and_budget(sandbox):
     """A job's files too large to send inline go up first, through no job
     exec, under the upload's budget rather than a wait chunk's."""
+    with_runtime_deadlines(sandbox.runtime)
 
     async def runtime_call(*args, **kwargs):
-        raise SandboxTransientError("Operation timed out after 120.0s")
+        raise SandboxTransientError("Operation timed out after 120s")
 
     async def run():
         await execution._job_upload(sandbox)([("/w/a.py", b"x")])

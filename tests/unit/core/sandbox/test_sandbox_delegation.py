@@ -13,6 +13,7 @@ Covers:
 - stop_sandbox -> runtime.stop
 - cleanup -> runtime.delete + provider.close
 - close -> provider.close
+- the deadline each typed call takes from its timeout or size
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -28,6 +29,7 @@ from harness.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
+from harness.core.sandbox.retry import RetryPolicy
 from harness.core.sandbox.runtime import (
     ExecResult,
     RuntimeState,
@@ -35,6 +37,7 @@ from harness.core.sandbox.runtime import (
     SandboxRuntime,
 )
 from tests.unit.core.sandbox.fake_provider import fake_provider
+from tests.unit.sandbox_call_fakes import with_runtime_deadlines
 
 
 def _make_config(**overrides) -> CoreConfig:
@@ -54,6 +57,7 @@ def mock_runtime():
     runtime = AsyncMock(spec=SandboxRuntime)
     runtime.id = "mock-runtime-1"
     runtime.working_dir = "/home/workspace"
+    with_runtime_deadlines(runtime)
     runtime.exec = AsyncMock(return_value=ExecResult("output", "", 0))
     runtime.upload_file = AsyncMock()
     runtime.upload_files = AsyncMock()
@@ -213,6 +217,32 @@ class TestSandboxDelegation:
 
         await sandbox.stop_sandbox()
         mock_runtime.stop.assert_called()
+
+    @patch("harness.core.sandbox.sandbox.create_provider")
+    @pytest.mark.asyncio
+    async def test_a_stop_or_delete_that_times_out_never_reconnects(
+        self, mock_create_provider, mock_provider, mock_runtime
+    ):
+        """A reconnect would start the very machine being stopped or deleted,
+        and reset the client every other call on it is using."""
+        from harness.core.sandbox.sandbox import Sandbox
+
+        mock_create_provider.return_value = mock_provider
+        mock_provider.is_transient_error = MagicMock(return_value=True)
+        sandbox = Sandbox(config=_make_config())
+        sandbox.runtime = mock_runtime
+        sandbox.sandbox_id = "s"
+        reconnect = AsyncMock()
+        sandbox._ensure_sandbox_connected = reconnect
+        mock_runtime.stop.side_effect = [TimeoutError(), None]
+        mock_runtime.delete.side_effect = [TimeoutError(), None]
+
+        await sandbox.stop_sandbox()
+        await sandbox.cleanup()
+
+        assert mock_runtime.stop.await_count == 2
+        assert mock_runtime.delete.await_count == 2
+        reconnect.assert_not_awaited()
 
     @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
@@ -528,3 +558,111 @@ class TestEgressRelayCredentialPush:
         assert ok is True
         mock_runtime.upload_file.assert_not_called()
         assert "rm -f" in mock_runtime.exec.call_args_list[0].args[0]
+
+
+def _ssh_runtime() -> SandboxRuntime:
+    from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
+
+    # Only its bound methods are read; none is called.
+    return object.__new__(SSHRuntime)
+
+
+class TestCallDeadlines:
+    """Each typed call takes its deadline from what it moves, so a long command
+    or a large file is not cut at the default. On SSH an exec may wait up to
+    its timeout for a command slot and then run up to its timeout, and SFTP
+    lets a transfer run at 128 KiB/s."""
+
+    @staticmethod
+    async def _call(mock_provider, call: str, *args, **kwargs) -> tuple:
+        from harness.core.sandbox import sandbox as sandbox_module
+
+        seen: dict = {}
+
+        async def retry(func, *args, total_timeout, **kwargs):
+            seen["func"], seen["deadline"] = func, total_timeout
+
+        with (
+            patch.object(sandbox_module, "create_provider", return_value=mock_provider),
+            patch.object(sandbox_module, "async_retry_with_backoff", retry),
+        ):
+            sandbox = sandbox_module.Sandbox(config=_make_config())
+            sandbox.runtime = _ssh_runtime()
+            await getattr(sandbox, call)(*args, retry_policy=RetryPolicy.SAFE, **kwargs)
+        return sandbox.runtime, seen["func"], seen["deadline"]
+
+    @pytest.mark.asyncio
+    async def test_a_default_exec_outlasts_its_slot_wait_and_its_run(self, mock_provider):
+        runtime, func, deadline = await self._call(mock_provider, "_exec_call", "make")
+        assert func == runtime.exec
+        assert deadline == runtime.exec_deadline_s(60)
+        assert deadline > 60 + 60
+
+    @pytest.mark.asyncio
+    async def test_an_exec_deadline_follows_its_own_timeout(self, mock_provider):
+        _, _, deadline = await self._call(mock_provider, "_exec_call", "make", 600)
+        assert deadline > 600 + 600
+
+    @pytest.mark.asyncio
+    async def test_a_root_exec_runs_as_root_under_the_same_deadline(self, mock_provider):
+        runtime, func, deadline = await self._call(
+            mock_provider, "_exec_call", "mount", 30, root=True
+        )
+        assert func == runtime.exec_as_root
+        assert deadline == runtime.exec_deadline_s(30)
+
+    @pytest.mark.asyncio
+    async def test_an_ssh_upload_is_allowed_sftps_slowest_rate(self, mock_provider):
+        size = 32 * 1024 * 1024
+        _, _, deadline = await self._call(
+            mock_provider, "_upload_call", b"\0" * size, "/w/big.bin"
+        )
+        assert deadline > size / (128 * 1024)
+
+    @pytest.mark.asyncio
+    async def test_a_batch_upload_counts_the_files_a_path_names(self, mock_provider, tmp_path):
+        size = 32 * 1024 * 1024
+        local = tmp_path / "big.bin"
+        local.write_bytes(b"\0" * size)
+        _, _, deadline = await self._call(
+            mock_provider, "_upload_files_call", [(str(local), "/w/big.bin")]
+        )
+        assert deadline > size / (128 * 1024)
+
+    @pytest.mark.asyncio
+    async def test_an_ssh_batch_of_small_files_is_allowed_each_files_own_bound(
+        self, mock_provider
+    ):
+        """SSH sends a batch eight files at a time, each under its own bound,
+        so a slow link can take far longer than one transfer of their sum."""
+        from harness.core.sandbox.providers._machine_folder import SHORT_S, UPLOAD_CONCURRENCY
+
+        files = [(b"x", f"/w/{i}.py") for i in range(200)]
+        _, _, deadline = await self._call(mock_provider, "_upload_files_call", files)
+        assert deadline >= len(files) * SHORT_S / UPLOAD_CONCURRENCY
+
+    def test_a_transfer_is_allowed_a_slow_self_hosted_uplink(self):
+        """A 200 MB upload over an uplink of a few Mbit/s still finishes."""
+        size = 200 * 1024 * 1024
+        assert SandboxRuntime.transfer_deadline_s(object(), size) >= size / (256 * 1024)
+
+    @pytest.mark.asyncio
+    async def test_a_download_is_allowed_the_largest_file(self, mock_provider):
+        runtime, func, deadline = await self._call(mock_provider, "_download_call", "/w/f")
+        assert func == runtime.download_file
+        assert deadline == runtime.transfer_deadline_s(None)
+
+    @pytest.mark.asyncio
+    async def test_a_named_deadline_wins(self, mock_provider):
+        _, _, deadline = await self._call(
+            mock_provider, "_exec_call", "make", total_timeout=7.0
+        )
+        assert deadline == 7.0
+
+    @pytest.mark.asyncio
+    async def test_a_plain_runtime_call_takes_the_default(self, mock_provider):
+        from harness.core.sandbox.runtime import CALL_DEADLINE_S
+
+        runtime = _ssh_runtime()
+        _, _, deadline = await self._call(mock_provider, "_runtime_call", runtime.exec, "make")
+        assert deadline == CALL_DEADLINE_S

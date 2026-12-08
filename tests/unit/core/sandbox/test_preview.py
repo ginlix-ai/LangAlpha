@@ -33,6 +33,7 @@ from harness.core.sandbox.runtime import (
     SessionState,
 )
 from harness.core.sandbox.sessions import _preview_session_id
+from tests.unit.sandbox_call_fakes import with_runtime_deadlines
 
 
 # ---------------------------------------------------------------------------
@@ -74,7 +75,7 @@ def _make_sandbox(mock_provider, mock_runtime):
 
 @pytest.fixture
 def mock_runtime():
-    runtime = AsyncMock(spec=SandboxRuntime)
+    runtime = with_runtime_deadlines(AsyncMock(spec=SandboxRuntime))
     runtime.id = "test-sandbox"
     runtime.working_dir = "/workspace"
     runtime.create_session = AsyncMock()

@@ -39,6 +39,7 @@ from src.server.services.livefs import mount, tracker
 from src.server.services.livefs.mount import LinkState, MountState
 from src.server.services.livefs.tokens import MintedToken
 from src.server.services.livefs.tracker import MountTracker
+from tests.unit.sandbox_call_fakes import FakeSandboxCalls
 
 ROOT = "/home/workspace"
 LAYOUT = SandboxLayout.for_root(ROOT)
@@ -58,7 +59,7 @@ def _in(minutes: float) -> datetime:
     return datetime.now(UTC) + timedelta(minutes=minutes)
 
 
-class _Sandbox:
+class _Sandbox(FakeSandboxCalls):
     """What a daemon command touches, answering each in turn."""
 
     mounts_livefs = True
@@ -73,8 +74,8 @@ class _Sandbox:
         self._answers = list(answers) or [{"ok": True}]
         self.runtime = SimpleNamespace(exec_as_root=self._exec)
 
-    async def _runtime_call(self, func, *args, retry_policy):
-        return await func(*args)
+    async def _runtime_call(self, func, *args, retry_policy, **kwargs):
+        return await func(*args, **kwargs)
 
     async def _exec(self, command: str, timeout: int, env: dict | None = None):
         self.commands.append(command)

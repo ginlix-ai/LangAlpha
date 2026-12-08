@@ -9,8 +9,10 @@ from typing import Any
 import structlog
 
 from harness.core.sandbox.runtime import (
+    CALL_DEADLINE_S,
     SandboxGoneError,
     SandboxHostUnavailableError,
+    SandboxStillStartingError,
     SandboxTransientError,
 )
 
@@ -33,7 +35,9 @@ async def async_retry_with_backoff(
     rebind: Callable[[Callable[..., Any]], Callable[..., Any]] | None = None,
     retries: int = 5,
     initial_delay_s: float = 0.25,
-    total_timeout: float = 120.0,
+    total_timeout: float = CALL_DEADLINE_S,
+    retry_window: float = CALL_DEADLINE_S,
+    cut_attempts: bool = True,
     **kwargs: Any,
 ) -> Any:
     """Retry *func* with exponential backoff on transient errors.
@@ -50,7 +54,17 @@ async def async_retry_with_backoff(
             remaining attempts pointed at a dead receiver; the hook re-resolves it.
         retries: Maximum number of attempts.
         initial_delay_s: Backoff seed (doubles each attempt).
-        total_timeout: Hard wall-clock deadline in seconds.
+        total_timeout: Deadline in seconds at which a running attempt is cut
+            off. A reconnect that served the call is not counted, since it has
+            its own budget.
+        retry_window: Seconds from the call's start past which no new attempt
+            begins, however long the deadline. A long command's deadline is
+            not a licence to rerun it late: its first run may still be going
+            on the machine, and two would write the same files.
+        cut_attempts: Whether an attempt still running at the deadline is cut
+            off. False leaves an attempt to the call itself, as a provider's
+            create, start or stop is bounded by its own timeout and is unsafe
+            to abandon halfway.
         **kwargs: Keyword arguments forwarded to *func*.
 
     Returns:
@@ -62,26 +76,39 @@ async def async_retry_with_backoff(
             than burning every remaining attempt against a sandbox that is not there.
         SandboxHostUnavailableError: When the reconnect callback finds the
             sandbox's host not answering, which no attempt within this budget
-            outlasts.
+            outlasts. ``SandboxStillStartingError`` when it gave up waiting on a
+            reconnect that goes on, which another attempt would only wait on again.
         SandboxTransientError: When retries or timeout are exhausted, or when
             an UNSAFE policy encounters a transient error.
     """
-    deadline = time.monotonic() + total_timeout
+    started = time.monotonic()
+    deadline = started + total_timeout
+    window_end = min(started + retry_window, deadline)
     delay_s = initial_delay_s
     on_transient_called = False
-    # Chained into a deadline reached between attempts, so the caller still
-    # reads why the last attempt failed (a machine that did not answer).
+    # Chained into a deadline reached between attempts or within one, so the
+    # caller still reads why the earlier attempt failed (a machine that did
+    # not answer) rather than only that time ran out.
     last_error: Exception | None = None
 
-    for attempt in range(1, retries + 1):
-        if time.monotonic() > deadline:
-            raise SandboxTransientError(
-                f"Operation timed out after {total_timeout}s"
-            ) from last_error
+    def timed_out(now: float) -> SandboxTransientError:
+        limit = total_timeout if now >= deadline else min(retry_window, total_timeout)
+        return SandboxTransientError(f"Operation timed out after {limit:g}s")
 
+    for attempt in range(1, retries + 1):
+        now = time.monotonic()
+        if now >= window_end:
+            raise timed_out(now) from last_error
+
+        cap = asyncio.timeout(deadline - now if cut_attempts else None)
         try:
-            return await func(*args, **kwargs)
+            async with cap:
+                return await func(*args, **kwargs)
         except Exception as e:
+            # Our cap, whatever the call turned its cancel into (an SDK may
+            # raise its own timeout error): the deadline is spent, so no retry.
+            if cap.expired():
+                raise timed_out(deadline) from (last_error or e)
             last_error = e
             # Gone is a verdict, whatever words its reason carries; the
             # transient check scans messages for "timed out" and the like.
@@ -90,17 +117,23 @@ async def async_retry_with_backoff(
 
             # Fire the on_transient callback at most once.
             if on_transient is not None and not on_transient_called:
+                reconnect_started = time.monotonic()
                 try:
                     await on_transient()
                     on_transient_called = True
-                except (SandboxGoneError, SandboxHostUnavailableError):
+                except (
+                    SandboxGoneError,
+                    SandboxHostUnavailableError,
+                    SandboxStillStartingError,
+                ):
                     # The reconnect proved the sandbox is gone, or that its host
-                    # does not answer: a verdict, not a callback failure.
-                    # Swallowing it costs four more doomed attempts, each paying
-                    # a reconnect's connect timeout again, and hands the caller
-                    # a generic transient in place of the reason, so the
-                    # recovery path that recreates a gone sandbox never runs and
-                    # the person is never told the machine is unreachable.
+                    # does not answer, or it is still running past what a call
+                    # waits: a verdict, not a callback failure. Swallowing it
+                    # costs four more doomed attempts, each paying a reconnect's
+                    # connect timeout again, and hands the caller a generic
+                    # transient in place of the reason, so the recovery path
+                    # that recreates a gone sandbox never runs and the person is
+                    # never told the machine is unreachable.
                     raise
                 except Exception as cb_err:
                     logger.debug(
@@ -110,6 +143,17 @@ async def async_retry_with_backoff(
                 else:
                     if rebind is not None:
                         func = rebind(func)
+                    # A reconnect that served the call does not spend its
+                    # deadline; one that took longer than the deadline would
+                    # otherwise fail the call it had just made servable. The
+                    # retry window stays fixed from the call's start, since a
+                    # first run may still be writing on the machine. A failed
+                    # reconnect is counted, so it cannot stretch the call.
+                    deadline += time.monotonic() - reconnect_started
+                    window_end = min(started + retry_window, deadline)
+                    # The machine answered the reconnect, so the failure before
+                    # it no longer says why a later attempt ran out.
+                    last_error = None
 
             if retry_policy == RetryPolicy.UNSAFE:
                 message = (
@@ -134,11 +178,10 @@ async def async_retry_with_backoff(
                 attempt=attempt,
                 error=str(e),
             )
-            remaining = deadline - time.monotonic()
+            now = time.monotonic()
+            remaining = window_end - now
             if remaining <= 0:
-                raise SandboxTransientError(
-                    f"Operation timed out after {total_timeout}s"
-                ) from e
+                raise timed_out(now) from e
             await asyncio.sleep(min(delay_s, remaining))
             delay_s *= 2
 

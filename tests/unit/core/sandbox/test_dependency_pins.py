@@ -156,7 +156,7 @@ async def test_every_install_command_quotes_the_list():
     assert _install_args(recipe) == [*DEFAULT_DEPENDENCIES, *IMAGE_DEPENDENCIES]
 
     sandbox = MagicMock()
-    sandbox._runtime_call = AsyncMock(return_value=MagicMock(exit_code=0, stdout=""))
+    sandbox._exec_call = AsyncMock(return_value=MagicMock(exit_code=0, stdout=""))
     await mcp_setup._install_dependencies(sandbox)
-    no_snapshot = sandbox._runtime_call.await_args_list[0].args[1]
+    no_snapshot = sandbox._exec_call.await_args_list[0].args[0]
     assert _install_args(no_snapshot) == list(DEFAULT_DEPENDENCIES)

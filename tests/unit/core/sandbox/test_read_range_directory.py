@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from harness.core.sandbox import files
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 
 async def _exec(command: str, timeout: int = 60):
@@ -24,13 +25,13 @@ def _sandbox() -> SimpleNamespace:
     async def _call(fn, *args, retry_policy=None, **kwargs):
         return await fn(*args, **kwargs)
 
-    return SimpleNamespace(
+    return with_call_helpers(SimpleNamespace(
         _wait_ready=AsyncMock(),
         normalize_path=lambda path: path,
         runtime=SimpleNamespace(exec=_exec),
         _runtime_call=_call,
         _aread_file_range_fallback=AsyncMock(return_value=None),
-    )
+    ))
 
 
 @pytest.mark.asyncio

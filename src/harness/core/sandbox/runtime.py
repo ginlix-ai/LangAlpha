@@ -64,6 +64,15 @@ class SandboxHostUnavailableError(SandboxTransientError):
         super().__init__(message)
 
 
+class SandboxStillStartingError(SandboxTransientError):
+    """A call gave up waiting on the reconnect it met, which goes on running.
+
+    A verdict for the call: joining the same reconnect again would only wait
+    again, so the call ends here and the next one joins it or finds it done.
+    "Starting" is in its message, which is what renders the retry card.
+    """
+
+
 class SandboxHostLostError(SandboxGoneError):
     """The sandbox's host has been unavailable long enough to rebuild elsewhere.
 
@@ -247,6 +256,13 @@ class SandboxAllocation:
 # One ranged read of a streamed download. Large enough that a file costs few
 # execs, small enough that a stream holds little memory at any moment.
 STREAM_CHUNK_BYTES = 8 * 1024 * 1024
+# The most of one file a download holds, so a machine cannot fill the memory
+# every other user's turns share: what the file relay accepts
+# (RELAY_MAX_BYTES). A machine of the person's own is held to it, and a call's
+# deadline takes a download of unknown size to be this large.
+DOWNLOAD_MAX_BYTES = 256 * 1024 * 1024
+# The deadline of a sandbox call whose arguments say nothing longer.
+CALL_DEADLINE_S = 120.0
 
 
 class StreamProcess(ABC):
@@ -433,6 +449,30 @@ class SandboxRuntime(ABC):
         asking.
         """
         return False
+
+    # -- Call deadlines --
+
+    def exec_deadline_s(self, timeout: float) -> float:
+        """The deadline for a call around ``exec`` given ``timeout``. A runtime
+        may wait up to ``timeout`` for a free channel before it runs the
+        command up to ``timeout`` (SSH's command slots), so a deadline near
+        ``timeout`` cuts a command that was only queued."""
+        return 2 * timeout + 60
+
+    def transfer_deadline_s(self, size: int | None) -> float:
+        """The deadline for a call moving ``size`` bytes; None is a download,
+        whose size is unknown until it arrives. It allows 256 KiB/s, a slow
+        uplink of a self-hosted server, so a runtime that lets its own
+        transfers run slower overrides it, or the deadline cuts a transfer the
+        runtime still allows."""
+        moved = DOWNLOAD_MAX_BYTES if size is None else size
+        return max(CALL_DEADLINE_S, 60 + moved / (256 * 1024))
+
+    def upload_files_deadline_s(self, sizes: Sequence[int]) -> float:
+        """The deadline for an ``upload_files`` of files this large. One
+        transfer of their sum, unless the runtime sends them apart, each
+        under its own bound, which it then allows for here."""
+        return self.transfer_deadline_s(sum(sizes))
 
     # -- Execution --
 

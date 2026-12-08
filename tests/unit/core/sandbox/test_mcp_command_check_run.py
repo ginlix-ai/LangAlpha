@@ -27,6 +27,7 @@ from harness.core.sandbox import mcp_setup
 from harness.core.sandbox.retry import RetryPolicy
 from harness.core.sandbox.runtime import ExecResult
 from harness.core.tool_generator import ToolFunctionGenerator
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="process groups are POSIX"
@@ -108,14 +109,14 @@ def _sandbox(root: Path, bin_dir: Path) -> SimpleNamespace:
         p = Path(path)
         return p.read_bytes() if p.exists() else None
 
-    return SimpleNamespace(
+    return with_call_helpers(SimpleNamespace(
         runtime=runtime,
         _work_dir=str(root),
         _wait_ready=AsyncMock(),
         _runtime_call=runtime_call,
         tool_generator=ToolFunctionGenerator(),
         adownload_file_bytes=download,
-    )
+    ))
 
 
 @pytest.fixture
@@ -244,14 +245,14 @@ async def test_the_run_is_never_retried_and_files_go_even_when_it_raises(tmp_pat
         return ExecResult("", "", 0)
 
     runtime = SimpleNamespace(exec=AsyncMock(), upload_file=AsyncMock())
-    fake = SimpleNamespace(
+    fake = with_call_helpers(SimpleNamespace(
         runtime=runtime,
         _work_dir="/home/workspace",
         _wait_ready=AsyncMock(),
         _runtime_call=runtime_call,
         tool_generator=ToolFunctionGenerator(),
         adownload_file_bytes=AsyncMock(return_value=None),
-    )
+    ))
 
     with pytest.raises(ConnectionError):
         await mcp_setup.check_user_mcp_server(
@@ -273,14 +274,14 @@ async def test_no_vault_file_is_written_when_nothing_is_referenced(tmp_path):
         return await func(*args, **kwargs)
 
     runtime.exec.return_value = ExecResult("MCP_CHECK_RC=timeout\n", "", 0)
-    fake = SimpleNamespace(
+    fake = with_call_helpers(SimpleNamespace(
         runtime=runtime,
         _work_dir="/home/workspace",
         _wait_ready=AsyncMock(),
         _runtime_call=runtime_call,
         tool_generator=ToolFunctionGenerator(),
         adownload_file_bytes=AsyncMock(return_value=None),
-    )
+    ))
     server = _server(tmp_path).model_copy(update={"env": {}})
 
     result = await mcp_setup.check_user_mcp_server(fake, server, {}, budget_s=5)
@@ -332,14 +333,14 @@ def _hanging(where: str) -> tuple[SimpleNamespace, list[str]]:
             await asyncio.sleep(30)
 
     runtime = SimpleNamespace(exec=AsyncMock(), upload_file=AsyncMock())
-    fake = SimpleNamespace(
+    fake = with_call_helpers(SimpleNamespace(
         runtime=runtime,
         _work_dir="/home/workspace",
         _wait_ready=wait_ready,
         _runtime_call=runtime_call,
         tool_generator=ToolFunctionGenerator(),
         adownload_file_bytes=AsyncMock(return_value=None),
-    )
+    ))
     return fake, commands
 
 

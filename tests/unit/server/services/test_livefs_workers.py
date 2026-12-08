@@ -45,6 +45,8 @@ from src.server.services.livefs import mount
 from src.server.services.livefs.tokens import KIND, MintedToken
 from src.server.services.livefs.tree import POINTS
 from src.server.services.platform_secret_sweep import PlatformSecretSweeper
+from tests.unit.sandbox_call_fakes import with_call_helpers
+from tests.unit.sandbox_call_fakes import FakeSandboxCalls
 
 ROOT = "/home/workspace"
 LAYOUT = SandboxLayout.for_root(ROOT)
@@ -178,7 +180,7 @@ class _Box:
         return {"ok": True}
 
 
-class _Sandbox:
+class _Sandbox(FakeSandboxCalls):
     """One worker's object for the shared sandbox."""
 
     mounts_livefs = True
@@ -192,8 +194,8 @@ class _Sandbox:
         self._box = box
         self.runtime = SimpleNamespace(exec_as_root=self._exec)
 
-    async def _runtime_call(self, func, *args, retry_policy):
-        return await func(*args)
+    async def _runtime_call(self, func, *args, retry_policy, **kwargs):
+        return await func(*args, **kwargs)
 
     async def _exec(self, command: str, timeout: int, env: dict | None = None):
         return SimpleNamespace(stdout=json.dumps(await self._box.exec(command)), stderr="")
@@ -778,15 +780,15 @@ async def test_the_supervisor_start_asks_whether_the_mount_answers(stdout, answe
             raise ConnectionError("the exec dropped")
         return ExecResult(stdout=stdout, stderr="", exit_code=0)
 
-    async def runtime_call(func, *args, retry_policy):
+    async def runtime_call(func, *args, retry_policy, **_):
         return await func(*args)
 
-    sandbox = SimpleNamespace(
+    sandbox = with_call_helpers(SimpleNamespace(
         runtime=SimpleNamespace(exec=exec_),
         _runtime_call=runtime_call,
         _work_dir=ROOT,
         mounts_livefs=True,
-    )
+    ))
 
     assert await mcp_setup._start_internal_mcp_servers(sandbox) is answered
     assert len(commands) == 1 and "test -e /mnt/livefs/." in commands[0]

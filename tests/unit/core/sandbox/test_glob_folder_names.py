@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from harness.core.sandbox.files import aglob_files
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 
 class _LocalRuntime:
@@ -25,7 +26,7 @@ def _sandbox() -> SimpleNamespace:
     async def _call(fn, *args, retry_policy=None, **kwargs):
         return await fn(*args, **kwargs)
 
-    return SimpleNamespace(
+    return with_call_helpers(SimpleNamespace(
         _wait_ready=AsyncMock(),
         config=SimpleNamespace(
             filesystem=SimpleNamespace(enable_path_validation=False)
@@ -33,7 +34,7 @@ def _sandbox() -> SimpleNamespace:
         _normalize_search_path=lambda path: path,
         runtime=_LocalRuntime(),
         _runtime_call=_call,
-    )
+    ))
 
 
 @pytest.mark.asyncio

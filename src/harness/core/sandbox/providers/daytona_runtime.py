@@ -12,6 +12,7 @@ from daytona import (
 )
 
 from harness.core.paths import DEFAULT_SANDBOX_ROOT
+from harness.core.sandbox.providers._daytona_calls import CALL_TIMEOUT_S
 from harness.core.sandbox.providers._daytona_stream import open_daytona_stream
 from harness.core.sandbox.runtime import (
     ExecResult,
@@ -134,7 +135,8 @@ class DaytonaRuntime(SandboxRuntime):
             if self.snapshot_name and self._default_working_dir:
                 self._working_dir = self._default_working_dir
             else:
-                self._working_dir = await self._sandbox.get_work_dir()
+                async with asyncio.timeout(CALL_TIMEOUT_S):
+                    self._working_dir = await self._sandbox.get_work_dir()
         return self._working_dir
 
     # -- Lifecycle --
@@ -176,17 +178,19 @@ class DaytonaRuntime(SandboxRuntime):
         self, env: dict[str, str], *, unset: Sequence[str] = ()
     ) -> None:
         """Update the daemon environment inherited by newly spawned processes."""
-        await self._sandbox.update_env(env, unset=list(unset))
+        async with asyncio.timeout(CALL_TIMEOUT_S):
+            await self._sandbox.update_env(env, unset=list(unset))
 
     async def update_secrets(self, secrets: dict[str, str]) -> None:
         """Replace the complete set of Daytona Secret mounts."""
-        await self._sandbox.update_secrets(secrets)
+        async with asyncio.timeout(CALL_TIMEOUT_S):
+            await self._sandbox.update_secrets(secrets)
 
     async def get_state(self) -> RuntimeState:
         return _RUNTIME_STATES.get(_raw_state(self._sandbox), RuntimeState.ERROR)
 
     async def refresh_state(self) -> RuntimeState:
-        await self._sandbox.refresh_data()
+        await self._sandbox.refresh_data(request_timeout=CALL_TIMEOUT_S)
         return await self.get_state()
 
     # -- Execution --
@@ -238,7 +242,9 @@ class DaytonaRuntime(SandboxRuntime):
                 await aclose()
 
     async def list_files(self, directory: str) -> list[dict[str, Any]]:
-        result = await self._sandbox.fs.list_files(directory)
+        result = await self._sandbox.fs.list_files(
+            directory, request_timeout=CALL_TIMEOUT_S
+        )
         # SDK returns a list of file-info objects; normalize to dicts.
         if result and hasattr(result[0], "__dict__"):
             return [vars(f) for f in result]
@@ -247,11 +253,17 @@ class DaytonaRuntime(SandboxRuntime):
     # -- Sessions (background processes) --
 
     async def create_session(self, session_id: str) -> None:
-        await self._sandbox.process.create_session(session_id)
+        await self._sandbox.process.create_session(
+            session_id, request_timeout=CALL_TIMEOUT_S
+        )
 
     async def session_execute(self, session_id: str, command: str) -> str:
         req = SessionExecuteRequest(command=command, run_async=True)
-        result = await self._sandbox.process.execute_session_command(session_id, req)
+        # A client-side bound only (the SDK waits timeout + 5), so the
+        # detached command runs on past it.
+        result = await self._sandbox.process.execute_session_command(
+            session_id, req, timeout=CALL_TIMEOUT_S
+        )
         self._remember_command(session_id, result.cmd_id)
         return result.cmd_id
 
@@ -259,8 +271,12 @@ class DaytonaRuntime(SandboxRuntime):
         self, session_id: str, command_id: str
     ) -> SessionCommandResult:
         cmd, logs = await asyncio.gather(
-            self._sandbox.process.get_session_command(session_id, command_id),
-            self._sandbox.process.get_session_command_logs(session_id, command_id),
+            self._sandbox.process.get_session_command(
+                session_id, command_id, request_timeout=CALL_TIMEOUT_S
+            ),
+            self._sandbox.process.get_session_command_logs(
+                session_id, command_id, request_timeout=CALL_TIMEOUT_S
+            ),
         )
         return SessionCommandResult(
             cmd_id=command_id,
@@ -283,9 +299,13 @@ class DaytonaRuntime(SandboxRuntime):
         # A command's logs are read by its id, which the status read names.
         # When this runtime knows it already, the two reads go out together,
         # and the status still decides which command's logs are returned.
-        reads = [process.get_session(session_id)]
+        reads = [process.get_session(session_id, request_timeout=CALL_TIMEOUT_S)]
         if known is not None:
-            reads.append(process.get_session_command_logs(session_id, known))
+            reads.append(
+                process.get_session_command_logs(
+                    session_id, known, request_timeout=CALL_TIMEOUT_S
+                )
+            )
         session, *early = await asyncio.gather(*reads, return_exceptions=True)
         if isinstance(session, DaytonaNotFoundError):
             self._command_ids.pop(session_id, None)
@@ -301,7 +321,9 @@ class DaytonaRuntime(SandboxRuntime):
         # its command wrote, so those are read again, after it.
         if logs is None or isinstance(logs, BaseException) or command.exit_code is not None:
             try:
-                logs = await process.get_session_command_logs(session_id, command.id)
+                logs = await process.get_session_command_logs(
+                    session_id, command.id, request_timeout=CALL_TIMEOUT_S
+                )
             except DaytonaNotFoundError:
                 # Deleted since its status was read, by whoever read it first.
                 self._command_ids.pop(session_id, None)
@@ -314,7 +336,9 @@ class DaytonaRuntime(SandboxRuntime):
         )
 
     async def list_sessions(self) -> list[SessionState]:
-        sessions = await self._sandbox.process.list_sessions()
+        sessions = await self._sandbox.process.list_sessions(
+            request_timeout=CALL_TIMEOUT_S
+        )
         # A session with no command yet is one a launch is about to use, so
         # it counts as running and eviction leaves it alone.
         return [
@@ -328,7 +352,9 @@ class DaytonaRuntime(SandboxRuntime):
     async def delete_session(self, session_id: str) -> None:
         self._command_ids.pop(session_id, None)
         try:
-            await self._sandbox.process.delete_session(session_id)
+            await self._sandbox.process.delete_session(
+                session_id, request_timeout=CALL_TIMEOUT_S
+            )
         except DaytonaNotFoundError as exc:
             raise FileNotFoundError(f"No session {session_id}") from exc
 
@@ -341,7 +367,9 @@ class DaytonaRuntime(SandboxRuntime):
         token must be embedded as a query parameter since iframes cannot set
         custom headers.
         """
-        result = await self._sandbox.create_signed_preview_url(port, expires_in)
+        result = await self._sandbox.create_signed_preview_url(
+            port, expires_in, request_timeout=CALL_TIMEOUT_S
+        )
         url = result.url
         # Embed token in URL if not already present (required for iframe access)
         if result.token and "token=" not in url:
@@ -351,7 +379,9 @@ class DaytonaRuntime(SandboxRuntime):
 
     async def get_preview_link(self, port: int) -> PreviewInfo:
         """Get a standard (non-signed) preview URL with header-based auth token."""
-        result = await self._sandbox.get_preview_link(port)
+        result = await self._sandbox.get_preview_link(
+            port, request_timeout=CALL_TIMEOUT_S
+        )
         return PreviewInfo(
             url=result.url,
             token=result.token,
@@ -363,13 +393,15 @@ class DaytonaRuntime(SandboxRuntime):
     archives = True
 
     async def archive(self) -> None:
-        await self._sandbox.archive()
+        await self._sandbox.archive(request_timeout=CALL_TIMEOUT_S)
 
     autostops = True
 
     async def set_autostop_interval(self, minutes: int) -> None:
         """Set the idle auto-stop interval in minutes (0 disables auto-stop)."""
-        await self._sandbox.set_autostop_interval(minutes)
+        await self._sandbox.set_autostop_interval(
+            minutes, request_timeout=CALL_TIMEOUT_S
+        )
 
     async def get_metadata(self) -> dict[str, Any]:
         meta: dict[str, Any] = {

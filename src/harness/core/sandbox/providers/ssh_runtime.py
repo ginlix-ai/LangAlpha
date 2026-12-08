@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import stat
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -47,6 +47,7 @@ from harness.core.sandbox.providers._ssh_transport import (
 )
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from harness.core.sandbox.runtime import (
+    DOWNLOAD_MAX_BYTES,
     STREAM_CHUNK_BYTES,
     ExecResult,
     PreviewInfo,
@@ -434,6 +435,21 @@ class SSHRuntime(MachineFolderRuntime[Link]):
         async with self._sftp(link, directory) as sftp:
             for name, data in files.items():
                 await write_atomic(sftp, f"{directory}/{name}", data, mode=0o600)
+
+    def transfer_deadline_s(self, size: int | None) -> float:
+        # SFTP lets a transfer run as slow as _SFTP_MIN_RATE.
+        moved = DOWNLOAD_MAX_BYTES if size is None else size
+        return max(super().transfer_deadline_s(size), 60 + _transfer_s(moved))
+
+    def upload_files_deadline_s(self, sizes: Sequence[int]) -> float:
+        # upload_files sends UPLOAD_CONCURRENCY files at once, each under its
+        # own _transfer_s, so the batch ends within the bound of list
+        # scheduling: their sum spread over the slots, plus the longest one.
+        if not sizes:
+            return super().upload_files_deadline_s(sizes)
+        bounds = [_transfer_s(size) for size in sizes]
+        batch = sum(bounds) / UPLOAD_CONCURRENCY + max(bounds)
+        return max(super().upload_files_deadline_s(sizes), 60 + batch)
 
     async def upload_file(self, content: bytes, dest_path: str) -> None:
         link = await self._ensure_running()

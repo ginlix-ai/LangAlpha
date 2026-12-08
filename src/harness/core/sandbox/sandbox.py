@@ -1,6 +1,7 @@
 """Manages the sandbox the agent's Programmatic Tool Calling code runs in."""
 
 import asyncio
+import os
 import shlex
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
@@ -45,6 +46,8 @@ from harness.core.sandbox.livefs_mount import (
 from harness.core.sandbox.log_context import logs_as_computer
 from harness.core.sandbox.retry import RetryPolicy, async_retry_with_backoff
 from harness.core.sandbox.runtime import (
+    CALL_DEADLINE_S,
+    ExecResult,
     HostUnavailablePolicy,
     PreviewInfo,
     READY_WAIT_S,
@@ -81,6 +84,16 @@ from harness.core.sandbox import sessions as _sessions
 from harness.core.sandbox import unreachable as _unreachable
 
 logger = structlog.get_logger(__name__)
+
+
+def _source_size(source: bytes | str) -> int:
+    """An upload's size: its bytes, or the local file a path names."""
+    if not isinstance(source, str):
+        return len(source)
+    try:
+        return os.path.getsize(source)
+    except OSError:
+        return 0
 
 
 class _SetupStep:
@@ -629,6 +642,9 @@ class Sandbox:
                 auto_stop_minutes=auto_stop_minutes,
                 retry_policy=RetryPolicy.SAFE,
                 allow_reconnect=False,
+                # Bounded by the provider: a create can first build an image or
+                # install the runtime on a person's machine, which only it times.
+                cut_attempts=False,
             ))
 
             assert self.runtime is not None
@@ -694,7 +710,13 @@ class Sandbox:
         True only once the write is confirmed."""
         if not self.runtime:
             return False
-        return await publish_token_file(self.runtime, path, payload, call=self._safe_call)
+        return await publish_token_file(
+            self.runtime,
+            path,
+            payload,
+            exec_call=self._safe_exec,
+            upload_call=self._safe_upload,
+        )
 
     async def upload_egress_relay_credentials(self, payload: dict | None) -> bool:
         """Write (or remove) the egress-relay credential file in the sandbox.
@@ -720,8 +742,7 @@ class Sandbox:
 
         if not payload:
             try:
-                result = await self._runtime_call(
-                    self.runtime.exec,
+                result = await self._exec_call(
                     f"rm -f {shlex.quote(path)}",
                     retry_policy=RetryPolicy.SAFE,
                 )
@@ -735,11 +756,15 @@ class Sandbox:
             path,
             payload,
             what="egress relay credentials",
-            call=self._safe_call,
+            exec_call=self._safe_exec,
+            upload_call=self._safe_upload,
         )
 
-    def _safe_call(self, func: Callable[..., Any], *args: Any) -> Any:
-        return self._runtime_call(func, *args, retry_policy=RetryPolicy.SAFE)
+    def _safe_exec(self, command: str) -> Awaitable[ExecResult]:
+        return self._exec_call(command, retry_policy=RetryPolicy.SAFE)
+
+    def _safe_upload(self, content: bytes, dest_path: str) -> Awaitable[None]:
+        return self._upload_call(content, dest_path, retry_policy=RetryPolicy.SAFE)
 
     async def ensure_sandbox_ready(self, *, timeout: float | None = READY_WAIT_S) -> None:
         """Wait for a lazy init; ``timeout=None`` leaves the bound to the caller."""
@@ -852,6 +877,10 @@ class Sandbox:
                 self.runtime.stop,
                 timeout=60,
                 retry_policy=RetryPolicy.SAFE,
+                # A reconnect would start the machine this stops, and reset the
+                # client every other call on it is using.
+                allow_reconnect=False,
+                cut_attempts=False,  # bounded by the provider's stop (E2B's pause runs longer)
             )
             logger.info("Sandbox stopped", sandbox_id=self.sandbox_id)
         except Exception as e:
@@ -912,8 +941,7 @@ class Sandbox:
         async def create_directory(directory: str) -> None:
             try:
                 assert self.runtime is not None
-                await self._runtime_call(
-                    self.runtime.exec,
+                await self._exec_call(
                     f"mkdir -p {shlex.quote(directory)}",
                     retry_policy=RetryPolicy.SAFE,
                 )
@@ -929,8 +957,7 @@ class Sandbox:
         # read (``jobs``); this bounds leakage when nothing ever reads it.
         try:
             assert self.runtime is not None
-            await self._runtime_call(
-                self.runtime.exec,
+            await self._exec_call(
                 f"rm -f {shlex.quote(self.layout.system_trace)}/*.jsonl",
                 retry_policy=RetryPolicy.SAFE,
             )
@@ -953,8 +980,7 @@ class Sandbox:
         quoted = " ".join(shlex.quote(d) for d in workspace.setup_dirs)
         try:
             assert self.runtime is not None
-            await self._runtime_call(
-                self.runtime.exec,
+            await self._exec_call(
                 f"mkdir -p {quoted}",
                 retry_policy=RetryPolicy.SAFE,
             )
@@ -983,13 +1009,11 @@ class Sandbox:
             return
 
         assert self.runtime is not None
-        sandbox = self.runtime
 
         # Collect unique parent dirs → single mkdir command
         parent_dirs = {str(Path(str(internal_root / rel)).parent) for _, rel, _ in files}
         mkdir_cmd = "mkdir -p " + " ".join(shlex.quote(d) for d in sorted(parent_dirs))
-        await self._runtime_call(
-            sandbox.exec,
+        await self._exec_call(
             mkdir_cmd,
             retry_policy=RetryPolicy.SAFE,
         )
@@ -1004,8 +1028,7 @@ class Sandbox:
         batch.append(
             (VAULT_MODULE_SOURCE.encode("utf-8"), str(internal_root / "vault.py"))
         )
-        await self._runtime_call(
-            sandbox.upload_files,
+        await self._upload_files_call(
             batch,
             retry_policy=RetryPolicy.SAFE,
         )
@@ -1015,8 +1038,7 @@ class Sandbox:
             if mode is not None:
                 modes.setdefault(mode, []).append(shlex.quote(str(internal_root / rel_path)))
         for mode, paths in modes.items():
-            await self._runtime_call(
-                sandbox.exec,
+            await self._exec_call(
                 f"chmod {mode:o} {' '.join(paths)}",
                 retry_policy=RetryPolicy.SAFE,
             )
@@ -1053,7 +1075,9 @@ class Sandbox:
         allow_reconnect: bool = True,
         retries: int = 5,
         initial_delay_s: float = 0.25,
-        total_timeout: float = 120.0,
+        total_timeout: float = CALL_DEADLINE_S,
+        retry_window: float = CALL_DEADLINE_S,
+        cut_attempts: bool = True,
         **kwargs: Any,
     ) -> Any:
         on_transient = self._ensure_sandbox_connected if allow_reconnect else None
@@ -1068,6 +1092,8 @@ class Sandbox:
                 retries=retries,
                 initial_delay_s=initial_delay_s,
                 total_timeout=total_timeout,
+                retry_window=retry_window,
+                cut_attempts=cut_attempts,
                 **kwargs,
             )
         except Exception as e:
@@ -1079,6 +1105,97 @@ class Sandbox:
         _reconnect.call_served(self)
         _unreachable.note_call(self, None)
         return result
+
+    # A call's deadline follows what it moves, by the runtime's rules, so a
+    # long command or a large file is never cut at the default by a caller
+    # that did not think to raise it. ``total_timeout`` still overrides it.
+
+    async def _exec_call(
+        self,
+        command: str,
+        timeout: int = 60,
+        *,
+        root: bool = False,
+        env: dict[str, str] | None = None,
+        retry_policy: RetryPolicy,
+        total_timeout: float | None = None,
+        **kwargs: Any,
+    ) -> ExecResult:
+        assert self.runtime is not None
+        runtime = self.runtime
+        if total_timeout is None:
+            total_timeout = runtime.exec_deadline_s(timeout)
+        if env is not None:
+            kwargs["env"] = env
+        return await self._runtime_call(
+            runtime.exec_as_root if root else runtime.exec,
+            command,
+            timeout=timeout,
+            retry_policy=retry_policy,
+            total_timeout=total_timeout,
+            **kwargs,
+        )
+
+    async def _upload_call(
+        self,
+        content: bytes,
+        dest_path: str,
+        *,
+        retry_policy: RetryPolicy,
+        total_timeout: float | None = None,
+        **kwargs: Any,
+    ) -> None:
+        assert self.runtime is not None
+        if total_timeout is None:
+            total_timeout = self.runtime.transfer_deadline_s(len(content))
+        await self._runtime_call(
+            self.runtime.upload_file,
+            content,
+            dest_path,
+            retry_policy=retry_policy,
+            total_timeout=total_timeout,
+            **kwargs,
+        )
+
+    async def _upload_files_call(
+        self,
+        files: list[tuple[bytes | str, str]],
+        *,
+        retry_policy: RetryPolicy,
+        total_timeout: float | None = None,
+        **kwargs: Any,
+    ) -> None:
+        assert self.runtime is not None
+        if total_timeout is None:
+            total_timeout = self.runtime.upload_files_deadline_s(
+                [_source_size(source) for source, _ in files]
+            )
+        await self._runtime_call(
+            self.runtime.upload_files,
+            files,
+            retry_policy=retry_policy,
+            total_timeout=total_timeout,
+            **kwargs,
+        )
+
+    async def _download_call(
+        self,
+        path: str,
+        *,
+        retry_policy: RetryPolicy,
+        total_timeout: float | None = None,
+        **kwargs: Any,
+    ) -> bytes:
+        assert self.runtime is not None
+        if total_timeout is None:
+            total_timeout = self.runtime.transfer_deadline_s(None)
+        return await self._runtime_call(
+            self.runtime.download_file,
+            path,
+            retry_policy=retry_policy,
+            total_timeout=total_timeout,
+            **kwargs,
+        )
 
     def _make_rebinder(
         self, entry_runtime: SandboxRuntime | None
@@ -1172,6 +1289,9 @@ class Sandbox:
                         await self._runtime_call(
                             self.runtime.delete,
                             retry_policy=RetryPolicy.SAFE,
+                            # A reconnect would start the machine this deletes.
+                            allow_reconnect=False,
+                            cut_attempts=False,  # bounded by the provider's delete
                         )
                         logger.info("Sandbox deleted", sandbox_id=self.sandbox_id)
                     except Exception as e:

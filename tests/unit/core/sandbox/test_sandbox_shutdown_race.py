@@ -426,6 +426,36 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
 
     @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
+    async def test_a_caller_waits_a_reconnect_out_only_so_long(
+        self, mock_create_provider, mock_provider, mock_runtime
+    ):
+        """An archive's restore or a reinstall can run past what a call waits:
+        the call ends as still starting, and the reconnect goes on for the
+        next one to join."""
+        from harness.core.sandbox.runtime import SandboxStillStartingError
+
+        release = asyncio.Event()
+
+        async def held_reconnect(sid):
+            await release.wait()
+
+        sandbox = self._sandbox(
+            mock_create_provider, mock_provider, mock_runtime, held_reconnect
+        )
+        with (
+            patch("harness.core.sandbox.reconnect.RECONNECT_WAIT_S", 0.05),
+            pytest.raises(SandboxStillStartingError, match="still starting"),
+        ):
+            await sandbox._ensure_sandbox_connected()
+        task = sandbox._reconnect_task
+        assert task is not None and not task.done()
+
+        release.set()
+        await sandbox._ensure_sandbox_connected()
+        assert sandbox.reconnect.await_count == 1
+
+    @patch("harness.core.sandbox.sandbox.create_provider")
+    @pytest.mark.asyncio
     async def test_a_failure_no_caller_waited_for_is_not_reported_unretrieved(
         self, mock_create_provider, mock_provider, mock_runtime, caplog
     ):

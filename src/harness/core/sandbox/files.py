@@ -136,8 +136,7 @@ def path_write_lock(
 async def _remote_size(sandbox: "Sandbox", normalized_path: str) -> int | None:
     """Byte count of a sandbox file, or None when the sandbox would not say."""
     try:
-        result = await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        result = await sandbox._exec_call(
             f"wc -c < {shlex.quote(normalized_path)}",
             timeout=15,
             retry_policy=RetryPolicy.SAFE,
@@ -261,8 +260,7 @@ async def adownload_file_bytes(sandbox: "Sandbox", filepath: str) -> bytes | Non
 
     try:
         async with sandbox._download_semaphore:
-            result = await sandbox._runtime_call(
-                sandbox.runtime.download_file,
+            result = await sandbox._download_call(
                 filepath,
                 retry_policy=RetryPolicy.SAFE,
             )
@@ -315,7 +313,12 @@ async def adownload_file_bytes_capped(
 
     try:
         async with sandbox._download_semaphore:
-            result = await sandbox._runtime_call(download, retry_policy=RetryPolicy.SAFE)
+            # A download's deadline, as ``_download_call`` gives one.
+            result = await sandbox._runtime_call(
+                download,
+                retry_policy=RetryPolicy.SAFE,
+                total_timeout=sandbox.runtime.transfer_deadline_s(None),
+            )
     except FileOverCap:
         raise
     except Exception as e:
@@ -471,8 +474,7 @@ async def _upload_once(
     try:
         assert sandbox.runtime is not None
         # Use normalized path for upload - runtime expects absolute paths
-        await sandbox._runtime_call(
-            sandbox.runtime.upload_file,
+        await sandbox._upload_call(
             content,
             normalized_path,
             retry_policy=RetryPolicy.SAFE,
@@ -519,8 +521,7 @@ async def aread_file_range(
     )
 
     try:
-        result = await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        result = await sandbox._exec_call(
             cmd,
             timeout=30,
             retry_policy=RetryPolicy.SAFE,
@@ -617,8 +618,7 @@ async def acreate_directory(sandbox: "Sandbox", dirpath: str) -> bool:
 
     try:
         assert sandbox.runtime is not None
-        await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        await sandbox._exec_call(
             f"mkdir -p {shlex.quote(dirpath)}",
             retry_policy=RetryPolicy.SAFE,
         )
@@ -652,8 +652,7 @@ async def acreate_directories(sandbox: "Sandbox", dirpaths: Iterable[str]) -> bo
     try:
         assert sandbox.runtime is not None
         quoted = " ".join(shlex.quote(p) for p in paths)
-        await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        await sandbox._exec_call(
             f"mkdir -p {quoted}",
             retry_policy=RetryPolicy.SAFE,
         )
@@ -812,8 +811,7 @@ async def aglob_files(
         )
 
         assert sandbox.runtime is not None
-        result = await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        result = await sandbox._exec_call(
             cmd,
             timeout=30,
             retry_policy=RetryPolicy.SAFE,
@@ -926,8 +924,7 @@ async def agrep_content(
             cmd_str += f" | head -n {bound}"
         cmd_str += "; exit ${lost:-$?}"
         assert sandbox.runtime is not None
-        result = await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        result = await sandbox._exec_call(
             cmd_str,
             timeout=60,
             retry_policy=RetryPolicy.SAFE,

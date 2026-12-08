@@ -31,6 +31,7 @@ from harness.core.sandbox.runtime import (
     SandboxGoneError,
     SandboxHostLostError,
     SandboxHostUnavailableError,
+    SandboxStillStartingError,
     SandboxTransientError,
 )
 
@@ -47,6 +48,11 @@ _START_WAIT_S = 150
 # The least a wait's last read is given, past the wait's own deadline, so a
 # read sent just before it can still answer.
 _LAST_READ_S = 5.0
+# How long a call waits on the reconnect it met, as long as a lazy start's
+# caller waits (``_wait_ready``). A reconnect can run longer (an archive's
+# restore, a reinstall on a machine of the person's own) and goes on: the call
+# ends, and the next one joins it or finds it done.
+RECONNECT_WAIT_S = 300
 # The waits back off to one read every 5 s, so their sleeps pass any deadline
 # here within this many reads; the count only bounds a clock that stands still.
 _WAIT_POLLS = 60
@@ -338,11 +344,14 @@ async def _start_runtime(
     try:
         # Only reconnect calls this, and a reconnect from inside it would
         # replace the provider the one running is using.
+        # Bounded by the provider, which knows what its start runs (a restore
+        # from archive, an install on a person's machine) and times it itself.
         await sandbox._runtime_call(
             start,
             timeout=timeout,
             retry_policy=RetryPolicy.SAFE,
             allow_reconnect=False,
+            cut_attempts=False,
         )
     except SandboxGoneError:
         raise
@@ -573,6 +582,7 @@ async def _confirm_host_back(sandbox: Sandbox, sandbox_id: str) -> None:
                 sandbox.runtime.stop,
                 retry_policy=RetryPolicy.SAFE,
                 allow_reconnect=False,
+                cut_attempts=False,  # bounded by the provider's stop
             )
         except Exception:
             logger.warning(
@@ -592,8 +602,9 @@ async def ensure_connected(sandbox: Sandbox) -> None:
 
     A caller arriving while one runs takes its outcome, success or failure,
     rather than running another after it; one arriving once it has ended
-    reconnects anew. Shielded, so a caller that gives up does not cancel
-    the reconnect the others are waiting on.
+    reconnects anew. Shielded, so a caller that gives up, or waits out
+    ``RECONNECT_WAIT_S``, does not cancel the reconnect the others are
+    waiting on.
     """
     if sandbox.sandbox_id is None:
         raise SandboxTransientError(
@@ -615,7 +626,17 @@ async def ensure_connected(sandbox: Sandbox) -> None:
         task = asyncio.create_task(_reconnect_fresh(sandbox, sandbox.sandbox_id))
         task.add_done_callback(functools.partial(_reconnect_settled, sandbox))
         sandbox._reconnect_task = task
-    await asyncio.shield(task)
+    wait = asyncio.timeout(RECONNECT_WAIT_S)
+    try:
+        async with wait:
+            await asyncio.shield(task)
+    except TimeoutError:
+        if not wait.expired():
+            raise
+        raise SandboxStillStartingError(
+            f"Sandbox {sandbox.sandbox_id} is still starting: its reconnect has "
+            f"run {RECONNECT_WAIT_S}s and goes on"
+        ) from None
 
 
 async def _reconnect_fresh(sandbox: Sandbox, sandbox_id: str) -> None:

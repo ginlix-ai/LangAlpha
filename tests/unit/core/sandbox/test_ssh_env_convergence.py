@@ -25,6 +25,7 @@ from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
 from harness.core.sandbox.sandbox import Sandbox
 from harness.core.sandbox.runtime import ExecResult, RuntimeState
 from tests.unit.core.sandbox.fake_provider import fake_provider
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 ROOT = "/home/u/langalpha"
 
@@ -74,15 +75,15 @@ async def test_a_replacing_start_retires_the_running_daemon_first(replace):
         commands.append(command)
         return ExecResult(stdout="", stderr="", exit_code=0)
 
-    async def runtime_call(func, *args, retry_policy):
+    async def runtime_call(func, *args, retry_policy, **_):
         return await func(*args)
 
-    sandbox = SimpleNamespace(
+    sandbox = with_call_helpers(SimpleNamespace(
         runtime=SimpleNamespace(exec=exec_),
         _runtime_call=runtime_call,
         _work_dir=ROOT,
         mounts_livefs=False,
-    )
+    ))
 
     await mcp_setup._start_internal_mcp_servers(sandbox, replace=replace)
 
