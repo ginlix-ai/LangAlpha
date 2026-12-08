@@ -765,6 +765,7 @@ class ProvisioningMixin:
                 binding.computer_id,
                 except_workspace_id=workspace_id,
                 expected_provider_ref=previous_sandbox_id,
+                start_claim=binding.start_claim,
             )
         except Exception as e:
             raise RestoreGuardUnavailable(workspace_id) from e

@@ -9054,6 +9054,7 @@ class TestRestoreGuard:
         ):
             session_mgr.get_session.return_value = session
             await manager._provision_sandbox_session(
+            start_claim=None,
                 _binding(workspace_id),
                 "user-1",
                 ws_version=None,
