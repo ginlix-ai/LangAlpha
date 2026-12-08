@@ -17,7 +17,11 @@ from typing import Any
 
 from harness.agent.provenance.types import hash_args
 from src.config.env import EGRESS_RELAY_SECRET
-from src.packs.finance.database.order_attempts import claim_dispatch, fetch_attempt_status
+from src.packs.finance.database.order_attempts import (
+    claim_dispatch,
+    fetch_attempt_status,
+    reopen_dispatch,
+)
 from src.server.services.brokerage_orders import AttemptStatus
 from src.server.pack_api.relay import RelayError, RelayRejection, header
 from src.server.services.egress.execution_token import (
@@ -57,6 +61,29 @@ class OrderFrame:
                 self.attempt_id, self.tool, self.vendor,
             )
             raise RelayRejection(403, RelayError.EXECUTION_REQUIRED)
+
+    async def reopen(self) -> None:
+        """Hand the dispatch back: the vendor asked for input and ran nothing.
+
+        A brokerage that confirms its own orders answers the first frame
+        with a question, and runs the order only on the same call sent again
+        with the answer. That second frame needs the dispatch this one took,
+        unless what the order was approved under changed while this one was
+        out: then the attempt is refused here and the continuation finds it so.
+        """
+        status = await reopen_dispatch(self.attempt_id)
+        if status == "submitting":
+            logger.info(
+                "[egress_relay] attempt %s: %s at %s asked for input before "
+                "running; its continuation may take the dispatch",
+                self.attempt_id, self.tool, self.vendor,
+            )
+        elif status is not None:
+            logger.info(
+                "[egress_relay] attempt %s: %s at %s asked for input after its "
+                "approval lapsed; refused rather than handed back",
+                self.attempt_id, self.tool, self.vendor,
+            )
 
     def audit(self, machine: str, status: int) -> None:
         """The relay's one audit line, written where the vendor's answer is known.

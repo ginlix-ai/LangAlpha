@@ -148,7 +148,7 @@ class _ApprovedLedger:
     async def consume(self, attempt_id):
         return ExecutionGrant(token=f"{attempt_id}.sig")
 
-    async def complete(self, attempt_id, result):
+    async def complete(self, attempt_id, result, declined=()):
         return Settled()
 
     async def decide(self, attempt_id, decision, message):

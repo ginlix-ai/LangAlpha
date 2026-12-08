@@ -299,6 +299,14 @@ async def prepare_relay(
         canonical = canonicalize_request(raw_body)
     except JsonRpcRejected as e:
         raise RelayRejection(400, RelayError.BAD_REQUEST, str(e))
+    # An answer to a vendor's question passes every check keyed on a method,
+    # and on a session-era vendor it is what lets a confirmed call run. The
+    # host answers only what a gate let through; the sandbox has no question
+    # of its own to answer, since its client never offers to be asked.
+    if canonical.method is None and claims.caller != CALLER_HOST:
+        raise RelayRejection(
+            403, RelayError.METHOD_BLOCKED, "only the host answers a server's request"
+        )
 
     grant = await fetch_grant_for_relay(grant_id)
     # Absent, revoked, and wrong-scope all answer the same 404 — the relay is

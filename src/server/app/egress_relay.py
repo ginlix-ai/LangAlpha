@@ -33,8 +33,13 @@ from src.server.services.egress.host_arguments import (
     ListingUnreadable,
     listing_rewrite,
 )
-from src.server.services.egress.jsonrpc import MAX_BODY_BYTES
-from src.server.services.egress.limits import acquire_slot
+from src.server.services.egress.governed_reply import governed_reply
+from src.server.services.egress.jsonrpc import (
+    MAX_BODY_BYTES,
+    JsonRpcRejected,
+    canonicalize_request,
+)
+from src.server.services.egress.limits import HeldSlot, acquire_slot
 from src.server.services.egress.metering import MeteredCall, admit
 from src.server.services.egress.refusal_watch import watch_for
 from src.server.services.egress.relay import (
@@ -48,6 +53,7 @@ from src.server.services.egress.relay import (
     prepare_relay,
     sandbox_response_headers,
 )
+from src.server.services.egress.relay_jwt import CALLER_HOST
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +113,19 @@ async def _read_capped_body(request: Request) -> bytes:
     return b"".join(chunks)
 
 
+def _answers_a_request(raw_body: bytes) -> bool:
+    """Whether the host is answering a question a vendor asked mid-call.
+
+    Such a frame holds no slot: the call it answers holds one already and
+    waits on it, so a grant whose slots that call and others fill would
+    refuse the answer and leave the call to run out the wall clock.
+    """
+    try:
+        return canonicalize_request(raw_body).method is None
+    except JsonRpcRejected:
+        return False
+
+
 @router.post("/v1/egress/{grant_id}")
 async def relay(grant_id: str, request: Request) -> Response:
     # One wall-clock budget covers authenticate-to-last-byte, and the
@@ -135,10 +154,19 @@ async def relay(grant_id: str, request: Request) -> Response:
             async with asyncio.timeout_at(deadline) as clock:
                 # Authenticate first — before the body read and before a slot
                 # is taken — so an unauthenticated caller spends neither worker
-                # memory nor a concurrency slot.
+                # memory nor a concurrency slot. The host's body is read first
+                # to see whether it answers a call already holding one.
                 claims = authenticate_relay(request.headers.get("authorization"))
-                slot = await resources.enter_async_context(acquire_slot(grant_id))
-                raw_body = await _read_capped_body(request)
+                if claims.caller == CALLER_HOST:
+                    raw_body = await _read_capped_body(request)
+                    slot = (
+                        HeldSlot()
+                        if _answers_a_request(raw_body)
+                        else await resources.enter_async_context(acquire_slot(grant_id))
+                    )
+                else:
+                    slot = await resources.enter_async_context(acquire_slot(grant_id))
+                    raw_body = await _read_capped_body(request)
                 incoming = dict(request.headers)
                 prepared = await prepare_relay(
                     grant_id, claims=claims, raw_body=raw_body, headers=incoming
@@ -307,6 +335,14 @@ async def relay(grant_id: str, request: Request) -> Response:
         except ListingUnreadable as e:
             return _reject(RelayRejection(502, RelayError.REPLY_UNREADABLE, str(e)))
         body = _after(primed, body)
+    elif prepared.governed is not None:
+        body = governed_reply(
+            body,
+            prepared.governed,
+            upstream.headers.get("content-type"),
+            (prepared.canonical.frame or {}).get("id"),
+            deadline,
+        )
     return StreamingResponse(
         body,
         status_code=upstream.status_code,

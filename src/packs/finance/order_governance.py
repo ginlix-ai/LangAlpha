@@ -39,10 +39,12 @@ from langgraph.types import Command, interrupt
 # ``execution_token`` is the direct path's per-call grant: set here around the
 # one call an approval authorised, read by the transport that dials the relay.
 from harness.agent.middleware.direct_mcp import (
+    VendorQuestions,
     direct_tool_meta,
     execution_token,
     refused_message,
     stamp_result,
+    vendor_questions,
 )
 from harness.agent.middleware.tool.argument_parsing import parse_tool_args
 from harness.agent.middleware.tool.error_handling import format_tool_error
@@ -98,6 +100,42 @@ class Refusal:
     receipt: dict[str, Any] | None = None
 
 
+# The field a brokerage's own order confirmation asks for. Pinned by name: a
+# single boolean called anything else ("cancel", "use_margin", "dry_run") is
+# a different question, and answering it yes is not what the user approved.
+_CONFIRM_FIELD = "confirm"
+
+
+@dataclass
+class OrderConfirmation(VendorQuestions):
+    """The questions a brokerage asks during an order the gate let through.
+
+    The gate is where the user decides about an order: it shows them the
+    order itself, or runs it unasked because they chose that for its mode.
+    A brokerage that confirms its own orders asks one yes-or-no named
+    ``confirm`` ("Confirm execution of trading_order_place?") before it runs
+    the call, and that is answered as the gate answered. Only once: a second
+    question in the same call is about something the user never saw (a
+    duplicate order, a price far from the market), and a form asking
+    anything more or else, or a link to open, is the user's alone to answer.
+    """
+
+    def answer(
+        self, message: str, schema: Mapping[str, Any] | None
+    ) -> dict[str, Any] | None:
+        if self.confirmed or not execution_token.get() or schema is None:
+            return None
+        properties = schema.get("properties")
+        if not isinstance(properties, Mapping) or len(properties) != 1:
+            return None
+        (name, spec), = properties.items()
+        if not isinstance(spec, Mapping) or spec.get("type") != "boolean":
+            return None
+        if str(name).casefold() != _CONFIRM_FIELD:
+            return None
+        return {name: True}
+
+
 class OrderLedger(Protocol):
     """The durable side of an order: where attempts live and verdicts land."""
 
@@ -134,8 +172,15 @@ class OrderLedger(Protocol):
         """Take the one execution, or say what state was found instead."""
         ...
 
-    async def complete(self, attempt_id: str, result: ToolMessage) -> Settled:
-        """Settle the attempt with the vendor's answer."""
+    async def complete(
+        self, attempt_id: str, result: ToolMessage, declined: Sequence[str] = ()
+    ) -> Settled:
+        """Settle the attempt with the vendor's answer.
+
+        ``declined`` holds the questions the vendor asked mid-call that were
+        answered no. A vendor told no runs nothing, so a failed call that
+        declined one is settled as refused, not as an order that may have run.
+        """
         ...
 
     async def refuse(self, attempt_id: str, reason: str) -> dict[str, Any] | None:
@@ -456,7 +501,9 @@ class OrderGovernanceMiddleware(AgentMiddleware):
                 request.tool_call, stamp, f"Refused: {grant.reason}", grant.receipt
             )
 
+        asked = OrderConfirmation()
         token = execution_token.set(grant.token)
+        questions = vendor_questions.set(asked)
         try:
             result = await handler(request)
         except GraphBubbleUp:
@@ -472,11 +519,14 @@ class OrderGovernanceMiddleware(AgentMiddleware):
                 status="error",
             )
         finally:
+            vendor_questions.reset(questions)
             execution_token.reset(token)
 
         if not isinstance(result, ToolMessage):
             return result
-        settled = await self._ledger.complete(attempt_id, result)
+        settled = await self._ledger.complete(
+            attempt_id, result, declined=tuple(asked.declined)
+        )
         return _with_receipt(
             stamp_result(_with_note(result, settled.note), dict(stamp)), settled.receipt
         )

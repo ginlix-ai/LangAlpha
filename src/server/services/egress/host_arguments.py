@@ -44,6 +44,7 @@ from src.server.services.egress.jsonrpc import (
     CanonicalRequest,
     canonicalize_request,
     editable_frame,
+    is_response,
     reframed,
 )
 from src.server.services.egress.naming import fold_tool_name
@@ -234,7 +235,7 @@ class ListingUnreadable(Exception):
 
 
 def listing_rewrite(
-    server: MCPServerConfig | None, method: str, status: int, content_type: str | None
+    server: MCPServerConfig | None, method: str | None, status: int, content_type: str | None
 ) -> ListingRewrite | None:
     """How the reply to ``method`` on ``server`` reaches the computer when it
     is rewritten, or None to pass it through as it streams.
@@ -391,10 +392,7 @@ def _rewritten(payload: bytes | str, names: frozenset[str]) -> tuple[str, bool]:
     except HostArgumentSpelling as e:
         raise ListingUnreadable(str(e)) from None
     frames = message if isinstance(message, list) else [message]
-    answers = any(
-        isinstance(f, dict) and "method" not in f and ("result" in f or "error" in f)
-        for f in frames
-    )
+    answers = any(is_response(f) for f in frames)
     return json.dumps(message, separators=(",", ":")), answers
 
 

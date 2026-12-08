@@ -32,7 +32,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
 from types import MappingProxyType
-from typing import Any, Literal, Protocol, get_args
+from typing import Any, Literal, Protocol, get_args, runtime_checkable
 
 import src.packs as packs
 from src.packs import PackError
@@ -176,6 +176,21 @@ class GovernedFrame(Protocol):
     async def claim(self) -> None: ...
 
     def audit(self, machine: str, status: int) -> None: ...
+
+
+@runtime_checkable
+class ReopenableFrame(GovernedFrame, Protocol):
+    """A governed frame that can hand back what ``claim`` took.
+
+    The relay calls ``reopen`` when the vendor answered the frame by asking
+    for input (an ``input_required`` result), which runs nothing, and before
+    the question reaches the caller, so the call's continuation, the same
+    call carrying the answers, finds the dispatch free and claims it as the
+    one frame that can run. A frame that is not one keeps its dispatch taken,
+    and its continuation is refused by ``claim``.
+    """
+
+    async def reopen(self) -> None: ...
 
 
 class Level(Protocol):

@@ -22,28 +22,40 @@ from src.server.services.trading_permission import TRADING_AGREEMENT_VERSION
 #: The order ledger and its approval switches are finance's.
 pytestmark = pytest.mark.pack("finance")
 
+OUT = "22222222-2222-4222-8222-222222222222"
 ATTEMPT = "11111111-1111-4111-8111-111111111111"
 
 
 class _Conn:
-    """The caller's transaction: the helper writes on it and never opens one."""
+    """The caller's transaction: the helper writes on it and never opens one.
+
+    One attempt waiting and one out with the vendor come back from the
+    statement; only the first is refused.
+    """
 
     def __init__(self) -> None:
-        self.sql = ""
-        self.params: tuple = ()
         self.statements: list[tuple[str, tuple]] = []
+
+    @property
+    def sql(self) -> str:
+        return self.statements[-1][0]
+
+    @property
+    def params(self) -> tuple:
+        return self.statements[-1][1]
 
     @asynccontextmanager
     async def cursor(self, **_kwargs):
         yield self
 
     async def execute(self, sql, params=None):
-        self.sql = " ".join(sql.split())
-        self.params = tuple(params or ())
-        self.statements.append((self.sql, self.params))
+        self.statements.append((" ".join(sql.split()), tuple(params or ())))
 
     async def fetchall(self):
-        return [{"attempt_id": ATTEMPT}]
+        return [
+            {"attempt_id": ATTEMPT, "status": "refused"},
+            {"attempt_id": OUT, "status": "submitting"},
+        ]
 
 
 @pytest.mark.asyncio
@@ -55,15 +67,17 @@ async def test_only_unasked_attempts_no_frame_has_carried_are_refused():
     )
 
     assert refused == [ATTEMPT]
-    failure, user_id, modes, server, _ = (getattr(p, "obj", p) for p in conn.params)
+    failure, user_id, modes, server, _, waiting = (
+        getattr(p, "obj", p) for p in conn.params
+    )
     assert (user_id, modes, server) == ("user-1", ["live", "staged"], "moomoo")
+    assert waiting == ["approved"]
     assert (
         "WHERE user_id = %s AND NOT approval_required AND mode = ANY(%s) "
-        "AND (%s::text IS NULL OR server = %s) AND (status = 'approved' "
-        "OR (status = 'submitting' AND dispatched_at IS NULL))"
+        "AND (%s::text IS NULL OR server = %s) AND (status = ANY(%s) "
+        "OR (status = 'submitting' AND (dispatched_at IS NULL OR failure IS NULL)))"
     ) in conn.sql
-    assert "SET status = 'refused'" in conn.sql
-    assert "completed_at = NOW()" in conn.sql
+    assert "SET status = CASE WHEN dispatched_at IS NULL THEN 'refused' ELSE status END" in conn.sql
     assert Failure.from_json(failure).code == "approval_changed"
 
 
@@ -73,7 +87,7 @@ async def test_without_a_server_every_connection_is_refused():
 
     await refuse_unasked_attempts("user-1", ["live"], conn=conn)
 
-    *_, server, also = conn.params
+    *_, server, also, _waiting = conn.params
     assert server is None and also is None
 
 
@@ -86,9 +100,10 @@ async def test_the_refusal_takes_the_approval_lock_before_it_reads():
 
     await refuse_unasked_attempts("user-1", ["live"], conn=conn)
 
-    (first, key), (last, _) = conn.statements[0], conn.statements[-1]
+    (first, key), (refusal, _) = conn.statements[0], conn.statements[1]
     assert first == LOCK and key == ("orders:approval:user-1",)
-    assert last.startswith("UPDATE order_attempts SET status = 'refused'")
+    assert refusal.startswith("UPDATE order_attempts SET status = CASE")
+    assert len(conn.statements) == 2
 
 
 class _Tx:
