@@ -348,6 +348,7 @@ class SessionCacheMixin:
             machine.cancel_bring_up(
                 self._session_sandbox_id(evict_session or machine.session)
             )
+        torn_down = evict_session.sandbox if evict_session is not None else None
         try:
             await SessionManager.cleanup_session(computer_id)
         except Exception as e:
@@ -355,7 +356,12 @@ class SessionCacheMixin:
                 "Error during session cleanup (continuing)",
                 extra={"computer_id": computer_id, "error": str(e)},
             )
-        if evict_session is None or self._cached_session(computer_id) is evict_session:
+        # A stop and restart on this worker can reuse the session itself and
+        # put a newer sandbox on it during the cleanup: that one stays.
+        if evict_session is None or (
+            self._cached_session(computer_id) is evict_session
+            and (evict_session.sandbox is None or evict_session.sandbox is torn_down)
+        ):
             self._drop_session(computer_id)
 
     async def _take_valid_cached_session(

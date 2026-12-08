@@ -3700,6 +3700,7 @@ class TestSandboxRecovery:
             "ws-a",
             user_id="user-1",
             on_state_observed=None,
+            skills_signature=None,
             _attempt=2,
             assets_later=False,
         )
@@ -3920,6 +3921,170 @@ class TestSandboxRecovery:
             c.kwargs.get("status") == "stopped"
             for c in mock_ws_status.await_args_list
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("newer_ready", [False, True], ids=["starting", "ready"])
+    @pytest.mark.parametrize("lazy", [True, False], ids=["lazy-start", "running"])
+    @cm_patch("db_get_workspace")
+    @cm_patch("SessionManager")
+    @patch(f"{_MACHINES}.update_computer_status", new_callable=AsyncMock)
+    async def test_phase2_gone_after_a_restart_swapped_the_sandbox_leaves_it(
+        self, mock_computer_status, mock_session_mgr, mock_get_ws, lazy, newer_ready
+    ):
+        """A stop and restart on this worker keep the session and put a new
+        sandbox on it while an older Phase 2 syncs. That Phase 2's Gone is
+        about the sandbox it synced: clearing the session would delete the new
+        start's sandbox and recovering would build over it. It hands back its
+        own claim and fails transient, even once the newer sandbox is ready:
+        this workspace never synced onto it."""
+        from harness.core.sandbox.runtime import SandboxTransientError
+
+        manager = self._make_manager()
+        ws_id = str(uuid.uuid4())
+        workspace = _make_workspace(workspace_id=ws_id, status="running")
+        mock_get_ws.return_value = workspace
+        session = _make_mock_session()
+        newer = _make_mock_session().sandbox
+        newer.sandbox_id = "sandbox-newer"
+        newer.cleanup = AsyncMock()
+        newer.is_ready = MagicMock(return_value=newer_ready)
+
+        async def restarted_then_gone(**_k):
+            session.sandbox = newer
+            raise SandboxGoneError("sandbox-abc", "not found")
+
+        session.sandbox.ensure_sandbox_ready = AsyncMock(side_effect=restarted_then_gone)
+        machine = manager._machine(_STUB_COMPUTER_ID)
+        machine.session = session
+        machine.last_sync_at = None
+        machine.lazy_start_claim = "claim-1" if lazy else None
+        mock_session_mgr.cleanup_session = AsyncMock()
+        manager._recover_sandbox = AsyncMock()
+
+        with _patch_identity(workspace), pytest.raises(SandboxTransientError):
+            await manager.get_session_for_workspace(ws_id, user_id="user-1")
+
+        mock_session_mgr.cleanup_session.assert_not_awaited()
+        newer.cleanup.assert_not_awaited()
+        manager._recover_sandbox.assert_not_awaited()
+        assert machine.session is session and session.sandbox is newer
+        if lazy:
+            mock_computer_status.assert_awaited_once_with(
+                _STUB_COMPUTER_ID,
+                "stopped",
+                start_claim="claim-1",
+                start_failure=ANY,
+            )
+        else:
+            mock_computer_status.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("restart", ["reused-session", "new-lazy-session"])
+    @cm_patch("db_get_workspace")
+    @cm_patch("SessionManager")
+    @patch(f"{_MACHINES}.update_computer_status", new_callable=AsyncMock)
+    async def test_phase2_gone_with_a_restart_during_the_teardown_leaves_it(
+        self, mock_computer_status, mock_session_mgr, mock_get_ws, restart
+    ):
+        """A restart can land while this Phase 2 tears its gone sandbox down,
+        on the same session or on a new one with its own pending start. Its
+        sandbox is ready but this Phase 2 never prepared it, and its start may
+        not have promoted: the claim goes back and the call fails transient."""
+        from harness.core.sandbox.runtime import SandboxTransientError
+
+        manager = self._make_manager()
+        ws_id = str(uuid.uuid4())
+        workspace = _make_workspace(workspace_id=ws_id, status="running")
+        mock_get_ws.return_value = workspace
+        session = _make_mock_session()
+        session.sandbox.ensure_sandbox_ready = AsyncMock(
+            side_effect=SandboxGoneError("sandbox-abc", "not found")
+        )
+        newer = _make_mock_session()
+        newer.sandbox.is_ready = MagicMock(return_value=True)
+        machine = manager._machine(_STUB_COMPUTER_ID)
+        machine.session = session
+        machine.last_sync_at = None
+        machine.lazy_start_claim = "claim-1"
+
+        async def restarted_during_teardown(_computer_id):
+            if restart == "reused-session":
+                # A full init promotes in the restart, so no start is pending.
+                session.sandbox = newer.sandbox
+                machine.lazy_start_claim = None
+            else:
+                machine.session = newer
+                machine.lazy_start_claim = "claim-2"
+
+        mock_session_mgr.cleanup_session = AsyncMock(
+            side_effect=restarted_during_teardown
+        )
+        manager._recover_sandbox = AsyncMock()
+
+        with _patch_identity(workspace), pytest.raises(SandboxTransientError):
+            await manager.get_session_for_workspace(ws_id, user_id="user-1")
+
+        manager._recover_sandbox.assert_not_awaited()
+        assert machine.session is (session if restart == "reused-session" else newer)
+        mock_computer_status.assert_awaited_once_with(
+            _STUB_COMPUTER_ID, "stopped", start_claim="claim-1", start_failure=ANY
+        )
+
+    @pytest.mark.asyncio
+    @cm_patch("db_get_workspace")
+    @cm_patch("SessionManager")
+    async def test_a_cancel_during_the_moved_on_release_stays_a_cancel(
+        self, mock_session_mgr, mock_get_ws
+    ):
+        """The release of a Phase 2 whose sandbox a restart swapped keeps
+        running under the shield, and the caller's cancel reaches it as a
+        cancel rather than an ordinary transient failure."""
+        manager = self._make_manager()
+        ws_id = str(uuid.uuid4())
+        workspace = _make_workspace(workspace_id=ws_id, status="running")
+        mock_get_ws.return_value = workspace
+        session = _make_mock_session()
+        newer = _make_mock_session().sandbox
+        newer.sandbox_id = "sandbox-newer"
+
+        async def restarted_then_gone(**_k):
+            session.sandbox = newer
+            raise SandboxGoneError("sandbox-abc", "not found")
+
+        session.sandbox.ensure_sandbox_ready = AsyncMock(side_effect=restarted_then_gone)
+        machine = manager._machine(_STUB_COMPUTER_ID)
+        machine.session = session
+        machine.last_sync_at = None
+        machine.lazy_start_claim = "claim-1"
+        mock_session_mgr.cleanup_session = AsyncMock()
+        started, gate = asyncio.Event(), asyncio.Event()
+        landed: list[str] = []
+
+        async def release(computer_id, *_a, **kwargs):
+            if kwargs.get("start_claim") != "claim-1" or landed:
+                return None
+            started.set()
+            await gate.wait()
+            landed.append(computer_id)
+            return None
+
+        with (
+            _patch_identity(workspace),
+            patch(f"{_MACHINES}.update_computer_status", new=release),
+        ):
+            task = asyncio.create_task(
+                manager.get_session_for_workspace(ws_id, user_id="user-1")
+            )
+            await started.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            gate.set()
+            for _ in range(5):
+                await asyncio.sleep(0)
+
+        assert landed == [_STUB_COMPUTER_ID]
+        assert machine.session is session and session.sandbox is newer
 
     @pytest.mark.asyncio
     @cm_patch("db_get_workspace")
@@ -5899,6 +6064,195 @@ class TestMultiWorkerStartMutex:
 
         assert mock_claim.await_count == 2
         session.initialize_lazy.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("attempt", [0, 1], ids=["first", "retried"])
+    @cm_patch("db_get_workspace")
+    async def test_a_same_worker_joiner_retries_once_when_the_owner_reverts(
+        self, mock_get_ws, attempt
+    ):
+        """A joiner waiting on this worker's Phase 2 gate whose owner reverted
+        the row to 'stopped' starts it once itself, as a cross-worker waiter
+        does, rather than fail a turn the retry would save."""
+        manager = self._make_manager()
+        manager.start_wait_timeout = 0.01
+        ws_id = str(uuid.uuid4())
+        running = _make_workspace(workspace_id=ws_id, status="running")
+        stopped = _make_workspace(workspace_id=ws_id, status="stopped")
+        mock_get_ws.side_effect = [running, stopped]
+        machine = manager._machine(_STUB_COMPUTER_ID)
+        machine.session = _make_mock_session()
+        machine.last_sync_at = None
+        # The owner's gate, still unset: this acquire joins it.
+        machine.phase2_event = asyncio.Event()
+        acquire = manager._acquire_session
+        retried = _make_mock_session()
+        manager._acquire_session = AsyncMock(return_value=retried)
+
+        with _patch_identity(running):
+            if attempt:
+                with pytest.raises(RuntimeError, match="did not reach 'running'"):
+                    await acquire(ws_id, user_id="user-1", _attempt=attempt)
+                manager._acquire_session.assert_not_awaited()
+                return
+            got = await acquire(ws_id, user_id="user-1")
+
+        assert got is retried
+        manager._acquire_session.assert_awaited_once()
+        assert manager._acquire_session.await_args.kwargs["_attempt"] == 1
+
+    @pytest.mark.asyncio
+    async def test_a_waiter_that_reads_stopping_waits_for_the_stop(self):
+        """The owner promoted and a stop won before the waiter's read: that is
+        a stop to wait out and start again from, not an unexpected status."""
+        manager = self._make_manager()
+        ws_id = str(uuid.uuid4())
+        manager._wait_for_start_completion = AsyncMock(
+            return_value=_make_workspace(workspace_id=ws_id, status="stopping")
+        )
+        retried = _make_mock_session()
+        manager._await_stop_and_retry = AsyncMock(return_value=retried)
+
+        got = await manager._await_in_flight_start(
+            _binding(ws_id),
+            user_id="user-1",
+            workspace_user_id="user-1",
+            on_state_observed=None,
+            mark=lambda _p: None,
+            attempt=0,
+        )
+
+        assert got is retried
+        assert manager._await_stop_and_retry.await_args.kwargs["attempt"] == 0
+
+    @pytest.mark.asyncio
+    @cm_patch("db_get_workspace")
+    async def test_a_same_worker_joiner_that_reads_stopping_waits_for_the_stop(
+        self, mock_get_ws
+    ):
+        """The owner promoted and a stop claimed the machine before the
+        joiner's read: as a cross-worker waiter does, it waits the stop out."""
+        manager = self._make_manager()
+        manager.start_wait_timeout = 0.01
+        ws_id = str(uuid.uuid4())
+        running = _make_workspace(workspace_id=ws_id, status="running")
+        stopping = _make_workspace(workspace_id=ws_id, status="stopping")
+        mock_get_ws.side_effect = [running, stopping]
+        machine = manager._machine(_STUB_COMPUTER_ID)
+        machine.session = _make_mock_session()
+        machine.last_sync_at = None
+        machine.phase2_event = asyncio.Event()
+        retried = _make_mock_session()
+        manager._await_stop_and_retry = AsyncMock(return_value=retried)
+
+        with _patch_identity(running):
+            got = await manager._acquire_session(
+                ws_id, user_id="user-1", skills_signature="sig-2"
+            )
+
+        assert got is retried
+        kwargs = manager._await_stop_and_retry.await_args.kwargs
+        assert (kwargs["attempt"], kwargs["skills_signature"]) == (0, "sig-2")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("via", ["acquire", "in-flight-start"])
+    @cm_patch("db_get_workspace")
+    async def test_a_stop_wait_retries_with_the_turns_skills_signature(
+        self, mock_get_ws, via
+    ):
+        """The retry may land on a cached session in cooldown, which only a
+        changed signature makes deliver the turn's skills."""
+        manager = self._make_manager()
+        ws_id = str(uuid.uuid4())
+        stopping = _make_workspace(workspace_id=ws_id, status="stopping")
+        mock_get_ws.return_value = stopping
+        manager._wait_for_start_completion = AsyncMock(return_value=stopping)
+        acquire = manager._acquire_session
+        retried = _make_mock_session()
+        manager._acquire_session = AsyncMock(return_value=retried)
+        stopped = _make_computer(status="stopped")
+
+        with (
+            _patch_identity(stopping),
+            patch(f"{_LIFECYCLE}.asyncio.sleep", new=AsyncMock()),
+            patch(f"{_LIFECYCLE}.get_computer", new=AsyncMock(return_value=stopped)),
+        ):
+            if via == "acquire":
+                got = await acquire(ws_id, user_id="user-1", skills_signature="sig-2")
+            else:
+                got = await manager._await_in_flight_start(
+                    _binding(ws_id),
+                    user_id="user-1",
+                    workspace_user_id="user-1",
+                    on_state_observed=None,
+                    mark=lambda _p: None,
+                    attempt=0,
+                    skills_signature="sig-2",
+                )
+
+        assert got is retried
+        assert manager._acquire_session.await_args.kwargs["skills_signature"] == "sig-2"
+
+    @pytest.mark.asyncio
+    async def test_an_attach_after_waiting_out_a_start_carries_the_skills_signature(self):
+        """Joining a start another worker finished attaches the running
+        session, which may be in cooldown: the turn's signature has to reach it."""
+        manager = self._make_manager()
+        ws_id = str(uuid.uuid4())
+        manager._wait_for_start_completion = AsyncMock(
+            return_value=_make_workspace(workspace_id=ws_id, status="running")
+        )
+        attached = _make_mock_session()
+        manager._attach_running_session = AsyncMock(return_value=(attached, True))
+
+        got = await manager._await_in_flight_start(
+            _binding(ws_id),
+            user_id="user-1",
+            workspace_user_id="user-1",
+            on_state_observed=None,
+            mark=lambda _p: None,
+            attempt=0,
+            skills_signature="sig-2",
+        )
+
+        assert got is attached
+        assert manager._attach_running_session.await_args.kwargs["skills_signature"] == "sig-2"
+
+    @pytest.mark.asyncio
+    async def test_a_stuck_stop_after_a_first_build_probes_the_built_sandbox(self):
+        """The waiter's binding predates the build, so it names no sandbox; the
+        stop recovery reads the row's, or it settles 'stopped' unprobed."""
+        manager = self._make_manager()
+        ws_id = str(uuid.uuid4())
+        manager._wait_for_start_completion = AsyncMock(
+            return_value=_make_workspace(workspace_id=ws_id, status="stopping")
+        )
+        manager._correct_stuck_stopping = AsyncMock()
+        retried = _make_mock_session()
+        manager._acquire_session = AsyncMock(return_value=retried)
+        stale = _binding(ws_id, provider_ref=None, dir_name="folder-a")
+        stopping = _make_computer(
+            computer_id=stale.computer_id, status="stopping", provider_ref="sandbox-A"
+        )
+
+        with (
+            patch(f"{_LIFECYCLE}.asyncio.sleep", new=AsyncMock()),
+            patch(f"{_LIFECYCLE}.get_computer", new=AsyncMock(return_value=stopping)),
+        ):
+            got = await manager._await_in_flight_start(
+                stale,
+                user_id="user-1",
+                workspace_user_id="user-1",
+                on_state_observed=None,
+                mark=lambda _p: None,
+                attempt=0,
+            )
+
+        assert got is retried
+        probed = manager._correct_stuck_stopping.await_args.args[0]
+        assert probed.provider_ref == "sandbox-A"
+        assert probed.workspace_id == ws_id
+        assert probed.dir_name == "folder-a"
 
 
 # ---------------------------------------------------------------------------

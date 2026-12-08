@@ -105,6 +105,17 @@ class _MachineLeftRunning(Exception):
     """A stop claimed the machine after the attach read it as running."""
 
 
+class _JoinedStartReverted(RuntimeError):
+    """The same-worker start a Phase 2 joiner waited on reverted to 'stopped'.
+
+    A RuntimeError so a joiner already on its retry fails as before."""
+
+
+class _JoinedStartStopping(RuntimeError):
+    """The same-worker start a Phase 2 joiner waited on promoted, and then a
+    stop claimed the machine before the joiner read it."""
+
+
 class SessionLifecycleMixin:
     async def _machine_has_active_tasks(
         self, computer_id: str, *, workspace_id: str | None = None
@@ -423,6 +434,7 @@ class SessionLifecycleMixin:
                 on_state_observed=on_state_observed,
                 attempt=_attempt,
                 assets_later=assets_later,
+                skills_signature=skills_signature,
             )
 
         # Wait outside the lock so a 60-300s restore cannot block other operations.
@@ -436,6 +448,7 @@ class SessionLifecycleMixin:
                 mark=_mark,
                 attempt=_attempt,
                 assets_later=assets_later,
+                skills_signature=skills_signature,
             )
             return attached
 
@@ -451,21 +464,50 @@ class SessionLifecycleMixin:
         if needs_deferred_sync and start_by is None:
             start_by = asyncio.get_running_loop().time() + _START_DEADLINE_S
         start_deadline = asyncio.timeout_at(start_by if needs_deferred_sync else None)
-        async with start_deadline:
-            session = await self._complete_phase2_sync(
-                binding,
-                session,
-                workspace_user_id=workspace_user_id,
-                needs_sync=needs_sync,
-                needs_deferred_sync=needs_deferred_sync,
-                phase2_owner=phase2_owner,
-                phase2_event=phase2_event,
-                mark=_mark,
-                ws_mcp_version=ws_mcp_version,
-                ws_platform_secret_version=ws_platform_secret_version,
+        try:
+            async with start_deadline:
+                session = await self._complete_phase2_sync(
+                    binding,
+                    session,
+                    workspace_user_id=workspace_user_id,
+                    needs_sync=needs_sync,
+                    needs_deferred_sync=needs_deferred_sync,
+                    phase2_owner=phase2_owner,
+                    phase2_event=phase2_event,
+                    mark=_mark,
+                    ws_mcp_version=ws_mcp_version,
+                    ws_platform_secret_version=ws_platform_secret_version,
+                    skills_signature=skills_signature,
+                    assets_later=assets_later,
+                    start_deadline=start_deadline,
+                )
+        except _JoinedStartReverted:
+            if _attempt > 0:
+                raise
+            # As a cross-worker waiter does (_await_in_flight_start): the
+            # owner failed, so this acquire claims and starts it once itself.
+            logger.info(
+                f"Workspace {workspace_id} reverted to 'stopped' while joined "
+                "to its start (prior owner failed); retrying start"
+            )
+            return await self._acquire_session(
+                workspace_id,
+                user_id=user_id,
+                on_state_observed=on_state_observed,
                 skills_signature=skills_signature,
+                _attempt=_attempt + 1,
                 assets_later=assets_later,
-                start_deadline=start_deadline,
+            )
+        except _JoinedStartStopping:
+            # As a cross-worker waiter reading 'stopping' does.
+            return await self._await_stop_and_retry(
+                binding,
+                user_id=user_id,
+                workspace_user_id=workspace_user_id,
+                on_state_observed=on_state_observed,
+                attempt=_attempt,
+                assets_later=assets_later,
+                skills_signature=skills_signature,
             )
 
         if _session_phases:
@@ -516,6 +558,7 @@ class SessionLifecycleMixin:
         on_state_observed: Callable[[str], None] | None,
         attempt: int,
         assets_later: bool = False,
+        skills_signature: str | None = None,
     ) -> Session:
         """Let a stop finish, then acquire again from whatever state it left.
 
@@ -539,7 +582,14 @@ class SessionLifecycleMixin:
                 break
 
         if not settled:
-            await self._correct_stuck_stopping(binding)
+            # The sandbox the row names now: a binding resolved before a
+            # start built one names none, and would settle without probing it.
+            await self._correct_stuck_stopping(
+                replace(
+                    self._binding_from_computer(workspace_id, computer),
+                    dir_name=binding.dir_name,
+                )
+            )
 
         if attempt > 0:
             # One retry only: a machine that is still stopping after a
@@ -559,6 +609,7 @@ class SessionLifecycleMixin:
             workspace_id,
             user_id=user_id or workspace_user_id,
             on_state_observed=on_state_observed,
+            skills_signature=skills_signature,
             _attempt=attempt + 1,
             assets_later=assets_later,
         )
@@ -721,6 +772,7 @@ class SessionLifecycleMixin:
         mark: Callable[[str], None],
         attempt: int,
         assets_later: bool = False,
+        skills_signature: str | None = None,
     ) -> Session:
         """Wait outside the machine lock so archived restores cannot block other ops."""
         refuse_start(binding.computer_id)
@@ -738,6 +790,7 @@ class SessionLifecycleMixin:
                         workspace_user_id,
                         on_state_observed,
                         mark,
+                        skills_signature=skills_signature,
                         assets_later=assets_later,
                     )
             except _MachineLeftRunning:
@@ -748,6 +801,7 @@ class SessionLifecycleMixin:
                     on_state_observed=on_state_observed,
                     attempt=attempt,
                     assets_later=assets_later,
+                    skills_signature=skills_signature,
                 )
             return session
         if wait_status == "stopped" and attempt == 0:
@@ -760,8 +814,20 @@ class SessionLifecycleMixin:
                 workspace_id,
                 user_id=user_id,
                 on_state_observed=on_state_observed,
+                skills_signature=skills_signature,
                 _attempt=attempt + 1,
                 assets_later=assets_later,
+            )
+        if wait_status == "stopping":
+            # The owner promoted and then a stop won before this read.
+            return await self._await_stop_and_retry(
+                binding,
+                user_id=user_id,
+                workspace_user_id=workspace_user_id,
+                on_state_observed=on_state_observed,
+                attempt=attempt,
+                assets_later=assets_later,
+                skills_signature=skills_signature,
             )
         raise RuntimeError(
             f"Workspace {workspace_id} ended start in unexpected "
@@ -859,10 +925,15 @@ class SessionLifecycleMixin:
                         )
                     self._record_sync(computer_id, workspace_id)
                     return active
-                raise RuntimeError(
+                message = (
                     f"Workspace {workspace_id} did not reach 'running' after "
                     f"Phase 2 (status={ws_after['status'] if ws_after else 'deleted'})"
                 )
+                if ws_after is not None and ws_after["status"] == "stopped":
+                    raise _JoinedStartReverted(message)
+                if ws_after is not None and ws_after["status"] == "stopping":
+                    raise _JoinedStartStopping(message)
+                raise RuntimeError(message)
 
             # A stop keeps the session for the sandbox it pauses, and a
             # restart puts a new one on it, so the sandbox is what says which
@@ -1052,42 +1123,76 @@ class SessionLifecycleMixin:
                 lost_claim = binding.start_claim
                 # Phase 2 can race replacement. Check identity here and across cleanup
                 # awaits via evict_session, or a healthy replacement could be destroyed.
-                if self._cached_session(computer_id) is session:
-                    await self._clear_session(computer_id, evict_session=session)
-
-                try:
-                    async with self._acquire_machine_lock(computer_id):
-                        # Another request may have recovered while this one waited for the lock.
-                        existing = self._cached_session(computer_id)
-                        if existing and existing.sandbox and existing.sandbox.is_ready():
-                            return existing
-                        return await self._recover_sandbox(
-                            binding,
-                            workspace_user_id,
-                            self._core_config_for(binding),
-                            outage_since=host_outage_of(e),
-                        )
-                except BaseException as recovery_error:
-                    if lost_claim is not None:
-                        # A recovery that bound, here or on another worker,
-                        # took the row out of this claim's 'starting'.
-                        release = asyncio.create_task(
-                            self._release_start(
-                                computer_id, lost_claim, failure=recovery_error
+                # A stop and restart on this worker keep the session and swap
+                # its sandbox, so the session alone does not say this Phase 2
+                # still owns what a clear would delete.
+                owns = (
+                    self._cached_session(computer_id) is session
+                    and session.sandbox is synced_sandbox
+                )
+                what = f"release computer {computer_id}'s start claim"
+                if owns:
+                    try:
+                        # Inside the try: a cancel during the teardown must
+                        # still hand the claim back, which the clear forgot.
+                        await self._clear_session(computer_id, evict_session=session)
+                        async with self._acquire_machine_lock(computer_id):
+                            existing = self._cached_session(computer_id)
+                            pending = self._machine(computer_id).lazy_start_claim
+                            # A restart during the clear put a sandbox here,
+                            # on this session or, lazily, on a new one: as
+                            # below, not this Phase 2's to hand out or recover.
+                            owns = existing is None or not (
+                                existing is session
+                                or pending not in (None, lost_claim)
                             )
-                        )
-                        try:
-                            await asyncio.shield(release)
-                        except asyncio.CancelledError:
-                            pass
-                    raise
+                            if owns:
+                                # Another request may have recovered while this
+                                # one waited for the lock.
+                                if (
+                                    existing
+                                    and existing.sandbox
+                                    and existing.sandbox.is_ready()
+                                ):
+                                    return existing
+                                return await self._recover_sandbox(
+                                    binding,
+                                    workspace_user_id,
+                                    self._core_config_for(binding),
+                                    outage_since=host_outage_of(e),
+                                )
+                    except BaseException as recovery_error:
+                        if lost_claim is not None:
+                            # A recovery that bound, here or on another worker,
+                            # took the row out of this claim's 'starting'.
+                            await asyncio.shield(
+                                self._release_start(
+                                    computer_id, lost_claim, failure=recovery_error
+                                )
+                            )
+                        raise
+                # Gone is this Phase 2's sandbox, not the newer start's: hand
+                # back its own claim and leave that start alone. A cancel
+                # during the shielded release reaches the caller as a cancel,
+                # the release still running.
+                if lost_claim is not None:
+                    await asyncio.shield(
+                        self._release_start(computer_id, lost_claim, failure=e)
+                    )
+                # Not the newer start's session to hand out: this workspace
+                # never synced onto it, and that start may not have promoted.
+                # A retry joins or finds it.
+                raise SandboxTransientError(
+                    f"Computer {computer_id} moved on while workspace "
+                    f"{workspace_id} synced it"
+                ) from e
             except LayoutMigrationError as e:
                 await self._revert_unpromoted_lazy_start(binding, failure=e)
                 raise
             except SandboxTransientError as e:
                 # Failed initialization needs eviction; post-init transients leave a healthy
                 # sandbox and can retry later.
-                if session.sandbox.has_failed():
+                if synced_sandbox.has_failed():
                     logger.warning(
                         f"Phase 2 init exhausted retries for {workspace_id}: "
                         f"{e}. Clearing session for fresh recovery."
@@ -1095,7 +1200,10 @@ class SessionLifecycleMixin:
                     # Revert on this Phase 2's own claim. Guard identity here and across
                     # cleanup awaits so a concurrent replacement survives.
                     await self._revert_unpromoted_lazy_start(binding, failure=e)
-                    if self._cached_session(computer_id) is session:
+                    if (
+                        self._cached_session(computer_id) is session
+                        and session.sandbox is synced_sandbox
+                    ):
                         await self._clear_session(computer_id, evict_session=session)
                     raise
                 logger.warning(
