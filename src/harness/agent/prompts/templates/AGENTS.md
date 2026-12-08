@@ -125,10 +125,12 @@ stripped** — it is not a second text to keep in sync. The split is:
 | **Coaching** the model may already know | Inside a guidance fence | Worked examples, numbered procedures, rules of thumb, anti-patterns that only restate the rule above them |
 
 A frontier model needs the facts exactly as much as a small one does. Only the
-coaching varies. Anti-patterns split on the same test: the `NEVER use these
-path patterns` list in `workspace_paths.md.j2` names paths this sandbox does
-not have, so it stays unconditional; a "don't do X" that only inverts the
-rule above it is coaching.
+coaching varies. Anti-patterns split on the same test: the root-relative path rule in
+`workspace_paths.md.j2` names paths this sandbox does not have and why they fail,
+so it stays unconditional; a "don't do X" that only inverts the rule above it
+is coaching. A rule the model must not break still names the target first and
+gives its reason in a clause; capitals and `NEVER` are kept for the few hard
+rules, since text that shouts everywhere ranks nothing.
 
 There is a prior question, though: **a fact about one tool belongs in that
 tool's own description, not here.** The model reads both, and the tool
@@ -211,8 +213,9 @@ uv run python scripts/utils/render_prompt.py --diff
 uv run python scripts/utils/render_prompt.py --model claude-opus-5-5
 ```
 
-`test_lean_subset_invariant.py` enforces the subset property across the main agent and all
-five subagents. If it fails, lean is rendering text detailed never
+`test_lean_subset_invariant.py` enforces the subset property across the main agent and
+the five built-in subagents, finance's two (`data-prep`, `equity-analyst`) only in
+a session that runs the finance pack; subagents a deployment defines are not covered. If it fails, lean is rendering text detailed never
 sees — move it outside the fence, or register it as an either/or.
 `--diff` renders only the system prompts; `test_runtime_context_templates.py`
 holds each `envelope/` fragment to the same subset rule and pins the ones that

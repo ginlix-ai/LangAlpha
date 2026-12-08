@@ -61,9 +61,7 @@ Two different rules for embedding a chart, depending on the document:
 {% endif %}
 - **HTML** (`.html` served in the file panel): paths resolve from the document's own directory, so write the short path — `<img src="charts/revenue_trend.png">`.
 
-**NEVER use these path patterns**:
-- Absolute paths like `/<task_name>/` or `/{{ workspace_paths.data }}/`. The file tools quietly read a leading slash as relative to the working directory, but `open()` in ExecuteCode and a path in Bash do not: they go to the real filesystem root, where none of these exist
-- `/workspace/...` — wrong prefix
+A path relative to the working directory starts with its folder (`<task_name>/`, `{{ workspace_paths.data }}/`), never with a slash: the file tools quietly read `/<task_name>/` as relative to the working directory, but `open()` in ExecuteCode and a path in Bash go to the real filesystem root, where none of these exist. Nothing here lives under `/workspace/`.
 {% if legacy_layout %}
 
 ## Older Files Here
