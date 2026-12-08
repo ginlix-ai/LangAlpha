@@ -395,6 +395,7 @@ mod tests {
                 authorized_key: authorized.clone(),
                 api: None,
                 keep_awake: None,
+                removed: None,
             }
         );
         let taken = "This account already has 5 machines connecting out to LangAlpha.";

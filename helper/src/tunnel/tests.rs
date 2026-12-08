@@ -153,23 +153,39 @@ async fn talks_over_the_control_channel_beside_the_forward() -> Result<()> {
     let checks = diagnostics["checks"].as_array().unwrap();
     let tcp = checks.iter().find(|c| c["name"] == "tcp_gateway").unwrap();
     assert_eq!(tcp["ok"], true);
+    // No API told yet, so none checked.
+    assert!(!checks.iter().any(|c| c["name"] == "https_api"));
 
     let mut told = gateway.told();
     to_helper.send(r#"{"type":"settings","keep_awake":true}"#.into())?;
     to_helper.send(r#"{"type":"something_new"}"#.into())?;
     told.changed().await?;
     assert_eq!(told.borrow_and_update().keep_awake, Some(true));
-    to_helper.send(r#"{"type":"settings"}"#.into())?;
-    // Answered once what came before it was heard.
-    to_helper.send(r#"{"type":"collect","id":"c2","logs":false}"#.into())?;
-    fake.line("diagnostics").await;
+    // Plain http, with no API kept to vouch for its host, is not taken.
+    let api_url = "http://127.0.0.1:9/api/v1";
+    to_helper.send(serde_json::json!({"type": "settings", "api": api_url}).to_string())?;
+    to_helper.send(r#"{"type":"settings","keep_awake":false}"#.into())?;
+    told.changed().await?;
+    assert_eq!(
+        *told.borrow_and_update(),
+        Told {
+            api: None,
+            keep_awake: Some(false),
+        }
+    );
+    let api_url = "https://app.example.com/api/v1";
+    to_helper.send(serde_json::json!({"type": "settings", "api": api_url}).to_string())?;
+    told.changed().await?;
     assert_eq!(
         *told.borrow(),
         Told {
-            keep_awake: Some(true)
+            api: Some(api_url.into()),
+            keep_awake: Some(false),
         },
         "a setting left out was changed"
     );
+    // The API told is checked from then on.
+    assert_eq!(gateway.target().api.as_deref(), Some(api_url));
 
     // Asleep: it says so, closes once heard, and makes nothing until the
     // machine wakes.

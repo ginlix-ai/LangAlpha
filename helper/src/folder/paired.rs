@@ -4,12 +4,13 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use russh::keys::PublicKey;
 
 use super::{PAIRED, field, put, required};
-use crate::keys;
+use crate::{clock, keys};
 
 /// What a pairing leaves: the tunnel the deployment set up and the key it logs
 /// in with. One file, replaced whole and only once a pairing fully succeeded,
@@ -25,13 +26,17 @@ pub struct Paired {
     pub authorized_key: String,
     /// The deployment's API the pairing ran against, as `https://host/api/v1`,
     /// where the failure report goes. None for a pairing made before the
-    /// helper kept it.
+    /// helper kept it, until its gateway tells it.
     pub api: Option<String>,
     /// Whether the computer's owner asked for the machine to be kept awake,
     /// as the gateway last told it: kept so a restart acts on it before the
     /// gateway is reached again, and gone with the pairing, so another
     /// computer never inherits it. None until told.
     pub keep_awake: Option<bool>,
+    /// When the gateway said the deployment removed this machine: kept so a
+    /// restart waits for a new pairing rather than log in again and be
+    /// refused for good.
+    pub removed: Option<SystemTime>,
 }
 
 impl Paired {
@@ -48,6 +53,7 @@ impl Paired {
             authorized_key,
             api: None,
             keep_awake: None,
+            removed: None,
         };
         // These go into a login and a host name, so nothing else may.
         for (name, value) in [
@@ -88,6 +94,7 @@ impl Paired {
         // Only conveniences: an unusable API means no failure report.
         Ok(Self {
             keep_awake: field(text, "keep_awake").and_then(|on| on.parse().ok()),
+            removed: field(text, "removed").and_then(clock::parse_iso),
             ..paired.with_api(field(text, "api"))
         })
     }
@@ -108,8 +115,11 @@ impl Paired {
         let keep_awake = self
             .keep_awake
             .map_or(String::new(), |on| format!("keep_awake={on}\n"));
+        let removed = self
+            .removed
+            .map_or(String::new(), |at| format!("removed={}\n", clock::iso(at)));
         format!(
-            "tunnel_id={}\ngateway_host={}\ngateway_port={}\nknown_hosts={}\nauthorized_key={}\n{api}{keep_awake}",
+            "tunnel_id={}\ngateway_host={}\ngateway_port={}\nknown_hosts={}\nauthorized_key={}\n{api}{keep_awake}{removed}",
             self.tunnel_id,
             self.gateway_host,
             self.gateway_port,
@@ -131,6 +141,34 @@ impl Paired {
 pub fn usable_api(api: &str) -> bool {
     (api.starts_with("https://") || api.starts_with("http://"))
         && !api.chars().any(char::is_whitespace)
+}
+
+/// Whether a gateway may move a pairing whose API is `kept` to `told`. Over
+/// https it may: the API proves its name. Plain http is taken only for the
+/// scheme and host the pairing already names, as a deployment in development
+/// tells it, or a gateway could move a pairing made over https into the clear,
+/// or to a host of its own choosing.
+pub fn may_tell_api(kept: Option<&str>, told: &str) -> bool {
+    usable_api(told)
+        && (told.starts_with("https://")
+            || kept
+                .and_then(scheme_and_host)
+                .is_some_and(|kept| scheme_and_host(told) == Some(kept)))
+}
+
+/// The scheme and host of a URL, lower case, past any user and without the
+/// port.
+fn scheme_and_host(url: &str) -> Option<(String, String)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next()?,
+        None => host.split(':').next()?,
+    };
+    Some((scheme.to_ascii_lowercase(), host.to_ascii_lowercase()))
 }
 
 #[cfg(test)]
@@ -179,8 +217,35 @@ mod tests {
             ..record.with_api(Some("https://app.example.com/api/v1"))
         };
         told.save(dir.path())?;
-        assert_eq!(Paired::load(dir.path())?, Some(told));
+        assert_eq!(Paired::load(dir.path())?, Some(told.clone()));
+        let removed = Paired {
+            removed: clock::parse_iso("2026-12-08T13:50:02Z"),
+            ..told
+        };
+        removed.save(dir.path())?;
+        assert_eq!(Paired::load(dir.path())?, Some(removed));
         Ok(())
+    }
+
+    #[test]
+    fn takes_an_api_told_over_https_or_for_the_host_it_names() {
+        let kept = Some("http://localhost:8000/api/v1");
+        assert!(may_tell_api(kept, "https://app.example.com/api/v1"));
+        assert!(may_tell_api(None, "https://app.example.com/api/v1"));
+        assert!(may_tell_api(kept, "http://LOCALHOST/api/v2"));
+        assert!(!may_tell_api(kept, "http://evil.example/api/v1"));
+        assert!(!may_tell_api(
+            kept,
+            "http://evil.example@localhost.evil/api/v1"
+        ));
+        assert!(!may_tell_api(None, "http://localhost:8000/api/v1"));
+        // Never from https into the clear, even on the same host.
+        let kept = Some("https://app.example.com/api/v1");
+        assert!(!may_tell_api(kept, "http://app.example.com/api/v1"));
+        assert!(!may_tell_api(kept, "ftp://app.example.com/api/v1"));
+        let kept = Some("http://[::1]:8000/api/v1");
+        assert!(may_tell_api(kept, "http://[::1]:9000/api/v1"));
+        assert!(!may_tell_api(kept, "http://[::2]:8000/api/v1"));
     }
 
     #[test]

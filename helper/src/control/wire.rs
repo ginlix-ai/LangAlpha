@@ -30,11 +30,12 @@ pub enum FromGateway {
     Other,
 }
 
-/// The computer's choices the helper acts on. One left out is left as it
-/// was.
+/// The computer's choices the helper acts on, and the deployment's API as
+/// the pairing's URL names it. One left out is left as it was.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct SettingsPatch {
     pub keep_awake: Option<bool>,
+    pub api: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -153,6 +154,7 @@ mod tests {
             ),
             Some(FromGateway::Settings(SettingsPatch {
                 keep_awake: Some(false),
+                api: Some("https://app.example.com/api/v1".into()),
             }))
         );
         // A setting left out is left as it was.

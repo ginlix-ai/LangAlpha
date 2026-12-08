@@ -48,7 +48,8 @@ them, so neither side can drift alone.
   helper keeps that in `paired` when it differs, so a helper paired before
   it kept one can still send a `report`.
 - `removed` comes just before the gateway closes a tunnel whose computer was
-  removed. The helper then stops rather than connect again.
+  removed. The helper then stops rather than connect again, keeps that across
+  restarts until it is paired again, and no longer keeps the machine awake.
 
 The gateway's tests hold both files to the code both ways: every message the
 gateway sends has the shape of one of `control-from-gateway`'s lines and each

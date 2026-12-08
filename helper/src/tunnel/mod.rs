@@ -9,8 +9,8 @@ mod socket;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -27,7 +27,7 @@ pub(crate) use socket::WriteWatch;
 use crate::clock;
 use crate::control::{self, SettingsPatch};
 use crate::doctor::Target;
-use crate::folder::Paired;
+use crate::folder::{Paired, may_tell_api};
 use crate::power::{Power, Shared, StopCause};
 use crate::server::{self, Machine};
 
@@ -59,6 +59,7 @@ const HELD: Duration = Duration::from_secs(60);
 /// has not told.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Told {
+    pub api: Option<String>,
     pub keep_awake: Option<bool>,
 }
 
@@ -72,8 +73,8 @@ pub struct Gateway {
     // again: one made after the gateway recorded that would clear it.
     superseded: AtomicBool,
     shared: Arc<Shared>,
-    // What `collect` checks.
-    target: Target,
+    // What `collect` checks, with the API the gateway told once it told one.
+    target: Mutex<Target>,
     told: watch::Sender<Told>,
     // The wake the latest `hello` was said in, so each sleep is said once.
     greeted: AtomicU64,
@@ -167,7 +168,7 @@ impl Gateway {
             pin: paired.gateway_key()?,
             superseded: AtomicBool::new(false),
             shared,
-            target: Target::of(paired)?,
+            target: Mutex::new(Target::of(paired)?),
             told: watch::Sender::new(Told::default()),
             greeted: AtomicU64::new(0),
         })
@@ -183,13 +184,32 @@ impl Gateway {
     }
 
     pub(crate) fn target(&self) -> Target {
-        self.target.clone()
+        self.target
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
-    /// Takes in what `settings` said.
+    /// Takes in what `settings` said. An API it may not move to is left out.
     pub(crate) fn hear(&self, patch: SettingsPatch) {
+        let api = patch.api.filter(|api| {
+            let kept = self.target().api;
+            let taken = may_tell_api(kept.as_deref(), api);
+            if !taken {
+                warn!(
+                    told = %api,
+                    kept = kept.as_deref(),
+                    "Refused the API the gateway told: only https, or the host the pairing names"
+                );
+            }
+            taken
+        });
+        if let Some(api) = &api {
+            self.target.lock().unwrap_or_else(|e| e.into_inner()).api = Some(api.clone());
+        }
         self.told.send_if_modified(|told| {
             let before = told.clone();
+            told.api = api.or(told.api.take());
             told.keep_awake = patch.keep_awake.or(told.keep_awake);
             *told != before
         });

@@ -25,7 +25,7 @@ use crate::pair::{self, LOCAL_FAILURE, PairError};
 use crate::power::{self, Power, Shared, StopCause};
 use crate::report::{self, Reporter};
 use crate::server::Machine;
-use crate::tunnel::{self, Gateway, Link, Told};
+use crate::tunnel::{self, Gateway, Link, Phase, Since, Told, Wait};
 use crate::update::{self, Busy, Executable, Hold};
 use crate::watchdog;
 
@@ -126,7 +126,10 @@ struct Held {
     gateway: Arc<Gateway>,
     link: watch::Receiver<Link>,
     told: watch::Receiver<Told>,
-    task: JoinHandle<()>,
+    // What the tunnel says of itself, which the reports also write to.
+    publish: watch::Sender<Link>,
+    // None for a pairing whose machine the deployment removed.
+    task: Option<JoinHandle<()>>,
     // None for a pairing that kept no API to report to.
     reports: Option<JoinHandle<()>>,
 }
@@ -148,25 +151,62 @@ impl Held {
             busy.clone(),
         )
         .for_folder(dir);
-        let (publish, link) = watch::channel(Link::default());
-        let reports = Reporter::new(&paired, identity.tunnel_key.clone())
-            .map(|reporter| tokio::spawn(report::watch(reporter, publish.clone())));
-        let task = tokio::spawn(tunnel::hold(gateway.clone(), Arc::new(machine), publish));
-        Ok(Self {
+        let (publish, link) = match paired.removed {
+            Some(at) => {
+                info!("Not holding the tunnel: the deployment removed this machine");
+                watch::channel(Link {
+                    phase: Phase::Waiting {
+                        why: Wait::Removed,
+                        since: Since::at_wall(at),
+                    },
+                    ..Link::default()
+                })
+            }
+            None => watch::channel(Link::default()),
+        };
+        let task = paired.removed.is_none().then(|| {
+            tokio::spawn(tunnel::hold(
+                gateway.clone(),
+                Arc::new(machine),
+                publish.clone(),
+            ))
+        });
+        let mut held = Self {
             paired,
             identity,
             told: gateway.told(),
             gateway,
             link,
+            publish,
             task,
-            reports,
-        })
+            reports: None,
+        };
+        held.report_to_api();
+        Ok(held)
+    }
+
+    /// Reports a failing tunnel to the API the pairing now names, if any, in
+    /// place of where it reported before.
+    fn report_to_api(&mut self) {
+        if let Some(reports) = self.reports.take() {
+            reports.abort();
+        }
+        if self.paired.removed.is_some() {
+            return;
+        }
+        self.reports = Reporter::new(&self.paired, self.identity.tunnel_key.clone())
+            .map(|reporter| tokio::spawn(report::watch(reporter, self.publish.clone())));
     }
 
     /// Tells the gateway a newer pairing superseded this tunnel, and only then
     /// lets it go, so it never reads as down without the reason.
     async fn retire(self) {
         let tunnel = &self.paired.tunnel_id;
+        // The gateway refuses a removed tunnel's login, and has nothing to
+        // tell anyone of it.
+        if self.paired.removed.is_some() {
+            return;
+        }
         match self.gateway.supersede().await {
             Ok(()) => info!(%tunnel, "Told the gateway the old tunnel was superseded"),
             // It then reads the old tunnel as down, as it would have.
@@ -179,7 +219,9 @@ impl Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        self.task.abort();
+        if let Some(task) = &self.task {
+            task.abort();
+        }
         if let Some(reports) = &self.reports {
             reports.abort();
         }
@@ -303,17 +345,27 @@ impl Service {
         }
     }
 
-    /// Keeps what the held tunnel's gateway told in its `paired`, and acts
-    /// on it.
+    /// Keeps what the held tunnel's gateway told in its `paired`, so a helper
+    /// paired before it kept an API, or whose deployment moved, reports and
+    /// checks against the one told, and acts on it. A removal is kept too, so
+    /// the next start waits for a new pairing.
     fn keep_told(&mut self) {
         self.keep_awake();
         let Some(held) = self.held.as_mut() else {
             return;
         };
         let told = held.told.borrow().clone();
+        let removed = held.paired.removed.or_else(|| {
+            let link = held.link.borrow();
+            (link.waiting() == Some(Wait::Removed)).then(|| link.phase.since().wall)
+        });
         let kept = Paired {
             keep_awake: told.keep_awake.or(held.paired.keep_awake),
-            ..held.paired.clone()
+            removed,
+            ..held
+                .paired
+                .clone()
+                .with_api(told.api.as_deref().or(held.paired.api.as_deref()))
         };
         if kept == held.paired {
             return;
@@ -324,7 +376,18 @@ impl Service {
         if ours && let Err(e) = kept.save(&self.dir) {
             warn!("Could not keep what the gateway told: {e:#}");
         }
+        if kept.removed.is_some() && held.paired.removed.is_none() {
+            info!("Kept that the deployment removed this machine; waiting for a new pairing");
+        }
+        let moved = kept.api != held.paired.api;
         held.paired = kept;
+        if moved {
+            info!(
+                api = held.paired.api.as_deref(),
+                "Keeping the deployment's API the gateway told"
+            );
+            held.report_to_api();
+        }
     }
 
     /// Keeps the machine awake while the held tunnel's computer asks for it,
@@ -528,6 +591,100 @@ async fn changed(held: &mut Option<Held>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake_gateway::FakeGateway;
+
+    #[tokio::test]
+    async fn keeps_the_api_its_tunnels_gateway_told_with_the_pairing() -> Result<()> {
+        const API: &str = "https://127.0.0.1:9/api/v1";
+        let dir = tempfile::tempdir()?;
+        let identity = Identity::fresh(Account::current()?)?;
+        let mut fake = FakeGateway::new(identity.tunnel_key.public_key().clone())
+            .listen()
+            .await?;
+        // Paired before the helper kept an API.
+        identity.adopt(&fake.paired()?, dir.path())?;
+        let shared = Arc::new(Shared::new(LastRun::First));
+        let mut service = Service::start(
+            dir.path(),
+            Account::current()?,
+            Busy::default(),
+            LastRun::First,
+            shared,
+        );
+
+        let told = async {
+            let to_helper = fake.login().await;
+            to_helper.send(format!(r#"{{"type":"settings","api":"{API}"}}"#))?;
+            loop {
+                if Paired::load(dir.path())?
+                    .and_then(|paired| paired.api)
+                    .as_deref()
+                    == Some(API)
+                {
+                    return anyhow::Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            () = service.serve() => unreachable!(),
+            told = tokio::time::timeout(Duration::from_secs(10), told) => told??,
+        }
+        let held = service.held.as_ref().unwrap();
+        assert_eq!(held.paired.api.as_deref(), Some(API));
+        assert!(held.reports.is_some(), "it does not report to the API told");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_removal_outlasts_a_restart() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let identity = Identity::fresh(Account::current()?)?;
+        let mut fake = FakeGateway::new(identity.tunnel_key.public_key().clone())
+            .listen()
+            .await?;
+        identity.adopt(&fake.paired()?, dir.path())?;
+        let start = || {
+            Service::start(
+                dir.path(),
+                Account::current().unwrap(),
+                Busy::default(),
+                LastRun::First,
+                Arc::new(Shared::new(LastRun::First)),
+            )
+        };
+        let mut service = start();
+
+        let removed = async {
+            fake.login().await.send(r#"{"type":"removed"}"#.into())?;
+            while Paired::load(dir.path())?.and_then(|p| p.removed).is_none() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            anyhow::Ok(())
+        };
+        tokio::select! {
+            () = service.serve() => unreachable!(),
+            removed = tokio::time::timeout(Duration::from_secs(10), removed) => removed??,
+        }
+        drop(service);
+        // What the first run said before it was removed.
+        while fake.seen.try_recv().is_ok() {}
+
+        let mut service = start();
+        let held = service.held.as_ref().unwrap();
+        assert!(held.task.is_none(), "it holds a removed tunnel");
+        assert_eq!(held.link.borrow().waiting(), Some(Wait::Removed));
+        service.publish(service.connection());
+        let state = State::read(dir.path()).unwrap().state;
+        assert_eq!(state.connection, Connection::Refused);
+        assert_eq!(
+            state.link.and_then(|link| link.waiting()),
+            Some(Wait::Removed)
+        );
+        let quiet = tokio::time::timeout(Duration::from_millis(500), fake.seen.recv()).await;
+        assert!(quiet.is_err(), "it logged in again");
+        Ok(())
+    }
 
     #[test]
     fn keys_staged_for_an_account_are_used_again_only_for_it() -> Result<()> {

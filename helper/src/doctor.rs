@@ -379,8 +379,9 @@ pub async fn print(dir: &Path) -> Result<bool> {
     match &paired {
         None => println!("This folder is not paired; only this machine's checks run.\n"),
         Some(paired) if paired.api.is_none() => println!(
-            "This pairing predates the helper keeping its deployment's address; \
-             pair again to check HTTPS too.\n"
+            "This pairing predates the helper keeping its deployment's address, \
+             which it learns the next time its tunnel connects; until then HTTPS \
+             goes unchecked.\n"
         ),
         Some(_) => {}
     }

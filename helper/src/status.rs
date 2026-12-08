@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use crate::folder::{Connection, State, Written};
 use crate::marker::LastRun;
 use crate::report::ReportOutcome;
-use crate::tunnel::Link;
+use crate::tunnel::{Link, Wait};
 use crate::{clock, doctor};
 
 pub fn print(dir: &Path) {
@@ -52,6 +52,9 @@ fn lines(written: &Written, running: Option<u32>, now: SystemTime) -> Vec<(&'sta
         (Connection::Connecting, Some(why)) => {
             format!("not connecting while {}{since}", why.word())
         }
+        (Connection::Refused, Some(Wait::Removed)) => {
+            format!("removed by the deployment{since}; pair again to use this machine")
+        }
         (Connection::Refused, _) => {
             format!("refused by the gateway{since}; this machine may have been removed")
         }
@@ -83,7 +86,7 @@ fn lines(written: &Written, running: Option<u32>, now: SystemTime) -> Vec<(&'sta
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tunnel::{Phase, Since, Wait};
+    use crate::tunnel::{Phase, Since};
 
     fn written(connection: Connection, link: Option<Link>) -> Written {
         Written {
