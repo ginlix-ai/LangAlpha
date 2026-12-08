@@ -20,6 +20,9 @@ export interface PageEvent {
   url: string | null;
   /** The tab showing, which the engine sizes apart from the others; null when unsaid. */
   tab: string | null;
+  /** That tab is loading a page, as Chrome's spinner would say; null when unsaid,
+   *  as the engine's own stream never says it. */
+  loading: boolean | null;
 }
 
 /** A new encoding starts on the video stream: at its start, and whenever the
@@ -241,9 +244,9 @@ function positive(value: unknown): number | null {
 }
 
 function activeTab(tabs: unknown): PageEvent {
-  if (!Array.isArray(tabs)) return { kind: 'page', url: null, tab: null };
+  if (!Array.isArray(tabs)) return { kind: 'page', url: null, tab: null, loading: null };
   const active = (tabs.find((tab) => (tab as { active?: unknown })?.active === true) ?? tabs[0]) as
-    | { url?: unknown; targetId?: unknown; tabId?: unknown }
+    | { url?: unknown; targetId?: unknown; tabId?: unknown; loading?: unknown }
     | undefined;
   // The target outlives a tab's short name, which the engine gives again once
   // that tab closes.
@@ -252,6 +255,7 @@ function activeTab(tabs: unknown): PageEvent {
     kind: 'page',
     url: typeof active?.url === 'string' ? active.url : null,
     tab: typeof tab === 'string' ? tab : null,
+    loading: typeof active?.loading === 'boolean' ? active.loading : null,
   };
 }
 
@@ -269,7 +273,7 @@ export function readStreamMessage(raw: unknown): StreamEvent | null {
   if (message.type === 'tabs') return activeTab(message.tabs);
   // The showing tab went to another page: the engine names its tabs only after
   // a command, so a person following a link there is known by this alone.
-  if (message.type === 'url') return typeof message.url === 'string' ? { kind: 'page', url: message.url, tab: null } : null;
+  if (message.type === 'url') return typeof message.url === 'string' ? { kind: 'page', url: message.url, tab: null, loading: null } : null;
   if (message.type === 'video') {
     const width = positive(message.width);
     const height = positive(message.height);

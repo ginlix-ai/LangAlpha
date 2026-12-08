@@ -269,6 +269,8 @@ export class StreamSurface implements PageSurface {
     const socket = new WebSocket(video ? videoSocketUrl(video) : streamSocketUrl(url, this.maxFps(url)));
     this.socket = socket;
     this.tab = null;
+    // Said again on this socket, or never: the frames' stream does not say it.
+    this.owner.update({ pageLoading: false });
     this.framesIn = 0;
     this.framesDrawn = 0;
     if (video) {
@@ -481,7 +483,7 @@ export class StreamSurface implements PageSurface {
       }
       // Live on the page's address, not on a frame: a blank page paints none, and
       // every computer's browser starts on one.
-      this.up({ pageUrl: event.url });
+      this.up({ pageUrl: event.url, ...(event.loading === null ? {} : { pageLoading: event.loading }) });
       // The page takes the view's shape as soon as a stream is up to show it, a
       // browser that just opened being at the agent's size.
       this.fit();

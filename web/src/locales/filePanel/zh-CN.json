@@ -53,6 +53,7 @@
     "takeControl": "接管",
     "releaseControl": "交还",
     "watchingHint": "接管后可在这里点击和输入",
+    "pageLoading": "页面加载中",
     "reconnect": "重新连接",
     "checking": "正在查看浏览器",
     "starting": "正在打开浏览器",

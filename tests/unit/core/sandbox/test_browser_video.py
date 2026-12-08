@@ -1104,6 +1104,118 @@ def test_a_place_read_off_a_window_that_resized_and_came_back_is_dropped(monkeyp
     assert refused == [] and hub.unplaced_since is None
 
 
+def _following(monkeypatch) -> tuple[video._Hub, video._Viewer]:
+    """A hub that has looked at the browser, showing Bing in tab "B", whose
+    places on the screen are not taken."""
+    viewer = video._Viewer(_Writer())
+    hub, _ = _hub(viewer)
+    monkeypatch.setattr(hub, "_spawn", lambda work: work.close())
+    hub.looked = True
+    hub.tabs["B"] = video._Tab("B", "https://www.bing.com/search?q=x", visible=True, page=(1280, 800), order=1, reports=1)
+    hub.order = 1
+    hub._reshow()
+    viewer.writer.written.clear()
+    return hub, viewer
+
+
+def _told_tabs(viewer: video._Viewer) -> list[list[dict]]:
+    texts = [json.loads(payload) for opcode, payload in map(_message, viewer.writer.written) if opcode == TEXT]
+    return [message["tabs"] for message in texts if message["type"] == "tabs"]
+
+
+def _active(tabs: list[dict]) -> dict | None:
+    return next((tab for tab in tabs if tab["active"]), None)
+
+
+def _report(hub: video._Hub, target: str, state: str) -> None:
+    hub.sessions[f"s-{target}"] = target
+    hub._event("Runtime.bindingCalled", {"name": video._BINDING, "payload": json.dumps([state, 1280, 800])}, f"s-{target}")
+
+
+def test_a_tab_a_click_opens_is_shown_loading_before_its_page_commits(monkeypatch):
+    """Chrome hides the tab it showed at once, but the new one reports only once
+    a far site answers: until then the view names it, on no page yet."""
+    hub, viewer = _following(monkeypatch)
+    hub._event("Target.targetCreated", {"targetInfo": {"targetId": "N", "type": "page", "url": ""}}, None)
+    # Its opener's address, or a redirect's, is not the page it is going to.
+    hub._event("Target.targetInfoChanged", {"targetInfo": {"targetId": "N", "type": "page", "url": "https://www.bing.com/ck/a"}}, None)
+    _report(hub, "B", "hidden")
+    assert hub.shown == "N"
+    assert _active(_told_tabs(viewer)[-1]) == {"targetId": "N", "url": "", "title": "", "active": True, "loading": True}
+    hub._event("Target.targetInfoChanged", {"targetInfo": {"targetId": "N", "type": "page", "url": "https://www.rednote.com/"}}, None)
+    _report(hub, "N", "visible")
+    assert _active(_told_tabs(viewer)[-1]) == {
+        "targetId": "N", "url": "https://www.rednote.com/", "title": "", "active": True, "loading": False,
+    }
+
+
+def test_a_tab_opened_behind_the_one_shown_is_not_shown(monkeypatch):
+    """A ctrl-click: the tab shown never hides."""
+    hub, viewer = _following(monkeypatch)
+    hub._event("Target.targetCreated", {"targetInfo": {"targetId": "N", "type": "page", "url": ""}}, None)
+    assert hub.shown == "B" and _told_tabs(viewer) == []
+
+
+def test_tabs_open_when_the_hub_starts_are_not_new_ones_loading(monkeypatch):
+    """Each is announced as if it opened, and has its page already: a view that
+    comes up would flash a blank address and a load on it."""
+    hub, _ = _hub()
+    monkeypatch.setattr(hub, "_spawn", lambda work: work.close())
+    hub._event("Target.targetCreated", {"targetInfo": {"targetId": "A", "type": "page", "url": "https://a.example/"}}, None)
+    assert hub._front() is None and hub._tabs_message()["tabs"][0]["loading"] is False
+
+
+def test_a_new_tab_that_cannot_be_attached_is_not_shown(monkeypatch):
+    hub, _ = _following(monkeypatch)
+
+    async def failing(*args, **kwargs):
+        raise CdpError("No target with given id found")
+
+    hub.cdp = SimpleNamespace(call=failing)  # type: ignore[assignment]
+    hub._event("Target.targetCreated", {"targetInfo": {"targetId": "N", "type": "page", "url": ""}}, None)
+    asyncio.run(hub._attach(hub.tabs["N"]))
+    _report(hub, "B", "hidden")
+    assert hub.shown is None
+
+
+def test_a_new_tab_whose_page_has_not_committed_stays_opening_past_the_call_s_wait(monkeypatch):
+    """Page.enable waits for the commit; the commit arms the tab later."""
+    hub, _ = _following(monkeypatch)
+
+    async def call(method, params=None, session=None, timeout=None):
+        if method == "Target.attachToTarget":
+            return {"sessionId": "s-N"}
+        raise CdpError(f"{method} did not answer")
+
+    hub.cdp = SimpleNamespace(call=call)  # type: ignore[assignment]
+    hub._event("Target.targetCreated", {"targetInfo": {"targetId": "N", "type": "page", "url": ""}}, None)
+    asyncio.run(hub._attach(hub.tabs["N"]))
+    _report(hub, "B", "hidden")
+    assert hub.shown == "N"
+
+
+def test_the_shown_tab_loads_as_its_main_frame_does(monkeypatch):
+    """A link followed in the same tab leaves the last picture up until the next
+    page draws; a frame inside it loading is not the page loading."""
+    hub, viewer = _following(monkeypatch)
+    hub.sessions["s-B"] = "B"
+    hub._event("Page.frameStartedLoading", {"frameId": "B"}, "s-B")
+    assert _active(_told_tabs(viewer)[-1])["loading"] is True
+    hub._event("Page.frameStoppedLoading", {"frameId": "B"}, "s-B")
+    hub._event("Page.frameStartedLoading", {"frameId": "an-iframe"}, "s-B")
+    assert [_active(tabs)["loading"] for tabs in _told_tabs(viewer)] == [True, False]
+
+
+def test_a_new_tab_is_placed_where_the_shown_one_was_at_its_size(monkeypatch):
+    """The same window: the encoding goes on, rather than the view going to the
+    frames for a tab that has no size of its own yet."""
+    monkeypatch.setattr(screen, "current", lambda: screen.Screen(":7", 1, 3200, 2400))
+    region = encoder.Region(0, 143, 1280, 800, (1280, 800))
+    hub = video._Hub(_ON_SCREEN, cdp=_Cdp({"left": 0, "top": 0, "width": 1280, "height": 943}), region=region)  # type: ignore[arg-type]
+    assert asyncio.run(hub._region(video._Tab("N", opening=True))) == region
+    assert asyncio.run(hub._region(video._Tab("N"))) is None
+
+
 def test_a_hub_follows_no_browser_started_on_another_screen_since_its_launch_was_read(monkeypatch):
     """Its DevTools would be the new browser's, and its screen the old one's:
     clicks on a screen no page is drawn on, keys reaching the page."""

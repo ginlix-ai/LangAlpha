@@ -57,6 +57,7 @@
     "takeControl": "Take control",
     "releaseControl": "Hand back",
     "watchingHint": "Take control to click and type here",
+    "pageLoading": "Loading page",
     "reconnect": "Reconnect",
     "checking": "Checking the browser",
     "starting": "Opening the browser",

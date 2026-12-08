@@ -99,6 +99,9 @@ export interface BrowserViewState {
   phase: BrowserPhase;
   /** The page the browser is on, as the stream or the app last said. */
   pageUrl: string | null;
+  /** The page shown is loading, as the stream last said: a click that opens a
+   *  page shows nothing new until it draws, which a far site holds back. */
+  pageLoading: boolean;
   control: BrowserControl;
   /** The frame on the canvas; input is mapped through it. */
   frame: FrameGeometry | null;
@@ -168,7 +171,7 @@ export class BrowserViewSession {
    *  it never touches a hold another viewer took. */
   readonly holder = randomUUID();
   private state: BrowserViewState = {
-    phase: 'checking', pageUrl: null, control: 'none', frame: null, agent: null, visiting: null, native: null,
+    phase: 'checking', pageUrl: null, pageLoading: false, control: 'none', frame: null, agent: null, visiting: null, native: null,
   };
   private readonly listeners = new Set<() => void>();
   /** What a visit waits on, rechecked on every change. */
@@ -433,7 +436,7 @@ export class BrowserViewSession {
       // As any answer with no browser running (``land``): the next one may
       // start in this run of the app, whichever run hosted the last.
       this.nativeElsewhere = null;
-      this.update({ phase: 'idle', frame: null, pageUrl: null, ...this.showOn(this.stream) });
+      this.update({ phase: 'idle', frame: null, pageUrl: null, pageLoading: false, ...this.showOn(this.stream) });
     } else if (!this.stream.dialed && this.timer === null) {
       this.check();
     }
@@ -699,7 +702,7 @@ export class BrowserViewSession {
     // No browser to hold, and the hold went with it. The next one may start in
     // this run of the app, whichever run hosted the last.
     this.nativeElsewhere = null;
-    this.update({ phase: answer.state, frame: null, pageUrl: null, control: 'none', ...this.showOn(this.stream) });
+    this.update({ phase: answer.state, frame: null, pageUrl: null, pageLoading: false, control: 'none', ...this.showOn(this.stream) });
     // A download takes minutes, and nothing else says when it ends.
     if (answer.state === 'installing') {
       this.redial = null;

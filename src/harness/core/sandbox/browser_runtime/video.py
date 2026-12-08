@@ -173,6 +173,12 @@ class _Tab:
     # Raised at every report of its page, which a window that resizes and
     # comes back to the same size makes too.
     reports: int = 0
+    # Opened since the hub looked, its page not reported yet: a new tab
+    # reports only once its first document commits, which a far site holds
+    # back by seconds. A tab that cannot be followed stops opening.
+    opening: bool = False
+    # Its main frame is loading a document, as Chrome's own spinner says.
+    loading: bool = False
 
 
 @dataclass
@@ -190,7 +196,12 @@ class _Hub:
     encoder: Encoder | None = None
     # The current encoding's ``video`` message, once its first keyframe names its codec.
     announced: dict | None = None
+    # The last ``tabs`` message every viewer was told; one joining is told it anew.
+    said: dict | None = None
     order: int = 0
+    # Set once the tabs open when the hub started were announced: any after
+    # are new, and open with nothing committed.
+    looked: bool = False
     tasks: set[asyncio.Task] = field(default_factory=set)
     placing: asyncio.Lock = field(default_factory=asyncio.Lock)
     last_key_ask: float = 0.0
@@ -248,8 +259,9 @@ class _Hub:
             return False
         try:
             self.cdp = await Cdp.connect(address, self._event)
-            # Each tab already open is announced as one opening, and attached so.
+            # Each tab already open is announced as if it opened, and attached so.
             await self.cdp.call("Target.setDiscoverTargets", {"discover": True})
+            self.looked = True
         except (CdpError, OSError, asyncio.TimeoutError):
             return False
         self._spawn(self._follow_window())
@@ -361,6 +373,12 @@ class _Hub:
                 self.tabs[target].session = None
         elif method == "Runtime.bindingCalled" and params.get("name") == _BINDING and session in self.sessions:
             self._reported(self.sessions[session], params.get("payload"))
+        elif method in ("Page.frameStartedLoading", "Page.frameStoppedLoading") and session in self.sessions:
+            tab = self.tabs.get(self.sessions[session])
+            # A page tab's main frame has the target's id; its frames load apart.
+            if tab is not None and params.get("frameId") == tab.target:
+                tab.loading = method == "Page.frameStartedLoading"
+                self._say_tabs()
         elif method == "Page.frameNavigated" and session in self.sessions:
             navigated = params.get("frame")
             if isinstance(navigated, dict) and not navigated.get("parentId") and isinstance(navigated.get("id"), str):
@@ -372,7 +390,7 @@ class _Hub:
         if target is None or target in self.tabs:
             return None
         self.order += 1
-        tab = _Tab(target, str(info.get("url") or ""), str(info.get("title") or ""), order=self.order)  # type: ignore[union-attr]
+        tab = _Tab(target, str(info.get("url") or ""), str(info.get("title") or ""), order=self.order, opening=self.looked)  # type: ignore[union-attr]
         self.tabs[target] = tab
         return tab
 
@@ -385,10 +403,10 @@ class _Hub:
             return
         moved = url != tab.url
         tab.url, tab.title = url, title
-        if tab.target == self.shown:
+        if tab.target == self.shown and not tab.opening:
             if moved:
                 self._tell({"type": "url", "url": url})
-            self._tell(self._tabs_message())
+            self._say_tabs()
 
     async def _attach(self, tab: _Tab) -> None:
         """Hear *tab* show, hide and change size, from a world its page cannot reach."""
@@ -407,6 +425,11 @@ class _Hub:
             # A tab that closed meanwhile, or one that cannot run script (a
             # crashed page), is not one shown.
             _log.debug("video: tab %s not followed: %s", tab.target, e)
+            if tab.session is None:
+                self._stop_opening(tab)
+            # Attached, a tab whose page has not committed holds Page.enable
+            # until it does, past the call's wait on a slow site: its commit
+            # arms it (``Page.frameNavigated``), and it is opening till then.
 
     async def _arm(self, session: str, frame: str) -> None:
         """Listen in the world of *frame*, a tab's main frame. The world comes
@@ -436,25 +459,51 @@ class _Hub:
             tab.order = self.order
         tab.visible, tab.page = visible, page
         tab.reports += 1
+        tab.opening = False
         self._reshow()
+
+    def _stop_opening(self, tab: _Tab) -> None:
+        if tab.opening:
+            tab.opening = False
+            self._reshow()
 
     def _front(self) -> _Tab | None:
         visible = [tab for tab in self.tabs.values() if tab.visible and tab.page]
-        return max(visible, key=lambda tab: tab.order, default=None)
+        if visible:
+            return max(visible, key=lambda tab: tab.order)
+        # Chrome hides the tab it showed the moment it shows another, which a
+        # link opening a tab does before the new one can report: that one is
+        # shown, or the view would hold the last picture, named for no page,
+        # until a far site answers.
+        opening = [tab for tab in self.tabs.values() if tab.opening]
+        return max(opening, key=lambda tab: tab.order, default=None)
 
     def _reshow(self) -> None:
         front = self._front()
-        shown = front.target if front else None
-        if shown != self.shown:
-            self.shown = shown
-            self._tell(self._tabs_message())
+        self.shown = front.target if front else None
+        self._say_tabs()
         self._spawn(self._place())
+
+    def _say_tabs(self) -> None:
+        """Tell the viewers the tabs, when anything they are told of changed."""
+        message = self._tabs_message()
+        if message != self.said:
+            self.said = message
+            self._tell(message)
 
     def _tabs_message(self) -> dict:
         return {
             "type": "tabs",
             "tabs": [
-                {"targetId": tab.target, "url": tab.url, "title": tab.title, "active": tab.target == self.shown}
+                {
+                    "targetId": tab.target,
+                    # A tab still opening is on no page yet: what Chrome names
+                    # for it meanwhile is its opener's or a redirect's.
+                    "url": "" if tab.opening else tab.url,
+                    "title": "" if tab.opening else tab.title,
+                    "active": tab.target == self.shown,
+                    "loading": tab.loading or tab.opening,
+                }
                 for tab in sorted(self.tabs.values(), key=lambda tab: tab.order)
             ],
         }
@@ -542,7 +591,8 @@ class _Hub:
     async def _region(self, tab: _Tab) -> Region | None:
         """Where *tab*'s page is on the screen, or None while that cannot be
         told: its window not filled by the page, or past the screen's edge."""
-        page = tab.page
+        # A tab still opening draws in the window the shown tab did, at its size.
+        page = tab.page or (self.region.page if tab.opening and self.region else None)
         if self.cdp is None or page is None:
             return None
         try:

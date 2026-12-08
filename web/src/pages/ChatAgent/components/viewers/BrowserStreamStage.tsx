@@ -45,7 +45,7 @@ export function BrowserStreamStage({
   children: React.ReactNode;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const { phase, control, agent } = useBrowserViewState(view);
+  const { phase, control, agent, pageLoading } = useBrowserViewState(view);
   const stream = view.stream;
   const holding = control === 'held';
   // A click on a page that is not theirs yet says how to make it so, for a moment.
@@ -268,6 +268,13 @@ export function BrowserStreamStage({
         />
       )}
       {children}
+      {showing && pageLoading && phase === 'live' && (
+        // A click that opens a page leaves the last picture up until the new
+        // one draws, which a far site holds back by seconds: this says it took.
+        <div className="browser-viewer-loading download-progress-track" role="progressbar" aria-label={t('filePanel:browser.pageLoading', 'Loading page')}>
+          <div className="download-progress-fill" data-indeterminate="" />
+        </div>
+      )}
       {(nudged || (agent && phase === 'live')) && (
         <div className="browser-viewer-foot">
           {nudged && (
