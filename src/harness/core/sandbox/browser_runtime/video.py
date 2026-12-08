@@ -170,6 +170,9 @@ class _Tab:
     # Raised whenever the tab shows or opens, so the one shown last is the
     # highest among those visible.
     order: int = 0
+    # Where it sits among the tabs, which is where it opened: a list in the
+    # order shown would move the tab under the person's pointer at each switch.
+    place: int = 0
     # Raised at every report of its page, which a window that resizes and
     # comes back to the same size makes too.
     reports: int = 0
@@ -390,7 +393,7 @@ class _Hub:
         if target is None or target in self.tabs:
             return None
         self.order += 1
-        tab = _Tab(target, str(info.get("url") or ""), str(info.get("title") or ""), order=self.order, opening=self.looked)  # type: ignore[union-attr]
+        tab = _Tab(target, str(info.get("url") or ""), str(info.get("title") or ""), order=self.order, place=self.order, opening=self.looked)  # type: ignore[union-attr]
         self.tabs[target] = tab
         return tab
 
@@ -504,7 +507,7 @@ class _Hub:
                     "active": tab.target == self.shown,
                     "loading": tab.loading or tab.opening,
                 }
-                for tab in sorted(self.tabs.values(), key=lambda tab: tab.order)
+                for tab in sorted(self.tabs.values(), key=lambda tab: tab.place)
             ],
             # A count that rises when tabs closed to leave room for new ones.
             "closedForRoom": tabs.closed_for_room,

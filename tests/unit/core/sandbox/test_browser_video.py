@@ -1149,6 +1149,18 @@ def test_a_tab_a_click_opens_is_shown_loading_before_its_page_commits(monkeypatc
     }
 
 
+def test_the_tabs_keep_their_places_as_the_person_switches_between_them(monkeypatch):
+    """Listed in the order shown, the tab under the person's pointer would
+    change at every switch."""
+    hub, viewer = _following(monkeypatch)
+    hub._event("Target.targetCreated", {"targetInfo": {"targetId": "N", "type": "page", "url": ""}}, None)
+    for shown, hidden in (("N", "B"), ("B", "N"), ("N", "B")):
+        _report(hub, hidden, "hidden")
+        _report(hub, shown, "visible")
+        assert hub.shown == shown
+        assert [tab["targetId"] for tab in _told_tabs(viewer)[-1]] == ["B", "N"]
+
+
 def test_a_tab_opened_behind_the_one_shown_is_not_shown(monkeypatch):
     """A ctrl-click: the tab shown never hides."""
     hub, viewer = _following(monkeypatch)
