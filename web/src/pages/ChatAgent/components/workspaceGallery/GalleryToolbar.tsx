@@ -29,8 +29,7 @@ import { cn } from '@/lib/utils';
 import type { Computer } from '@/types/api';
 
 import { ComputerBadge } from '../ComputerBadge';
-import { ComputerStatusIndicator } from '../computerStatusUi';
-import { isComputerPreparing } from '../../utils/computerStatus';
+import { ComputerStatusIndicator, ConnectionAnnouncements } from '../computerStatusUi';
 import { prefetchComputerProviders } from '../../hooks/useComputers';
 import { prefetchTierQuota } from '../../hooks/useTierQuota';
 import { ComputerChip } from './ComputerChip';
@@ -194,66 +193,71 @@ export function ComputerControl({
   }
 
   return (
-    <DropdownMenu modal={false} onOpenChange={(open) => { if (open) prefetch(); }}>
-      <DropdownMenuTrigger asChild>
-        {single ? (
-          <ComputerChip
-            computer={single}
-            isThisMac={isThisMac(single)}
-            className={cn(CONTROL, 'min-w-0 md:max-w-[22rem]', className)}
-            style={CONTROL_STYLE}
-          />
-        ) : (
-          <button
-            type="button"
-            className={cn(CONTROL, 'min-w-0 md:max-w-[14rem]', className)}
-            style={CONTROL_STYLE}
-            aria-label={`${t('workspace.filterByComputer', 'Filter by computer')}: ${filterLabel}`}
-            data-testid="computer-filter"
-          >
-            <Server className="h-4 w-4 shrink-0" />
-            <span className="min-w-0 flex-1 truncate text-left">{filterLabel}</span>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
-          </button>
-        )}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-56">
-        {single ? (
-          // The machine itself, read rather than picked: with one there is nothing to filter.
-          <DropdownMenuLabel className="flex items-center gap-2 font-normal" data-testid="computer-menu-machine">
-            <ComputerRowFace computer={single} isThisMac={isThisMac(single)} />
-          </DropdownMenuLabel>
-        ) : (
-          <DropdownMenuRadioGroup value={filtered ? filtered.computer_id : ALL_COMPUTERS} onValueChange={onComputerFilterChange}>
-            {/* Every row leads with its glyph in the menu's icon column, and
-                only the chosen one carries the check, at its end: the others'
-                badges reach the edge rather than stop short of an empty one. */}
-            <DropdownMenuRadioItem value={ALL_COMPUTERS}>
-              <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="min-w-0 flex-1">{t('workspace.allComputers', 'All computers')}</span>
-              {!filtered && <Mark on />}
-            </DropdownMenuRadioItem>
-            <DropdownMenuSeparator />
-            {computers.map((c) => (
-              <DropdownMenuRadioItem key={c.computer_id} value={c.computer_id}>
-                <ComputerRowFace computer={c} isThisMac={isThisMac(c)} />
-                {filtered?.computer_id === c.computer_id && <Mark on />}
+    <>
+      {/* With several machines the trigger names none, and the cards and rows
+          that do all keep quiet, so their connections are announced here. */}
+      {!single && <ConnectionAnnouncements computers={computers} />}
+      <DropdownMenu modal={false} onOpenChange={(open) => { if (open) prefetch(); }}>
+        <DropdownMenuTrigger asChild>
+          {single ? (
+            <ComputerChip
+              computer={single}
+              isThisMac={isThisMac(single)}
+              className={cn(CONTROL, 'min-w-0 md:max-w-[22rem]', className)}
+              style={CONTROL_STYLE}
+            />
+          ) : (
+            <button
+              type="button"
+              className={cn(CONTROL, 'min-w-0 md:max-w-[14rem]', className)}
+              style={CONTROL_STYLE}
+              aria-label={`${t('workspace.filterByComputer', 'Filter by computer')}: ${filterLabel}`}
+              data-testid="computer-filter"
+            >
+              <Server className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate text-left">{filterLabel}</span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
+            </button>
+          )}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-56">
+          {single ? (
+            // The machine itself, read rather than picked: with one there is nothing to filter.
+            <DropdownMenuLabel className="flex items-center gap-2 font-normal" data-testid="computer-menu-machine">
+              <ComputerRowFace computer={single} isThisMac={isThisMac(single)} />
+            </DropdownMenuLabel>
+          ) : (
+            <DropdownMenuRadioGroup value={filtered ? filtered.computer_id : ALL_COMPUTERS} onValueChange={onComputerFilterChange}>
+              {/* Every row leads with its glyph in the menu's icon column, and
+                  only the chosen one carries the check, at its end: the others'
+                  badges reach the edge rather than stop short of an empty one. */}
+              <DropdownMenuRadioItem value={ALL_COMPUTERS}>
+                <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1">{t('workspace.allComputers', 'All computers')}</span>
+                {!filtered && <Mark on />}
               </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        )}
-        <DropdownMenuSeparator />
-        {/* Opens on the one machine, or on the one the grid is narrowed to. */}
-        <DropdownMenuItem onSelect={() => onManageComputers(single?.computer_id ?? filtered?.computer_id ?? null)}>
-          <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          {single ? t('workspace.manageComputerMenu', 'Manage computer…') : t('workspace.manageComputers', 'Manage computers…')}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onNewComputer}>
-          <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          {t('workspace.newComputerMenu', 'New computer…')}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+              <DropdownMenuSeparator />
+              {computers.map((c) => (
+                <DropdownMenuRadioItem key={c.computer_id} value={c.computer_id}>
+                  <ComputerRowFace computer={c} isThisMac={isThisMac(c)} />
+                  {filtered?.computer_id === c.computer_id && <Mark on />}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          )}
+          <DropdownMenuSeparator />
+          {/* Opens on the one machine, or on the one the grid is narrowed to. */}
+          <DropdownMenuItem onSelect={() => onManageComputers(single?.computer_id ?? filtered?.computer_id ?? null)}>
+            <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {single ? t('workspace.manageComputerMenu', 'Manage computer…') : t('workspace.manageComputers', 'Manage computers…')}
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onNewComputer}>
+            <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {t('workspace.newComputerMenu', 'New computer…')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
   );
 }
 
@@ -262,8 +266,9 @@ function ComputerRowFace({ computer, isThisMac }: { computer: Computer; isThisMa
   return (
     <>
       {/* As wide as an item's icon, so the name lines up with the items' text. */}
+      {/* Quiet: a row shows only while the menu is open, beside its trigger. */}
       <span className="grid w-3.5 shrink-0 place-items-center">
-        <ComputerStatusIndicator status={computer.status} preparing={isComputerPreparing(computer)} glyphSize={10} glyphOnly />
+        <ComputerStatusIndicator computer={computer} glyphSize={10} glyphOnly connectionSpokenElsewhere />
       </span>
       <span className="min-w-0 flex-1 truncate">{computer.name}</span>
       <ComputerBadge computer={computer} isThisMac={isThisMac} name={computer.name} />

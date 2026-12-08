@@ -207,6 +207,10 @@ export interface Workspace {
   files_restore_offered_at?: string | null;
   /** When the last complete backup pass ran; null when unknown. */
   files_backed_up_at?: string | null;
+  /** Routine backups failing since `since`, and why; null whenever that is
+   *  no news (backups off, a complete pass since, a pass held). Absent from
+   *  an older server. */
+  files_backup_failing?: WorkspaceBackupFailing | null;
   created_at?: string;
   updated_at?: string;
   /** When the workspace was last used; null until it first is. The `activity`
@@ -236,6 +240,12 @@ export interface WorkspaceCapacity {
   limit: number;
 }
 
+/** Why routine backups fail, as the server names it. */
+export interface WorkspaceBackupFailing {
+  since: string;
+  reason: 'result_too_large' | 'unreachable' | 'failed';
+}
+
 /**
  * Per-capability workspace quotas (platform mode only). Each field is null when the
  * quota does not apply — OSS mode, the platform is unreachable, or no count reported.
@@ -259,7 +269,9 @@ export interface WorkspaceQuota {
 /**
  * Lifecycle of the machine a workspace runs on. `running`, `error` and
  * `deleted` are the statuses the status stream treats as terminal; the rest
- * either settle on their own or wait for the user.
+ * either settle on their own or wait for the user. On a machine the user
+ * brings over SSH the server writes it from the connection: `running` is
+ * connected and `stopped` disconnected (`stopped_at` saying since when).
  */
 export type ComputerStatus =
   | 'creating'
@@ -278,7 +290,13 @@ export interface ComputerSsh {
   fingerprint: string | null;
   /** Reached through the tunnel the machine opened; `host` is then only its name. */
   tunnel: boolean;
-  /** Whether the tunnel is up now; null when the computer has none. */
+  /** Whether the tunnel is up now; null when the computer has none.
+   *  @deprecated The computer's status follows its connection; read that.
+   *  The status is the server's settled reading, not this moment's: a dropped
+   *  tunnel reads running through a grace period, and longer while the
+   *  gateway itself is settling, before it reads stopped. Only a
+   *  held machine (`heldStopped`), whose status stays stopped whether or not
+   *  its tunnel is up, reads this for whether it can be reached. */
   tunnel_connected: boolean | null;
   /** The tunnel is down because its machine paired again, as with another account or server. Reconnecting brings it back. */
   paired_elsewhere?: boolean;

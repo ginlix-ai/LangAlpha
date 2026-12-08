@@ -977,6 +977,8 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                 singleFileMode={panelAccess.singleFileMode}
                 onReturnHome={panelAccess.onReturnHome}
                 returnLabel={panelAccess.returnLabel}
+                // The listing's backup says so here as in a thread's panel.
+                filesSource={panelAccess.filesSource}
                 browserView={browserViewFor(shownWorkspaceId ?? workspaceId)}
               />
               </LinkActionsContext>

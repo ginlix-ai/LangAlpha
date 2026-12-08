@@ -15,7 +15,13 @@ import type { Computer, ComputerStartFailure } from '@/types/api';
 import type { ThisMac } from '../hooks/useRemoteControl';
 import type { PowerAction } from '../hooks/useComputerActions';
 import { usePrepareStage } from '../hooks/computerPreparation';
-import { isComputerInMotion, isComputerPreparing, isComputerStatusTransitional, prepareStepLabel } from '../utils/computerStatus';
+import {
+  isComputerInMotion,
+  isComputerPreparing,
+  isComputerStatusTransitional,
+  prepareStepLabel,
+  statusIsConnection,
+} from '../utils/computerStatus';
 import { ComputerStatusIndicator } from './computerStatusUi';
 import { tierLabel } from './tierUi';
 import { activeSpecChange, effectiveTier, specChangeLabel, SpecChangeProgress } from './specChangeUi';
@@ -27,7 +33,8 @@ import { ArtFrame } from './machineArt/ArtFrame';
 import { MachineArt } from './machineArt/MachineArt';
 import { machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
 import { railOrdinal } from './computerRailState';
-import { pairedElsewhere, shownStartFailure, startFailureRemedy } from './startFailure';
+import { ConnectionNote } from './connectionNote';
+import { startFailureView } from './startFailure';
 import type { SheetAction } from '@/components/modelAccess/tokenTarget';
 
 /**
@@ -92,10 +99,12 @@ interface MachineFrameProps {
   inert?: boolean;
   /** Makes the frame open the machine's details; the Details button is its keyboard way. */
   onOpen?: () => void;
+  /** The surface's connection line announces the connection (`ComputerStatusIndicator`). */
+  connectionSpokenElsewhere?: boolean;
 }
 
 /** The drawing in its framed ground, with mono labels in the corners. */
-export function MachineFrame({ computer, index, thisMac, inert, onOpen }: MachineFrameProps) {
+export function MachineFrame({ computer, index, thisMac, inert, onOpen, connectionSpokenElsewhere }: MachineFrameProps) {
   const { t } = useTranslation();
   const preparing = isComputerPreparing(computer);
   const prepareStage = usePrepareStage(computer.computer_id);
@@ -112,9 +121,9 @@ export function MachineFrame({ computer, index, thisMac, inert, onOpen }: Machin
       tr={machineName}
       bl={
         <ComputerStatusIndicator
-          status={computer.status}
-          preparing={preparing}
+          computer={computer}
           detail={preparing ? prepareStepLabel(t, prepareStage, computer.kind) : null}
+          connectionSpokenElsewhere={connectionSpokenElsewhere}
         />
       }
       br={
@@ -140,20 +149,43 @@ export function MachineFrame({ computer, index, thisMac, inert, onOpen }: Machin
 interface ComputerNotesProps {
   computer: Computer;
   thisMac: ThisMac | null;
+  /**
+   * `card`: only the most pressing note, for a card's fixed slot, which holds
+   * one at a fixed height so a change of state never resizes it. `details`:
+   * every note, with how a machine of the user's own is connected and what
+   * being primary means, where there is room for them.
+   */
+  variant: 'card' | 'details';
   /** Ids the preparing note, for a control it explains. */
   prepareHintId?: string;
-  /** Says what being primary means, where the badge alone is not enough. */
-  primaryNote?: boolean;
 }
 
-/** "Couldn't start." and the server's reason: a glyph and words, as every exceptional state reads, no bar, no wash. */
-export function StartFailureNote({ failure, className }: { failure: ComputerStartFailure; className?: string }) {
+/**
+ * "Couldn't start." and the server's reason: a glyph and words, as every
+ * exceptional state reads, no bar, no wash. A machine the user brings is
+ * never started, only connected to, so its lead says that. `stale` dims a
+ * failure kept on screen while a new attempt runs, which holds its place.
+ */
+export function StartFailureNote({ failure, computer, stale = false, className }: {
+  failure: ComputerStartFailure;
+  computer: Pick<Computer, 'kind'>;
+  stale?: boolean;
+  className?: string;
+}) {
   const { t } = useTranslation();
+  const lead = statusIsConnection(computer)
+    ? t('computer.startFailure.leadConnect', "Couldn't connect.")
+    : t('computer.startFailure.lead', "Couldn't start.");
   return (
-    <p className={cn('computer-card-failure', className)} data-testid="computer-start-failure" title={failure.message}>
+    <p
+      className={cn('computer-card-failure', className)}
+      data-testid="computer-start-failure"
+      title={failure.message}
+      data-stale={stale || undefined}
+    >
       <AlertCircle aria-hidden="true" className="computer-card-failure-glyph" />
       <span className="computer-card-failure-text">
-        <span className="computer-card-failure-lead">{t('computer.startFailure.lead', "Couldn't start.")}</span>{' '}
+        <span className="computer-card-failure-lead">{lead}</span>{' '}
         {failure.message}
       </span>
     </p>
@@ -167,37 +199,52 @@ function useOwnMachineHeld(computer: Pick<Computer, 'kind'>): { held: boolean; w
   return { held: providerIsOwnMachine(computer.kind) && !ownMachines.allowed, who: ownMachines.who.start };
 }
 
-/** The lines under a machine's name that say why it is not doing more. */
-export function ComputerNotes({ computer, thisMac, prepareHintId, primaryNote = false }: ComputerNotesProps) {
+/** The lines under a machine's name that say why it is not doing more, most pressing first. */
+export function ComputerNotes({ computer, thisMac, variant, prepareHintId }: ComputerNotesProps) {
   const { t } = useTranslation();
-  const failure = shownStartFailure(computer);
+  const shown = startFailureView(computer);
   const own = useOwnMachineHeld(computer);
+  const details = variant === 'details';
+  const notes: ReactNode[] = [];
+  if (own.held) {
+    notes.push(
+      <p key="held" className="computer-card-failure computer-card-note" data-testid="computer-rule-held">
+        <Lock aria-hidden="true" className="computer-card-failure-glyph" style={{ color: 'var(--color-text-tertiary)' }} />
+        <span className="computer-card-failure-text">
+          <span className="computer-card-failure-lead">{t('organization.machines.cantBeUsed')}</span>{' '}
+          {t('organization.machines.heldBody', { who: own.who })}
+        </span>
+      </p>,
+    );
+  }
+  if (shown?.failure) {
+    notes.push(
+      <StartFailureNote key="failure" failure={shown.failure} computer={computer} stale={shown.stale} className="computer-card-note" />,
+    );
+  }
+  if (thisMac?.paused) {
+    notes.push(
+      <p key="paused" className="computer-card-note">
+        {t('computer.remoteControl.paused', 'Remote control is paused. Resume it from the {{brand}} menu.')}
+      </p>,
+    );
+  }
+  if (isComputerPreparing(computer)) {
+    notes.push(
+      <p key="preparing" id={prepareHintId} className="computer-card-note">
+        {t(
+          'computer.prepare.hint',
+          "Setting up this computer can take a few minutes. You can create workspaces on it once it's ready.",
+        )}
+      </p>,
+    );
+  }
+  if (!details) return <>{notes[0]}</>;
   return (
     <>
-      {own.held && (
-        <p className="computer-card-failure computer-card-note" data-testid="computer-rule-held">
-          <Lock aria-hidden="true" className="computer-card-failure-glyph" style={{ color: 'var(--color-text-tertiary)' }} />
-          <span className="computer-card-failure-text">
-            <span className="computer-card-failure-lead">{t('organization.machines.cantBeUsed')}</span>{' '}
-            {t('organization.machines.heldBody', { who: own.who })}
-          </span>
-        </p>
-      )}
-      {failure && <StartFailureNote failure={failure} className="computer-card-note" />}
-      {thisMac?.paused && (
-        <p className="computer-card-note">
-          {t('computer.remoteControl.paused', 'Remote control is paused. Resume it from the {{brand}} menu.')}
-        </p>
-      )}
-      {isComputerPreparing(computer) && (
-        <p id={prepareHintId} className="computer-card-note">
-          {t(
-            'computer.prepare.hint',
-            "Setting up this computer can take a few minutes. You can create workspaces on it once it's ready.",
-          )}
-        </p>
-      )}
-      {primaryNote && computer.is_primary && (
+      {notes}
+      <ConnectionNote computer={computer} className="computer-card-note" />
+      {computer.is_primary && (
         <p className="computer-card-note">{t('computer.primaryBadgeTitle', 'New workspaces are created on this computer')}</p>
       )}
     </>
@@ -276,19 +323,20 @@ export function SpecRow({ computer, onChangeSpec }: Pick<ComputerSpecRowsProps, 
 }
 
 /**
- * Reinstall or Reconnect, after a start that failed for a reason Start alone
- * cannot fix. It leads, and Start stays beside it: the user may have fixed
- * the machine themselves. A machine that paired with another account is the
- * exception, since only Reconnect brings it back.
+ * Reinstall or Reconnect, the fix `startFailureView` offers for a machine
+ * whose connection failed for a reason waiting cannot fix, or that paired
+ * with another account. The machine offers no Start, so it stands alone.
  */
 export function StartFailureAction({ computer, actions }: {
   computer: Computer;
   actions: Pick<MachineActions, 'powerBusy' | 'reinstall' | 'reconnect'>;
 }) {
   const { t } = useTranslation();
-  const remedy = startFailureRemedy(computer);
+  const remedy = startFailureView(computer)?.remedy;
   if (!remedy) return null;
   return (
+    // Held, disabled, beside a failure kept while an attempt runs, as Start
+    // and Stop are held.
     <Button
       size="sm"
       disabled={actions.powerBusy || isComputerStatusTransitional(computer.status)}
@@ -300,24 +348,34 @@ export function StartFailureAction({ computer, actions }: {
   );
 }
 
-/** Start or Stop, whichever the machine is not. Neither while it moves between
- *  states, where its spinner already says what is happening, and no Start for
- *  a machine Reconnect alone can bring back. */
+/**
+ * Start or Stop, whichever the machine is not. While it starts or stops the
+ * button stays, held, as the one it will be next (Stop while starting), so
+ * nothing around it moves as the state changes; its spinner says what is
+ * happening. None for a machine being built for the first time, nor for one
+ * the user brings, whose status is its connection: the app never starts or
+ * stops that one, and the server refuses to.
+ */
 export function PowerButton({ computer, actions }: { computer: Computer; actions: Pick<MachineActions, 'powerBusy' | 'power'> }) {
   const { t } = useTranslation();
   const specChange = activeSpecChange(computer);
   const own = useOwnMachineHeld(computer);
+  if (statusIsConnection(computer)) return null;
+  if (computer.status === 'starting' || computer.status === 'stopping') {
+    if (isComputerPreparing(computer)) return null;
+    return (
+      <Button size="sm" disabled data-computer-power>
+        {computer.status === 'starting' ? t('computer.stop', 'Stop') : t('computer.start', 'Start')}
+      </Button>
+    );
+  }
   if (isComputerInMotion(computer.status)) return null;
-  if (computer.status === 'stopped' && pairedElsewhere(computer)) return null;
   // Stopping a machine a rule holds stays open; starting one does not.
   if (own.held && computer.status !== 'running') return null;
-  // Second to the fix a failed start offers, so one button leads.
-  const quiet = startFailureRemedy(computer) !== null;
   if (computer.status === 'running') {
     return (
       <Button
         size="sm"
-        variant={quiet ? 'outline' : 'default'}
         disabled={actions.powerBusy || !!specChange}
         onClick={() => actions.power('stop')}
         data-computer-power
@@ -329,7 +387,6 @@ export function PowerButton({ computer, actions }: { computer: Computer; actions
   return (
     <Button
       size="sm"
-      variant={quiet ? 'outline' : 'default'}
       disabled={
         actions.powerBusy || !!specChange || computer.status === 'deleted'
       }

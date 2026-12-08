@@ -74,7 +74,7 @@ import { ActiveTabBody } from './filePanel/ActiveTabBody';
 import type { NewTabMenu, PanelLauncher } from './filePanel/panelLaunchers';
 import { useWatchTab } from './filePanel/useWatchTab';
 import { useThreadStatus } from './chatView/threadStatus';
-import type { FilesAway } from '../hooks/useWorkspaceFiles';
+import type { FilesSource } from '../hooks/useWorkspaceFiles';
 import { useComputerAway } from './filePanel/useComputerAway';
 import { RouteLeaveGuardContext, type RouteLeaveGuard } from '../contexts/RouteLeaveGuardContext';
 import type { SubagentInfo } from './ToolCallDetailView';
@@ -119,10 +119,9 @@ interface FilePanelProps {
   files?: string[];
   filesLoading?: boolean;
   filesError?: string | null;
-  /** The workspace's computer did not answer: the files are its backup, or
-   *  there is none and the listing failed. Nothing can change until it is
-   *  back. Null while it answers. */
-  filesAway?: FilesAway | null;
+  /** Where the listing came from: the computer, its backup, or nowhere, the
+   *  computer away with no backup. While it is away nothing can change. */
+  filesSource?: FilesSource | null;
   onRefreshFiles?: () => void;
   readOnly?: boolean;
   /** Whether this viewer may save a file's bytes. A copy-link share grants
@@ -185,7 +184,7 @@ function FilePanel({
   files = [],
   filesLoading = false,
   filesError = null,
-  filesAway = null,
+  filesSource = null,
   onRefreshFiles,
   readOnly = false,
   canDownload = true,
@@ -332,8 +331,8 @@ function FilePanel({
 
   const downloads = useFileDownloads({ workspaceId, triggerDownloadFn, workspaceStatus: wsData?.status });
   const away = useComputerAway({
-    filesAway, filesError, bodyFrom: body?.from, fileError: downloads.errorFor(selectedFile) ?? readError,
-    computerId: wsData?.computer_id ?? null, invalidate: cache.invalidate,
+    filesSource, filesError, bodyFrom: body?.from, fileError: downloads.errorFor(selectedFile) ?? readError,
+    computerId: wsData?.computer_id ?? null, backup: wsData ?? null, invalidate: cache.invalidate,
   });
   const { fileError } = away;
 
@@ -932,6 +931,9 @@ function FilePanel({
         filesError={treeShown || !listingTab ? null : away.filesError}
         filesRestoreIncomplete={treeShown || !listingTab ? false : filesRestoreIncomplete}
         backupNotice={listingTab ? away.backupNotice : null}
+        // Kept up while the files are live too: nothing else says the copy
+        // a restore would come from is falling behind.
+        backupFailing={listingTab ? away.backupFailing : null}
         onRefreshFiles={onRefreshFiles}
         busy={selection.deleteLoading || backup.backingUp || uploadSaving}
         backupResult={backup.backupOff ? null : backup.backupResult}

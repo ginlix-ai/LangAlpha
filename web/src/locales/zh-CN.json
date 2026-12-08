@@ -430,6 +430,11 @@
     "statusDeleted": "已删除",
     "statusUpdating": "更新中",
     "statusPreparing": "准备中",
+    "statusSettingUp": "设置中",
+    "statusConnecting": "连接中",
+    "statusConnected": "已连接",
+    "statusDisconnecting": "断开中",
+    "statusDisconnected": "已断开",
     "rename": "重命名计算机",
     "renameLabel": "计算机名称",
     "renameFailed": "无法重命名计算机",
@@ -471,7 +476,9 @@
     "removeBlocked": {
       "specChange": "规格更改完成后即可移除。",
       "starting": "启动完成后即可移除。",
-      "stopping": "停止后即可移除。"
+      "stopping": "停止后即可移除。",
+      "connecting": "连接成功后才能移除。",
+      "disconnecting": "断开连接后才能移除。"
     },
     "removeHomeFiles": {
       "failed": "{{mac}} 离线期间在这台计算机上写的文件没能复制到 Home。移除这台计算机会删除它们。",
@@ -598,6 +605,7 @@
       "measuring": "正在测量",
       "breakdownFailed": "暂时无法读取存储信息。",
       "startForBreakdown": "启动计算机后可查看每个工作区的占用。",
+      "connectForBreakdown": "连接后即可查看每个工作区的占用。",
       "breakdownUnavailable": "这台计算机不提供按工作区的存储明细。",
       "other": "系统、缓存和共享文件",
       "lowTitle": "磁盘空间快满了",
@@ -651,7 +659,6 @@
       "tunneling": "正在通过隧道连接 {{hostname}}。无法从互联网访问这台机器，所以改为由它主动连出。这需要几秒钟。",
       "readyTunnel": "{{hostname}}，通过隧道",
       "tunnelBadge": "隧道",
-      "tunnelOffline": "隧道已离线",
       "pairFailedNext": "修复后重新运行命令，或自行输入地址：",
       "pairRerun": "修复后重新运行命令。",
       "pairOtherUser": "命令是以 {{username}} 身份运行的。如需换一个登录用户，请以该用户身份运行命令。",
@@ -728,7 +735,6 @@
       "thisMacBadge": "这台 Mac",
       "provider": "远程控制",
       "asAccount": "以 {{account}} 身份",
-      "notConnected": "未连接",
       "pairedElsewhere": "已连接到其他账号",
       "paused": "远程控制已暂停，可在 {{brand}} 菜单中恢复。",
       "removeTurnsOff": "这台 Mac 上的远程控制也会随之关闭。",
@@ -756,13 +762,14 @@
     },
     "startFailure": {
       "lead": "无法启动。",
+      "leadConnect": "无法连接。",
       "reinstall": "重新安装…",
       "reconnect": "重新连接…"
     },
     "restartRefused": {
       "folderMarked": "该文件夹属于另一台计算机，可能来自另一个 {{brand}} 账户或服务器。",
       "folderOwned": "你的另一台计算机正在使用该文件夹。移除那台计算机即可释放该文件夹。",
-      "notStopped": "这台计算机正在启动或运行中。请在它停止后重试。",
+      "notStopped": "这台计算机正在连接或断开连接。请稍后再试。",
       "specInProgress": "这台计算机正在更改配置。请在完成后重试。",
       "unanswered": "该机器没有响应。请确认它已开机并已连接，然后重试。",
       "reinstallFailed": "无法重新安装这台计算机，请重试。",
@@ -832,6 +839,20 @@
       "changed": "保存时文件被修改，下次备份会重试。",
       "unreadable": "无法在沙箱中读取，请检查权限。",
       "failed": "上传失败，下次备份会重试。"
+    },
+    "connection": {
+      "connected": "已连接。",
+      "connecting": "正在连接。",
+      "disconnecting": "正在断开。",
+      "disconnectedSince": "自 {{time}} 起已断开。",
+      "disconnected": "已断开。",
+      "pairedElsewhere": "它现在连接在另一个账号上。重新连接后才能在这里使用。",
+      "remoteControlUp": "只要 Mac 处于唤醒状态并已联网，就会一直保持连接，关掉桌面应用也不影响。",
+      "remoteControlDown": "请唤醒你的 Mac 并确认已联网。它会自动连上，关掉桌面应用也没关系。",
+      "tunnelUp": "只要机器开着且能联网，就会一直保持连接。",
+      "tunnelDown": "只要机器开着且能联网，它会自动重新连接。",
+      "directUp": "每次使用时都会通过 SSH 连接它。",
+      "directDown": "下次使用时会再试一次。请确认机器已开机且能联网。"
     }
   },
   "thread": {
@@ -1157,7 +1178,7 @@
       "titleNamed": "连不上 {{name}}",
       "title": "连不上这个工作区的电脑",
       "titleService": "暂时连不上电脑",
-      "remoteControl": "请唤醒你的 Mac，并确认上面的桌面应用已打开，然后重试。",
+      "remoteControl": "请唤醒你的 Mac 并确认已联网，然后重试。它会自动连上，关掉桌面应用也没关系。",
       "checkMac": "请唤醒你的 Mac，确认它已联网，然后重试。",
       "checkNamed": "请确认 {{name}} 已开机并联网，然后重试。",
       "check": "请确认这台电脑已开机并联网，然后重试。",

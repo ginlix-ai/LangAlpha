@@ -23,7 +23,7 @@ import { AnimatePresence } from '@/lib/framer';
 import type { Computer, WorkspaceMove, WorkspaceMoveError } from '@/types/api';
 
 import { apiErrorReason, moveRefusal } from '../utils/api';
-import { PREPARING_UI, computerStatusUi, isComputerPreparing, liveComputers, takesWorkspaces } from '../utils/computerStatus';
+import { computerStatusUi, liveComputers, takesWorkspaces } from '../utils/computerStatus';
 import { useComputers } from '../hooks/useComputers';
 import { useComputerSource } from '../hooks/useComputerSource';
 import {
@@ -385,7 +385,7 @@ function MovePanel({ workspace, onClose }: { workspace: MoveWorkspaceTarget; onC
  * Disabled while it cannot take a workspace.
  */
 function computerOption(t: Translate, computer: Computer, source: string | null): RadioCardOption<string> {
-  const status = isComputerPreparing(computer) ? PREPARING_UI : computerStatusUi(computer.status);
+  const status = computerStatusUi(computer);
   return {
     value: computer.computer_id,
     title: computer.name,

@@ -26,9 +26,11 @@ import { BrowserQualitySetting } from './BrowserQualitySetting';
 import { BrowserSigninsSetting } from './BrowserSigninsSetting';
 import { BrowserWindowSetting } from './BrowserWindowSetting';
 import {
+  connectionLineShows,
   homeEligibility,
   isComputerPreparing,
   isComputerStatusTransitional,
+  statusIsConnection,
 } from '../utils/computerStatus';
 import { DiskBar, DiskUsageText } from './computerDiskUi';
 import { activeSpecChange, effectiveTier } from './specChangeUi';
@@ -85,7 +87,7 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
   // goes. Workspaces on it do not hold it: the confirmation offers to delete them.
   const removable = !computer.is_primary || providerIsOwnMachine(computer.kind);
   const removeHeld = removable ? removeBlock(computer, actions.powerBusy) : null;
-  const removeHint = removeHeld ? removeBlockHint(t, removeHeld) : null;
+  const removeHint = removeHeld ? removeBlockHint(t, removeHeld, computer) : null;
   // Backup off is not held here: the confirmation offers to turn it on.
   const home = homeEligibility(computer);
   const primaryUnreachable = !computer.is_primary && home.held === 'unreachable';
@@ -118,7 +120,12 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
         {/* The card that was clicked, as on the rail, with what the machine
             is under it and every action on it after that. */}
         <div className="computer-details-side">
-          <MachineFrame computer={computer} index={index} thisMac={thisMac} />
+          <MachineFrame
+            computer={computer}
+            index={index}
+            thisMac={thisMac}
+            connectionSpokenElsewhere={connectionLineShows(computer)}
+          />
           <MachineFacts computer={computer} onChangeSpec={actions.changeSpec} />
           <div className="computer-details-actions">
             <StartFailureAction computer={computer} actions={actions} />
@@ -172,7 +179,7 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
           <section className="computer-details-group">
             <EditableName name={computer.name} onCommit={actions.rename} />
             <ComputerFacts computer={computer} showProvider={showProvider} />
-            <ComputerNotes computer={computer} thisMac={thisMac} prepareHintId={prepareHintId} primaryNote />
+            <ComputerNotes computer={computer} thisMac={thisMac} variant="details" prepareHintId={prepareHintId} />
             <ComputerSpecRows computer={computer} spec={false}>
               {/* Where its workspaces are, on a machine the user brings. */}
               {!managesSpec && computer.root_dir && (
@@ -303,14 +310,18 @@ function removeBlock(computer: Computer, busy: boolean): RemoveBlock | null {
 }
 
 /** The line under a held Remove. A preparing computer has its own hint already. */
-function removeBlockHint(t: Translate, block: RemoveBlock): string | null {
+function removeBlockHint(t: Translate, block: RemoveBlock, computer: Pick<Computer, 'kind'>): string | null {
   switch (block) {
     case 'specChange':
       return t('computer.removeBlocked.specChange', 'You can remove it once the spec change finishes.');
     case 'starting':
-      return t('computer.removeBlocked.starting', 'You can remove it once it has started.');
+      return statusIsConnection(computer)
+        ? t('computer.removeBlocked.connecting', 'You can remove it once it has connected.')
+        : t('computer.removeBlocked.starting', 'You can remove it once it has started.');
     case 'stopping':
-      return t('computer.removeBlocked.stopping', 'You can remove it once it has stopped.');
+      return statusIsConnection(computer)
+        ? t('computer.removeBlocked.disconnecting', 'You can remove it once it has disconnected.')
+        : t('computer.removeBlocked.stopping', 'You can remove it once it has stopped.');
     default:
       return null;
   }
@@ -442,19 +453,19 @@ function StorageBreakdown({ computer }: { computer: Computer }) {
   // The reading goes in as props, so the layer fading out keeps what it showed.
   return (
     <SwapCell swapKey={shown} as="div" enterDuration={DURATION.enter}>
-      <StorageReading status={computer.status} data={query.data} isLoading={query.isLoading} isError={query.isError} />
+      <StorageReading computer={computer} data={query.data} isLoading={query.isLoading} isError={query.isError} />
     </SwapCell>
   );
 }
 
 interface StorageReadingProps {
-  status: Computer['status'];
+  computer: Pick<Computer, 'kind' | 'status'>;
   data: ReturnType<typeof useComputerStorage>['data'];
   isLoading: boolean;
   isError: boolean;
 }
 
-function StorageReading({ status, data, isLoading, isError }: StorageReadingProps) {
+function StorageReading({ computer, data, isLoading, isError }: StorageReadingProps) {
   const { t } = useTranslation();
   const locale = useLocale();
 
@@ -479,8 +490,10 @@ function StorageReading({ status, data, isLoading, isError }: StorageReadingProp
     // (no storage quota) if not. Neither is fixed by starting it.
     return (
       <p className="py-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-        {status !== 'running'
-          ? t('computer.disk.startForBreakdown', 'Start the computer to see what each workspace uses.')
+        {computer.status !== 'running'
+          ? statusIsConnection(computer)
+            ? t('computer.disk.connectForBreakdown', 'What each workspace uses shows once it is connected.')
+            : t('computer.disk.startForBreakdown', 'Start the computer to see what each workspace uses.')
           : data.disk
             ? t('computer.disk.breakdownFailed', 'Could not read storage right now.')
             : t('computer.disk.breakdownUnavailable', "This computer doesn't report storage by workspace.")}

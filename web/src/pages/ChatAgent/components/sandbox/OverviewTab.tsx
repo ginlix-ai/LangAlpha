@@ -6,8 +6,8 @@ import { Loader } from '@/components/ui/loader';
 import { cn } from '@/lib/utils';
 import { useLocale } from '@/hooks/useLocale';
 import { createDateFormatter } from '@/lib/format';
-import type { ComputerStatus } from '@/types/api';
-import { COMPUTER_STATUS_UI, PREPARING_UI, computerStatusUi } from '../../utils/computerStatus';
+import type { Computer, ComputerStatus } from '@/types/api';
+import { COMPUTER_STATUS_UI, computerStatusUi, statusIsConnection } from '../../utils/computerStatus';
 import type { SandboxStats } from './sandboxTypes';
 
 // The fields Date#toLocaleDateString() prints by default.
@@ -63,6 +63,7 @@ const PROVIDER_STATE_LABEL_KEY: Record<string, { labelKey: string }> = {
   unknown: { labelKey: 'computer.overview.state.unknown' },
 };
 
+/** A state read from the sandbox, for a workspace whose computer is not known. */
 function stateLabelUi(state: string): { labelKey: string; fallback?: string } {
   // hasOwn: a wire value like '__proto__' must not resolve to a prototype member.
   if (Object.hasOwn(COMPUTER_STATUS_UI, state)) return COMPUTER_STATUS_UI[state as ComputerStatus];
@@ -79,22 +80,28 @@ interface OverviewTabProps {
   /** Only a computer stops; a workspace row that names none offers no Stop. */
   canStop?: boolean;
   onRefresh: () => void;
-  /** The machine this workspace lives on, when it names one. */
-  computerName?: string | null;
-  recoverableCreating?: boolean;
-  /** The machine is having its first sandbox built, which reads as one state. */
-  preparing?: boolean;
+  /**
+   * The machine this workspace lives on; null when it names none, undefined
+   * while not yet read. Its kind decides whether it is started at all (a
+   * machine the user brings is worded by its connection and offers no Start,
+   * Stop or Archive), so none is offered until it is read.
+   */
+  computer: Computer | null | undefined;
   /** The workspace's folder on that machine. */
   dirName?: string | null;
 }
 
-export function OverviewTab({ stats, isRunning, actionLoading, refreshing, onStartStop, canStop = true, onRefresh, computerName, dirName, recoverableCreating = false, preparing = false }: OverviewTabProps) {
+export function OverviewTab({ stats, isRunning, actionLoading, refreshing, onStartStop, canStop = true, onRefresh, computer, dirName }: OverviewTabProps) {
   const { t } = useTranslation();
   const locale = useLocale();
+  // A computer row still `creating` can be started again, so it does not spin.
   const isTransitioning =
     actionLoading || (!!stats.state && !TERMINAL_STATES.has(stats.state) &&
-      !(stats.state === 'creating' && recoverableCreating));
-  const stateUi = preparing && isTransitioning ? PREPARING_UI : stateLabelUi(stats.state || 'unknown');
+      !(stats.state === 'creating' && !!computer));
+  const computerName = computer?.name ?? null;
+  const own = !!computer && statusIsConnection(computer);
+  const offersPower = computer !== undefined && !own;
+  const stateUi = computer ? computerStatusUi(computer) : stateLabelUi(stats.state || 'unknown');
   const stateLabel = t(stateUi.labelKey, stateUi.fallback ?? '');
   const resourceCards = [
     { icon: Cpu, label: 'CPU', value: stats.resources.cpu != null ? `${stats.resources.cpu} vCPU` : '---' },
@@ -136,7 +143,7 @@ export function OverviewTab({ stats, isRunning, actionLoading, refreshing, onSta
               <span className="font-mono">{dirName}</span>
             </div>
           )}
-          {computerName && (
+          {computerName && !own && (
             <p style={{ color: 'var(--color-text-tertiary)' }}>
               {t('computer.sharedActionWarning', 'Starting or stopping this computer affects every workspace on it.')}
             </p>
@@ -195,7 +202,7 @@ export function OverviewTab({ stats, isRunning, actionLoading, refreshing, onSta
               )
               : <RefreshCw className="h-3 w-3" aria-hidden="true" />}
           </button>
-          {!isRunning && stats.state === 'stopped' && (
+          {offersPower && !isRunning && stats.state === 'stopped' && (
             <button
               onClick={() => onStartStop('archive')}
               disabled={isTransitioning}
@@ -207,7 +214,7 @@ export function OverviewTab({ stats, isRunning, actionLoading, refreshing, onSta
               {t('computer.overview.archive')}
             </button>
           )}
-          {isRunning ? (canStop && (
+          {!offersPower ? null : isRunning ? (canStop && (
             <button
               onClick={() => onStartStop('stop')}
               disabled={isTransitioning}

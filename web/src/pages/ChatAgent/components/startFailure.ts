@@ -5,44 +5,72 @@
  */
 import type { useTranslation } from 'react-i18next';
 
-import type { Computer, ComputerReconnectTarget, ComputerStartFailure } from '@/types/api';
+import type { Computer, ComputerReconnectTarget, ComputerStartFailure, StartFailureRemedy } from '@/types/api';
 
 import { apiErrorDetailMessage, apiErrorObject, apiErrorReason, apiErrorStatus } from '@/api/errors';
 import { folderMarkedOwner } from '../utils/sshLimit';
+import { connectionExplains, statusIsConnection } from '../utils/computerStatus';
 import { activeSpecChange } from './specChangeUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
+/** A fix a failed start offers, which waiting or retrying cannot make. */
+export type StartFailureRepair = Exclude<StartFailureRemedy, 'retry'>;
+
 /**
- * Why the last start failed, while the machine is at rest after it. A start
- * under way, or one that made it, is newer news than the failure, which the
- * server clears only once a start succeeds. So is the machine pairing with
- * another account since, which a failure from before it no longer explains.
+ * What every computer surface shows of a failed start: the failure, if any
+ * is news, whether it is `stale` (kept, dimmed, while a new attempt runs),
+ * and the fix offered beside it.
  */
-export function shownStartFailure(computer: Computer): ComputerStartFailure | null {
-  const failure = computer.start_failure;
-  if (!failure || (computer.status !== 'stopped' && computer.status !== 'error')) return null;
-  if (pairedElsewhere(computer) && failure.code !== 'paired_elsewhere') return null;
-  return activeSpecChange(computer) ? null : failure;
+export interface StartFailureView {
+  failure: ComputerStartFailure | null;
+  stale: boolean;
+  remedy: StartFailureRepair | null;
 }
 
 /**
- * The fix a failed start offers beside Start, or null where Start alone is
- * it. Reinstall and Reconnect are SSH computers' own, and a computer in error
- * is past repair: the routes take only a stopped one. A machine that paired
- * again elsewhere needs no failed start to say so: Start alone cannot work,
- * and a computer still running on it is stopped on the way.
+ * The one reading of a failed start, or null where there is nothing to show.
+ *
+ * At rest (stopped, in error) the failure is news. While a new start or
+ * connection runs it is kept, stale: the server holds it on the row until an
+ * attempt succeeds, and dropping it as one begins, to put it back if that
+ * fails too, would move everything under it twice. Running, or under a spec
+ * change, it is no news; nor is a failure from before the machine paired
+ * with another account, which it no longer explains.
+ *
+ * A machine whose status is its connection is never started, so a failure
+ * to reach it says nothing its connection line does not, unless it needs a
+ * repair or is in error. Any other failure (a use refused, a start that
+ * reached it and failed there) holds it stopped however it connects, and is
+ * the one line that says why. Reinstall and Reconnect are its own; a computer in
+ * error is past them, as the routes take only a stopped one. A machine that
+ * paired again elsewhere needs no failed start to offer Reconnect: Start
+ * alone cannot bring it back, and the server repairs one still running.
  */
-export function startFailureRemedy(computer: Computer): 'reinstall' | 'reconnect' | null {
-  if (pairedElsewhere(computer) && (computer.status === 'stopped' || computer.status === 'running')) return 'reconnect';
-  if (computer.status !== 'stopped') return null;
-  const remedy = shownStartFailure(computer)?.remedy;
-  return computer.kind === 'ssh' && (remedy === 'reinstall' || remedy === 'reconnect') ? remedy : null;
+export function startFailureView(computer: Computer): StartFailureView | null {
+  const { status } = computer;
+  const elsewhere = pairedElsewhere(computer);
+  const attempting = status === 'starting' || status === 'stopping';
+  const kept = computer.start_failure;
+  let failure = kept
+    && (status === 'stopped' || status === 'error' || attempting)
+    && !activeSpecChange(computer)
+    && (!elsewhere || kept.code === 'paired_elsewhere')
+    ? kept
+    : null;
+  const connects = statusIsConnection(computer);
+  const repair = connects && (failure?.remedy === 'reinstall' || failure?.remedy === 'reconnect') ? failure.remedy : null;
+  if (failure && connects && !repair && !elsewhere && status !== 'error' && connectionExplains(failure.code)) failure = null;
+  const remedy = elsewhere && (status === 'stopped' || status === 'running')
+    ? 'reconnect'
+    : repair && (status === 'stopped' || attempting) ? repair : null;
+  if (!failure && !remedy) return null;
+  return { failure, stale: !!failure && attempting, remedy };
 }
 
 /** Whether the machine paired again with another account, which only Reconnect undoes. */
 export function pairedElsewhere(computer: Computer): boolean {
-  return computer.kind === 'ssh' && !!computer.ssh?.paired_elsewhere;
+  return statusIsConnection(computer) && !!computer.ssh?.paired_elsewhere;
 }
 
 /**
@@ -113,8 +141,9 @@ export function restartRefusal(err: unknown, t: Translate, action: 'reinstall' |
         takeOver: null,
         message: server ?? t('computer.restartRefused.folderOwned', 'Another of your computers works in that folder. Remove it to free the folder.'),
       };
+    // Only a machine on its way in or out: the server repairs a running one itself.
     case 'not_stopped':
-      return { takeOver: null, message: t('computer.restartRefused.notStopped', 'This computer is starting or running. Try again once it has stopped.') };
+      return { takeOver: null, message: t('computer.restartRefused.notStopped', 'This computer is connecting or disconnecting. Try again in a moment.') };
     case 'spec_in_progress':
       return { takeOver: null, message: t('computer.restartRefused.specInProgress', 'A spec change is running on this computer. Try again once it finishes.') };
     case 'different_machine':

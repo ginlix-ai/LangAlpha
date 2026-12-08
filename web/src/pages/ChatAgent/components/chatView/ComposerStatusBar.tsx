@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -10,14 +11,15 @@ import type { Computer } from '@/types/api';
 import type { WarmingDisplay } from '../../utils/warmWorkspace';
 import type { ThreadUsage } from '../../utils/api';
 import type { TokenUsage } from '../../session/tokenUsage';
-import { isComputerPreparing } from '../../utils/computerStatus';
+import { connectionLineShows, statusIsConnection } from '../../utils/computerStatus';
 import { openComputersPanel } from '../../hooks/computerPanelStore';
 import { useMachinePower } from '../../hooks/useComputerActions';
 import { useThreadUsage } from '../../hooks/useThreadUsage';
 import { computerIdentity } from '../ComputerBadge';
 import { ComputerStatusIndicator } from '../computerStatusUi';
 import { PowerButton, StartFailureAction, StartFailureNote } from '../computerParts';
-import { shownStartFailure } from '../startFailure';
+import { ConnectionNote } from '../connectionNote';
+import { startFailureView } from '../startFailure';
 import { denialMessage } from '../../utils/denialMessage';
 import '../computerCards.css';
 import { ThreadUsagePanel } from './ThreadUsagePanel';
@@ -69,16 +71,19 @@ function StartingChip({ archived }: { archived: boolean }) {
 
 function ComputerButton({ computer, starting }: { computer: Computer | null; starting: WarmingDisplay }) {
   const { t } = useTranslation();
-  const preparing = !!computer && isComputerPreparing(computer);
   const Icon = computer ? computerIdentity(t, computer, false).icon : null;
   const archived = starting === 'archived';
-  const failure = computer && !starting ? shownStartFailure(computer) : null;
+  const shown = computer && !starting ? startFailureView(computer) : null;
   // Held here, not in the popover, so a Start still running or refused when
   // the popover closes is still shown when it opens again.
   const power = useMachinePower(computer?.computer_id ?? '');
+  // Open, the popover's lines announce the connection, so the trigger's dot
+  // does not say it a second time.
+  const [open, setOpen] = useState(false);
+  const noteSpeaks = !!computer && !shown?.failure && connectionLineShows(computer);
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -94,7 +99,13 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
           {starting ? (
             <StartingChip archived={archived} />
           ) : computer && (
-            <ComputerStatusIndicator status={computer.status} preparing={preparing} glyphSize={10} glyphOnly className="flex-none" />
+            <ComputerStatusIndicator
+              computer={computer}
+              glyphSize={10}
+              glyphOnly
+              connectionSpokenElsewhere={open}
+              className="flex-none"
+            />
           )}
           <ChevronUp aria-hidden="true" className="size-3 flex-none opacity-70" />
         </button>
@@ -128,12 +139,14 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
         ) : computer && (
           <>
             <div className="text-(--color-text-secondary)">
-              <ComputerStatusIndicator status={computer.status} preparing={preparing} glyphSize={10} />
+              <ComputerStatusIndicator computer={computer} glyphSize={10} connectionSpokenElsewhere={noteSpeaks} />
             </div>
             {/* A plain Start after a failed one would only fail again, so
                 the reason and its fix come first, as in the details. */}
-            {failure ? (
-              <StartFailureNote failure={failure} className="mt-2" />
+            {shown?.failure ? (
+              <StartFailureNote failure={shown.failure} computer={computer} stale={shown.stale} className="mt-2" />
+            ) : statusIsConnection(computer) ? (
+              <ConnectionNote computer={computer} className="mt-2" />
             ) : (
               <p className="mt-2 text-(--color-text-tertiary)">{t('chat.statusBar.computerNote')}</p>
             )}
@@ -145,8 +158,9 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
   );
 }
 
-/** Details, and Start or Stop once no start is under way. The fix for a
- *  failed start opens the details, where its dialog lives. */
+/** Details, and Start or Stop once no start is under way (never for a
+ *  machine the user brings, see `PowerButton`). The fix for a failed start
+ *  opens the details, where its dialog lives. */
 function ComputerActions({ computer, starting, power: { powerBusy, power, error } }: {
   computer: Computer;
   starting: boolean;

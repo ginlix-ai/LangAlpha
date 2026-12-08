@@ -12,7 +12,7 @@
 import type { useTranslation } from 'react-i18next';
 
 import { isClientError } from '@/api/errors';
-import type { Computer } from '@/types/api';
+import type { Computer, Workspace, WorkspaceBackupFailing } from '@/types/api';
 
 import { machineArtOf } from '../components/machineArt/machine';
 import type { ReadFrom } from './api/readFrom';
@@ -58,7 +58,7 @@ export function awayRefetch(
 export interface AwayMachine {
   /** A Mac the user brings, worded as "your Mac". */
   mac: boolean;
-  /** Paired through the desktop app's Remote control, which answers only while the app is open. */
+  /** Paired through the desktop app's Remote control; its helper runs under launchd, app open or not. */
   remoteControl: boolean;
   /** Its name, for any other machine; null when not known. */
   name: string | null;
@@ -107,15 +107,39 @@ export function awayRetryMessage(err: unknown, t: Translate, machine: AwayMachin
   return code ? awayRetryText(t, code, machine) : null;
 }
 
-/** The notice over files the panel shows from the backup while the computer is away. */
-export function backupShownText(t: Translate, code: string, machine: AwayMachine): string {
-  return t(`filePanel:away.backup${variant(code, machine)}`, { name: machine.name });
+/**
+ * The notice over files the panel shows from the backup while the computer
+ * is away, naming the day the backup is of (`when`, empty when unknown).
+ */
+export function backupShownText(t: Translate, code: string, machine: AwayMachine, when = ''): string {
+  return t(`filePanel:away.backup${variant(code, machine)}${when ? 'From' : ''}`, { name: machine.name, when });
+}
+
+/** The notice over a stopped computer's backup, which goes live when it starts. */
+export function stoppedBackupText(t: Translate, machine: AwayMachine, when = ''): string {
+  return t(`filePanel:away.stopped${machine.name ? 'Named' : ''}${when ? 'From' : ''}`, { name: machine.name, when });
+}
+
+/** Why routine backups fail; `filePanel:backupFailing.<reason>` words each. */
+export type BackupFailure = WorkspaceBackupFailing['reason'];
+
+/**
+ * Routine backups failing, as the server reports it only when that is news.
+ * A reason a newer server adds reads as `failed`, which has words here.
+ */
+export function failingBackup(
+  ws: Pick<Workspace, 'files_backup_failing'> | null | undefined,
+): { since: string; reason: BackupFailure } | null {
+  const failing = ws?.files_backup_failing;
+  if (!failing?.since) return null;
+  const { reason } = failing;
+  return { since: failing.since, reason: reason === 'result_too_large' || reason === 'unreachable' ? reason : 'failed' };
 }
 
 /**
  * A turn that ended because its computer did not answer: a headline naming
- * the machine and what brings it back. A Mac under Remote control answers
- * only while the desktop app is open on it, so that is what it is told.
+ * the machine and what brings it back. A Mac under Remote control comes back
+ * once it is awake and online, the app open or not, so that is what it is told.
  */
 export function unreachableTurnCopy(
   t: Translate, code: string | undefined, machine: AwayMachine,

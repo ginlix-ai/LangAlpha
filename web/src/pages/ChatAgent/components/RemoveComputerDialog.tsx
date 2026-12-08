@@ -28,7 +28,7 @@ import type { Computer } from '@/types/api';
 import type { HomeLeftOnStandIn } from '../utils/api';
 
 import { machineName, namedFiles } from '../hooks/useHomePlacement';
-import { PREPARING_UI, computerStatusUi, homeEligibility, isComputerPreparing } from '../utils/computerStatus';
+import { computerStatusUi, homeEligibility } from '../utils/computerStatus';
 import { ComputerRefusal } from './ComputerRefusal';
 import { providerLabel } from './providerUi';
 import { RadioCardGroup, type RadioCardOption } from './radioCardGroup';
@@ -309,7 +309,7 @@ function RemoveComputerDialog({
 
 /** A computer Home could move to, held where it can't hold Home now (`homeEligibility`). */
 function homeTargetOption(t: Translate, computer: Computer): RadioCardOption<string> {
-  const status = isComputerPreparing(computer) ? PREPARING_UI : computerStatusUi(computer.status);
+  const status = computerStatusUi(computer);
   const home = homeEligibility(computer);
   return {
     value: computer.computer_id,

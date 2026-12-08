@@ -253,6 +253,21 @@ export function invalidateMachineStorage(queryClient: QueryClient, computerId: s
 }
 
 /**
+ * What a machine coming up changes, for one machine or, with null, for any
+ * that may have come up unheard: a breakdown read while it was down only
+ * says to start it, and Claude Code's list, which reads a computer's token
+ * only while it runs, still says it is offline. The status stream, the
+ * user feed and the feed's resync all ask this, so they cannot drift.
+ */
+export function invalidateRunningMachineReads(queryClient: QueryClient, computerId: string | null) {
+  void queryClient.invalidateQueries({
+    queryKey: computerId ? queryKeys.computers.storage(computerId) : queryKeys.computers.storageAll(),
+  });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.features.claudeCodeComputers() });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.features.claudeCodeSetup() });
+}
+
+/**
  * When, counted from a turn's end, the machine rows are re-read. The server
  * measures only after its post-turn housekeeping (the skill reconcile, then
  * the backup of every changed project), which takes a second on a quiet turn
@@ -440,14 +455,7 @@ export function useComputerStatusFanout(): void {
               // even if the re-read below is slow or fails.
               if (frame.start_failure) patchComputerRow(queryClient, computerId, { start_failure: frame.start_failure });
               patchComputerStatusInCaches(queryClient, computerId, status);
-              // A breakdown read while the machine was down only says to start
-              // it, and Claude Code's list, which reads a computer's token only
-              // while it runs, still says it is offline.
-              if (status === 'running') {
-                invalidateMachineStorage(queryClient, computerId);
-                void queryClient.invalidateQueries({ queryKey: queryKeys.features.claudeCodeComputers() });
-                void queryClient.invalidateQueries({ queryKey: queryKeys.features.claudeCodeSetup() });
-              }
+              if (status === 'running') invalidateRunningMachineReads(queryClient, computerId);
               // A failed start still needs the row: the server keeps why on
               // it (`start_failure`) before it sends 'error', or 'stopped' for
               // a start that reverted. Asked here, not after the close: either
