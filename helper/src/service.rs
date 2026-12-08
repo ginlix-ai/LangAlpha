@@ -102,7 +102,9 @@ pub async fn run(dir: &Path) -> Result<()> {
 }
 
 /// Why a stop signal came: the system shutting down, as systemd says while
-/// it stops, or someone stopping the helper.
+/// it stops, or someone stopping the helper. A Mac's shutdown is a plain
+/// SIGTERM, and its power-off message reaches only the kernel's own clients
+/// once user space has gone, so on a Mac it says `stopped`.
 async fn stop_cause() -> StopCause {
     #[cfg(target_os = "linux")]
     {
