@@ -665,6 +665,16 @@ class DriveConfig(BaseModel):
             "allowance takes that instead"
         ),
     )
+    max_organization_bytes: int = Field(
+        default=50 * 1024 * 1024 * 1024,
+        ge=0,
+        description=(
+            "Bytes the live files of an organization's spaces (its own and "
+            "its teams') may keep between them with object storage, their old "
+            "versions included; the trash is not counted. Without object "
+            "storage each of those spaces takes max_space_bytes_in_database"
+        ),
+    )
     max_space_bytes_in_database: int = Field(
         default=512 * 1024 * 1024,
         ge=0,

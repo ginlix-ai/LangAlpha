@@ -38,7 +38,7 @@ COMMAND = "python -m src.packs.migrate upgrade"
 #: another), so the head is written here, and a unit test holds it to the
 #: chain's. Base revisions are numbers rising along the chain, which is how a
 #: revision this build does not have reads as behind it or ahead of it.
-BASE_HEAD = "162"
+BASE_HEAD = "163"
 
 
 class BaseMigrationsBehind(RuntimeError):

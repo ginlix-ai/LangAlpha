@@ -21,6 +21,7 @@ import shlex
 from typing import TYPE_CHECKING
 
 from src.server.database.drive.keys import path_key, split_path
+from src.server.database.drive.policy import la_drive
 from src.server.database.drive.records import Actor, Entry
 
 if TYPE_CHECKING:
@@ -162,11 +163,13 @@ async def reclaim(tx: Tx, path: str, actor: Actor, *, renaming: str | None = Non
     return True
 
 
-def moved_onto_memo(source: str, destination: str, trash_id: str) -> str:
+def moved_onto_memo(source: str, destination: str, trash_id: str, *, folder: str) -> str:
     """The line a command's result carries for a memo it moved onto another
-    memo, which keeps its own record and takes the moved text as a version."""
+    memo, which keeps its own record and takes the moved text as a version;
+    ``folder`` is the space's, whose trash holds it."""
+    restore = la_drive(folder, "trash", "restore", shlex.quote(trash_id))
     return (
         f"{source} was a memo: moving it onto {destination}, also a memo, saved its text as "
         f"that memo's next version and put {source} with its record in the Drive's trash. "
-        f"To bring it back: la drive trash restore {shlex.quote(trash_id)}"
+        f"To bring it back: {restore}"
     )

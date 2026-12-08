@@ -28,7 +28,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from harness.core.paths import DRIVE_PERSONAL
 from src.server.database.drive.records import Actor, DriveError, Entry, MemoChange
+
+
+def shared(folder: str) -> bool:
+    """Whether the space shown as ``folder`` is a team's or the organization's."""
+    return folder != DRIVE_PERSONAL
+
+
+def la_drive(folder: str, *words: str) -> str:
+    """A ``la drive`` command that acts in the space shown as ``folder``:
+    without ``--space`` it acts in the personal one, wherever the file is."""
+    space = f" --space {shlex.quote(folder)}" if shared(folder) else ""
+    return f"la drive {' '.join(words)}{space}"
 
 #: ``history``: each version of the files ``%(ids)s`` with its ``role`` and
 #: whether it is ``small`` enough to be kept as an undo copy (``%(max)s``,
@@ -193,13 +206,22 @@ def is_open(change: MemoChange, busy: list[Span] | None, now: datetime) -> bool:
     return change.ended_at is None and not went_quiet(change.touched_at, busy, now)
 
 
-def under(found: Entry, actor: Actor, note: str | None, current: MemoChange | None, open_: bool) -> Under:
+def under(
+    found: Entry,
+    actor: Actor,
+    note: str | None,
+    current: MemoChange | None,
+    open_: bool,
+    *,
+    folder: str,
+) -> Under:
     """Where ``actor``'s save to ``found``, which owes a check-out
     (``owes_checkout``), goes, ``current`` being the chat's newest change to
     it: a note sent starts a change; else the open change; else a save
     through the mount is kept with no reason, since refusing it would lose
     the edit on the computer (``unchecked`` asks for the check-out after);
-    anything else is refused."""
+    anything else is refused. ``folder`` is the space's, which the commands
+    in the refusal name."""
     if note is not None:
         return Start(note)
     if current is not None and open_:
@@ -217,7 +239,7 @@ def under(found: Entry, actor: Actor, note: str | None, current: MemoChange | No
         }
     raise DriveError(
         "checkout_required",
-        checkout_refusal(found.path, found.path, last),
+        checkout_refusal(found.path, found.path, last, folder=folder),
         {"path": found.path, "last_change": last},
     )
 
@@ -235,10 +257,14 @@ def _day(at: str, timezone: str | None) -> str:
     return f"{when:%b} {when.day}"
 
 
-def _command(q: str, placeholder: str) -> str:
+def _command(q: str, placeholder: str, folder: str) -> str:
     """A check-out command with the reason in single quotes, which the shell
     leaves as typed (a ``$`` in it stays)."""
-    return f"la drive checkout {q} '<{placeholder}>'"
+    return la_drive(folder, "checkout", q, f"'<{placeholder}>'")
+
+
+def _carry_on(q: str, folder: str) -> str:
+    return la_drive(folder, "checkout", q, "--continue")
 
 
 def checkout_refusal(
@@ -247,20 +273,22 @@ def checkout_refusal(
     last: dict[str, Any] | None,
     timezone: str | None = None,
     *,
+    folder: str,
     bash: bool = True,
 ) -> str:
     """What the agent is told of a save refused ``checkout_required``, the
-    file shown at ``shown``, ``path`` in the Drive, ``last`` the refusal's
-    ``last_change``; ``bash`` False for an agent that cannot run ``la``."""
+    file shown at ``shown``, ``path`` in the space shown as ``folder``,
+    ``last`` the refusal's ``last_change``; ``bash`` False for an agent that
+    cannot run ``la``."""
     q = shlex.quote(path)
     if not bash:
         return (
             f"{shown} was not saved: it is a memo, which is checked out with a Bash command "
             "before it is changed, and you have no Bash. Report this to the agent that gave you "
-            f"the task: once it runs {_command(q, 'what is being changed and why')}, this edit "
-            "goes through; until then a retry is refused."
+            f"the task: once it runs {_command(q, 'what is being changed and why', folder)}, "
+            "this edit goes through; until then a retry is refused."
         )
-    new = _command(q, "what you are changing and why")
+    new = _command(q, "what you are changing and why", folder)
     if last is None:
         return (
             f"{shown} was not saved: it is a memo, which you check out before changing. "
@@ -271,20 +299,20 @@ def checkout_refusal(
     if last.get("checked_in"):
         return (
             f"{shown} was not saved: it is a memo and you checked in your change of {day}, "
-            f'"{reason}"{empty}. To carry on with that change: la drive checkout {q} --continue. '
+            f'"{reason}"{empty}. To carry on with that change: {_carry_on(q, folder)}. '
             f"For a different change: {new}. Then make this call again."
         )
     return (
         f'{shown} was not saved: it is a memo and your check-out of {day}, "{reason}", '
         f"ended after the conversation was quiet for an hour{empty}. "
-        f"To carry on with that change: la drive checkout {q} --continue. "
+        f"To carry on with that change: {_carry_on(q, folder)}. "
         f"For a different change: {new}. Then make this call again."
     )
 
 
-def nothing_to_continue(path: str) -> str:
+def nothing_to_continue(path: str, *, folder: str) -> str:
     """What ``checkout --continue`` is told where the conversation has no change of the memo."""
-    new = _command(shlex.quote(path), "what you are changing and why")
+    new = _command(shlex.quote(path), "what you are changing and why", folder)
     return f"This conversation has no earlier change to {path} to carry on with. Start one: {new}"
 
 
@@ -292,22 +320,24 @@ def nothing_to_check_in(path: str) -> str:
     return f"This conversation has no change to {path} to check in."
 
 
-def unchecked(saved: Entry, shown: str | None, actor: Actor, last: MemoChange | None) -> str | None:
+def unchecked(
+    saved: Entry, shown: str | None, actor: Actor, last: MemoChange | None, *, folder: str
+) -> str | None:
     """The line a command's result carries for a save through the mount to
     a memo under no check-out, shown to the agent at ``shown``, ``last``
-    being the chat's newest change to it. Only for a head ``actor``'s
-    sitting made: a command that changed nothing leaves a head someone else
-    may have made."""
+    being the chat's newest change to it, ``folder`` its space's. Only for a
+    head ``actor``'s sitting made: a command that changed nothing leaves a
+    head someone else may have made."""
     if not needs_line(saved, shown, actor):
         return None
     q = shlex.quote(saved.path)
     # Opens with the save being kept, so the line cannot read as a refusal.
     line = (
         f"{shown} was saved. It is a memo and this save has no reason yet: "
-        f"{_command(q, 'what changed and why')} gives it one"
+        f"{_command(q, 'what changed and why', folder)} gives it one"
     )
     if last is not None:
-        line += f', or la drive checkout {q} --continue if it is part of "{last.reason}"'
+        line += f', or {_carry_on(q, folder)} if it is part of "{last.reason}"'
     return line + "."
 
 
