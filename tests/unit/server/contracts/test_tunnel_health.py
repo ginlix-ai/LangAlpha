@@ -185,6 +185,23 @@ class TestHowItReads:
         assert health.read(_row(reported_at=NOW - timedelta(minutes=5)), NOW) is None
         assert health.read(_row(state="unsettled"), NOW) is None
 
+    @pytest.mark.parametrize("reported", ["blocked", "failing"])
+    def test_a_reported_failure_with_no_report_since_reads_silent(self, reported):
+        """The helper reports every ten minutes while failing, so fifteen
+        without one is the machine gone, not still blocked."""
+        last = NOW - timedelta(minutes=16)
+        row = _row(
+            health=reported,
+            health_since=NOW - timedelta(hours=1),
+            reported_at=last,
+            disconnected_at=NOW - timedelta(hours=1),
+        )
+
+        reading = health.read(row, NOW)
+        assert (reading.reason, reading.since) == ("silent", last)
+        assert health.read(row, last + timedelta(minutes=14)).reason == reported
+        assert health.read({**row, "state": "unsettled"}, NOW).reason == reported
+
     def test_an_update_reads_updating_until_it_runs_long(self):
         row = _row(
             health="updating",

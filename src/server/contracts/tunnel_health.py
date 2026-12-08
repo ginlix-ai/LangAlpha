@@ -246,7 +246,8 @@ def read(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[Reading]:
 
     Connected only while the tunnel is live; announced or reported reasons
     only while it is not. Silent once it has been down ``SILENT_AFTER`` with
-    no announcement and no report meanwhile, judged only while the gateway is
+    no announcement and no report meanwhile, or once a reported failure has
+    gone that long without another, judged only while the gateway is
     settled. A tunnel its machine paired again past reads as that, elsewhere.
     """
     if not row or not row.get("tunnel_id"):
@@ -269,11 +270,18 @@ def read(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[Reading]:
 
     if row.get("live"):
         return reading(CONNECTED, stored.since) if stored.health == CONNECTED else None
-    if stored.health in (ASLEEP, SHUT_DOWN, STOPPED, REMOVED, BLOCKED, FAILING):
+    settled = state != "unsettled"
+    if stored.health in (BLOCKED, FAILING):
+        # A failing helper reports every ten minutes, so a report this old
+        # means the machine itself went away since.
+        if settled and (reported_at is None or now - reported_at >= SILENT_AFTER):
+            return reading(SILENT, reported_at or stored.since)
+        return reading(stored.health, stored.since)
+    if stored.health in (ASLEEP, SHUT_DOWN, STOPPED, REMOVED):
         return reading(stored.health, stored.since)
     lost = last_live(row)
     if (
-        state != "unsettled"
+        settled
         and lost is not None
         and now - lost >= SILENT_AFTER
         and (reported_at is None or now - reported_at >= SILENT_AFTER)
