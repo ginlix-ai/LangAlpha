@@ -33,6 +33,7 @@ _ENTRYPOINT_SERVERS = {
     "fundamentals_mcp_server": "langalpha_market_data",
     "macro_mcp_server": "langalpha_market_data",
     "options_mcp_server": "langalpha_market_data",
+    "cot_mcp_server": "langalpha_market_data",
     "yf_price_mcp_server": "yfinance",
     "yf_market_mcp_server": "yfinance",
     "yf_analysis_mcp_server": "yfinance",
