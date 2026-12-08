@@ -245,10 +245,10 @@ class ComputerSSHHealth(BaseModel):
     reason: ComputerSSHHealthReason = Field(
         description=(
             "connected (its helper said hello on the live tunnel), asleep, shut_down, "
-            "stopped (its owner stopped the helper), updating, removed (the helper "
-            "was uninstalled), blocked (its signed report shows the gateway "
-            "unreachable), failing (its report shows another failure), or silent "
-            "(down 15 minutes with no word from it)"
+            "stopped (the helper was stopped, by its owner or a Mac's shutdown), "
+            "updating, removed (the helper was uninstalled), blocked (its signed "
+            "report shows the gateway unreachable), failing (its report shows "
+            "another failure), or silent (down 15 minutes with no word from it)"
         )
     )
     since: Optional[datetime] = Field(

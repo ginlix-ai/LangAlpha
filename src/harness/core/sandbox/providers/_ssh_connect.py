@@ -481,9 +481,12 @@ def _away_sentence(name: str, away: TunnelAway) -> str | None:
     return {
         "asleep": f"{name} has been asleep{since}. It reconnects when it wakes.",
         "shut_down": f"{name} shut down{at}. It reconnects when it starts again.",
+        # A Mac's shutdown says this too: macOS tells the helper nothing of why
+        # it is stopped, so the sentence holds for either.
         "stopped": (
-            f"{product}'s helper on {named} was stopped{at}. Start it again to "
-            "use this machine."
+            f"{name} went offline{at}: its {product} helper stopped. It "
+            "reconnects when the helper starts again; a Mac that restarted "
+            "starts it once someone logs in."
         ),
         "updating": f"{name} is updating its {product} helper and reconnects in a moment.",
         "removed": (

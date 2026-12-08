@@ -32,7 +32,9 @@ them, so neither side can drift alone.
 - `sleeping` and `stopping` come just before the helper closes the tunnel on
   purpose. The gateway answers each with `ack` and records the cause, so the
   disconnect that follows reads as announced rather than lost. `stopping`'s
-  cause is `shutdown`, `stopped`, `update` or `uninstall`.
+  cause is `shutdown`, `stopped`, `update` or `uninstall`. A Mac's shutdown
+  says `stopped`: macOS stops the helper before it says why, so `shutdown`
+  comes only from a system that does, as systemd does.
 - `collect` asks for `diagnostics`, which answers with the same `id`. Each
   check is a fixed name, `ok`, and when not ok a fixed `failure` kind, never
   free text, so the checks can travel with every failure report. `log_tail`

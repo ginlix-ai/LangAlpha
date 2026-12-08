@@ -109,8 +109,9 @@ _SINCE = datetime(2026, 12, 8, 14, 2, tzinfo=timezone.utc)
         ("shut_down", "mac shut down at 14:02 UTC on Dec 8. It reconnects when it starts again."),
         (
             "stopped",
-            "LangAlpha's helper on mac was stopped at 14:02 UTC on Dec 8. Start it "
-            "again to use this machine.",
+            "mac went offline at 14:02 UTC on Dec 8: its LangAlpha helper stopped. "
+            "It reconnects when the helper starts again; a Mac that restarted "
+            "starts it once someone logs in.",
         ),
         (
             "silent",
