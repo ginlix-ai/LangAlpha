@@ -183,10 +183,15 @@ async def _answer(
     )
 
 
-async def start(sandbox: Sandbox, *, base_url: str) -> MountOutcome:
+#: What ``start`` takes as ``spaces``, from (id, folder) of each.
+spaces_digest = drive_protocol.spaces_digest
+
+
+async def start(sandbox: Sandbox, *, base_url: str, spaces: str) -> MountOutcome:
     """Make the Drive mount serve ``base_url`` with current code, on the
-    token the file mount installed."""
-    return await _run(sandbox, "drive-start", ["--base-url", base_url])
+    token the file mount installed, and on the spaces ``spaces`` digests
+    (``spaces_digest``)."""
+    return await _run(sandbox, "drive-start", ["--base-url", base_url, "--spaces", spaces])
 
 
 async def link(sandbox: Sandbox, targets: Sequence[str]) -> MountOutcome:

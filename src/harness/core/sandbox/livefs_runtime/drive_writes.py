@@ -293,7 +293,10 @@ class Pending:
         if not self.open:
             return
         try:
-            self.journal.describe(self.record, self.space.name, self.rel, self.base, sorted(self.sent), self.call)
+            self.journal.describe(
+                self.record, self.space.name, self.rel, self.base, sorted(self.sent), self.call,
+                self.space.ref,
+            )
         except OSError as exc:
             print(f"drive: a file being written not recorded: {exc}", file=sys.stderr, flush=True)
 
@@ -537,7 +540,7 @@ class Writes:
         due to be sent now. Returns how many."""
         taken = 0
         for record, fd in claimed:
-            space = self.names.spaces.get(record.space)
+            space = self.names.space_of(record.ref, record.space)
             if space is None:
                 with contextlib.suppress(OSError):
                     self.notices.add(LOST, call_id(record.call), record.space, record.rel,

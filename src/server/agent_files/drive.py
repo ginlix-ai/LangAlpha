@@ -13,7 +13,9 @@ from __future__ import annotations
 import codecs
 import contextlib
 import re
+import shlex
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 import structlog
@@ -33,23 +35,20 @@ from harness.core.sandbox.drive_mount import DRIVE_NOT_HERE, DriveDisk
 from harness.core.sandbox.files import FileOverCap
 from harness.core.sandbox.livefs_mount import CallContext
 from harness.core.sandbox.path_locks import path_write_lock
-from src.server.database.drive.policy import checkout_refusal
-from src.server.database.drive.records import (
-    Actor,
-    Content,
-    DriveError,
-    Entry,
-    Space,
-)
+from src.server.database.drive.policy import checkout_refusal, la_drive, shared
+from src.server.database.drive.records import Actor, Content, DriveError, Entry, Space
 
 logger = structlog.get_logger(__name__)
 
 
 class DriveService(Protocol):
-    """The calls the agent side makes of the Drive service. ``reach``, not
-    ``open``: a build mounts the Drive only once the feature check passed."""
+    """The calls the agent side makes of the Drive service. ``reach_folder``
+    and ``spaces``, not ``open``: a build mounts the Drive only once the
+    feature check passed."""
 
-    async def reach(self, user_id: str, space_ref: str) -> Space: ...
+    async def reach_folder(self, user_id: str, folder: str) -> Space: ...
+
+    async def spaces(self, user_id: str) -> list[Space]: ...
 
     async def stat(self, space: Space, path: str | None = None) -> Entry: ...
 
@@ -66,7 +65,13 @@ class DriveService(Protocol):
     ) -> AsyncIterator[list[tuple[Entry, bytes]]]: ...
 
     async def write(
-        self, space: Space, path: str, data: bytes, *, actor: Actor, if_match: str | None = None
+        self,
+        space: Space,
+        path: str,
+        data: bytes,
+        *,
+        actor: Actor,
+        if_match: str | None = None,
     ) -> Entry: ...
 
 
@@ -77,9 +82,6 @@ def drive_service() -> DriveService:
 
     return drive
 
-
-#: The spaces a computer shows, by the folder each appears as.
-SPACE_FOLDERS = (DRIVE_PERSONAL,)
 
 # A file that is not held as text is sniffed for this much before Read
 # decides it is binary.
@@ -123,10 +125,13 @@ class DriveRefused(RouteRefused):
         self.code = code
 
 
-def refusal(error: DriveError, shown: str, ctx: CallContext | None = None) -> str:
+def refusal(
+    error: DriveError, shown: str, ctx: CallContext | None = None, *, folder: str = DRIVE_PERSONAL
+) -> str:
     """What the agent is told of a save or read the Drive refused, ``shown``
-    being the path as the agent spelled it; ``ctx`` is the call's, for the
-    zone a date in it is in and whether the caller can run ``la``."""
+    being the path as the agent spelled it, in the space shown as ``folder``;
+    ``ctx`` is the call's, for the zone a date in it is in and whether the
+    caller can run ``la``."""
     ctx = ctx or CallContext()
     code = error.code
     if code == "checkout_required":
@@ -135,6 +140,7 @@ def refusal(error: DriveError, shown: str, ctx: CallContext | None = None) -> st
             error.details.get("path") or shown,
             error.details.get("last_change"),
             ctx.timezone,
+            folder=folder,
             bash=ctx.can_run_la,
         )
     if code == "changed":
@@ -147,12 +153,28 @@ def refusal(error: DriveError, shown: str, ctx: CallContext | None = None) -> st
         limit = error.message[:1].lower() + error.message[1:]
         return (
             f"{shown} was not saved: {limit} in one save. Write it in the workspace, "
-            "then copy it in with `cp` where Bash reaches the Drive, or `la drive put`."
+            f"then copy it in with `cp` where Bash reaches the Drive, or `{la_drive(folder, 'put')}`."
+        )
+    if code == "over_quota" and shared(folder):
+        # Where the organization's spaces share one allowance it is held by
+        # spaces the user may not reach, and only a team's admins clear versions.
+        return (
+            f"{shown} was not saved: this space is full, and it may share its storage with "
+            "the organization's other spaces. Tell the user; room comes back when files in "
+            "it, or in the spaces it shares storage with, are deleted."
         )
     if code == "over_quota":
         return (
             f"{shown} was not saved: the Drive is full. Tell the user; they can "
             "delete files or clear a file's earlier versions."
+        )
+    if code == "too_many_entries" and shared(folder):
+        # A member empties no trash there: a team's admins do, and nobody the
+        # organization's.
+        return (
+            f"{shown} was not saved: this space holds as many files and folders as it may, "
+            "counting its trash. Tell the user; a team's admins can empty a team space's "
+            "trash, and items leave the organization's trash when their time there ends."
         )
     if code == "too_many_entries":
         return (
@@ -187,6 +209,24 @@ def _this_call(call: CallContext) -> tuple[CallContext, tuple[str | None, str]]:
     return ctx, (ctx.run_id, run_ids()[1])
 
 
+@dataclass(frozen=True)
+class _Target:
+    """A file a call names, resolved once: the space its folder reached, and
+    ``path`` as the call gave it, for the agent's own words."""
+
+    space: Space
+    folder: str
+    inner: str
+    path: str
+
+    @property
+    def key(self) -> tuple[str, str]:
+        """The file as the Drive tells files apart (``path_key``), so two
+        spellings of one name share its lock and its remembered head, and a
+        team's rename leaves both where they were."""
+        return self.space.space_id, name_fold(self.inner)
+
+
 class DriveRoute:
     """The file tools' Drive, mounted at ``root_prefix``.
 
@@ -216,7 +256,6 @@ class DriveRoute:
         self._sandbox = sandbox_backend
         self._root_prefix = root_prefix
         self._call = call or CallContext()
-        self._spaces: dict[str, Space] = {}
         # The head each agent run last read or saved, by file, which its next
         # Write of that file is conditional on.
         self._seen: dict[tuple[Any, ...], str] = {}
@@ -254,52 +293,67 @@ class DriveRoute:
     def _absolute(self, folder: str, inner: str) -> str:
         return f"{self._root_prefix}{folder}/{inner}" if inner else f"{self._root_prefix}{folder}"
 
-    async def _space(self, folder: str) -> Space:
-        space = self._spaces.get(folder)
-        if space is None:
-            space = self._spaces[folder] = await self._drive.reach(self._user_id, folder)
-        return space
+    async def _space(self, folder: str) -> Space | None:
+        """The space shown as ``folder``, if the user reaches it now; None
+        for a folder that is none. Asked at every call, so a person taken off
+        a team mid-turn loses its space at their next call, as on every other
+        surface; their own space is reached without reading the account."""
+        try:
+            return await self._drive.reach_folder(self._user_id, folder)
+        except DriveError as e:
+            if e.code == "not_found":
+                return None
+            shown = self._shown(self._absolute(folder, ""))
+            raise DriveRefused(refusal(e, shown, folder=folder)) from None
 
     @staticmethod
-    def _key(folder: str, inner: str) -> str:
-        """The file as the Drive tells files apart (``path_key``), so two
-        spellings of one name share its lock and its remembered head."""
-        return f"{folder}/{name_fold(inner)}"
-
-    def _locked(self, folder: str, inner: str) -> Any:
+    def _locked(target: _Target) -> Any:
         """One call at a time per file, so a call's read and its save are not
         interleaved with another's; other writers are held off by the save's
-        condition."""
-        return path_write_lock(f"drive:{self._user_id}", self._key(folder, inner))
+        condition. Per space, not per user: the members of a team write one."""
+        space_id, name = target.key
+        return path_write_lock(f"drive:{space_id}", name)
 
-    def _file_target(self, path: str) -> tuple[str, str]:
-        """The space folder and inner path of a file ``path`` names, or a
-        refusal saying where Drive files go."""
+    async def _target(self, path: str) -> _Target | None:
+        """The file ``path`` names for a read: None where its folder is no
+        space the user reaches, a folder for the Drive's own or a space's top."""
         folder, inner = self._split(path)
-        if folder not in SPACE_FOLDERS or not inner:
-            personal = self._shown(self._absolute(DRIVE_PERSONAL, ""))
-            raise DriveRefused(
-                f"{self._shown(path)} is not a file in the Drive: its files go "
-                f"under {personal.rstrip('/')}/."
-            )
-        return folder, inner
+        if folder is None:
+            raise IsADirectoryError(path)
+        space = await self._space(folder)
+        if space is None:
+            return None
+        if not inner:
+            raise IsADirectoryError(path)
+        return _Target(space, folder, inner, path)
+
+    async def _file_target(self, path: str) -> _Target:
+        """The file ``path`` names for a save, or a refusal naming the
+        folders Drive files go under."""
+        folder, inner = self._split(path)
+        if folder is not None and inner and (space := await self._space(folder)) is not None:
+            return _Target(space, folder, inner, path)
+        try:
+            names = [s.folder for s in await self._drive.spaces(self._user_id)]
+        except DriveError:
+            names = [DRIVE_PERSONAL]
+        tops = [f"{self._shown(self._absolute(name, '')).rstrip('/')}/" for name in names]
+        listed = tops[0] if len(tops) == 1 else f"{', '.join(tops[:-1])} or {tops[-1]}"
+        raise DriveRefused(
+            f"{self._shown(path)} is not a file in the Drive: its files go under {listed}."
+        )
 
     # -- reads ------------------------------------------------------------
 
-    async def _content(self, path: str) -> tuple[Entry, Content] | None:
-        folder, inner = self._split(path)
-        if folder is None or (folder in SPACE_FOLDERS and not inner):
-            raise IsADirectoryError(path)
-        if folder not in SPACE_FOLDERS:
-            return None
+    async def _content(self, target: _Target) -> tuple[Entry, Content] | None:
         try:
-            return await self._drive.content(await self._space(folder), inner)
+            return await self._drive.content(target.space, target.inner)
         except DriveError as e:
             if e.code == "is_folder":
-                raise IsADirectoryError(path) from None
+                raise IsADirectoryError(target.path) from None
             if e.code in ("not_found", "invalid_path"):
                 return None
-            raise DriveRefused(refusal(e, self._shown(path))) from None
+            raise DriveRefused(refusal(e, self._shown(target.path), folder=target.folder)) from None
 
     def _few(self, paths: list[str]) -> str:
         names = ", ".join(self._shown(p) for p in paths[:3])
@@ -308,60 +362,58 @@ class DriveRoute:
     async def _on_disk(self) -> bool:
         return await self._sandbox.sandbox.drive.on_disk() is DriveDisk.ON
 
-    async def _binary(self, path: str, entry: Entry) -> DriveRefused:
-        _folder, inner = self._split(path)
-        how = (
-            "Open it with code at this same path, which reads it in place, so a large file needs no copy first."
-            if await self._on_disk()
-            else f"Copy it into the workspace with `la drive get {inner}`, then open it with code."
+    async def _how(self, target: _Target, here: str, copied: str) -> str:
+        """How to work on a file the file tools refuse: ``here`` where the
+        Drive is on the computer's disk, else ``copied`` after the copy ``la
+        drive`` makes, which names a space other than the user's own."""
+        if await self._on_disk():
+            return here
+        get = la_drive(target.folder, "get", shlex.quote(target.inner))
+        return f"Copy it into the workspace with `{get}`, {copied}"
+
+    async def _binary(self, target: _Target, entry: Entry) -> DriveRefused:
+        how = await self._how(
+            target,
+            "Open it with code at this same path, which reads it in place, so a large file needs no copy first.",
+            "then open it with code.",
         )
         return DriveRefused(
-            f"{self._shown(path)} is not text ({entry.content_type or 'binary'}, "
+            f"{self._shown(target.path)} is not text ({entry.content_type or 'binary'}, "
             f"{byte_size(entry.size or 0)}), and Read shows only text, PDFs and images. {how}"
         )
 
-    async def _long_line(self, path: str, line: int) -> DriveRefused:
-        _folder, inner = self._split(path)
-        how = (
-            "Read it in parts with code, which reads it at this same path."
-            if await self._on_disk()
-            else f"Copy it into the workspace with `la drive get {inner}`, then read it in parts with code."
+    async def _long_line(self, target: _Target, line: int) -> DriveRefused:
+        how = await self._how(
+            target,
+            "Read it in parts with code, which reads it at this same path.",
+            "then read it in parts with code.",
         )
         return DriveRefused(
-            f"Line {line} of {self._shown(path)} is longer than Read shows at once "
+            f"Line {line} of {self._shown(target.path)} is longer than Read shows at once "
             f"({MAX_READ_CHARS} characters). {how}"
         )
 
-    async def _too_large(self, path: str, size: int) -> DriveRefused:
-        _folder, inner = self._split(path)
-        how = (
-            "Change it with code at this same path."
-            if await self._on_disk()
-            else (
-                f"Copy it into the workspace with `la drive get {inner}`, change it with code, "
-                "and send it back with `la drive put`."
-            )
+    async def _too_large(self, target: _Target, size: int) -> DriveRefused:
+        how = await self._how(
+            target,
+            "Change it with code at this same path.",
+            f"change it with code, and send it back with `{la_drive(target.folder, 'put')}`.",
         )
         bound = byte_size(_WHOLE_MAX_BYTES)
         return DriveRefused(
-            f"{self._shown(path)} is {byte_size(size)}, more than the file tools take whole "
+            f"{self._shown(target.path)} is {byte_size(size)}, more than the file tools take whole "
             f"from the Drive ({bound}); Read pages through only its first {bound}. {how}"
         )
 
-    async def _too_deep(self, path: str, line: int) -> DriveRefused:
-        _folder, inner = self._split(path)
+    async def _too_deep(self, target: _Target, line: int) -> DriveRefused:
         code = "read that part with code, such as DuckDB or a few lines of Python."
-        how = (
-            f"Open it at this same path and {code}"
-            if await self._on_disk()
-            else f"Copy it into the workspace with `la drive get {inner}`, then {code}"
-        )
+        how = await self._how(target, f"Open it at this same path and {code}", f"then {code}")
         return DriveRefused(
-            f"Line {line} of {self._shown(path)} is past the first "
+            f"Line {line} of {self._shown(target.path)} is past the first "
             f"{byte_size(_WHOLE_MAX_BYTES)}, as far into a Drive file as Read goes. {how}"
         )
 
-    async def _text(self, path: str, window: tuple[int, int] | None) -> tuple[str, str] | None:
+    async def _text(self, target: _Target, window: tuple[int, int] | None) -> tuple[str, str] | None:
         """The file's text, or only lines ``window`` (offset, limit), with the
         head it is; refuses a file that is not text.
 
@@ -369,7 +421,7 @@ class DriveRoute:
         and held only from the window's first line, up to ``limit`` lines or
         just past Read's character cap, so Read clips it and says how to go
         on; a whole read refuses past ``_WHOLE_MAX_BYTES`` before reading."""
-        found = await self._content(path)
+        found = await self._content(target)
         if found is None:
             return None
         entry, content = found
@@ -380,7 +432,7 @@ class DriveRoute:
                 text = "".join(text.splitlines(keepends=True)[start : start + limit])
             return text, content.sha256
         if window is None and content.size > _WHOLE_MAX_BYTES:
-            raise await self._too_large(path, content.size)
+            raise await self._too_large(target, content.size)
         start, limit = window if window is not None else (0, None)
         if limit == 0:
             return "", content.sha256
@@ -415,7 +467,7 @@ class DriveRoute:
             async with contextlib.aclosing(source):
                 async for chunk in source:
                     if first and b"\x00" in chunk[:_SNIFF_BYTES]:
-                        raise await self._binary(path, entry)
+                        raise await self._binary(target, entry)
                     first = False
                     scanned += len(chunk)
                     part = carry + decoder.decode(chunk)
@@ -423,37 +475,37 @@ class DriveRoute:
                     if take(part[: len(part) - len(carry)]):
                         break
                     if skip and scanned >= _WHOLE_MAX_BYTES:
-                        raise await self._too_deep(path, start + 1)
+                        raise await self._too_deep(target, start + 1)
                 else:
                     take(carry + decoder.decode(b"", final=True))
         except UnicodeDecodeError:
-            raise await self._binary(path, entry) from None
+            raise await self._binary(target, entry) from None
         except DriveError as e:
-            raise DriveRefused(refusal(e, self._shown(path))) from None
+            raise DriveRefused(refusal(e, self._shown(target.path), folder=target.folder)) from None
         text = "".join(held)
         if limit is not None:
             text = text[: MAX_READ_CHARS + 1]
             if len(text) > MAX_READ_CHARS and _LINE_END.search(text, 0, MAX_READ_CHARS) is None:
-                raise await self._long_line(path, start + 1)
+                raise await self._long_line(target, start + 1)
             text = "".join(text.splitlines(keepends=True)[:limit])
         return text, content.sha256
 
     async def _read(self, path: str, window: tuple[int, int] | None) -> str | None:
-        folder, inner = self._split(path)
-        if folder not in SPACE_FOLDERS or not inner:
-            found = await self._text(path, window)
-            return None if found is None else found[0]
+        target = await self._target(path)
+        if target is None:
+            return None
         # Not under ``_locked``, which keeps an Edit's read and save together:
         # a read saves nothing, and a stale ``_seen`` left by one that raced a
         # save only makes the next save of this file refuse as changed.
         _ctx, run = _this_call(self._call)
-        found = await self._text(path, window)
+        key = (*run, *target.key)
+        found = await self._text(target, window)
         if found is None:
             # Gone: a save made now is a new file, not one over what was read.
-            self._seen.pop((*run, self._key(folder, inner)), None)
+            self._seen.pop(key, None)
             return None
         text, sha = found
-        self._seen[(*run, self._key(folder, inner))] = sha
+        self._seen[key] = sha
         return text
 
     async def aread_text(self, file_path: str) -> str | None:
@@ -475,7 +527,8 @@ class DriveRoute:
         folder, inner = self._split(filepath)
         if folder == DRIVE_COMMENTS:
             return await self._comment_picture(filepath, inner, cap)
-        found = await self._content(filepath)
+        target = await self._target(filepath)
+        found = None if target is None else await self._content(target)
         if found is None:
             return None
         _entry, content = found
@@ -488,7 +541,7 @@ class DriveRoute:
         except DriveError as e:
             # Bytes the store could not hand over now: a refusal the Read
             # tool words, as a text read's is, not an error that ends the turn.
-            raise DriveRefused(refusal(e, self._shown(filepath))) from None
+            raise DriveRefused(refusal(e, self._shown(filepath), folder=folder or DRIVE_PERSONAL)) from None
 
     async def _comment_picture(
         self, path: str, inner: str, cap: Callable[[bytes], int]
@@ -518,30 +571,31 @@ class DriveRoute:
     # -- writes -----------------------------------------------------------
 
     async def _save(
-        self, path: str, data: bytes, ctx: CallContext, *, if_match: str | None
+        self, target: _Target, data: bytes, ctx: CallContext, *, if_match: str | None
     ) -> Entry:
-        folder, inner = self._file_target(path)
         try:
             return await self._drive.write(
-                await self._space(folder),
-                inner,
+                target.space,
+                target.inner,
                 data,
                 actor=Actor.of_call(ctx, user_id=self._user_id, via="tool", sitting=ctx.sitting),
                 if_match=if_match,
             )
         except DriveError as e:
             logger.info("Drive save refused", code=e.code)
-            raise DriveRefused(refusal(e, self._shown(path), ctx), e.code) from None
+            raise DriveRefused(
+                refusal(e, self._shown(target.path), ctx, folder=target.folder), e.code
+            ) from None
 
     async def awrite_text(self, file_path: str, content: str) -> WriteTextResult:
-        folder, inner = self._file_target(file_path)
+        target = await self._file_target(file_path)
         ctx, run = _this_call(self._call)
         data = content.encode("utf-8")
-        key = (*run, self._key(folder, inner))
-        async with self._locked(folder, inner):
+        key = (*run, *target.key)
+        async with self._locked(target):
             # A file this run read is saved only over what it read; one it
             # never read is written as asked, as a Write in a workspace is.
-            entry = await self._save(file_path, data, ctx, if_match=self._seen.get(key))
+            entry = await self._save(target, data, ctx, if_match=self._seen.get(key))
             if entry.sha256:
                 self._seen[key] = entry.sha256
         return {
@@ -564,11 +618,11 @@ class DriveRoute:
         if old_string == new_string:
             return {"success": False, "error": "old_string and new_string are identical"}
         try:
-            folder, inner = self._file_target(file_path)
+            target = await self._file_target(file_path)
             ctx, run = _this_call(self._call)
-            async with self._locked(folder, inner):
+            async with self._locked(target):
                 for _ in range(_EDIT_ATTEMPTS):
-                    found = await self._text(file_path, None)
+                    found = await self._text(target, None)
                     if found is None:
                         return {"success": False, "error": f"File not found: {shown}"}
                     text, read = found
@@ -588,15 +642,13 @@ class DriveRoute:
                         # Conditional on the text this edit was made to, so a
                         # save by anyone else in between is edited, never
                         # overwritten.
-                        entry = await self._save(
-                            file_path, edited.encode("utf-8"), ctx, if_match=read
-                        )
+                        entry = await self._save(target, edited.encode("utf-8"), ctx, if_match=read)
                     except DriveRefused as e:
                         if e.code == "changed":
                             continue
                         raise
                     if entry.sha256:
-                        self._seen[(*run, self._key(folder, inner))] = entry.sha256
+                        self._seen[(*run, *target.key)] = entry.sha256
                     return {
                         "success": True,
                         "occurrences": occurrences if replace_all else 1,
@@ -618,18 +670,22 @@ class DriveRoute:
 
     # -- listing and search ----------------------------------------------
 
-    async def _entries(self, path: str) -> list[tuple[str, str | None, Entry]]:
-        """The files at or under ``path``, as (space folder, the folder they
-        were listed under, entry): a file alone, under no folder; a folder's
+    async def _entries(self, path: str) -> list[tuple[Space, str | None, Entry]]:
+        """The files at or under ``path``, as (space, the folder they were
+        listed under, entry): a file alone, under no folder; a folder's
         subtree; or every space for the Drive's own folder, under its top
-        (``''``). Never more of the tree than that."""
+        (``''``). Never more of the tree than that.
+
+        The Drive's own folder lists the spaces the account shows now, which
+        that one read has reached; a space's folder reaches its space alone,
+        so a listing in ``personal/`` reads no account."""
         folder, inner = self._split(path.rstrip("/") + "/")
-        folders = SPACE_FOLDERS if folder is None else (folder,)
-        found: list[tuple[str, str | None, Entry]] = []
-        for name in folders:
-            if name not in SPACE_FOLDERS:
-                continue
-            space = await self._space(name)
+        if folder is None:
+            spaces = await self._drive.spaces(self._user_id)
+        else:
+            spaces = [space] if (space := await self._space(folder)) is not None else []
+
+        async def listed(space: Space) -> list[tuple[Space, str | None, Entry]]:
             under: str | None = ""
             try:
                 if inner:
@@ -642,10 +698,13 @@ class DriveRoute:
                     entries = await self._drive.tree(space)
             except DriveError as e:
                 if e.code in ("not_found", "invalid_path", "not_folder"):
-                    continue
+                    return []
                 raise
-            found.extend((name, under, e) for e in entries if e.kind == "file")
-        return found
+            return [(space, under, e) for e in entries if e.kind == "file"]
+
+        # One space at a time: each read holds a database connection, and a
+        # Glob from the Drive's root would take one per space at once.
+        return [found for space in spaces for found in await listed(space)]
 
     async def aglob_paths(self, pattern: str, path: str = ".") -> list[str]:
         """The files at or under ``path``, newest first: the composite
@@ -657,7 +716,7 @@ class DriveRoute:
             logger.warning("Drive listing failed", error_type=e.__class__.__name__)
             raise RouteUnavailable(UNSEARCHED) from e
         found.sort(key=lambda item: item[2].modified_at, reverse=True)
-        return [self._absolute(name, e.path) for name, _, e in found]
+        return [self._absolute(space.folder, e.path) for space, _, e in found]
 
     async def agrep_rich(
         self,
@@ -692,41 +751,42 @@ class DriveRoute:
             logger.warning("Drive listing failed", error_type=e.__class__.__name__)
             raise RouteUnavailable(UNSEARCHED) from e
         kept = [
-            (name, under, e)
-            for name, under, e in listed
-            if searches is None or searches(self._absolute(name, e.path))
+            (space, under, e)
+            for space, under, e in listed
+            if searches is None or searches(self._absolute(space.folder, e.path))
         ]
         from src.server.services.drive.data_files import is_data_file
 
         data = sorted(
-            self._absolute(name, e.path) for name, _, e in kept if not e.is_text and is_data_file(e.path)
+            self._absolute(s.folder, e.path) for s, _, e in kept if not e.is_text and is_data_file(e.path)
         )
         unsearched = sorted(
-            self._absolute(name, e.path)
-            for name, _, e in kept
+            self._absolute(s.folder, e.path)
+            for s, _, e in kept
             if not e.is_text and _texty(e) and not is_data_file(e.path)
         )
         # Each space's texts as the service pages them: everything under the
         # folder listed when the walk kept every text file in it, else by id.
-        plans: list[tuple[str, str | None, list[str] | None]] = []
-        for name in dict.fromkeys(name for name, _, _ in kept):
-            under = next(u for n, u, _ in kept if n == name)
-            ids = [e.entry_id for n, _, e in kept if n == name and e.is_text]
-            listed_texts = sum(1 for n, _, e in listed if n == name and e.is_text)
+        plans: list[tuple[Space, str | None, list[str] | None]] = []
+        for name in dict.fromkeys(s.folder for s, _, _ in kept):
+            space, under = next((s, u) for s, u, _ in kept if s.folder == name)
+            ids = [e.entry_id for s, _, e in kept if s.folder == name and e.is_text]
+            listed_texts = sum(1 for s, _, e in listed if s.folder == name and e.is_text)
             whole = under is not None and len(ids) == listed_texts
-            plans.append((name, under, None if whole else ids))
+            plans.append((space, under, None if whole else ids))
 
         async def in_path_order() -> AsyncIterator[list[tuple[str, bytes]]]:
             # A search that stops at a count must meet files in the order the
             # answer lists them, or each page of results is cut from a
             # different set; the service sends them in id order. Files are
             # fetched a bounded chunk at a time, by path, and each chunk
-            # sorted before it is searched.
-            for name in sorted(dict.fromkeys(name for name, _, _ in kept)):
-                texts = sorted((e for n, _, e in kept if n == name and e.is_text), key=lambda e: e.path)
-                if not texts:
-                    continue
-                space = await self._space(name)
+            # sorted before it is searched. Spaces go by their folder as a
+            # path has it, since `team-a-b/` sorts before `team-a/`.
+            for space, _, _ in sorted(plans, key=lambda plan: plan[0].folder + "/"):
+                texts = sorted(
+                    (e for s, _, e in kept if s.folder == space.folder and e.is_text),
+                    key=lambda e: e.path,
+                )
                 for chunk in _by_size(texts, _GREP_CHUNK_BYTES):
                     held: list[tuple[Entry, bytes]] = []
                     source = self._drive.text_pages(space, [e.entry_id for e in chunk])
@@ -734,19 +794,18 @@ class DriveRoute:
                         async for page in source:
                             held.extend(page)
                     held.sort(key=lambda found: found[0].path)
-                    yield [(self._absolute(name, entry.path), data) for entry, data in held]
+                    yield [(self._absolute(space.folder, entry.path), data) for entry, data in held]
 
         async def pages() -> AsyncIterator[list[tuple[str, bytes]]]:
-            for name, under, ids in plans:
+            for space, under, ids in plans:
                 if ids == []:
                     continue
-                space = await self._space(name)
                 source = self._drive.text_pages(
                     space, ids, under=(under or None) if ids is None else None
                 )
                 async with contextlib.aclosing(source):
                     async for page in source:
-                        yield [(self._absolute(name, entry.path), data) for entry, data in page]
+                        yield [(self._absolute(space.folder, entry.path), data) for entry, data in page]
 
         notes: list[str] = []
         try:

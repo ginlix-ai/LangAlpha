@@ -8,8 +8,9 @@ written down in the Drive contract ("Mount protocol").
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import BinaryIO, Literal, NotRequired, TypedDict
 
 #: Each action is a path under the livefs endpoint (``/api/v1/livefs/drive/<action>``),
@@ -62,6 +63,14 @@ PROCESS_PREFIX = "process:"
 
 #: The fields of a manifest row, in order.
 ROW_FIELDS = ("id", "path", "kind", "size", "sha256", "is_text", "modified_ms", "seq")
+
+
+def spaces_digest(spaces: Iterable[tuple[str, str]]) -> str:
+    """A set of spaces, each as (id, folder), as the mount shows them. A daemon
+    loads its spaces once, so one started on another set is replaced
+    (``drive-start --spaces``); the order is the listing's, not the mount's."""
+    raw = json.dumps(sorted([str(i), str(f)] for i, f in spaces), separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()[:24]
 
 
 class WireEntry(TypedDict):

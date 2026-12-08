@@ -108,11 +108,17 @@ def _escape(path: str) -> str:
 class Space:
     """One space: its entries by id and by path, and each folder's children."""
 
-    def __init__(self, ref: str, name: str, space_id: str) -> None:
+    def __init__(self, ref: str, name: str) -> None:
+        #: What the server knows it by: its id, which a team's rename leaves
+        #: as it is.
         self.ref = ref
         #: The directory it appears as at the mount root.
         self.name = name
-        self.space_id = space_id
+        #: False while the server answers ``not_found`` for it (the user left
+        #: the team): the mount shows it as absent, never its cached files
+        #: as current, until the feed reaches it again or a new daemon
+        #: starts without it.
+        self.reachable = True
         self.cursor = 0
         self.limits: dict = {}
         self.usage: dict = {}

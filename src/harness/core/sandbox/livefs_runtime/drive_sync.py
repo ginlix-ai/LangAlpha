@@ -201,30 +201,58 @@ class Sync:
     # --- the change feed -------------------------------------------------
 
     def follow_feed(self) -> None:
+        """A loop per space: each ``changes`` request is held open up to
+        ``FEED_WAIT_S``, so one loop over every space would hold a change in
+        one behind the others' waits, and a space refused would stall them."""
+        loops = [
+            threading.Thread(target=self._follow, args=(space,), daemon=True, name=f"drive-feed-{i}")
+            for i, space in enumerate(self.names.all())
+        ]
+        for loop in loops:
+            loop.start()
+        for loop in loops:
+            loop.join()
+
+    def _follow(self, space: Space) -> None:
         pause = 1.0
         while not self._stop.is_set():
-            for space in self.names.all():
-                try:
-                    answer = self.client.changes(space.ref, space.cursor, FEED_WAIT_S)
-                except OSError:
-                    self.state["feed"]["errors"] += 1
-                    self._stop.wait(pause)
-                    pause = min(pause * 2, FEED_BACKOFF_MAX_S)
-                    break
-                pause = 1.0
-                try:
-                    self.apply(space, answer)
-                except OSError:
-                    self.state["feed"]["errors"] += 1
-                    self._stop.wait(pause)
-                if answer.get("entries"):
-                    # A burst (this computer's own ``rm -r`` among them) wakes
-                    # the feed once per change; asking again a moment later
-                    # takes the rest in one answer and leaves the requests to
-                    # the changes themselves. The first change is not delayed.
-                    self._stop.wait(FEED_SETTLE_S)
+            try:
+                answer = self.client.changes(space.ref, space.cursor, FEED_WAIT_S)
+                at = time.monotonic()
+            except OSError as exc:
+                self.state["feed"]["errors"] += 1
+                if isinstance(exc, Refused) and exc.code == "not_found":
+                    self._reachable(space, False)
+                self._stop.wait(pause)
+                pause = min(pause * 2, FEED_BACKOFF_MAX_S)
+                continue
+            pause = 1.0
+            self._reachable(space, True)
+            try:
+                self.apply(space, answer, at)
+            except OSError:
+                self.state["feed"]["errors"] += 1
+                self._stop.wait(pause)
+            if answer.get("entries"):
+                # A burst (this computer's own ``rm -r`` among them) wakes
+                # the feed once per change; asking again a moment later
+                # takes the rest in one answer and leaves the requests to
+                # the changes themselves. The first change is not delayed.
+                self._stop.wait(FEED_SETTLE_S)
 
-    def apply(self, space: Space, answer: dict) -> None:
+    def _reachable(self, space: Space, reachable: bool) -> None:
+        """Show or hide ``space`` at the mount root as the server answers for
+        it. The kernel forgets its folder, so nothing it cached of the space
+        is read as current while hidden; the next converge replaces this
+        daemon with one that loads the user's spaces as they are now."""
+        if space.reachable is reachable:
+            return
+        space.reachable = reachable
+        print(f"drive: {space.name} {'reachable again' if reachable else 'not reachable'}",
+              file=sys.stderr, flush=True)
+        self.invalidate([("/", space.name)], ["/"])
+
+    def apply(self, space: Space, answer: dict, at: float | None = None) -> None:
         """One ``changes`` answer: fetch the new text first, so a reader the
         invalidation sends back to the daemon finds it on disk, then update
         the manifest, then tell the kernel."""
@@ -233,21 +261,24 @@ class Sync:
         if answer.get("resync"):
             feed["resyncs"] += 1
             manifest = self.client.manifest(space.ref)
+            at = time.monotonic()
             entries = [entry_of_row(r) for r in manifest["entries"]]
             self._prefetch(space, [e for e in entries if e.is_text and not e.is_dir])
-            changes = self.names.reload(space, entries, manifest)
+            changes = self.names.reload(space, entries, manifest, at=at)
         else:
             wires = answer.get("entries") or []
             if not wires:
                 # No entry changed; the usage may have (a purge, a trim).
-                self.names.apply(space, [], int(answer.get("cursor") or 0), answer.get("usage"))
+                self.names.apply(space, [], int(answer.get("cursor") or 0), answer.get("usage"), at=at)
                 return
             fresh = [
                 w for w in wires
                 if not w.get("deleted") and w.get("kind") == "file" and w.get("is_text")
             ]
             self._prefetch_wires(space, fresh)
-            changes = self.names.apply(space, wires, int(answer.get("cursor") or 0), answer.get("usage"))
+            changes = self.names.apply(
+                space, wires, int(answer.get("cursor") or 0), answer.get("usage"), at=at,
+            )
         if not changes:
             return
         names, attrs = plan(space, changes)
@@ -326,7 +357,7 @@ def load_spaces(client: DriveClient) -> list[Space]:
     """Every space the computer's user reaches, with its whole manifest."""
     spaces = []
     for found in client.spaces():
-        space = Space(found["ref"], found.get("name") or found["ref"], found.get("id") or "")
+        space = Space(found["ref"], found.get("name") or found["ref"])
         manifest = client.manifest(space.ref)
         space.load((entry_of_row(r) for r in manifest["entries"]), int(manifest["cursor"]))
         space.limits = manifest.get("limits") or {}
