@@ -1450,36 +1450,43 @@ async def flag_sibling_restores_pending(
     *,
     except_workspace_id: str,
     expected_provider_ref: Optional[str],
+    start_claim: Optional[StartClaim] = None,
 ) -> int:
     """Raise the completeness flag on every other project of a machine being recreated.
 
     A recreate restores only the project that asked for it; the rest rejoin
     lazily, and until then an empty or stray folder of theirs on the new
-    sandbox reads to a sync as the user having deleted everything. Fenced by
-    the machine's ref, which is the identity the recreate replaces, so a
-    provisioner that already lost the race flags nothing.
+    sandbox reads to a sync as the user having deleted everything. Fenced as
+    the recreate's bind is: on the machine's ref, the identity the recreate
+    replaces, and on the start's claim, so a provisioner that already lost the
+    race, or a start the reaper took over, flags nothing. A rebuild that holds
+    no claim fences on the ref alone: its bind takes any running row with that
+    ref, and a start that defers hands the row back running on it.
     """
+    claim_guard = start_claim_fence("c") if start_claim is not None else "TRUE"
     async with _ws_cursor() as cur:
         await cur.execute(
-            """
+            f"""
             UPDATE workspaces w
-            SET files_restore_incomplete_at = %s
-            WHERE w.computer_id = %s
-              AND w.workspace_id <> %s
+            SET files_restore_incomplete_at = %(now)s
+            WHERE w.computer_id = %(computer_id)s
+              AND w.workspace_id <> %(except_workspace_id)s
               AND w.status <> 'deleted'
               AND w.files_restore_incomplete_at IS NULL
               AND EXISTS (
                   SELECT 1 FROM computers c
                   WHERE c.computer_id = w.computer_id
-                    AND c.provider_ref IS NOT DISTINCT FROM %s
+                    AND c.provider_ref IS NOT DISTINCT FROM %(expected_provider_ref)s
+                    AND {claim_guard}
               )
             """,
-            (
-                datetime.now(timezone.utc),
-                normalize_uuid(computer_id),
-                normalize_uuid(except_workspace_id),
-                expected_provider_ref,
-            ),
+            {
+                "now": datetime.now(timezone.utc),
+                "computer_id": normalize_uuid(computer_id),
+                "except_workspace_id": normalize_uuid(except_workspace_id),
+                "expected_provider_ref": expected_provider_ref,
+                "start_claim": start_claim,
+            },
         )
         return cur.rowcount
 

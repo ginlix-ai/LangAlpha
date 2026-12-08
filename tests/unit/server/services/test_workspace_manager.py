@@ -7060,6 +7060,59 @@ class TestPhase2PromotesOnlyItsOwnClaim:
         manager._publish_workspace_running_with_current_always_on.assert_not_awaited()
         assert machine.lazy_start_claim == "claim-of-the-replacement"
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("restarted", [True, False], ids=["restarted", "stopped"])
+    @patch(f"{_LIFECYCLE}.get_computer", new_callable=AsyncMock)
+    @cm_patch("db_get_workspace")
+    @cm_patch("SessionManager")
+    @cm_patch("update_workspace_activity")
+    @patch(f"{_LIFECYCLE}.update_workspace_status", new_callable=AsyncMock)
+    async def test_a_phase_2_whose_sandbox_a_stop_took_does_not_return_it(
+        self,
+        mock_status,
+        mock_activity,
+        mock_session_mgr,
+        mock_get_ws,
+        mock_get_computer,
+        restarted,
+    ):
+        """A stop keeps the session, and a restart on this worker puts a new
+        sandbox on it, while an older Phase 2 syncs. That Phase 2 never waited
+        on or restored what the session holds now, so it fails rather than
+        hand it back as ready, and starts nothing itself."""
+        from harness.core.sandbox.runtime import SandboxTransientError
+
+        manager = WorkspaceManager.get_instance(config=_make_config())
+        for name in (
+            "_sync_sandbox_assets", "_maybe_restore_files", "_apply_session_mcp",
+            "_apply_autostop_for_always_on", "_reconcile_skills",
+            "_ensure_project_attached", "_publish_workspace_running_with_current_always_on",
+        ):
+            setattr(manager, name, AsyncMock(return_value=None))
+        machine = manager._machine(_STUB_COMPUTER_ID)
+        ws_id = str(uuid.uuid4())
+        mock_get_ws.return_value = _make_workspace(workspace_id=ws_id, status="stopped")
+        mock_get_computer.return_value = {**_STUB_COMPUTER, "status": "stopped"}
+        session = _make_mock_session()
+        after_stop = _make_mock_session().sandbox if restarted else None
+
+        async def stop_meanwhile(**_k):
+            session.sandbox = after_stop
+
+        session.sandbox.ensure_sandbox_ready = AsyncMock(side_effect=stop_meanwhile)
+
+        async def promoted_restart(*_a, **_k):
+            machine.session = session
+            return session
+
+        manager._claim_and_restart = AsyncMock(side_effect=promoted_restart)
+
+        with _patch_resolve({**_STUB_COMPUTER, "status": "stopped"}):
+            with pytest.raises(SandboxTransientError, match="was stopped while"):
+                await manager.get_session_for_workspace(ws_id, user_id="user-1")
+
+        manager._claim_and_restart.assert_awaited_once()
+
 
 class TestRecoverSandboxEntitledTier:
     def setup_method(self):
@@ -8997,6 +9050,7 @@ class TestRestoreGuard:
             _STUB_COMPUTER_ID,
             except_workspace_id=ws_id,
             expected_provider_ref="sb-previous",
+            start_claim=None,
         )
 
     @pytest.mark.asyncio

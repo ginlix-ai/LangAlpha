@@ -183,6 +183,9 @@ class DockerRuntime(ExecSessionRuntime):
         self._host_port_map: dict[int, int] = host_port_map or {}
         self._port_map: dict[int, int] = {}  # agent port → container proxy port
         self._forwarder_pids: dict[int, str] = {}  # container proxy port → socat PID
+        # Counts the starts that reset those two maps, so a setup that outlived
+        # one knows its reservation is gone, whatever took the port since.
+        self._ports_generation = 0
         self._owner_id_cache: tuple[int, int] | None = None  # uid/gid inside the container
 
     # -- Properties --
@@ -214,6 +217,7 @@ class DockerRuntime(ExecSessionRuntime):
         self._host_port_map = _published_ports(info, self._proxy_ports)
         self._port_map.clear()
         self._forwarder_pids.clear()
+        self._ports_generation += 1
 
     async def stop(self, timeout: int = 60, *, force: bool = False) -> None:
         grace = 0 if force else timeout
@@ -395,6 +399,7 @@ class DockerRuntime(ExecSessionRuntime):
         # the same proxy port (multiple awaits follow).
         self._port_map[target_port] = proxy_port
         self._forwarder_pids[proxy_port] = ""  # mark in-progress
+        generation = self._ports_generation
 
         try:
             # Write a minimal Python TCP proxy as fallback when socat is unavailable
@@ -421,10 +426,14 @@ class DockerRuntime(ExecSessionRuntime):
                 f"echo {encoded_script} | base64 -d > {proxy_path}", timeout=5
             )
 
-            # Kill any stale forwarder on this proxy port (survives Python-side
-            # reconnects while the container stays running).
+            # Kill any stale forwarder on this proxy port: one a cancelled setup
+            # launched, or one from before a Python-side reconnect. By command
+            # line, since the image has no fuser; the bracket keeps the pattern
+            # from matching this shell's own.
             await self.exec(
-                f"fuser -k {proxy_port}/tcp 2>/dev/null || true", timeout=5
+                f"pkill -f 'TCP-LISTE[N]:{proxy_port},'; "
+                f"pkill -f '/tmp/\\.proxy_{proxy_port}\\.p[y]'; true",
+                timeout=5,
             )
 
             # Start socat forwarder; fall back to Python proxy if socat is not installed
@@ -449,10 +458,13 @@ class DockerRuntime(ExecSessionRuntime):
                 )
 
             self._forwarder_pids[proxy_port] = pid
-        except Exception:
-            # Roll back reservation so the port is available for retry
-            del self._port_map[target_port]
-            del self._forwarder_pids[proxy_port]
+        except BaseException:
+            # On a cancel too: a reservation left behind hands every later ask
+            # a port nothing listens on. Unless a start reset the maps, which
+            # took this one with them and may have let another take the port.
+            if self._ports_generation == generation:
+                del self._port_map[target_port]
+                del self._forwarder_pids[proxy_port]
             raise
 
         logger.info(
