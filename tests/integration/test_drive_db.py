@@ -132,7 +132,7 @@ async def test_the_sweep_takes_first_the_spaces_due_longest(space, db_conn):
     await save_text(space, "u.bin", "2")
     await make_due(db_conn, "u.bin", space)
     async with db_conn.cursor() as cur:
-        await cur.execute("INSERT INTO drive_spaces (kind) VALUES ('team') RETURNING space_id::text AS id")
+        await cur.execute("INSERT INTO drive_spaces (kind, org_id, team_id, folder) VALUES ('team', 'o', 't', 'team-t') RETURNING space_id::text AS id")
         other = (await cur.fetchone())["id"]
         try:
             await cur.execute(
@@ -410,7 +410,8 @@ async def test_a_purge_moves_the_cursor_with_nothing_to_list(space, announced):
     async with writes.locked(space.space_id, LIMITS) as tx:
         await trash_rows.trash(tx, "gone.bin", person_of(space), None, False)
     before = await reads.cursor(space.space_id)
-    assert await drive.purge(space) == 1
+    # ``purge`` takes the space as its caller reached it: their own, which they manage.
+    assert await drive.purge(dataclasses.replace(space, manager=True)) == 1
     found = await reads.changes(space.space_id, before)
     assert (found.entries, found.resync) == ([], False)
     assert found.cursor > before
