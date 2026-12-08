@@ -1,0 +1,325 @@
+"""The in-process Drive file tools across spaces: a person's own, their
+organization's and their teams', each as its folder under ``.agents/drive/``."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from harness.agent.tools.glob import create_glob_tool
+from harness.agent.tools.grep import create_grep_tool
+from harness.core.sandbox.drive_mount import DriveDisk
+from src.server.agent_files import drive as drive_route
+from src.server.agent_files.drive import DriveRefused, DriveRoute
+from src.server.database.drive.records import DriveError
+from tests.unit.server.agent_files.drive_fakes import NOTE, ROOT, USER, _entry, _sandbox, _tools
+
+
+class TestSpaces:
+    """Every space the user reaches shows as its folder: their own, their
+    organization's and their teams'."""
+
+    SPACES = [
+        SimpleNamespace(space_id="space-1", folder="personal"),
+        SimpleNamespace(space_id="space-org", folder="org"),
+        SimpleNamespace(space_id="space-team", folder="team-alpha"),
+    ]
+
+    @pytest.fixture
+    def spaces(self, fake, monkeypatch):
+        asked = []
+        fake.space_list = list(self.SPACES)
+        listed = fake.spaces
+
+        async def spaces(user_id):
+            asked.append(user_id)
+            return await listed(user_id)
+
+        monkeypatch.setattr(fake, "spaces", spaces)
+        return asked
+
+    @pytest.mark.asyncio
+    async def test_a_file_outside_every_space_folder_names_them_all(self, fake, run, spaces):
+        _, _, (_read, write, _edit) = _tools()
+        run("run-1")
+        out = await write.ainvoke({"file_path": ".agents/drive/team-beta/x.md", "content": "x"})
+        assert out == (
+            "ERROR: .agents/drive/team-beta/x.md is not a file in the Drive: its files go under "
+            ".agents/drive/personal/, .agents/drive/org/ or .agents/drive/team-alpha/."
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_save_reaches_the_space_its_folder_names_under_that_spaces_lock(
+        self, fake, run, spaces, monkeypatch
+    ):
+        saved, locked = [], []
+        write = fake.write
+
+        async def write_in(space, path, data, **kw):
+            saved.append(space.space_id)
+            return await write(space, path, data, **kw)
+
+        real_lock = drive_route.path_write_lock
+
+        def lock(scope, key):
+            locked.append((scope, key))
+            return real_lock(scope, key)
+
+        monkeypatch.setattr(fake, "write", write_in)
+        monkeypatch.setattr(drive_route, "path_write_lock", lock)
+        _, _, (_read, write_tool, _edit) = _tools()
+        run("run-1")
+        await write_tool.ainvoke({"file_path": ".agents/drive/team-alpha/Notes.md", "content": "x"})
+        await write_tool.ainvoke({"file_path": NOTE, "content": "y"})
+        assert saved == ["space-team", "space-1"]
+        # Per space, since a team's members write one.
+        assert locked == [("drive:space-team", "notes.md"), ("drive:space-1", "notes/a.md")]
+        assert spaces == [], "a save reaches its space alone, never listing the rest"
+        assert fake.reached == ["team-alpha", "personal"]
+
+    @pytest.mark.asyncio
+    async def test_a_team_left_mid_turn_is_refused_at_the_next_call(self, fake, run, spaces):
+        """Each call reaches its space again, as every other surface does, so
+        a person taken off a team keeps nothing of it for the rest of the turn."""
+        _, _, (read, write, _edit) = _tools()
+        run("run-1")
+        team_file = ".agents/drive/team-alpha/x.md"
+        await write.ainvoke({"file_path": team_file, "content": "x"})
+        fake.space_list = [s for s in fake.space_list if s.folder != "team-alpha"]
+        out = await write.ainvoke({"file_path": team_file, "content": "y"})
+        assert out.startswith(f"ERROR: {team_file} is not a file in the Drive")
+        assert await read.ainvoke({"file_path": team_file}) == f"ERROR: File not found: {team_file}"
+        assert fake.files == {"x.md": b"x"}
+
+    @pytest.mark.asyncio
+    async def test_a_personal_call_reads_no_list_of_spaces(self, fake, run, monkeypatch):
+        """Their own space is reached without the account, so an account
+        that cannot be read leaves personal files working."""
+
+        async def down(user_id):
+            raise DriveError("unavailable", "The account could not be read")
+
+        monkeypatch.setattr(fake, "spaces", down)
+        backend, _, (read, write, edit) = _tools()
+        run("run-1")
+        assert "Saved" in await write.ainvoke({"file_path": NOTE, "content": "one"})
+        assert "Edited" in await edit.ainvoke(
+            {"file_path": NOTE, "old_string": "one", "new_string": "two"}
+        )
+        assert "two" in await read.ainvoke({"file_path": NOTE})
+        globbed = await create_glob_tool(backend).ainvoke({"pattern": ".agents/drive/personal/**/*.md"})
+        assert globbed.splitlines()[1:] == [f"/{NOTE}"]
+        # A folder that is no space is still refused, naming the user's own.
+        out = await write.ainvoke({"file_path": ".agents/drive/elsewhere/x.md", "content": "x"})
+        assert out.endswith("its files go under .agents/drive/personal/.")
+
+    @pytest.mark.asyncio
+    async def test_the_drives_own_folder_lists_every_space(self, fake, run, spaces, monkeypatch):
+        held = {"space-1": {"a.md": b"a"}, "space-team": {"b.md": b"b"}}
+
+        async def tree(space, path=""):
+            return [_entry(p, d) for p, d in held.get(space.space_id, {}).items()]
+
+        monkeypatch.setattr(fake, "tree", tree)
+        backend, _, _ = _tools()
+        run("run-1")
+        globbed = await create_glob_tool(backend).ainvoke({"pattern": ".agents/drive/**/*.md"})
+        assert sorted(globbed.splitlines()[1:]) == [
+            "/.agents/drive/personal/a.md",
+            "/.agents/drive/team-alpha/b.md",
+        ]
+
+        # Each listing asks the account again, so a team joined since shows.
+        fake.space_list.append(SimpleNamespace(space_id="space-new", folder="team-new"))
+        held["space-new"] = {"c.md": b"c"}
+        globbed = await create_glob_tool(backend).ainvoke({"pattern": ".agents/drive/**/*.md"})
+        assert "/.agents/drive/team-new/c.md" in globbed.splitlines()
+        assert spaces == [USER, USER]
+
+    @pytest.mark.asyncio
+    async def test_a_head_read_before_a_teams_rename_conditions_the_save_after(
+        self, fake, run, spaces
+    ):
+        _, _, (read, write, _edit) = _tools()
+        fake.files["x.md"] = b"first\n"
+        run("run-1")
+        await read.ainvoke({"file_path": ".agents/drive/team-alpha/x.md"})
+        fake.space_list[2] = SimpleNamespace(space_id="space-team", folder="team-beta")
+
+        await write.ainvoke({"file_path": ".agents/drive/team-beta/x.md", "content": "second\n"})
+
+        assert fake.writes[0]["if_match"] == hashlib.sha256(b"first\n").hexdigest()
+
+    @pytest.mark.asyncio
+    async def test_a_copy_by_la_names_a_space_other_than_the_users_own(self, fake, run, spaces):
+        sandbox = _sandbox()
+        sandbox.sandbox.drive.on_disk = AsyncMock(return_value=DriveDisk.UNAVAILABLE)
+        prefix = f"{ROOT}/.agents/drive/"
+        route = DriveRoute(service=fake, user_id=USER, sandbox_backend=sandbox, root_prefix=prefix)
+        fake.files["data/x.bin"] = b"\x00\x01\x02"
+        run("run-1")
+        with pytest.raises(DriveRefused) as refused:
+            await route.aread_text(f"{prefix}team-alpha/data/x.bin")
+        assert str(refused.value).endswith(
+            "Copy it into the workspace with `la drive get data/x.bin --space team-alpha`, "
+            "then open it with code."
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_copy_by_la_quotes_a_name_a_shell_would_split(self, fake, run, spaces):
+        sandbox = _sandbox()
+        sandbox.sandbox.drive.on_disk = AsyncMock(return_value=DriveDisk.UNAVAILABLE)
+        prefix = f"{ROOT}/.agents/drive/"
+        route = DriveRoute(service=fake, user_id=USER, sandbox_backend=sandbox, root_prefix=prefix)
+        fake.files["data/Quarterly notes.bin"] = b"\x00\x01\x02"
+        run("run-1")
+        with pytest.raises(DriveRefused) as refused:
+            await route.aread_text(f"{prefix}team-alpha/data/Quarterly notes.bin")
+        assert "`la drive get 'data/Quarterly notes.bin' --space team-alpha`" in str(refused.value)
+
+    @pytest.mark.asyncio
+    async def test_a_write_in_a_shared_space_saves_as_one_in_the_personal_space_does(
+        self, fake, run, spaces
+    ):
+        """A file the run never read is written as asked, and one it read is
+        saved only over what it read: the same rule in every space."""
+        _, _, (read, write, _edit) = _tools()
+        team_file = ".agents/drive/team-alpha/x.md"
+        fake.files["x.md"] = b"a colleague's\n"
+        run("run-1")
+        assert "Saved" in await write.ainvoke({"file_path": team_file, "content": "mine\n"})
+        assert fake.writes[-1]["if_match"] is None
+
+        fake.files["x.md"] = b"a colleague's again\n"
+        await read.ainvoke({"file_path": team_file})
+        assert "Saved" in await write.ainvoke({"file_path": team_file, "content": "mine\n"})
+        assert fake.writes[-1]["if_match"] == hashlib.sha256(b"a colleague's again\n").hexdigest()
+
+    @pytest.mark.asyncio
+    async def test_grep_pages_follow_path_order_across_spaces_whose_names_start_alike(
+        self, fake, run, spaces
+    ):
+        """`team-alpha-research/` sorts before `team-alpha/` in a path, though
+        after it as a name: a page cut in name order repeats one file and
+        never shows the other."""
+        fake.space_list.append(SimpleNamespace(space_id="space-r", folder="team-alpha-research"))
+        fake.files["a.md"] = b"ZEPH\n"
+        backend, _, _ = _tools()
+        grep = create_grep_tool(backend)
+        run("run-1")
+        pages = [
+            (await grep.ainvoke(
+                {"pattern": "ZEPH", "path": ".agents/drive", "head_limit": 1, "offset": at}
+            )).splitlines()[1:]
+            for at in range(4)
+        ]
+        assert pages == [
+            ["/.agents/drive/org/a.md"],
+            ["/.agents/drive/personal/a.md"],
+            ["/.agents/drive/team-alpha-research/a.md"],
+            ["/.agents/drive/team-alpha/a.md"],
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_memo_refused_in_a_shared_space_is_checked_out_there(
+        self, fake, run, spaces, monkeypatch
+    ):
+        async def refuse(*_a, **_k):
+            raise DriveError("checkout_required", "x", {"path": "notes/a.md", "last_change": None})
+
+        monkeypatch.setattr(fake, "write", refuse)
+        _, _, (_read, write, _edit) = _tools()
+        run("run-1")
+        out = await write.ainvoke({"file_path": ".agents/drive/org/notes/a.md", "content": "x"})
+        assert out == (
+            "ERROR: .agents/drive/org/notes/a.md was not saved: it is a memo, which you check out "
+            "before changing. Run la drive checkout notes/a.md '<what you are changing and why>' "
+            "--space org, then make this call again."
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_full_shared_space_says_its_storage_may_be_shared(
+        self, fake, run, spaces, monkeypatch
+    ):
+        async def refuse(*_a, **_k):
+            raise DriveError("over_quota", "full")
+
+        monkeypatch.setattr(fake, "write", refuse)
+        _, _, (_read, write, _edit) = _tools()
+        run("run-1")
+        team_file = ".agents/drive/team-alpha/x.md"
+        out = await write.ainvoke({"file_path": team_file, "content": "x"})
+        assert out == (
+            f"ERROR: {team_file} was not saved: this space is full, and it may share its "
+            "storage with the organization's other spaces. Tell the user; room comes back when "
+            "files in it, or in the spaces it shares storage with, are deleted."
+        )
+        # The personal space keeps its own words.
+        assert "they can delete files or clear a file's earlier versions" in (
+            await write.ainvoke({"file_path": NOTE, "content": "x"})
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("error", "shared_words", "personal_words"),
+        [
+            (
+                DriveError("too_many_entries", "A space holds at most 5 files and folders"),
+                "a team's admins can empty a team space's trash, and items leave the "
+                "organization's trash when their time there ends.",
+                "they can empty its trash or remove files.",
+            ),
+            (
+                DriveError("too_large", "A file is at most 50 MB"),
+                "or `la drive put --space team-alpha`.",
+                "or `la drive put`.",
+            ),
+        ],
+    )
+    async def test_a_shared_space_refusal_names_what_works_there(
+        self, fake, run, spaces, monkeypatch, error, shared_words, personal_words
+    ):
+        """A member empties no trash in a shared space, and ``la drive put``
+        without ``--space`` would save into the personal one."""
+
+        async def refuse(*_a, **_k):
+            raise error
+
+        monkeypatch.setattr(fake, "write", refuse)
+        _, _, (_read, write, _edit) = _tools()
+        run("run-1")
+        out = await write.ainvoke({"file_path": ".agents/drive/team-alpha/x.md", "content": "x"})
+        assert out.endswith(shared_words)
+        assert (await write.ainvoke({"file_path": NOTE, "content": "x"})).endswith(personal_words)
+
+    @pytest.mark.asyncio
+    async def test_the_drives_own_folder_reads_one_space_at_a_time(
+        self, fake, run, spaces, monkeypatch
+    ):
+        """Each read holds a database connection; a Glob from the Drive's
+        root never holds one per space at once."""
+        held = {"space-1": {"a.md": b"a"}, "space-org": {"b.md": b"b"}, "space-team": {"c.md": b"c"}}
+        open_, most = 0, 0
+
+        async def tree(space, path=""):
+            nonlocal open_, most
+            open_ += 1
+            most = max(most, open_)
+            await asyncio.sleep(0)
+            open_ -= 1
+            return [_entry(p, d) for p, d in held[space.space_id].items()]
+
+        monkeypatch.setattr(fake, "tree", tree)
+        backend, _, _ = _tools()
+        run("run-1")
+        globbed = await create_glob_tool(backend).ainvoke({"pattern": ".agents/drive/**/*.md"})
+        assert sorted(globbed.splitlines()[1:]) == [
+            "/.agents/drive/org/b.md",
+            "/.agents/drive/personal/a.md",
+            "/.agents/drive/team-alpha/c.md",
+        ]
+        assert most == 1

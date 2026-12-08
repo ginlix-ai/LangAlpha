@@ -74,7 +74,7 @@ def test_a_name_that_is_not_utf8_is_refused_before_the_server(tmp_path):
     from harness.core.sandbox.livefs_runtime.drive_names import Names
     from harness.core.sandbox.livefs_runtime.drive_tree import Space
 
-    names = Names([Space("personal", "personal", "s1")], threading.Lock())
+    names = Names([Space("personal", "personal")], threading.Lock())
     with pytest.raises(OSError) as raised:
         names.resolve("/personal/bad-\udcff.txt")
     assert raised.value.errno == errno.EINVAL

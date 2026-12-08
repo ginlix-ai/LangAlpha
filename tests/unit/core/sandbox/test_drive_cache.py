@@ -244,7 +244,7 @@ def test_readers_hold_the_version_they_are_on(tmp_path, monkeypatch):
         def forget(self, path):
             forgot.append(path)
 
-    space = Space("personal", "personal", "s1")
+    space = Space("personal", "personal")
     reads = Reads(cache, None, None, Remember(), Counter(), fetcher, caller=lambda: 4242)
     clock = {"t": 1000.0}
     monkeypatch.setattr(drive_holds.time, "monotonic", lambda: clock["t"])
@@ -280,7 +280,7 @@ def test_a_reader_gets_the_file_it_opened_or_an_error(tmp_path, monkeypatch, the
     v1 = os.urandom(8 * MiB)
     sha1 = source.add(v1)
     fetcher = Fetcher(cache, source, Counter(), connections=2)
-    space = Space("personal", "personal", "s1")
+    space = Space("personal", "personal")
     reads = Reads(cache, None, None, Effects(), Counter(), fetcher, caller=lambda: 4242)
     monkeypatch.setattr(drive_holds.time, "monotonic", lambda: 1000.0)
     key = "/personal/big.bin"
@@ -483,7 +483,7 @@ def test_a_digest_that_is_not_one_never_becomes_a_path(tmp_path, sha):
             cache.item_for(sha, 9)
     reads = Reads(cache, None, None, Effects(), Counter())
     with pytest.raises(OSError) as raised:
-        reads.read_version(Space("personal", "personal", "s1"), entry, 9, 0)
+        reads.read_version(Space("personal", "personal"), entry, 9, 0)
     assert raised.value.errno == errno.EIO
     assert os.listdir(cache.partials) == []
 
@@ -497,7 +497,7 @@ def test_a_reader_still_holding_the_file_open_keeps_its_hold(tmp_path, monkeypat
     v1, v2 = os.urandom(8 * MiB), os.urandom(8 * MiB)
     sha1, sha2 = source.add(v1), source.add(v2)
     fetcher = Fetcher(cache, source, Counter(), connections=2)
-    space = Space("personal", "personal", "s1")
+    space = Space("personal", "personal")
     reads = Reads(cache, None, None, Effects(), Counter(), fetcher, caller=lambda: 4242, root="/mnt/drive")
     clock = {"t": 1000.0}
     monkeypatch.setattr(drive_holds.time, "monotonic", lambda: clock["t"])
@@ -544,7 +544,7 @@ def test_a_read_naming_no_path_never_answers_another_files_bytes(tmp_path, monke
     v1, v2 = os.urandom(8 * MiB), os.urandom(8 * MiB)
     sha1, sha2 = source.add(v1), source.add(v2)
     fetcher = Fetcher(cache, source, Counter(), connections=2)
-    space = Space("personal", "personal", "s1")
+    space = Space("personal", "personal")
     reads = Reads(cache, None, None, Effects(), Counter(), fetcher, caller=lambda: 4242)
     monkeypatch.setattr(drive_holds, "_proc", lambda pid: (pid, 1))
     small = Entry(id="a", path="a.txt", kind="file", size=3, sha256=None, is_text=True, mtime_ns=0, seq=1)
@@ -636,7 +636,7 @@ def test_a_hold_that_showed_the_old_size_ends_with_a_forget(monkeypatch):
             forgot.append(path)
 
     holds = drive_holds.Holds(Recorded(), Counter())
-    space = Space("personal", "personal", "s1")
+    space = Space("personal", "personal")
     old, new = _entry("a" * 64, 8 * MiB), _entry("b" * 64, 9 * MiB)
     holds.resolve(space, "/personal/big.bin", old, 4242, large=True)
     assert holds.shown(space, new) is old
@@ -648,7 +648,7 @@ def test_a_hold_that_showed_the_old_size_ends_with_a_forget(monkeypatch):
 def test_an_extension_a_folder_carries_is_not_ignored_whole():
     """``*.csv`` would hide a folder named ``reports.csv`` from a search too:
     where a folder carries the extension, the binary files go by path."""
-    space = Space("personal", "personal", "s1")
+    space = Space("personal", "personal")
     space.load([
         Entry(id="b", path="data.csv", kind="file", size=9, sha256="a" * 64, is_text=False, mtime_ns=0, seq=1),
         Entry(id="d", path="reports.csv", kind="folder", size=0, sha256=None, is_text=False, mtime_ns=0, seq=1),
@@ -707,7 +707,7 @@ def test_a_fresh_link_is_not_the_old_one_when_the_shared_refresh_failed():
             return {"via": "link", "url": "http://store/new", "expires_in": 900}
 
     source = drive_source.Source(Client(), Counter())
-    space = Space("personal", "personal", "s1")
+    space = Space("personal", "personal")
     old = {"via": "link", "url": "http://store/old", "expires_in": 900}
     source._answers[(space.ref, "a" * 64)] = (old, float("inf"))
     first = threading.Thread(target=lambda: pytest.raises(OSError, source.where, space, "a" * 64, fresh=True))
@@ -723,7 +723,7 @@ def test_a_fresh_link_is_not_the_old_one_when_the_shared_refresh_failed():
 
 
 def test_a_feed_answer_older_than_a_delete_here_does_not_bring_the_file_back():
-    space = Space("personal", "personal", "s1")
+    space = Space("personal", "personal")
     space.load([Entry(id="e1", path="a.txt", kind="file", size=1, sha256="a" * 64, is_text=True, mtime_ns=0,
                       seq=5)], 5)
     space.drop("e1", 10)  # removed here; the server's answer named cursor 10
@@ -736,7 +736,7 @@ def test_a_feed_answer_older_than_a_delete_here_does_not_bring_the_file_back():
 def test_a_delete_answered_after_a_newer_version_arrived_keeps_it():
     """The feed brought a version newer than the delete before its answer
     was committed here: the newer one stays."""
-    space = Space("personal", "personal", "s1")
+    space = Space("personal", "personal")
     space.load([Entry(id="e1", path="a.txt", kind="file", size=1, sha256="a" * 64, is_text=True, mtime_ns=0,
                       seq=12)], 12)
     assert space.drop("e1", 10) is None and space.get("a.txt") is not None
@@ -751,8 +751,8 @@ def test_a_cursor_only_batch_brings_the_usage_statfs_reads():
     taken = []
     sync = object.__new__(Sync)
     sync.state = {"feed": {}}
-    sync.names = SimpleNamespace(apply=lambda *a: taken.append(a))
-    space = Space("personal", "personal", "s1")
+    sync.names = SimpleNamespace(apply=lambda *a, at=None: taken.append(a))
+    space = Space("personal", "personal")
     sync.apply(space, {"entries": [], "cursor": 9, "resync": False, "usage": {"bytes": 1}})
     assert taken == [(space, [], 9, {"bytes": 1})]
 
@@ -768,9 +768,70 @@ def test_a_cursor_only_batch_brings_the_usage_statfs_reads():
     ids=["nothing known yet", "no cap on bytes", "an allowance of nothing", "a cap partly used"],
 )
 def test_statfs_reads_an_allowance_of_nothing_as_a_full_drive(usage, blocks, files):
-    fs = object.__new__(DriveFS)
-    fs.counts = Counter()
-    fs.names = SimpleNamespace(spaces={"personal": SimpleNamespace(usage=usage)})
+    fs = _statfs_over({"personal": usage})
     found = fs.statfs("/")
     assert (found["f_blocks"], found["f_files"]) == (blocks, files)
     assert found["f_bavail"] == max(blocks - int(usage.get("bytes") or 0) // 4096, 0)
+
+
+def _statfs_over(usages: dict[str, dict]) -> DriveFS:
+    from harness.core.sandbox.livefs_runtime.drive_names import Names
+
+    spaces = []
+    for i, (folder, usage) in enumerate(usages.items()):
+        space = Space(f"id-{i}", folder)
+        space.usage = usage
+        spaces.append(space)
+    fs = object.__new__(DriveFS)
+    fs.counts = Counter()
+    fs.names = Names(spaces, threading.Lock())
+    return fs
+
+
+def test_statfs_answers_for_the_space_asked_about_and_its_organizations_pool():
+    """Each space has its own allowance; a team's is the organization's, so
+    its room is what every space of the organization left of it, as the
+    server counts it before a save, not that one space's bytes."""
+    fs = _statfs_over({
+        "personal": {"max_bytes": 8 * 4096, "bytes": 4096},
+        "team-a": {"max_bytes": 100 * 4096, "bytes": 4096, "pool_bytes": 90 * 4096},
+    })
+    assert fs.statfs("/")["f_bavail"] == 7
+    assert fs.statfs("/personal/x.md")["f_bavail"] == 7
+    assert fs.statfs("/team-a")["f_bavail"] == 10
+    assert fs.statfs("/team-a/notes/x.md")["f_bavail"] == 10
+
+
+def test_room_made_in_one_shared_space_shows_in_the_others():
+    """Only the space that changed is told the organization's new total, so
+    a space nobody saves to takes it from that one; a personal space counts
+    its own bytes and keeps them."""
+    fs = _statfs_over({
+        "personal": {"max_bytes": 8 * 4096, "bytes": 4096},
+        "org": {"max_bytes": 100 * 4096, "bytes": 0, "pool_bytes": 100 * 4096},
+        "team-a": {"max_bytes": 100 * 4096, "bytes": 100 * 4096, "pool_bytes": 100 * 4096},
+    })
+    assert fs.statfs("/org")["f_bavail"] == 0
+    team = fs.names.spaces["team-a"]
+    fs.names.apply(team, [], 5, {"max_bytes": 100 * 4096, "bytes": 0, "pool_bytes": 0})
+    assert fs.statfs("/org")["f_bavail"] == 100
+    assert fs.statfs("/personal")["f_bavail"] == 7
+
+
+def test_an_older_answer_applied_late_leaves_the_newer_pool_figure():
+    """Each space's feed fetches text before it applies an answer, so an
+    answer read first can land last; the pool keeps the figure read last
+    while the late space still takes its own bytes."""
+    fs = _statfs_over({
+        "org": {"max_bytes": 100 * 4096, "bytes": 0, "pool_bytes": 0},
+        "team-a": {"max_bytes": 100 * 4096, "bytes": 0, "pool_bytes": 0},
+    })
+    org, team = fs.names.spaces["org"], fs.names.spaces["team-a"]
+    fs.names.apply(team, [], 5, {"max_bytes": 100 * 4096, "bytes": 4096, "pool_bytes": 4096}, at=20.0)
+    fs.names.apply(org, [], 5, {"max_bytes": 100 * 4096, "bytes": 8192, "pool_bytes": 8192}, at=10.0)
+    assert org.usage["pool_bytes"] == 4096
+    assert team.usage["pool_bytes"] == 4096
+    assert org.usage["bytes"] == 8192
+    fs.names.apply(org, [], 6, {"max_bytes": 100 * 4096, "bytes": 0, "pool_bytes": 0}, at=30.0)
+    assert org.usage["pool_bytes"] == 0
+    assert team.usage["pool_bytes"] == 0
