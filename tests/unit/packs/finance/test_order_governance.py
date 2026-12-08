@@ -81,6 +81,7 @@ class _FakeLedger:
         self.refused: list[tuple[str, str]] = []
         self.consumed: list[str] = []
         self.completed: list[tuple[str, ToolMessage]] = []
+        self.declined: list[tuple[str, ...]] = []
         self.proposed_args: list[dict] = []
         self.note: str | None = None
         self._n = 0
@@ -127,8 +128,9 @@ class _FakeLedger:
         self.status[attempt_id] = "submitting"
         return ExecutionGrant(token=f"{attempt_id}.9999.sig")
 
-    async def complete(self, attempt_id, result) -> Settled:
+    async def complete(self, attempt_id, result, declined=()) -> Settled:
         self.completed.append((attempt_id, result))
+        self.declined.append(tuple(declined))
         self.status[attempt_id] = "failed" if result.status == "error" else "submitted"
         return Settled(self._receipt(attempt_id), self.note)
 
@@ -208,6 +210,27 @@ async def test_approved_order_runs_exactly_once(monkeypatch):
     assert execution_token.get() is None
     assert result.artifact[RECEIPT_KEY]["outcome"]["status"] == "submitted"
     assert result.artifact["direct_mcp"]["tool"] == "sim_trade_input_order"
+
+
+@pytest.mark.asyncio
+async def test_the_vendors_questions_reach_the_ledger(monkeypatch):
+    """A question the call declined is how the ledger tells a vendor that ran
+    nothing from one that may hold the order."""
+    from harness.agent.middleware.direct_mcp import vendor_questions
+
+    ledger = _FakeLedger()
+    mw = OrderGovernanceMiddleware(ledger, [_tool()])
+    _answer(monkeypatch, {"order_decisions": {"att-1": {"type": "approve"}}})
+    await mw.aafter_model(_state(), None)
+
+    async def _asked(request):
+        vendor_questions.get().declined.append("Price far from market, continue?")
+        return ToolMessage(content="Error: declined", tool_call_id="call-1", status="error")
+
+    await mw.awrap_tool_call(_Request(), _asked)
+
+    assert ledger.declined == [("Price far from market, continue?",)]
+    assert vendor_questions.get() is None
 
 
 @pytest.mark.asyncio

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from langchain.agents.middleware import AgentMiddleware
@@ -39,6 +40,38 @@ METADATA_KEY = "direct_mcp"
 # guard that sets it and the server that reads it, so neither imports the other.
 execution_token: ContextVar[str | None] = ContextVar(
     "order_execution_token", default=None
+)
+
+
+@dataclass
+class VendorQuestions:
+    """What the vendor asked during one direct call, and how each was answered.
+
+    A guard sets one around a call it let through, beside ``execution_token``,
+    and its ``answer`` is the guard's rule for that call: the content to
+    accept a question with, or None to decline it. This one declines
+    everything; a product area that knows what its vendors ask subclasses it.
+    Mutated, never replaced, by whoever answers: the MCP client runs a
+    question's handler in a copy of the sender's context, so only a change to
+    this shared object reaches the guard that settles the call.
+    """
+
+    confirmed: list[str] = field(default_factory=list)
+    declined: list[str] = field(default_factory=list)
+
+    def answer(
+        self, message: str, schema: Mapping[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """The content to accept a question with, or None to decline it.
+
+        ``schema`` is a form's requested schema, None for a question that
+        sends the user to a link instead.
+        """
+        return None
+
+
+vendor_questions: ContextVar[VendorQuestions | None] = ContextVar(
+    "order_vendor_questions", default=None
 )
 
 

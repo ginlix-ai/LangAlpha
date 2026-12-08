@@ -9,6 +9,7 @@ binding and carries nothing but the ids that scope its writes.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import Any, Mapping
 
 from langchain_core.messages import ToolMessage
@@ -265,12 +266,18 @@ class OrderAttemptLedger:
             )
         return ExecutionGrant(token=token)
 
-    async def complete(self, attempt_id: str, result: ToolMessage) -> Settled:
+    async def complete(
+        self, attempt_id: str, result: ToolMessage, declined: Sequence[str] = ()
+    ) -> Settled:
         try:
             row = await get_attempt(attempt_id)
             if row is None:
                 return Settled()
-            outcome = self._outcome(row, result)
+            outcome = (
+                _declined_question(declined)
+                if declined and getattr(result, "status", None) == "error"
+                else self._outcome(row, result)
+            )
             if _lost_after_dispatch(row, outcome):
                 outcome = outcome.model_copy(
                     update={"status": AttemptStatus.UNKNOWN}
@@ -349,6 +356,27 @@ class OrderAttemptLedger:
                 exc_info=True,
             )
             return OrderOutcome(status=AttemptStatus.UNKNOWN)
+
+
+def _declined_question(declined: Sequence[str]) -> OrderOutcome:
+    """A call the vendor refused after asking something it was told no to.
+
+    The vendor runs nothing it is told no about, so the order did not reach
+    the market, and filing it as unknown would hand the sweep a row it can
+    only match against an order the user placed themselves.
+    """
+    return OrderOutcome(
+        status=AttemptStatus.REFUSED,
+        failure=Failure(
+            kind="policy",
+            code="vendor_question_declined",
+            message=(
+                "the brokerage asked something mid-order that the user's approval "
+                f"did not cover ({declined[0]!r}); it was answered no, so the order "
+                "was not placed. Ask the user how to proceed."
+            ),
+        ),
+    )
 
 
 def _lost_after_dispatch(row: Mapping[str, Any], outcome: OrderOutcome) -> bool:

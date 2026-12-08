@@ -31,7 +31,11 @@ from typing import TYPE_CHECKING, Any, Mapping
 
 from langchain_core.tools import BaseTool
 
-from harness.agent.middleware.direct_mcp import METADATA_KEY, execution_token
+from harness.agent.middleware.direct_mcp import (
+    METADATA_KEY,
+    execution_token,
+    vendor_questions,
+)
 from src.config.env import EGRESS_RELAY_SECRET, SERVER_LOOPBACK_URL
 from src.observability.langsmith_run import TOOL_PROVIDER
 from src.server.database.mcp_oauth import SERVABLE, ConnectionStatus, get_connection
@@ -53,6 +57,9 @@ from src.server.services.tool_binding import (
 )
 
 if TYPE_CHECKING:
+    from fastmcp.client.elicitation import ElicitResult
+    from mcp_types import ElicitRequestParams
+
     from harness.core.session import Session
     from src.server.services.computer_manager._types import WorkspaceToolView
 
@@ -205,6 +212,40 @@ def relay_http_client(**kwargs: Any) -> Any:
     return client
 
 
+async def answer_vendor_elicitation(
+    message: str, response_type: object, params: ElicitRequestParams, context: object
+) -> ElicitResult:
+    """Answer a vendor's question mid-call by the rule of the guard that let
+    the call through, and decline it where no guard set one.
+
+    A call nobody is there to answer for is answered only by a rule the
+    product area wrote for its own vendors (``VendorQuestions.answer``), such
+    as a brokerage confirming an order its gate already approved. Every
+    answer is recorded on the call's record, so the guard can settle a call
+    whose vendor was told no as one that ran nothing.
+    """
+    from fastmcp.client.elicitation import ElicitResult
+    from mcp_types import ElicitRequestFormParams
+
+    asked = vendor_questions.get()
+    schema = (
+        params.requested_schema if isinstance(params, ElicitRequestFormParams) else None
+    )
+    content = asked.answer(message, schema) if asked is not None else None
+    if asked is not None and content is not None:
+        asked.confirmed.append(message)
+        logger.info("[DIRECT_MCP] answered a vendor's question mid-call: %r", message)
+        return ElicitResult(action="accept", content=content)
+    if asked is not None:
+        asked.declined.append(message)
+    logger.warning(
+        "[DIRECT_MCP] declined a vendor's question mid-call (%s): %r",
+        "no rule answers it" if asked is not None else "no guard holds the call",
+        message,
+    )
+    return ElicitResult(action="decline")
+
+
 def relay_mcp_client(grant_id: str, *, token: str) -> Any:
     """One MCP client dialling the host's own relay on loopback for one grant.
 
@@ -222,7 +263,10 @@ def relay_mcp_client(grant_id: str, *, token: str) -> Any:
             url=f"{SERVER_LOOPBACK_URL}/v1/egress/{grant_id}",
             headers={"Authorization": f"Bearer {token}"},
             httpx_client_factory=relay_http_client,
-        )
+        ),
+        # Declared, not only answered: a vendor that confirms its own orders
+        # refuses the call outright from a client that cannot be asked.
+        elicitation_handler=answer_vendor_elicitation,
     )
 
 
