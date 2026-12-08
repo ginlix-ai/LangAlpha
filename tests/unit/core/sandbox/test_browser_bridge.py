@@ -3407,7 +3407,7 @@ def test_the_tabs_are_read_only_once_no_command_runs_and_on_a_browser_that_is_up
     assert ran == []
     monkeypatch.setattr(care.Look, "live", lambda self: True)
     assert tabs._read_tabs()
-    assert ran == [("tab", "list")]
+    assert ran == [tabs._TAB_LIST]
 
     def fails(self, h, *args, timeout):
         raise subprocess.TimeoutExpired(args, timeout)
@@ -3498,6 +3498,99 @@ def test_tabs_that_never_keep_still_are_read_once_the_settle_window_s_longest_ha
         tabs._follow(Endless())
     assert len(reads) == 1
     assert tabs._SETTLE_MAX_S <= reads[0] < tabs._SETTLE_MAX_S + tabs._SETTLE_S
+
+
+_HEADED = Launch("", "standard", screen=True, display=":7")
+_DEVTOOLS = "ws://127.0.0.1:41234/devtools/browser/abc"
+
+
+def _engine_lists(monkeypatch, active: str, *targets: str) -> list[tuple[str, ...]]:
+    """The engine's commands, its tab list naming *targets* as t1, t2, … with
+    *active* the one its commands act on."""
+    listed = [
+        {"tabId": f"t{n}", "targetId": target, "type": "page", "active": target == active}
+        for n, target in enumerate(targets, 1)
+    ]
+    ran: list[tuple[str, ...]] = []
+
+    def run(self, h, *args, timeout):
+        ran.append(args)
+        return json.dumps({"data": {"tabs": listed}}) if args == tabs._TAB_LIST else ""
+
+    monkeypatch.setattr(Launch, "run", run)
+    return ran
+
+
+def test_the_engine_moves_to_the_tab_chrome_shows(monkeypatch):
+    """A headed Chrome paints only the tab it shows. The engine takes a
+    background tab a person's ctrl-click opened, and falls to the next in its
+    own list when a window closes, so it would stream a picture that no longer
+    changes and a navigation would land on a tab no one sees."""
+    ran = _engine_lists(monkeypatch, "T3", "T1", "T2", "T3")
+    looks = {"T1": (True, True), "T2": (False, False), "T3": (False, False)}
+    monkeypatch.setattr(tabs, "look", lambda address, target: looks[target])
+    assert tabs.align(_HEADED, host.current(), _DEVTOOLS, 1)
+    assert ran == [tabs._TAB_LIST, ("tab", "t1")]
+
+
+def test_the_engine_stays_on_a_tab_chrome_shows(monkeypatch):
+    looks = {"T1": (True, False), "T2": (True, True), "T3": None, "T4": (False, False)}
+    monkeypatch.setattr(tabs, "look", lambda address, target: looks[target])
+
+    def pick(active: str | None) -> str | None:
+        return tabs.shown_tab(_DEVTOOLS, list(looks), active)
+
+    # The shown tab of the window with focus, wherever the engine is.
+    assert pick("T4") == "T2"
+    assert pick(None) == "T2"
+    # A page that says it has focus beside the real one leaves the engine where
+    # it is, unless it is on one of the two.
+    looks["T4"] = (True, True)
+    assert pick("T1") is None
+    assert pick("T4") == "T4"
+    # No window with focus: the one tab shown, or none when each window shows one.
+    looks.update(T2=(True, False), T4=(False, False))
+    assert pick("T1") == "T1"
+    assert pick("T4") is None
+    looks["T2"] = (False, False)
+    assert pick("T4") == "T1"
+    # A tab that does not answer, its renderer gone or a dialog up, is not shown.
+    looks["T1"] = None
+    assert pick("T4") is None
+
+
+@pytest.mark.parametrize(
+    "record",
+    [_STANDARD, dataclasses.replace(_HEADED, attach="http://127.0.0.1:47001")],
+    ids=["headless", "desktop-app"],
+)
+def test_a_browser_that_paints_every_tab_or_picks_its_own_only_has_its_tabs_read(monkeypatch, record):
+    ran = _engine_lists(monkeypatch, "T2", "T1", "T2")
+    monkeypatch.setattr(tabs, "look", lambda address, target: pytest.fail("asked a tab"))
+    assert tabs.align(record, host.current(), _DEVTOOLS, 1)
+    assert ran == [tabs._TAB_LIST]
+    assert not tabs.shows_tabs_apart(record)
+
+
+def test_the_person_s_navigation_lands_on_the_tab_they_see(engine_runs, monkeypatch):
+    """The tab follow runs at a tab opening or closing; a navigation moves the
+    engine too, for a front tab that changed without one."""
+    launch.write(_HEADED)
+    hold.control("a", "take")
+    order: list[object] = []
+    monkeypatch.setattr(tabs, "devtools_address", lambda seen: _DEVTOOLS)
+    monkeypatch.setattr(tabs, "align", lambda record, h, address, timeout: order.append(("align", address, timeout)))
+    monkeypatch.setattr(machine.subprocess, "run", lambda argv, **kw: order.append(argv[1:]) or subprocess.CompletedProcess(argv, 0))
+    assert machine.navigate("a", "open", "example.com") == {"done": True}
+    assert order == [("align", _DEVTOOLS, machine._ALIGN_WAIT_S), ["open", "https://example.com"]]
+
+    def fails(record, h, address, timeout):
+        raise subprocess.TimeoutExpired("tab", timeout)
+
+    order.clear()
+    monkeypatch.setattr(tabs, "align", fails)
+    assert machine.navigate("a", "open", "example.com") == {"done": True}
+    assert order == [["open", "https://example.com"]]
 
 
 def test_the_watch_finds_the_browser_s_devtools_in_its_profile(state, tmp_path, monkeypatch):

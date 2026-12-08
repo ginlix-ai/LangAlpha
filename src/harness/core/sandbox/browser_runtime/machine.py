@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import care, choices, daemon, desktop_host, everyday, fit, gate, hold, host, install, launch, proxy, relay, signin, video, xinput
+from . import care, choices, daemon, desktop_host, everyday, fit, gate, hold, host, install, launch, proxy, relay, signin, tabs, video, xinput
 from .protocol import (
     FOR_PERSON_ENV,
     HOLD_ACTIONS,
@@ -44,6 +44,8 @@ _ENGINE_START_ARGS = ("tab", "list")
 # a navigation's commands, since a close waits for them (``hold.navigating``)
 # inside the server's wait.
 _NAVIGATE_WAIT_S = 30
+# Of that, the most the engine has to move onto the tab the person sees.
+_ALIGN_WAIT_S = 5
 # What the engine is given to close its browser before what is left is ended.
 _CLOSE_WAIT_S = 20.0
 # How long a close waits for the agent's command still running to end, so it
@@ -174,8 +176,16 @@ def navigate(holder: str, action: str, address: str = "") -> dict[str, object]:
                 # unknown, so any command could restart it.
                 return _refused("failed")
             deadline = time.monotonic() + _NAVIGATE_WAIT_S
+            # Onto the tab the person sees, should the engine be on one Chrome
+            # does not show, which would take the navigation out of sight
+            # (``tabs.align``). One that fails still navigates.
+            if tabs.shows_tabs_apart(launched):
+                try:
+                    tabs.align(launched, seen.host, tabs.devtools_address(seen), _ALIGN_WAIT_S)
+                except (OSError, subprocess.SubprocessError):
+                    pass
             try:
-                moved = launched.run(seen.host, *args, timeout=_NAVIGATE_WAIT_S) is not None
+                moved = launched.run(seen.host, *args, timeout=max(deadline - time.monotonic(), 1)) is not None
             finally:
                 # However the engine ended, the page may have changed after the
                 # person handed it back, which the take that began their hold has
