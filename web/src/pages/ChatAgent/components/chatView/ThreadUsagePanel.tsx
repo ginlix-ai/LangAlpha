@@ -147,7 +147,7 @@ function PaidBy({ summary: { deployment, ownPaid, others }, creditsPerUsd }: { s
   const locale = useLocale();
   const spend = useDeploymentSpend(creditsPerUsd);
   const tokens = (n: number) => t('chat.statusBar.tokens', { amount: compactNumber(n, locale) });
-  const calls = (n: number) => (n > 0 ? t('chat.usagePanel.calls', { count: n }) : undefined);
+  const calls = (n: number) => (n > 0 ? t('chat.usagePanel.calls', { count: n, amount: integer(n, locale) }) : undefined);
   if (!deployment && ownPaid.length === 0 && !others) return null;
   const split = deployment?.split ? deployment : null;
 
@@ -167,7 +167,7 @@ function PaidBy({ summary: { deployment, ownPaid, others }, creditsPerUsd }: { s
           <PaidByLine level="part" title={t('chat.usagePanel.models')} detail={tokens(split.models.tokens)} amount={spend(split.models.credits)} />
         )}
         {split && split.tools.credits > 0 && (
-          <PaidByLine level="part" title={t('chat.usagePanel.sections.tools')} detail={calls(split.tools.calls)} amount={spend(split.tools.credits)} />
+          <PaidByLine level="part" title={t('chat.usagePanel.web')} detail={calls(split.tools.calls)} amount={spend(split.tools.credits)} />
         )}
         {split?.vendors.map((v) => (
           <PaidByLine key={v.vendor} level="part" title={v.label} detail={calls(v.calls)} amount={spend(v.credits)} />
@@ -187,7 +187,7 @@ function PaidBy({ summary: { deployment, ownPaid, others }, creditsPerUsd }: { s
           <PaidByLine level="payer" title={t(PAYER_TITLES.member)} detail={tokens(others.tokens)} amount="" />
         )}
       </dl>
-      {ownPaid.length > 0 && <p className="mt-1.5 text-(--color-text-tertiary)">{t('chat.usagePanel.estimateNote')}</p>}
+      {ownPaid.length > 0 && <p className="mt-1.5 text-balance text-(--color-text-tertiary)">{t('chat.usagePanel.estimateNote')}</p>}
     </div>
   );
 }
@@ -200,9 +200,11 @@ function PaidByLine({ level, title, detail, amount }: {
   amount: string;
 }) {
   const part = level === 'part';
+  // The figures' columns are as wide as their widest row, so a title too
+  // long for what is left wraps rather than cut off.
   return (
     <div className="contents">
-      <dt className={cn('truncate', part ? 'pl-3 text-(--color-text-tertiary)' : 'text-(--color-text-secondary)')}>{title}</dt>
+      <dt className={cn('break-words', part ? 'pl-3 text-(--color-text-tertiary)' : 'text-(--color-text-secondary)')}>{title}</dt>
       <dd className="whitespace-nowrap text-right text-(--color-text-tertiary)">{detail ?? ''}</dd>
       <dd className={cn('whitespace-nowrap text-right', part ? 'text-(--color-text-secondary)' : 'font-medium')}>{amount}</dd>
     </div>

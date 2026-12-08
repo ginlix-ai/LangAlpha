@@ -943,7 +943,7 @@
       },
       "paidBy": "Paid by",
       "estimate": "≈ {{amount}}",
-      "estimateNote": "Billed by your provider, not {{brand}}. ≈ is the API list price.",
+      "estimateNote": "Billed by your provider. ≈ is the API list price.",
       "charged": "Charged",
       "spent": "Spent",
       "listValue": "Est. API value",
@@ -967,9 +967,10 @@
         "oauth": "Your plan",
         "mixed": "Several payers"
       },
+      "web": "Web",
       "models": "Models",
-      "calls_one": "{{count}} call",
-      "calls_other": "{{count}} calls",
+      "calls_one": "{{amount}} call",
+      "calls_other": "{{amount}} calls",
       "toolKinds": {
         "search": "Web searches",
         "pages": "Pages read",

@@ -938,7 +938,7 @@
       },
       "paidBy": "付费方",
       "estimate": "≈ {{amount}}",
-      "estimateNote": "由你的服务商计费，不经过 {{brand}}。≈ 为按 API 标价的估算。",
+      "estimateNote": "由你的服务商计费，≈ 为 API 标价估算。",
       "charged": "已扣除",
       "spent": "花费",
       "listValue": "按 API 价估算",
@@ -962,8 +962,9 @@
         "oauth": "你的订阅",
         "mixed": "多个付费方"
       },
+      "web": "联网",
       "models": "模型",
-      "calls_other": "{{count}} 次调用",
+      "calls_other": "{{amount}} 次调用",
       "toolKinds": {
         "search": "网页搜索",
         "pages": "网页读取",
