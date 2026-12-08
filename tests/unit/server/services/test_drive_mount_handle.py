@@ -128,7 +128,9 @@ def memo():
 
 @pytest.fixture
 def wanted():
-    with patch.object(M, "wanted", AsyncMock(return_value=True)) as found:
+    """What each converge reads of the user: the digest of their spaces, or
+    why they have none (``NotDue``)."""
+    with patch.object(M, "wanted", AsyncMock(return_value="spaces-1")) as found:
         yield found
 
 
@@ -192,7 +194,7 @@ class TestOnDisk:
     async def test_a_start_under_way_is_waited_out_only_with_a_wait(self, stack):
         release = asyncio.Event()
 
-        async def slow_start(sandbox, *, base_url):
+        async def slow_start(sandbox, *, base_url, spaces=None):
             await release.wait()
             return MountOutcome(ok=True, started=True)
 
@@ -223,7 +225,7 @@ class TestOnDisk:
 
     @pytest.mark.asyncio
     async def test_the_feature_off_answers_off(self, stack):
-        stack.wanted.return_value = False
+        stack.wanted.return_value = M.NotDue.OFF
         sandbox = _sandbox()
         _handle(sandbox)
         assert await _on_disk(sandbox, wait_s=2) is DriveDisk.OFF
@@ -237,7 +239,7 @@ class TestOnDisk:
     ):
         sandbox = _sandbox()
         await _serving(sandbox)
-        stack.wanted.return_value = False
+        stack.wanted.return_value = M.NotDue.OFF
         other = _sandbox()
         _handle(other)
         assert await _on_disk(other, wait_s=2) is DriveDisk.OFF
@@ -251,7 +253,7 @@ class TestOnDisk:
         sandbox = _sandbox()
         await _serving(sandbox)
         stack.memo.clear()
-        stack.wanted.return_value = False
+        stack.wanted.return_value = M.NotDue.OFF
         other = _sandbox()
         _handle(other)
         assert await _on_disk(other, wait_s=2) is DriveDisk.OFF
@@ -267,11 +269,67 @@ class TestOnDisk:
         sandbox = _sandbox(mounts=False)
         _handle(sandbox)
         assert await _on_disk(sandbox, wait_s=2) is DriveDisk.UNAVAILABLE
-        stack.wanted.return_value = False
+        stack.wanted.return_value = M.NotDue.OFF
         other = _sandbox(mounts=False)
         _handle(other)
         assert await _on_disk(other, wait_s=2) is DriveDisk.OFF
         stack.daemon.start.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_account_leaves_a_serving_mount_alone(self, stack):
+        """The account read off for an outage is no word on the Drive: the
+        daemon keeps serving what it cached, unsaved edits with it."""
+        sandbox = _sandbox()
+        await _serving(sandbox)
+        stack.wanted.return_value = M.NotDue.UNREAD
+        stack.memo.clear()
+        found = await M.converge(sandbox, computer_id=COMPUTER, user_id=USER, provider="docker")
+        assert found.done is M.Converged.UNREAD
+        stack.daemon.stop.assert_not_awaited()
+        stack.daemon.start.assert_awaited_once()
+        _handle(sandbox)._take(found)
+        assert await _on_disk(sandbox) is DriveDisk.ON
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_account_on_a_first_ask_is_asked_again_after_backoff(
+        self, stack
+    ):
+        stack.wanted.return_value = M.NotDue.UNREAD
+        sandbox = _sandbox()
+        _handle(sandbox)
+        assert await _on_disk(sandbox, wait_s=2) is DriveDisk.UNAVAILABLE
+        stack.daemon.stop.assert_not_awaited()
+        stack.daemon.start.assert_not_awaited()
+        stack.wanted.return_value = "spaces-1"
+        # Within the backoff: not asked again at every call.
+        assert await _on_disk(sandbox, wait_s=2) is DriveDisk.UNAVAILABLE
+        stack.daemon.start.assert_not_awaited()
+        sandbox.drive._failed_at -= 31
+        assert await _on_disk(sandbox, wait_s=2) is DriveDisk.ON
+
+    @pytest.mark.asyncio
+    async def test_an_account_still_unreadable_after_backoff_waits_out_another(self, stack):
+        """Each failed ask starts the backoff again: without that, every
+        command after the first retry would ask the account and wait on it."""
+        stack.wanted.return_value = M.NotDue.UNREAD
+        sandbox = _sandbox()
+        _handle(sandbox)
+        assert await _on_disk(sandbox, wait_s=2) is DriveDisk.UNAVAILABLE
+        sandbox.drive._failed_at -= 31
+        assert await _on_disk(sandbox, wait_s=2) is DriveDisk.UNAVAILABLE
+        asked = stack.wanted.await_count
+        assert await _on_disk(sandbox, wait_s=2) is DriveDisk.UNAVAILABLE
+        assert await _on_disk(sandbox, wait_s=2) is DriveDisk.UNAVAILABLE
+        assert stack.wanted.await_count == asked
+
+    @pytest.mark.asyncio
+    async def test_a_machine_never_mounted_is_not_called_off_for_an_unreadable_account(
+        self, stack
+    ):
+        stack.wanted.return_value = M.NotDue.UNREAD
+        sandbox = _sandbox(mounts=False)
+        _handle(sandbox)
+        assert await _on_disk(sandbox) is DriveDisk.UNAVAILABLE
 
     @pytest.mark.asyncio
     async def test_a_stop_never_lands_between_a_start_and_its_memory(self, stack):
@@ -303,7 +361,7 @@ class TestOnDisk:
         with patch.object(M, "workspace_folders_lock", exclusive):
             up = asyncio.create_task(converge())
             await linking.wait()
-            stack.wanted.return_value = False
+            stack.wanted.return_value = M.NotDue.OFF
             await converge()
             go.set()
             await up
@@ -316,7 +374,7 @@ class TestOnDisk:
         """CR044: an old sandbox's run in flight answers for that sandbox only."""
         go = asyncio.Event()
 
-        async def slow_start(sandbox, *, base_url):
+        async def slow_start(sandbox, *, base_url, spaces=None):
             await go.wait()
             return MountOutcome(ok=True, started=True)
 
@@ -359,6 +417,94 @@ class TestOnDisk:
         _handle(sandbox)
         assert await _on_disk(sandbox, wait_s=2) is DriveDisk.UNAVAILABLE
         stack.daemon.start.assert_not_awaited()
+
+
+class TestSpaces:
+    """A daemon loads the user's spaces once, so a change in them (a team
+    joined, left, renamed or deleted) has the next acquire's converge hand
+    ``drive-start`` the new digest, which replaces the daemon."""
+
+    @pytest.mark.asyncio
+    async def test_a_change_in_the_users_spaces_restarts_the_daemon_on_them(self, stack):
+        sandbox = _sandbox()
+        await _serving(sandbox)
+        assert stack.daemon.start.await_args.kwargs["spaces"] == "spaces-1"
+        # The next acquire, nothing changed: the sandbox is asked nothing.
+        _handle(sandbox).converge_soon()
+        assert await _on_disk(sandbox, wait_s=2) is DriveDisk.ON
+        await asyncio.sleep(0)
+        assert stack.daemon.start.await_count == 1
+        stack.wanted.return_value = "spaces-2"
+        _handle(sandbox).converge_soon()
+        await asyncio.sleep(0.01)  # the turn's model call, before its first command
+        assert await _on_disk(sandbox, wait_s=2) is DriveDisk.ON
+        assert stack.daemon.start.await_count == 2
+        assert stack.daemon.start.await_args.kwargs["spaces"] == "spaces-2"
+
+    @pytest.mark.asyncio
+    async def test_spaces_that_cannot_be_read_leave_the_daemon_on_its_own(self, stack):
+        """The feature read but the spaces not: the account is unread, and a
+        daemon serving keeps the spaces it has, even with the memory lapsed."""
+        sandbox = _sandbox()
+        await _serving(sandbox)
+        stack.wanted.return_value = M.NotDue.UNREAD
+        stack.memo.pop(M._memo_key(COMPUTER))
+        found = await M.converge(sandbox, computer_id=COMPUTER, user_id=USER, provider="docker")
+        assert found.done is M.Converged.UNREAD
+        stack.daemon.start.assert_awaited_once()
+        stack.daemon.stop.assert_not_awaited()
+        assert stack.memo[M._spaces_key(COMPUTER)] == "spaces-1"
+
+    @pytest.mark.asyncio
+    async def test_a_command_waits_for_a_replacement_and_not_for_a_recheck(self, stack):
+        sandbox = _sandbox()
+        await _serving(sandbox)
+        go = asyncio.Event()
+
+        async def slow_start(sandbox, *, base_url, spaces=None):
+            await go.wait()
+            return MountOutcome(ok=True, started=True)
+
+        stack.daemon.start.side_effect = slow_start
+        # The memory lapsed (``RECHECK_S``) with the spaces as they were: a
+        # served Drive does not wait for the sandbox to be asked again.
+        stack.memo.pop(M._memo_key(COMPUTER))
+        _handle(sandbox).converge_soon()
+        assert await _on_disk(sandbox) is DriveDisk.ON
+        go.set()
+        assert await _on_disk(sandbox, wait_s=2) is DriveDisk.ON
+        go.clear()
+        # A team joined: the folders on disk are about to change, so a
+        # command naming the Drive waits for the new daemon.
+        stack.wanted.return_value = "spaces-2"
+        _handle(sandbox).converge_soon()
+        await asyncio.sleep(0.01)
+        waiting = asyncio.create_task(_on_disk(sandbox, wait_s=2))
+        await asyncio.sleep(0.05)
+        assert not waiting.done()
+        go.set()
+        assert await waiting is DriveDisk.ON
+
+    @pytest.mark.asyncio
+    async def test_a_command_waits_for_a_replacement_held_up_by_busy_folders(
+        self, stack, monkeypatch
+    ):
+        """A settle or sync holds the folders: the converge has yet to reach
+        the daemon, and a command naming a team just joined still waits."""
+        monkeypatch.setattr(M, "_BUSY_PAUSE_S", 0.02)
+        sandbox = _sandbox()
+        await _serving(sandbox)
+        stack.wanted.return_value = "spaces-2"
+        stack.folders.busy = True
+        _handle(sandbox).converge_soon()
+        await asyncio.sleep(0.01)
+        waiting = asyncio.create_task(_on_disk(sandbox, wait_s=2))
+        await asyncio.sleep(0.03)
+        assert not waiting.done()
+        assert stack.daemon.start.await_count == 1
+        stack.folders.busy = False
+        assert await waiting is DriveDisk.ON
+        assert stack.daemon.start.await_args.kwargs["spaces"] == "spaces-2"
 
 
 class TestAfter:
@@ -497,7 +643,7 @@ class TestPushSaves:
 
     @pytest.mark.asyncio
     async def test_a_drive_not_serving_settles_nothing(self, stack):
-        stack.wanted.return_value = False
+        stack.wanted.return_value = M.NotDue.OFF
         sandbox = _sandbox()
         _handle(sandbox)
         await _on_disk(sandbox, wait_s=2)
@@ -518,7 +664,7 @@ class TestHanded:
     async def test_a_sandbox_joining_a_converge_under_way_takes_its_answer(self, stack):
         release = asyncio.Event()
 
-        async def slow_start(sandbox, *, base_url):
+        async def slow_start(sandbox, *, base_url, spaces=None):
             await release.wait()
             return MountOutcome(ok=True, started=True)
 
@@ -542,7 +688,7 @@ class TestHanded:
         release = asyncio.Event()
         calls: list[str] = []
 
-        async def slow_start(sandbox, *, base_url):
+        async def slow_start(sandbox, *, base_url, spaces=None):
             calls.append("start")
             await release.wait()
             return MountOutcome(ok=True, started=True)
@@ -577,7 +723,7 @@ class TestHanded:
             await release.wait()
             return [LINK]
 
-        async def start(sandbox, *, base_url):
+        async def start(sandbox, *, base_url, spaces=None):
             order.append("start")
             return MountOutcome(ok=True, started=True)
 
@@ -595,3 +741,55 @@ class TestHanded:
         assert note == "The Drive had stopped and is serving again; rerun the command."
         assert order == ["targets", "start", "targets", "start"]
         assert await _on_disk(sandbox) is DriveDisk.ON
+
+
+class TestWanted:
+    """Whether a user's computers have the Drive, and on which spaces, from
+    one read of the account; an unreadable one is no answer."""
+
+    @staticmethod
+    def _space(space_id: str, folder: str):
+        return SimpleNamespace(space_id=space_id, folder=folder)
+
+    @pytest.mark.asyncio
+    async def test_on_it_is_the_digest_of_the_users_spaces(self):
+        found = [self._space("p1", "personal"), self._space("t1", "team-a")]
+        with (
+            patch.object(M.drive, "require", AsyncMock(return_value=None)),
+            patch.object(M.drive, "spaces", AsyncMock(return_value=found)),
+        ):
+            assert await M.wanted(USER) == D.spaces_digest([("p1", "personal"), ("t1", "team-a")])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("refused_at", "code", "expected"),
+        [
+            ("require", "not_found", M.NotDue.OFF),
+            ("require", "unavailable", M.NotDue.UNREAD),
+            ("spaces", "unavailable", M.NotDue.UNREAD),
+        ],
+    )
+    async def test_a_refusal_is_off_unless_the_account_is_unread(self, refused_at, code, expected):
+        refused = AsyncMock(side_effect=M.drive.DriveError(code, "x"))
+        with (
+            patch.object(M.drive, "require", refused if refused_at == "require" else AsyncMock()),
+            patch.object(
+                M.drive,
+                "spaces",
+                refused if refused_at == "spaces" else AsyncMock(return_value=[]),
+            ),
+        ):
+            assert await M.wanted(USER) is expected
+
+    @pytest.mark.asyncio
+    async def test_any_other_failure_is_not_taken_for_an_answer(self):
+        with (
+            patch.object(M.drive, "require", AsyncMock()),
+            patch.object(M.drive, "spaces", AsyncMock(side_effect=RuntimeError("db"))),
+            pytest.raises(RuntimeError),
+        ):
+            await M.wanted(USER)
+
+    @pytest.mark.asyncio
+    async def test_no_user_never_has_it(self):
+        assert await M.wanted(None) is M.NotDue.OFF

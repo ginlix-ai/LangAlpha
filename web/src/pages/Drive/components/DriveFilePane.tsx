@@ -58,7 +58,7 @@ export function DriveFilePane({
   commentAsk?: DriveCommentAsk | null;
   onCommentAsked?: () => void;
 }) {
-  const { space, actions, go, leaveEditor, ask, host } = useDriveContext();
+  const { here: { ref: space }, actions, go, leaveEditor, ask, host } = useDriveContext();
   // The same read the page holds for this file, so a Word text can ask it again.
   const entryQuery = useDriveEntry(space, path);
   const { session } = editor;

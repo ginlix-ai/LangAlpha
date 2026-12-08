@@ -186,6 +186,7 @@ const persistedTabSchemas = {
       dir: z.catch(z.optional(z.nullable(z.string())), undefined),
       memos: z.catch(z.optional(z.boolean()), undefined),
       trash: z.catch(z.optional(z.boolean()), undefined),
+      pane: z.catch(z.optional(z.boolean()), undefined),
     }), {}),
     entryId: z.catch(z.optional(z.string()), undefined),
     preview: z.catch(z.boolean(), false),
@@ -405,12 +406,14 @@ function navigateIn(state: TabsState, id: string, body: TabBody): TabsState {
  * A step onto `b` from `a` would change nothing on screen; two empty tabs
  * look alike. A Drive file's view and the list beside it count too, since a
  * memo's record, a past version or the memo list in place of the folder is
- * a step on the page and so a step here.
+ * a step on the page and so a step here; so is the file's pane closed
+ * beside a folder.
  */
 function sameStep(a: TabBody, b: TabBody): boolean {
   if (a.kind === 'drive' && b.kind === 'drive') {
     return sameView(a, b) && (a.loc.tab ?? null) === (b.loc.tab ?? null) && !!a.loc.memos === !!b.loc.memos
-      && (a.loc.version ?? null) === (b.loc.version ?? null) && (a.loc.against ?? null) === (b.loc.against ?? null);
+      && (a.loc.version ?? null) === (b.loc.version ?? null) && (a.loc.against ?? null) === (b.loc.against ?? null)
+      && !!a.loc.pane === !!b.loc.pane;
   }
   return a.kind === 'empty' ? b.kind === 'empty' : sameView(a, b);
 }
@@ -791,7 +794,10 @@ export function useFileTabs(
       return {
         kind: 'drive',
         // An open names a path, so the tab learns the id of whatever is there.
-        loc: was && !namesView(loc) ? { ...loc, tab: was.loc.tab, version: was.loc.version, against: was.loc.against } : loc,
+        // One that names no pane leaves the tab's as the reader had it.
+        loc: was && !namesView(loc)
+          ? { ...loc, tab: was.loc.tab, version: was.loc.version, against: was.loc.against, pane: loc.pane || was.loc.pane }
+          : loc,
         preview: was ? (pin ? false : was.preview) : !pin,
       };
     };

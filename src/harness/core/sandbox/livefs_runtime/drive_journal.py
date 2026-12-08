@@ -38,6 +38,9 @@ class Record:
     base: str | None
     unanswered: list[str]
     call: str | None
+    #: The space's ref, which a team's rename leaves as it is; None in a
+    #: record an older daemon wrote, found by ``space`` (its folder) alone.
+    ref: str | None = None
 
 
 class Journal:
@@ -71,12 +74,12 @@ class Journal:
         return fd
 
     def describe(self, record_id: str, space: str, rel: str, base: str | None,
-                 unanswered: list[str], call: str | None) -> None:
+                 unanswered: list[str], call: str | None, ref: str | None = None) -> None:
         """Where ``record_id``'s bytes go and what they were edited from."""
         meta = self._path(record_id, ".json")
         with open(meta + ".tmp", "w") as out:
             json.dump({"space": space, "rel": rel, "base": base,
-                       "unanswered": unanswered, "call": call}, out)
+                       "unanswered": unanswered, "call": call, "ref": ref}, out)
         os.replace(meta + ".tmp", meta)
 
     def drop(self, record_id: str) -> None:
@@ -128,7 +131,8 @@ class Journal:
             with open(self._path(record_id, ".json")) as f:
                 meta = json.load(f)
             record = Record(record_id, meta["space"], meta["rel"], meta.get("base"),
-                            list(meta.get("unanswered") or ()), meta.get("call"))
+                            list(meta.get("unanswered") or ()), meta.get("call"),
+                            meta.get("ref"))
         except (FileNotFoundError, ValueError, KeyError, TypeError):
             # Never described, or not a description: nothing to save it by.
             self.drop(record_id)

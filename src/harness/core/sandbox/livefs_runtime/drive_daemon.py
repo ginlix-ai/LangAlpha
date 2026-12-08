@@ -6,7 +6,7 @@ start, a link swapped over), token file and HTTP client. Its settings are its
 own: kernel caching on for a day, no open calls, and a local copy of every
 text file while the disk has room (see ``drive_ops`` and ``drive_sync``).
 
-    python3 -m livefs drive-start --root R --base-url U   (a token in LIVEFS_CONFIG, optional)
+    python3 -m livefs drive-start --root R --base-url U [--spaces D]   (a token in LIVEFS_CONFIG, optional)
     python3 -m livefs drive-link --root R [--target DST ...]
     python3 -m livefs drive-stop --root R
     python3 -m livefs drive-status
@@ -174,17 +174,22 @@ def _probe(paths: DrivePaths) -> str | None:
 
 
 def start_drive(args, paths: DrivePaths) -> dict:
-    """Make the Drive mount serve current code, installing a new token first
-    when one came. Idempotent, as livefs's ``start`` is. Probes whenever it
-    may start a daemon: one not serving current code."""
+    """Make the Drive mount serve current code on the spaces ``--spaces``
+    digests, installing a new token first when one came. Idempotent, as
+    livefs's ``start`` is. A daemon loads its spaces once, so one started on
+    another set is replaced: that is how a joined or renamed team's folder
+    appears. Probes whenever it may start a daemon."""
     refused, _ = prepare(args, paths, paths.token)
     if refused:
         return refused
+    match = {"spaces": args.spaces}
     with locked(paths):
         state = read_state(paths)
-        current = answering(paths.mount) and state.get("code") == lifecycle.code_version()
-        probe = None if current else probing(lambda: _probe(paths))
-        started, refused = start_probed(args, state, paths, probe, serve="drive-serve", alive=answering)
+        serving = lifecycle.current(state, paths, answering, match)
+        probe = None if serving else probing(lambda: _probe(paths))
+        started, refused = start_probed(
+            args, state, paths, probe, serve="drive-serve", alive=answering, match=match
+        )
         write_state(paths, state)
     return refused or {"ok": True, "error": None, "started": started or None}
 
@@ -212,6 +217,7 @@ def stop_drive(args, paths: DrivePaths) -> dict:
                 os.unlink(paths.mount)
         state = read_state(paths)
         state.pop("code", None)
+        state.pop("spaces", None)
         write_state(paths, state)
     return {**unlinked, "ok": True}
 
@@ -534,6 +540,7 @@ def main() -> int:
     parser.add_argument("--root", default="/")
     parser.add_argument("--mount")
     parser.add_argument("--base-url")
+    parser.add_argument("--spaces")
     parser.add_argument("--gated", action="store_true")
     parser.add_argument("--target", action="append")
     parser.add_argument("--call")

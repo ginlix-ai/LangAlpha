@@ -1,0 +1,92 @@
+import { useTranslation } from 'react-i18next';
+import { Building2, Check, ChevronDown, User, Users } from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { spaceLink } from '@/hooks/useDrive';
+import type { DriveSpace } from '@/types/drive';
+import { useDriveContext } from '../driveContext';
+import { spaceName } from '../driveSpaces';
+
+const GLYPHS = { personal: User, org: Building2, team: Users } satisfies Record<DriveSpace['kind'], unknown>;
+
+/** The chosen row's check. Off, it keeps its place, so the rows' names line up. */
+function Mark({ on }: { on: boolean }) {
+  return <Check className="h-3.5 w-3.5 shrink-0" style={{ opacity: on ? 1 : 0 }} aria-hidden="true" />;
+}
+
+function SpaceItem({ space, label, hint, on }: { space: DriveSpace; label: string; hint?: string; on: boolean }) {
+  const Glyph = GLYPHS[space.kind];
+  return (
+    <DropdownMenuRadioItem value={space.id} className={hint ? 'items-start' : undefined} data-testid={`drive-space-${space.kind}`}>
+      <Glyph className={hint ? 'mt-0.5 h-3.5 w-3.5 shrink-0' : 'h-3.5 w-3.5 shrink-0'} aria-hidden="true" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{label}</span>
+        {hint && <span className="block truncate text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{hint}</span>}
+      </span>
+      <Mark on={on} />
+    </DropdownMenuRadioItem>
+  );
+}
+
+/**
+ * The left pane's title: the space in view, and with more than the person's
+ * own, a menu of every space they reach, as a drive switcher reads in other
+ * file apps. Their own first, then under the organization's name its space,
+ * which everyone there shares, and each of their teams. Picking one opens it
+ * at its root. With one space it is the Drive's title, as it always was.
+ */
+export function SpaceTitle() {
+  const { t } = useTranslation();
+  const { here, go } = useDriveContext();
+  const { space: current, spaces, title, orgName } = here;
+  if (!spaces || !current || !here.several) return <>{title}</>;
+  const hasOrg = spaces.some((s) => s.kind === 'org');
+  const shared = spaces.filter((s) => s.kind !== 'personal');
+  const pick = (id: string) => {
+    const to = spaces.find((s) => s.id === id);
+    if (to && to.id !== current.id) go({ space: spaceLink(to) });
+  };
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="drive-space-trigger tap-target" title={title} data-testid="drive-space-switcher">
+          <span className="drive-space-name">{title}</span>
+          <ChevronDown className="drive-space-chevron" aria-hidden="true" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-52 max-w-72">
+        <DropdownMenuRadioGroup value={current.id} onValueChange={pick} aria-label={t('drive:spaces.label')}>
+          {spaces.filter((s) => s.kind === 'personal').map((s) => (
+            <SpaceItem key={s.id} space={s} label={t('drive:spaces.personal')} on={s.id === current.id} />
+          ))}
+          {shared.length > 0 && (
+            <>
+              <DropdownMenuSeparator />
+              {hasOrg && (
+                <DropdownMenuLabel className="truncate text-xs font-normal" style={{ color: 'var(--color-text-tertiary)' }}>
+                  {orgName}
+                </DropdownMenuLabel>
+              )}
+              {shared.map((s) => (
+                <SpaceItem
+                  key={s.id}
+                  space={s}
+                  label={s.kind === 'org' ? t('drive:spaces.organization') : spaceName(t, s)}
+                  hint={s.kind === 'org' ? t('drive:spaces.everyoneAt', { org: orgName }) : undefined}
+                  on={s.id === current.id}
+                />
+              ))}
+            </>
+          )}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}

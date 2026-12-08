@@ -13,6 +13,12 @@
   "backToFolder": "返回文件夹",
   "backToMemos": "返回备忘录",
   "openInDrive": "在 Drive 中打开",
+  "pane": {
+    "label": "文件",
+    "empty": "选择一个文件，在这里查看。",
+    "close": "关闭面板",
+    "closeFile": "关闭文件"
+  },
   "retrying": "服务器繁忙，正在重试",
   "columns": {
     "modified": "修改时间",
@@ -25,7 +31,10 @@
     "subagent": "子 Agent {{name}}",
     "system": "系统",
     "inThread": "<who/>，来自对话 <thread/>",
-    "aThread": "一个对话"
+    "aThread": "一个对话",
+    "someone": "某位成员",
+    "agentOf": "{{owner}}的 Agent",
+    "subagentOf": "{{owner}}的子 Agent {{name}}"
   },
   "actions": {
     "newFolder": "新建文件夹",
@@ -213,10 +222,22 @@
     "label": "Drive 视图",
     "files": "文件"
   },
+  "spaces": {
+    "label": "Drive 空间",
+    "personal": "个人",
+    "organization": "组织",
+    "everyoneAt": "{{org}} 的所有成员",
+    "trashOf": "回收站 · {{space}}",
+    "lost": "你已无权访问 {{space}}。",
+    "unavailable": "你无法访问这个 Drive 空间。"
+  },
   "trash": {
     "title": "回收站",
+    "adminsOnly": "只有团队管理员可以在这里彻底删除。",
+    "expiresOnly": "这里的项目会在回收站保留期结束后彻底删除。",
     "description_other": "删除的文件会在这里保留 {{count}} 天，之后彻底删除。",
     "descriptionHolding_other": "删除的文件会在这里保留 {{count}} 天，之后彻底删除。回收站里有 {{size}}，不占 Drive 空间。回收站超过 Drive 总空间时，最早删除的会提前清掉。",
+    "descriptionHolding_shared_other": "删除的文件会在这里保留 {{count}} 天，之后彻底删除。回收站里有 {{size}}，不占 {{org}} 共用的空间。回收站超过这份共用空间时，最早删除的会提前清掉。",
     "moved": "已将 {{name}} 移到回收站",
     "undo": "撤销",
     "restored": "已恢复 {{name}}",
@@ -231,13 +252,13 @@
     "emptied": "回收站已清空",
     "none_other": "回收站是空的。删除的文件会在这里保留 {{count}} 天。",
     "from": "原位置：{{folder}}",
-    "fromRoot": "原位置：Drive",
     "items_other": "共 {{count}} 项",
     "andMore_other": "同时删除的还有 {{count}} 项",
     "deleted": "{{when}}删除",
     "removedIn_other": "{{count}} 天后彻底删除",
     "removedSoon": "今天彻底删除",
-    "newestOnly": "只显示最近的 {{count}} 项。恢复或删除一些后可查看其余内容。"
+    "newestOnly": "只显示最近的 {{count}} 项。恢复或删除一些后可查看其余内容。",
+    "deletedBy": "{{who}} {{when}}删除"
   },
   "newFolder": {
     "description": "在当前文件夹里新建。",
@@ -296,12 +317,15 @@
     "discard": "放弃",
     "discardOne": "放弃上传 {{name}}",
     "notSameFile": "{{chosen}} 不是这次上传的原文件。请选择 {{name}}（{{size}}），且上传开始后没有改动过。",
-    "replacesUnkept": "会替换现有的 {{name}}，原文件不会保留：这么大的文件不保留历史版本。"
+    "replacesUnkept": "会替换现有的 {{name}}，原文件不会保留：这么大的文件不保留历史版本。",
+    "full_shared": "组织的 Drive 空间已满，删掉一些文件就能腾出空间。"
   },
   "usage": {
     "used": "已用 {{used}}，共 {{max}}",
     "usedNoCap": "已用 {{used}}",
-    "entries_other": "{{count}} 项，上限 {{max}}"
+    "entries_other": "{{count}} 项，上限 {{max}}",
+    "used_shared": "已用 {{used}}，{{org}} 共用 {{max}}",
+    "usedNoCap_shared": "{{org}} 已用 {{used}}"
   },
   "errors": {
     "blocked": "被服务器前的防火墙拦下，多半是因为其中的内容。",
@@ -322,7 +346,9 @@
     "noRoomFile": "{{name}} 需要 {{size}}，可 {{max}} 的空间只剩 {{left}}。先删掉一些文件腾出空间。",
     "noRoom": "{{name}} 放不下：{{max}} 的空间只剩 {{left}}。先删掉一些文件腾出空间。",
     "changed": "你上次查看后 {{name}} 又有了改动。请重新看一下再试。",
-    "notMemo": "{{name}} 已不再是备忘录。"
+    "notMemo": "{{name}} 已不再是备忘录。",
+    "noRoomFile_shared": "{{name}} 需要 {{size}}，可组织共用的 {{max}} 空间只剩 {{left}}。先删掉一些文件腾出空间。",
+    "noRoom_shared": "{{name}} 放不下：组织共用的 {{max}} 空间只剩 {{left}}。先删掉一些文件腾出空间。"
   },
   "comments": {
     "open_other": "{{count}} 条未解决的评论",

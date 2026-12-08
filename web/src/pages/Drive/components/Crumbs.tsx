@@ -10,7 +10,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useDriveContext } from '../driveContext';
 import { crumbsOf } from '../drivePaths';
-import { carriesRow, type DriveDrop } from '../useDriveDrop';
+import type { DriveDrop } from '../useDriveDrop';
 
 /**
  * The folders a deep path folds away, behind "…". A row dragged onto it opens
@@ -51,7 +51,7 @@ function FoldedCrumbs({ folded, drop }: { folded: { name: string; path: string }
           className="drive-crumb is-fold"
           aria-label={t('drive:crumbsFolded', { count: folded.length })}
           onDragEnter={(e) => {
-            if (!drop || !carriesRow(e) || open) return;
+            if (!drop?.carriesRow(e) || open) return;
             setSprung(true);
             setOpen(true);
           }}
@@ -96,8 +96,9 @@ export function Crumbs({ dir, drop, compact, here = true, className }: {
   className?: string;
 }) {
   const { t } = useTranslation();
-  const { go } = useDriveContext();
-  const crumbs = [{ name: t('drive:title'), path: '' }, ...crumbsOf(dir)];
+  const { go, here: inView } = useDriveContext();
+  // The root is the space's: "Drive" with one, else the space by name.
+  const crumbs = [{ name: inView.title, path: '' }, ...crumbsOf(dir)];
   const kept = compact ? 2 : 3;
   const folded = crumbs.length > kept + 1 ? crumbs.slice(1, -kept) : [];
   const shown = folded.length ? [crumbs[0], null, ...crumbs.slice(-kept)] : crumbs;

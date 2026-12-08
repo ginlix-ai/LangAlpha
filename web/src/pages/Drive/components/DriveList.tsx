@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FolderPlus, FolderUp, Trash2, Upload } from 'lucide-react';
+import { FolderPlus, FolderUp, Upload } from 'lucide-react';
 import { HeaderButton, ListError } from '@/components/mcp/McpPrimitives';
 import {
   DropdownMenu,
@@ -9,10 +9,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useLocale } from '@/hooks/useLocale';
-import { formatBytes, integer } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { EmptyState } from '@/pages/Plugins/components/EmptyState';
-import type { DriveEntry, DriveUsage } from '@/types/drive';
+import type { DriveEntry } from '@/types/drive';
 import { canKeepHandles, pickWithHandles } from '@/lib/fileHandles';
 import { useDriveContext } from '../driveContext';
 import { drivePathKey, nameOf, sortEntries, type SortKey } from '../drivePaths';
@@ -23,6 +22,7 @@ import { DriveRow } from './DriveRow';
 import { RowsSkeleton } from './RowsSkeleton';
 import { DriveViews } from './DriveViews';
 import { PaneAction, PaneFrame } from './PaneFrame';
+import { SpaceTitle } from './SpaceSwitcher';
 
 type Upload = (files: PickedFile[], dir: string, folders?: string[]) => void;
 
@@ -78,37 +78,11 @@ function Columns({ sort, onSort }: { sort: SortKey; onSort: (key: SortKey) => vo
   );
 }
 
-function ListFoot({ usage }: { usage: DriveUsage | null }) {
-  const { t } = useTranslation();
-  const locale = useLocale();
-  const { go } = useDriveContext();
-  return (
-    <div className="drive-pane-foot">
-      <button type="button" className="drive-foot-link" onClick={() => go({ trash: true })}>
-        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-        {t('drive:trash.title')}
-      </button>
-      {usage && (
-        <span className="drive-usage" title={t('drive:usage.entries', { count: usage.entries, max: integer(usage.max_entries, locale) })}>
-          {usage.max_bytes !== null && (
-            <span className="drive-usage-bar" aria-hidden="true">
-              <span style={{ width: `${Math.min(100, (usage.bytes / Math.max(1, usage.max_bytes)) * 100)}%` }} />
-            </span>
-          )}
-          {usage.max_bytes === null
-            ? t('drive:usage.usedNoCap', { used: formatBytes(usage.bytes, locale) })
-            : t('drive:usage.used', { used: formatBytes(usage.bytes, locale), max: formatBytes(usage.max_bytes, locale) })}
-        </span>
-      )}
-    </div>
-  );
-}
-
 /**
  * One folder of the Drive: its crumbs and actions, then its entries, folders
  * first, then the trash link and the usage at its foot.
  */
-export function DriveList({ dir, entries, loading, error, openPath, compact, usage, upload, onRetry, tray }: {
+export function DriveList({ dir, entries, loading, error, openPath, compact, upload, onRetry, foot }: {
   dir: string;
   entries: DriveEntry[] | undefined;
   loading: boolean;
@@ -118,16 +92,15 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, usa
   openPath: string | null;
   /** Beside an open file: one column, each row's details on a second line. */
   compact: boolean;
-  usage: DriveUsage | null;
   upload: Upload;
   onRetry: () => void;
-  /** The uploads tray, pinned above the foot. */
-  tray?: React.ReactNode;
+  /** Pinned under the rows: the uploads tray, then the trash link and the usage. */
+  foot?: React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const { ask, go, actions } = useDriveContext();
+  const { ask, go, actions, here } = useDriveContext();
   const [sort, setSort] = useState<SortKey>('name');
-  const drop = useDriveDrop(dir, entries, upload, actions.moveInto);
+  const drop = useDriveDrop(here.space?.id ?? null, dir, entries, upload, actions.moveInto);
   const pickers = useFilePickers(dir, upload);
   const locale = useLocale();
   const sorted = entries ? sortEntries(entries, sort, locale) : [];
@@ -179,8 +152,9 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, usa
 
   return (
     <PaneFrame
-      title={t('drive:title')}
+      title={<SpaceTitle />}
       views={<DriveViews current="files" />}
+      compact={compact}
       className={cn('drive-list', compact && 'is-compact', drop.filesOver && 'is-files-over')}
       {...drop.listProps}
       actions={(
@@ -209,17 +183,12 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, usa
           {pickers.inputs}
         </>
       )}
-      foot={(
-        <>
-          {tray}
-          <ListFoot usage={usage} />
-        </>
-      )}
+      foot={foot}
     >
       {body}
       {drop.filesOver && (
         <div className="drive-drop-hint" aria-hidden="true">
-          {t('drive:dropHere', { folder: dir ? nameOf(dir) : t('drive:title') })}
+          {t('drive:dropHere', { folder: dir ? nameOf(dir) : here.title })}
         </div>
       )}
     </PaneFrame>

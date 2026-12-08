@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import errno
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
@@ -47,6 +48,8 @@ class Names:
         self._misses: OrderedDict[tuple[str, str], set[str]] = OrderedDict()
         #: The files being written, by key (and one just closed, for its errno).
         self._pending: dict[str, Pending] = {}
+        #: The newest pool figure any space was given, with when it was read.
+        self._pool: tuple[float, int] | None = None
 
     # --- paths -------------------------------------------------------------
 
@@ -57,7 +60,18 @@ class Names:
             return None, None
         name, _, rel = path[1:].partition("/")
         space = self.spaces.get(name)
-        return (space, rel) if space is not None else (None, "")
+        return (space, rel) if space is not None and space.reachable else (None, "")
+
+    def shown(self) -> list[str]:
+        """The folders at the mount root: every space the server answers for."""
+        return sorted(name for name, space in self.spaces.items() if space.reachable)
+
+    def space_of(self, ref: str | None, name: str) -> Space | None:
+        """The space a journal record names: by ref, which a team's rename
+        leaves as it is, else by the folder an older record kept alone."""
+        if ref:
+            return next((s for s in self.spaces.values() if s.ref == ref), None)
+        return self.spaces.get(name)
 
     def resolve(self, path: str) -> tuple[Space, str]:
         space, rel = self.where(path)
@@ -317,22 +331,49 @@ class Names:
 
     # --- the change feed ------------------------------------------------------
 
-    def apply(self, space: Space, wires: list[dict], cursor: int, usage: dict | None):
+    def apply(
+        self, space: Space, wires: list[dict], cursor: int, usage: dict | None,
+        *, at: float | None = None,
+    ):
         """One page of the change feed; the changes it made."""
         with self.mu:
             changes = space.apply(wires)
             space.cursor = max(space.cursor, cursor)
             if usage is not None:
-                space.usage = usage
+                self._usage(space, usage, time.monotonic() if at is None else at)
             return changes
 
-    def reload(self, space: Space, entries: list[Entry], manifest: dict):
+    def reload(
+        self, space: Space, entries: list[Entry], manifest: dict, *, at: float | None = None,
+    ):
         """A whole manifest in place of what the space held; the changes."""
         with self.mu:
             changes = space.diff_load(entries, int(manifest["cursor"]))
             space.limits = manifest.get("limits") or space.limits
-            space.usage = manifest.get("usage") or space.usage
+            if manifest.get("usage"):
+                self._usage(space, manifest["usage"], time.monotonic() if at is None else at)
             return changes
+
+    def _usage(self, space: Space, usage: dict, at: float) -> None:
+        """``space``'s usage as the server gave it at ``at``. The spaces of an
+        organization count one pool, and only the space that changed is told
+        its new figure, so it is given to the others here; left as it was, a
+        space nobody saves to would go on reading full after room was made
+        in another. Each space's feed applies its answer after fetching text,
+        so an older answer can land after a newer one, and only the newest
+        pool figure may stand."""
+        pooled = usage.get("pool_bytes")
+        if pooled is None:
+            space.usage = usage
+            return
+        if self._pool is not None and at < self._pool[0]:
+            space.usage = {**usage, "pool_bytes": self._pool[1]}
+            return
+        self._pool = (at, pooled)
+        space.usage = usage
+        for other in self.spaces.values():
+            if other is not space and other.usage.get("pool_bytes") is not None:
+                other.usage = {**other.usage, "pool_bytes": pooled}
 
     # --- snapshots ----------------------------------------------------------------
 

@@ -63,10 +63,11 @@ async def seen(computer_id: str) -> bool:
         return False
 
 
-def shown(root_dir: str, space: str, rel: str) -> str:
-    """A Drive path as the computer shows it (as the mount endpoint's)."""
+def shown(root_dir: str, folder: str, rel: str) -> str:
+    """A Drive path as the computer shows it, ``folder`` being its space's
+    (``Space.folder``, never the ref a request named it by)."""
     tail = f"/{rel.strip('/')}" if rel.strip("/") else ""
-    return f"{root_dir.rstrip('/')}/{SandboxLayout.DRIVE_DIR}/{space}{tail}"
+    return f"{root_dir.rstrip('/')}/{SandboxLayout.DRIVE_DIR}/{folder}{tail}"
 
 
 def outcome(root_dir: str, note: dict[str, Any]) -> dict[str, Any] | None:

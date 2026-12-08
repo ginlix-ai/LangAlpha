@@ -51,11 +51,10 @@ CHECKOUT_PERSONAL = (
 )
 
 
-def explain_refused(path: str) -> str:
+def explain_refused(path: str, *, folder: str) -> str:
     """What the agent is told when it asks to say why afterwards."""
-    return (
-        "A version's reason comes from your check-out: "
-        f"la drive checkout {shlex.quote(path)} '<what you are changing and why>'"
+    return "A version's reason comes from your check-out: " + policy.la_drive(
+        folder, "checkout", shlex.quote(path), "'<what you are changing and why>'"
     )
 
 
@@ -143,7 +142,7 @@ async def explain(space, entry_id: str, seq: int | None, note: str, *, actor: Ac
     async with changing(space) as tx:
         found = await tx.file(entry_id)
         if actor.kind == "agent":
-            raise DriveError("forbidden", explain_refused(found.path))
+            raise DriveError("forbidden", explain_refused(found.path, folder=space.folder))
         said = note_of(note)
         if said is None:
             raise DriveError("invalid", "Say why in a few words")
@@ -180,10 +179,11 @@ async def checkin(
         return await checkouts.checkin(tx, await tx.file(entry_id), actor, reason)
 
 
-async def unchecked(saved: Entry, shown: str | None, actor: Actor) -> str | None:
+async def unchecked(saved: Entry, shown: str | None, actor: Actor, *, folder: str) -> str | None:
     """The line a command's result carries for its save through the mount
-    to a memo under no check-out (``policy.unchecked``); None for any other,
-    and when it cannot be read: the save it speaks of has already landed."""
+    to a memo under no check-out (``policy.unchecked``), in the space shown
+    as ``folder``; None for any other, and when it cannot be read: the save
+    it speaks of has already landed."""
     if not policy.needs_line(saved, shown, actor):
         return None
     try:
@@ -195,4 +195,4 @@ async def unchecked(saved: Entry, shown: str | None, actor: Actor) -> str | None
     except Exception:  # noqa: BLE001 - the save stands; only its line is lost
         logger.warning("[Drive] no check-out line for %s", saved.entry_id, exc_info=True)
         return None
-    return policy.unchecked(saved, shown, actor, last)
+    return policy.unchecked(saved, shown, actor, last, folder=folder)

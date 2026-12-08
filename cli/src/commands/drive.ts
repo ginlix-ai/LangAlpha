@@ -5,9 +5,9 @@ import { pipeline } from "node:stream/promises";
 import type { Flag } from "../args.js";
 import { CliError, Exit, usage } from "../errors.js";
 import { print, printable, table } from "../output.js";
-import type { Command, Row } from "./command.js";
-import { base, by, driveCommand, type Entry, type Memo, NOTE, noteOf, sh, SPACE, stat, type Version, versionNote, when } from "./driveApi.js";
-import { bytesOf, findSpace, getFile, maxUpload, putFile } from "./driveTransfer.js";
+import { command, type Command, type Row } from "./command.js";
+import { base, by, driveCommand, type Entry, findSpace, type Memo, NOTE, noteOf, roomLeft, sh, SPACE, type Space, spaceFlag, spacesOf, stat, type Version, versionNote, when } from "./driveApi.js";
+import { bytesOf, getFile, maxUpload, putFile } from "./driveTransfer.js";
 
 interface TrashItem {
   trash_id: string;
@@ -18,6 +18,14 @@ interface TrashItem {
 
 /** The most trash items one answer lists (the route's own ceiling). */
 const TRASH_LIST_MAX = 1000;
+
+/** The usage line's first sentence: the organization's pool when the space shares one, else the space alone. */
+function allowanceLine(u: Space["usage"]): string {
+  if (u.pool_bytes != null && u.max_bytes != null) {
+    return `This space holds ${bytesOf(u.bytes)}. All of the organization's spaces together use ${bytesOf(u.pool_bytes)} of its ${bytesOf(u.max_bytes)}.`;
+  }
+  return u.max_bytes == null ? `${bytesOf(u.bytes)} used.` : `${bytesOf(u.bytes)} of ${bytesOf(u.max_bytes)} used.`;
+}
 
 const REV: Flag = { type: "int", value: "N", help: "an older version of the file, its number from `drive history`" };
 
@@ -91,11 +99,11 @@ export const drive: Command[] = [
         known = versions.find((v) => v.seq === rev)?.is_text;
       }
       if (known === false) {
-        throw new CliError(`${entry.path} is a binary file; download it with: la drive get ${sh(entry.path)}`);
+        throw new CliError(`${entry.path} is a binary file; download it with: la drive get ${sh(entry.path)}${spaceFlag(ctx)}`);
       }
       const bytes = await ctx.api.bytes("GET", `${base(ctx)}/content`, { query: { path, seq: rev } });
       if (!(rev !== undefined && known === true) && bytes.includes(0)) {
-        throw new CliError(`${entry.path} is a binary file; download it with: la drive get ${sh(entry.path)}`);
+        throw new CliError(`${entry.path} is a binary file; download it with: la drive get ${sh(entry.path)}${spaceFlag(ctx)}`);
       }
       // An escape sequence in a file anyone with Drive access can write must
       // not reach a terminal; a pipe gets the bytes as they are.
@@ -214,7 +222,7 @@ export const drive: Command[] = [
     async run(ctx) {
       const path = ctx.args.op("path");
       const { trash_id } = await ctx.api.json<{ trash_id: string }>("POST", `${base(ctx)}/trash`, { body: { path } });
-      print(ctx.json, { trash_id }, () => `Moved ${path} to the trash. Undo: la drive trash restore ${trash_id}`);
+      print(ctx.json, { trash_id }, () => `Moved ${path} to the trash. Undo: la drive trash restore ${trash_id}${spaceFlag(ctx)}`);
     },
   }),
   driveCommand({
@@ -272,9 +280,9 @@ export const drive: Command[] = [
         if (listing.too_large_for_history) {
           lines.push(`${path} is too large to keep earlier versions: saving over it replaces it.`);
         } else if (memo) {
-          lines.push(`Who changed what and why: la drive record ${sh(path)}`);
+          lines.push(`Who changed what and why: la drive record ${sh(path)}${spaceFlag(ctx)}`);
         } else {
-          lines.push(`${path} keeps one earlier copy, for 7 days after a save. To keep every version, mark it as a memo: la drive memo mark ${sh(path)}`);
+          lines.push(`${path} keeps one earlier copy, for 7 days after a save. To keep every version, mark it as a memo: la drive memo mark ${sh(path)}${spaceFlag(ctx)}`);
         }
         return lines.join("\n");
       });
@@ -289,12 +297,27 @@ export const drive: Command[] = [
       const u = space.usage;
       print(ctx.json, space, () =>
         [
-          u.max_bytes == null ? `${bytesOf(u.bytes)} used.` : `${bytesOf(u.bytes)} of ${bytesOf(u.max_bytes)} used.`,
+          allowanceLine(u),
           `${u.entries} of ${u.max_entries} files and folders, the trash's included.`,
           `The trash holds ${bytesOf(u.trash_bytes ?? 0)}, which does not count toward the space; ` +
             `it keeps items ${space.trash_days} days, and the oldest go early if it grows past the space.`,
         ].join("\n"),
       );
+    },
+  }),
+  command({
+    words: ["drive", "spaces"],
+    summary: "list the Drive spaces you reach; pass a folder to --space (files sit under .agents/drive/<folder>/)",
+    async run(ctx) {
+      const spaces = await spacesOf(ctx.api);
+      const rows = spaces.map((s) => ({
+        folder: s.folder,
+        name: s.name,
+        kind: s.kind,
+        used: bytesOf(s.usage.bytes),
+        left: bytesOf(roomLeft(s.usage)),
+      }));
+      print(ctx.json, spaces, () => table(rows, ["folder", "name", "kind", "used", "left"]));
     },
   }),
   driveCommand({

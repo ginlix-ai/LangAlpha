@@ -40,6 +40,10 @@ defaults:
   # needs it). Off unless the build has the Drive route.
   drive_enabled: false
 
+  # Whether the Drive section names the spaces shared with an organization
+  # or a team: on only with the Drive for a user in an organization.
+  drive_shared: false
+
   # Gates the main agent's own steering in the shared user_profile component:
   # the profile files, the HTML-deliverable format, and the automations and
   # subagents folders. The baseline renders it true for the main agent and

@@ -17,13 +17,14 @@ import logging
 import time
 import uuid
 from types import EllipsisType
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from src.config.core import get_infrastructure_config
 from src.server.database.blob_keys import blob_key
 from src.server.database.drive import memos, reads, retention, writes
+from src.server.database.drive import spaces as space_rows
 from src.server.database.drive import trash as trash_rows
 from src.server.database.drive.keys import normalize
 from src.server.database.drive.records import (
@@ -43,6 +44,18 @@ from src.server.database.drive.records import (
 from src.server.database.drive.writes import ContentRef
 from src.server.services.drive import content_bytes as _bytes
 from src.server.services.drive import extract, feed
+from src.server.services.drive.access import (
+    NO_SUCH_SPACE,
+    canonical_id,
+    folder_shown,
+    managing,
+    reach,
+    reach_folder,
+    refusal,
+    spaces,
+)
+from src.server.database.shared_workspaces import is_holder
+from src.server.database.user import names_of
 from src.server.services.drive.content_bytes import TEXT_MAX_BYTES, holding, read_range, stream
 from src.server.services import membership
 from src.server.services.features import user_feature_enabled, user_feature_enabled_or
@@ -68,7 +81,9 @@ __all__ = [
     "content_by_sha",
     "cursor",
     "enabled",
+    "folder_shown",
     "limits",
+    "listed",
     "maintain",
     "holding",
     "list_dir",
@@ -77,6 +92,8 @@ __all__ = [
     "open",
     "purge",
     "reach",
+    "reach_folder",
+    "require",
     "read_range",
     "rename",
     "restore",
@@ -124,40 +141,20 @@ async def sends_comments(user_id: str) -> bool:
     return await user_feature_enabled_or(user_id, FEATURE, on_error=False)
 
 
-def _uuid(value: str, message: str) -> str:
-    """``value`` as a canonical id; anything else names nothing."""
-    try:
-        return str(uuid.UUID(value))
-    except (ValueError, TypeError, AttributeError):
-        raise DriveError("not_found", message) from None
-
-
-async def reach(user_id: str, space_ref: str) -> Space:
-    """The space ``space_ref`` names (``personal`` or a space id), if the
-    user may use it.
-
-    A space the user cannot reach answers ``not_found``, as one that does not
-    exist would, so a guessed id learns nothing. Only a personal space, its
-    owner's alone, exists for now, so reaching one is reaching it to write.
-    """
-    if space_ref == "personal":
-        return await reads.personal_space(user_id)
-    space = await reads.get_space(_uuid(space_ref, "No such space"))
-    if space is None or space.kind != "personal" or space.user_id != user_id:
-        raise DriveError("not_found", "No such space")
-    return space
+async def require(user_id: str) -> None:
+    """Refuse a user the Drive is off for: ``not_found``, or ``unavailable``
+    while their account cannot be read (``access.refusal``). A shared
+    workspace's holder is no person and has no Drive."""
+    if is_holder(user_id):
+        raise DriveError("not_found", NO_SUCH_SPACE)
+    if not await enabled(user_id):
+        raise await refusal(user_id)
 
 
 async def open(user_id: str, space_ref: str) -> Space:
-    """``reach``, for a surface that has not checked the feature: with the
-    Drive off for the user every space answers ``not_found``."""
-    if not await enabled(user_id):
-        raise DriveError("not_found", "No such space")
+    """``reach``, for a surface that has not checked the feature."""
+    await require(user_id)
     return await reach(user_id, space_ref)
-
-
-async def spaces(user_id: str) -> list[Space]:
-    return [await reads.personal_space(user_id)]
 
 
 # --- limits ---------------------------------------------------------------
@@ -172,9 +169,9 @@ _STORE_OBJECT_MAX_BYTES = 5 * 1024**4
 
 
 async def allowance(user_id: str | None) -> int | None:
-    """Bytes the space may keep live; None for no cap.
+    """Bytes a person's own space may keep live; None for no cap.
 
-    The allowance the deployment's account service gives the owner, when it
+    The allowance the deployment's account service gives the person, when it
     gives one, over the config. With no object storage the database holds
     the bytes, so its own cap stands whatever the account service says.
     """
@@ -187,6 +184,24 @@ async def allowance(user_id: str | None) -> int | None:
     return None if given < 0 else given
 
 
+async def _allowance_of(
+    space: Space | None, held: dict[str, int] | None = None
+) -> tuple[int | None, int | None]:
+    """The allowance ``space`` counts against (None: no cap) and what the
+    other spaces sharing it keep live; None for that when it shares it with
+    none, as a personal space, a missing row and every space while the
+    database holds the bytes do. ``held``: ``org_bytes`` of its
+    organization, when the caller read it already."""
+    if space is None or space.kind == "personal" or not is_storage_enabled():
+        owner = space.user_id if space is not None and space.kind == "personal" else None
+        return await allowance(owner), None
+    if held is None:
+        assert space.org_id is not None
+        held = await space_rows.org_bytes(space.org_id)
+    others = sum(live for space_id, live in held.items() if space_id != space.space_id)
+    return _config().max_organization_bytes, others
+
+
 def history_rule() -> HistoryRule:
     h = _config().history
     return HistoryRule(
@@ -194,22 +209,32 @@ def history_rule() -> HistoryRule:
     )
 
 
-async def limits(space: Space) -> Limits:
+async def limits(space: Space | None, held: dict[str, int] | None = None) -> Limits:
     """Everything that bounds the space, resolved once for a call to pass on.
+    None: a space no row names any more, which the sweep still keeps up.
+    ``held``: as ``_allowance_of`` takes it.
 
     The largest file is the allowance where the store takes uploads in
     parts, unless the deployment sets less; a store that does not, or none,
-    keeps what one request carries."""
-    return await _limits(space.user_id)
-
-
-async def _limits(user_id: str | None) -> Limits:
+    keeps what one request carries. A space on its organization's allowance
+    may keep what the organization's other spaces leave of it; its largest
+    file follows the whole allowance, as a person's does."""
     cfg = _config()
-    cap = await allowance(user_id)
+    allowed, others = await _allowance_of(space, held)
+    cap = trash_cap = None
+    if allowed is not None:
+        # The others' bytes are read before the write takes its space's lock,
+        # so spaces of one organization saving at once can together pass its
+        # allowance, by what the others' saves in flight add. Accepted: a lock
+        # over a whole organization costs more.
+        cap = max(0, allowed - (others or 0))
+        # Each space's own: a bound shared across spaces would let one
+        # space's deletes purge another's trash.
+        trash_cap = int(allowed * cfg.trash_max_ratio)
     if not is_storage_enabled():
         largest = max(cfg.max_file_bytes_in_database, TEXT_MAX_BYTES)
     elif multipart_enabled():
-        largest = _STORE_OBJECT_MAX_BYTES if cap is None else cap
+        largest = _STORE_OBJECT_MAX_BYTES if allowed is None else allowed
     else:
         largest = cfg.max_request_bytes
     if cfg.max_file_bytes is not None:
@@ -217,31 +242,71 @@ async def _limits(user_id: str | None) -> Limits:
     return Limits(
         max_space_bytes=cap,
         max_entries=cfg.max_entries,
-        max_trash_bytes=None if cap is None else int(cap * cfg.trash_max_ratio),
+        max_trash_bytes=trash_cap,
         max_file_bytes=largest,
         max_request_bytes=min(largest, cfg.max_request_bytes),
+        allowance_bytes=allowed,
         history=history_rule(),
+        others_live_bytes=others,
     )
 
 
 async def _space_limits(space_id: str) -> Limits:
     """The limits of a space known only by id, for the sweep."""
-    space = await reads.get_space(space_id)
-    return await _limits(space.user_id if space is not None else None)
+    return await limits(await space_rows.get_space(space_id))
 
 
 async def usage(space: Space, bounds: Limits | None = None) -> Usage:
     kept, trashed, entries = await reads.usage(space.space_id)
-    bounds = bounds or await limits(space)
+    return _usage(bounds or await limits(space), kept, trashed, entries)
+
+
+def _usage(bounds: Limits, kept: int, trashed: int, entries: int) -> Usage:
+    others = bounds.others_live_bytes
     return Usage(
         bytes=kept,
         trash_bytes=trashed,
         entries=entries,
-        max_bytes=bounds.max_space_bytes,
+        max_bytes=bounds.allowance_bytes,
         max_entries=bounds.max_entries,
         max_file_bytes=bounds.max_request_bytes,
         max_upload_bytes=bounds.max_file_bytes,
+        pool_bytes=None if others is None else others + kept,
     )
+
+
+async def names(user_ids: Iterable[str | None]) -> dict[str, str | None]:
+    """People's names by id, in one lookup for a whole answer. Empty when
+    the lookup fails: the answer may be of a change already made, and a
+    client falls back on the id."""
+    wanted = sorted({u for u in user_ids if u})
+    if not wanted:
+        return {}
+    try:
+        return await names_of(wanted)
+    except Exception:  # noqa: BLE001 - a name is never worth the answer
+        logger.warning("[Drive] names not read", exc_info=True)
+        return {}
+
+
+async def listed(user_id: str) -> list[tuple[Space, Usage, int]]:
+    """Every space the user reaches (``spaces``) with its usage and change
+    cursor, for a listing: the organization's bytes read once for all its
+    spaces, and every space's counts and cursor in one read, so a listing
+    holds one connection at a time however many teams the user is in."""
+    found = await spaces(user_id)
+    org_id = next((s.org_id for s in found if s.kind != "personal"), None)
+    held = None
+    if org_id is not None and is_storage_enabled():
+        held = await space_rows.org_bytes(org_id)
+    counts = await reads.usages_and_cursors([s.space_id for s in found])
+    out = []
+    for space in found:
+        if space.space_id not in counts:
+            raise DriveError("not_found", "No such space")
+        kept, trashed, entries, seq = counts[space.space_id]
+        out.append((space, _usage(await limits(space, held), kept, trashed, entries), seq))
+    return out
 
 
 # --- reads ----------------------------------------------------------------
@@ -252,7 +317,7 @@ async def stat(
 ) -> Entry:
     if entry_id is not None:
         found = await reads.live_entry(
-            space.space_id, entry_id=_uuid(entry_id, "No such entry"), conn=conn
+            space.space_id, entry_id=canonical_id(entry_id, "No such entry"), conn=conn
         )
     else:
         found = await reads.live_entry(space.space_id, path=normalize(path or ""), conn=conn)
@@ -268,7 +333,7 @@ async def look_up(space: Space, path: str | None = None, *, entry_id: str | None
     restore it, and only a trashed entry has a ``trash_id``."""
     if entry_id is None:
         return await stat(space, path)
-    found = await reads.entry_by_id(space.space_id, _uuid(entry_id, "No such entry"))
+    found = await reads.entry_by_id(space.space_id, canonical_id(entry_id, "No such entry"))
     if found is None or (found.deleted_at is not None and found.trash_id is None):
         raise DriveError("not_found", "No such entry")
     if found.deleted_at is not None:
@@ -431,9 +496,11 @@ async def clear_history(
     keeping the head: ``(versions dropped, bytes that left the counts)``.
     Bytes another version or entry references stay. A memo's record shows
     who cleared it. For the person only: no surface an agent uses offers it.
+    For whoever manages the space (``access.managing``), as ``purge`` is.
     ``pinned``, when given, is the memo's pinned final as the caller was
     shown it: the clear keeps that version only while it is pinned, so one
     whose pin moved since is refused ``changed`` and drops nothing."""
+    managing(space)
     # It only frees, so it is never refused for room. A clear that dropped
     # anything is a change to the file, which the feed carries.
     async with writes.upkeep(space.space_id, await limits(space)) as tx:
@@ -484,12 +551,6 @@ async def changes(
 
 
 # --- writes ---------------------------------------------------------------
-
-
-def _blob_user(space: Space) -> str:
-    """Whose object-storage keys hold the space's bytes."""
-    assert space.user_id is not None
-    return space.user_id
 
 
 def note_of(note: str | None) -> str | None:
@@ -554,7 +615,7 @@ async def write(
     )
     blob_user_id = None
     if stored:
-        blob_user_id = _blob_user(space)
+        blob_user_id = space.bytes_owner
         if not await _bytes.registered(blob_user_id, sha):
             await room_for(
                 space,
@@ -648,7 +709,7 @@ async def room_for(
             normalize(path),
             ref,
             actor,
-            blob_user_id=_blob_user(space),
+            blob_user_id=space.bytes_owner,
             if_match=if_match,
             if_none_match=if_none_match,
             note=note_of(note),
@@ -697,7 +758,7 @@ async def trash(
 async def restore(space: Space, trash_id: str) -> list[Entry]:
     """Bring a trash item back. Each top entry goes beside a live one on its
     path under a numbered name, and folders it sat in are made again."""
-    trash_id = _uuid(trash_id, "Nothing in the trash under that id")
+    trash_id = canonical_id(trash_id, "Nothing in the trash under that id")
     async with changing(space) as tx:
         return await trash_rows.restore(tx, trash_id)
 
@@ -706,8 +767,9 @@ async def purge(space: Space, trash_id: str | None = None) -> int:
     """Delete for good one delete in the trash, or the whole trash. For a
     person only: surfaces an agent uses do not offer it. A change cursor
     from before the newest purged notice must start over."""
+    managing(space)
     if trash_id is not None:
-        trash_id = _uuid(trash_id, "Nothing in the trash under that id")
+        trash_id = canonical_id(trash_id, "Nothing in the trash under that id")
     async with writes.upkeep(space.space_id, await limits(space)) as tx:
         purged = await trash_rows.purge(tx, trash_id, None)
     if tx.changed:

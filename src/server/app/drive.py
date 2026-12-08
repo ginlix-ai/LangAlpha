@@ -12,11 +12,13 @@ save. A person may say afterwards why they made a version; an agent says
 why only through its check-out. Emptying the trash is for a signed-in
 person only, and clearing a file's earlier versions for the person (signed
 in, or their own CLI login), never a computer's token. The memo, record and
-undo routes are ``drive_memo``'s, under the same prefix.
+undo routes are ``drive_memo``'s, under the same prefix. Both, being
+irreversible, are also for whoever manages the space (``SpaceOut.manager``).
 """
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import logging
 from collections.abc import Iterable
@@ -45,22 +47,25 @@ from src.server.models.drive import (
     ModifiedByOut,
     MoveIn,
     PathIn,
+    PersonOut,
     PurgedOut,
     RestoredOut,
     SpaceOut,
     SpacesOut,
     TrashedOut,
     TrashIdIn,
+    TrashItemOut,
     TrashOut,
     UploadIn,
     UploadSignIn,
+    VersionActorOut,
     VersionOut,
     VersionRestoreIn,
     VersionsOut,
 )
 from src.server.services.drive import service as drive
 from src.server.services.drive.errors import http_status
-from src.server.services.drive.service import Actor, Changes, Content, DriveError, Entry, Version
+from src.server.services.drive.service import Actor, Content, DriveError, Entry, Version
 from src.server.services.drive import extract, former_memos, uploads
 from src.server.services.shared_workspaces import access as shared_access
 from src.server.preview_proxy.page_bridge import Bridge, bridge_for, bridged, parse_inject
@@ -133,8 +138,7 @@ def _one_of(path: str | None, entry_id: str | None) -> None:
 @router.get("/spaces", response_model=SpacesOut)
 async def list_spaces(principal: ReadPrincipal) -> SpacesOut:
     with _Errors("list Drive spaces"):
-        if not await drive.enabled(principal.user_id):
-            raise DriveError("not_found", "No such space")
+        await drive.require(principal.user_id)
         # Every view of the Drive starts here, so this is where a person's
         # former memos are asked into it; the view's change poll shows them.
         fire_and_forget(
@@ -146,12 +150,15 @@ async def list_spaces(principal: ReadPrincipal) -> SpacesOut:
                 SpaceOut(
                     id=s.space_id,
                     kind=s.kind,
+                    name=s.name,
+                    folder=s.folder,
+                    manager=s.manager,
                     created_at=s.created_at,
-                    usage=await drive.usage(s),
-                    change_seq=await drive.cursor(s),
+                    usage=usage,
+                    change_seq=cursor,
                     trash_days=trash_days,
                 )
-                for s in await drive.spaces(principal.user_id)
+                for s, usage, cursor in await drive.listed(principal.user_id)
             ]
         )
 
@@ -163,7 +170,9 @@ async def list_entries(
     with _Errors("list Drive entries"):
         sp = await drive.open(principal.user_id, space)
         found = await (drive.tree(sp, path) if recursive else drive.list_dir(sp, path))
-        return EntriesOut(entries=found)
+    entries = [EntryOut.model_validate(e) for e in found]
+    await _named(principal.user_id, (e.modified_by for e in entries))
+    return EntriesOut(entries=entries)
 
 
 @router.get("/{space}/entry", response_model=EntryOut)
@@ -176,24 +185,56 @@ async def get_entry(
         return await _entry_out(principal.user_id, entry)
 
 
-async def _titled(user_id: str, actors: Iterable[ModifiedByOut | None]) -> None:
-    """Give each of ``actors`` the title of the thread it wrote from, where
-    the caller may see that thread; one lookup for the whole answer. Left
-    off when the lookup fails: the answer may be of a change already made."""
-    shown = [a for a in actors if a is not None and a.thread_id]
+async def _named(
+    user_id: str, people: Iterable[PersonOut | None], *, titled: bool = False
+) -> None:
+    """Say of each of ``people``, actors among them, whether it is the
+    caller (for an agent, whether it acted for them) and give its name, in
+    one lookup for the whole answer; a space several people share shows
+    whose change each is. ``titled`` also gives each actor the title of the
+    thread it wrote from, where the caller may see it, in one lookup more.
+    A name or title is left off when its lookup fails."""
+    shown = [p for p in people if p is not None]
+    actors = [p for p in shown if isinstance(p, ModifiedByOut)]
+    names_read = drive.names(p.user_id for p in shown)
+    titles: dict[str, str | None] | None = None
+    if titled:
+        names, titles = await asyncio.gather(names_read, _thread_titles(user_id, actors))
+    else:
+        names = await names_read
+    for p in shown:
+        p.yours = p.user_id == user_id
+        p.user_name = names.get(p.user_id)
+    for a in actors:
+        seen = titles is not None and a.thread_id in titles
+        a.thread_title = titles[a.thread_id] if titles and seen else None
+        if a.yours:
+            continue
+        # A colleague's ids are no business of another member's: their
+        # actor keeps its thread only where a title lookup ran and showed
+        # the caller may open that thread, and never its run or workspace.
+        if not seen:
+            a.thread_id = None
+        if isinstance(a, VersionActorOut):
+            a.run_id = a.workspace_id = None
+
+
+async def _thread_titles(user_id: str, actors: list[ModifiedByOut]) -> dict[str, str | None]:
+    """Titles by thread id, of only the threads the caller may see."""
+    wanted = [a.thread_id for a in actors if a.thread_id]
+    if not wanted:
+        return {}
     try:
-        titles = await shared_access.thread_titles(user_id, (a.thread_id for a in shown))
+        return await shared_access.thread_titles(user_id, wanted)
     except Exception:  # noqa: BLE001 - a title is never worth the answer
         logger.warning("[Drive] thread titles not read", exc_info=True)
-        return
-    for a in shown:
-        a.thread_title = titles.get(a.thread_id)
+        return {}
 
 
 async def _entries_out(user_id: str, entries: list[Entry]) -> list[EntryOut]:
     """``entries`` with the title of the thread each head was saved in."""
     out = [EntryOut.model_validate(e) for e in entries]
-    await _titled(user_id, (e.modified_by for e in out))
+    await _named(user_id, (e.modified_by for e in out), titled=True)
     return out
 
 
@@ -396,7 +437,14 @@ async def list_trash(
     with _Errors("list the Drive trash"):
         sp = await drive.open(principal.user_id, space)
         found = await drive.trashed(sp, limit=limit + 1)
-        return TrashOut(items=found[:limit], more=len(found) > limit)
+    items = [TrashItemOut.model_validate(i) for i in found[:limit]]
+    for i in items:
+        i.deleter = None if i.deleted_by is None else PersonOut(user_id=i.deleted_by)
+    await _named(
+        principal.user_id,
+        [*(i.entry.modified_by for i in items), *(i.deleter for i in items)],
+    )
+    return TrashOut(items=items, more=len(found) > limit)
 
 
 @router.post("/{space}/trash/restore", response_model=RestoredOut)
@@ -427,7 +475,7 @@ async def list_versions(
         sp = await drive.open(principal.user_id, space)
         entry, found, too_large, dropped, freed = await drive.versions(sp, path, entry_id=id)
         shown = [_version_out(entry, v) for v in found]
-        await _titled(principal.user_id, (v.actor for v in shown))
+        await _named(principal.user_id, (v.actor for v in shown), titled=True)
         return VersionsOut(
             versions=shown,
             history_bytes=freed,
@@ -486,20 +534,23 @@ async def list_changes(
     principal: ReadPrincipal,
     since: int = Query(0, ge=0),
     limit: int = Query(1000, ge=1, le=10000),
-) -> Changes:
+) -> ChangesOut:
     """Past ``limit`` changed entries the answer is ``resync``: list the
     space again instead."""
     with _Errors("list Drive changes"):
         sp = await drive.open(principal.user_id, space)
-        return await drive.changes(sp, since, limit=limit)
+        found = await drive.changes(sp, since, limit=limit)
+    out = ChangesOut.model_validate(found)
+    await _named(principal.user_id, (e.modified_by for e in out.entries))
+    return out
 
 
 # --- files sent in parts, and signed downloads --------------------------------
 
 
-def _upload_json(out: dict[str, Any]) -> dict[str, Any]:
+async def _upload_json(user_id: str, out: dict[str, Any]) -> dict[str, Any]:
     if isinstance(out.get("entry"), Entry):
-        out["entry"] = EntryOut.model_validate(out["entry"]).model_dump(mode="json")
+        out["entry"] = (await _entry_out(user_id, out["entry"])).model_dump(mode="json")
     return out
 
 
@@ -517,7 +568,7 @@ async def begin_upload(
             body,
             direct=principal.auth != "session" or browser_uploads_enabled(),
         )
-    return _upload_json(out)
+    return await _upload_json(principal.user_id, out)
 
 
 @router.post("/{space}/uploads/{upload_id}/parts")
@@ -553,14 +604,14 @@ async def complete_upload(
 ) -> dict[str, Any]:
     with _Errors("complete a Drive upload"):
         sp = await drive.open(principal.user_id, space)
-        return _upload_json(await uploads.complete(sp, upload_id))
+        return await _upload_json(principal.user_id, await uploads.complete(sp, upload_id))
 
 
 @router.get("/{space}/uploads/{upload_id}")
 async def get_upload(space: str, upload_id: str, principal: ReadPrincipal) -> dict[str, Any]:
     with _Errors("read a Drive upload"):
         sp = await drive.open(principal.user_id, space)
-        return _upload_json(await uploads.poll(await uploads.owned(sp, upload_id)))
+        return await _upload_json(principal.user_id, await uploads.poll(await uploads.owned(sp, upload_id)))
 
 
 @router.delete("/{space}/uploads/{upload_id}")
@@ -569,7 +620,7 @@ async def cancel_upload(space: str, upload_id: str, principal: WritePrincipal) -
     ``state``) once it has ended."""
     with _Errors("cancel a Drive upload"):
         sp = await drive.open(principal.user_id, space)
-        return _upload_json(await uploads.cancel(sp, upload_id))
+        return await _upload_json(principal.user_id, await uploads.cancel(sp, upload_id))
 
 
 @router.get("/{space}/content/link")

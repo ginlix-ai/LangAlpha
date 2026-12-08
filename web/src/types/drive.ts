@@ -4,7 +4,12 @@ export type DriveActorKind = 'person' | 'agent' | 'system';
 
 export interface DriveModifiedBy {
   kind: DriveActorKind;
+  /** The person who made the change, or whose agent made it. */
   user_id: string;
+  /** That person's name, for a change in a space others share; null where the server has none. */
+  user_name?: string | null;
+  /** The person (for an agent, the one it acted for) is the caller. Absent from an older server, which has only personal spaces, where every change is the owner's: read it through `who.ts`. */
+  yours?: boolean;
   /** `main` or a subagent's name; null where the caller is not known (a computer's CLI). */
   agent: string | null;
   via: string;
@@ -61,10 +66,20 @@ export interface DriveMemoMark {
 }
 
 export interface DriveUsage {
+  /** Bytes this space's files hold. */
   bytes: number;
   entries: number;
-  /** Null when the person's allowance has no cap on bytes. */
+  /**
+   * Null when the allowance has no cap on bytes. For a team or organization
+   * space it is the organization's whole allowance, which its spaces share.
+   */
   max_bytes: number | null;
+  /**
+   * What all of an organization's spaces hold together, counted against
+   * `max_bytes`; null for a personal space, which counts its own `bytes`.
+   * Read the room left through `roomLeft` (`driveUsage.ts`).
+   */
+  pool_bytes: number | null;
   /** Bytes only the trash holds. They do not count against `max_bytes`. */
   trash_bytes?: number;
   max_entries: number;
@@ -74,15 +89,28 @@ export interface DriveUsage {
   max_upload_bytes?: number;
 }
 
+export type DriveSpaceKind = 'personal' | 'team' | 'org';
+
+/**
+ * A place in the Drive: the person's own, their organization's, which every
+ * member reads and edits, or one per team they are on. `/spaces` lists the
+ * personal one first, then the organization's, then the teams by name.
+ */
 export interface DriveSpace {
   id: string;
-  kind: 'personal' | 'team' | 'org';
+  kind: DriveSpaceKind;
+  /** The team's or organization's name; null for the personal space. */
+  name: string | null;
+  /** Its folder under `.agents/drive/` on a computer: `personal`, `org` or `team-<slug>`. */
+  folder: string;
   created_at: string;
   usage: DriveUsage;
   /** The space's change cursor now: where a `changes?since=` poll starts. */
   change_seq: number;
   /** Days a trashed item is kept before it goes for good. */
   trash_days: number;
+  /** Whether the caller may delete for good here. */
+  manager: boolean;
 }
 
 export interface DriveVersionActor extends DriveModifiedBy {
@@ -145,7 +173,18 @@ export interface DriveTrashItem {
   /** Every entry the item holds, `entry` and anything under or beside it included. */
   entries: number;
   deleted_at: string;
+  /** The user id of who deleted it. */
   deleted_by: string | null;
+  /** Who deleted it, as the page names a person; null where the server does not say. */
+  deleter: DriveDeleter | null;
+}
+
+export interface DriveDeleter {
+  user_id: string;
+  /** The caller deleted it. */
+  yours: boolean;
+  /** Their name, where the server has one. */
+  user_name: string | null;
 }
 
 export interface DriveTrashPage {

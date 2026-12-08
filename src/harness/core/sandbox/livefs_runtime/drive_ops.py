@@ -269,7 +269,7 @@ class DriveFS:
         space, rel = self.names.where(path)
         if space is None:
             if rel is None:
-                return [".", "..", *((name, {"st_mode": stat.S_IFDIR}, 0) for name in sorted(self.names.spaces))]
+                return [".", "..", *((name, {"st_mode": stat.S_IFDIR}, 0) for name in self.names.shown())]
             raise fail(errno.ENOENT)
         kids = self.names.listing(space, rel)
         if kids is None:
@@ -284,14 +284,19 @@ class DriveFS:
 
     def statfs(self, path):
         self.counts["statfs"] += 1
-        space = next(iter(self.names.spaces.values()), None)
+        # The space ``path`` is in, since each has its own allowance; the
+        # first (the user's own) for the mount root.
+        space = self.names.where(path)[0] or next(iter(self.names.spaces.values()), None)
         usage = space.usage if space is not None else {}
         block = 4096
         # No figure is no cap; an allowance of nothing is a full Drive, which
         # a program reading the free space must see before it writes.
         max_bytes, max_entries = usage.get("max_bytes"), usage.get("max_entries")
         total = (1 << 40) if max_bytes is None else int(max_bytes)
-        used = int(usage.get("bytes") or 0)
+        # A space sharing its organization's allowance counts every space of
+        # it (``pool_bytes``), as the server does before a save.
+        pooled = usage.get("pool_bytes")
+        used = int(pooled if pooled is not None else usage.get("bytes") or 0)
         files = (1 << 20) if max_entries is None else int(max_entries)
         entries = int(usage.get("entries") or 0)
         free = max(total - used, 0) // block

@@ -8,7 +8,7 @@ import asyncio
 
 import pytest_asyncio
 
-from src.server.database.drive import memos, reads, writes
+from src.server.database.drive import memos, reads, spaces, writes
 from src.server.database.drive.records import Actor, Limits
 from src.server.database.drive.writes import ContentRef
 
@@ -19,12 +19,13 @@ LIMITS = Limits(
     max_trash_bytes=None,
     max_file_bytes=1 << 40,
     max_request_bytes=50 * MIB,
+    allowance_bytes=None,
 )
 
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def space(seed_user):
-    return await reads.personal_space(seed_user["user_id"])
+    return await spaces.personal_space(seed_user["user_id"])
 
 
 def person_of(space, sitting: str | None = None) -> Actor:

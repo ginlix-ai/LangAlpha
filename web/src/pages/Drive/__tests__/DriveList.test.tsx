@@ -7,6 +7,7 @@ import { renderWithProviders } from '@/test/utils';
 import type { DriveEntry } from '@/types/drive';
 import { DriveList } from '../components/DriveList';
 import { DriveContext, type DriveContextValue } from '../driveContext';
+import { personalHere } from './spaceFixture';
 import type { DriveActions } from '../useDriveActions';
 
 const file = (name: string): DriveEntry => ({
@@ -20,12 +21,12 @@ describe('DriveList', () => {
   it('sorts names by the language the app is in, and again when it changes', async () => {
     await act(() => i18n.changeLanguage('en-US'));
     const ctx = {
-      space: 'personal', actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
-      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
+      here: personalHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
     } as DriveContextValue;
     renderWithProviders(
       <DriveContext value={ctx}>
-        <DriveList dir="" entries={[file('中.md'), file('啊.md')]} loading={false} error={null} openPath={null} compact={false} usage={null} upload={vi.fn()} onRetry={vi.fn()} />
+        <DriveList dir="" entries={[file('中.md'), file('啊.md')]} loading={false} error={null} openPath={null} compact={false} upload={vi.fn()} onRetry={vi.fn()} />
       </DriveContext>,
     );
     const order = () => screen.getAllByText(/^(中|啊)\.md$/).map((el) => el.textContent);
@@ -37,12 +38,12 @@ describe('DriveList', () => {
 
   it('marks the open file when the URL spells it in another case', () => {
     const ctx = {
-      space: 'personal', actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
-      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
+      here: personalHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
     } as DriveContextValue;
     const { container } = renderWithProviders(
       <DriveContext value={ctx}>
-        <DriveList dir="" entries={[file('Report.md'), file('other.md')]} loading={false} error={null} openPath="REPORT.md" compact usage={null} upload={vi.fn()} onRetry={vi.fn()} />
+        <DriveList dir="" entries={[file('Report.md'), file('other.md')]} loading={false} error={null} openPath="REPORT.md" compact upload={vi.fn()} onRetry={vi.fn()} />
       </DriveContext>,
     );
     expect(container.querySelectorAll('.drive-row.is-active')).toHaveLength(1);
@@ -51,12 +52,12 @@ describe('DriveList', () => {
   it('opens a file from its row\'s button, named by the row, or from a press anywhere on the row', () => {
     const open = vi.fn();
     const ctx = {
-      space: 'shared', actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open,
-      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
+      here: personalHere('shared'), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open,
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
     } as DriveContextValue;
     renderWithProviders(
       <DriveContext value={ctx}>
-        <DriveList dir="" entries={[file('Report.md')]} loading={false} error={null} openPath={null} compact usage={null} upload={vi.fn()} onRetry={vi.fn()} />
+        <DriveList dir="" entries={[file('Report.md')]} loading={false} error={null} openPath={null} compact upload={vi.fn()} onRetry={vi.fn()} />
       </DriveContext>,
     );
     fireEvent.click(screen.getByRole('button', { name: /^Report\.md/ }));

@@ -1,26 +1,8 @@
-import { spaceRef, useDriveEntry, useDriveSpaces, useDriveVersions } from '@/hooks/useDrive';
+import { useDriveEntry, useDriveVersions } from '@/hooks/useDrive';
 import type { DriveEntry } from '@/types/drive';
 import { useDriveBody } from './driveBody';
 import { memoState, resolveFileView, type FileAddress } from './memoMarks';
 import { useDriveEditor } from './useDriveEditor';
-
-/**
- * The space an address names (`null` is the person's own) as the server
- * knows it. `missing` is a space the person no longer has, once the list is
- * read, so a caller can fall back to their own Drive.
- */
-export function useDriveSpace(named: string | null) {
-  const spaces = useDriveSpaces();
-  const current = spaces.data?.find((s) => (named ? s.id === named || s.kind === named : s.kind === 'personal'))
-    ?? (named ? undefined : spaces.data?.[0]);
-  return {
-    spaces,
-    current,
-    space: current ? spaceRef(current) : null,
-    usage: current?.usage ?? null,
-    missing: !!named && !!spaces.data && !current,
-  };
-}
 
 /**
  * One open Drive file as the page and the panel's Drive tab both show it:

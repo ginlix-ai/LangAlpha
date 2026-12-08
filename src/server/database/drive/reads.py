@@ -15,6 +15,7 @@ from src.server.database.drive.records import (
     ENTRY_COLUMNS,
     ENTRY_FROM,
     EXPIRED_SQL,
+    LIVE_SQL,
     TOMBSTONE_HOURS,
     VERSION_COLUMNS,
     Changes,
@@ -22,7 +23,6 @@ from src.server.database.drive.records import (
     DriveError,
     Entry,
     HistoryRule,
-    Space,
     TrashItem,
     Version,
     a_file,
@@ -31,9 +31,6 @@ from src.server.database.drive.records import (
 )
 from src.server.database.pool import get_db_connection
 from src.server.utils.pg_sanitize import normalize_uuid
-
-_SPACE_COLUMNS = "space_id::text AS space_id, kind, user_id, created_at"
-
 
 async def fetch(sql: str, params: dict[str, Any], conn=None) -> list[dict[str, Any]]:
     """The rows ``sql`` reads, as dicts, on ``conn`` or a pooled connection."""
@@ -50,38 +47,6 @@ async def snapshot() -> AsyncIterator[Any]:
         async with conn.transaction():
             await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             yield conn
-
-
-async def personal_space(user_id: str) -> Space:
-    """The user's personal space, made on first use."""
-    found = await fetch(
-        f"SELECT {_SPACE_COLUMNS} FROM drive_spaces"
-        " WHERE kind = 'personal' AND user_id = %(user_id)s",
-        {"user_id": user_id},
-    )
-    if not found:
-        found = await fetch(
-            "INSERT INTO drive_spaces (kind, user_id) VALUES ('personal', %(user_id)s)"
-            " ON CONFLICT (user_id) WHERE kind = 'personal' DO NOTHING"
-            f" RETURNING {_SPACE_COLUMNS}",
-            {"user_id": user_id},
-        )
-    if not found:
-        # Another request made it between the two statements.
-        found = await fetch(
-            f"SELECT {_SPACE_COLUMNS} FROM drive_spaces"
-            " WHERE kind = 'personal' AND user_id = %(user_id)s",
-            {"user_id": user_id},
-        )
-    return Space(**found[0])
-
-
-async def get_space(space_id: str) -> Space | None:
-    found = await fetch(
-        f"SELECT {_SPACE_COLUMNS} FROM drive_spaces WHERE space_id = %(id)s",
-        {"id": space_id},
-    )
-    return Space(**found[0]) if found else None
 
 
 async def live_entry(
@@ -346,6 +311,30 @@ async def usage(space_id: str) -> tuple[int, int, int]:
     if not rows:
         raise DriveError("not_found", "No such space")
     return int(rows[0]["live"]), int(rows[0]["trash"]), int(rows[0]["entries"])
+
+
+async def usages_and_cursors(space_ids: list[str]) -> dict[str, tuple[int, int, int, int]]:
+    """``usage`` and ``cursor`` of each of ``space_ids`` by id, in one
+    statement, so a listing reads every space it shows on one connection.
+    A space no row names is left out."""
+    if not space_ids:
+        return {}
+    rows = await fetch(
+        f"""
+        SELECT space_id::text AS space_id,
+               {LIVE_SQL} AS live,
+               gone_bytes AS trash,
+               entry_count AS entries,
+               change_seq
+          FROM drive_spaces
+         WHERE space_id = ANY(%(spaces)s::uuid[])
+        """,
+        {"spaces": space_ids},
+    )
+    return {
+        r["space_id"]: (int(r["live"]), int(r["trash"]), int(r["entries"]), r["change_seq"])
+        for r in rows
+    }
 
 
 async def cursor(space_id: str) -> int:

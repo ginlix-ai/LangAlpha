@@ -15,8 +15,9 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from .links import swap_link
 from .protocol import GENERATIONS, MOUNT, MountError
@@ -340,6 +341,20 @@ def point(generation: str, paths: Paths) -> None:
     swap_link(generation, paths.mount)
 
 
+def current(
+    state: dict,
+    paths: Paths,
+    alive: Callable[[str], bool] = healthy,
+    match: Mapping[str, Any] | None = None,
+    code: str | None = None,
+) -> bool:
+    """Whether the daemon serving is the one ``start`` would leave: alive,
+    on current code, and started on everything ``match`` names."""
+    if not alive(paths.mount) or state.get("code") != (code or code_version()):
+        return False
+    return all(state.get(key) == value for key, value in (match or {}).items())
+
+
 def start(
     args,
     state: dict,
@@ -347,9 +362,11 @@ def start(
     gate: Callable[[], str | None] | None = None,
     serve: str = "serve",
     alive: Callable[[str], bool] = healthy,
+    match: Mapping[str, Any] | None = None,
 ) -> tuple[bool, str | None]:
-    """Serve, replacing a daemon that died or runs older code. Updates
-    ``state`` on success.
+    """Serve, replacing a daemon that died, runs older code, or was started
+    on other values of what ``match`` names. Updates ``state`` on success,
+    ``match`` included.
 
     A new daemon loads while ``gate`` runs and mounts only if it answers
     None; otherwise it exits unmounted, and nothing was started.
@@ -361,8 +378,19 @@ def start(
     Returns whether a daemon was started, and why it failed if it did.
     """
     code = code_version()
-    if alive(paths.mount) and state.get("code") == code:
+    if current(state, paths, alive, match, code):
         return False, None
+    started, problem = _launch(args, paths, gate, serve, code)
+    if started and not problem:
+        state["code"] = code
+        state.update(match or {})
+    return started, problem
+
+
+def _launch(
+    args, paths: Paths, gate: Callable[[], str | None] | None, serve: str, code: str
+) -> tuple[bool, str | None]:
+    """Start a daemon on a fresh generation and point the mount at it."""
     # The copy ``boot`` checked and runs this command from, never the
     # shipped package.
     home = os.path.dirname(_PACKAGE_DIR)
@@ -408,7 +436,6 @@ def start(
         return True, f"could not point {paths.mount} at the new mount: {exc}"
     sweep(generation, paths)
     _drop_copies(code, paths)
-    state["code"] = code
     return True, None
 
 

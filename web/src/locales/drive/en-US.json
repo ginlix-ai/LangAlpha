@@ -14,6 +14,12 @@
   "backToFolder": "Back to folder",
   "backToMemos": "Back to memos",
   "openInDrive": "Open in Drive",
+  "pane": {
+    "label": "File",
+    "empty": "Select a file to read it here.",
+    "close": "Close pane",
+    "closeFile": "Close file"
+  },
   "retrying": "Server busy, retrying",
   "columns": {
     "modified": "Changed",
@@ -26,7 +32,10 @@
     "subagent": "{{name}} subagent",
     "system": "System",
     "inThread": "<who/> in <thread/>",
-    "aThread": "a thread"
+    "aThread": "a thread",
+    "someone": "Someone",
+    "agentOf": "{{owner}}'s agent",
+    "subagentOf": "{{owner}}'s {{name}} subagent"
   },
   "actions": {
     "newFolder": "New folder",
@@ -221,12 +230,25 @@
     "label": "Drive views",
     "files": "Files"
   },
+  "spaces": {
+    "label": "Drive spaces",
+    "personal": "Personal",
+    "organization": "Organization",
+    "everyoneAt": "Everyone at {{org}}",
+    "trashOf": "{{space}} trash",
+    "lost": "You no longer have access to {{space}}.",
+    "unavailable": "That Drive space is not available to you."
+  },
   "trash": {
     "title": "Trash",
+    "adminsOnly": "Only the team's admins can delete for good here.",
+    "expiresOnly": "Items here are deleted for good when their time in the trash ends.",
     "description_one": "Deleted files stay here for {{count}} day, then are removed for good.",
     "description_other": "Deleted files stay here for {{count}} days, then are removed for good.",
     "descriptionHolding_one": "Deleted files stay here for {{count}} day, then are removed for good. The trash holds {{size}}, which does not count toward your Drive's space. If it grows past that space, the oldest items go early.",
     "descriptionHolding_other": "Deleted files stay here for {{count}} days, then are removed for good. The trash holds {{size}}, which does not count toward your Drive's space. If it grows past that space, the oldest items go early.",
+    "descriptionHolding_shared_one": "Deleted files stay here for {{count}} day, then are removed for good. The trash holds {{size}}, which does not count toward the space {{org}} shares. If it grows past that space, the oldest items go early.",
+    "descriptionHolding_shared_other": "Deleted files stay here for {{count}} days, then are removed for good. The trash holds {{size}}, which does not count toward the space {{org}} shares. If it grows past that space, the oldest items go early.",
     "moved": "Moved {{name}} to trash",
     "undo": "Undo",
     "restored": "Restored {{name}}",
@@ -244,7 +266,6 @@
     "none_one": "The trash is empty. Deleted files wait here for {{count}} day.",
     "none_other": "The trash is empty. Deleted files wait here for {{count}} days.",
     "from": "From {{folder}}",
-    "fromRoot": "From Drive",
     "items_one": "{{count}} item",
     "items_other": "{{count}} items",
     "andMore_one": "with {{count}} more deleted at the same time",
@@ -253,7 +274,8 @@
     "removedIn_one": "removed in {{count}} day",
     "removedIn_other": "removed in {{count}} days",
     "removedSoon": "removed today",
-    "newestOnly": "Showing the newest {{count}}. Restore or delete some to see the rest."
+    "newestOnly": "Showing the newest {{count}}. Restore or delete some to see the rest.",
+    "deletedBy": "deleted {{when}} by {{who}}"
   },
   "newFolder": {
     "description": "Make a folder in the one you are viewing.",
@@ -318,13 +340,16 @@
     "discard": "Discard",
     "discardOne": "Discard the upload of {{name}}",
     "notSameFile": "{{chosen}} is not the file this upload was sent from. Choose {{name}} ({{size}}), unchanged since the upload began.",
-    "replacesUnkept": "Replaces the current {{name}}, which is not kept: files this large keep no earlier versions."
+    "replacesUnkept": "Replaces the current {{name}}, which is not kept: files this large keep no earlier versions.",
+    "full_shared": "Your organization's Drive space is full. Delete files to make room."
   },
   "usage": {
     "used": "{{used}} of {{max}}",
     "usedNoCap": "{{used}} used",
     "entries_one": "{{count}} item of {{max}}",
-    "entries_other": "{{count}} items of {{max}}"
+    "entries_other": "{{count}} items of {{max}}",
+    "used_shared": "{{used}} of {{max}} used across {{org}}",
+    "usedNoCap_shared": "{{used}} used across {{org}}"
   },
   "errors": {
     "blocked": "Blocked by a firewall in front of the server, most likely because of what it contains.",
@@ -345,7 +370,9 @@
     "noRoomFile": "{{name}} needs {{size}}, and only {{left}} of your {{max}} is free. Delete files to make room.",
     "noRoom": "{{name}} does not fit: only {{left}} of your {{max}} is free. Delete files to make room.",
     "changed": "{{name}} changed since you last looked. Look at it again, then try once more.",
-    "notMemo": "{{name}} is not a memo any more."
+    "notMemo": "{{name}} is not a memo any more.",
+    "noRoomFile_shared": "{{name}} needs {{size}}, and only {{left}} of the {{max}} your organization shares is free. Delete files to make room.",
+    "noRoom_shared": "{{name}} does not fit: only {{left}} of the {{max}} your organization shares is free. Delete files to make room."
   },
   "comments": {
     "open_one": "{{count}} open comment",

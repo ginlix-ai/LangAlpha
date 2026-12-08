@@ -18,6 +18,7 @@ import {
   type DriveRecordVersion,
   type DriveSpace,
   type DriveTrashPage,
+  type DriveUsage,
   type DriveVersion,
   type DriveVersions,
   type DriveVersionText,
@@ -52,9 +53,25 @@ export function isChangedRefusal(err: unknown): boolean {
   return apiErrorStatus(err) === 412;
 }
 
+/** A space as a server from before shared spaces may list it. */
+type ListedSpace = Omit<DriveSpace, 'folder' | 'manager' | 'usage'> & {
+  folder?: string;
+  manager?: boolean;
+  usage: Omit<DriveUsage, 'pool_bytes'> & { pool_bytes?: number | null };
+};
+
+/**
+ * The spaces, filled in where the server lists only personal ones: there a
+ * space's folder is its kind, the caller manages it, and its bytes are its own.
+ */
 export async function getSpaces(): Promise<DriveSpace[]> {
-  const { data } = await api.get<{ spaces: DriveSpace[] }>(`${BASE}/spaces`);
-  return data.spaces;
+  const { data } = await api.get<{ spaces: ListedSpace[] }>(`${BASE}/spaces`);
+  return data.spaces.map((s) => ({
+    ...s,
+    folder: s.folder ?? s.kind,
+    manager: s.manager ?? true,
+    usage: { ...s.usage, pool_bytes: s.usage.pool_bytes ?? null },
+  }));
 }
 
 export async function listEntries(space: string, path: string, recursive = false): Promise<DriveEntry[]> {

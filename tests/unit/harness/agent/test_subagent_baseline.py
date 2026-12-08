@@ -55,14 +55,21 @@ def _context(*, memory_index: str | None = None, scratchpad: str | None = FOLDER
     )
 
 
-def _compile(context=None, profile=PROFILE, sandbox=None, drive=False, **fields):
+def _compile(
+    context=None, profile=PROFILE, sandbox=None, drive=False, drive_shared=False, **fields
+):
     fields.setdefault("tools", ["execute_code", "filesystem", "bash"])
     defn = SubagentDefinition(
         name="helper", description="d", role_prompt="Do the task.", **fields
     )
     tool_sets = {name: [SimpleNamespace(name=name)] for name in ("execute_code", "filesystem", "bash", "web_search")}
     return SubagentCompiler(
-        sandbox=sandbox, tool_sets=tool_sets, user_profile=profile, context=context, drive=drive
+        sandbox=sandbox,
+        tool_sets=tool_sets,
+        user_profile=profile,
+        context=context,
+        drive=drive,
+        drive_shared=drive_shared,
     ).compile(defn)
 
 
@@ -189,6 +196,25 @@ class TestBaseline:
         off = _compile(_context(), sandbox=sandbox, tools=tools, drive=False)
         assert ("<drive_system>" in on["system_prompt"]) is shown
         assert "<drive_system>" not in off["system_prompt"]
+
+    def test_the_shared_spaces_are_named_only_to_a_user_in_an_organization(self):
+        """A deployment with no organizations has only ``personal/``."""
+        from harness.agent.prompts import init_loader
+
+        shared = "- Beside `personal/`, `.agents/drive/` may hold `org/` and `team-<name>/`"
+        loader = init_loader()
+        on = loader.get_system_prompt(drive_enabled=True, drive_shared=True)
+        off = loader.get_system_prompt(drive_enabled=True)
+        assert shared in on and shared not in off
+        # Left out, it leaves no blank line where it stood.
+        assert on.replace(on[on.index(shared) :].split("\n", 1)[0] + "\n", "") == off
+        sandbox = SimpleNamespace(livefs=object())
+        assert shared in _compile(_context(), sandbox=sandbox, drive=True, drive_shared=True)[
+            "system_prompt"
+        ]
+        assert shared not in _compile(_context(), sandbox=sandbox, drive=True)["system_prompt"]
+        neither = _compile(_context(), sandbox=sandbox, drive=False, drive_shared=True)
+        assert "<drive_system>" not in neither["system_prompt"]
 
     def test_no_render_carries_a_drive_block(self):
         # The agent looks in the Drive when a task needs it; nothing hands it

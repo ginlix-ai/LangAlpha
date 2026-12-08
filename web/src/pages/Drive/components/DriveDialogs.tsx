@@ -12,6 +12,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { isImeComposing } from '@/lib/ime';
 import type { DriveEntry } from '@/types/drive';
+import { useDriveContext } from '../driveContext';
 import { isWithin, parentOf } from '../drivePaths';
 import type { NameResult } from '../useDriveActions';
 import { FolderPicker } from './FolderPicker';
@@ -116,6 +117,7 @@ export function MoveDialog({ space, entry, onClose, onMove }: {
   onMove: (entry: DriveEntry, folder: string) => Promise<NameResult>;
 }) {
   const { t } = useTranslation();
+  const { here } = useDriveContext();
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const current = entry ? parentOf(entry.path) : '';
@@ -136,6 +138,7 @@ export function MoveDialog({ space, entry, onClose, onMove }: {
         </DialogHeader>
         <FolderPicker
           space={space}
+          rootName={here.title}
           enabled={!!entry}
           picked={target}
           onPick={setPicked}

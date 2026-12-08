@@ -52,7 +52,7 @@ export function DriveHtml({ content, name, source, page, comments, onUnbridged }
   /** The page is framed with no bridge, or has one again. */
   onUnbridged?: (unbridged: boolean) => void;
 }) {
-  const { space } = useDriveContext();
+  const { here: { ref: space } } = useDriveContext();
   const read = useDrivePage(source ? null : space, page && { ...page, inject: comments ? 'comments' : 'view' });
   // Its source takes comments on its lines, bridge or none.
   const unbridged = !source && (!page || (!read.isPending && !read.data));

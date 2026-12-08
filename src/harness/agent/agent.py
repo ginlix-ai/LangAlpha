@@ -261,6 +261,7 @@ class AgentBuilder:
         user_memory_enabled: bool = True,
         user_data_enabled: bool = True,
         drive_enabled: bool = False,
+        drive_shared: bool = False,
         plan_enabled: bool = False,
         web_enabled: bool = True,
         crawl_enabled: bool = False,
@@ -294,6 +295,8 @@ class AgentBuilder:
         ``langalpha_doc_enabled`` follows the user's switch for that skill:
         its section names files only a workspace with the skill holds.
         ``web_enabled`` is whether the build binds the web tools.
+        ``drive_shared`` names the Drive's team and organization spaces, which
+        only a user in an organization has.
         ``part_build`` is what the installed parts read to set their
         variables (``part_prompt_vars``), passed beside the agent's own; None
         renders none of theirs.
@@ -314,6 +317,7 @@ class AgentBuilder:
             user_memory_enabled=user_memory_enabled,
             user_data_enabled=user_data_enabled,
             drive_enabled=drive_enabled,
+            drive_shared=drive_shared,
             plan_enabled=plan_enabled,
             web_enabled=web_enabled,
             crawl_enabled=crawl_enabled,
@@ -512,6 +516,9 @@ class AgentBuilder:
             channels=channel_gateway_configured(),
             drive=self.config.feature_enabled("drive"),
         )
+        # ``teams`` is on exactly when the user's account has an organization,
+        # and with it the Drive's team and organization spaces.
+        drive_shared = gates.drive and self.config.feature_enabled("teams")
         if store is not None and not gates.memory:
             logger.warning(
                 "memory disabled due to missing identity",
@@ -1039,6 +1046,7 @@ class AgentBuilder:
                 prompt_vars=gates.prompt_vars(),
                 shared=not own_data,
                 drive=gates.drive,
+                drive_shared=drive_shared,
             )
             subagents = create_subagents(turn_roster(self.config.subagents), compiler, role)
             subagents.extend(additional_subagents or [])
@@ -1175,6 +1183,7 @@ class AgentBuilder:
             memory_enabled=gates.memory,
             **gates.prompt_vars(),
             drive_enabled=gates.drive,
+            drive_shared=drive_shared,
             plan_enabled=plan_on,
             web_enabled=bool(web_main_tools),
             crawl_enabled=bool(crawl_tools),

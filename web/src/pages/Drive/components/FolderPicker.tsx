@@ -36,8 +36,10 @@ function folderRows(folders: DriveEntry[], locale: string): FolderNode[] {
  * marks the folder something already sits in; `hidden` leaves folders out
  * (a folder cannot move inside itself).
  */
-export function FolderPicker({ space, enabled, picked, onPick, here = null, hidden }: {
+export function FolderPicker({ space, rootName, enabled, picked, onPick, here = null, hidden }: {
   space: string | null;
+  /** The root's name, as the crumbs name it. */
+  rootName: string;
   /** Reads the folders only while the picker is shown. */
   enabled: boolean;
   picked: string;
@@ -69,7 +71,7 @@ export function FolderPicker({ space, enabled, picked, onPick, here = null, hidd
   };
   return (
     <div className="folder-picker-list" role="listbox" aria-label={t('drive:move.folders')}>
-      {row('', t('drive:title'), 0, true)}
+      {row('', rootName, 0, true)}
       {isLoading && <p className="folder-picker-note">{t('common.loading')}</p>}
       {error && <p className="folder-picker-note">{t('drive:errors.loadFailed')}</p>}
       {rows.map((f) => row(f.path, f.name, f.depth))}

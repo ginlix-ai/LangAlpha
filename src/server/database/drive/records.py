@@ -63,8 +63,9 @@ EXPIRED_SQL = (
 #: A space's counts (migration 150's ``COUNTERS``): ``live`` bytes a live
 #: file's version holds, ``trash`` bytes only deleted entries hold,
 #: ``released`` copies awaiting their free, and every entry row.
-COUNTS_SQL = """
-    SELECT held_bytes - released_bytes - gone_bytes AS live, gone_bytes AS trash,
+LIVE_SQL = "held_bytes - released_bytes - gone_bytes"
+COUNTS_SQL = f"""
+    SELECT {LIVE_SQL} AS live, gone_bytes AS trash,
            released_bytes AS released, entry_count AS entries
       FROM drive_spaces WHERE space_id = %(space)s
 """
@@ -152,13 +153,47 @@ class DriveBusy(DriveError):
         super().__init__("unavailable", "Too many saves at once; retry shortly")
 
 
+SpaceKind = Literal["personal", "team", "org"]
+
+#: The folder of an organization's space, and the start of every team's.
+ORG_FOLDER = "org"
+TEAM_FOLDER_PREFIX = "team-"
+
+#: The ``bytes_owner`` of a team's or organization's space is this and its id.
+SHARED_BYTES_PREFIX = "drive-space-"
+
+
 @dataclass(frozen=True)
 class Space:
     space_id: str
-    kind: Literal["personal", "team", "org"]
+    kind: SpaceKind
     #: The owner of a personal space.
     user_id: str | None
     created_at: datetime
+    #: The organization of a team's or organization's space, as the account
+    #: names it.
+    org_id: str | None = None
+    #: The team of a team's space.
+    team_id: str | None = None
+    #: The team's or organization's name as a member's account last showed
+    #: it; None for a personal space.
+    name: str | None = None
+    #: The one path segment the space appears as under ``.agents/drive/``,
+    #: and a name that opens it: ``personal``, ``org`` or ``team-<slug>``.
+    folder: str = "personal"
+    #: Whether the caller it was reached for may delete here for good:
+    #: false on a row read for no caller (the sweep, ``get_space``).
+    manager: bool = False
+
+    @property
+    def bytes_owner(self) -> str:
+        """The id object storage and the blob registry key the space's bytes
+        under. A shared space's are its own, not any member's, so they stay
+        when the person who saved them leaves."""
+        if self.kind == "personal":
+            assert self.user_id is not None
+            return self.user_id
+        return f"{SHARED_BYTES_PREFIX}{self.space_id}"
 
 
 @dataclass(frozen=True)
@@ -284,6 +319,10 @@ class Usage:
     max_file_bytes: int
     #: The largest file an upload in parts may carry.
     max_upload_bytes: int
+    #: Live bytes across the organization's spaces, this one's included, for
+    #: a team's or organization's space whose allowance is the
+    #: organization's (``max_bytes``); None for a space with its own.
+    pool_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -407,18 +446,25 @@ class HistoryRule:
 
 @dataclass(frozen=True)
 class Limits:
-    #: None: no cap on bytes.
+    #: What the space may keep live: its allowance, less what the other
+    #: spaces sharing it keep. None: no cap on bytes.
     max_space_bytes: int | None
     max_entries: int
-    #: Bytes the trash alone may keep before its oldest items are purged;
-    #: None with no cap on bytes, when only the trash's days bound it.
-    #: Released copies waiting out their grace count toward it too.
+    #: Bytes the space's own trash may keep before its oldest items are
+    #: purged; None with no cap on bytes, when only the trash's days bound
+    #: it. Released copies waiting out their grace count toward it too.
     max_trash_bytes: int | None
     #: The largest file the space takes, by any route.
     max_file_bytes: int
     #: The most one request carries whole in a worker's memory.
     max_request_bytes: int
+    #: The allowance the space counts against, its organization's for a
+    #: space that shares one; None: no cap on bytes.
+    allowance_bytes: int | None
     history: HistoryRule = HistoryRule()
+    #: Live bytes the other spaces sharing the allowance kept as the limits
+    #: were read; None for a space that shares it with none.
+    others_live_bytes: int | None = None
 
     def too_large(self, size: int, cap: int | None = None) -> None:
         """Refuse ``size`` past ``cap`` (``max_file_bytes`` unless given)."""
