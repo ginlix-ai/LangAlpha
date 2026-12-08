@@ -254,6 +254,190 @@ class TestClaimingTheStart(_Base):
         read_back.assert_not_awaited()
 
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "failure", [asyncio.CancelledError, RuntimeError], ids=["cancelled", "error"]
+    )
+    async def test_a_read_back_that_fails_releases_the_claim(self, failure):
+        """Nothing else can release the claim until this hands it back, so an
+        exit here would hold the row in 'starting' until the reaper."""
+        manager = self._manager()
+        manager._release_start = AsyncMock()
+        ws_id = str(uuid.uuid4())
+        _bind, claim, _read = _patch_statements(
+            computer_row={
+                **_computer(shadowed=[ws_id], status="starting"),
+                "start_claim_id": "claim-1",
+            },
+            workspace_row=None,
+        )
+        with claim, cm_patch("db_get_workspace", AsyncMock(side_effect=failure())):
+            with pytest.raises(failure):
+                await manager._claim_machine_for_start(
+                    _binding(ws_id), from_status="stopped"
+                )
+
+        manager._release_start.assert_awaited_once()
+        assert manager._release_start.await_args.args == (COMPUTER_ID, "claim-1")
+
+    @pytest.mark.asyncio
+    async def test_a_claim_with_no_project_left_is_released(self):
+        manager = self._manager()
+        manager._release_start = AsyncMock()
+        ws_id = str(uuid.uuid4())
+        _bind, claim, read = _patch_statements(
+            computer_row={
+                **_computer(shadowed=[ws_id], status="starting"),
+                "start_claim_id": "claim-1",
+            },
+            workspace_row=None,
+        )
+        with claim, read:
+            claimed = await manager._claim_machine_for_start(
+                _binding(ws_id), from_status="stopped"
+            )
+
+        assert claimed is None
+        manager._release_start.assert_awaited_once_with(COMPUTER_ID, "claim-1")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("read", ["gone", "error"])
+    async def test_a_cancel_during_the_release_lands_it_and_stays_a_cancel(
+        self, read
+    ):
+        """The release keeps running under the shield, and the caller's cancel
+        reaches it as a cancel, never as the read's error."""
+        manager = self._manager()
+        started, gate = asyncio.Event(), asyncio.Event()
+        landed: list[tuple] = []
+
+        async def release(*args, **_kwargs):
+            started.set()
+            await gate.wait()
+            landed.append(args)
+
+        manager._release_start = release
+        ws_id = str(uuid.uuid4())
+        _bind, claim, read_back = _patch_statements(
+            computer_row={
+                **_computer(shadowed=[ws_id], status="starting"),
+                "start_claim_id": "claim-1",
+            },
+            workspace_row=None,
+        )
+        if read == "error":
+            read_back = cm_patch(
+                "db_get_workspace", AsyncMock(side_effect=RuntimeError("read"))
+            )
+        with claim, read_back:
+            task = asyncio.create_task(
+                manager._claim_machine_for_start(_binding(ws_id), from_status="stopped")
+            )
+            checkpoint = asyncio.create_task(started.wait())
+            try:
+                done, _ = await asyncio.wait(
+                    {task, checkpoint}, timeout=1, return_when=asyncio.FIRST_COMPLETED
+                )
+                if checkpoint not in done:
+                    # The claim ended without its release; show how.
+                    assert task in done, "neither the release nor the claim finished"
+                    pytest.fail(f"returned without releasing: {task.result()!r}")
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            finally:
+                gate.set()
+                checkpoint.cancel()
+                task.cancel()
+                await asyncio.gather(task, checkpoint, return_exceptions=True)
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+        assert landed == [(COMPUTER_ID, "claim-1")]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("read", ["gone", "error"])
+    async def test_a_release_stuck_on_a_row_lock_is_waited_on_only_so_long(
+        self, read
+    ):
+        """The caller holds the machine lock, so a release stuck behind a row
+        lock must not hold it past the bound; the release still lands."""
+        manager = self._manager()
+        gate, released = asyncio.Event(), asyncio.Event()
+        landed: list[tuple] = []
+
+        async def release(*args, **_kwargs):
+            await gate.wait()
+            landed.append(args)
+            released.set()
+
+        manager._release_start = release
+        ws_id = str(uuid.uuid4())
+        _bind, claim, read_back = _patch_statements(
+            computer_row={
+                **_computer(shadowed=[ws_id], status="starting"),
+                "start_claim_id": "claim-1",
+            },
+            workspace_row=None,
+        )
+        if read == "error":
+            read_back = cm_patch(
+                "db_get_workspace", AsyncMock(side_effect=RuntimeError("read"))
+            )
+        with claim, read_back, patch(f"{_MACHINES}._CLAIM_SETTLE_S", 0.05):
+            task = asyncio.create_task(
+                manager._claim_machine_for_start(_binding(ws_id), from_status="stopped")
+            )
+            try:
+                done, _ = await asyncio.wait({task}, timeout=1)
+                assert task in done
+                if read == "error":
+                    with pytest.raises(RuntimeError, match="read"):
+                        task.result()
+                else:
+                    assert task.result() is None
+            finally:
+                # Whatever failed above, the shielded release must not stay
+                # parked on the gate past the test.
+                gate.set()
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            await asyncio.wait_for(released.wait(), timeout=1)
+
+        assert landed == [(COMPUTER_ID, "claim-1")]
+
+
+class TestSettleClaim:
+    @pytest.mark.asyncio
+    async def test_a_write_that_lands_as_the_bound_expires_returns_its_result(self):
+        """With no time to wait, the write still lands before the caller
+        resumes; the caller gets its result, never a TimeoutError that would
+        replace the error it is about to re-raise."""
+        from src.server.services.computer_manager._machines import settle_claim
+
+        async def write():
+            return "released"
+
+        assert await settle_claim(write(), what="release", timeout=0) == "released"
+
+    @pytest.mark.asyncio
+    async def test_a_write_still_pending_at_the_bound_gives_none_and_lands_later(self):
+        from src.server.services.computer_manager._machines import settle_claim
+
+        gate, landed = asyncio.Event(), asyncio.Event()
+
+        async def write():
+            await gate.wait()
+            landed.set()
+            return "released"
+
+        try:
+            assert await settle_claim(write(), what="release", timeout=0.01) is None
+        finally:
+            gate.set()
+        await asyncio.wait_for(landed.wait(), timeout=1)
+
+
 class TestStoppingAMachineWithWorkOnIt(_Base):
     """Stop is refused while any project on the machine still has work.
 

@@ -1759,6 +1759,26 @@ async def touch_computer_starting(
         return cur.rowcount > 0
 
 
+async def set_claimed_computer_resource_tier(
+    computer_id: str,
+    tier: str,
+    *,
+    start_claim: StartClaim,
+) -> bool:
+    """Write the tier only while the start's claim is the row's, renewing it.
+
+    One transaction: the renewal's row lock holds the claim until the tier
+    lands, so a claim lost meanwhile writes neither."""
+    async with get_db_connection() as conn:
+        async with conn.transaction():
+            if not await touch_computer_starting(
+                computer_id, start_claim=start_claim, conn=conn
+            ):
+                return False
+            await set_computer_resource_tier(computer_id, tier, conn=conn)
+    return True
+
+
 async def stamp_computer_layout_version(
     computer_id: str,
     version: int,

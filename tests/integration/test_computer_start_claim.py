@@ -14,6 +14,7 @@ import pytest
 from src.server.database.computer import (
     create_computer,
     get_computer,
+    set_claimed_computer_resource_tier,
     touch_computer_starting,
     try_bind_computer_provider_ref,
     try_claim_computer_for_start,
@@ -274,3 +275,27 @@ async def test_leaving_starting_clears_the_claim(seed_user, test_db_pool):
     assert await update_computer_status(computer_id, "stopped", expected="starting")
 
     assert await _claim_id(test_db_pool, computer_id) is None
+
+
+async def test_a_reaped_start_cannot_write_the_reclaimed_tier(seed_user, test_db_pool):
+    """The tier reclaim writes the tier with its claim's renewal: a start the
+    reaper took over writes neither, and the live claim writes both."""
+    computer_id, first, second = await _reaped_then_claimed_again(
+        seed_user, test_db_pool, "tier-reclaim"
+    )
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE computers SET resource_tier='elevated' WHERE computer_id=%s",
+            (computer_id,),
+        )
+
+    assert not await set_claimed_computer_resource_tier(
+        computer_id, "standard", start_claim=first
+    )
+    assert (await get_computer(computer_id))["resource_tier"] == "elevated"
+    await _still_the_second_start(test_db_pool, computer_id, second)
+
+    assert await set_claimed_computer_resource_tier(
+        computer_id, "standard", start_claim=second
+    )
+    assert (await get_computer(computer_id))["resource_tier"] == "standard"

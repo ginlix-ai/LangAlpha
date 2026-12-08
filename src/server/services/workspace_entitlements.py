@@ -10,6 +10,7 @@ from dataclasses import replace
 from typing import Any, Dict
 
 from harness.core.sandbox.providers import provider_class
+from harness.core.sandbox.runtime import SandboxTransientError
 from harness.core.session import Session
 
 from src.server.database.computer import (
@@ -17,7 +18,9 @@ from src.server.database.computer import (
     get_computer,
     get_home_computer,
     set_computer_always_on as db_set_computer_always_on,
+    set_claimed_computer_resource_tier,
     set_computer_resource_tier as db_set_computer_resource_tier,
+    touch_computer_starting,
 )
 from src.server.database.home_stand_in import marked_stand_in_host
 from src.server.database.home_workspace import is_reserved_row
@@ -58,6 +61,7 @@ class WorkspaceEntitlementsMixin:
         *,
         session: Session | None = None,
         mirror_only: bool = False,
+        persist: bool = True,
     ) -> str:
         """Resolve the tier to provision, lazily reclaiming a lapsed elevated tier.
 
@@ -66,7 +70,10 @@ class WorkspaceEntitlementsMixin:
         sandbox at a size the machine has left. Keeps the elevated size when the
         check is inconclusive (fail-safe / OSS) or the backed-up files would not
         fit the standard disk (data safety over enforcement). ``mirror_only``
-        is for a recovery, which has no sandbox left to back up from. A
+        is for a recovery, which has no sandbox left to back up from.
+        ``persist=False`` decides without writing, for a caller whose sandbox
+        still stands at the old size. A caller holding a start claim writes
+        only while the claim is the row's. A
         computer that follows the plan takes the plan's size at its first
         build instead (``_first_build_tier``).
         """
@@ -112,7 +119,18 @@ class WorkspaceEntitlementsMixin:
             f"Spec entitlement lost for computer {computer_id} "
             f"(user {user_id}); reclaiming tier {tier!r} -> 'standard'"
         )
-        await db_set_computer_resource_tier(computer_id, "standard")
+        if persist:
+            if binding.start_claim is None:
+                await db_set_computer_resource_tier(computer_id, "standard")
+            elif not await set_claimed_computer_resource_tier(
+                computer_id, "standard", start_claim=binding.start_claim
+            ):
+                # A start the reaper took may have a newer one sizing its own
+                # sandbox on this row: the tier is that start's to write.
+                raise SandboxTransientError(
+                    f"Computer {computer_id}'s start claim was taken before "
+                    f"its tier {tier!r} was reclaimed"
+                )
         return "standard"
 
     async def _first_build_tier(
@@ -248,10 +266,18 @@ class WorkspaceEntitlementsMixin:
 
         Runs outside the per-workspace lock — cross-worker exclusion comes from
         the 'starting' claim row, same-worker coalescing from the Phase-2 event.
+        A Phase 2 holding no claim is a start that promoted in its restart (a
+        config change forced a full init): its computer is running and other
+        workers may be on the sandbox, so it keeps its size until the next
+        start, as a warm computer does.
         """
         computer_id = binding.computer_id
         machine = self._machine(computer_id)
         machine.pending_tier_recheck = False
+        if binding.start_claim is None:
+            # Ahead of the entitlement check too: a row at standard over a
+            # sandbox left at the old size would never be rechecked.
+            return None
         # Re-read the machine: the binding was frozen at turn start and the tier
         # is what this check is about.
         computer = await get_computer(computer_id)
@@ -268,14 +294,27 @@ class WorkspaceEntitlementsMixin:
         tier = fresh.resource_tier or "standard"
         if tier == "standard":
             return None
-        entitled_tier = await self._entitled_tier(fresh, user_id, session=session)
+        # Decided here, written once the sandbox is gone, so a row at the
+        # reclaimed tier never stands over a sandbox at the old size.
+        entitled_tier = await self._entitled_tier(
+            fresh, user_id, session=session, persist=False
+        )
         if entitled_tier == tier:
             return None
-        fresh = replace(fresh, resource_tier=entitled_tier)
         sandbox_id = fresh.provider_ref
         if sandbox_id:
             # Daytona's metric history goes with the sandbox.
             await self._fold_usage_before_delete(computer_id)
+            # The sandbox is this start's only while its claim is the row's:
+            # one the reaper took may by now run a newer start on it. The
+            # renewal also holds the reaper off for the destroy.
+            if not await touch_computer_starting(
+                computer_id, start_claim=fresh.start_claim
+            ):
+                raise SandboxTransientError(
+                    f"Computer {computer_id}'s start claim was taken before "
+                    f"its outsized sandbox {sandbox_id} was reclaimed"
+                )
             try:
                 await self._destroy_sandbox(sandbox_id, binding=fresh)
             except Exception as e:
@@ -285,6 +324,19 @@ class WorkspaceEntitlementsMixin:
                 )
                 raise
             await self._end_replaced_usage_run(computer_id, sandbox_id)
+        # Written here rather than left to the recovery's own check, which
+        # keeps the old size when the platform cannot answer then and would
+        # rebuild the sandbox just destroyed at the size it was destroyed for.
+        if not await set_claimed_computer_resource_tier(
+            computer_id, entitled_tier, start_claim=fresh.start_claim
+        ):
+            # The row keeps the old tier over no sandbox; the next start
+            # rechecks it and recovers.
+            raise SandboxTransientError(
+                f"Computer {computer_id}'s start claim was taken before its "
+                f"reclaimed tier {entitled_tier!r} was written"
+            )
+        fresh = replace(fresh, resource_tier=entitled_tier)
         if self._cached_session(computer_id) is session:
             await self._clear_session(computer_id, evict_session=session)
         # The claim rides on ``fresh`` into the recovery's bind and on Phase 2's

@@ -4,11 +4,11 @@ One file of the ComputerManager split; see the package __init__."""
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, TypeVar
 from uuid import uuid4
 
 from harness.core.sandbox.providers import (
@@ -99,10 +99,51 @@ _RELEASE_ATTEMPTS = 3
 _RELEASE_BACKOFF_S = 0.5
 # Its token revoke, best effort as at a stop: the row waits on it in 'starting'.
 _RELEASE_REVOKE_TIMEOUT_S = 30
+# How long a caller exiting with a claim waits for the write that settles it.
+# An expired deadline does not cancel a second await, so a write stuck behind
+# a row lock would otherwise hold the caller and any machine lock it holds;
+# past this the write lands on its own, or the reaper takes the claim.
+_CLAIM_SETTLE_S = 30
+# Settlements still running after their caller stopped waiting, held so the
+# loop does not drop them before they land.
+_SETTLING: set[asyncio.Future] = set()
+
+_T = TypeVar("_T")
+
+
+def _settled(write: asyncio.Future) -> None:
+    _SETTLING.discard(write)
+    # One no caller waits on any more still has its failure read, not lost.
+    if not write.cancelled() and write.exception() is not None:
+        logger.warning(f"Claim settlement failed: {write.exception()}")
+
+
+async def settle_claim(
+    write: Awaitable[_T], *, what: str, timeout: float | None = None
+) -> _T | None:
+    """Await a claim's settling write as its caller exits; None past the bound.
+
+    ``asyncio.wait`` cancels the write neither at the bound nor when the caller
+    is cancelled, and it never raises a timeout of its own: a write that lands
+    as the bound expires returns its result, so a caller re-raising its own
+    error is not handed a TimeoutError instead. A write stuck behind a row
+    lock is left to land on its own and the claim to the reaper."""
+    task = asyncio.ensure_future(write)
+    _SETTLING.add(task)
+    task.add_done_callback(_settled)
+    limit = _CLAIM_SETTLE_S if timeout is None else timeout
+    done, _ = await asyncio.wait({task}, timeout=limit)
+    if not done:
+        logger.warning(
+            f"Gave up after {limit:g}s waiting to {what}; it lands on its "
+            "own or the stuck start reaper takes the claim"
+        )
+        return None
+    return task.result()
+
 
 def default_computer_name(kind: str) -> str:
     return provider_class(kind).default_computer_name
-
 
 
 def _record_added(
