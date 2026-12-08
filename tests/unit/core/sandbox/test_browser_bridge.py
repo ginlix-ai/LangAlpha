@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -3593,6 +3594,97 @@ def test_the_person_s_navigation_lands_on_the_tab_they_see(engine_runs, monkeypa
     monkeypatch.setattr(tabs, "align", fails)
     assert machine.navigate("a", "open", "example.com") == {"done": True}
     assert order == [["open", "https://example.com"]]
+
+
+@pytest.mark.parametrize(
+    ("before", "back_closes"),
+    [
+        # Opened straight on the result, or through the search engine's redirect.
+        ([], True),
+        (["https://www.bing.com/ck/a?u=x", "https://bing.com/search?q=x&rdr=1"], True),
+        (["about:blank", "https://www.bing.com/ck/a?u=x"], True),
+        # The person went on within the result's site: Back goes back there.
+        (["https://www.bing.com/ck/a?u=x", "https://www.rednote.com/"], False),
+    ],
+)
+def test_back_closes_a_tab_a_link_opened_while_it_has_been_only_through_the_opener_s_site(before, back_closes):
+    """A step back to the redirect only sends the tab on to the same page again."""
+    assert tabs.came_from(before, "https://www.bing.com/search?q=x") is back_closes
+
+
+def test_a_tab_with_no_opener_open_goes_back_as_usual(monkeypatch):
+    monkeypatch.setattr(tabs, "DevTools", lambda *a: pytest.fail("history read"))
+    open_pages = {"R": {"targetId": "R", "openerId": "B"}}
+    assert tabs.opener_to_return_to(_DEVTOOLS, "R", open_pages) is None
+    assert tabs.opener_to_return_to(_DEVTOOLS, "R", {"R": {"targetId": "R"}}) is None
+
+
+@pytest.fixture
+def chrome_tabs(engine_runs, monkeypatch):
+    """A held, headed browser with tabs B, and R that B opened, R shown; what
+    the person's tab actions asked of Chrome, and whether the engine was moved."""
+    launch.write(_HEADED)
+    hold.control("a", "take")
+    asked: list[tuple[str, str]] = []
+    open_pages = {
+        "B": {"targetId": "B", "url": "https://www.bing.com/search?q=x"},
+        "R": {"targetId": "R", "url": "https://www.rednote.com/", "openerId": "B"},
+    }
+    monkeypatch.setattr(tabs, "devtools_address", lambda seen: _DEVTOOLS)
+    monkeypatch.setattr(tabs, "pages", lambda address: dict(open_pages))
+    monkeypatch.setattr(tabs, "shown", lambda address, pages: "R")
+    monkeypatch.setattr(tabs, "show", lambda address, target: asked.append(("show", target)) or True)
+    monkeypatch.setattr(tabs, "close", lambda address, target: asked.append(("close", target)) or True)
+    monkeypatch.setattr(tabs, "align", lambda record, h, address, timeout: asked.append(("align", address)))
+    return SimpleNamespace(asked=asked, pages=open_pages, monkeypatch=monkeypatch)
+
+
+def test_back_on_a_tab_a_result_opened_shows_the_results_and_closes_it(chrome_tabs, engine_runs):
+    chrome_tabs.monkeypatch.setattr(tabs, "opener_to_return_to", lambda address, target, pages: "B")
+    assert machine.navigate("a", "back") == {"done": True}
+    # The opener shown first, so Chrome does not pick another tab to show.
+    assert chrome_tabs.asked == [("show", "B"), ("close", "R"), ("align", _DEVTOOLS)]
+    assert engine_runs == []
+
+
+def test_back_anywhere_else_goes_back_in_the_tab(chrome_tabs, engine_runs):
+    chrome_tabs.monkeypatch.setattr(tabs, "opener_to_return_to", lambda address, target, pages: None)
+    assert machine.navigate("a", "back") == {"done": True}
+    assert [argv[1:] for argv, _ in engine_runs] == [["back"], ["get", "url"]]
+
+
+def test_the_person_shows_and_closes_tabs_and_the_engine_follows(chrome_tabs, engine_runs):
+    assert machine.navigate("a", "show_tab", tab="B") == {"done": True}
+    assert machine.navigate("a", "close_tab", tab="R") == {"done": True}
+    assert chrome_tabs.asked == [("show", "B"), ("align", _DEVTOOLS), ("close", "R"), ("align", _DEVTOOLS)]
+    assert engine_runs == []
+
+
+def test_no_tab_the_browser_lacks_nor_its_last_is_closed(chrome_tabs):
+    """The last tab's close would end the browser, which is the menu's Close."""
+    assert machine.navigate("a", "close_tab", tab="GONE") == {"done": False, "reason": "failed"}
+    del chrome_tabs.pages["R"]
+    assert machine.navigate("a", "close_tab", tab="B") == {"done": False, "reason": "failed"}
+    assert ("close", "B") not in chrome_tabs.asked
+
+
+def test_tab_actions_are_the_holder_s_only(chrome_tabs):
+    assert machine.navigate("someone-else", "show_tab", tab="B") == {"done": False, "reason": "not_held"}
+    assert chrome_tabs.asked == []
+
+
+@pytest.mark.parametrize(
+    ("argv", "parsed"),
+    [
+        (["a", "show_tab", "B"], True),
+        (["a", "close_tab", "B"], True),
+        (["a", "show_tab"], False),
+        (["a", "close_tab", "../x"], False),
+    ],
+)
+def test_a_tab_action_names_one_tab(argv, parsed, monkeypatch):
+    monkeypatch.setattr(machine, "navigate", lambda *a, **kw: {"done": True})
+    assert (machine._navigate_command(argv) is not None) is parsed
 
 
 def test_the_watch_finds_the_browser_s_devtools_in_its_profile(state, tmp_path, monkeypatch):

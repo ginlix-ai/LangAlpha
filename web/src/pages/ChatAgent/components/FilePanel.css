@@ -40,6 +40,22 @@
     opacity: 0.3;
     cursor: not-allowed;
   }
+
+  /* The browser's tab count, in a box the size of the toolbar's icons. */
+  .browser-tabs-count {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 2px;
+    font-size: 9px;
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    border: 1.5px solid currentColor;
+    border-radius: 3px;
+  }
   
   .file-panel-content {
     position: absolute;

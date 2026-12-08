@@ -24,6 +24,7 @@ from .protocol import (
     FOR_PERSON_ENV,
     HOLD_ACTIONS,
     NAVIGATE_ACTIONS,
+    TAB_ACTIONS,
     TOKEN_FILE,
     Choices,
     CloseRefusal,
@@ -34,6 +35,7 @@ from .protocol import (
     release_commands,
     state_file,
     toolset_seen,
+    valid_tab,
     write_state,
 )
 
@@ -137,8 +139,9 @@ def _browser_up(deadline: float) -> bool:
     return True
 
 
-def navigate(holder: str, action: str, address: str = "") -> dict[str, object]:
-    """Take the page to *address*, back, forward or to itself again, for the person holding it.
+def navigate(holder: str, action: str, address: str = "", tab: str = "") -> dict[str, object]:
+    """Take the page to *address*, back, forward or to itself again, or show or
+    close the browser's *tab*, for the person holding it.
 
     Only for a holder, since the agent's commands are refused for as long as one
     holds the page, and only on an open browser, run with the launch it already
@@ -176,6 +179,18 @@ def navigate(holder: str, action: str, address: str = "") -> dict[str, object]:
                 # unknown, so any command could restart it.
                 return _refused("failed")
             deadline = time.monotonic() + _NAVIGATE_WAIT_S
+            if action in TAB_ACTIONS or action == "back":
+                acted = _act_on_tabs(action, tab, tabs.devtools_address(seen))
+                if acted is not None:
+                    hold.moved()
+                    care.note_use()
+                    # The engine onto the tab Chrome shows now, as for any tab
+                    # that opens or closes.
+                    try:
+                        tabs.align(launched, seen.host, tabs.devtools_address(seen), _ALIGN_WAIT_S)
+                    except (OSError, subprocess.SubprocessError):
+                        pass
+                    return {"done": True} if acted else _refused("failed")
             # Onto the tab the person sees, should the engine be on one Chrome
             # does not show, which would take the navigation out of sight
             # (``tabs.align``). One that fails still navigates.
@@ -209,6 +224,27 @@ def navigate(holder: str, action: str, address: str = "") -> dict[str, object]:
     except OSError:
         return _refused("failed")
     return {"done": True} if moved else _refused("failed")
+
+
+def _act_on_tabs(action: str, tab: str, address: str | None) -> bool | None:
+    """Show or close *tab*, or for Back leave a tab a link opened for the one
+    that opened it (``tabs.opener_to_return_to``): whether it was done, or None
+    for a Back that goes back in the tab as usual."""
+    open_pages = tabs.pages(address) if address else None
+    if address is None or open_pages is None:
+        return None if action == "back" else False
+    if action == "back":
+        here = tabs.shown(address, open_pages)
+        opener = tabs.opener_to_return_to(address, here, open_pages) if here else None
+        if here is None or opener is None:
+            return None
+        return tabs.show(address, opener) and tabs.close(address, here)
+    if tab not in open_pages:
+        return False
+    if action == "show_tab":
+        return tabs.show(address, tab)
+    # The last tab's close would end the browser, which is the menu's Close.
+    return len(open_pages) > 1 and tabs.close(address, tab)
 
 
 def close(viewer: str) -> dict[str, object]:
@@ -459,6 +495,10 @@ def _control_command(args: list[str]) -> object | None:
 def _navigate_command(args: list[str]) -> object | None:
     if len(args) not in (2, 3) or not hold.valid_holder(args[0]) or args[1] not in NAVIGATE_ACTIONS:
         return None
+    if args[1] in TAB_ACTIONS:
+        if len(args) != 3 or not valid_tab(args[2]):
+            return None
+        return navigate(args[0], args[1], tab=args[2])
     return navigate(args[0], args[1], args[2] if len(args) == 3 else "")
 
 

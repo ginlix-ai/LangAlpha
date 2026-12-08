@@ -221,3 +221,83 @@ def look(address: str, target: str) -> tuple[bool, bool] | None:
     if not (isinstance(value, list) and len(value) == 2 and all(isinstance(part, bool) for part in value)):
         return None
     return value[0], value[1]
+
+
+# -- the person's tabs ---------------------------------------------------------
+#
+# The panel shows one tab at a time, so a person reaches the others, and closes
+# them, from its tab list, and Back takes them out of a tab a link opened. Each
+# acts on Chrome over DevTools, and the caller then moves the engine to the tab
+# Chrome shows (``align``), as it does for any tab that opens or closes.
+
+# How long Chrome has to answer one of these.
+_TAB_S = 3.0
+
+
+def pages(address: str) -> dict[str, dict[str, object]] | None:
+    """The browser's page tabs by target, each its DevTools target info; None
+    when Chrome does not answer."""
+    try:
+        with DevTools(address, _TAB_S) as browser:
+            infos = browser.call("Target.getTargets").get("targetInfos")
+    except (OSError, DevToolsError, ValueError):
+        return None
+    if not isinstance(infos, list):
+        return None
+    return {target: info for info in infos if (target := page_id(info)) is not None}
+
+
+def show(address: str, target: str) -> bool:
+    """Have Chrome show *target*, bringing its window to the front."""
+    return _browser_call(address, "Target.activateTarget", target)
+
+
+def close(address: str, target: str) -> bool:
+    return _browser_call(address, "Target.closeTarget", target)
+
+
+def _browser_call(address: str, method: str, target: str) -> bool:
+    try:
+        with DevTools(address, _TAB_S) as browser:
+            browser.call(method, {"targetId": target})
+    except (OSError, DevToolsError, ValueError):
+        return False
+    return True
+
+
+def shown(address: str, open_pages: dict[str, dict[str, object]]) -> str | None:
+    """The tab Chrome shows, among *open_pages*."""
+    return shown_tab(address, list(open_pages), None)
+
+
+def opener_to_return_to(address: str, target: str, open_pages: dict[str, dict[str, object]]) -> str | None:
+    """The tab Back on *target* shows instead of going back in it, or None: the
+    tab that opened it, still open, while every page *target* showed before
+    this one is on that opener's site. A search result opened in a tab arrives
+    through its engine's redirect page, which a step back only sends on to the
+    same page again, so Back seemed to do nothing; it closes the tab and shows
+    the results it came from, as Chrome on a phone does."""
+    opener = open_pages.get(target, {}).get("openerId")
+    if not isinstance(opener, str) or opener not in open_pages or not target.isalnum():
+        return None
+    page = urlsplit(address)._replace(path=f"/devtools/page/{target}").geturl()
+    try:
+        with DevTools(page, _TAB_S) as devtools:
+            history = devtools.call("Page.getNavigationHistory")
+        index, entries = history["currentIndex"], history["entries"]
+        before = [str(entry["url"]) for entry in entries[: int(index)]]
+    except (OSError, DevToolsError, ValueError, KeyError, TypeError):
+        return None
+    return opener if came_from(before, str(open_pages[opener].get("url") or "")) else None
+
+
+def came_from(before: list[str], opener_url: str) -> bool:
+    """Whether the pages a tab showed *before* the one it shows are all the
+    opening's own: on the site of the page that opened it, or blank."""
+    site = _site(opener_url)
+    return bool(site) and all(url == "about:blank" or _site(url) == site for url in before)
+
+
+def _site(url: str) -> str:
+    host = urlsplit(url).hostname or ""
+    return host.removeprefix("www.")

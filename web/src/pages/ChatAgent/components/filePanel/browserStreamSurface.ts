@@ -483,7 +483,11 @@ export class StreamSurface implements PageSurface {
       }
       // Live on the page's address, not on a frame: a blank page paints none, and
       // every computer's browser starts on one.
-      this.up({ pageUrl: event.url, ...(event.loading === null ? {} : { pageLoading: event.loading }) });
+      this.up({
+        pageUrl: event.url,
+        ...(event.loading === null ? {} : { pageLoading: event.loading }),
+        ...(event.tabs === null ? {} : { tabs: event.tabs }),
+      });
       // The page takes the view's shape as soon as a stream is up to show it, a
       // browser that just opened being at the agent's size.
       this.fit();

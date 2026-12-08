@@ -8,12 +8,13 @@ import type { BrowserNavigation } from '../../utils/api/sandbox';
 import { BrowserAddressField } from './BrowserAddressField';
 import { showAddress } from './browserAddress';
 import { BrowserMoreMenu } from './BrowserMoreMenu';
+import { BrowserTabsMenu } from './BrowserTabsMenu';
 import { canVisit, isBlankPage, isTransient } from './browserPhase';
 import { toastBrowserCloseRefusal, toastBrowserRefusal, visitFor } from './browserRefusal';
 import type { BrowserViewSession } from './browserStream';
 import { useBrowserViewState } from './useBrowserView';
 
-type Step = Exclude<BrowserNavigation['action'], 'open'>;
+type Step = Extract<BrowserNavigation, { action: 'back' | 'forward' | 'reload' }>['action'];
 
 const STEPS: readonly { action: Step; labelKey: string; label: string; Icon: LucideIcon }[] = [
   { action: 'back', labelKey: 'filePanel:browser.back', label: 'Back', Icon: ArrowLeft },
@@ -36,7 +37,7 @@ export function BrowserCrumbs({
   computer: Computer | null;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const { phase, pageUrl, control, native } = useBrowserViewState(view);
+  const { phase, pageUrl, control, native, tabs } = useBrowserViewState(view);
   const working = isTransient(phase);
   const holding = control === 'held';
   const [stepping, setStepping] = useState(false);
@@ -99,6 +100,14 @@ export function BrowserCrumbs({
           {!holding && <Hand className="h-3 w-3" aria-hidden="true" />}
           {t(holding ? 'filePanel:browser.releaseControl' : 'filePanel:browser.takeControl')}
         </Button>
+      )}
+      {phase === 'live' && !native && (
+        <BrowserTabsMenu
+          tabs={tabs}
+          steering={steering}
+          onShow={(tab) => void go({ action: 'show_tab', tab })}
+          onClose={(tab) => void go({ action: 'close_tab', tab })}
+        />
       )}
       {outside && (
         <a
