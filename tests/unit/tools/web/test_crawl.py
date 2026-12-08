@@ -9,6 +9,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from langsmith.run_helpers import tracing_context
 from langsmith.run_trees import RunTree
@@ -16,6 +17,7 @@ from langsmith.run_trees import RunTree
 import src.tools.web.crawl as crawl_mod
 from src.utils.tracking.tool_usage import set_tool_tracker, start_tool_tracking
 from src.tools.web.types import (
+    BAD_ARGUMENTS,
     CrawlJob,
     CrawlPage,
     CrawlRequest,
@@ -81,6 +83,49 @@ class TestFirecrawlCrawlAdapter:
         monkeypatch.setattr(firecrawl.FirecrawlAPI, "start_crawl", fake_start)
         with pytest.raises(WebToolError, match="bad request"):
             await adapter.start_crawl(CrawlRequest(url=SITE, limit=5), {})
+
+    @pytest.mark.parametrize(
+        ("details", "bad_arguments"),
+        [
+            pytest.param(
+                [{"path": ["includePaths"], "message": 'Invalid includePaths pattern "(x"'}],
+                'include_paths: Invalid include_paths pattern "(x"',
+                id="argument",
+            ),
+            pytest.param(
+                [{"path": ["prompt"], "message": "prompt is too long for a research prompt"}],
+                "query: query is too long for a research query",
+                id="whole-words-only",
+            ),
+            pytest.param(
+                [{"path": ["scrapeOptions", "formats"], "message": "Invalid format"}],
+                None,
+                id="our-own-field",
+            ),
+        ],
+    )
+    async def test_a_400_naming_the_callers_arguments_is_theirs(
+        self, monkeypatch, details, bad_arguments
+    ):
+        """A complaint about an argument the agent passed is restated under its
+        name and is not Firecrawl failing; one about a field only we set is."""
+        firecrawl, adapter = self._adapter(monkeypatch)
+        body = {"success": False, "code": "BAD_REQUEST", "details": details}
+
+        async def fake_start(self, payload):
+            request = httpx.Request("POST", "https://api.firecrawl.example/v2/crawl")
+            response = httpx.Response(400, json=body, request=request)
+            raise httpx.HTTPStatusError("400", request=request, response=response)
+
+        monkeypatch.setattr(firecrawl.FirecrawlAPI, "start_crawl", fake_start)
+        with pytest.raises(WebToolError) as raised:
+            await adapter.start_crawl(CrawlRequest(url=SITE, limit=5), {})
+        error = raised.value.error
+        if bad_arguments:
+            assert error.native_kind == BAD_ARGUMENTS and error.message == bad_arguments
+            assert not error.provider_side and not error.retryable
+        else:
+            assert error.native_kind is None and error.provider_side
 
     async def test_missing_key_raises(self, monkeypatch):
         from src.tools.web.providers.firecrawl import FirecrawlCrawlAdapter
@@ -344,13 +389,117 @@ class TestWebCrawlTool:
         assert artifact["pages"] == 2 and artifact["failures"] == 1
         assert artifact["state"] == "completed"
 
-    async def test_limit_clamped_to_cap(self, monkeypatch):
+    @pytest.mark.parametrize("limit", [0, 101])
+    async def test_a_limit_out_of_range_is_refused(self, monkeypatch, limit):
+        """Refused rather than clamped, so a smaller crawl never reads as the site."""
+        adapter = FakeAdapter()
+        tools, backend = _make_tools(monkeypatch, adapter)
+        content, artifact = await tools[0].coroutine(url=SITE, limit=limit)
+        assert content == (
+            f"limit must be 1 to 100 pages; {limit} given. Call again with a limit in that range."
+        )
+        assert adapter.started is None and not backend.files
+
+    async def test_a_crawl_that_reaches_its_limit_says_the_site_may_have_more(
+        self, monkeypatch
+    ):
+        adapter = FakeAdapter(
+            statuses=[
+                CrawlStatus(
+                    state=CrawlState.COMPLETED,
+                    total=1,
+                    completed=1,
+                    pages=[CrawlPage(url=PAGE_A, title="Intro", markdown="body")],
+                )
+            ]
+        )
+        tools, _ = _make_tools(monkeypatch, adapter)
+        content, _ = await tools[0].coroutine(url=SITE, limit=1)
+        assert "stopped at your limit of 1 pages, so the site may have more" in content
+
+    async def test_a_crawl_that_finds_nothing_says_so(self, monkeypatch):
         adapter = FakeAdapter(
             statuses=[CrawlStatus(state=CrawlState.COMPLETED, total=0, completed=0)]
         )
         tools, _ = _make_tools(monkeypatch, adapter)
-        await tools[0].coroutine(url=SITE, limit=5000)
-        assert adapter.started.limit == crawl_mod._MAX_CRAWL_PAGES
+        content, _ = await tools[0].coroutine(url=SITE)
+        assert content.startswith(f"The crawl finished and found no pages at {SITE}.")
+
+    async def test_an_output_dir_outside_the_workspace_is_refused_before_the_crawl(
+        self, monkeypatch
+    ):
+        """Every delivered page is billed, so a folder no page could be written
+        to is refused before the provider is asked for anything."""
+        adapter = FakeAdapter()
+        tools, backend = _make_tools(monkeypatch, adapter)
+        backend.filesystem_config.enable_path_validation = True
+        backend.validate_path = lambda p: not p.startswith("/etc")
+        content, artifact = await tools[0].coroutine(url=SITE, output_dir="/etc/crawl")
+        assert content.startswith("output_dir /etc/crawl is not a folder you can write to.")
+        assert adapter.started is None and artifact["error"] == "output_dir"
+
+    @pytest.mark.parametrize(
+        "route",
+        [
+            pytest.param(SimpleNamespace(refuses_writes=True), id="refuses-writes"),
+            pytest.param(SimpleNamespace(is_writable=lambda p: False), id="read-only-store"),
+        ],
+    )
+    async def test_an_output_dir_on_a_read_only_route_is_refused_before_the_crawl(
+        self, monkeypatch, route
+    ):
+        """Inside the workspace is not enough: a mounted route such as the
+        transcripts refuses every write the sandbox check would allow."""
+        adapter = FakeAdapter()
+        tools, backend = _make_tools(monkeypatch, adapter)
+        backend.route_for = lambda p: route if p.startswith(".agents/") else None
+        content, _ = await tools[0].coroutine(url=SITE, output_dir=".agents/threads")
+        assert content.startswith("output_dir .agents/threads is not a folder you can write to.")
+        assert adapter.started is None
+
+    async def test_a_job_the_provider_failed_keeps_its_reason(self, monkeypatch):
+        adapter = FakeAdapter(
+            statuses=[
+                CrawlStatus(
+                    state=CrawlState.FAILED,
+                    total=0,
+                    completed=0,
+                    error=WebError(
+                        type=WebErrorType.PROVIDER_ERROR, message="URL is blocked by robots.txt"
+                    ),
+                )
+            ]
+        )
+        tools, _ = _make_tools(monkeypatch, adapter)
+        content, _ = await tools[0].coroutine(url=SITE)
+        assert content.startswith(
+            "The crawl stopped early: the crawl service reports the crawl failed "
+            "(URL is blocked by robots.txt). Call again only if that reason can change"
+        )
+
+    async def test_a_failed_write_keeps_the_exception_out_of_the_index(self, monkeypatch):
+        adapter = FakeAdapter(
+            statuses=[
+                CrawlStatus(
+                    state=CrawlState.COMPLETED,
+                    total=1,
+                    completed=1,
+                    pages=[CrawlPage(url=PAGE_A, title="Intro", markdown="body")],
+                )
+            ]
+        )
+        tools, backend = _make_tools(monkeypatch, adapter)
+        written = backend.awrite_text
+
+        async def flaky_write(p, content):
+            if p.endswith(".md"):
+                raise OSError("/internal/path: disk quota exceeded")
+            return await written(p, content)
+
+        backend.awrite_text = flaky_write
+        await tools[0].coroutine(url=SITE)
+        index = backend.files["work/crawl/docs.site.example/index.jsonl"]
+        assert "Could not write the page's file" in index and "/internal/path" not in index
 
     async def test_output_dir_override(self, monkeypatch):
         adapter = FakeAdapter(
@@ -367,17 +516,60 @@ class TestWebCrawlTool:
         await tools[0].coroutine(url=SITE, output_dir="work/mytask/crawl")
         assert "work/mytask/crawl/docs.site.example/guide-intro.md" in backend.files
 
-    async def test_start_failure_returns_error(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("error", "says"),
+        [
+            pytest.param(
+                WebError(
+                    type=WebErrorType.PROVIDER_ERROR,
+                    message="include_paths: unclosed group",
+                    http_status=400,
+                    native_kind=BAD_ARGUMENTS,
+                ),
+                "the arguments were rejected (include_paths: unclosed group). "
+                "Correct them and call again.",
+                id="bad-arguments",
+            ),
+            pytest.param(
+                WebError(type=WebErrorType.FORBIDDEN, message='{"raw": 1}', http_status=401),
+                "rejected this deployment's API key. Retrying will not help",
+                id="key-rejected",
+            ),
+            pytest.param(
+                WebError(type=WebErrorType.FORBIDDEN, message='{"raw": 1}', http_status=403),
+                "does not crawl this site. Retrying will not help; WebFetch",
+                id="site-refused",
+            ),
+            pytest.param(
+                WebError(type=WebErrorType.RATE_LIMITED, message='{"raw": 1}', http_status=429),
+                "Wait a minute, then call again.",
+                id="rate-limited",
+            ),
+            pytest.param(
+                WebError(type=WebErrorType.PROVIDER_ERROR, message='{"raw": 1}', http_status=400),
+                "refused the request as invalid. Check url and any path patterns",
+                id="invalid-unattributed",
+            ),
+            pytest.param(
+                WebError(type=WebErrorType.PROVIDER_ERROR, message='{"raw": 1}', http_status=502),
+                "failed on its side. Call again in a minute",
+                id="provider-error",
+            ),
+        ],
+    )
+    async def test_start_failure_says_what_to_do_next(self, monkeypatch, error, says):
+        """The provider's own body never reaches the model; the next step does."""
         adapter = FakeAdapter()
 
         async def failing_start(req, native_params):
-            raise WebToolError(WebError(type=WebErrorType.FORBIDDEN, message="key rejected"))
+            raise WebToolError(error)
 
         adapter.start_crawl = failing_start
         tools, backend = _make_tools(monkeypatch, adapter)
         content, artifact = await tools[0].coroutine(url=SITE)
-        assert "Crawl failed to start" in content and "key rejected" in content
-        assert artifact["error"] and not backend.files
+        assert content.startswith("Crawl not started: ") and says in content
+        assert '{"raw"' not in content
+        assert artifact["error"] == error.type.value and not backend.files
 
     async def test_cancellation_cancels_provider_job(self, monkeypatch):
         adapter = FakeAdapter()
@@ -401,7 +593,11 @@ class TestWebCrawlTool:
         tools, _ = _make_tools(monkeypatch, adapter)
         content, artifact = await tools[0].coroutine(url=SITE)
         assert adapter.cancelled
-        assert "poll down" in content
+        assert content.startswith(
+            "The crawl stopped early: the crawl service stopped answering, so the crawl "
+            "was cancelled."
+        )
+        assert "poll down" not in content
         assert artifact["pages"] == 0
         # The artifact must not claim the crawl is still running.
         assert artifact["state"] == "cancelled"
@@ -460,7 +656,7 @@ class TestWebMapTool:
         content, artifact = await tools[1].coroutine(url=SITE)
         assert "No URLs discovered" in content and artifact["links"] == []
 
-    async def test_map_error_surfaces(self, monkeypatch):
+    async def test_map_error_says_what_to_do_next(self, monkeypatch):
         adapter = FakeAdapter()
 
         async def failing_map(req, native_params):
@@ -469,5 +665,43 @@ class TestWebMapTool:
         adapter.map_site = failing_map
         tools, _ = _make_tools(monkeypatch, adapter)
         content, artifact = await tools[1].coroutine(url=SITE)
-        assert "Site map failed" in content and "slow down" in content
-        assert artifact["error"]
+        assert content == (
+            "Site map failed: the crawl service is rate-limiting requests. "
+            "Wait a minute, then call again."
+        )
+        assert artifact["error"] == "rate_limited"
+
+    @pytest.mark.parametrize("limit", [0, 301])
+    async def test_a_map_limit_out_of_range_is_refused_unbilled(self, monkeypatch, limit):
+        adapter = FakeAdapter(links=[UrlInfo(url=PAGE_A)])
+        tools, _ = _make_tools(monkeypatch, adapter)
+        tracker = start_tool_tracking()
+        try:
+            content, _ = await tools[1].coroutine(url=SITE, limit=limit)
+        finally:
+            set_tool_tracker(None)
+        assert content.startswith(f"limit must be 1 to 300 links; {limit} given.")
+        assert tracker.get_summary() == {}
+
+    async def test_a_failed_map_bills_nothing(self, monkeypatch):
+        adapter = FakeAdapter()
+
+        async def failing_map(req, native_params):
+            raise WebToolError(WebError(type=WebErrorType.TIMEOUT, message="slow"))
+
+        adapter.map_site = failing_map
+        tools, _ = _make_tools(monkeypatch, adapter)
+        tracker = start_tool_tracking()
+        try:
+            await tools[1].coroutine(url=SITE)
+        finally:
+            set_tool_tracker(None)
+        assert tracker.get_summary() == {}
+
+    async def test_a_map_that_reaches_its_limit_says_the_site_may_have_more(
+        self, monkeypatch
+    ):
+        adapter = FakeAdapter(links=[UrlInfo(url=PAGE_A), UrlInfo(url=PAGE_B)])
+        tools, _ = _make_tools(monkeypatch, adapter)
+        content, _ = await tools[1].coroutine(url=SITE, limit=2)
+        assert "stopping at your limit of 2; the site may have more" in content

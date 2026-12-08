@@ -19,8 +19,8 @@ from urllib.parse import urlparse
 
 from harness.agent.tools.turn_tool import turn_tool
 from src.config.tool_settings import get_crawl_provider
-from src.observability import TOOL_PROVIDER, stamp_run, stamp_tool_provider
-from src.utils.tracking.tool_usage import create_logged_tool, get_tool_tracker
+from src.observability import stamp_run, stamp_tool_provider
+from src.utils.tracking.tool_usage import get_tool_tracker
 from src.tools.web.providers._shared import mark_web_outcome
 from src.tools.web.manifest import (
     CAPABILITY_CRAWL,
@@ -29,6 +29,7 @@ from src.tools.web.manifest import (
     get_web_provider_spec,
 )
 from src.tools.web.types import (
+    BAD_ARGUMENTS,
     CrawlPage,
     CrawlRequest,
     CrawlState,
@@ -56,6 +57,75 @@ def _build_firecrawl_adapter():
 
 
 _ADAPTER_BUILDERS = {"firecrawl": _build_firecrawl_adapter}
+
+
+def _out_of_range(limit: int, cap: int, what: str) -> Optional[str]:
+    """The refusal for a ``limit`` outside 1..cap. Refused rather than clamped:
+    a quietly smaller crawl reads as the whole site."""
+    if 1 <= limit <= cap:
+        return None
+    return f"limit must be 1 to {cap} {what}; {limit} given. Call again with a limit in that range."
+
+
+def _service_failure(error: WebError) -> str:
+    """Why the crawl service refused a call, and what the model can do next.
+
+    The provider's own error body stays out: it is JSON about its API, not
+    the model's call. Only a complaint about the caller's arguments is
+    quoted, restated under the tool's argument names.
+    """
+    if error.native_kind == BAD_ARGUMENTS:
+        return f"the arguments were rejected ({error.message}). Correct them and call again."
+    if error.http_status == 400:
+        return (
+            "the crawl service refused the request as invalid. Check url and any path "
+            "patterns, then call again; if it is refused again, tell the user."
+        )
+    if error.type is WebErrorType.FORBIDDEN and error.http_status == 401:
+        return (
+            "the crawl service rejected this deployment's API key. Retrying will not help; "
+            "tell the user crawling is unavailable until the key is fixed."
+        )
+    if error.type is WebErrorType.FORBIDDEN:
+        return (
+            "the crawl service does not crawl this site. Retrying will not help; "
+            "WebFetch the pages you need instead."
+        )
+    if error.type is WebErrorType.BUDGET_EXCEEDED:
+        return (
+            "the crawl service's account is out of credits. Retrying will not help; "
+            "tell the user crawling is unavailable until it is topped up."
+        )
+    if error.type is WebErrorType.RATE_LIMITED:
+        return "the crawl service is rate-limiting requests. Wait a minute, then call again."
+    if error.type is WebErrorType.TIMEOUT:
+        return (
+            "the crawl service did not answer in time. Call again once; if it fails again, "
+            "WebFetch the pages you need."
+        )
+    return (
+        "the crawl service failed on its side. Call again in a minute; if it fails again, "
+        "WebFetch the pages you need."
+    )
+
+
+def _cannot_write(backend: Any, path: str) -> bool:
+    """Whether no write could land at ``path``. The sandbox check sees only
+    containment, so a mounted route (transcripts, a read-only Drive) answers
+    for its own paths."""
+    if backend.filesystem_config.enable_path_validation and not backend.validate_path(path):
+        return True
+    route_for = getattr(backend, "route_for", None)
+    try:
+        route = route_for(path) if route_for else None
+    except ValueError:  # a `..` across a mount, which every write refuses too
+        return True
+    if route is None:
+        return False
+    if getattr(route, "refuses_writes", False):
+        return True
+    is_writable = getattr(route, "is_writable", None)
+    return is_writable is not None and not is_writable(backend.normalize_path(path))
 
 
 def _host_dirname(url: str) -> str:
@@ -114,7 +184,10 @@ async def _dump_pages(
     for i, r in zip(named, results):
         if isinstance(r, asyncio.CancelledError):
             raise r
-        errs[i] = str(r)[:200] if isinstance(r, BaseException) else r
+        if isinstance(r, BaseException):
+            logger.warning("WebCrawl could not write %s: %r", pages[i].url, r)
+            r = "Could not write the page's file to the workspace"
+        errs[i] = r
     new_ok = 0
     for i, page in enumerate(pages):
         if not page.ok:
@@ -149,6 +222,7 @@ def create_crawl_tools(filesystem_backend: Any) -> List[Any]:
     level = cap.default_level_spec
     crawl_tracking = cap.tracking_key(level)
     map_cap = get_capability(provider, CAPABILITY_MAP)
+    map_tracking = map_cap.tracking_key(map_cap.default_level_spec) if map_cap else None
 
     @turn_tool("WebCrawl", response_format="content_and_artifact")
     async def web_crawl(
@@ -189,14 +263,24 @@ def create_crawl_tools(filesystem_backend: Any) -> List[Any]:
         """
         stamp_run(crawl_provider=provider)
         stamp_tool_provider(provider)
-        limit_ = max(1, min(int(limit), _MAX_CRAWL_PAGES))
+        refusal = _out_of_range(limit, _MAX_CRAWL_PAGES, "pages")
+        if refusal:
+            return refusal, {"type": "site_crawl", "url": url, "error": "limit"}
         base_dir = (output_dir or _DEFAULT_OUTPUT_DIR).rstrip("/")
         dest_dir = f"{base_dir}/{_host_dirname(url)}"
         index_path = f"{dest_dir}/index.jsonl"
+        # Checked before the crawl starts: every page it delivers is billed,
+        # and none could be written here.
+        if _cannot_write(filesystem_backend, index_path):
+            return (
+                f"output_dir {base_dir} is not a folder you can write to. Pass a folder in "
+                "your workspace such as work/<task>/crawl, or leave it out for work/crawl.",
+                {"type": "site_crawl", "url": url, "error": "output_dir"},
+            )
 
         req = CrawlRequest(
             url=url,
-            limit=limit_,
+            limit=limit,
             max_depth=max_depth,
             include_paths=include_paths,
             exclude_paths=exclude_paths,
@@ -208,7 +292,10 @@ def create_crawl_tools(filesystem_backend: Any) -> List[Any]:
             # Starting only queues the job; its one read of the site (robots.txt)
             # is capped far below our timeout, so a timeout here is the provider's.
             mark_web_outcome(e, provider_side=e.error.type is WebErrorType.TIMEOUT)
-            return f"Crawl failed to start: {e}", {"type": "site_crawl", "url": url, "error": str(e)}
+            return (
+                f"Crawl not started: {_service_failure(e.error)}",
+                {"type": "site_crawl", "url": url, "error": e.error.type.value},
+            )
 
         index_entries: List[Dict[str, Any]] = []
         used_names: set = set()
@@ -234,7 +321,10 @@ def create_crawl_tools(filesystem_backend: Any) -> List[Any]:
                         mark_web_outcome(e, provider_side=True)
                         await adapter.cancel_crawl(job.id)
                         state = CrawlState.CANCELLED
-                        note = f"Aborted after repeated status failures: {e}"
+                        note = (
+                            "the crawl service stopped answering, so the crawl was cancelled. "
+                            "Call again later, or WebFetch the pages you still need"
+                        )
                         break
                     continue
 
@@ -262,8 +352,22 @@ def create_crawl_tools(filesystem_backend: Any) -> List[Any]:
 
                 if status.state.terminal:
                     state = status.state
-                    if status.error:
-                        note = str(status.error)
+                    if state is not CrawlState.COMPLETED:
+                        # The job's reason is a sentence about the crawl (a
+                        # robots.txt refusal, an unsupported site), which
+                        # decides whether calling again can work.
+                        reason = (status.error.message if status.error else "").strip()
+                        if reason:
+                            note = (
+                                f"the crawl service reports the crawl {state.value} "
+                                f"({reason[:200]}). Call again only if that reason can "
+                                "change; otherwise WebFetch the pages you still need"
+                            )
+                        else:
+                            note = (
+                                f"the crawl service reports the crawl {state.value}. "
+                                "Call again later, or WebFetch the pages you still need"
+                            )
                     # This loop never polls a job it cancelled, so a cancelled
                     # one was stopped on the provider's side, as a failed one is.
                     if state is not CrawlState.COMPLETED:
@@ -278,10 +382,15 @@ def create_crawl_tools(filesystem_backend: Any) -> List[Any]:
                 if loop.time() >= deadline:
                     await adapter.cancel_crawl(job.id)
                     state = CrawlState.CANCELLED
-                    note = f"Stopped at the {int(_CRAWL_TIMEOUT)}s crawl time cap"
+                    note = (
+                        f"it ran into the {int(_CRAWL_TIMEOUT)}s time cap. Narrow it with "
+                        "include_paths or a lower limit so it finishes in time"
+                    )
                     # A site too big or slow to crawl in time, as a slow page
                     # is for WebFetch.
-                    mark_web_outcome(WebError(type=WebErrorType.TIMEOUT, message=note))
+                    mark_web_outcome(
+                        WebError(type=WebErrorType.TIMEOUT, message="Crawl time cap reached")
+                    )
                     break
         except asyncio.CancelledError:
             # Turn was cancelled — don't leave the provider job running.
@@ -295,15 +404,31 @@ def create_crawl_tools(filesystem_backend: Any) -> List[Any]:
             mark_web_outcome(e, provider_side=True)
             await adapter.cancel_crawl(job.id)
             state = CrawlState.CANCELLED
-            note = f"Aborted: {str(e)[:200]}"
+            note = (
+                "an internal error stopped it. Call again; if it fails again, "
+                "WebFetch the pages you need"
+            )
 
         failures = len(index_entries) - ok_pages
-        lines = [
-            f"Crawled {ok_pages} page(s) from {url} into {dest_dir}/ "
-            f"(crawl {state.value}{f'; {note}' if note else ''}).",
-        ]
+        if state is CrawlState.COMPLETED:
+            lines = [f"Crawled {ok_pages} page(s) from {url} into {dest_dir}/."]
+        else:
+            lines = [
+                f"The crawl stopped early: {note}.",
+                f"Saved {ok_pages} page(s) from {url} into {dest_dir}/ before it stopped.",
+            ]
+        if state is CrawlState.COMPLETED and not index_entries:
+            lines = [
+                f"The crawl finished and found no pages at {url}. Check the URL, or "
+                "WebFetch it to see what the page returns."
+            ]
+        elif state is CrawlState.COMPLETED and len(index_entries) >= limit:
+            lines.append(
+                f"It stopped at your limit of {limit} pages, so the site may have more: "
+                f"raise limit (up to {_MAX_CRAWL_PAGES}) or narrow it with include_paths."
+            )
         if failures:
-            lines.append(f"{failures} page(s) failed — see {index_path}.")
+            lines.append(f"{failures} page(s) failed; their errors are in {index_path}.")
         if ok_pages:
             lines.append(
                 f"Manifest: {index_path}. Use Glob('{dest_dir}/*.md') and Read to work "
@@ -321,7 +446,7 @@ def create_crawl_tools(filesystem_backend: Any) -> List[Any]:
         }
         return "\n".join(lines), artifact
 
-    @turn_tool("WebMapImpl", response_format="content_and_artifact")
+    @turn_tool("WebMap", response_format="content_and_artifact")
     async def web_map(url: str, query: Optional[str] = None, limit: int = 100) -> Tuple[str, Dict[str, Any]]:
         """Discover the URLs of a website without crawling it.
 
@@ -337,12 +462,24 @@ def create_crawl_tools(filesystem_backend: Any) -> List[Any]:
             URLs with page titles where the site supplies them, ranked by
             ``query`` when given. No page content is fetched.
         """
-        limit_ = max(1, min(int(limit), _MAX_MAP_LINKS))
+        stamp_run(map_provider=provider)
+        stamp_tool_provider(provider)
+        refusal = _out_of_range(limit, _MAX_MAP_LINKS, "links")
+        if refusal:
+            return refusal, {"type": "site_map", "url": url, "error": "limit"}
         try:
-            links = await adapter.map_site(MapRequest(url=url, query=query, limit=limit_), {})
+            links = await adapter.map_site(MapRequest(url=url, query=query, limit=limit), {})
         except WebToolError as e:
             mark_web_outcome(e)
-            return f"Site map failed: {e}", {"type": "site_map", "url": url, "error": str(e)}
+            return (
+                f"Site map failed: {_service_failure(e.error)}",
+                {"type": "site_map", "url": url, "error": e.error.type.value},
+            )
+        # Metered once the provider answered, so a refused or failed call
+        # bills nothing: a map costs one flat unit, whatever it found.
+        tracker = get_tool_tracker()
+        if tracker:
+            tracker.record_usage(map_tracking, count=1)
 
         if not links:
             return f"No URLs discovered for {url}.", {"type": "site_map", "url": url, "links": []}
@@ -357,19 +494,18 @@ def create_crawl_tools(filesystem_backend: Any) -> List[Any]:
                 {"url": i.url, "title": i.title, "description": i.description} for i in links
             ],
         }
-        return f"Discovered {len(links)} URL(s) for {url}:\n" + "\n".join(lines), artifact
+        head = f"Discovered {len(links)} URL(s) for {url}"
+        if len(links) >= limit:
+            # The provider stops at the limit, so a full page is a cut list.
+            head += (
+                f", stopping at your limit of {limit}; the site may have more. Raise limit "
+                f"(up to {_MAX_MAP_LINKS}) or pass a query to rank the ones you need first"
+            )
+        return f"{head}:\n" + "\n".join(lines), artifact
 
     tools: List[Any] = [web_crawl]
     if map_cap is not None:
-        map_key = map_cap.tracking_key(map_cap.default_level_spec)
-        tools.append(
-            create_logged_tool(
-                web_map,
-                name="WebMap",
-                tracking_name=map_key,
-                run_metadata={"map_provider": provider, TOOL_PROVIDER: provider},
-            )
-        )
+        tools.append(web_map)
     else:
         # Capability-driven: a provider without a manifest map capability
         # simply doesn't offer WebMap (never ship an unmetered tool).
