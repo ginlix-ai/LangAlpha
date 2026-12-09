@@ -1,15 +1,19 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { decideCliApproval, type CliApproval } from '@/api/cliApprovals';
-import { apiErrorStatus } from '@/api/errors';
+import { answeredElsewhere, decideCliApproval } from '@/api/cliApprovals';
 import { toast } from '@/components/ui/use-toast';
 import { usePendingCliApprovalsQuery } from '@/hooks/useCliApprovals';
 import { useNow } from '@/hooks/useNow';
+import { withCopy } from '@/i18n';
 import { queryKeys } from '@/lib/queryKeys';
+import type { ShownApproval } from './ApprovalParts';
 
-// Off first load: most sessions never see a request.
+// Off first load: most sessions never see a request. A request is answered
+// with a decision, or (a secret request) with a value.
 const CliApprovalDialog = lazy(() => import('./CliApprovalDialog'));
+// Its value field speaks the vault's words for showing and hiding a key.
+const SecretRequestDialog = lazy(withCopy(() => import('./SecretRequestDialog'), ['vault']));
 
 const EMPTY: ReadonlySet<string> = new Set();
 
@@ -20,8 +24,9 @@ const EMPTY: ReadonlySet<string> = new Set();
  *
  * An answer closes the dialog at once and the next request takes its place;
  * a failed one brings it back with a toast, and one answered elsewhere or
- * run out (409) just reads the list again. Closed without an answer, a
- * request stays waiting on the server but is not shown here again.
+ * run out (409) just reads the list again. A secret request is answered with
+ * its value instead, so its dialog stays until the save lands. Closed without
+ * an answer, a request stays waiting on the server but is not shown here again.
  *
  * `fallback` is another prompt that opens unasked (a vendor's terms). It is
  * held while a request shows or before the list has been read, so it takes
@@ -34,28 +39,29 @@ export function CliApprovalHost({ fallback }: { fallback?: (held: boolean) => Re
   const queryClient = useQueryClient();
   const { approvals: pending, read } = usePendingCliApprovalsQuery();
   // Answered here (until the list catches up) or closed without an answer.
-  // Each change keeps only the ids still waiting, so it never outgrows the list.
+  // Changed one id at a time: an answer that settles late (a secret's save)
+  // must not undo a dismissal made since. It holds one id per request this
+  // tab saw, which a session keeps few of.
   const [hidden, setHidden] = useState<ReadonlySet<string>>(EMPTY);
   const now = useNow(1000, pending.length > 0);
 
   const hide = (id: string, on: boolean) =>
     setHidden((prev) => {
-      const next = new Set(pending.map((a) => a.approval_id).filter((h) => h !== id && prev.has(h)));
+      if (prev.has(id) === on) return prev;
+      const next = new Set(prev);
       if (on) next.add(id);
+      else next.delete(id);
       return next;
     });
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.cliApprovals.pending() });
 
   const decide = useMutation({
-    mutationFn: ({ approval, approve }: { approval: CliApproval; approve: boolean }) =>
-      decideCliApproval(approval.approval_id, approve),
-    onMutate: ({ approval }) => hide(approval.approval_id, true),
-    onError: (err, { approval }) => {
-      const status = apiErrorStatus(err);
-      // Answered somewhere else, or no longer waiting: nothing to tell.
-      if (status === 409 || status === 404) return;
-      hide(approval.approval_id, false);
+    mutationFn: ({ id, approve }: { id: string; approve: boolean }) => decideCliApproval(id, approve),
+    onMutate: ({ id }) => hide(id, true),
+    onError: (err, { id }) => {
+      if (answeredElsewhere(err)) return;
+      hide(id, false);
       toast({ variant: 'destructive', description: t('cliApproval.failed') });
     },
     onSettled: () => refresh(),
@@ -73,20 +79,37 @@ export function CliApprovalHost({ fallback }: { fallback?: (held: boolean) => Re
     if (lapsed) void queryClient.invalidateQueries({ queryKey: queryKeys.cliApprovals.pending() });
   }, [lapsed, queryClient]);
   const current = waiting[0];
+  // What every dialog takes from here, whichever way it is answered.
+  const shown: ShownApproval | undefined = current && {
+    more: waiting.length - 1,
+    now,
+    onDismiss: () => hide(current.approval_id, true),
+  };
 
   return (
     <>
       {fallback?.(!read || current !== undefined)}
-      {current && (
+      {current && shown && (
         <Suspense fallback={null}>
-          <CliApprovalDialog
-            key={current.approval_id}
-            approval={current}
-            more={waiting.length - 1}
-            now={now}
-            onAnswer={(approval, approve) => decide.mutate({ approval, approve })}
-            onDismiss={(approval) => hide(approval.approval_id, true)}
-          />
+          {current.action === 'secret_request' ? (
+            <SecretRequestDialog
+              key={current.approval_id}
+              {...shown}
+              approval={current}
+              onDecline={() => decide.mutate({ id: current.approval_id, approve: false })}
+              onAnswered={() => {
+                hide(current.approval_id, true);
+                void refresh();
+              }}
+            />
+          ) : (
+            <CliApprovalDialog
+              key={current.approval_id}
+              {...shown}
+              approval={current}
+              onAnswer={(approve) => decide.mutate({ id: current.approval_id, approve })}
+            />
+          )}
         </Suspense>
       )}
     </>

@@ -49,6 +49,7 @@ import {
 import type { ArtifactCommentEvent, ArtifactRecordEvent, Thread } from '@/types/api';
 import { reconcilePendingApprovals, refreshPendingApprovals } from '@/lib/cliApprovals/reconcile';
 import { applyComputerStatusEvent, resyncComputers } from '@/pages/ChatAgent/utils/computerStatusFeed';
+import { invalidateVaultFanout } from '@/hooks/mcpFanout';
 import { reconcilePendingVendorTerms, refreshPendingVendorTerms } from '@/lib/vendorTerms/reconcile';
 import {
   getLifecycleQueryClient,
@@ -121,6 +122,10 @@ interface ClientState {
    * 600s cap) and the feed has no replay. */
   resyncOnSnapshot: boolean;
   pendingFullInvalidate: boolean;
+  /** The vault generation this connection's last snapshot carried; undefined until
+   *  its first, which the resync covers. A later snapshot that moved it means
+   *  the server's subscription lapsed and a `vault_changed` was lost. */
+  vaultGeneration: string | null | undefined;
   /** An automation joined or left a thread's line since the last flush. */
   pendingAutomations: boolean;
   /** A turn ended in a shared workspace since the last flush: the shared
@@ -148,6 +153,7 @@ const client: ClientState =
     pendingWorkspaces: new Set(),
     resyncOnSnapshot: false,
     pendingFullInvalidate: false,
+    vaultGeneration: undefined,
     pendingAutomations: false,
     pendingSharedUnread: false,
     invalidateTimer: null,
@@ -278,6 +284,19 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       reconcilePendingApprovals(qc, snap.pending_approvals, client.resyncOnSnapshot);
       reconcilePendingVendorTerms(qc, snap.pending_vendor_terms, client.resyncOnSnapshot);
     }
+    const vaultGen = snap.vault_generation ?? null;
+    if (
+      qc &&
+      client.vaultGeneration !== undefined &&
+      vaultGen !== null &&
+      vaultGen !== client.vaultGeneration
+    ) {
+      invalidateVaultFanout(qc);
+    }
+    // A null after a count is a failed read, not a reset.
+    if (vaultGen !== null || client.vaultGeneration === undefined) {
+      client.vaultGeneration = vaultGen;
+    }
     if (client.resyncOnSnapshot) {
       client.resyncOnSnapshot = false;
       client.pendingFullInvalidate = true;
@@ -286,6 +305,8 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       if (qc) {
         void resyncSharedWorkspaces(qc);
         resyncComputers(qc);
+        // A `vault_changed` missed while detached would leave Secrets stale.
+        invalidateVaultFanout(qc);
       }
       return;
     }
@@ -505,6 +526,13 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       if (qc) applyComputerStatusEvent(qc, raw);
       return;
     }
+    // A secret was saved, replaced or deleted, here, in another tab or by a
+    // computer's `la vault`: the Secrets list and MCP status read it again.
+    case 'vault_changed': {
+      const qc = getLifecycleQueryClient();
+      if (qc) invalidateVaultFanout(qc);
+      return;
+    }
     // A vendor's terms became pending or were answered, here or elsewhere.
     case 'vendor_terms': {
       const qc = getLifecycleQueryClient();
@@ -631,6 +659,7 @@ async function runLoop(gen: number): Promise<void> {
     const controller = new AbortController();
     client.abort = controller; // generation is current — no await since the check
     client.resyncOnSnapshot = true; // this connection's first snapshot resyncs
+    client.vaultGeneration = undefined;
     const attachedAt = Date.now();
     try {
       try {
@@ -697,6 +726,7 @@ export function stopThreadLifecycleFeed(): void {
   }
   client.pendingWorkspaces.clear();
   client.resyncOnSnapshot = false;
+  client.vaultGeneration = undefined;
   client.pendingFullInvalidate = false;
   client.pendingSharedUnread = false;
   client.backoffMs = BACKOFF_START_MS;
