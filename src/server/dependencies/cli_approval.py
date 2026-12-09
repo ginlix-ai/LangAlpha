@@ -1,10 +1,14 @@
 """The user's OK before a computer's token deletes, creates a workspace,
-removes a computer, or starts work on a computer other than its own.
+removes a computer, starts work on a computer other than its own, or is
+given a secret.
 
 Agent code holds a computer's token, so what cannot be undone, what adds a
 place for work to go, and what runs a turn on another computer (a message, a
 retry, an automation created, edited or run there) waits for the user's
-answer in the app. The request itself waits: each such route calls its
+answer in the app. So does a request for a secret, which only the user
+enters: the app's answer saves the value to the vault and then approves
+(``app.cli_approvals``), so the value never rides the request or Redis, and
+an approval taken says it is saved. The request itself waits: each such route calls its
 surface here once, after its own checks and before its effect, and ``gate``
 writes the request down (or finds it, when the same command asks again),
 tells the app, and holds the request open for an answer, so an approval runs
@@ -39,6 +43,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
+from pathlib import PurePosixPath
 from typing import Any, Final
 
 from fastapi import HTTPException, Request
@@ -63,6 +68,11 @@ from src.server.database.conversation.threads_read import (
 from src.server.database.home_workspace import is_home_row
 from src.server.database.runs import lifecycle as runs_db
 from src.server.database.turn_targets import Place, in_shared_workspace, turn_place
+from src.server.database.user_vault_secrets import (
+    check_room,
+    get_user_secret_meta,
+    get_user_secret_names,
+)
 from src.server.database.workspace import (
     free_workspace_name,
     get_live_workspace_ids_for_computer,
@@ -84,10 +94,12 @@ from src.server.dependencies.principal import (
 from src.server.models.automation import AutomationCreate, AutomationUpdate
 from src.server.models.chat import ChatRequest
 from src.server.models.computer import ComputerRemoveRequest
+from src.server.models.vault import CliEnvImport, SecretAsk
 from src.server.models.workflow import RetryRequest
 from src.server.models.workspace import WorkspaceCreate
 from src.server.services import cli_approvals as store
 from src.server.services import membership
+from src.server.services import vault_import
 from src.server.services.home_placement import home_turn_computer
 from src.server.services.runs.admission import run_named_by_key
 from src.server.services.runs.pending_input import can_retry
@@ -129,6 +141,9 @@ class Ask:
     intent: dict[str, Any]
     target: dict[str, Any]
     details: dict[str, Any]
+    #: What the command says it waits for and what the user declined.
+    waiting: str = "approve this"
+    declined: str = "this"
 
     @property
     def digest(self) -> str:
@@ -148,6 +163,8 @@ def _ask(
     body: BaseModel | None = None,
     computer_id: str | None = None,
     acts_on: dict[str, Any] | None = None,
+    waiting: str = Ask.waiting,
+    declined: str = Ask.declined,
 ) -> Ask:
     """The one rule for what a request is for: the action (and ``kind``, the
     route among those sharing one), the ids its path names, the parsed query
@@ -171,7 +188,7 @@ def _ask(
         intent["computer_id"] = computer_id
     if acts_on is not None:
         intent["acts_on"] = json.loads(json.dumps(acts_on, default=str))
-    return Ask(action, intent, target, details)
+    return Ask(action, intent, target, details, waiting, declined)
 
 
 Builder = Callable[[CliCall | None], Awaitable[Ask | None]]
@@ -247,7 +264,7 @@ async def _hold(request: Request, principal: Principal, call: CliCall | None, as
             await store.announce(user_id, found.approval_id, store.USED)
             return
         if found.outcome == store.REJECTED:
-            raise _rejected()
+            raise _rejected(ask)
         if found.outcome == store.LIMIT:
             raise _refusal(
                 429,
@@ -273,13 +290,13 @@ async def _hold(request: Request, principal: Principal, call: CliCall | None, as
         if answer is not None:
             last = answer
             if answer.status == store.REJECTED:
-                raise _rejected()
+                raise _rejected(ask)
             if answer.status == store.PENDING:
-                raise _pending(answer)
+                raise _pending(answer, ask)
         # Approved, which the next round takes; or used by a copy of the
         # command, or gone, which the next round finds absent.
     if last is not None:
-        raise _pending(last)
+        raise _pending(last, ask)
     raise store.Unavailable()
 
 
@@ -296,17 +313,17 @@ def _expired() -> HTTPException:
     )
 
 
-def _rejected() -> HTTPException:
+def _rejected(ask: Ask) -> HTTPException:
     return _refusal(
-        403, "approval_rejected", "The user declined this in the app; nothing was done"
+        403, "approval_rejected", f"The user declined {ask.declined} in the app; nothing was done"
     )
 
 
-def _pending(approval: store.Approval) -> HTTPException:
+def _pending(approval: store.Approval, ask: Ask) -> HTTPException:
     return _refusal(
         403,
         "approval_pending",
-        f"Waiting for the user to approve this in the {get_product().name} app",
+        f"Waiting for the user to {ask.waiting} in the {get_product().name} app",
         approval_id=approval.approval_id,
         expires_at=approval.expires_at.isoformat(),
     )
@@ -497,6 +514,102 @@ async def computer_remove(
         )
 
     await gate(request, principal, build)
+
+
+# -- the vault -------------------------------------------------------------------
+
+
+async def secret_request(
+    request: Request, principal: Principal, name: str, body: SecretAsk
+) -> None:
+    """Before a computer's agent is told a secret it asked for is saved. The
+    request is approved only by the app's answer, which saves the value
+    first, so the route returns once the vault holds it."""
+
+    async def build(call: CliCall | None) -> Ask:
+        names = await get_user_secret_names(principal.user_id)
+        check_room(names, [name])
+        return _ask(
+            store.SECRET_REQUEST,
+            path={"name": name},
+            body=body,
+            # Shown only: the same request asks once whether or not the
+            # secret exists by the time it is sent again.
+            target={"name": name, "exists": name in names},
+            details={"description": body.description, "reason": body.reason},
+            waiting=f"enter {name}",
+            declined=f"entering {name}",
+        )
+
+    await gate(request, principal, build)
+
+
+class _ImportIntent(BaseModel):
+    """What an import is for, with each value only as its keyed fingerprint."""
+
+    source: str
+    reason: str
+    secrets: dict[str, str]
+
+
+async def secret_import(
+    request: Request, principal: Principal, body: CliEnvImport, plan: vault_import.EnvPlan
+) -> None:
+    """Before a computer's agent saves a .env file's variables as secrets. The
+    user sees every name, and which ones replace a saved value, never a value."""
+
+    async def build(call: CliCall | None) -> Ask:
+        held = await get_user_secret_names(principal.user_id)
+        check_room(held, plan.secrets)
+        intent = _ImportIntent(
+            source=body.source,
+            reason=body.reason,
+            secrets=vault_import.fingerprints(plan.secrets),
+        )
+        return _ask(
+            "secret_import",
+            body=intent,
+            target={"secrets": vault_import.preview(held, plan)},
+            details={"source": body.source, "reason": body.reason, "skipped": plan.skipped},
+            waiting="approve the import",
+            declined=f"importing {PurePosixPath(body.source).name or 'the file'}",
+        )
+
+    await gate(request, principal, build)
+
+
+async def secret_delete(request: Request, principal: Principal, name: str) -> str | None:
+    """Asks whenever called. The secret's last write is what the OK is for, so
+    one saved again while an approval waits untaken needs a new OK. Returns
+    that write's ``updated_at`` for the route to delete only it (None when
+    nothing was asked).
+
+    Raises:
+        HTTPException: 404 when there is no such secret, before asking or
+            after the OK, so a secret made under the name later is never the
+            one deleted.
+    """
+    approved: str | None = None
+
+    async def build(call: CliCall | None) -> Ask:
+        nonlocal approved
+        written = {s["name"]: s["updated_at"] for s in await get_user_secret_meta(principal.user_id)}
+        if name not in written:
+            raise HTTPException(status_code=404, detail="Secret not found")
+        approved = written[name]
+        return _ask(
+            "secret_delete",
+            path={"name": name},
+            target={"name": name},
+            details={},
+            acts_on={"updated_at": approved},
+            declined=f"deleting {name}",
+        )
+
+    await gate(request, principal, build)
+    # The gate's last build matched the approved digest, so this is the write
+    # the user said yes to.
+    return approved
 
 
 # -- work started on another computer ---------------------------------------------

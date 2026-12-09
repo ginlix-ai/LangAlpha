@@ -3,7 +3,9 @@
 Opt-in on purpose. ``get_current_user_id`` refuses every token but a session,
 so a route that does not depend on ``require_scopes`` keeps refusing an
 outside app, a personal access token and a computer's token alike. What no
-scope grants (orders, secrets, publishing, identity) stays on those routes.
+scope grants (orders, secrets, publishing, identity) stays on those routes;
+the one door to secrets beside them is a computer's own ``la vault``
+(``app.cli_vault``), which reads names only and asks the user for a value.
 
 A computer's token (``lac1.``, what the ``la`` CLI presents from inside a
 computer) is held by agent code, and every computer's is held to one rule.
@@ -17,7 +19,9 @@ cannot be undone, what adds a place for work to go, and what starts work on
 another computer waits until the user approves that exact request in the app
 (``cli_approval``): a delete, a new workspace, a removed computer, and a
 message, a retry or an automation whose turn would run on a computer other
-than the token's own. Home runs on whichever computer holds it.
+than the token's own. A secret it asks for waits until the user types its
+value in the app; the token never reads a value. Home runs on whichever
+computer holds it.
 """
 
 from __future__ import annotations

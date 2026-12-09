@@ -7,7 +7,7 @@ This module builds the agent, which:
 - Supports sub-agent delegation for specialized tasks
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -361,6 +361,7 @@ class AgentBuilder:
         store: Any | None = None,
         on_signed_url: Any | None = None,
         vault_secrets: dict[str, str] | None = None,
+        vault_refresh: Callable[[], Awaitable[Mapping[str, str] | None]] | None = None,
         user_id: str | None = None,
         owner_id: str | None = None,
         own_data: bool = True,
@@ -819,6 +820,7 @@ class AgentBuilder:
         leak_detection = LeakDetectionMiddleware(
             mcp_servers=self.config.mcp.servers,
             vault_secrets=vault_secrets,
+            vault_refresh=vault_refresh,
         )
         shared_middleware.extend(
             [
@@ -873,6 +875,7 @@ class AgentBuilder:
         shared_middleware.append(
             ProvenanceMiddleware(
                 redactor=leak_detection.redact,
+                refresh=leak_detection.refresh,
                 sandbox_root=sandbox.working_dir,
                 user_id=user_id,
             )

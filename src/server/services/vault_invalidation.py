@@ -25,6 +25,7 @@ from src.server.database.mcp_tool_schemas import (
     delete_user_and_workspace_tool_schemas_and_bump,
 )
 from src.server.database.workspace import get_running_workspace_ids_for_user
+from src.server.ports.thread_lifecycle_feed import publish_user_event
 from src.server.services.mcp_apply import schedule_proactive_apply
 from src.server.services.mcp_config import user_row_to_server_config
 from src.server.services.workspace_manager import WorkspaceManager
@@ -99,7 +100,8 @@ async def after_secret_change(
     """
     if value_changed:
         await _invalidate_mcp(user_id, [secret_name])
-    await _push_secrets(user_id)
+    await _announce(user_id)
+    await push_secrets(user_id)
 
 
 async def after_secrets_changed(user_id: str, secret_names: Iterable[str]) -> None:
@@ -117,16 +119,29 @@ async def after_secrets_changed(user_id: str, secret_names: Iterable[str]) -> No
     if not names:
         return
     await _invalidate_mcp(user_id, names)
-    await _push_secrets(user_id)
+    await _announce(user_id)
+    await push_secrets(user_id)
 
 
-async def _push_secrets(user_id: str) -> None:
+#: Tells the user's open apps to read the vault again.
+VAULT_EVENT = "vault_changed"
+
+
+async def _announce(user_id: str) -> None:
+    """Tell the user's open apps their vault changed, before the slow push:
+    a change made elsewhere (a computer's ``la vault delete``, another tab)
+    otherwise leaves an open Secrets list stale. Best effort."""
+    await publish_user_event(user_id, {"type": VAULT_EVENT})
+
+
+async def push_secrets(user_id: str) -> None:
     """Push the secret set to whichever sandboxes are live in THIS process: a
     fast path only, and one that misses under multiple workers.
 
     Convergence itself is owned by the version bump in ``_invalidate_mcp``: it
     is what makes the owning worker's next sync re-push, whichever process that
-    turns out to be.
+    turns out to be. Also called alone by a worker that learns of a change
+    another one made (``app.cli_vault``, once the app saved a requested secret).
     """
     try:
         wm = WorkspaceManager.get_instance()

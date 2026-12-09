@@ -54,6 +54,15 @@ async def _sandbox_failure_handler(request: Request, exc: Exception) -> JSONResp
 # The most of one refused text a 422 quotes back.
 _QUOTED_BACK_CHARS = 2000
 
+#: ``openapi_extra`` for a route whose body carries secret values: its 422
+#: names what it refused but never quotes it back.
+SECRET_BODY: dict[str, Any] = {"x-secret-body": True}
+
+
+def _carries_secrets(request: Request) -> bool:
+    extra = getattr(request.scope.get("route"), "openapi_extra", None) or {}
+    return bool(extra.get("x-secret-body"))
+
 
 def _quoted_back(value: Any) -> Any:
     """What a 422 says of a refused request, each long text in it cut short."""
@@ -74,7 +83,8 @@ async def _request_validation_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     """FastAPI's own 422, with any non-finite number it quotes back as null
-    and any long text it quotes back cut short.
+    and any long text it quotes back cut short, and nothing quoted back from
+    a body that carries secrets (``SECRET_BODY``).
 
     A body is read by Python's JSON, which takes a raw ``NaN`` or
     ``Infinity``, and an error that quotes the value it refused cannot be
@@ -82,8 +92,11 @@ async def _request_validation_handler(
     also carry megabytes in one field (a picture as base64), and an error
     quotes the field it refused, or the whole body: sent back whole, a
     refused request would cost its size again to answer."""
+    errors = exc.errors()
+    if _carries_secrets(request):
+        errors = [{k: v for k, v in error.items() if k != "input"} for error in errors]
     # Cut before it is encoded: a body that is no JSON is quoted as its bytes.
-    detail = jsonable_encoder(_quoted_back(exc.errors()))
+    detail = jsonable_encoder(_quoted_back(errors))
     return JSONResponse(status_code=422, content={"detail": drop_non_finite(detail)})
 
 
