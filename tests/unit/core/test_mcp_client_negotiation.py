@@ -368,6 +368,7 @@ class TestStartup:
             proc.wait()
 
 
+@pytest.mark.needs_host("ps")
 class TestKillReachesLaunchedServer:
     """Builtins start behind ``uv run`` and third-party servers behind uvx/npx,
     so the spawned process is a launcher. Killing only it orphaned the server,

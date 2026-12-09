@@ -118,6 +118,7 @@ def _ended(config_dir: Path, wait_s: float = 30) -> str:
     return rc.read_text().strip()
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_the_cli_gets_the_machines_token_through_a_socket_and_a_clean_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-platform-key")
     announced, seen = _run(tmp_path, _machine(tmp_path), relay=True, after=b'{"type":"user"}\n')
@@ -131,6 +132,7 @@ def test_the_cli_gets_the_machines_token_through_a_socket_and_a_clean_environmen
     assert seen["env"]["ODD"] == "it's\na \"value\" $HOME" and seen["env"]["HOME"].endswith("/home")
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_a_machine_without_a_token_is_relayed_one_line_and_the_cli_gets_the_rest_of_the_stream(tmp_path):
     announced, seen = _run(tmp_path, _machine(tmp_path, token=None), relay=True, after=_relayed(STORED) + b"{\"a\":1}\n")
     assert announced == "langalpha-token relay"
@@ -138,6 +140,7 @@ def test_a_machine_without_a_token_is_relayed_one_line_and_the_cli_gets_the_rest
     assert not any(STORED in v for v in seen["env"].values())
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_a_relayed_empty_line_or_no_relay_starts_the_cli_with_no_token(tmp_path):
     relayed_nothing = _run(tmp_path, _machine(tmp_path, token=None), relay=True, after=b"\n")
     off = _run(tmp_path / "off", _machine(tmp_path / "off", token=None), relay=False)
@@ -146,6 +149,7 @@ def test_a_relayed_empty_line_or_no_relay_starts_the_cli_with_no_token(tmp_path)
         assert seen["token"] is None and TOKEN_FD_ENV not in seen["env"]
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.parametrize("how", ["symlink", "group-readable", "empty", "whitespace"])
 def test_a_token_file_not_kept_privately_is_ignored(tmp_path, how):
     text = {"empty": "", "whitespace": " \t "}.get(how, TOKEN)
@@ -333,6 +337,7 @@ async def _started(launcher: SSHLauncher) -> Any:
     return transport
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_clis_at_their_cap_still_leave_commands_a_slot_and_keep_the_link_until_they_end(tmp_path, monkeypatch):
     cli = tmp_path / "claude"
@@ -351,6 +356,7 @@ async def test_clis_at_their_cap_still_leave_commands_a_slot_and_keep_the_link_u
     assert link.active == 0 and link.conn.closed
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_clis_past_one_connections_slots_run_on_the_second_and_are_signalled_there(tmp_path, monkeypatch):
     """The first connection keeps its two spare slots for commands; once
@@ -399,6 +405,7 @@ async def test_clis_past_one_connections_slots_run_on_the_second_and_are_signall
     assert (link.cli_slots._value, second.cli_slots._value) == (CLI_SLOTS, CLI_SLOTS)
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_a_run_holds_one_of_the_computers_clis_from_its_layout_to_its_release(tmp_path, monkeypatch):
     """Taken before anything runs on the machine, with the whole wait, so a
@@ -448,6 +455,7 @@ async def test_a_run_holds_one_of_the_computers_clis_from_its_layout_to_its_rele
     assert held == []
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_a_turn_waits_for_a_cli_slot_past_its_start_time_and_starts_once_one_frees(tmp_path, monkeypatch):
     cli = tmp_path / "claude"
@@ -465,6 +473,7 @@ async def test_a_turn_waits_for_a_cli_slot_past_its_start_time_and_starts_once_o
         await transport.close()
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_a_turn_waits_out_commands_holding_every_command_slot_past_its_start_time(tmp_path, monkeypatch):
     """Commands filling the command slots are a wait under the turn's slot
@@ -517,7 +526,7 @@ def _running_cli(tmp_path) -> tuple[Path, subprocess.Popen]:
     return cli, proc
 
 
-@pytest.mark.parametrize("named", ["cli", "other"])
+@pytest.mark.parametrize("named", [pytest.param("cli", marks=pytest.mark.needs_host("ps")), "other"])
 def test_the_cli_is_signalled_only_while_its_pid_still_runs_it(tmp_path, named):
     cli, proc = _running_cli(tmp_path)
     try:
@@ -569,6 +578,7 @@ def test_the_cli_is_signalled_by_ps_where_there_is_no_proc(tmp_path, named):
         proc.communicate()
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_a_cli_starting_fences_the_computers_reports_before_it_reads_the_token_file(tmp_path, monkeypatch):
     cli = tmp_path / "claude"
@@ -604,6 +614,7 @@ async def _next(messages: Any) -> dict[str, Any]:
     return await asyncio.wait_for(anext(messages), 20)
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("acks", [True, False], ids=["acked", "unacked"])
 async def test_a_lost_connection_is_reattached_and_the_cli_misses_nothing(tmp_path, monkeypatch, acks):
@@ -635,6 +646,7 @@ async def test_a_lost_connection_is_reattached_and_the_cli_misses_nothing(tmp_pa
     await transport.close()
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("resumes", [True, False], ids=["resumed", "failed"])
 async def test_a_machine_that_does_not_answer_again_ends_the_read_and_its_cli_ends_on_its_own(tmp_path, monkeypatch, resumes):
@@ -662,6 +674,7 @@ async def test_a_machine_that_does_not_answer_again_ends_the_read_and_its_cli_en
     await transport.close()
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_a_cli_gone_from_the_machine_fails_the_read_at_once(tmp_path, monkeypatch):
     _, launcher = _local(tmp_path, monkeypatch, str(_echo_cli(tmp_path)))
@@ -699,6 +712,7 @@ def _noisy_cli(tmp_path: Path) -> Path:
     return cli
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_a_reattach_relays_each_line_of_the_clis_stderr_once(tmp_path, monkeypatch):
     """The stderr a new channel replays starts at the first line the last one
@@ -733,6 +747,7 @@ async def test_a_reattach_relays_each_line_of_the_clis_stderr_once(tmp_path, mon
     ]
 
 
+@pytest.mark.needs_host("unix_socket", "ps")
 @pytest.mark.asyncio
 async def test_closing_a_turn_with_no_channel_attached_ends_its_cli(tmp_path, monkeypatch):
     """A stop that lands while the transport reattaches still ends the CLI,
@@ -793,6 +808,7 @@ class _SentOnDrain:
         await self._writer.drain()
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_a_reattach_sends_what_it_queued_on_a_channel_that_sends_only_on_a_drain(tmp_path, monkeypatch):
     """Input the supervisor never took goes again on the new channel even
@@ -819,6 +835,7 @@ async def test_a_reattach_sends_what_it_queued_on_a_channel_that_sends_only_on_a
     await transport.close()
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_a_wait_asks_the_machine_on_the_clis_connection_and_closes_one_that_does_not_answer(tmp_path, monkeypatch):
     """A channel let go is not answering; a connection busy with kills is,
@@ -889,6 +906,7 @@ def test_a_machine_not_answering_is_told_however_deep_its_cause():
         assert not detach.unanswered(e), "only what it was raised from counts, not what was being handled"
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_a_reattach_whose_channel_ends_before_it_attaches_dials_again(tmp_path, monkeypatch):
     """A channel the machine ends before the supervisor says it attached, as
@@ -930,6 +948,7 @@ async def test_a_protocol_line_cut_short_changes_nothing(tmp_path, monkeypatch):
     assert transport._exit == "x 0"
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_a_reattach_that_finds_no_slot_fails_as_a_busy_computer_not_a_lost_one(tmp_path, monkeypatch):
     monkeypatch.setattr(ssh_launcher, "RECONNECT_WAIT_S", 2)
@@ -954,6 +973,7 @@ async def test_a_reattach_that_finds_no_slot_fails_as_a_busy_computer_not_a_lost
     await transport.close()
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_a_cloud_probe_that_does_not_finish_is_no_answer(tmp_path, monkeypatch):
     _, launcher = _local(tmp_path, monkeypatch, str(_echo_cli(tmp_path)))

@@ -244,6 +244,7 @@ def _wait_until(predicate, timeout=READ_TIMEOUT_S):
     raise AssertionError("condition did not become true")
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_call_emits_ack_then_reply_and_flips_cold(start_supervisor):
     backend = FakeBackend({"alpha"})
     client = start_supervisor(backend).connect()
@@ -269,6 +270,7 @@ def test_call_emits_ack_then_reply_and_flips_cold(start_supervisor):
     assert second[1]["cold"] is False
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_two_calls_in_flight_keep_their_own_ids(start_supervisor):
     backend = FakeBackend({"alpha", "beta"})
     backend.gate = threading.Event()
@@ -292,6 +294,7 @@ def test_two_calls_in_flight_keep_their_own_ids(start_supervisor):
     assert second_frames[-1][_REPLY_KEY]["result"]["tool"] == "two"
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_queue_deadline_includes_the_server_lock_wait(start_supervisor):
     backend = FakeBackend({"alpha"})
     backend.gate = threading.Event()
@@ -309,6 +312,7 @@ def test_queue_deadline_includes_the_server_lock_wait(start_supervisor):
     assert active.frames()[-1]["type"] == p.TYPE_REPLY
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_server_queue_rejects_beyond_its_bound(start_supervisor):
     backend = FakeBackend({"alpha"})
     backend.gate = threading.Event()
@@ -333,6 +337,7 @@ def test_server_queue_rejects_beyond_its_bound(start_supervisor):
     assert queued.frames()[-1]["type"] == p.TYPE_REPLY
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_queued_calls_do_not_consume_global_dispatch_slots(start_supervisor):
     backend = FakeBackend({"alpha", "beta"})
     backend.gates["alpha"] = threading.Event()
@@ -357,6 +362,7 @@ def test_queued_calls_do_not_consume_global_dispatch_slots(start_supervisor):
     assert active.frames()[-1]["type"] == p.TYPE_REPLY
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_disconnect_cancels_a_call_while_it_is_queued(start_supervisor):
     backend = FakeBackend({"alpha"})
     backend.gate = threading.Event()
@@ -376,6 +382,7 @@ def test_disconnect_cancels_a_call_while_it_is_queued(start_supervisor):
     assert backend.calls == [("alpha", "active")]
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_server_missing_from_the_config_is_not_enabled(start_supervisor, tmp_path):
     harness = start_supervisor(FakeBackend({"alpha", "beta"}))
     config = _write_config(tmp_path, {"workspace_id": "ws-1", "servers": {"alpha": {}}})
@@ -390,6 +397,7 @@ def test_server_missing_from_the_config_is_not_enabled(start_supervisor, tmp_pat
     assert p.ERR_NOT_ENABLED in p.FATAL_CODES
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_unknown_server_is_refused_before_any_ack(start_supervisor):
     backend = FakeBackend({"alpha"})
     harness = start_supervisor(backend)
@@ -402,6 +410,7 @@ def test_unknown_server_is_refused_before_any_ack(start_supervisor):
     assert backend.entered.acquire(blocking=False) is False
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_config_for_another_workspace_is_a_mismatch(start_supervisor, tmp_path):
     harness = start_supervisor(FakeBackend({"alpha"}))
     config = _write_config(
@@ -418,6 +427,7 @@ def test_config_for_another_workspace_is_a_mismatch(start_supervisor, tmp_path):
     assert p.ERR_CONFIG_MISMATCH in p.FATAL_CODES
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_caller_config_newer_than_the_daemon_is_stale(start_supervisor, tmp_path):
     harness = start_supervisor(FakeBackend({"alpha"}, config_version=3))
     # The version compared is the one in the caller's config file on disk, not
@@ -436,6 +446,7 @@ def test_caller_config_newer_than_the_daemon_is_stale(start_supervisor, tmp_path
     _wait_until(harness.supervisor._stop.is_set)
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_stale_daemon_drains_inflight_and_refuses_new_calls(start_supervisor, tmp_path):
     backend = FakeBackend({"alpha"}, config_version=3)
     backend.gate = threading.Event()
@@ -461,6 +472,7 @@ def test_stale_daemon_drains_inflight_and_refuses_new_calls(start_supervisor, tm
     _wait_until(harness.supervisor._stop.is_set)
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_a_retired_daemon_finishes_inflight_and_frees_its_computer(start_supervisor):
     # For a computer whose env changed: the call it took still answers, and
     # retire() returns only once the lock is free for the replacement.
@@ -503,6 +515,7 @@ def test_retiring_with_no_daemon_listening_is_done_at_once():
         shutil.rmtree(directory, ignore_errors=True)
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_absent_config_file_refuses_until_repaired(start_supervisor, tmp_path):
     harness = start_supervisor(FakeBackend({"alpha"}))
     missing = str(tmp_path / "never-written.json")
@@ -520,6 +533,7 @@ def test_absent_config_file_refuses_until_repaired(start_supervisor, tmp_path):
     assert [f["type"] for f in healed] == [p.TYPE_ACK, p.TYPE_REPLY]
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_health_reports_the_known_servers(start_supervisor):
     backend = FakeBackend({"beta", "alpha"})
     harness = start_supervisor(backend)
@@ -536,6 +550,7 @@ def test_health_reports_the_known_servers(start_supervisor):
     assert data["servers"] == {}
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_backend_failure_is_transport_and_the_daemon_keeps_serving(start_supervisor):
     backend = FakeBackend({"alpha"})
     backend.error = RuntimeError("upstream died")
@@ -554,6 +569,7 @@ def test_backend_failure_is_transport_and_the_daemon_keeps_serving(start_supervi
     assert later[-1][_REPLY_KEY]["result"]["tool"] == "quote"
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_secret_rotation_drops_running_servers_and_recools(start_supervisor):
     backend = FakeBackend({"alpha"})
     client = start_supervisor(backend).connect()
@@ -570,6 +586,7 @@ def test_secret_rotation_drops_running_servers_and_recools(start_supervisor):
     assert second[-1]["cold"] is True
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_secret_rotation_drops_only_dependent_servers(start_supervisor):
     backend = FakeBackend({"alpha", "beta", "public"})
     backend.fingerprint = [
@@ -596,6 +613,7 @@ def test_secret_rotation_drops_only_dependent_servers(start_supervisor):
     assert backend.running() == ["beta", "public"]
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_secret_rotation_waits_for_a_dependent_inflight_call(start_supervisor):
     backend = FakeBackend({"alpha", "beta"})
     backend.fingerprint = [["/secrets/x", 1, 10]]
@@ -931,6 +949,7 @@ class TestTheCallersConfigPathIsAHint:
         )
         assert sup._contained_config_path(os.path.join(root, "beta-2", "x.json")) == ""
 
+    @pytest.mark.needs_host("unix_socket")
     def test_a_forged_view_cannot_disable_a_server(self, start_supervisor, tmp_path):
         root = self._root(tmp_path)
         forged = str(tmp_path / "mcp_client_config.json")
@@ -954,6 +973,7 @@ class _PreAckFailingBackend(FakeBackend):
         raise RuntimeError("liveness probe exploded")
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_a_failure_before_the_ack_still_ends_in_a_terminal_frame(start_supervisor):
     backend = _PreAckFailingBackend({"alpha"})
     client = start_supervisor(backend).connect()

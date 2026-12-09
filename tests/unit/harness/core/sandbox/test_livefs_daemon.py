@@ -1713,6 +1713,7 @@ def endpoint(tmp_path):
     server.server_close()
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_every_request_names_the_sandbox_as_its_user_agent(endpoint):
     # http.client sends none, and edge bot mitigation can challenge a request
@@ -1722,6 +1723,7 @@ def test_every_request_names_the_sandbox_as_its_user_agent(endpoint):
     assert endpoint.server.user_agents == ["langalpha-sandbox/1.0"]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.parametrize("method", ["PUT", "GET"])
 def test_a_request_that_timed_out_is_not_sent_again(endpoint, method):
@@ -1742,6 +1744,7 @@ def test_a_request_that_timed_out_is_not_sent_again(endpoint, method):
     assert [seen for seen, _ in endpoint.server.seen] == [method]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_a_read_on_a_connection_the_server_had_closed_is_sent_again_on_a_new_one(
     endpoint, monkeypatch
@@ -1759,6 +1762,7 @@ def test_a_read_on_a_connection_the_server_had_closed_is_sent_again_on_a_new_one
     assert len({port for _, port in endpoint.server.seen}) == 2
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_a_save_the_server_took_but_never_answered_is_not_sent_again(endpoint):
     # Regression: a kept-alive connection reset after the server took the
@@ -1774,6 +1778,7 @@ def test_a_save_the_server_took_but_never_answered_is_not_sent_again(endpoint):
     assert [seen for seen, _ in endpoint.server.seen] == ["GET", "PUT"]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_a_save_takes_a_kept_alive_connection_only_when_it_answered_moments_ago(
     endpoint, monkeypatch
@@ -1788,6 +1793,7 @@ def test_a_save_takes_a_kept_alive_connection_only_when_it_answered_moments_ago(
     assert ports[0] == ports[1] != ports[2]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_requests_from_threads_that_each_make_one_share_a_connection(endpoint):
     # Regression: connections were kept per thread, and libfuse calls in on a
@@ -1802,6 +1808,7 @@ def test_requests_from_threads_that_each_make_one_share_a_connection(endpoint):
     assert len({port for _, port in endpoint.server.seen}) == 1
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_a_throttled_save_waits_as_told_and_is_sent_again(endpoint):
     endpoint.server.answer = lambda method, nth: (

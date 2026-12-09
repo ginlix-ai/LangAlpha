@@ -649,6 +649,7 @@ def test_a_link_and_a_pipe_given_another_owner_since_the_copy_are_made_again(tmp
     assert sorted(name for name in owned if name != "dst") == ["alias", "feed"]
 
 
+@pytest.mark.needs_host("setuid")
 def test_a_copy_made_as_root_keeps_setuid_and_setgid(tmp_path, monkeypatch):
     """A chown clears both, on Linux for root too, so the mode goes on after
     the owner; set before, the copy lost them and was copied again each pass."""
@@ -672,6 +673,7 @@ def test_a_copy_made_as_root_keeps_setuid_and_setgid(tmp_path, monkeypatch):
     assert tree_runtime.sync_tree(str(src), str(dst))[1] == 0
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_a_file_that_became_a_socket_leaves_no_copy_behind(tmp_path, monkeypatch):
     """A socket is not copied, and neither is the file an earlier pass
     copied under its name kept."""

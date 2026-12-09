@@ -27,6 +27,124 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from httpx import ASGITransport, AsyncClient
 
+def _loopback_bindable() -> bool:
+    import socket
+
+    try:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+    except OSError:
+        return False
+    return True
+
+
+def _unix_socket_bindable() -> bool:
+    import errno
+    import socket
+    import tempfile
+
+    try:
+        with tempfile.TemporaryDirectory() as folder, socket.socket(socket.AF_UNIX) as probe:
+            probe.bind(os.path.join(folder, "s"))
+    except OSError as e:
+        # Only a refusal is a sandbox; a path too long for a socket is not.
+        return e.errno not in (errno.EPERM, errno.EACCES)
+    return True
+
+
+def _ps_runs() -> bool:
+    import subprocess
+
+    try:
+        return subprocess.run(["ps", "-o", "pid=", "-p", str(os.getpid())], capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
+def _boot_id_readable() -> bool:
+    from harness.core.sandbox.wsfiles_transfer_runtime import _boot_id
+
+    return _boot_id() is not None
+
+
+def _setuid_kept() -> bool:
+    import stat
+    import tempfile
+
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "f")
+            open(path, "w").close()
+            os.chown(folder, -1, os.getgid())
+            os.chown(path, -1, os.getgid())
+            os.chmod(path, 0o6755)
+            mode = os.stat(path).st_mode
+    except OSError:
+        return False
+    return bool(mode & stat.S_ISUID and mode & stat.S_ISGID)
+
+
+# What an agent's sandbox may forbid that a test needs from the machine. Codex's
+# workspace-write forbids all of them (``boot_id`` is macOS's ``sysctl``, and
+# ``setuid`` a chmod that keeps the bits); CI and a plain shell allow them.
+_HOST_CAPABILITIES = {
+    "loopback": _loopback_bindable,
+    "unix_socket": _unix_socket_bindable,
+    "ps": _ps_runs,
+    "boot_id": _boot_id_readable,
+    "setuid": _setuid_kept,
+}
+_host_allows: dict[str, bool] = {}
+
+
+_SANDBOX_SKIP = "this sandbox forbids"
+
+
+def pytest_runtest_setup(item):
+    """Skip a ``needs_host`` test the machine cannot run, saying why: in a
+    sandbox that forbids a socket or ``ps`` it can only fail, and that red
+    read as a broken suite. CI must run every one, so there a missing
+    capability fails instead. Each capability is probed once per process."""
+    for marker in item.iter_markers("needs_host"):
+        for capability in marker.args:
+            if capability not in _host_allows:
+                _host_allows[capability] = _HOST_CAPABILITIES[capability]()
+        missing = ", ".join(c for c in marker.args if not _host_allows[c])
+        if missing and os.environ.get("GITHUB_ACTIONS") == "true":
+            pytest.fail(f"CI runs every needs_host test, but this runner forbids {missing}")
+        if missing:
+            pytest.skip(f"{_SANDBOX_SKIP} {missing}; CI runs it")
+
+
+def pytest_terminal_summary(terminalreporter):
+    """Say last, where an agent reads, what a sandbox kept from running."""
+    skipped = [
+        r for r in terminalreporter.stats.get("skipped", []) if _SANDBOX_SKIP in str(getattr(r, "longrepr", ""))
+    ]
+    if skipped:
+        terminalreporter.write_line(
+            f"{len(skipped)} tests need what this sandbox forbids (sockets, ps, sysctl or setuid) and were "
+            "skipped, not passed: CI runs them, and a run outside the sandbox covers them here.",
+            yellow=True,
+            bold=True,
+        )
+
+
+def pytest_addhooks(pluginmanager):
+    """Drop pytest-rerunfailures where no socket can be bound.
+
+    With xdist installed it opens a loopback server in its ``pytest_configure``,
+    on every run, so a sandbox that forbids sockets (an agent's, such as
+    Codex's workspace-write) ended each run in an INTERNALERROR before a test
+    ran. This conftest registers before any ``pytest_configure`` runs, so the
+    plugin is gone by then, in the controller and in every xdist worker. Only
+    the integration tier reruns, and it runs without the plugin when it is
+    absent.
+    """
+    if pluginmanager.has_plugin("rerunfailures") and not _loopback_bindable():
+        pluginmanager.unregister(name="rerunfailures")
+
+
 def _selects_live_tiers(markexpr: str, paths: list[str], cwd) -> bool:
     """Whether a run may reach the integration, regression or Yahoo tiers, which
     use the keys, URLs and proxy of the developer's own environment: the marker

@@ -242,6 +242,7 @@ markers = [
     "regression: locks live market-data API behavior against a running server + live providers — opt-in",
     "macos_scripts: the scripts Claude Code runs on a user's own computer; the claude-code-scripts-macos CI job runs them on a real Mac",
     "pack(name, ...): needs these packs; skipped in a session that does not run them (LANGALPHA_TEST_PACKS, tests/unit/packs/deployment.py)",
+    "needs_host(capability, ...): needs the machine to allow loopback, unix_socket, ps, boot_id or setuid; skipped in a sandbox that forbids one (tests/conftest.py)",
 ]
 addopts = "-m 'not integration and not slow and not regression'"
 
