@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
     prices: new Map(),
     connectionStatus: 'connected',
     dataLevel: null,
-    ginlixDataEnabled: false,
+    langalphaDataEnabled: false,
     subscribe: vi.fn(),
     unsubscribe: vi.fn(),
   },

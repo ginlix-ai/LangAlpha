@@ -215,9 +215,9 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
   const ctRef = useRef(ct);
   ctRef.current = ct;
 
-  // Shared WS provided by the Dashboard page. When ginlix-data is disabled
+  // Shared WS provided by the Dashboard page. When the market data service is disabled
   // the hook returns an empty `prices` map and `subscribe` is a no-op.
-  const { prices, subscribe, unsubscribe, ginlixDataEnabled } = useMarketDataWSContext();
+  const { prices, subscribe, unsubscribe, langalphaDataEnabled } = useMarketDataWSContext();
 
   // --- Refs mirroring MarketChart's data-loading machinery ---
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -907,7 +907,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
   // 1day doesn't, so subscribing there is waste.
   // ============================================================
   useEffect(() => {
-    if (!ginlixDataEnabled) return;
+    if (!langalphaDataEnabled) return;
     if (config.interval !== '1min' && !WS_FOLD_INTERVALS.has(config.interval)) return;
     const upper = config.symbol.toUpperCase();
     if (!upper) return;
@@ -915,7 +915,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
     return () => {
       unsubscribe([upper]);
     };
-  }, [config.symbol, config.interval, ginlixDataEnabled, subscribe, unsubscribe]);
+  }, [config.symbol, config.interval, langalphaDataEnabled, subscribe, unsubscribe]);
 
   // ============================================================
   // Effect 6: WS live-tick apply — 1min aggregates second-ticks into its own

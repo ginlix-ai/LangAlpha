@@ -419,7 +419,7 @@ vi.mock('@/lib/desktopNotifications/DesktopNotifier', async (importOriginal) => 
 vi.mock('@/pages/MarketView/hooks/useMarketDataWS', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/pages/MarketView/hooks/useMarketDataWS')>();
   const idle = {
-    prices: new Map(), connectionStatus: 'disabled' as const, dataLevel: null, ginlixDataEnabled: false,
+    prices: new Map(), connectionStatus: 'disabled' as const, dataLevel: null, langalphaDataEnabled: false,
     subscribe: () => {}, unsubscribe: () => {},
   };
   return { ...original, default: () => (menubarProbe.on ? idle : original.default()) };
