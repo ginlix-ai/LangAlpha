@@ -478,6 +478,43 @@ async def move(
     return await _mutation(request, identity, "move", space, dst, rename)
 
 
+@router.post("/move-between")
+async def move_between(
+    request: Request,
+    space: str = Query(...),
+    src: str = Query(..., alias="from"),
+    to_space: str = Query(...),
+    dst: str = Query(..., alias="to"),
+    identity: LivefsIdentity = Depends(_caller),
+) -> Any:
+    """Move an entry to ``to`` in ``to_space``, another space than its own
+    (``drive.move_between``); never over a name taken there. The answer is
+    ``move``'s, for two spaces: ``entry`` and ``entries`` are everything
+    made in ``to_space`` (the top, then the rest), ``removed`` the ids that
+    ended in ``space``, deepest first, and ``cursor`` the change number they
+    ended at there. Each row carries its seq, so the feed's later delivery
+    of the same changes is skipped.
+
+    A route of its own, so a server without it refuses the request; as a
+    parameter of ``move`` it would be ignored there and the entry renamed
+    inside its own space."""
+
+    async def between(to: Space, actor: Actor) -> tuple[dict[str, Any], Any]:
+        sp = (await _reach(identity, space)).space()
+        moved = await drive.move_between(sp, src, to, dst, actor=actor)
+        top, *below = (_wire(e) for e in moved.made)
+        answer = {
+            "entry": top,
+            "entries": below,
+            "removed": moved.ended,
+            "cursor": moved.ended_seq,
+        }
+        return {"from": drive_notices.shown(identity.root_dir, sp.folder, src)}, answer
+
+    # Filed under the destination, where the agent finds the file now.
+    return await _mutation(request, identity, "move", to_space, dst, between)
+
+
 @router.post("/trash")
 async def trash(
     request: Request,

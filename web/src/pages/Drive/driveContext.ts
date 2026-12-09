@@ -35,7 +35,10 @@ export interface DriveContextValue {
   fileCrumbs: boolean;
   ask: {
     rename: (entry: DriveEntry) => void;
+    /** Asks where to move an entry: a folder in this space or, with several, in another. */
     move: (entry: DriveEntry) => void;
+    /** Asks where to put a copy of an entry, in any space. */
+    copy: (entry: DriveEntry) => void;
     newFolder: (dir: string) => void;
     /** Marks a file as a memo, changes a memo's details, or takes the mark off. */
     memo: (entry: DriveEntry, kind: 'mark' | 'edit' | 'unmark') => void;

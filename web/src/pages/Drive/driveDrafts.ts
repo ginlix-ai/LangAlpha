@@ -49,6 +49,18 @@ export function draftOf(entryId: string): DriveDraft | undefined {
   return drafts.get(entryId);
 }
 
+/** Whether any draft is kept: what asks which entries have one is spared while none is. */
+export function hasDrafts(): boolean {
+  return drafts.size > 0;
+}
+
+/** Whether a draft is kept for any of these entries. */
+export function anyDraft(entryIds: Iterable<string>): boolean {
+  if (drafts.size === 0) return false;
+  for (const id of entryIds) if (drafts.has(id)) return true;
+  return false;
+}
+
 export function keepDraft(entryId: string, draft: DriveDraft): void {
   drafts.delete(entryId);
   // No bound on how many: each is text the person wrote and has not saved,

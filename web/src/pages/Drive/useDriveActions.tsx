@@ -1,15 +1,19 @@
 import { useTranslation } from 'react-i18next';
-import { downloadFile, driveErrorType } from '@/api/drive';
+import { downloadFile, driveErrorType, listEntries } from '@/api/drive';
 import { ToastAction } from '@/components/ui/toast';
 import { toast } from '@/components/ui/use-toast';
-import { useDriveMutations } from '@/hooks/useDrive';
+import { spaceLink, spaceRef, useDriveMutations, useDriveSpaces } from '@/hooks/useDrive';
 import { useLocale } from '@/hooks/useLocale';
 import { formatBytes } from '@/lib/format';
+import type { DriveLocation } from '@/lib/driveLinks';
 import type { MemoChange } from '@/api/drive';
-import type { DriveClearShown, DriveEntry, DriveTrashItem, DriveUsage } from '@/types/drive';
+import type { DriveClearShown, DriveEntry, DriveSpace, DriveTrashItem, DriveUsage } from '@/types/drive';
+import { anyDraft, draftOf, hasDrafts } from './driveDrafts';
 import { driveRefusal, type Refusal } from './driveRefusal';
 import { joinDrivePath, nameOf, parentOf } from './drivePaths';
 import { memoState } from './memoMarks';
+import { spaceTitle } from './driveSpaces';
+import type { PlaceAsk } from './components/DriveDialogs';
 
 /**
  * How a change asked from a name field or a row came out: where the entry is
@@ -19,15 +23,31 @@ import { memoState } from './memoMarks';
  */
 export type NameResult = { ok: true; path: string } | { ok: false; field?: string };
 
+/** What the view does as an entry changes or leaves it. */
+export interface DriveActionsView {
+  /** An entry moved or renamed inside the space in view. */
+  onMoved: (from: string, to: string) => void;
+  /** The entry at `path` left the space it was in, as a trash takes it. */
+  onLeft: (path: string) => void;
+  /**
+   * Takes the view to a place, from a toast that can be pressed after the
+   * person moved to another space: it must act on the view as it is then.
+   */
+  open: (to: DriveLocation) => void;
+  /** Whether an edit not yet saved is open on the file at `path`, or on one under it. */
+  unsaved: (path: string) => boolean;
+}
+
 /**
  * The changes a person makes to an entry, each saying how it went. Moving to
  * the trash asks nothing: it is undone from its toast, the way it would be
  * from the trash. The raw mutations stay in here.
  */
-export function useDriveActions(space: string | null, usage: DriveUsage | null, onMoved: (from: string, to: string) => void) {
+export function useDriveActions(space: string | null, usage: DriveUsage | null, view: DriveActionsView) {
   const { t } = useTranslation();
   const locale = useLocale();
   const m = useDriveMutations(space);
+  const { data: spaces } = useDriveSpaces();
 
   const refused = (err: unknown, subject: string, failed: string, size?: number | null): Refusal =>
     driveRefusal(err, t, { subject, failed, locale, usage, size });
@@ -46,6 +66,7 @@ export function useDriveActions(space: string | null, usage: DriveUsage | null, 
           </ToastAction>
         ),
       });
+      view.onLeft(entry.path);
       return true;
     } catch (err) {
       say(refused(err, entry.name, t('drive:errors.trashFailed')));
@@ -67,7 +88,7 @@ export function useDriveActions(space: string | null, usage: DriveUsage | null, 
     if (to === entry.path) return { ok: true, path: to };
     try {
       const moved = await m.move.mutateAsync({ from: entry.path, to });
-      onMoved(entry.path, moved.path);
+      view.onMoved(entry.path, moved.path);
       return { ok: true, path: moved.path };
     } catch (err) {
       const why = refused(err, nameOf(to), t('drive:errors.moveFailed'));
@@ -80,6 +101,73 @@ export function useDriveActions(space: string | null, usage: DriveUsage | null, 
   const rename = (entry: DriveEntry, name: string) => move(entry, joinDrivePath(parentOf(entry.path), name), true);
 
   const moveInto = (entry: DriveEntry, folder: string) => move(entry, joinDrivePath(folder, entry.name));
+
+  /**
+   * Where an entry landed, for a toast: its folder's name, with its space's
+   * when that is not the one the request was made in; at a root the space's
+   * alone.
+   */
+  const placeName = (to: DriveSpace, path: string) => {
+    const dir = parentOf(path);
+    const named = spaceTitle(t, to, (spaces?.length ?? 0) > 1);
+    if (!dir) return named;
+    return spaceRef(to) !== space ? t('drive:place.within', { folder: nameOf(dir), space: named }) : nameOf(dir);
+  };
+
+  /** Says where an entry landed, with a way there that still holds once another space is in view. */
+  const landed = (title: string, to: DriveSpace, path: string) => {
+    const at: DriveLocation = { space: spaceLink(to), dir: parentOf(path) || null };
+    toast({
+      title,
+      action: (
+        <ToastAction altText={t('drive:place.open')} onClick={() => view.open(at)}>
+          {t('drive:place.open')}
+        </ToastAction>
+      ),
+      duration: 8000,
+    });
+  };
+
+  /**
+   * Moves an entry into `folder` of `to`, or puts a copy there. Into another
+   * space, a move lands a copy there and puts the original in this space's
+   * trash; a copy beside a taken name lands beside it.
+   */
+  const place = async (mode: PlaceAsk['mode'], entry: DriveEntry, folder: string, to: DriveSpace): Promise<NameResult> => {
+    const path = joinDrivePath(folder, entry.name);
+    const toSpace = spaceRef(to);
+    const moving = mode === 'move';
+    if (moving && toSpace === space) return move(entry, path);
+    // Only what is saved goes to the other space, and the open file's pane
+    // closes with the move: the edit would be gone with nothing said.
+    const unsaved = (): NameResult => {
+      toast({ variant: 'destructive', title: t('drive:errors.moveFailed'), description: t('drive:errors.moveUnsaved') });
+      return { ok: false };
+    };
+    // A draft kept for the file (its editor left, here or in a panel) is
+    // kept by its id, which the copy in the other space does not carry.
+    if (moving && (view.unsaved(entry.path) || (entry.kind === 'file' && draftOf(entry.id)))) return unsaved();
+    try {
+      // The files under a folder keep theirs by id as well, read only while
+      // any draft is kept; a listing that fails moves nothing.
+      if (moving && entry.kind === 'folder' && space !== null && hasDrafts()
+        && anyDraft((await listEntries(space, entry.path, true)).map((e) => e.id))) return unsaved();
+      const done = moving
+        ? await m.move.mutateAsync({ from: entry.path, to: path, toSpace })
+        : await m.copy.mutateAsync({ from: entry.path, to: path, toSpace, keepBoth: true });
+      if (moving) view.onLeft(entry.path);
+      // A copy beside its original shows in the list the person asked from.
+      if (toSpace !== space || folder !== parentOf(entry.path)) {
+        landed(t(moving ? 'drive:move.done' : 'drive:copy.done', { place: placeName(to, done.path) }), to, done.path);
+      }
+      return { ok: true, path: done.path };
+    } catch (err) {
+      // Judged against the space the entry was going to.
+      const failed = t(moving ? 'drive:errors.moveFailed' : 'drive:errors.copyFailed');
+      say(driveRefusal(err, t, { subject: entry.name, failed, locale, usage: to.usage, size: entry.size }));
+      return { ok: false };
+    }
+  };
 
   const mkdir = async (dir: string, name: string): Promise<NameResult> => {
     const path = joinDrivePath(dir, name);
@@ -215,7 +303,7 @@ export function useDriveActions(space: string | null, usage: DriveUsage | null, 
     clearHistory: m.clear.isPending,
   };
 
-  return { trash, move, rename, moveInto, mkdir, download, restoreFromTrash, purge, restoreVersion, setMemo, undoSave, clearHistory, explain, pending };
+  return { trash, move, rename, moveInto, place, mkdir, download, restoreFromTrash, purge, restoreVersion, setMemo, undoSave, clearHistory, explain, pending };
 }
 
 export type DriveActions = ReturnType<typeof useDriveActions>;

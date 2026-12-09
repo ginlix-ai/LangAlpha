@@ -110,9 +110,9 @@ class DriveClient:
         status, _, data = (remote or self.quick).request("GET", f"{ACTION_PREFIX}/{action}", params)
         return self._answer(status, data)
 
-    def _post(self, action: str, params: dict, call: str | None) -> dict:
+    def _post(self, action: str, params: dict, call: str | None, *, remote: Remote | None = None) -> dict:
         call, headers = _who(call)
-        status, _, data = self.quick.request(
+        status, _, data = (remote or self.quick).request(
             "POST", f"{ACTION_PREFIX}/{action}", params, body=b"", call=call, headers=headers
         )
         return self._answer(status, data)
@@ -319,6 +319,14 @@ class DriveClient:
         return self._post(
             "move", {"space": space, "from": src, "to": dst, "replace": int(replace)}, call
         )
+
+    def move_between(self, space: str, src: str, to_space: str, dst: str, call: str | None) -> dict:
+        """``src`` in ``space`` to ``dst`` in ``to_space``, another space, in
+        one change. The server copies the bytes its store holds before it
+        answers, so the move is given the time a save is: one that timed out
+        here would still land, with nothing here to show it."""
+        params = {"space": space, "from": src, "to_space": to_space, "to": dst}
+        return self._post("move-between", params, call, remote=self.bulk)
 
     def trash(self, space: str, path: str, kind: str, call: str | None, if_match: str | None = None) -> dict:
         """``if_match``: only while the file's head is this sha256 (412

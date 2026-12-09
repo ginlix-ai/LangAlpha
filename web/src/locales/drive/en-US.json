@@ -44,7 +44,8 @@
     "uploadFolder": "Upload folder",
     "edit": "Edit",
     "rename": "Rename",
-    "move": "Move to folder",
+    "move": "Move to…",
+    "copy": "Copy to…",
     "download": "Download",
     "trash": "Move to trash",
     "more": "More for {{name}}",
@@ -291,7 +292,24 @@
     "folders": "Folders",
     "here": "Current folder",
     "submit": "Move here",
-    "moving": "Moving..."
+    "moving": "Moving...",
+    "done": "Moved to {{place}}"
+  },
+  "copy": {
+    "title": "Copy {{name}}",
+    "description": "Pick the folder to put a copy in.",
+    "submit": "Copy here",
+    "copying": "Copying...",
+    "done": "Copied to {{place}}"
+  },
+  "place": {
+    "space": "Space",
+    "team": "Everyone in {{name}} can open and change it there.",
+    "org": "Everyone at {{name}} can open and change it there.",
+    "personal": "Only you can open it there.",
+    "toTrash": "The original goes to the trash of {{from}}, with its earlier versions.",
+    "open": "Open",
+    "within": "{{folder}} in {{space}}"
   },
   "saveCopy": {
     "title": "Save {{name}} to Drive",
@@ -360,6 +378,8 @@
     "trashFailed": "Could not move it to trash",
     "restoreFailed": "Could not restore {{name}}",
     "moveFailed": "Could not move it",
+    "moveUnsaved": "It has changes that are not saved. Save or discard them, then move it.",
+    "copyFailed": "Could not copy it",
     "folderFailed": "Could not create the folder",
     "purgeFailed": "Could not delete it for good",
     "downloadFailed": "Could not download the file",

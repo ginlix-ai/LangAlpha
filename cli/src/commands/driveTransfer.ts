@@ -144,7 +144,7 @@ const REFUSALS: Record<string, (limit?: number) => string> = {
   unavailable: () => "The Drive did not answer. Run the same command again; it continues where it stopped.",
 };
 
-const refusalText = (reason: string, limit?: number) => REFUSALS[reason]?.(limit);
+export const refusalText = (reason: string, limit?: number) => REFUSALS[reason]?.(limit);
 
 export function explain(e: unknown, limit?: number): unknown {
   return reword(e, (reason) => refusalText(reason, limit));

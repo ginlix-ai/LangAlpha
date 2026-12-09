@@ -13,7 +13,8 @@ so the case a caller sends never decides which entry it meets.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import AsyncIterator, Awaitable, Callable
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -25,9 +26,8 @@ from psycopg.rows import dict_row
 from src.server.database.drive import aside, changes, reads, retention, trash
 from src.server.database.drive.policy import UNDO_TARGET_SQL, folds
 from src.server.database.drive.keys import (
-    MAX_DEPTH,
-    MAX_PATH_BYTES,
     check,
+    check_under,
     path_bytes,
     path_depth,
     path_key,
@@ -80,8 +80,9 @@ class Renamed:
     trashed_memo: str | None = None
 
 
-class _Trial(Exception):
-    """Rolls back a change tried only to learn whether it would commit."""
+class Trial(Exception):
+    """Rolls back a change tried only to learn whether it would commit
+    (``Tx.trial``)."""
 
 
 def refuse_conflict(found: Entry | None, if_match: str | None, if_none_match: bool) -> None:
@@ -114,6 +115,9 @@ class Tx:
         #: Those still live, as the transaction leaves them: read once it is
         #: done, what the caller hands on once it commits.
         self.heads: list[Entry] = []
+        #: Set to have the transaction rolled back once every check its
+        #: commit makes has passed; it then leaves by raising ``Trial``.
+        self.trial = False
 
     # --- building blocks ---------------------------------------------------
 
@@ -159,6 +163,15 @@ class Tx:
         )
         assert row is not None
         return entry_from_row(row)
+
+    async def entries(self, ids: Sequence[str]) -> list[Entry]:
+        """The entries ``ids`` name, live or deleted, in path order."""
+        rows = await self.all(
+            f"SELECT {ENTRY_COLUMNS} FROM {ENTRY_FROM}"
+            " WHERE e.entry_id = ANY(%(ids)s::uuid[]) ORDER BY e.path",
+            {"ids": list(ids)},
+        )
+        return [entry_from_row(r) for r in rows]
 
     async def now(self) -> datetime:
         """The transaction's time, the one every ``now()`` in it reads."""
@@ -534,12 +547,9 @@ class Tx:
                 " AND starts_with(path, %(src)s || '/')",
                 {"space": self.space_id, "src": src},
             )
-            if deepest["bytes"] and (
-                deepest["bytes"] - path_bytes(src) + path_bytes(dst) > MAX_PATH_BYTES
-                or deepest["depth"] - path_depth(src) + path_depth(dst) > MAX_DEPTH
-            ):
-                raise DriveError(
-                    "invalid_path", "A path under the folder would grow past the limit"
+            if deepest["bytes"]:
+                check_under(
+                    dst, deepest["bytes"] - path_bytes(src), deepest["depth"] - path_depth(src)
                 )
         await self.relocate(found.entry_id, src, dst)
         return await self.entry(found.entry_id)
@@ -651,18 +661,33 @@ async def trial(space_id: str, limits: Limits, change: Callable[[Tx], Awaitable[
     raises what the commit would. A caller about to move a file's bytes asks
     this first, so it learns the commit's answer from the commit's code."""
     try:
-        async with locked(space_id, limits, trial=True) as tx:
+        async with locked(space_id, limits) as tx:
+            tx.trial = True
             await change(tx)
-    except _Trial:
+    except Trial:
         pass
 
 
 @asynccontextmanager
-async def locked(space_id: str, limits: Limits, *, trial: bool = False) -> AsyncIterator[Tx]:
+async def locked(space_id: str, limits: Limits) -> AsyncIterator[Tx]:
     """A change to the space: refused at commit if it took counted bytes
     past the allowance (``retention.settle``)."""
-    async with _locked(space_id, limits, trial=trial, allowance=True) as tx:
-        yield tx
+    async with _locked({space_id: limits}, allowance=True) as txs:
+        yield txs[space_id]
+
+
+@asynccontextmanager
+async def locked_all(
+    spaces: Mapping[str, Limits], *, pooled: bool = False
+) -> AsyncIterator[dict[str, Tx]]:
+    """A change across ``spaces`` (each id and its limits) as one
+    transaction under every lock, so what leaves one and what lands in
+    another commit together or not at all. Each is checked at commit as
+    ``locked`` checks one, in the order given. ``pooled``: they count
+    against one allowance, so the bytes the change took out of one are room
+    in those checked after it."""
+    async with _locked(spaces, allowance=True, pooled=pooled) as txs:
+        yield txs
 
 
 @asynccontextmanager
@@ -670,33 +695,52 @@ async def upkeep(space_id: str, limits: Limits) -> AsyncIterator[Tx]:
     """The sweep's work on a space (a recount, purges, trims, frees): none
     of it adds bytes, so none of it is ever refused for room, whatever the
     counts say once it is done; the trash's bound still applies."""
-    async with _locked(space_id, limits, trial=False, allowance=False) as tx:
-        yield tx
+    async with _locked({space_id: limits}, allowance=False) as txs:
+        yield txs[space_id]
 
 
 @asynccontextmanager
 async def _locked(
-    space_id: str, limits: Limits, *, trial: bool, allowance: bool
-) -> AsyncIterator[Tx]:
+    spaces: Mapping[str, Limits], *, allowance: bool, pooled: bool = False
+) -> AsyncIterator[dict[str, Tx]]:
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
+            # In the order of their ids, whatever order the caller names
+            # them in, so two changes across the same spaces never hold one
+            # lock each and wait for the other's.
             await cur.execute(
-                "SELECT folder FROM drive_spaces WHERE space_id = %s FOR UPDATE", (space_id,)
+                "SELECT space_id::text AS space_id, folder FROM drive_spaces"
+                " WHERE space_id = ANY(%s::uuid[]) ORDER BY space_id FOR UPDATE",
+                (list(spaces),),
             )
-            row = await cur.fetchone()
-            if row is None:
+            folders = {row["space_id"]: row["folder"] for row in await cur.fetchall()}
+            if len(folders) != len(spaces):
                 raise DriveError("not_found", "No such space")
-            tx = Tx(cur, space_id, limits, row["folder"])
-            live_before = await retention.opening(tx) if allowance else None
+            # Looked up as the database spells an id, however the caller did.
+            txs = {
+                space_id: Tx(cur, space_id, limits, folders[str(uuid.UUID(space_id))])
+                for space_id, limits in spaces.items()
+            }
+            before = {
+                space_id: await retention.opening(tx) if allowance else None
+                for space_id, tx in txs.items()
+            }
             try:
-                yield tx
-                await tx._read_heads()
-                # The allowance and the trash's bound are checked once, on what
-                # the whole change left, whatever path it took there.
-                seen = await retention.settle(tx, live_before, allowance=allowance)
-                await trash.bound(tx, seen)
-                if trial:
-                    raise _Trial()
+                yield txs
+                freed = 0
+                for space_id, tx in txs.items():
+                    await tx._read_heads()
+                    # The allowance and the trash's bound are checked once, on
+                    # what the whole change left, whatever path it took there.
+                    live_before = before[space_id]
+                    seen = await retention.settle(
+                        tx, live_before, allowance=allowance, freed=freed
+                    )
+                    await trash.bound(tx, seen)
+                    if pooled and live_before is not None:
+                        freed += max(0, live_before - seen["live"])
+                if any(tx.trial for tx in txs.values()):
+                    raise Trial()
             except psycopg.errors.UniqueViolation:
                 # The lock makes this unreachable; kept as the answer it would be.
                 raise DriveError("exists", "Something already has that name") from None

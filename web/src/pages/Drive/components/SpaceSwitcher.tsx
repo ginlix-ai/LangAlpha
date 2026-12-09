@@ -14,7 +14,7 @@ import type { DriveSpace } from '@/types/drive';
 import { useDriveContext } from '../driveContext';
 import { spaceName } from '../driveSpaces';
 
-const GLYPHS = { personal: User, org: Building2, team: Users } satisfies Record<DriveSpace['kind'], unknown>;
+const SPACE_GLYPHS = { personal: User, org: Building2, team: Users } satisfies Record<DriveSpace['kind'], unknown>;
 
 /** The chosen row's check. Off, it keeps its place, so the rows' names line up. */
 function Mark({ on }: { on: boolean }) {
@@ -22,7 +22,7 @@ function Mark({ on }: { on: boolean }) {
 }
 
 function SpaceItem({ space, label, hint, on }: { space: DriveSpace; label: string; hint?: string; on: boolean }) {
-  const Glyph = GLYPHS[space.kind];
+  const Glyph = SPACE_GLYPHS[space.kind];
   return (
     <DropdownMenuRadioItem value={space.id} className={hint ? 'items-start' : undefined} data-testid={`drive-space-${space.kind}`}>
       <Glyph className={hint ? 'mt-0.5 h-3.5 w-3.5 shrink-0' : 'h-3.5 w-3.5 shrink-0'} aria-hidden="true" />
@@ -36,23 +36,63 @@ function SpaceItem({ space, label, hint, on }: { space: DriveSpace; label: strin
 }
 
 /**
- * The left pane's title: the space in view, and with more than the person's
- * own, a menu of every space they reach, as a drive switcher reads in other
- * file apps. Their own first, then under the organization's name its space,
- * which everyone there shares, and each of their teams. Picking one opens it
- * at its root. With one space it is the Drive's title, as it always was.
+ * Every space the person reaches, as a menu's radio rows: their own first,
+ * then under the organization's name its space, which everyone there
+ * shares, and each of their teams. The space menu and the move and copy
+ * dialog's space choice both list them so.
  */
-export function SpaceTitle() {
+function SpaceRadioItems({ spaces, value, orgName, onPick }: {
+  spaces: readonly DriveSpace[];
+  /** The chosen space's id. */
+  value: string;
+  orgName: string;
+  onPick: (space: DriveSpace) => void;
+}) {
   const { t } = useTranslation();
-  const { here, go } = useDriveContext();
-  const { space: current, spaces, title, orgName } = here;
-  if (!spaces || !current || !here.several) return <>{title}</>;
   const hasOrg = spaces.some((s) => s.kind === 'org');
   const shared = spaces.filter((s) => s.kind !== 'personal');
   const pick = (id: string) => {
     const to = spaces.find((s) => s.id === id);
-    if (to && to.id !== current.id) go({ space: spaceLink(to) });
+    if (to) onPick(to);
   };
+  return (
+    <DropdownMenuRadioGroup value={value} onValueChange={pick} aria-label={t('drive:spaces.label')}>
+      {spaces.filter((s) => s.kind === 'personal').map((s) => (
+        <SpaceItem key={s.id} space={s} label={t('drive:spaces.personal')} on={s.id === value} />
+      ))}
+      {shared.length > 0 && (
+        <>
+          <DropdownMenuSeparator />
+          {hasOrg && (
+            <DropdownMenuLabel className="truncate text-xs font-normal" style={{ color: 'var(--color-text-tertiary)' }}>
+              {orgName}
+            </DropdownMenuLabel>
+          )}
+          {shared.map((s) => (
+            <SpaceItem
+              key={s.id}
+              space={s}
+              label={s.kind === 'org' ? t('drive:spaces.organization') : spaceName(t, s)}
+              hint={s.kind === 'org' ? t('drive:spaces.everyoneAt', { org: orgName }) : undefined}
+              on={s.id === value}
+            />
+          ))}
+        </>
+      )}
+    </DropdownMenuRadioGroup>
+  );
+}
+
+/**
+ * The left pane's title: the space in view, and with more than the person's
+ * own, a menu of every space they reach (`SpaceRadioItems`), as a drive
+ * switcher reads in other file apps. Picking one opens it at its root. With
+ * one space it is the Drive's title, as it always was.
+ */
+export function SpaceTitle() {
+  const { here, go } = useDriveContext();
+  const { space: current, spaces, title, orgName } = here;
+  if (!spaces || !current || !here.several) return <>{title}</>;
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
@@ -62,30 +102,46 @@ export function SpaceTitle() {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-52 max-w-72">
-        <DropdownMenuRadioGroup value={current.id} onValueChange={pick} aria-label={t('drive:spaces.label')}>
-          {spaces.filter((s) => s.kind === 'personal').map((s) => (
-            <SpaceItem key={s.id} space={s} label={t('drive:spaces.personal')} on={s.id === current.id} />
-          ))}
-          {shared.length > 0 && (
-            <>
-              <DropdownMenuSeparator />
-              {hasOrg && (
-                <DropdownMenuLabel className="truncate text-xs font-normal" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {orgName}
-                </DropdownMenuLabel>
-              )}
-              {shared.map((s) => (
-                <SpaceItem
-                  key={s.id}
-                  space={s}
-                  label={s.kind === 'org' ? t('drive:spaces.organization') : spaceName(t, s)}
-                  hint={s.kind === 'org' ? t('drive:spaces.everyoneAt', { org: orgName }) : undefined}
-                  on={s.id === current.id}
-                />
-              ))}
-            </>
-          )}
-        </DropdownMenuRadioGroup>
+        <SpaceRadioItems
+          spaces={spaces}
+          value={current.id}
+          orgName={orgName}
+          onPick={(to) => { if (to.id !== current.id) go({ space: spaceLink(to) }); }}
+        />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * The move and copy dialog's space choice: the chosen space as a field, and
+ * a menu of every space the person reaches (`SpaceRadioItems`).
+ */
+export function SpacePicker({ spaces, value, orgName, onPick }: {
+  spaces: readonly DriveSpace[];
+  value: DriveSpace;
+  orgName: string;
+  onPick: (space: DriveSpace) => void;
+}) {
+  const { t } = useTranslation();
+  const Glyph = SPACE_GLYPHS[value.kind];
+  const name = spaceName(t, value);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          className="drive-place-space tap-target"
+          aria-label={`${t('drive:place.space')}: ${name}`}
+          data-testid="drive-place-space"
+        >
+          <Glyph className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-icon-muted)' }} aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate text-left">{name}</span>
+          <ChevronDown className="h-4 w-4 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} aria-hidden="true" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-52 max-w-72">
+        <SpaceRadioItems spaces={spaces} value={value.id} orgName={orgName} onPick={onPick} />
       </DropdownMenuContent>
     </DropdownMenu>
   );

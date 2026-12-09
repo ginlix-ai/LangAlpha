@@ -5,9 +5,10 @@ import { pipeline } from "node:stream/promises";
 import type { Flag } from "../args.js";
 import { CliError, Exit, usage } from "../errors.js";
 import { print, printable, table } from "../output.js";
-import { command, type Command, type Row } from "./command.js";
-import { base, by, driveCommand, type Entry, findSpace, type Memo, NOTE, noteOf, roomLeft, sh, SPACE, type Space, spaceFlag, spacesOf, stat, type Version, versionNote, when } from "./driveApi.js";
-import { bytesOf, getFile, maxUpload, putFile } from "./driveTransfer.js";
+import type { Parsed } from "../grammar.js";
+import { command, type Command, type Ctx, type Row } from "./command.js";
+import { base, by, destination, driveCommand, reword, type Entry, findSpace, type Memo, NOTE, noteOf, roomLeft, sh, SPACE, type Space, spaceFlag, spaceFlagFor, spacesOf, stat, TO_SPACE, type Version, versionNote, when } from "./driveApi.js";
+import { bytesOf, getFile, maxUpload, putFile, refusalText } from "./driveTransfer.js";
 
 interface TrashItem {
   trash_id: string;
@@ -37,6 +38,43 @@ const entryRow = (e: Entry, name: "name" | "path") => ({
   by: by(e.modified_by),
   memo: e.memo?.marked ? (e.memo.status ?? "memo") : "",
 });
+
+/** A move's or copy's refusal in the words of the existing ones where they fit; the server's own otherwise.
+ *  With no room in another space, it names that space: removing files from the source's frees nothing there,
+ *  and what a member removes from a shared one is the user's to say. */
+const spaceRefusal = (e: unknown, there?: { toFolder: string }) =>
+  reword(e, (r) => {
+    if (r !== "over_quota" && r !== "too_many_entries") return undefined;
+    if (!there || there.toFolder === "personal") return refusalText(r);
+    return r === "over_quota"
+      ? `${there.toFolder} has no room for it, and may share its storage with the organization's other spaces. Tell the user; room comes back when files there are deleted.`
+      : `${there.toFolder} holds as many files and folders as it may, counting its trash. Tell the user.`;
+  });
+
+/** How `mv` and `cp` read `<to>`: ending in `/`, or a space's folder alone (empty once its mount path is
+ *  read), it is the folder to put the entry in under the name it has. It runs before the operands bind,
+ *  where an empty `<to>` would be refused as missing. */
+function intoFolder(parsed: Parsed): Parsed {
+  const [from, to, ...rest] = parsed.operands;
+  if (from === undefined || to === undefined || (to !== "" && !to.endsWith("/"))) return parsed;
+  return { ...parsed, operands: [from, to + from.replace(/\/+$/, "").split("/").pop(), ...rest] };
+}
+
+/** `mv` or `cp`: ``route`` asked to put `<from>` at `<to>`, in another space when `--to-space` or `<to>` names one. */
+async function moveOrCopy(ctx: Ctx<"space" | "to-space", "from" | "to">, route: "move" | "copy") {
+  const there = await destination(ctx);
+  const from = ctx.args.op("from");
+  // A move to another space has a route of its own: a server without it refuses, where `move` would ignore `to_space` and rename in place.
+  const path = there && route === "move" ? "move-between" : route;
+  const entry = await ctx.api
+    .json<Entry & { trash_id?: string | null }>("POST", `${base(ctx)}/${path}`, {
+      body: { from, to: ctx.args.op("to"), ...(there && { to_space: there.to }) },
+    })
+    .catch((e) => {
+      throw spaceRefusal(e, there);
+    });
+  return { there, from, entry };
+}
 
 function fileOnly(e: Entry, verb: string): void {
   if (e.kind === "folder") throw new CliError(`${e.path} is a folder; ${verb} takes a file`, Exit.usage);
@@ -204,14 +242,30 @@ export const drive: Command[] = [
   }),
   driveCommand({
     words: ["drive", "mv"],
-    summary: "rename or move a Drive file, or a folder with everything in it",
+    summary: "rename or move a Drive file, or a folder with everything in it, in a space or to another",
     operands: ["from", "to"],
-    flags: { space: SPACE },
+    flags: { space: SPACE, "to-space": TO_SPACE },
+    prepare: intoFolder,
     async run(ctx) {
-      const entry = await ctx.api.json<Entry>("POST", `${base(ctx)}/move`, {
-        body: { from: ctx.args.op("from"), to: ctx.args.op("to") },
+      const { there, from, entry } = await moveOrCopy(ctx, "move");
+      print(ctx.json, entry, () => {
+        if (!there) return `Moved ${from} to ${entry.path}.`;
+        const restore = entry.trash_id
+          ? ` The original, with its earlier versions, is in the trash of ${there.fromFolder}; restore it with \`la drive trash restore ${entry.trash_id}${spaceFlagFor(there.fromFolder)}\`.`
+          : "";
+        return `Moved ${from} to ${entry.path} in ${there.toFolder}.${restore}`;
       });
-      print(ctx.json, entry, () => `Moved ${ctx.args.op("from")} to ${entry.path}.`);
+    },
+  }),
+  driveCommand({
+    words: ["drive", "cp"],
+    summary: "copy a Drive file, or a folder with everything in it, to a path in a space or another; never over a file",
+    operands: ["from", "to"],
+    flags: { space: SPACE, "to-space": TO_SPACE },
+    prepare: intoFolder,
+    async run(ctx) {
+      const { there, from, entry } = await moveOrCopy(ctx, "copy");
+      print(ctx.json, entry, () => `Copied ${from} to ${entry.path}${there ? ` in ${there.toFolder}` : ""}.`);
     },
   }),
   driveCommand({

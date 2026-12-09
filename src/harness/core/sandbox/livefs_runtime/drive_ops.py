@@ -43,7 +43,7 @@ from collections import Counter
 from collections.abc import Callable
 
 from .drive_cache import Cache
-from .drive_client import DriveClient
+from .drive_client import DriveClient, Refused
 from .drive_effects import Effects
 from .drive_fetch import Fetcher
 from .drive_journal import Journal
@@ -543,9 +543,11 @@ class DriveFS:
         space, src_rel = self.names.resolve(old)
         dst_space, dst_rel = self.names.resolve(new)
         if dst_space is not space:
-            raise fail(errno.EXDEV)
+            self._move_between(old, new, space, src_rel, dst_space, dst_rel)
+            return 0
         if not src_rel or not dst_rel or self.names.generated(space, src_rel) or self.names.generated(space, dst_rel):
             raise fail(errno.EACCES)
+        self.names.not_fenced(old, new)
         call = self.calls()
         p = self.names.pending(old)
         # A save in parts of anything the move carries or replaces is
@@ -600,6 +602,86 @@ class DriveFS:
             self.effects.forget(old)
             self.effects.forget(new)
         return 0
+
+    def _move_between(self, old: str, new: str, space: Space, src_rel: str, to: Space, dst_rel: str) -> None:
+        """A rename into another space's folder: one move on the server, so
+        a memo stays a memo, when its name is free there and everything it
+        carries is saved first, as a rename within one space saves its file.
+        Otherwise EXDEV, and the program copies and deletes, which is right
+        but makes new files. A save the server refuses fails the rename with
+        its errno, as within one space: a copy would carry the stale head and
+        delete the edit's file. A name taken there since is the server's
+        ``exists`` (EEXIST, as for RENAME_NOREPLACE): the move never replaces."""
+        if (not src_rel or not dst_rel or self.names.generated(space, src_rel)
+                or self.names.generated(to, dst_rel)):
+            raise fail(errno.EXDEV)
+        src = space.get(src_rel)
+        if src is None:
+            raise fail(errno.EXDEV)
+        src_id = src.id
+        self._parent_folder(to, dst_rel)
+        with self.names.fenced(old, new):
+            writers = self._writers_under(old)
+            # Before the holds, which wait for a save under way: a move that
+            # cannot go this way never waits for one.
+            if writers is None or not self._free(to, dst_rel, new):
+                raise fail(errno.EXDEV)
+            call = self.calls()
+            with self.writes.holding(writers):
+                for p in writers:
+                    if p.unsaved:
+                        self.saves.save_held(p, call)
+                # Again under the holds: a save that landed replaced the entry,
+                # and one written meanwhile, or too large to wait for, is unsaved.
+                src = space.get(src_rel)
+                if (src is None or src.id != src_id or not self._carried(old)
+                        or not self._free(to, dst_rel, new)):
+                    raise fail(errno.EXDEV)
+                try:
+                    answer = self.client.move_between(space.ref, src.path, to.ref, dst_rel, call)
+                except Refused as exc:
+                    if exc.status == 404 and exc.code is None:
+                        # A server that has no such move, and changed nothing.
+                        raise fail(errno.EXDEV) from None
+                    raise
+                current = self.names.commit_carried(
+                    space, to, old, new, dst_rel, [answer["entry"], *answer["entries"]],
+                    answer["removed"], answer["cursor"],
+                )
+            if not current:
+                self.effects.forget(old)
+                self.effects.forget(new)
+
+    def _found_under(self, old: str) -> list[Pending]:
+        return [p for p in (self.names.pending(old), *self.names.pending_under(old)) if p is not None]
+
+    def _writers_under(self, old: str) -> list[Pending] | None:
+        """The files open for writing that a move of ``old`` carries, when
+        one request can save each first; None when any cannot: too large for
+        one, a save in parts, one sent unanswered (it may land after the
+        move), or a new file with nothing to save."""
+        found = self._found_under(old)
+        for p in found:
+            with p.lock:
+                if p.open and (p.sent or p.upload is not None or p.parts is not None
+                               or self.saves.large(p) or (p.clean and p.base is None)):
+                    return None
+        return sorted(found, key=id)
+
+    def _carried(self, old: str) -> bool:
+        """Every file still open for writing under ``old`` is its server head
+        unchanged, which the move carries over the head it was opened from."""
+        for p in self._found_under(old):
+            with p.lock:
+                if p.open and not (p.clean and p.base is not None and not p.sent
+                                   and p.upload is None and p.parts is None):
+                    return False
+        return True
+
+    def _free(self, to: Space, rel: str, new: str) -> bool:
+        """Nothing at ``rel`` in ``to``, stored or being written."""
+        return (to.get(rel) is None and self.names.pending(new) is None
+                and self.names.spelled(to, rel) is None and not self.names.pending_under(new))
 
     def _rename_unsaved(self, old: str, new: str, p: Pending, space: Space, src_rel: str, dst_rel: str,
                         flags: int) -> bool:

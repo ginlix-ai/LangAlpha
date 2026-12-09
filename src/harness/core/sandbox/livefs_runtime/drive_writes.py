@@ -441,7 +441,11 @@ class Writes:
         written there before is replaced."""
         p = self._new(space, rel, 0, base, call)
         p.changed_now(0)
-        old = self.names.replace_writing(path, p)
+        try:
+            old = self.names.replace_writing(path, p)
+        except BaseException:
+            self._discard(p.fd, p.record)
+            raise
         p.describe()
         if old is not None:
             self.names.let_go(old)

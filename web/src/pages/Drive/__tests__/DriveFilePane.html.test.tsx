@@ -9,7 +9,7 @@ import type { DriveEntry, DriveVersions } from '@/types/drive';
 import { DriveFilePane } from '../components/DriveFilePane';
 import { DriveHtml } from '../components/DriveHtml';
 import { DriveContext, type DriveContextValue } from '../driveContext';
-import { personalHere } from './spaceFixture';
+import { askStub, personalHere } from './spaceFixture';
 import type { DriveActions } from '../useDriveActions';
 import type { DriveEditor } from '../useDriveEditor';
 
@@ -64,7 +64,7 @@ const viewing = { session: null, dirty: false, theirs: null, behind: false, edit
 const noVersions = { data: undefined, isPending: false, error: null } as unknown as UseQueryResult<DriveVersions>;
 const ctx = {
   here: personalHere(), actions: { pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(), trash: vi.fn(),
-  leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
+  leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
 } as DriveContextValue;
 
 const pane = (entry: DriveEntry, head: UseQueryResult<FileBody>) => (

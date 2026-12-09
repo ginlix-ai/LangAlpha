@@ -222,8 +222,27 @@ export async function makeFolder(space: string, path: string): Promise<DriveEntr
   return data;
 }
 
-export async function moveEntry(space: string, from: string, to: string): Promise<DriveEntry> {
-  const { data } = await api.post<DriveEntry>(at(space, 'move'), { from, to });
+/**
+ * Moves or renames an entry; `to` is its full new path. A move to another
+ * space (`toSpace`) lands a copy there and puts the original in this
+ * space's trash. It has a route of its own: a server without it refuses,
+ * where `move` would ignore the space and rename in place.
+ */
+export async function moveEntry(space: string, from: string, to: string, opts: { toSpace?: string } = {}): Promise<DriveEntry> {
+  const { data } = opts.toSpace
+    ? await api.post<DriveEntry>(at(space, 'move-between'), { from, to, to_space: opts.toSpace })
+    : await api.post<DriveEntry>(at(space, 'move'), { from, to });
+  return data;
+}
+
+/** Copies an entry, and all under a folder, to the full path `to`; `keepBoth` lands it beside a taken name as `name (2)`. */
+export async function copyEntry(space: string, from: string, to: string, opts: { toSpace?: string; keepBoth?: boolean } = {}): Promise<DriveEntry> {
+  const { data } = await api.post<DriveEntry>(at(space, 'copy'), {
+    from,
+    to,
+    ...(opts.toSpace ? { to_space: opts.toSpace } : {}),
+    ...(opts.keepBoth ? { keep_both: true } : {}),
+  });
   return data;
 }
 
