@@ -57,7 +57,6 @@ from harness.core.sandbox.runtime import (
     SandboxRuntime,
     SandboxTransientError,
 )
-from harness.core.sandbox.vault_helper import VAULT_MODULE_SOURCE
 
 from ..mcp_registry import MCPRegistry
 from ..mcp_sanitize import (
@@ -1019,15 +1018,9 @@ class Sandbox:
         )
 
         batch: list[tuple[bytes | str, str]] = [
-            (str(local_path), str(internal_root / rel_path))
+            (local_path if isinstance(local_path, bytes) else str(local_path), str(internal_root / rel_path))
             for local_path, rel_path, _ in files
         ]
-        # The vault helper ships even with no secrets, so `from vault import
-        # get` always imports. Its source is stamped with this set, so it goes
-        # up in the same batch: a failed upload must not be recorded as applied.
-        batch.append(
-            (VAULT_MODULE_SOURCE.encode("utf-8"), str(internal_root / "vault.py"))
-        )
         await self._upload_files_call(
             batch,
             retry_policy=RetryPolicy.SAFE,

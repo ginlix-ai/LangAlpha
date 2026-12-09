@@ -3,6 +3,7 @@ host computes, and the old copies ``boot`` drops when asked to."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shlex
@@ -33,7 +34,11 @@ def _package(tmp_path, body: str = "print('ran')\n") -> RootPackage:
     folder = tmp_path / "pkg"
     folder.mkdir(exist_ok=True)
     (folder / "__main__.py").write_text(body)
-    return RootPackage(folder, str(tmp_path / "private"), keep_copies=2)
+
+    def files() -> tuple[tuple[str, bytes], ...]:
+        return tuple((p.name, p.read_bytes()) for p in sorted(folder.glob("*.py")))
+
+    return RootPackage(folder, str(tmp_path / "private"), files=files, keep_copies=2)
 
 
 def test_a_new_copy_keeps_its_own_the_newest_others_and_any_being_written(tmp_path):
@@ -87,3 +92,20 @@ def test_boot_runs_the_package_with_the_arguments_after_the_keep_flag(tmp_path):
     assert argv[8] == f"{boot.KEEP_FLAG}2"
     done = subprocess.run([sys.executable, *argv[1:]], capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "['status', '--x']"
+
+
+def test_a_command_names_its_copy_and_digests_from_one_read(tmp_path):
+    """The copy's name and the digests boot checks it against are of the
+    same files, however often the package's files are asked for."""
+    read = []
+
+    def files() -> tuple[tuple[str, bytes], ...]:
+        read.append(1)
+        return (("__main__.py", f"print({len(read)})\n".encode()),)
+
+    package = RootPackage(tmp_path, str(tmp_path / "private"), files=files)
+    argv = shlex.split(package.command("/r/src", "status")[len("cd / && "):])
+
+    assert len(read) == 1
+    assert json.loads(argv[7]) == {"__main__.py": hashlib.sha256(b"print(1)\n").hexdigest()}
+    assert argv[6] == hashlib.sha256(b"__main__.py\0print(1)\n").hexdigest()[:16]

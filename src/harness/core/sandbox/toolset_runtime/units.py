@@ -108,7 +108,7 @@ def validate(raw: object) -> Table:
         raise UnitsError("units is a non-empty list")
     names, exposed = set(), set()
     for unit in units:
-        _check(unit)
+        check_unit(unit)
         if unit["name"] in names:
             raise UnitsError(f"{unit['name']}: named twice")
         names.add(unit["name"])
@@ -161,7 +161,10 @@ def mode(unit: Unit) -> int:
     return int(unit["mode"], 8)
 
 
-def _check(unit: object) -> None:
+def check_unit(unit: object) -> None:
+    """Refuse *unit* where the runtime could not install it, on its own:
+    what it shares with other units (a name, an exposed path) is the
+    table's to check."""
     if not isinstance(unit, dict):
         raise UnitsError("a unit is an object")
     name = unit.get("name")

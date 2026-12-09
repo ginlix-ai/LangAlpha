@@ -19,6 +19,7 @@ from harness.core.paths import SandboxLayout
 
 from .browser_runtime import protocol as browser_protocol
 from .livefs_runtime import protocol as livefs_protocol
+from .vault_helper import VAULT_MODULE_SOURCE
 
 if TYPE_CHECKING:
     from .runtime import SandboxProvider
@@ -326,10 +327,12 @@ def package_files(folder: Path) -> list[Path]:
 
 def _internal_package_uploads(
     src_dir: Path, provider: "type[SandboxProvider] | None" = None
-) -> list[tuple[Path, Path, int | None]]:
+) -> list[tuple[Path | bytes, Path, int | None]]:
     """``(local_path, path relative to src/, mode)`` for every internal-package
     file; ``mode`` is what the file is set to once uploaded, None for the
-    upload's own (0644).
+    upload's own (0644). ``local_path`` is the content itself for a file
+    shipped as this process holds it: the vault helper, and the toolset's
+    runtime with its table.
 
     Walks ``_SANDBOX_INTERNAL_PACKAGES`` with ``rglob("*")`` — every regular
     file except ``__pycache__`` ships, so data seeds can never silently drop
@@ -342,7 +345,10 @@ def _internal_package_uploads(
     src_init = src_dir / "__init__.py"
     if not src_init.exists():
         return []
-    files: list[tuple[Path, Path, int | None]] = [(src_init, Path("__init__.py"), None)]
+    files: list[tuple[Path | bytes, Path, int | None]] = [(src_init, Path("__init__.py"), None)]
+    # The vault helper ships even with no secrets, so `from vault import get`
+    # always imports.
+    files.append((VAULT_MODULE_SOURCE.encode("utf-8"), Path("vault.py"), None))
     # The file-transfer runtime rides the same all-or-nothing module so it is
     # hashed into the manifest and re-shipped whenever it changes.
     files.append((_TRANSFER_RUNTIME_SOURCE, Path(TRANSFER_RUNTIME_SANDBOX_NAME), None))
@@ -363,8 +369,11 @@ def _internal_package_uploads(
     # Run by Chrome from its PATH (``launch.APP_LINKS``), so executable.
     app_links = Path("app_links", "xdg-settings")
     files.append((_BROWSER_SOURCE_DIR / app_links, Path(browser_protocol.PACKAGE_NAME) / app_links, 0o755))
-    for toolset_file in package_files(TOOLSET_SOURCE_DIR):
-        files.append((toolset_file, Path(TOOLSET_SOURCE_DIR.name) / toolset_file.name, None))
+    # As root's package ships it, its table with the installed parts' wheels.
+    from harness.core.sandbox import toolset_table
+
+    for name, data in toolset_table.package():
+        files.append((data, Path(TOOLSET_SOURCE_DIR.name) / name, None))
     cli_bundle = src_dir.parent / "cli" / "dist" / "la.mjs"
     if cli_bundle.is_file():
         files.append((cli_bundle, Path(_CLI_BIN.parent, "la.mjs"), None))
@@ -397,7 +406,7 @@ def _internal_package_uploads(
 
 def _internal_package_files(
     src_dir: Path, provider: "type[SandboxProvider] | None" = None
-) -> list[tuple[Path, Path]]:
+) -> list[tuple[Path | bytes, Path]]:
     """``(local_path, path relative to src/)`` for every file
     ``_internal_package_uploads`` ships."""
     return [(local, rel) for local, rel, _ in _internal_package_uploads(src_dir, provider)]

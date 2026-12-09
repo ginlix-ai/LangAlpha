@@ -353,13 +353,14 @@ class TestLifetimeAndTiers:
 
     def test_a_template_is_named_by_its_base_and_its_toolset(self, monkeypatch):
         """A new table moves only the tag; a new base moves the family."""
-        from harness.core.sandbox.toolset_runtime import units
+        from harness.core.sandbox import toolset_table
 
         provider = _provider()
         preset = ResourceTier(cpu=1, memory=1, disk=3)
         wanted = provider._image_name(["pkg"], tier="standard", preset=preset)
         assert re.fullmatch(r"langalpha-standard-[0-9a-f]{8}", wanted.family)
-        assert wanted.tag == f"{units.load().revision}-{units.version()[:8]}"
+        table = toolset_table.table()
+        assert wanted.tag == f"{table.revision}-{table.version[:8]}"
         assert provider.template_name(["pkg"], tier="standard", preset=preset) == str(wanted)
 
         monkeypatch.setattr(_image_recipe, "toolset_tag", lambda: "1-01234567")

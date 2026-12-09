@@ -5,16 +5,20 @@ the sweep, and the stamp the row keeps."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import re
 import shlex
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, PropertyMock, patch
 
 import pytest
 
+from harness.agent.parts import AgentPart, SandboxWheel, WheelRelease
+from harness.core.sandbox import toolset_table
+from harness.core.sandbox.root_package import RootPackage
 from harness.core.sandbox.toolset_runtime import units
 from src.server.database import computer as C
 from src.server.services import toolset as module
@@ -151,8 +155,29 @@ def _argv(command: str) -> list[str]:
     return shlex.split(command[len("cd / && "):])
 
 
-def test_the_target_is_the_shipped_tables_version():
+def test_the_target_is_the_shipped_tables_version(installing):
+    installing(())
     assert module.target() == units.version(units.load())
+
+
+def test_a_parts_wheel_moves_the_target_the_package_and_its_retry_clock(installing):
+    """A server running a part with a wheel converges to a table of its own:
+    the version it stamps, the package root runs and the clock its failures
+    wait on all move, and none of them stays behind once the part is gone."""
+    installing(())
+    before = module.target(), module.TOOLSET.code, module.retry_key(COMPUTER_ID)
+    release = WheelRelease(url="https://example.com/toypkg-1.0.0-py3-none-any.whl", sha256="ab" * 32)
+    wheel = SandboxWheel(name="toypkg", version="1.0.0", linux_x64=release, linux_arm64=release)
+    installing((AgentPart(name="probe", sandbox_wheels=lambda: (wheel,)),))
+
+    assert module.target() == toolset_table.table().version != before[0]
+    assert module.TOOLSET.code != before[1]
+    made = dict(toolset_table.package())["units.json"]
+    assert json.loads(module.TOOLSET.manifest)["units.json"] == hashlib.sha256(made).hexdigest()
+    assert module.retry_key(COMPUTER_ID) != before[2]
+
+    installing(())
+    assert (module.target(), module.TOOLSET.code, module.retry_key(COMPUTER_ID)) == before
 
 
 def test_root_runs_its_own_checked_copy_of_the_shipped_package():
@@ -451,7 +476,7 @@ async def test_a_newer_table_waits_the_longest_wait_on_this_table_s_clock(redis,
     # Settled for this object, which never asks again.
     assert track.ask_at == math.inf and not track.installing
     assert redis.values[module.retry_key(COMPUTER_ID)] == {"retry_at": clock.now + module.RETRY_CAP_S}
-    with patch.object(module.TOOLSET, "code", "e" * 16):
+    with patch.object(RootPackage, "code", PropertyMock(return_value="e" * 16)):
         assert module.retry_key(COMPUTER_ID) not in redis.values
 
 
@@ -477,7 +502,7 @@ async def test_a_stuck_machine_waits_a_week_and_another_sandbox_runtime_or_table
     clock.now += module.RETRY_CAP_S
     async with retry.claim(COMPUTER_ID, "sb-1") as claim:
         assert claim.verdict is Verdict.NOT_DUE
-    with patch.object(module.TOOLSET, "code", "e" * 16):
+    with patch.object(RootPackage, "code", PropertyMock(return_value="e" * 16)):
         async with retry.claim(COMPUTER_ID, "sb-1") as claim:
             assert claim.verdict is Verdict.GO
     # A recovery bound a new sandbox to the computer: its files are its own.
