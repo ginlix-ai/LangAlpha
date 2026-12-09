@@ -94,7 +94,10 @@ class RootPackage:
             *keep,
             *args,
         )
-        return "cd / && python3 -I -c " + " ".join(shlex.quote(a) for a in argv)
+        # -S as well as -I: site would read the image's .pth files, a toolset
+        # wheel's among them, which put folders ahead of the standard library
+        # on the path. The packages root runs import nothing else.
+        return "cd / && python3 -IS -c " + " ".join(shlex.quote(a) for a in argv)
 
     async def ship(self, runtime: Any, internal_src: str) -> None:
         """Put the files where the asset sync would, so the next sync finds

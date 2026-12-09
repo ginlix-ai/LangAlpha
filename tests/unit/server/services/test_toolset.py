@@ -160,7 +160,7 @@ def test_root_runs_its_own_checked_copy_of_the_shipped_package():
     rewrite, so root imports only what reads as this server's files, and the
     copy it makes drops all but two copies of other code."""
     argv = _argv(module.TOOLSET.command(INTERNAL_SRC, "converge"))
-    assert argv[:3] == ["python3", "-I", "-c"]
+    assert argv[:3] == ["python3", "-IS", "-c"]
     from harness.core.sandbox.livefs_runtime import boot
 
     with open(boot.__file__) as f:

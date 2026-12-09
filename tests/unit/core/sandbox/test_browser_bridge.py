@@ -1807,7 +1807,7 @@ def test_the_toolset_step_carries_a_runtime_that_runs(tmp_path):
     for name in step.files:
         shutil.copy2(step.source / name, folder / name)
     result = subprocess.run(
-        [sys.executable, "-I", str(folder), "status", "--root", str(tmp_path / "root")],
+        [sys.executable, "-IS", str(folder), "status", "--root", str(tmp_path / "root")],
         capture_output=True,
         text=True,
         timeout=30,
@@ -1816,7 +1816,7 @@ def test_the_toolset_step_carries_a_runtime_that_runs(tmp_path):
     status = json.loads(result.stdout.strip().splitlines()[-1])
     assert status["target"] == toolset_units.version()
     assert "units.json" in step.files
-    assert run.commands[0].split()[:3] == ["python3", "-I", step.dest]
+    assert run.commands[0].split()[:3] == ["python3", "-IS", step.dest]
 
 
 @pytest.mark.parametrize("kind", ["docker", "ssh"])

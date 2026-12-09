@@ -183,7 +183,7 @@ def toolset_steps() -> tuple[Step, ...]:
     files = tuple(path.name for path in package_files(TOOLSET_SOURCE_DIR))
     return (
         Copy(TOOLSET_SOURCE_DIR, files, _TOOLSET_RUNTIME_DIR),
-        Run((f"python3 -I {_TOOLSET_RUNTIME_DIR} converge --strict",)),
+        Run((f"python3 -IS {_TOOLSET_RUNTIME_DIR} converge --strict",)),
     )
 
 

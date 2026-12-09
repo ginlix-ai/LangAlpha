@@ -400,7 +400,9 @@ def _launch(
     except OSError as exc:
         return False, str(exc)
     log = open(paths.log, "ab")
-    command = [sys.executable, "-m", __package__, serve, "--root", args.root, "--mount", served]
+    # -S: no .pth file of the image's Python, a toolset wheel's among them,
+    # reaches root's daemon, which imports only the standard library.
+    command = [sys.executable, "-S", "-m", __package__, serve, "--root", args.root, "--mount", served]
     child = subprocess.Popen(
         [*command, "--gated"] if gate else command,
         stdin=subprocess.PIPE if gate else subprocess.DEVNULL,

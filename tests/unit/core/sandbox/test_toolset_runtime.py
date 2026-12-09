@@ -1179,7 +1179,7 @@ def test_status_reports_a_converge_holding_the_lock(box):
     with converge._locked(str(box.root)):
         assert box.status()["converging"] is True
     assert box.status()["converging"] is False
-    assert not (box.root / converge.CONVERGING).exists()
+    assert not (box.root / units.CONVERGING).exists()
 
 
 def test_a_converge_that_died_is_not_under_way(box):
@@ -1187,7 +1187,7 @@ def test_a_converge_that_died_is_not_under_way(box):
     box.root.mkdir()
     gone = subprocess.Popen([sys.executable, "-c", "pass"])
     gone.wait()
-    (box.root / converge.CONVERGING).write_text(str(gone.pid))
+    (box.root / units.CONVERGING).write_text(str(gone.pid))
     assert box.status()["converging"] is False
 
 
@@ -1199,7 +1199,7 @@ def test_a_marker_whose_pid_another_process_took_is_not_under_way(box, monkeypat
     me = os.getpid()
     started = {me: "100"}
     monkeypatch.setattr(converge, "_started", started.get)
-    (box.root / converge.CONVERGING).write_text(f"{me} 100")
+    (box.root / units.CONVERGING).write_text(f"{me} 100")
     assert box.status()["converging"] is True
     started[me] = "200"
     assert box.status()["converging"] is False
@@ -1239,7 +1239,7 @@ def test_the_lock_is_root_s_alone_and_what_others_read_is_readable(box):
     was = os.umask(0o077)
     try:
         with converge._locked(str(box.root)):
-            assert os.stat(box.root / converge.CONVERGING).st_mode & 0o777 == 0o644
+            assert os.stat(box.root / units.CONVERGING).st_mode & 0o777 == 0o644
         box.converge()
     finally:
         os.umask(was)
@@ -1271,11 +1271,11 @@ def test_the_browser_reads_the_set_version_and_a_converge_under_way(box, monkeyp
     assert protocol.toolset_seen() == protocol.Toolset(units.version(table), converging=False)
 
 
-def test_the_package_runs_as_a_folder_under_isolated_python(box):
+def test_the_package_runs_as_a_folder_under_isolated_python_without_site(box):
     box.write(box.policy())
 
     run = subprocess.run(
-        [sys.executable, "-I", str(_PACKAGE), "converge", "--root", str(box.root), "--units", str(box.table)],
+        [sys.executable, "-IS", str(_PACKAGE), "converge", "--root", str(box.root), "--units", str(box.table)],
         capture_output=True,
         text=True,
         check=False,
@@ -1320,6 +1320,7 @@ def _break(change):
         (_break(lambda t: t[0].update(version="../x")), "version"),
         (_break(lambda t: t[0].update(version="current")), "current"),
         (_break(lambda t: t[0].update(name="Agent")), "unit name"),
+        (_break(lambda t: t[0].update(name="converging")), "runtime's own file"),
         (_break(lambda t: t[0].update(file="a/b")), "file"),
         (_break(lambda t: t[0].update(expose=["relative/path"])), "expose"),
         (_break(lambda t: t[2].update(content={"BrowserSignin": 1})), "content's"),
@@ -1596,6 +1597,47 @@ def test_a_wheel_for_a_python_the_machine_lacks_fails_before_anything_is_made(bo
     assert code != 0
     assert answer["units"] == {"toypkg": "failed:python"}
     assert not (box.root / "toypkg").exists()
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "dataclasses/__init__.py",
+        "typing.py",
+        "_ssl.cpython-312-x86_64-linux-gnu.so",
+        "toypkg-1.0.0.data/purelib/enum/__init__.py",
+        "sitecustomize.py",
+        "usercustomize.py",
+    ],
+)
+def test_a_wheel_that_would_shadow_the_standard_library_fails_the_unit(box, member):
+    """Its folder comes first on the path, so a backport named as a module of
+    the standard library would replace it for every Python that reads it, and
+    a site hook would run in each of them."""
+    wheel = box.wheel("1.0.0", {"toypkg/__init__.py": b"", member: b""})
+    box.write(wheel)
+
+    _, answer = box.converge()
+
+    assert answer["units"] == {"toypkg": "failed:wheel"}
+    assert not os.path.lexists(wheel["expose"][0])
+    assert box.versions("toypkg") == set()
+
+
+def test_a_wheel_s_metadata_and_own_names_are_not_taken_for_the_standard_library(box):
+    box.write(
+        box.wheel(
+            "1.0.0",
+            {
+                "toypkg/json.py": b"",
+                "toypkg.libs/libtoy.so": b"",
+                "toypkg-1.0.0.dist-info/METADATA": b"",
+                "README": b"",
+            },
+        )
+    )
+
+    assert box.converge()[1]["units"] == {"toypkg": "installed"}
 
 
 @pytest.mark.parametrize(

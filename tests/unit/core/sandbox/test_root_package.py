@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 from harness.core.sandbox import mount_commands
 from harness.core.sandbox.livefs_runtime import boot, lifecycle
@@ -61,6 +62,21 @@ def test_without_keep_boot_drops_nothing(tmp_path):
         (copies / f"{n:016x}").mkdir()
     boot.home(str(tmp_path / "private"), str(package.package_dir), package.code, json.loads(package.manifest))
     assert len(list(copies.iterdir())) == 6
+
+
+def test_root_s_python_reads_no_pth_file(tmp_path):
+    """A toolset wheel's ``.pth`` puts its folder ahead of the standard
+    library, so root's Python, which imports only the standard library, never
+    runs site, and the file mount's daemon it starts runs without it too."""
+    package = _package(tmp_path, "import sys\nprint(sys.flags.isolated, sys.flags.no_site)\n")
+    shutil.copytree(package.package_dir, tmp_path / "src" / "pkg")
+    argv = shlex.split(package.command(str(tmp_path / "src"), "status")[len("cd / && "):])
+    assert argv[1] == "-IS"
+    done = subprocess.run([sys.executable, *argv[1:]], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "1 1"
+
+    lifecycle_source = Path(lifecycle.__file__).read_text()
+    assert '[sys.executable, "-S", "-m", __package__, serve,' in lifecycle_source
 
 
 def test_boot_runs_the_package_with_the_arguments_after_the_keep_flag(tmp_path):

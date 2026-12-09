@@ -20,6 +20,9 @@ SCHEMA = 1
 STAGED_SUFFIX, KEPT_SUFFIX = ".toolset.tmp", ".toolset.was"
 #: Where a computer's toolset lives, ``<root>/<name>/<pin>/<file>``.
 DEFAULT_ROOT = "/opt/langalpha/toolset"
+#: The pid of the converge holding the lock, and when that process started, for
+#: readers who may not take it: a file in the root, so no unit takes its name.
+CONVERGING = "converging"
 TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "units.json")
 
 Unit = dict[str, Any]
@@ -164,6 +167,8 @@ def _check(unit: object) -> None:
     name = unit.get("name")
     if not plain_name(name):
         raise UnitsError(f"unit name {name!r} is not a plain lowercase name")
+    if name == CONVERGING:
+        raise UnitsError(f"unit name {name!r} is the runtime's own file in the root")
     kind = unit.get("kind")
     if not (isinstance(kind, str) and kind in _FIELDS):
         raise UnitsError(f"{name}: unknown kind {kind!r}")
