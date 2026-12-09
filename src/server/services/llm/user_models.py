@@ -294,7 +294,7 @@ def guidance_for(model_pref: dict, model_name: str | None) -> str:
     pin and the model's own declaration answer, which is where a custom model
     (no manifest row) gets its say.
     """
-    from ptc_agent.agent.prompts.guidance import (
+    from harness.agent.prompts.guidance import (
         VALID_GUIDANCE,
         resolve_prompt_guidance,
     )

@@ -8,7 +8,7 @@ waiting will not bring back, so it reads as answered, unlike one that is away.
 import asyncssh
 import pytest
 
-from ptc_agent.core.sandbox.providers._ssh_connect import (
+from harness.core.sandbox.providers._ssh_connect import (
     GATEWAY_NOT_CONNECTED,
     GATEWAY_PAIRED_ELSEWHERE,
     GATEWAY_STARTING,
@@ -66,7 +66,7 @@ def test_the_gateways_reason_picks_the_code_and_the_words(reason, code, answered
 def test_a_machine_whose_own_end_refused_is_not_away():
     """Its tunnel is up and it answered, so its owner fixes it: an automation
     run on it fails and strikes rather than waiting for it to wake."""
-    from ptc_agent.core.sandbox.unreachable import unreachable_code
+    from harness.core.sandbox.unreachable import unreachable_code
 
     exc = _tunnel_error(
         _TARGET,
@@ -81,8 +81,8 @@ def test_a_machine_that_answers_clears_the_silence_an_earlier_call_left():
     """A tool call whose first sandbox call found the machine silent and whose
     next found it answering and refusing ended on the earlier silence, so the
     turn stopped as though the machine were gone. Its answer clears it."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-    from ptc_agent.core.sandbox.unreachable import note_call, watch_unreachable
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.unreachable import note_call, watch_unreachable
 
     sandbox = object()
     with watch_unreachable(sandbox) as watch:

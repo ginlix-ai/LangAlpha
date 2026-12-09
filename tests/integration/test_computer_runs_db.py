@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import RuntimeState, SandboxAllocation
+from harness.core.sandbox.runtime import RuntimeState, SandboxAllocation
 from src.observability import event_log
 from src.server.database import computer_runs as runs_db
 from src.server.database.computer import (
@@ -32,7 +32,7 @@ from src.server.database.workspace import (
     create_workspace_on_computer,
     update_workspace_status,
 )
-from src.server.services.computer_usage import reconcile_runs
+from src.server.services.computer_usage.sweep import reconcile_runs
 from src.server.services.computer_usage import transitions
 from src.server.services.computer_usage.causes import computer_cause
 

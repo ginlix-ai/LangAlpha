@@ -25,7 +25,7 @@ One global hierarchy is not enough: the best source for a short-interest figure 
 ### Company financials, segments and valuation
 
 1. The filing itself via `get_sec_filing` (10-K, 10-Q, 8-K, proxy), including the transcript it attaches.
-2. The fundamentals MCP tools (`get_financial_statements`, `get_financial_ratios`, `get_growth_metrics`, `get_historical_valuation`) for normalized series and the ratios built on them.
+2. The fundamentals MCP tools (`get_financial_statements`, `get_financial_ratios`, `get_growth_metrics`) for normalized series and the ratios built on them.
 3. `get_company_overview` for consensus, earnings history, price targets and rating distribution.
 4. The company's own investor materials, fetched with `WebFetch`, labelled `company claim`.
 5. Third-party summaries via `WebSearch`, labelled with the outlet.

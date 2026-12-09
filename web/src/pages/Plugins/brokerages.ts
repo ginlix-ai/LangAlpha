@@ -2,7 +2,7 @@
  * The join between a catalog row and the brokerage it belongs to, and what
  * each vendor's quirks mean for the surfaces that draw them.
  *
- * The registry itself is the API layer's (`Brokerage`, `getBrokerages`) and the
+ * The registry itself comes from a pack (`lib/brokerageRegistry.ts`) and the
  * hooks over it are `useMcpServers`', beside every other MCP query -- a
  * brokerage row is an ordinary catalog row and shares their invalidation
  * radius. What is left here is the part that is neither: which row is which
@@ -19,7 +19,7 @@ import type {
 import { isEffectivelyEnabled } from './utils/provenance';
 
 // Re-exported because this module is where the concept lives for every surface
-// that draws one; the wire shape is declared with the call that fetches it.
+// that draws one; the wire shape is declared in the API layer.
 export type { Brokerage, CapabilityGroup };
 
 /**
@@ -42,7 +42,9 @@ export function brokerageForUrl(
 
 function hostOf(url: string): string | null {
   try {
-    return new URL(url).hostname.toLowerCase();
+    // Without the root's trailing dot, as the server reads a host: it holds
+    // `agent.example.com.` to the vendor's rules, so the row is drawn as one.
+    return new URL(url).hostname.toLowerCase().replace(/\.$/, '');
   } catch {
     return null;
   }

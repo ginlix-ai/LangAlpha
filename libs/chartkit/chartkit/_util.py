@@ -11,6 +11,7 @@ import datetime as _dt
 import hashlib
 import math
 import numbers
+import os
 import re
 from dataclasses import dataclass
 
@@ -20,11 +21,18 @@ from market_protocol import to_canonical
 from pydantic import TypeAdapter, ValidationError
 
 from . import schema
+from .protocol import PREVIOUS_NAMES
 from .schema import ELEMENT_ID_PATTERN, LAYER_ID_PATTERN, TIMEFRAMES, is_color as _layer_color
 
 
 class ChartError(ValueError):
     """A chartkit call was given something it cannot draw."""
+
+
+def job_env(name: str) -> str | None:
+    """*name* from the job's env, else its spelling in ``PREVIOUS_NAMES``, the one a server of
+    this release or an earlier one sets."""
+    return os.environ.get(name) or os.environ.get(PREVIOUS_NAMES[name])
 
 
 def _short(x, limit: int = 60) -> str:

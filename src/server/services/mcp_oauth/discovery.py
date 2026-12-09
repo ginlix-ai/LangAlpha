@@ -99,7 +99,7 @@ def crossed_servable(write: SchemaWrite, *, now_ok: bool) -> bool:
 
     Worth a version bump on its own, because the digest cannot see it: the
     no-downgrade upsert keeps the tools, the status and the digest of a row
-    that answered once and now 401s, so only ``last_probe`` moved. A warm PTC
+    that answered once and now 401s, so only ``last_probe`` moved. A warm agent
     session re-resolves its grants only when ``mcp_config_version`` changes, so
     without the bump the direct tool and its ``header_mcp`` grant outlive the
     verdict that retired them, and a vendor-side recovery never restores them.

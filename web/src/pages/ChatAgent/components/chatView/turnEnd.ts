@@ -12,7 +12,7 @@ function lastAssistant(messages: ReadonlyArray<ChatMessage>): ChatMessage | null
 /**
  * Calls `onEnd` when a turn completes: `isStreaming` true -> false, once per
  * turn (an interrupt keeps it true, the caller decides). Both chat surfaces
- * land the "When a reply finishes" preference through this, each with its own
+ * bring a followed reply back to its start through this, each with its own
  * scroll engine.
  */
 export function useTurnEnd(messages: ReadonlyArray<ChatMessage>, isStreaming: boolean, onEnd: () => void): void {

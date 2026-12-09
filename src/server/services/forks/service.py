@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, AsyncIterator, Optional
 
+from src.server.contracts.msg_types import AGENT_MSG_TYPE
 from src.server.database import thread_fork
 from src.server.database.conversation import create_thread, threads_read
 from src.server.database.pool import get_db_connection
@@ -280,7 +281,9 @@ async def _write_thread(
         conversation_thread_id=thread_id,
         workspace_id=str(source["workspace_id"]),
         current_status="completed",
-        msg_type=source.get("msg_type") or "ptc",
+        # Every thread is the agent's: a source from before this release spells
+        # it 'ptc', which this build does not copy.
+        msg_type=AGENT_MSG_TYPE,
         title=lineage.title,
         platform=req.platform,
         metadata=lineage.as_metadata(),

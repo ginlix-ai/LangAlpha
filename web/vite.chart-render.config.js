@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite'
 import path from 'path'
 import { reactPlugins } from './scripts/react-plugins.ts'
+import { packs } from './scripts/vite-plugins/packs.ts'
+import { brand } from './scripts/vite-plugins/brand.ts'
 
 /**
  * The chart render page: the app's MarketChart alone, which chartkit loads in
@@ -22,8 +24,20 @@ export default defineConfig({
   define: {
     'import.meta.env.VITE_HOST_MODE': JSON.stringify('oss'),
     'import.meta.env.VITE_API_BASE_URL': JSON.stringify(''),
+    // The page routes nothing, and the link check would refuse a product's
+    // opening page that no route of this build takes.
+    'import.meta.env.VITE_OPENING': JSON.stringify(''),
   },
-  plugins: [...reactPlugins()],
+  plugins: [
+    // No pack: the chart reaches the shell's tables only through a link check
+    // (lib/appRoutes), and a pack's routes there would bring every page they
+    // load into the output as chunks the page never asks for.
+    packs(path.resolve(import.meta.dirname, 'src'), []),
+    // The logos the app's modules import, from the brand folder the build's
+    // environment names (no .env is read here), the app's own without one.
+    brand(process.env.VITE_BRAND_ASSETS, undefined, import.meta.dirname),
+    ...reactPlugins(),
+  ],
   resolve: { tsconfigPaths: true },
   build: {
     outDir: process.env.CHART_RENDER_OUT_DIR

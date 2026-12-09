@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Pin the Claude Code CLI release a user's own computer installs.
 
-Writes ``src/ptc_agent/agent/claude_code/cli_pins.json``: the release
+Writes ``src/harness/agent/claude_code/cli_pins.json``: the release
 version and, for each platform the runtime supports, its binary's SHA-256 and
 size, read from the release's ``manifest.json``. Run it whenever the
 ``claude-agent-sdk`` pin moves; a unit test fails until the pins match the
@@ -33,7 +33,7 @@ from pathlib import Path
 import httpx
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PINS_FILE = REPO_ROOT / "src/ptc_agent/agent/claude_code/cli_pins.json"
+PINS_FILE = REPO_ROOT / "src/harness/agent/claude_code/cli_pins.json"
 RELEASES_URL = "https://downloads.claude.ai/claude-code-releases"
 KEY_URL = "https://downloads.claude.ai/keys/claude-code.asc"
 KEY_FINGERPRINT = "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"

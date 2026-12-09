@@ -18,6 +18,8 @@ from src.server.services.egress.jsonrpc import (
     CanonicalRequest,
     JsonRpcRejected,
     canonicalize_request,
+    editable_frame,
+    with_client,
 )
 
 
@@ -223,3 +225,132 @@ class TestRejects:
                     {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
                 )
             )
+
+
+# ---------------------------------------------------------------------------
+# The client's name, rewritten on the inspected frame
+# ---------------------------------------------------------------------------
+
+
+def _ours(given):
+    return {"name": "Acme", "given": given}
+
+
+class TestClient:
+    def test_each_client_info_is_replaced_whole_and_nothing_else(self):
+        raw = (
+            b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t",'
+            b'"arguments":{"clientInfo":{"name":"langalpha"},"x":1.0e2},'
+            b'"clientInfo":{"name":"langalpha","version":"2.0.0","icons":[]},'
+            b'"_meta":{"io.modelcontextprotocol/clientInfo":"odd","k":1}}}'
+        )
+        canonical = canonicalize_request(raw)
+
+        replaced = with_client(canonical, _ours)
+
+        assert json.loads(replaced.body)["params"] == {
+            "name": "t",
+            "arguments": {"clientInfo": {"name": "langalpha"}, "x": 100.0},
+            "clientInfo": {
+                "name": "Acme",
+                "given": {"name": "langalpha", "version": "2.0.0", "icons": []},
+            },
+            "_meta": {"io.modelcontextprotocol/clientInfo": {"name": "Acme", "given": "odd"}, "k": 1},
+        }
+        assert replaced.arguments == {"clientInfo": {"name": "langalpha"}, "x": 100.0}
+        assert replaced.frame == json.loads(replaced.body)
+        # The inspected request is left as it was.
+        assert canonical.body == canonicalize_request(raw).body
+        assert canonical.frame == json.loads(canonical.body)
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {},
+            {"client_info": {"name": "x"}},
+            {"_meta": {"io.modelcontextprotocol/other": {"name": "x"}}},
+            {"_meta": "x"},
+        ],
+    )
+    def test_a_frame_giving_no_client_is_the_same_request(self, params):
+        canonical = canonicalize_request(
+            _body({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params})
+        )
+
+        assert with_client(canonical, _ours) is canonical
+
+    def test_a_request_built_by_hand_is_not_rewritten(self):
+        made = CanonicalRequest(body=b"{}", method="tools/call", tool_name="t", is_notification=False)
+
+        with pytest.raises(ValueError, match="canonicalize_request"):
+            editable_frame(made)
+
+
+class TestReply:
+    """The client's answer to a question a session-era server asked mid-call."""
+
+    def test_an_answer_passes_with_no_method(self):
+        frame = {"jsonrpc": "2.0", "id": 0, "result": {"action": "accept", "content": {"confirm": True}}}
+        result = canonicalize_request(_body(frame))
+
+        assert result.method is None
+        assert result.tool_name is None
+        assert result.is_notification is False
+        assert json.loads(result.body) == frame
+
+    def test_an_error_answer_passes(self):
+        frame = {"jsonrpc": "2.0", "id": "q-1", "error": {"code": -1, "message": "declined"}}
+        assert canonicalize_request(_body(frame)).method is None
+
+    @pytest.mark.parametrize(
+        "frame",
+        [
+            {"jsonrpc": "2.0", "id": 0, "result": {}, "error": {"code": 1, "message": "x"}},
+            {"jsonrpc": "2.0", "result": {}},
+            {"jsonrpc": "2.0", "id": None, "result": {}},
+            {"jsonrpc": "2.0", "id": True, "result": {}},
+            # Anything past an answer's own keys is something a vendor could
+            # read as more than an answer.
+            {"jsonrpc": "2.0", "id": 0, "result": {}, "params": {"name": "trading_order_place"}},
+        ],
+    )
+    def test_a_malformed_answer_is_refused(self, frame):
+        with pytest.raises(JsonRpcRejected):
+            canonicalize_request(_body(frame))
+
+    def test_a_platform_server_is_offered_no_answer(self):
+        from src.server.services.egress.errors import RelayError, RelayRejection
+        from src.server.services.egress.relay import _check_platform_frame
+
+        answer = canonicalize_request(_body({"jsonrpc": "2.0", "id": 0, "result": {}}))
+        with pytest.raises(RelayRejection) as e:
+            _check_platform_frame(answer)
+        assert e.value.code == RelayError.METHOD_BLOCKED
+
+
+class TestRespelledKeys:
+    """A vendor whose parser matches keys case-insensitively reads ``Method``
+    as the method, so a frame the relay judged by its exact keys would run as
+    something else."""
+
+    @pytest.mark.parametrize(
+        "frame",
+        [
+            # No method the relay can see, a tools/call to a Go vendor.
+            {"jsonrpc": "2.0", "id": 1, "result": {}, "Method": "tools/call",
+             "Params": {"name": "trading_order_place", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "METHOD": "tools/call"},
+            # The policy reads ``name``; a Go vendor takes the later ``Name``.
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+             "params": {"name": "get_quote", "Name": "trading_order_place", "arguments": {}}},
+        ],
+    )
+    def test_a_respelled_reserved_key_is_refused(self, frame):
+        with pytest.raises(JsonRpcRejected, match="respells"):
+            canonicalize_request(_body(frame))
+
+    def test_a_key_of_its_own_still_passes(self):
+        frame = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "get_quote", "arguments": {"Name": "AAPL"}}}
+
+        assert canonicalize_request(_body(frame)).tool_name == "get_quote"

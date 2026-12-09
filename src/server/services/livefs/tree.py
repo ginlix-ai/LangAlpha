@@ -20,15 +20,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
-from ptc_agent.agent.backends import CompositeFilesystemBackend
-from ptc_agent.agent.filesystem_routes import (
+from harness.agent.backends import CompositeFilesystemBackend
+from harness.agent.filesystem_routes import (
     build_filesystem_backend,
     resolve_identity_gates,
 )
-from ptc_agent.core.paths import USER_DATA_DIRS, SandboxLayout, WorkspaceLayout, logged_path
-from ptc_agent.core.path_fold import ROOT_MOUNTED_AGENT_SUBDIRS
-from ptc_agent.core.sandbox.livefs_mount import CallContext
-from ptc_agent.core.sandbox.livefs_runtime.protocol import (
+from harness.core.paths import USER_DATA_DIRS, SandboxLayout, WorkspaceLayout, logged_path
+from harness.core.path_fold import ROOT_MOUNTED_AGENT_SUBDIRS
+from harness.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_runtime.protocol import (
     INLINE_LISTING_MAX_BYTES,
     INLINE_TREE_MAX_BYTES,
     MAX_FILE_BYTES,
@@ -94,7 +94,6 @@ POINTS = (
             directory.removeprefix(SandboxLayout.USER_DIR + "/")
             for directory in (
                 SandboxLayout.MEMORY_USER_DIR,
-                SandboxLayout.MEMO_USER_DIR,
                 *USER_DATA_DIRS,
             )
         ),

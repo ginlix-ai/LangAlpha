@@ -2,14 +2,11 @@
  * The small drawings inside the tray's chip faces (`trayFaces`), as
  * components of their own so that module holds no component.
  */
-import { MoveMark } from '@/components/ui/move-mark';
-import { changeDirection, directionTone } from '@/lib/priceMove';
 import { cn } from '@/lib/utils';
 import type { PlanStep } from '@/types/chat';
 import { DispatchStatusGlyph } from '../dispatchStatusUi';
 import type { RosterTask } from './delegatedWork';
 import { taskDispatchStatus } from './statusRows';
-import type { ThreadQuote } from './threadQuotesContext';
 
 /**
  * How far along the plan is, a bar per step: done, running in the accent,
@@ -37,26 +34,6 @@ export function PlanTicks({ steps, clip = false }: { steps: PlanStep[]; clip?: b
           )}
         />
       ))}
-    </span>
-  );
-}
-
-/**
- * A ticker and the way its day moved, drawn: the arrow carries the direction
- * without the color, and its color carries it at a glance. A move under the
- * one place the tight chip would print reads as flat; a ticker with no quote
- * yet stands alone.
- */
-export function MarkedTicker({ symbol, quote }: { symbol: string; quote: ThreadQuote | undefined }) {
-  const dir = quote?.pct != null ? changeDirection(quote.pct, 1) : null;
-  return (
-    <span aria-hidden="true" className="flex items-center gap-0.5">
-      <span className="font-medium" style={{ color: 'var(--color-text-secondary)' }}>{symbol}</span>
-      {dir === 'up' || dir === 'down' ? (
-        <span className="flex" style={{ color: directionTone(dir) }}><MoveMark dir={dir} /></span>
-      ) : dir === 'flat' ? (
-        <span style={{ color: 'var(--color-text-tertiary)' }}>·</span>
-      ) : null}
     </span>
   );
 }

@@ -5,17 +5,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.runtime_context import (
     BaselineContextMiddleware,
     is_runtime_update_message,
     runtime_update_from_message,
 )
-from ptc_agent.agent.middleware.runtime_context.profile import (
+from harness.agent.middleware.runtime_context.profile import (
     ProfileSnapshot,
     profile_diff_lines,
     render_user_profile,
 )
-from ptc_agent.config.core import MCPConfig, MCPServerConfig
+from harness.config.core import MCPConfig, MCPServerConfig
 from src.server.services import trading_rule as trading_rule_module
 from src.server.services.brokerage_capabilities import vendor_for_url
 from src.server.services.egress import direct_tools
@@ -34,9 +34,13 @@ from src.server.services.trading_permission import (
 from src.server.services.trading_rule import (
     TRADING_SETTINGS_URL,
     TradingRule,
+    profile_keys,
     trading_rule,
     with_trading_rule,
 )
+
+#: The trading rule the agent is told is finance's.
+pytestmark = pytest.mark.pack("finance")
 
 AUTONOMOUS = TradingPermission.AUTONOMOUS
 STILL_ASKS = "still stop for the user's approval"
@@ -299,7 +303,7 @@ async def test_a_connection_waiting_on_reauth_keeps_the_rule():
 
 
 @pytest.mark.asyncio
-async def test_the_ptc_view_carries_the_rule_without_a_tool_snapshot():
+async def test_the_agent_view_carries_the_rule_without_a_tool_snapshot():
     """No snapshot binds nothing directly, and the settings still say the rule.
     A view rebuilt from the session once this one is evicted keeps it."""
     from src.server.services.computer_manager import ComputerManager
@@ -323,11 +327,11 @@ async def test_the_ptc_view_carries_the_rule_without_a_tool_snapshot():
                 new=AsyncMock(return_value=[]),
             ),
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 return_value=MagicMock(),
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="S",
             ),
         ):
@@ -338,9 +342,9 @@ async def test_the_ptc_view_carries_the_rule_without_a_tool_snapshot():
         ComputerManager.reset_instance()
 
     assert dict(view.direct_mcp_tools) == {}
-    assert view.trading_rule == TradingRule(AUTONOMOUS, ("moomoo",))
+    assert view.turn_profile == profile_keys(TradingRule(AUTONOMOUS, ("moomoo",)))
     rebuilt = WorkspaceToolView.from_session("ws", session)
-    assert rebuilt.trading_rule == view.trading_rule
+    assert rebuilt.turn_profile == view.turn_profile
 
 
 # ---------------------------------------------------------------------------

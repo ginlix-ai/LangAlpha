@@ -147,7 +147,7 @@ function DashboardFrame({ dashboard, source, switcher, onSetAside }: DashboardFr
               <RefreshCw size={16} />
             </HeaderButton>
             {!page && (
-              // A page opened on its own has no LangAlpha around it to answer for its data.
+              // A page opened on its own has no app around it to answer for its data.
               <HeaderButton
                 label={t('filePanel:openInBrowser')}
                 className="hidden sm:flex"

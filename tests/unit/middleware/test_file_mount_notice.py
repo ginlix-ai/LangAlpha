@@ -11,16 +11,16 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from ptc_agent.agent.middleware.compaction.summary_request import _summarizable
-from ptc_agent.agent.middleware.file_mount_notice import FileMountNoticeMiddleware
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.compaction.summary_request import _summarizable
+from harness.agent.middleware.file_mount_notice import FileMountNoticeMiddleware
+from harness.agent.middleware.runtime_context import (
     FILE_MOUNT_ROW_KIND,
     RUNTIME_UPDATE_KEY,
     RUNTIME_UPDATE_SOURCE,
     STATE_BASELINE,
 )
-from ptc_agent.agent.middleware.runtime_context.baseline import _retained_change_rows
-from ptc_agent.agent.middleware.runtime_context.durable import (
+from harness.agent.middleware.runtime_context.baseline import _retained_change_rows
+from harness.agent.middleware.runtime_context.durable import (
     DurableUpdate,
     build_update_message,
 )
@@ -28,7 +28,7 @@ from ptc_agent.agent.middleware.runtime_context.durable import (
 # The wording is prompt surface.
 DOWN_TEXT = (
     "The file mount is not serving on this computer for now. Bash and code "
-    "cannot open the files kept on the server (memory, memos, profile, "
+    "cannot open the files kept on the server (memory, profile, "
     "automations, workflows); use Read, Edit and Write for them. Transcripts "
     "of past conversations are out of reach until it serves again."
 )

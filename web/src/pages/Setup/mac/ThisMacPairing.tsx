@@ -4,6 +4,7 @@
  * Login Items, pairing), then this Mac as a computer. The page around it
  * owns the title and the footer, so the computer step can show it too.
  */
+import { BRAND_NAME } from '@/config/brand';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Check, Laptop } from 'lucide-react';
 import { CreateRefusal } from '@/pages/ChatAgent/components/addComputer';
@@ -72,7 +73,7 @@ export function ThisMacPairingBody({ pairing, account }: { pairing: ThisMacPairi
           <Group>
             <AccessRow
               icon={<Laptop />}
-              name="LangAlpha"
+              name={BRAND_NAME}
               detail={t(`${T}.step.loginItemsPath`)}
               wrapDetail
               action={<RowButton onClick={pairing.retry}>{t(`${T}.openLoginItems`)}</RowButton>}

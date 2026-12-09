@@ -327,7 +327,7 @@ def test_a_groups_default_path_is_always_one_it_allows() -> None:
     for group in GROUPS:
         assert group.default_binding in group.allowed_bindings, group.key
     with pytest.raises(ValueError):
-        replace(_BY_KEY["trading"], default_binding="ptc")
+        replace(_BY_KEY["trading"], default_binding="computer")
 
 
 def test_only_live_orders_are_held_to_one_path() -> None:
@@ -339,7 +339,7 @@ def test_only_live_orders_are_held_to_one_path() -> None:
     assert restricted["trading"].default_binding == "direct"
     assert _BY_KEY["paper_trading"].default_binding == "direct"
     assert all(
-        g.default_binding == "ptc"
+        g.default_binding == "computer"
         for g in GROUPS
         if g.key not in ("trading", "paper_trading")
     )

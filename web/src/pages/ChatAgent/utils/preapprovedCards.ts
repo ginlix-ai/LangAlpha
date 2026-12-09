@@ -7,14 +7,15 @@
  * group for the card a workspace created in the chat has always drawn.
  */
 
-import type { PTCAgentProposalState } from '@/types/chat';
+import type { AnalystProposalState } from '@/types/chat';
 import { dispatchResultFields, jsonObjectOf, type ToolResultLike } from './dispatchResult';
 import { bashFailed, laStepOf } from './laCommand';
 
+/** Threads from before 2026-10-05 hold calls to the hand-off tool as `ptc_agent`. */
 const HANDOFF_TOOLS = new Set(['delegate_to_analyst', 'ptc_agent']);
 
 export type PreapprovedCard =
-  | { type: 'ptc_agent'; proposal: PTCAgentProposalState }
+  | { type: 'delegate_to_analyst'; proposal: AnalystProposalState }
   | { type: 'create_workspace'; proposal: Record<string, unknown> };
 
 export interface ToolCallLike {
@@ -91,7 +92,7 @@ export function preapprovedCard(
   // yet turn up there.
   const { report_back = false, ...fields } = dispatchResultFields(tool);
   return {
-    type: 'ptc_agent',
+    type: 'delegate_to_analyst',
     proposal: {
       status: 'approved',
       question: typeof args?.question === 'string' ? args.question : '',

@@ -132,6 +132,10 @@ export interface TurnStatus {
   workspaceStarting: false | 'starting' | 'archived';
   turnHeld: string | null;
   cliQueue: CliQueueWait | null;
+  /** The computer a Home turn runs on, as its stream said: the cloud
+   *  computer standing in for Home's, null for Home's own, absent until the
+   *  stream says. */
+  homeStandIn?: string | null;
 }
 
 export const NO_TURN_STATUS: TurnStatus = { workspaceStarting: false, turnHeld: null, cliQueue: null };
@@ -161,7 +165,7 @@ interface ModelOptions {
    * UserMessage so the chat history can render them as inline chip cards
    * below the user bubble (like attachments).
    */
-  widgetSnapshots?: import('@/pages/Dashboard/widgets/framework/contextSnapshot').WidgetContextSnapshot[];
+  widgetSnapshots?: import('@/lib/chatContext/contextSnapshot').WidgetContextSnapshot[];
   /**
    * The subagents setting for the thread this send creates. A send on a live
    * thread carries none: the row's PATCH is its only writer.
@@ -206,9 +210,9 @@ interface SendOptions extends ModelOptions {
   /** This turn starts without the summary a cold thread would get first. An
    *  edit, regenerate or Retry takes it as an argument of its own. */
   keepFullContext?: boolean;
-  /** What the charts beside the composer show, sent as `chart_views` so the
-   *  agent's snapshot paints the same view. */
-  chartViews?: import('@/pages/MarketView/types/chartView').ChartView[];
+  /** What the packs add to the request (a chart's view, so the agent's
+   *  snapshot paints the same view), as the body spells it. */
+  packContext?: import('@/packs/wire').PackRequestContext;
   /**
    * Told the thread the send goes to as its request is taken, which is when
    * the file comments it carries are on their way, and never a new chat's

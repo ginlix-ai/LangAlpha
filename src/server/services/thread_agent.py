@@ -15,17 +15,18 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
+from harness.core.project_context import ProjectContext
+from src.server.ports.workspace_layout import resolve_project_placement
 from src.server.services.shared_workspaces.turn import TurnIdentity
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.claude_code.launcher import Launcher
-    from ptc_agent.agent.middleware.member_context import MemberContext
-    from ptc_agent.agent.roles import AgentRole
-    from ptc_agent.agent.transcript import BorrowedFiles
-    from ptc_agent.config.agent import Admitted, AgentConfig
-    from ptc_agent.core.claude_code_clis import CliQueue
-    from ptc_agent.core.project_context import ProjectContext
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.agent.claude_code.launcher import Launcher
+    from harness.agent.middleware.member_context import MemberContext
+    from harness.agent.roles import AgentRole
+    from harness.agent.transcript import BorrowedFiles
+    from harness.config.agent import Admitted, AgentConfig
+    from harness.core.claude_code_clis import CliQueue
+    from harness.core.sandbox.sandbox import Sandbox
     from src.server.services.computer_manager._types import WorkspaceToolView
     from src.server.services.egress.direct_tools import DirectMCPBinding
     from src.server.services.forks.model import ForkLineage
@@ -54,7 +55,7 @@ def thread_resolver(
     for a turn no composer started: a report-back, a resume after a reload, a
     call between turns.
     """
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.llm.config import resolve_llm_config
 
     row = thread or {}
@@ -63,7 +64,7 @@ def thread_resolver(
 
     async def resolve(model: str | None) -> AgentConfig:
         return await resolve_llm_config(
-            setup.agent_config,
+            runtime.agent_config,
             user_id,
             model,
             is_byok,
@@ -93,6 +94,31 @@ async def thread_route(thread_id: str, user_id: str) -> tuple[dict[str, Any], Tu
     return row, turn_route(user_id, workspace)
 
 
+async def resolve_project_context(session: Any, workspace_id: str) -> ProjectContext | None:
+    """The workspace folder a turn on ``workspace_id`` runs in, for the
+    sandbox path layer; None for a session with no sandbox.
+
+    One read: the folder, and the folders parked beside it on the same machine
+    so the agent can name a sibling directory as someone else's work rather
+    than as material it is expected to read.
+
+    Propagates ``WorkspaceLayoutUnavailable``, which fails the turn. The turn
+    would otherwise run at the computer root, where it writes into a shared
+    directory and mirrors every sibling's files back as its own.
+    """
+    sandbox = getattr(session, "sandbox", None)
+    if sandbox is None:
+        return None
+    placement = await resolve_project_placement(workspace_id, root=sandbox.working_dir)
+    return ProjectContext(
+        workspace_id=workspace_id,
+        dir_name=placement.dir_name,
+        sibling_dir_names=placement.sibling_dir_names,
+        layout_origin=placement.layout_origin,
+        previous_dir_names=placement.previous_dir_names,
+    )
+
+
 @dataclass(frozen=True)
 class AgentInputs:
     """What the agent is built from that its prompt and tools depend on, read
@@ -110,8 +136,8 @@ class AgentInputs:
     #: The project's frozen registry and summary: the session's own fields
     #: belong to whichever sibling on the machine resolved last.
     tool_view: WorkspaceToolView
-    #: The turn's profile (``TurnIdentity.profile``), naming the trading
-    #: rule the tools bring.
+    #: The turn's profile (``TurnIdentity.profile``), with what the running
+    #: packs add from the workspace's resolve.
     user_profile: dict[str, Any] | None
     #: The directly bound tools, unopened: a run opens them (``drive``).
     direct_mcp: DirectMCPBinding
@@ -151,8 +177,7 @@ class AgentInputs:
         from src.server.services.egress.direct_tools import direct_tools_for_turn
         from src.server.services.forks.start import ThreadStart
         from src.server.services.livefs.history_files import private_thread_history
-        from src.server.services.trading_rule import with_trading_rule
-        from src.server.services.workspace_layout import resolve_project_context
+        from src.server.services.turn_profile import with_pack_profile
         from src.server.services.workspace_manager import WorkspaceManager
 
         tool_view = WorkspaceManager.get_instance().tool_view(session, workspace_id)
@@ -168,7 +193,7 @@ class AgentInputs:
             project=project,
             tool_view=tool_view,
             # Off the resolve, not the bind, so it moves only when a setting does.
-            user_profile=with_trading_rule(user_profile, tool_view.trading_rule),
+            user_profile=with_pack_profile(user_profile, tool_view.turn_profile),
             # The connectors are the workspace owner's, as on the computer.
             direct_mcp=await direct_tools_for_turn(
                 session, user_id=identity.owner, workspace_id=workspace_id, view=tool_view
@@ -190,8 +215,8 @@ class AgentInputs:
         )
 
     def build_kwargs(self) -> dict[str, Any]:
-        """The arguments ``build_ptc_graph_with_session`` takes from these."""
-        from src.server.app import setup
+        """The arguments ``build_agent_graph_with_session`` takes from these."""
+        from src.server import runtime
         from src.server.services.preview_links import cache_tool_preview
 
         return {
@@ -200,7 +225,7 @@ class AgentInputs:
             "own_data": not self.identity.shared,
             "user_profile": self.user_profile,
             "thread_id": self.thread_id,
-            "store": setup.store,
+            "store": runtime.store,
             "on_signed_url": partial(cache_tool_preview, workspace_id=self.workspace_id),
             "direct_mcp": self.direct_mcp,
             "project": self.project,
@@ -213,7 +238,7 @@ class AgentInputs:
         }
 
     def claude_code_launcher(
-        self, sandbox: PTCSandbox, admitted: Admitted, queue: CliQueue | None = None, *,
+        self, sandbox: Sandbox, admitted: Admitted, queue: CliQueue | None = None, *,
         slot_wait_s: float | None = None,
     ) -> Launcher:
         """Where a Claude Code CLI runs, a turn's or a subagent's, and the token

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
-import { renderWithProviders } from '@/test/utils';
+import { createTestQueryClient, renderWithProviders } from '@/test/utils';
+import { queryKeys } from '@/lib/queryKeys';
 import ThumbDownModal from '../ThumbDownModal';
 
 const state = vi.hoisted(() => ({ reports: undefined as boolean | undefined }));
@@ -37,5 +38,25 @@ describe('ThumbDownModal: what it says about where the rating goes', () => {
     expect(screen.getByText(/The messages in it are not shared/)).toBeInTheDocument();
     expect(screen.queryByText(/ask for a human review/)).not.toBeInTheDocument();
     expect(screen.queryByText('Request human review')).not.toBeInTheDocument();
+  });
+});
+
+describe('ThumbDownModal: the reasons it offers', () => {
+  function openFor(packs: string[]) {
+    state.reports = undefined;
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(queryKeys.features.list(), { features: [], packs });
+    renderWithProviders(<ThumbDownModal isOpen onSubmit={vi.fn()} onCancel={vi.fn()} />, { queryClient });
+  }
+
+  it("offers a pack's reason where the server runs the pack", () => {
+    openFor(['finance']);
+    expect(screen.getByRole('button', { name: 'Wrong ticker or company' })).toBeInTheDocument();
+  });
+
+  it("leaves a pack's reason out where the server does not run the pack, and keeps base's", () => {
+    openFor([]);
+    expect(screen.queryByRole('button', { name: 'Wrong ticker or company' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Outdated information' })).toBeInTheDocument();
   });
 });

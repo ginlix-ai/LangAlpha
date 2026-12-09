@@ -49,7 +49,7 @@ def _thread_row(
         "conversation_thread_id": thread_id or str(uuid.uuid4()),
         "workspace_id": workspace_id or str(uuid.uuid4()),
         "current_status": status,
-        "msg_type": "ptc",
+        "msg_type": "agent",
         "thread_index": 0,
         "title": title,
         "is_shared": False,
@@ -70,7 +70,7 @@ def _query_row(query_id=None, thread_id="t-1", turn_index=0, **overrides):
         "conversation_thread_id": thread_id,
         "turn_index": turn_index,
         "content": "Hello",
-        "type": "ptc",
+        "type": "initial",
         "feedback_action": None,
         "metadata": {},
         "created_at": now,
@@ -114,7 +114,7 @@ async def test_create_thread(mock_db_connection, mock_cursor):
         conversation_thread_id="t-1",
         workspace_id="ws-1",
         current_status="in_progress",
-        msg_type="ptc",
+        msg_type="agent",
     )
 
     assert result["conversation_thread_id"] == "t-1"
@@ -181,13 +181,13 @@ async def test_create_thread_binds_the_switch_with_its_workspace(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("named", "stored"),
-    [({}, "ptc"), ({"msg_type": "flash"}, "flash")],
+    [({}, "agent"), ({"msg_type": "flash"}, "flash")],
     ids=["omitted", "named"],
 )
 async def test_create_thread_stamps_the_full_agent_unless_told_otherwise(
     mock_db_connection, mock_cursor, named, stored
 ):
-    """No caller names the producer any more; the insert still writes 'ptc'."""
+    """No caller names the producer; the insert writes 'agent'."""
     from src.server.database.conversation import create_thread
 
     mock_cursor.fetchone.side_effect = [_thread_row()]
@@ -227,7 +227,7 @@ async def test_a_thread_a_turn_creates_is_the_full_agents(
 
     assert created is True
     values = _insert_values(*mock_cursor.execute.call_args_list[-1].args)
-    assert values["msg_type"] == "ptc"
+    assert values["msg_type"] == "agent"
 
 
 @pytest.mark.asyncio
@@ -622,7 +622,7 @@ async def test_create_query_idempotent(mock_db_connection, mock_cursor):
         conversation_thread_id="t-1",
         turn_index=0,
         content="Hello",
-        query_type="ptc",
+        query_type="initial",
     )
 
     assert result["conversation_query_id"] == "q-1"

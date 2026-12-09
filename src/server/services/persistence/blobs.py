@@ -12,7 +12,7 @@ import mimetypes
 from dataclasses import dataclass
 from typing import Any
 
-from ptc_agent.core.paths import WorkspaceLayout
+from harness.core.paths import WorkspaceLayout
 from src.server.database.blob_keys import (
     BLOB_CONTENT_TYPE,
     RELAY_MAX_BYTES,
@@ -64,6 +64,9 @@ from src.utils.storage import (
 # unboundedly; INPROCESS_MAX_INFLIGHT_BYTES bounds what those files weigh, which
 # is the bound that matters now that the direct path caps no file.
 RELAY_CONCURRENCY = 8
+# How long a failed pack waits to remove the chunks it staged; the next pack
+# op sweeps them by age.
+_CHUNK_UNLINK_WAIT_S = 30.0
 
 
 def _entry_abs_path(entry: ScanEntry, layout: Layout) -> str:
@@ -719,8 +722,20 @@ async def _persist_packed(
         except (Exception, asyncio.CancelledError):
             # No later pack will release this run's chunks, or the previous
             # run's when this pack failed before releasing them. A client
-            # dropping or a shutdown cancels a backup the same way.
-            await asyncio.shield(_unlink_chunks(sandbox, staged, workspace_id, machine))
+            # dropping or a shutdown cancels a backup the same way. Waited on
+            # only briefly: a sandbox that does not answer would hold a cut
+            # backup, and the stop behind it, past its own deadline, and the
+            # pack's age sweep takes what is left.
+            try:
+                async with asyncio.timeout(_CHUNK_UNLINK_WAIT_S):
+                    await asyncio.shield(
+                        _unlink_chunks(sandbox, staged, workspace_id, machine)
+                    )
+            except TimeoutError:
+                logger.warning(
+                    f"Left staged pack chunks for workspace {workspace_id}: "
+                    f"the sandbox did not answer within {_CHUNK_UNLINK_WAIT_S:g}s"
+                )
             raise
         available = {r["blob_sha256"] for r in chunk_rows}
         stranded = [c["path"] for c in chunks if c["sha256"] not in available]

@@ -3,7 +3,7 @@
 Workspace-scoped endpoints for reading and clearing the chart layers the
 agent's code published. A chart instance is ``(workspace_id, chart_id)`` where
 ``chart_id = "{SYMBOL}:{timeframe}"`` — persisted durably in Postgres (see
-``src/server/database/chart_annotation.py``). The paths keep their first name,
+``src/packs/finance/database/chart_annotation.py``). The paths keep their first name,
 from the per-drawing annotations layers replaced.
 
 Writes happen through the agent only — this router reads and deletes.
@@ -19,7 +19,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import BaseModel
 
-from src.server.database.chart_annotation import clear_chart, list_charts, remove_layers
+from src.packs.finance.database.chart_annotation import clear_chart, list_charts, remove_layers
 from src.server.models.chart_layer import make_chart_id
 from src.server.database.workspace import get_workspace as db_get_workspace
 from src.server.dependencies.principal import DataReadUserId

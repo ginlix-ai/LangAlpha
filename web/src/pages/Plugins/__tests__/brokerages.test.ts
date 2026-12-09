@@ -58,6 +58,8 @@ describe('brokerageForUrl', () => {
     // same vendor host is still that vendor.
     ['https://agent.robinhood.com/mcp/other', 'robinhood'],
     ['https://AGENT.RobinHood.com/mcp/trading', 'robinhood'],
+    // The same host as a resolver looks it up, which is how the server matches it.
+    ['https://agent.robinhood.com./mcp/trading', 'robinhood'],
     ['https://api.ibkr.com/v1/api/mcp-public', 'ibkr'],
   ])('%s → %s', (url, name) => {
     expect(brokerageForUrl(url, all)?.name).toBe(name);

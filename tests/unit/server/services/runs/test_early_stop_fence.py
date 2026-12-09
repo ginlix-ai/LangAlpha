@@ -259,7 +259,7 @@ async def test_the_handle_owns_the_guard_until_finalize_takes_it_over():
             new=AsyncMock(),
         ),
         patch(
-            "src.server.services.thread_lifecycle_feed.publish_run_started",
+            "src.server.services.runs.user_feed.publish_run_started",
             new=AsyncMock(),
         ),
     ):
@@ -318,7 +318,7 @@ async def test_a_disconnect_during_the_start_announcements_leaves_the_run_to_the
             new=AsyncMock(side_effect=asyncio.CancelledError),
         ),
         patch(
-            "src.server.services.thread_lifecycle_feed.publish_run_started",
+            "src.server.services.runs.user_feed.publish_run_started",
             new=AsyncMock(),
         ),
         pytest.raises(asyncio.CancelledError),

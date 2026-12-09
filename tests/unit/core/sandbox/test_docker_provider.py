@@ -28,23 +28,24 @@ import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     DockerConfig,
     ResourceTier,
 )
-from ptc_agent.core.sandbox._shared import TOOLSET_SOURCE_DIR, package_files
-from ptc_agent.core.sandbox.providers import _docker_image as docker_image
-from ptc_agent.core.sandbox.providers import docker as docker_provider
-from ptc_agent.core.sandbox.providers._tiers import parse_memory
-from ptc_agent.core.sandbox.providers.docker import (
+from harness.core.sandbox._shared import TOOLSET_SOURCE_DIR, package_files
+from harness.core.sandbox.providers import _docker_image as docker_image
+from harness.core.sandbox.providers import docker as docker_provider
+from harness.core.sandbox.providers._tiers import parse_memory
+from harness.core.sandbox.providers.docker import (
     DockerProvider,
     DockerRuntime,
     _DOCKER_STATE_MAP,
     _parse_proxy_port_range,
 )
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.runtime import (
     ExecResult,
     RuntimeState,
     SandboxTransientError,
@@ -202,7 +203,7 @@ class TestDockerRuntimeProperties:
         """So a stop of it counts as done, not refused."""
         from aiodocker.exceptions import DockerError
 
-        from ptc_agent.core.sandbox.runtime import SandboxGoneError
+        from harness.core.sandbox.runtime import SandboxGoneError
 
         container.stop = AsyncMock(side_effect=DockerError(404, {"message": "No such container"}))
         container.show = AsyncMock(side_effect=DockerError(404, {"message": "No such container"}))
@@ -323,6 +324,19 @@ class TestDockerRuntimeLifecycle:
         container.delete.assert_called_once_with(force=True)
 
     @pytest.mark.asyncio
+    async def test_a_stop_the_daemon_never_answers_times_out(
+        self, runtime, container, monkeypatch
+    ):
+        monkeypatch.setattr(docker_provider, "_STOP_MARGIN_S", 0.01)
+
+        async def never(**_):
+            await asyncio.Event().wait()
+
+        container.stop = AsyncMock(side_effect=never)
+        with pytest.raises(TimeoutError):
+            await runtime.stop(timeout=0)
+
+    @pytest.mark.asyncio
     async def test_delete_ignores_stop_error(self, runtime, container):
         """delete() should still force-remove even if stop() fails."""
         container.stop.side_effect = Exception("already stopped")
@@ -347,6 +361,20 @@ class TestDockerRuntimeLifecycle:
         container.show = AsyncMock(return_value={"State": {"Status": "something_weird"}})
         state = await runtime.get_state()
         assert state == RuntimeState.ERROR
+
+
+@pytest.mark.asyncio
+async def test_the_client_bounds_connect_and_reads_but_not_whole_requests():
+    """A request with no limit hangs forever on a daemon that went quiet; a
+    total would cut off a big archive transfer, and aiohttp's ``connect`` would
+    also cut the calls waiting for a pooled connection behind many execs."""
+    import aiohttp
+
+    with patch("aiodocker.Docker") as docker_cls:
+        await DockerProvider(DockerConfig())._get_client()
+    assert docker_cls.call_args.kwargs["timeout"] == aiohttp.ClientTimeout(
+        total=None, connect=None, sock_connect=10, sock_read=300
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -412,12 +440,50 @@ class TestDockerRuntimeExec:
 
     @pytest.mark.asyncio
     async def test_exec_timeout_returns_error(self, runtime, container):
-        import asyncio
+        """A command that runs to its own limit answers as one that failed."""
+        exec_mock = _make_exec_mock()
 
-        container.exec = AsyncMock(side_effect=asyncio.TimeoutError())
-        result = await runtime.exec("sleep 999")
+        async def never():
+            await asyncio.Event().wait()
+
+        exec_mock.start.return_value.__aenter__.return_value.read_out = AsyncMock(
+            side_effect=never
+        )
+        container.exec = AsyncMock(return_value=exec_mock)
+        result = await runtime.exec("sleep 999", timeout=0.05)
         assert result.exit_code == -1
         assert result.stderr == "timeout"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error",
+        [
+            pytest.param(asyncio.TimeoutError(), id="client-timeout"),
+            pytest.param(ConnectionRefusedError("refused"), id="socket"),
+        ],
+    )
+    async def test_a_request_that_never_reached_the_daemon_is_raised(
+        self, runtime, container, error
+    ):
+        """Said of no command, so it is raised to be retried as transient
+        rather than read as a command that failed."""
+        container.exec = AsyncMock(side_effect=error)
+        with pytest.raises(type(error)) as caught:
+            await runtime.exec("echo hi")
+        assert DockerProvider(DockerConfig()).is_transient_error(caught.value)
+
+    @pytest.mark.asyncio
+    async def test_a_lost_daemon_connection_mid_read_is_raised(self, runtime, container):
+        import aiohttp
+
+        exec_mock = _make_exec_mock()
+        exec_mock.start.return_value.__aenter__.return_value.read_out = AsyncMock(
+            side_effect=aiohttp.ServerDisconnectedError()
+        )
+        container.exec = AsyncMock(return_value=exec_mock)
+        with pytest.raises(aiohttp.ServerDisconnectedError) as caught:
+            await runtime.exec("echo hi", timeout=5)
+        assert DockerProvider(DockerConfig()).is_transient_error(caught.value)
 
     @pytest.mark.asyncio
     async def test_exec_container_gone_raises_transient(self, runtime, container):
@@ -574,6 +640,16 @@ class TestDockerRuntimeDownload:
         with pytest.raises(FileNotFoundError):
             await runtime.download_file("/home/workspace/missing.txt")
 
+    @pytest.mark.asyncio
+    async def test_a_download_the_daemon_did_not_answer_is_not_a_missing_file(
+        self, runtime, container
+    ):
+        import aiohttp
+
+        container.exec = AsyncMock(side_effect=aiohttp.ServerTimeoutError("read timed out"))
+        with pytest.raises(aiohttp.ServerTimeoutError):
+            await runtime.download_file("/home/workspace/file.txt")
+
 
 # ---------------------------------------------------------------------------
 # DockerRuntime — bind-mount upload/download
@@ -669,6 +745,20 @@ class TestDockerProvider:
         mock_client.containers.create.assert_called_once()
 
     @pytest.mark.asyncio
+    async def test_a_lost_daemon_during_the_mcp_install_still_returns_the_runtime(
+        self, provider, monkeypatch
+    ):
+        """The install is optional, and the runtime is the only owner left of
+        the container it started."""
+
+        async def lost(self, command, **kwargs):
+            raise aiohttp.ServerDisconnectedError()
+
+        monkeypatch.setattr(DockerRuntime, "exec", lost)
+        runtime = await provider.create(mcp_packages=["some-mcp"])
+        assert isinstance(runtime, DockerRuntime)
+
+    @pytest.mark.asyncio
     async def test_ensure_image_builds_with_aiodocker_tar_stream(
         self, provider, mock_client, tmp_path, monkeypatch
     ):
@@ -693,7 +783,7 @@ class TestDockerProvider:
             names = tar.getnames()
         assert names[0] == "Dockerfile.sandbox"
         assert names[1:] == [
-            f"src/ptc_agent/core/sandbox/toolset_runtime/{path.name}"
+            f"src/harness/core/sandbox/toolset_runtime/{path.name}"
             for path in package_files(TOOLSET_SOURCE_DIR)
         ]
         assert build_kwargs["path_dockerfile"] == "Dockerfile.sandbox"
@@ -814,6 +904,32 @@ class TestDockerProvider:
         assert "no result within" in await docker_image.pull_image(
             mock_client, registry_provider._config.image
         )
+
+    @pytest.mark.asyncio
+    async def test_a_build_that_stalls_is_bounded(
+        self, registry_provider, mock_client, monkeypatch
+    ):
+        monkeypatch.setattr(docker_image, "IMAGE_BUILD_TIMEOUT_S", 0.01)
+
+        async def build(**kwargs):
+            await asyncio.sleep(30)
+            yield {"stream": "never"}
+
+        mock_client.images.build = build
+        with pytest.raises(RuntimeError, match="did not build within"):
+            await docker_image.build_image(mock_client, registry_provider._config.image)
+
+    @pytest.mark.asyncio
+    async def test_a_connect_timeout_is_not_read_as_a_build_that_ran_out(
+        self, registry_provider, mock_client
+    ):
+        async def build(**kwargs):
+            raise TimeoutError()
+            yield {}
+
+        mock_client.images.build = build
+        with pytest.raises(RuntimeError, match="Failed to build"):
+            await docker_image.build_image(mock_client, registry_provider._config.image)
 
     @pytest.mark.parametrize(
         ("image", "named", "versioned"),
@@ -979,7 +1095,7 @@ class TestDockerProvider:
     @pytest.mark.asyncio
     async def test_get_container_not_found_raises(self, provider, mock_client):
         from aiodocker.exceptions import DockerError
-        from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxFailureKind
+        from harness.core.sandbox.runtime import SandboxGoneError, SandboxFailureKind
 
         mock_client.containers.get = AsyncMock(side_effect=DockerError(404, {"message": "missing"}))
         with pytest.raises(SandboxGoneError) as error:
@@ -990,7 +1106,7 @@ class TestDockerProvider:
     @pytest.mark.parametrize("status", [403, 500])
     async def test_get_error_does_not_authorize_replacement(self, provider, mock_client, status):
         from aiodocker.exceptions import DockerError
-        from ptc_agent.core.sandbox.runtime import SandboxFailureKind
+        from harness.core.sandbox.runtime import SandboxFailureKind
 
         error = DockerError(status, {"message": "unavailable"})
         mock_client.containers.get = AsyncMock(side_effect=error)
@@ -1047,6 +1163,10 @@ class TestDockerProviderTransientErrors:
 
     def test_timeout(self, provider):
         assert provider.is_transient_error(Exception("timeout"))
+
+    def test_transient_by_type_with_no_message(self, provider):
+        assert provider.is_transient_error(TimeoutError())
+        assert provider.is_transient_error(ConnectionResetError())
 
     def test_non_transient_value_error(self, provider):
         assert not provider.is_transient_error(ValueError("bad argument"))
@@ -1248,19 +1368,19 @@ class TestDockerRuntimePreviewUrl:
 
     @pytest.mark.asyncio
     async def test_socat_exec_command(self, runtime):
-        """Verify the exec calls include fuser kill, socat start, and fuser check."""
+        """Verify the exec calls include the stale-forwarder kill, socat start, and fuser check."""
         runtime._container.exec = AsyncMock(
             return_value=_make_exec_mock(output="12345\n")
         )
         await runtime.get_preview_url(8080)
-        # Collect all exec commands (write proxy script, fuser -k, socat nohup, fuser check)
+        # Collect all exec commands (write proxy script, pkill, socat nohup, fuser check)
         all_cmds = []
         for call in runtime._container.exec.call_args_list:
             cmd = call[1].get("cmd", call[0][0] if call[0] else None)
             cmd_str = cmd[-1] if isinstance(cmd, list) else str(cmd)
             all_cmds.append(cmd_str)
-        # Should have: base64 write, fuser -k, socat nohup, fuser verify
-        assert any("fuser -k" in c and "13000" in c for c in all_cmds)
+        # Should have: base64 write, pkill, socat nohup, fuser verify
+        assert any("pkill" in c and "TCP-LISTE[N]:13000," in c for c in all_cmds)
         assert any("socat" in c and "13000" in c and "8080" in c for c in all_cmds)
         assert any("fuser" in c and "13000" in c and "-k" not in c for c in all_cmds)
 
@@ -1275,8 +1395,8 @@ class TestDockerRuntimePreviewUrl:
             return _make_exec_mock(output="12345\n")
         runtime._container.exec = AsyncMock(side_effect=capture_exec)
         await runtime.get_preview_url(8080)
-        # fuser -k must come before the socat nohup
-        kill_idx = next(i for i, c in enumerate(exec_calls) if "fuser -k" in c)
+        # The kill must come before the socat nohup
+        kill_idx = next(i for i, c in enumerate(exec_calls) if "pkill" in c)
         socat_idx = next(i for i, c in enumerate(exec_calls) if "socat" in c)
         assert kill_idx < socat_idx
 
@@ -1307,6 +1427,71 @@ class TestDockerRuntimePreviewUrl:
         # Port should be released for retry
         assert 8080 not in runtime._port_map
         assert 13000 not in runtime._forwarder_pids
+
+    @pytest.mark.asyncio
+    async def test_a_cancelled_allocation_sets_the_forwarder_up_on_retry(
+        self, runtime
+    ):
+        """A setup cut by its deadline leaves no reservation, so the retry
+        starts a forwarder instead of handing back a port nothing listens on."""
+        import asyncio
+
+        started = asyncio.Event()
+
+        async def _hang(*_a, **_k):
+            started.set()
+            await asyncio.Event().wait()
+
+        runtime._container.exec = AsyncMock(side_effect=_hang)
+        task = asyncio.create_task(runtime.get_preview_url(8080))
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert 8080 not in runtime._port_map
+        assert 13000 not in runtime._forwarder_pids
+
+        runtime._container.exec = AsyncMock(
+            return_value=_make_exec_mock(output="12345\n")
+        )
+        info = await runtime.get_preview_url(8080)
+        assert info.url == "http://localhost:13000"
+        commands = [str(c) for c in runtime._container.exec.call_args_list]
+        assert any("socat" in c for c in commands)
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_after_a_start_leaves_the_newer_reservation(
+        self, runtime, container
+    ):
+        """A start mid-setup resets the maps, and a newer setup for the same
+        target takes the same port and is itself still pending. Cancelling the
+        old one stays a cancel and leaves the newer reservation alone."""
+        import asyncio
+
+        started = asyncio.Event()
+
+        async def _hang(*_a, **_k):
+            started.set()
+            await asyncio.Event().wait()
+
+        runtime._container.exec = AsyncMock(side_effect=_hang)
+        old = asyncio.create_task(runtime._allocate_proxy_port(8080))
+        await started.wait()
+        container.show = AsyncMock(return_value={"NetworkSettings": {"Ports": {}}})
+        await runtime.start()
+        started.clear()
+        newer = asyncio.create_task(runtime._allocate_proxy_port(8080))
+        await started.wait()
+        assert runtime._port_map == {8080: 13000}
+
+        old.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await old
+        assert runtime._port_map == {8080: 13000}
+        assert runtime._forwarder_pids == {13000: ""}
+        newer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await newer
 
 
 # ---------------------------------------------------------------------------

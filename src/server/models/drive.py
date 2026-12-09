@@ -14,11 +14,24 @@ class _Read(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class ModifiedByOut(_Read):
-    kind: Literal["person", "agent", "system"]
+class PersonOut(_Read):
     user_id: str
+    #: Whether the person is the caller, so a client says "You" without
+    #: knowing who it is signed in as.
+    yours: bool = False
+    #: Their name, null where none is known.
+    user_name: str | None = None
+
+
+class ModifiedByOut(PersonOut):
+    """The person is the one the agent acted for, for an agent's change."""
+
+    kind: Literal["person", "agent", "system"]
     agent: str | None
     via: str
+    #: Null on a colleague's change unless the caller may see the thread
+    #: (only answers that read titles tell, so folder listings and the
+    #: changes feed leave it null).
     thread_id: str | None
     #: The thread's title, where the caller may see the thread; null for a
     #: thread they may not, one gone, or none. Filled on a single entry, the
@@ -62,6 +75,7 @@ class EntryOut(_Read):
 
 
 class VersionActorOut(ModifiedByOut):
+    #: This and ``workspace_id`` are null on a colleague's change.
     run_id: str | None
     workspace_id: str | None
 
@@ -97,11 +111,24 @@ class UsageOut(_Read):
     max_file_bytes: int
     #: The largest file an upload in parts carries.
     max_upload_bytes: int
+    #: A team's or organization's space: live bytes across the
+    #: organization's spaces, against ``max_bytes``, the organization's
+    #: allowance. Null for a space with an allowance of its own.
+    pool_bytes: int | None = None
 
 
 class SpaceOut(_Read):
     id: str
     kind: Literal["personal", "team", "org"]
+    #: The team's or organization's name; null for a personal space.
+    name: str | None
+    #: The path segment the space appears as on a computer, and a name that
+    #: opens it in place of ``id``: ``personal``, ``org`` or ``team-<slug>``.
+    folder: str
+    #: Whether the caller may delete here for good (empty the trash, delete
+    #: one item from it, clear a file's earlier versions): their own space,
+    #: or a team they are an admin of.
+    manager: bool = False
     created_at: datetime
     usage: UsageOut
     #: The space's current change cursor, for ``changes?since=``.
@@ -124,6 +151,9 @@ class TrashItemOut(_Read):
     entries: int
     deleted_at: datetime
     deleted_by: str | None
+    #: Who deleted it, as ``modified_by`` names a person; null when
+    #: ``deleted_by`` is.
+    deleter: PersonOut | None = None
 
 
 class TrashOut(_Read):

@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any
 
-from ptc_agent.core.paths import (
+from harness.core.paths import (
     BACKUP_EXCLUDE_DIRS,
     HIDDEN_DIR_NAMES,
     OS_LITTER_BASENAMES,
@@ -35,15 +35,15 @@ from ptc_agent.core.paths import (
     SandboxLayout,
     WorkspaceLayout,
 )
-from ptc_agent.core.path_fold import BACKUP_EXCLUDE_AGENT_SUBDIRS
-from ptc_agent.core.sandbox._shared import (
+from harness.core.path_fold import BACKUP_EXCLUDE_AGENT_SUBDIRS
+from harness.core.sandbox._shared import (
     _TRANSFER_RUNTIME_SOURCE,
     TRANSFER_RUNTIME_SANDBOX_NAME,
 )
-from ptc_agent.core.sandbox.wsfiles_transfer_runtime import RESULT_MARKER
-from ptc_agent.core.sandbox.providers import MACHINE_KINDS
-from ptc_agent.core.sandbox.retry import RetryPolicy
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.wsfiles_transfer_runtime import RESULT_MARKER
+from harness.core.sandbox.providers import MACHINE_KINDS
+from harness.core.sandbox.retry import RetryPolicy
+from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.database.blob_keys import INLINE_MAX_BYTES, RELAY_MAX_BYTES
 from src.utils.storage import get_blob_transfer_mode
 
@@ -237,7 +237,7 @@ SINGLE_PUT_MAX_BYTES = 5 * 1024**3
 
 
 def _provider(sandbox: Any) -> str | None:
-    # PTCSandbox holds the whole CoreConfig; the provider name is on its
+    # Sandbox holds the whole CoreConfig; the provider name is on its
     # sandbox section. Anything else (a mock, a foreign runtime) reads as
     # an unknown provider.
     config = getattr(sandbox, "config", None)
@@ -590,9 +590,7 @@ async def _upload_runtime(sandbox: Any) -> None:
     """
     script = _script_path(sandbox)
     source = _TRANSFER_RUNTIME_SOURCE.read_bytes()
-    await sandbox._runtime_call(
-        sandbox.runtime.upload_file, source, script, retry_policy=RetryPolicy.SAFE
-    )
+    await sandbox._upload_call(source, script, retry_policy=RetryPolicy.SAFE)
     logger.info(f"Uploaded the file transfer runtime to {script}")
 
 
@@ -661,13 +659,9 @@ async def run_transfer_op(
         if len(encoded) <= INLINE_SPEC_LIMIT:
             cmd = f"python3 {shlex.quote(script)} {op} --spec-b64 {encoded}"
         else:
-            await sandbox._runtime_call(
-                runtime.upload_file, payload, in_path, retry_policy=RetryPolicy.SAFE
-            )
+            await sandbox._upload_call(payload, in_path, retry_policy=RetryPolicy.SAFE)
             cmd = f"python3 {shlex.quote(script)} {op} {shlex.quote(in_path)}"
-        return await sandbox._runtime_call(
-            runtime.exec, cmd, timeout_s, retry_policy=RetryPolicy.SAFE
-        )
+        return await sandbox._exec_call(cmd, timeout_s, retry_policy=RetryPolicy.SAFE)
 
     def stale(out: Any) -> bool:
         if out is None:

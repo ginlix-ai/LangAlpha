@@ -7,7 +7,7 @@ import { ChevronRight, MoreHorizontal, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { recordEnd, useDriveRecord, useDriveVersions } from '@/hooks/useDrive';
-import ConfirmDialog from '@/pages/Dashboard/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { chatTime, dayRangeEnds, formatBytes, formatTimestamp, formatUnitList, integer } from '@/lib/format';
@@ -16,7 +16,7 @@ import { useDriveContext } from '../driveContext';
 import { loadFailedLine } from '../driveRefusal';
 import { memoState, pinnedSeq, revisedSince } from '../memoMarks';
 import { changeStats, recordRows } from '../recordRows';
-import { whoLabel } from '../who';
+import { isViewer, whoLabel } from '../who';
 import { ICON_BUTTON } from './PaneFrame';
 import { Actor, ActorGlyph, ActorSentence } from './Actor';
 import { PaneProblem } from './PaneProblem';
@@ -171,7 +171,8 @@ function VersionRow({ entry, v, onPick }: { entry: DriveEntry; v: DriveRecordVer
       </span>
       {v.note
         ? <span className="drive-record-note">{v.note}</span>
-        : v.actor.kind === 'person' && <AddWhy entry={entry} seq={v.seq} />}
+        // Why is said by who made it: in a space others share, not for someone else's version.
+        : isViewer(v.actor) && <AddWhy entry={entry} seq={v.seq} />}
     </li>
   );
 }
@@ -299,20 +300,20 @@ function EventRow({ e }: { e: DriveRecordEvent }) {
 function RecordMenu({ entry }: { entry: DriveEntry }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const { space, actions } = useDriveContext();
+  const { here, actions } = useDriveContext();
   // Held from when the dialog opened, so a refetch while it is open cannot
   // move the cutoff the person agreed to or the numbers they read; kept past
   // close so the text holds through the closing animation.
   const [held, setHeld] = useState<{ shown: DriveClearShown; older: number; bytes: number; keptFinal: number | null } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const sending = useRef(false);
-  const listing = useDriveVersions(space, entry.id);
+  const listing = useDriveVersions(here.ref, entry.id);
   // What a clear drops is the server's to count, by the rule the clear runs.
   // The count, the head and the pinned final are read off that one answer,
   // and the clear is bound to them: a save or a status change landing since
   // is never part of what the person agreed to.
   const older = listing.data?.clearable ?? 0;
-  if (!confirming && (!listing.data || older === 0)) return null;
+  if (!confirming && (!here.manages || !listing.data || older === 0)) return null;
   const ask = () => {
     if (!listing.data) return;
     const head = listing.data.versions[0]?.seq ?? null;
@@ -378,7 +379,7 @@ export function MemoRecord({ entry, onPick }: {
   onPick: (v: DriveVersion) => void;
 }) {
   const { t } = useTranslation();
-  const { space } = useDriveContext();
+  const { here: { ref: space } } = useDriveContext();
   const record = useDriveRecord(space, entry.id);
   const pages = record.data?.pages ?? [];
   const items = pages.flatMap((p) => p.items);

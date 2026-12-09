@@ -1,4 +1,4 @@
-import { ANCHOR_OFFSET_PX, composerHeight, resolveScrollContent } from '../../utils/scrollDom';
+import { ANCHOR_OFFSET_PX, composerHeight, lastMatch, resolveScrollContent } from '../../utils/scrollDom';
 import type { StreamFollow } from './streamFollow';
 
 // How long a send waits for its message to render before it stops pinning:
@@ -18,12 +18,7 @@ const USER_BUBBLE = '[data-message-role="user"][data-message-id]';
 // the last user bubble would read as the turn before's.
 const TURN_OPENER = `${USER_BUBBLE}, [data-wakeup], [data-market-alert]`;
 
-function last(c: HTMLElement, selector: string): HTMLElement | null {
-  const all = c.querySelectorAll<HTMLElement>(selector);
-  return all.length ? all[all.length - 1] : null;
-}
-
-const lastUserBubble = (c: HTMLElement) => last(c, USER_BUBBLE);
+const lastUserBubble = (c: HTMLElement) => lastMatch(c, USER_BUBBLE);
 
 /** scrollTop that pins the reader's message `el`: its top just under the
  *  viewport top, or, for a message taller than half of what the composer
@@ -65,7 +60,7 @@ interface Turn {
  *  way carries on to it rather than stopping short. */
 function pinnedMessage(c: HTMLElement, turn: Turn): HTMLElement | null {
   if (turn.el?.isConnected) return turn.el;
-  const found = turn.restart ? last(c, TURN_OPENER) : lastUserBubble(c);
+  const found = turn.restart ? lastMatch(c, TURN_OPENER) : lastUserBubble(c);
   if (found && (turn.el || turn.restart || found.dataset.messageId !== turn.before)) turn.el = found;
   return turn.el?.isConnected ? turn.el : null;
 }
@@ -82,15 +77,19 @@ function pinnedMessage(c: HTMLElement, turn: Turn): HTMLElement | null {
  * leaves the bottom where it was, since layout holds the min-height before any
  * observer could. The wrapper sits outside what the observer watches, so
  * setting it from the observer is not a resize loop. Once the reply outgrows
- * the floor it is under the transcript's own end, and the glide follows the
- * tail; it stays there, so what the reply loses later can take the view no
- * higher than the pin. The floor lasts until the next send, a scroll of the
+ * the floor it is under the transcript's own end: the follow lets go of a
+ * reader who stays put, and its glide carries one who follows. The floor
+ * stays there, so what the reply loses later can take the view no higher than
+ * the pin. The floor lasts until the next send, a scroll of the
  * reader's, a thread switch or a reload, so a reply that never outgrows it
  * keeps the room under it until then.
  */
 export interface TurnPin {
   /** A turn's message is pinned, or about to be once it renders. */
   readonly active: boolean;
+  /** A send whose message has not rendered yet: the view is still to be
+   *  placed on it, so where the end is says nothing about the reply. */
+  readonly waiting: boolean;
   setFloor(el: HTMLElement | null): void;
   /** A send, an edit, a regenerate or a retry, before its commit. */
   start(c: HTMLElement, restart: boolean): void;
@@ -110,7 +109,10 @@ export interface TurnPin {
   reset(): void;
 }
 
-export function createTurnPin(): TurnPin {
+/** `landed` is told when a turn's landing ends with the turn still pinned: the
+ *  view is the owner's again, and what grew under the landing has yet to be
+ *  judged. */
+export function createTurnPin(landed?: () => void): TurnPin {
   let floorEl: HTMLElement | null = null;
   // `pin` is the pinned turn's room; `hold` keeps the view's bottom from
   // receding under a reader while a send lands (a regenerate takes the old
@@ -135,6 +137,9 @@ export function createTurnPin(): TurnPin {
   return {
     get active() {
       return turn !== null;
+    },
+    get waiting() {
+      return turn !== null && !turn.launched;
     },
     setFloor(el) {
       floorEl = el;
@@ -185,7 +190,10 @@ export function createTurnPin(): TurnPin {
           const target = turn === pin ? pinnedMessage(c, pin) : null;
           return target ? pinnedTop(c, target) : null;
         },
-        () => releaseHold(c),
+        () => {
+          releaseHold(c);
+          if (turn === pin) landed?.();
+        },
       );
     },
     yieldFloor(c) {

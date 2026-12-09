@@ -7,7 +7,7 @@
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, Check, StopCircle } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
-import type { PTCDispatchStatus } from '../hooks/usePTCDispatchStatus';
+import type { AnalystDispatchStatus } from '../hooks/useAnalystDispatchStatus';
 import { RunGlyph, type RunGlyphKind } from './messageList/runCard';
 
 const DANGER = 'var(--color-icon-danger)';
@@ -24,18 +24,18 @@ function ComposerGlyph({ kind }: { kind: ComposerGlyphKind }) {
 }
 
 /** A run's own status, as the composer's report-back list shows it. */
-const STATUS_LOOK: Record<PTCDispatchStatus, { labelKey: string; glyph: ComposerGlyphKind; labelColor: string }> = {
-  starting: { labelKey: 'chat.ptcCard.statusStarting', glyph: 'live', labelColor: 'var(--color-text-tertiary)' },
-  running: { labelKey: 'chat.ptcCard.statusWorking', glyph: 'live', labelColor: 'var(--color-text-tertiary)' },
-  needs_input: { labelKey: 'chat.ptcCard.statusNeedsInput', glyph: 'ring', labelColor: 'var(--color-accent-primary)' },
-  completed: { labelKey: 'chat.ptcCard.statusCompleted', glyph: 'check', labelColor: 'var(--color-text-tertiary)' },
-  failed: { labelKey: 'chat.ptcCard.statusFailed', glyph: 'alert', labelColor: DANGER },
-  stopped: { labelKey: 'chat.ptcCard.statusStopped', glyph: 'stop', labelColor: 'var(--color-text-tertiary)' },
+const STATUS_LOOK: Record<AnalystDispatchStatus, { labelKey: string; glyph: ComposerGlyphKind; labelColor: string }> = {
+  starting: { labelKey: 'chat.analystCard.statusStarting', glyph: 'live', labelColor: 'var(--color-text-tertiary)' },
+  running: { labelKey: 'chat.analystCard.statusWorking', glyph: 'live', labelColor: 'var(--color-text-tertiary)' },
+  needs_input: { labelKey: 'chat.analystCard.statusNeedsInput', glyph: 'ring', labelColor: 'var(--color-accent-primary)' },
+  completed: { labelKey: 'chat.analystCard.statusCompleted', glyph: 'check', labelColor: 'var(--color-text-tertiary)' },
+  failed: { labelKey: 'chat.analystCard.statusFailed', glyph: 'alert', labelColor: DANGER },
+  stopped: { labelKey: 'chat.analystCard.statusStopped', glyph: 'stop', labelColor: 'var(--color-text-tertiary)' },
 };
 
 /** A dispatched run's glyph alone, beside a label that names the run. The
  *  glyph is decorative, so its status word stays for a screen reader. */
-export function DispatchStatusGlyph({ status }: { status: PTCDispatchStatus }) {
+export function DispatchStatusGlyph({ status }: { status: AnalystDispatchStatus }) {
   const { t } = useTranslation();
   const ui = STATUS_LOOK[status];
   return (
@@ -71,7 +71,7 @@ function BadgeGlyph({ kind }: { kind: ComposerGlyphKind }) {
  * both lists sit on, so it cuts out of the icon rather than sitting on it.
  * Decorative: the row says the status to a screen reader itself.
  */
-export function DispatchStatusBadge({ status }: { status: PTCDispatchStatus }) {
+export function DispatchStatusBadge({ status }: { status: AnalystDispatchStatus }) {
   return (
     <span
       aria-hidden
@@ -87,7 +87,7 @@ export function DispatchStatusBadge({ status }: { status: PTCDispatchStatus }) {
 
 /** A dispatched run's status word, for a screen reader, in one live region
  *  that persists across states so each change is announced. */
-export function DispatchStatusWords({ status }: { status: PTCDispatchStatus }) {
+export function DispatchStatusWords({ status }: { status: AnalystDispatchStatus }) {
   const { t } = useTranslation();
   return <span role="status" aria-live="polite" className="sr-only">{t(STATUS_LOOK[status].labelKey)}</span>;
 }

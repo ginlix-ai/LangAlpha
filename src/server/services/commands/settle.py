@@ -4,7 +4,7 @@ the watcher's pass, every stop, and a computer that went away.
 ``decide`` judges one row against one read of its job: still running, to be
 stopped for the after-turn hour, or ended, and how. ``settle`` records an end:
 the job's MCP trace when the end will be reported and its outbox, read in
-one exec, the outbox staged, the guarded finalize that stores its layers, the job's state discarded after it, a nudge to the
+one exec, the outbox staged, the guarded finalize that stores it, the job's state discarded after it, a nudge to the
 drainer when the notice is due now, and a mirror of the computer when it is not the thread's (``mirror``). A stop is mark, kill, re-read, decide, settle, so a stopped row is
 judged on the job as its kill left it.
 
@@ -25,15 +25,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Mapping, Optional, Union
 
-from ptc_agent.agent.tools.utils import OOM_KILL_EXIT_CODE
-from ptc_agent.core.sandbox import jobs
-from ptc_agent.core.sandbox.jobs import JobState
-from ptc_agent.core.sandbox.runtime import SandboxRuntime
+from harness.agent.tools.utils import OOM_KILL_EXIT_CODE
+from harness.core.sandbox.jobs import runner as jobs
+from harness.core.sandbox.jobs.protocol import JobState
+from harness.core.sandbox.runtime import SandboxRuntime
 
 from src.server.database.runs import command_runs as cr_db
 from src.server.database.runs.command_runs import Outcome
+from src.server.services.commands import outbox as job_outbox
 from src.server.services.commands.mirror import mirror_after_end
-from src.tools.chart_annotation.layers import Staged, stage_outbox
 
 logger = logging.getLogger(__name__)
 
@@ -210,34 +210,35 @@ async def settle(
     The log stays: it is the agent's.
 
     The outbox is published as the job's call would have published it had
-    the job ended there: validated here (``stage_outbox``, which never
-    raises), and stored by the guarded finalize, in its transaction, so its
-    layers are stored once, by the settle that ends the command, with the
-    read-back and the card entries that ride its notice. A settle that loses
-    the finalize (a stopper and the watcher racing, a retry of one that
-    committed) stores nothing, so a layer deleted since never comes back.
+    the job ended there: checked here by the pack that takes it
+    (``outbox.stage``, which never raises), and stored by the guarded
+    finalize, in its transaction, so it is stored once, by the settle that
+    ends the command, with the report and the entries that ride its notice.
+    A settle that loses the finalize (a stopper and the watcher racing, a
+    retry of one that committed) stores nothing, so what was deleted since
+    never comes back.
     The live events go out after the commit, and reach only a turn whose
     own call settles it (a stop from ThreadStatus); from the watcher there
     is no stream, and the notice's card and the row are what show it."""
     found = runtime is not None and state is not GONE and state.found
     ref = jobs.JobRef.from_dict(row["job_ref"])
-    trace, staged = None, Staged()
+    trace, staged = None, None
     if found:
         trace, outbox = await jobs.read_job_end(
             runtime.exec, ref, trace=outcome.report != "none"
         )
-        staged = await stage_outbox(outbox, str(row["workspace_id"]))
+        staged = await job_outbox.stage(outbox, str(row["workspace_id"]))
     ended = await cr_db.finalize(
         row,
         outcome,
         tail=state.tail if found else None,
         trace=trace,
-        outbox=staged.command_outbox(),
+        outbox=staged,
         oom_kill_on=oom_kill_on(computer, outcome.exit_code),
     )
     if ended is None:
         return None
-    if ended.get("outbox_layers"):
+    if staged is not None and ended.get("outbox_layers"):
         staged.emit()
     if found:
         try:
@@ -255,8 +256,8 @@ def _nudge_hook_drainer() -> None:
     """Post-commit hint that a report-back was enqueued; the drainer's poll
     in every worker is what delivers it, so a failed nudge is not an error."""
     try:
-        from src.server.services.hook_outbox import HookOutboxDrainer
+        from src.server.ports.outbox import nudge
 
-        HookOutboxDrainer.get_instance().nudge()
+        nudge()
     except Exception:
         logger.debug("[COMMANDS] hook drainer nudge failed", exc_info=True)

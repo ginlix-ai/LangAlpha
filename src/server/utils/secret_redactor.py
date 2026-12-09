@@ -4,7 +4,7 @@ Used by file viewer and download endpoints to prevent API key leakage
 when agents write secrets to files in the sandbox.
 
 Resolution logic mirrors LeakDetectionMiddleware.__init__ in
-src/ptc_agent/agent/middleware/tool/leak_detection.py.
+src/harness/agent/middleware/tool/leak_detection.py.
 """
 
 import os
@@ -137,7 +137,7 @@ def scrub_outbound_text(text: str, vault_secrets: dict[str, str] | None = None) 
     of text that leaves for a third party (Sentry, LangSmith, the team's
     Slack). ``vault_secrets`` adds the values of the user the text is about
     (``get_vault_secrets_for_redaction``), which no pattern recognizes."""
-    from src.server.utils.error_sanitization import sanitize_error_text
+    from src.utils.error_text import sanitize_error_text
 
     return get_redactor().redact(sanitize_error_text(text), vault_secrets=vault_secrets)
 
@@ -180,7 +180,7 @@ async def _connector_secret_literals(user_id: str) -> dict[str, str]:
     ``looks_like_secret`` keeps ordinary config (``application/json``,
     ``LOG_LEVEL=ERROR``) from being redacted out of served files.
     """
-    from ptc_agent.core.mcp_sanitize import (
+    from harness.core.mcp_sanitize import (
         VAULT_REF_RE,
         iter_arg_credentials,
         looks_like_secret,

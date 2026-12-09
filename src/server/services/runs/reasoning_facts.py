@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 from langchain_core.messages import AIMessage
 
-from ptc_agent.agent.middleware.image_capture import IMAGE_MD_RE
+from harness.agent.middleware.image_capture import IMAGE_MD_RE
 
 
 class ReasoningDurations:

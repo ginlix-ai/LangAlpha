@@ -13,15 +13,15 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers.ssh import SSHProbe
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers.ssh import SSHProbe
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
 from src.server.models.computer import (
     ComputerReinstallRequest,
     ComputerSSHReconnectTarget,
 )
 from src.server.services import ssh_computer_repair as repair
-from src.server.services.computer_errors import ComputerRepairRefused
+from src.server.contracts.computer_errors import ComputerRepairRefused
 from src.server.services.computer_manager import _repair as manager_repair
 
 COMPUTER_ID = "11111111-1111-4111-8111-111111111111"

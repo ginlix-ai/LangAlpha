@@ -35,7 +35,7 @@ import httpx
 from src.server.services.egress.jsonrpc import tool_result
 
 if TYPE_CHECKING:
-    from src.server.utils.egress_guard import PinnedTarget
+    from src.utils.egress_guard import PinnedTarget
 
 logger = logging.getLogger(__name__)
 
@@ -283,7 +283,7 @@ def _gate() -> asyncio.Semaphore:
 
 async def _fetch_and_cache(name: str, url: str, headers: Mapping[str, str]) -> Provider | None:
     from src.server.services.egress.relay import get_relay_client
-    from src.server.utils.egress_guard import EgressBlockedError, pin_public_url
+    from src.utils.egress_guard import EgressBlockedError, pin_public_url
     from src.utils.cache.redis_cache import get_cache_client
 
     try:

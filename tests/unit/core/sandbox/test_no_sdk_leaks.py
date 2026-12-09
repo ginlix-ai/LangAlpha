@@ -12,11 +12,11 @@ from pathlib import Path
 
 # The only file allowed to import the Daytona SDK
 ALLOWED_DAYTONA_IMPORTS = {
-    "src/ptc_agent/core/sandbox/providers/daytona.py",
-    "src/ptc_agent/core/sandbox/providers/_daytona_errors.py",
-    "src/ptc_agent/core/sandbox/providers/_daytona_stream.py",
-    "src/ptc_agent/core/sandbox/providers/daytona_runtime.py",
-    "src/ptc_agent/core/sandbox/providers/daytona_secrets.py",
+    "src/harness/core/sandbox/providers/daytona.py",
+    "src/harness/core/sandbox/providers/_daytona_errors.py",
+    "src/harness/core/sandbox/providers/_daytona_stream.py",
+    "src/harness/core/sandbox/providers/daytona_runtime.py",
+    "src/harness/core/sandbox/providers/daytona_secrets.py",
 }
 
 SRC_ROOT = Path(__file__).resolve().parents[4] / "src"
@@ -89,10 +89,10 @@ def test_allowed_file_does_import_daytona() -> None:
 
 # The only files allowed to import the E2B SDK
 ALLOWED_E2B_IMPORTS = {
-    "src/ptc_agent/core/sandbox/providers/e2b.py",
-    "src/ptc_agent/core/sandbox/providers/_e2b_stream.py",
-    "src/ptc_agent/core/sandbox/providers/e2b_runtime.py",
-    "src/ptc_agent/core/sandbox/providers/e2b_secrets.py",
+    "src/harness/core/sandbox/providers/e2b.py",
+    "src/harness/core/sandbox/providers/_e2b_stream.py",
+    "src/harness/core/sandbox/providers/e2b_runtime.py",
+    "src/harness/core/sandbox/providers/e2b_secrets.py",
 }
 
 
@@ -137,10 +137,10 @@ def test_no_e2b_import_leaks() -> None:
 
 # The only files allowed to import the SSH client library
 ALLOWED_ASYNCSSH_IMPORTS = {
-    "src/ptc_agent/core/sandbox/providers/ssh.py",
-    "src/ptc_agent/core/sandbox/providers/ssh_runtime.py",
-    "src/ptc_agent/core/sandbox/providers/_ssh_transport.py",
-    "src/ptc_agent/core/sandbox/providers/_ssh_connect.py",
+    "src/harness/core/sandbox/providers/ssh.py",
+    "src/harness/core/sandbox/providers/ssh_runtime.py",
+    "src/harness/core/sandbox/providers/_ssh_transport.py",
+    "src/harness/core/sandbox/providers/_ssh_connect.py",
     # The tunnel gateway is an SSH server of its own, run beside the backend.
     "src/server/ssh_gateway/server.py",
     "src/server/ssh_gateway/admission.py",

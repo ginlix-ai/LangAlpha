@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
-from ptc_agent.core.session import Session, SessionManager
+from harness.core.session import Session, SessionManager
 
 from src.observability import (
     safe_add,
@@ -30,14 +30,16 @@ from src.server.database.workspace import (
     get_workspace_identity as db_get_workspace_identity,
 )
 
-from src.server.services.computer_errors import MachineLockTimeout
+from src.server.contracts.computer_errors import (
+    MachineLockTimeout,
+    WorkspaceNotOnComputer,
+)
 from src.server.services.computer_manager._providers import HostOutageClock
 from src.server.services.computer_manager._types import (
     ComputerBinding,
     MachineState,
     MachineTarget,
     SessionMetadata,
-    WorkspaceNotOnComputer,
     WorkspaceToolView,
     _WORKSPACE_TOOL_VIEWS_CAP,
     row_facts,
@@ -205,7 +207,10 @@ class SessionCacheMixin:
             f"Workspace {workspace_id} has no tool configuration of its own on "
             f"computer {computer_id}; the turn runs with the built-in servers only"
         )
-        return WorkspaceToolView.builtin_only(workspace_id, session)
+        machine = self._machine_if_known(computer_id)
+        return WorkspaceToolView.builtin_only(
+            workspace_id, session, machine.owner_id if machine is not None else None
+        )
 
     def _drop_session(self, computer_id: str) -> None:
         machine = self._machines.get(computer_id)
@@ -432,7 +437,7 @@ class SessionCacheMixin:
         """Evict both caches without closing resources still held by active work.
 
         Leaving SessionManager populated makes reattach skip initialization and
-        reuse the stale handle. PTCSandbox.close() closes the shared SDK HTTP client,
+        reuse the stale handle. Sandbox.close() closes the shared SDK HTTP client,
         so resources must survive until the last graph or subagent holder drops them."""
         self._cancel_mcp_discovery(computer_id)
         if self._cached_session(computer_id) is session:
@@ -448,6 +453,42 @@ class SessionCacheMixin:
                 "sandbox_id": self._session_sandbox_id(session),
             },
         )
+
+    async def _retire_stuck_session(self, computer_id: str, *, reason: str) -> None:
+        """Drop the cached session a stop gave up on (it timed out, or its
+        machine did not answer), and the reconnect or init it may still be
+        running.
+
+        Those are shielded from the callers that gave up on them, so the stop's
+        deadline does not end them; kept, the next call on this worker that
+        meets a transient error would join the one that never answered. A
+        deadline inside ``session.stop()`` has already dropped this worker's
+        cache but not ``SessionManager``'s, which would hand the half-stopped
+        session to the next acquire."""
+        session = self._cached_session(
+            computer_id
+        ) or SessionManager.get_cached_session(computer_id)
+        if session is None:
+            return
+        await self._retire_session_and_tasks(computer_id, session, reason=reason)
+
+    async def _retire_session_and_tasks(
+        self, computer_id: str, session: "Session", *, reason: str
+    ) -> None:
+        """Retire *session* and end the reconnect or init it still runs in the
+        background, leaving its sandbox where it is."""
+        await self._retire_session(computer_id, session, reason=reason)
+        if session.sandbox is None:
+            return
+        try:
+            async with asyncio.timeout(10):
+                await session.sandbox.cancel_background_tasks()
+        except Exception:
+            logger.warning(
+                "Could not end the background tasks of computer %s's retired session",
+                computer_id,
+                exc_info=True,
+            )
 
     @staticmethod
     def _session_sandbox_id(session: "Session | None") -> str | None:

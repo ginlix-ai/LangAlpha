@@ -1,28 +1,22 @@
-"""Thread CRUD: list, get, update, delete, external-id stamp, market watch."""
+"""Thread CRUD: list, get, update, delete, external-id stamp."""
 
 import asyncio
-from datetime import datetime, timezone
-from typing import Literal, Optional
-from uuid import UUID
+from typing import Optional
 
 
 from fastapi import HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 
-from src.server.database.market_targets import cancel_targets, list_thread_targets
-from src.server.services.features import user_feature_enabled
-from src.server.models.automation import MarketType
-from src.server.services.market_targets.changes import targets_changed
-from src.server.services.market_targets.listing import watch_spelling
+import src.packs as packs
 from src.server.services.wakeups import cancel as wakeups_cancel
 from src.server.services.commands.control import (
     delete_thread_ending_commands,
     request_running_stops,
 )
 from src.server.services.llm.thread_model import require_selectable_model
-from src.server.services.thread_lifecycle import project_lifecycle
-from src.server.services.thread_lifecycle_feed import (
+from src.server.contracts.thread_lifecycle import project_lifecycle
+from src.server.services.thread_feed import (
     publish_thread_archived,
     publish_thread_deleted,
     publish_thread_pinned,
@@ -49,7 +43,6 @@ from src.server.utils.api import (
     CurrentUserId,
     StampThreadAuth,
 )
-from src.utils.market_watch import get_watchlist
 from src.server.models.conversation import (
     WorkspaceThreadListItem,
     WorkspaceThreadsListResponse,
@@ -360,96 +353,6 @@ async def mark_thread_seen(
     return ThreadSeenResponse(**result)
 
 
-class MarketWatchTarget(BaseModel):
-    target_id: str
-    symbol: str
-    kind: Literal["above", "below", "pct_up", "pct_down"]
-    value: float
-    # The agent's vocabulary, not storage's: "now" is stored as "armed".
-    pct_from: Optional[Literal["previous_close", "now"]] = None
-    armed_price: Optional[float] = None
-    status: Literal["armed", "fired", "expired", "cancelled"]
-    expires_at: datetime
-    fired_at: Optional[datetime] = None
-    fired_price: Optional[float] = None
-    created_at: datetime
-
-
-class MarketWatchResponse(BaseModel):
-    thread_id: str
-    symbols: list[str]
-    targets: list[MarketWatchTarget] = Field(default_factory=list)
-
-
-class MarketWatchTargetCancelResponse(BaseModel):
-    cancelled: bool
-
-
-def _target_out(row: dict, now: datetime) -> MarketWatchTarget:
-    pct_from = row.get("pct_from")
-    status = row["status"]
-    if status == "armed" and row["expires_at"] <= now:
-        # Lapsed but not yet swept: the price monitor no longer checks it, so
-        # showing it armed would offer a cancel for a target already over.
-        status = "expired"
-    return MarketWatchTarget(
-        target_id=str(row["target_id"]),
-        # The watch list's spelling, so a target sits beside its symbol:
-        # an index stored as SPX is watched as ^GSPC.
-        symbol=watch_spelling(row["symbol"], MarketType(row.get("market") or "stock")),
-        kind=row["kind"],
-        value=row["value"],
-        pct_from="now" if pct_from == "armed" else pct_from,
-        armed_price=row.get("armed_price"),
-        status=status,
-        expires_at=row["expires_at"],
-        fired_at=row.get("fired_at"),
-        fired_price=row.get("fired_price"),
-        created_at=row["created_at"],
-    )
-
-
-@router.get("/{thread_id}/market-watch", response_model=MarketWatchResponse)
-async def get_market_watch(thread_id: str, x_user_id: ReadUserId):
-    """Current market-watch symbols and price targets for a thread: its
-    owner's, or a shared workspace's, which every member watches."""
-    await thread_access(thread_id, x_user_id)
-    if not await user_feature_enabled(x_user_id, "market_watch"):
-        return MarketWatchResponse(thread_id=thread_id, symbols=[])
-    symbols = await get_watchlist(thread_id)
-    try:
-        now = datetime.now(timezone.utc)
-        targets = [_target_out(r, now) for r in await list_thread_targets(thread_id)]
-    except Exception:
-        # The chip and the panel poll this; losing the targets for one read
-        # must not take the watch list down with them.
-        logger.warning(
-            "[MarketWatch] listing targets failed thread_id=%s", thread_id, exc_info=True
-        )
-        targets = []
-    return MarketWatchResponse(thread_id=thread_id, symbols=symbols, targets=targets)
-
-
-@router.delete(
-    "/{thread_id}/market-watch/targets/{target_id}",
-    response_model=MarketWatchTargetCancelResponse,
-)
-async def cancel_market_watch_target(
-    thread_id: str, target_id: UUID, x_user_id: CurrentUserId
-):
-    """Cancel one armed target; ``cancelled`` is False when it was not armed.
-
-    Not gated on the feature: turning market watch off must never leave an
-    owner unable to stop a target armed before. Any member of a shared
-    workspace may cancel one, as any member may stop a turn there.
-    """
-    await thread_access(thread_id, x_user_id)
-    rows = await cancel_targets(thread_id, target_id=str(target_id))
-    if rows:
-        await targets_changed(thread_id)
-    return MarketWatchTargetCancelResponse(cancelled=bool(rows))
-
-
 @router.delete("/{thread_id}", response_model=ThreadDeleteResponse)
 async def delete_thread_endpoint(
     thread_id: str, principal: WorkspaceDeletePrincipal, request: Request
@@ -459,7 +362,7 @@ async def delete_thread_endpoint(
 
     Permanently deletes the thread and all associated data due to CASCADE constraints.
     """
-    from src.server.database.order_attempts import refuse_attempts_on_thread_delete
+    from src.server.services import pending_work
     from src.server.services.thread_mutation import (
         MutationConflict,
         MutationUnavailable,
@@ -491,9 +394,9 @@ async def delete_thread_endpoint(
             await delete_thread_ending_commands(
                 thread_id,
                 # Before the delete and on its session: nothing is left that
-                # could answer or spend an order still waiting in this thread,
-                # and a refusal outliving a failed delete fails closed.
-                before_delete=lambda conn: refuse_attempts_on_thread_delete(
+                # could answer or spend work still waiting in this thread, and
+                # a refusal outliving a failed delete fails closed.
+                before_delete=lambda conn: pending_work.thread_deleted(
                     thread_id, conn=conn
                 ),
             )
@@ -502,16 +405,17 @@ async def delete_thread_endpoint(
         except MutationUnavailable as e:
             raise HTTPException(status_code=503, detail=str(e))
 
-        # Invalidate existence cache + the thread's market-watch list, so a
-        # recreated thread id can't inherit the old symbols within the TTL.
+        # Invalidate existence cache + what the packs keep per thread, so a
+        # recreated thread id can't inherit them within the TTL.
         from src.server.database.conversation import thread_exists_key
         from src.utils.cache.redis_cache import get_cache_client
-        from src.utils.market_watch import watch_key
 
         cache = get_cache_client()
         if cache.enabled and cache.client:
             try:
-                await cache.client.delete(thread_exists_key(thread_id), watch_key(thread_id))
+                await cache.client.delete(
+                    thread_exists_key(thread_id), *packs.thread_cache_keys(thread_id)
+                )
             except Exception:
                 pass
 

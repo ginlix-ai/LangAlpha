@@ -329,7 +329,8 @@ async def lock_thread(conn: Any, key: int, *, timeout_s: Optional[int] = None) -
 
 
 async def delete_checkpoints(conn: Any, thread_id: str) -> None:
-    """Remove a thread's checkpoints: a copy whose ledger half failed."""
+    """Remove every checkpoint under a thread's id, in every namespace: a
+    copy whose ledger half failed, or a thread being deleted."""
     async with conn.cursor() as cur:
         for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
             await cur.execute(f"DELETE FROM {table} WHERE thread_id = %s", (thread_id,))

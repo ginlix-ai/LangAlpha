@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
+from harness.core.paths import SandboxLayout
 from src.server.services.computer_manager import _machine_backup
 from src.server.services.computer_manager._machine_backup import MachineBackupMixin
 from src.server.services.computer_manager._sessions import SessionCacheMixin
@@ -28,7 +28,7 @@ from src.server.services.persistence.transfer import (
     ScanRules,
     SweepResult,
 )
-from src.server.services.workspace_layout import layout_from_binding
+from src.server.ports.workspace_layout import layout_from_binding
 
 COMPUTER = "comp-1"
 SANDBOX_ID = "sb-live"

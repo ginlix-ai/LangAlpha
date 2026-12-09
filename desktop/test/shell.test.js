@@ -1910,7 +1910,8 @@ describe('the bridge says what the shell can do', () => {
       'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserPage', 'onBrowserTouched',
       'onDesktopSettings', 'onMenuCommand',
       'onNotificationAction', 'onTrayRefresh', 'onUpdateState', 'openChromeSignin', 'openExternal', 'openInMain',
-      'savePdf', 'setAttention', 'setBrowserHeld', 'setDesktopSettings', 'setMenuCommands', 'setTheme', 'setTrayItems', 'showBrowser',
+      'savePdf', 'setAttention', 'setBrowserHeld', 'setDesktopSettings', 'setMenuCommands', 'setPacks', 'setTheme', 'setTrayItems',
+      'showBrowser',
     ])
   })
 

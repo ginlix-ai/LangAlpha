@@ -369,4 +369,54 @@ export async function offloadThread(threadId: string) {
   return data;
 }
 
+/** Who paid for a model call: the deployment, the user's own key, or a plan
+ *  they signed in to. `member` is another member's call in a shared thread,
+ *  whose payer and cost are theirs, so it comes with tokens only. */
+export type UsageBillingType = 'platform' | 'byok' | 'oauth' | 'member';
+
+export interface ThreadUsageModel {
+  model: string;
+  billing_type: UsageBillingType;
+  tokens: number;
+  list_value_usd: number;
+  charged_credits: number;
+}
+
+export interface ThreadUsageVendor {
+  vendor: string;
+  label: string;
+  charged_credits: number;
+  calls: { tool: string; count: number }[];
+}
+
+export interface ThreadUsageSubagent {
+  task_id: string;
+  description: string | null;
+  subagent_type: string | null;
+  tokens: number;
+  charged_credits: number;
+  billing_types: UsageBillingType[];
+}
+
+/** What the thread has used over its finished runs, subagents included. A
+ *  run in flight is counted once it settles. */
+export interface ThreadUsage {
+  /** `input` is fresh input: the cached reads and cache writes are apart. */
+  tokens: { input: number; cached: number; cache_write: number; output: number; total: number };
+  charged_credits: number;
+  /** The share of `charged_credits` the model calls took, tools and data calls apart. */
+  model_credits: number;
+  credits_per_usd: number;
+  models: ThreadUsageModel[];
+  tools: { charged_credits: number; services: { name: string; count: number }[] };
+  /** Paid data calls the agent's code made on a vendor account the deployment holds. */
+  data_calls: ThreadUsageVendor[];
+  subagents: ThreadUsageSubagent[];
+}
+
+export async function getThreadUsage(threadId: string): Promise<ThreadUsage> {
+  const { data } = await api.get<ThreadUsage>(`/api/v1/threads/${threadId}/usage`);
+  return data;
+}
+
 // --- Skills ---

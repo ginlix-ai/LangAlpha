@@ -69,11 +69,11 @@ describe('MessageContentSegments: blank text between launches', () => {
       <MessageContentSegments
         {...base}
         segments={[
-          { type: 'ptc_agent', order: 0, proposalId: 'p1' },
+          { type: 'delegate_to_analyst', order: 0, proposalId: 'p1' },
           { type: 'text', order: 1, content: ' \n\n ' },
-          { type: 'ptc_agent', order: 2, proposalId: 'p2' },
+          { type: 'delegate_to_analyst', order: 2, proposalId: 'p2' },
         ] as SegmentsProps['segments']}
-        ptcAgentProposals={{ p1: proposal('ws-a'), p2: proposal('ws-b') }}
+        analystProposals={{ p1: proposal('ws-a'), p2: proposal('ws-b') }}
       />,
     );
     expect(screen.getAllByTestId('analyst-run').map((el) => el.textContent)).toEqual(['p1,p2']);

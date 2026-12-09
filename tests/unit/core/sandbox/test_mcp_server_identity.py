@@ -10,7 +10,7 @@ because the shapes that break it are the ones no well-behaved server sends.
 
 import pytest
 
-from ptc_agent.core.sandbox import mcp_client_runtime as m
+from harness.core.sandbox import mcp_client_runtime as m
 
 
 class TestModernEra:

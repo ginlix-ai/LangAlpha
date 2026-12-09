@@ -289,10 +289,10 @@ def steer_idempotency_key(request_key: str) -> str:
 async def send_steer_now(thread_id: str, request_key: str, user_id: str) -> bool:
     """Mark the user's own queued steer Send now; false once it was read or
     settled."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
-    return await outbox_db.send_steer_now(
-        ordering_key=outbox_db.steer_ordering_key(thread_id),
+    return await steers_db.send_steer_now(
+        ordering_key=steers_db.steer_ordering_key(thread_id),
         idempotency_key=steer_idempotency_key(request_key),
         user_id=user_id,
     )
@@ -319,12 +319,12 @@ async def run_named_by_key(
     names that turn's own message rather than a copy of it.
     """
     from src.server.database.runs import lifecycle as tl_db
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     existing = await tl_db.find_run_by_request_key(request_key)
     if existing is not None:
         return KeyedRun(existing, steered=False)
-    job = await outbox_db.get_steer_job(steer_idempotency_key(request_key))
+    job = await steers_db.get_steer_job(steer_idempotency_key(request_key))
     if job is None or (except_job_id and str(job["id"]) == str(except_job_id)):
         return None
     run_id, steered = steer_job_run_id(job)
@@ -345,13 +345,13 @@ async def refuse_copy_read_as_steer(
     under START's locks.
     """
     from src.server.database.runs import lifecycle as tl_db
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
-    if not await outbox_db.steer_key_taken(
+    if not await steers_db.steer_key_taken(
         conn, request_key, except_job_id=except_job_id
     ):
         return
-    job = await outbox_db.get_steer_job(steer_idempotency_key(request_key), conn=conn)
+    job = await steers_db.get_steer_job(steer_idempotency_key(request_key), conn=conn)
     run_id, steered = steer_job_run_id(job) if job else (None, True)
     run = await tl_db.get_run_brief(conn, run_id) if run_id else None
     raise tl_db.DuplicateRequestError(
@@ -370,9 +370,9 @@ async def claim_steer_or_refuse(conn, steer_job_id: str, run_id: str) -> None:
     """Take the parked steer a server-posted turn carries, in START's
     transaction, or refuse the turn: a running turn already read it, or
     another turn took it."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
-    if not await outbox_db.claim_steer_for_turn(conn, steer_job_id, run_id):
+    if not await steers_db.claim_steer_for_turn(conn, steer_job_id, run_id):
         raise HTTPException(
             status_code=409,
             detail={

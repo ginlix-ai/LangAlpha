@@ -19,6 +19,7 @@ Revises: 017
 """
 
 from alembic import op
+from sqlalchemy import text
 
 
 revision = "018"
@@ -83,6 +84,37 @@ def upgrade() -> None:
     """)
 
 
+#: Whether a superseded attempt still has an undrained hook, which the
+#: downgrade's collapse to one row per turn would delete.
+# Asked on the head schema too, where later revisions' hook types still have
+# rows; their own downgrades (082, 090) delete those before this one runs.
+_UNDRAINED_SQL = """
+    SELECT EXISTS (
+        SELECT 1
+        FROM hook_outbox h
+        JOIN conversation_responses r ON r.conversation_response_id = h.run_id
+        JOIN conversation_responses newer
+          ON newer.conversation_thread_id = r.conversation_thread_id
+         AND newer.turn_index = r.turn_index
+         AND newer.attempt_no > r.attempt_no
+        WHERE h.status IN ('pending', 'claimed')
+          AND h.hook_type NOT IN ('wakeup', 'command_report_back', 'command_notice')
+    )
+"""
+
+
+def downgrade_refusal(bind) -> str | None:
+    """Why the database cannot go below 018, or None. ``python -m
+    src.packs.migrate`` asks it before any revision of a downgrade runs, and
+    the downgrade again under its lock."""
+    if bind.execute(text(_UNDRAINED_SQL)).scalar():
+        return (
+            "turn-lifecycle downgrade: superseded attempts have undrained outbox "
+            "jobs — drain hook_outbox first"
+        )
+    return None
+
+
 def downgrade() -> None:
     op.execute("LOCK TABLE conversation_responses IN ACCESS EXCLUSIVE MODE")
     op.execute("DROP TRIGGER IF EXISTS trg_responses_lifecycle_guard ON conversation_responses")
@@ -97,23 +129,9 @@ def downgrade() -> None:
     # CASCADE with them — is the deliberate data cost of rolling back past the
     # contract. An UNDRAINED hook (pending/claimed) is a promised external
     # effect, not history: refuse to destroy it — drain the outbox first.
-    op.execute("""
-        DO $$
-        BEGIN
-            IF EXISTS (
-                SELECT 1
-                FROM hook_outbox h
-                JOIN conversation_responses r ON r.conversation_response_id = h.run_id
-                JOIN conversation_responses newer
-                  ON newer.conversation_thread_id = r.conversation_thread_id
-                 AND newer.turn_index = r.turn_index
-                 AND newer.attempt_no > r.attempt_no
-                WHERE h.status IN ('pending', 'claimed')
-            ) THEN
-                RAISE EXCEPTION 'turn-lifecycle downgrade: superseded attempts have undrained outbox jobs — drain hook_outbox first';
-            END IF;
-        END $$;
-    """)
+    refusal = downgrade_refusal(op.get_bind())
+    if refusal:
+        raise RuntimeError(refusal)
     op.execute("""
         ALTER TABLE conversation_responses
             DROP CONSTRAINT IF EXISTS chk_responses_attempt_chain

@@ -16,10 +16,11 @@ from dataclasses import dataclass, field
 from typing import NotRequired, TypedDict
 
 from src.server.services.report_back.handoff import reserve
-from src.server.services.report_back.handoff.keys import (
+from src.server.contracts.handoff_keys import (
     RB_DONE_MAX,
+    analyst_thread_of,
     decode,
-    ptc_origin_key,
+    origin_key,
     rb_done_key,
     rb_run_key,
     watch_key,
@@ -142,7 +143,7 @@ async def _read_watch(thread_id: str) -> _Watch:
         # the shared set's TTL. Filter them out of the derivation and
         # reap them best-effort (the Lua re-checks EXISTS per member,
         # so a racing reserve is never touched).
-        origins_raw = await cache.client.mget([ptc_origin_key(m) for m in members])
+        origins_raw = await cache.client.mget([origin_key(m) for m in members])
         origins = {m: _json_dict(o) for m, o in zip(members, origins_raw)}
         orphans = [m for m, o in zip(members, origins_raw) if o is None]
         if orphans:
@@ -163,11 +164,11 @@ async def _read_watch(thread_id: str) -> _Watch:
                 )
     if not members:
         return _Watch(recent=recent)
-    # Each member's per-(dispatcher, ptc) run pointer names its summary
+    # Each member's per-(dispatcher, analyst) run pointer names its summary
     # run once one is dispatched, and survives until teardown, so
     # it can name a run that already ended. One MGET vs N serial
     # GETs; values are raw serialized JSON.
-    ptr_raw = await cache.client.mget([rb_run_key(thread_id, ptc) for ptc in members])
+    ptr_raw = await cache.client.mget([rb_run_key(thread_id, analyst) for analyst in members])
     pointers = {
         m: ptr
         for m, ptr in zip(members, map(_json_dict, ptr_raw))
@@ -177,9 +178,9 @@ async def _read_watch(thread_id: str) -> _Watch:
     # (a continuation, a subagent's report) queues another job
     # behind the one its pointer names. Each job is owed until
     # the summary it dispatched ends, as on the task slice.
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import notification_parking as parking_db
 
-    jobs = await outbox_db.list_open_notification_jobs(thread_id, "report_back")
+    jobs = await parking_db.list_open_notification_jobs(thread_id, "report_back")
     payloads = [job.get("payload") or {} for job in jobs]
     ended = await ended_run_ids(
         [
@@ -208,7 +209,7 @@ async def _read_watch(thread_id: str) -> _Watch:
         owed=(owed := list(
             dict.fromkeys(
                 t
-                for t in [*unsettled, *(p.get("ptc_thread_id") for p in open_jobs)]
+                for t in [*unsettled, *(analyst_thread_of(p) for p in open_jobs)]
                 if t
             )
         )),

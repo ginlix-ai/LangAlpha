@@ -27,7 +27,7 @@ export function HandoffGroup({ views }: { views: readonly HandoffView[] }) {
     <div data-handoff-group data-handoff-members={views.map((v) => v.id).join(' ')} className="@container">
       <RunGroup
         icon={<AnalystGroupMark />}
-        title={t('chat.ptcCard.groupTitle', { count: views.length })}
+        title={t('chat.analystCard.groupTitle', { count: views.length })}
         lead={lead}
         parts={parts}
         open={open}

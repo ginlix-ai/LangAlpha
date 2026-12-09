@@ -3,8 +3,7 @@
 import type { CommandFailureReason, CommandTool } from './commands';
 import type { ArtifactCommentSendFields, ShareAudience } from './artifacts';
 import type { SharedThreadInfo } from './sharedWorkspaces';
-import type { ChartView } from '@/pages/MarketView/types/chartView';
-import type { PublishedLayer } from '@/pages/MarketView/types/chartLayer';
+import type { PackCommandReport, PackRequestContext } from '@/packs/wire';
 
 // --- User ---
 
@@ -281,9 +280,9 @@ export interface ComputerSsh {
   tunnel: boolean;
   /** Whether the tunnel is up now; null when the computer has none. */
   tunnel_connected: boolean | null;
-  /** The tunnel is down because its machine paired again, as with another LangAlpha account or server. Reconnecting brings it back. */
+  /** The tunnel is down because its machine paired again, as with another account or server. Reconnecting brings it back. */
   paired_elsewhere?: boolean;
-  /** Answered by LangAlpha's helper (remote control of a Mac) rather than the machine's own sshd. */
+  /** Answered by the app's helper (remote control of a Mac) rather than the machine's own sshd. */
   helper: boolean;
   /** The system as `uname -s` names it ("Darwin", "Linux"); null on a computer added before it was kept. */
   os?: string | null;
@@ -523,7 +522,7 @@ export interface ComputerActionResponse {
 export interface ComputerRemoveResponse {
   /** What happened to our key line on an SSH computer's machine; null for other kinds, and when remove_key was false. */
   key: ComputerKeyRemoval | null;
-  /** What happened to LangAlpha's files on an SSH computer's machine; null unless delete_files was asked. */
+  /** What happened to the app's files on an SSH computer's machine; null unless delete_files was asked. */
   files?: ComputerFilesRemoval | null;
   /** A Claude Code token left on an SSH computer's machine; null when none is, absent from an older backend. */
   token?: ComputerTokenRemoval | null;
@@ -699,7 +698,7 @@ export interface SshProbeResult {
   hostname: string;
   /** A Mac's model name ("MacBook Pro"); empty elsewhere, and from an older server. */
   model?: string;
-  /** Answered by LangAlpha's helper (remote control of a Mac) rather than the machine's own sshd. */
+  /** Answered by the app's helper (remote control of a Mac) rather than the machine's own sshd. */
   helper: boolean;
   /** Whether an organization's Claude Code policy is installed there, which
    *  keeps Claude Code from running. Absent from an older server. */
@@ -810,21 +809,21 @@ export type ReportSource =
       /** The subagent's role. Absent on reports from before it was kept. */
       subagent_type?: string;
     }
-  /** A Bash or ExecuteCode call in this thread that ran on in the background
-   *  and has now ended. Of the stops, only the user's reports. */
-  | {
-      kind: 'command_report'; command_id: string; tool: CommandTool; description?: string | null;
-      status: 'completed' | 'failed' | 'stopped';
-      /** Why a failed one failed; `after_turn_limit` is one stopped an hour
-       *  after its turn ended, which reads as stopped early. */
-      failure_reason?: CommandFailureReason | null;
-      /** The call it started from, whose tool card the report opens; null
-       *  for a command whose call had no id. */
-      tool_call_id?: string | null;
-      /** The chart layers the command published after it was handed off,
-       *  which an inline call's result lists as its own. */
-      chart_layers?: PublishedLayer[] | null;
-    };
+  | CommandReportSource;
+
+/** A Bash or ExecuteCode call in this thread that ran on in the background
+ *  and has now ended. Of the stops, only the user's reports. What it did for
+ *  a pack after its hand-off rides the same object (`PackCommandReport`). */
+export type CommandReportSource = {
+  kind: 'command_report'; command_id: string; tool: CommandTool; description?: string | null;
+  status: 'completed' | 'failed' | 'stopped';
+  /** Why a failed one failed; `after_turn_limit` is one stopped an hour
+   *  after its turn ended, which reads as stopped early. */
+  failure_reason?: CommandFailureReason | null;
+  /** The call it started from, whose tool card the report opens; null
+   *  for a command whose call had no id. */
+  tool_call_id?: string | null;
+} & PackCommandReport;
 
 /** `metadata.fork` on a thread made from another, as far as the web reads it. */
 export interface ThreadForkOrigin {
@@ -1200,14 +1199,13 @@ export interface SSEEventData {
 
 // --- Chat Message Send Body ---
 
-export interface ChatMessageBody extends ArtifactCommentSendFields {
+/** The fields a pack adds (`PackRequestContext`) sit after `additional_context`. */
+export interface ChatMessageBody extends ArtifactCommentSendFields, PackRequestContext {
   workspace_id: string;
   messages: Array<{ role: string; content: string }>;
   locale: string;
   timezone: string;
   additional_context?: unknown;
-  /** What the charts beside the composer show, for the agent's snapshots. */
-  chart_views?: ChartView[];
   checkpoint_id?: string;
   fork_from_turn?: number;
   expected_latest_run_id?: string;

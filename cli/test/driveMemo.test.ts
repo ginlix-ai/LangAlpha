@@ -156,6 +156,16 @@ describe("drive memos", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("names the space in the commands it suggests for a file outside the personal space", async () => {
+    const err = (await run(["drive", "checkout", ".agents/drive/team-alpha/_cli/a.md"]).catch((e) => e)) as CliError;
+    expect(err.message).toContain("la drive checkout _cli/a.md '<what you are changing and why>' --space team-alpha  or  la drive checkout _cli/a.md --continue --space team-alpha");
+    const answer = { change_id: "c1", path: "_cli/a.md", reason: "r", continued: false, versions: 0, first_seq: null, last_seq: null, head_seq: 4, adopted_seq: null };
+    serve({ "POST /memo/checkout": () => json(200, answer) });
+    await run(["drive", "checkout", "_cli/a.md", "r", "--space", "org"]);
+    expect(out.join("")).toContain("la drive checkout _cli/a.md --continue --space org then carries the same change on.");
+    fetchMock.mockClear();
+  });
+
   it("quotes a path that a shell would split in the command it suggests", async () => {
     const err = (await run(["drive", "checkout", "notes/q3 $(x)'s.md"]).catch((e) => e)) as CliError;
     expect(err.message).toContain(`la drive checkout 'notes/q3 $(x)'\\''s.md' --continue`);
@@ -445,12 +455,62 @@ describe("drive memos", () => {
       expect(String(sent("POST /trash")![0])).not.toContain("/drive/team/");
     });
 
-    it("leaves an ordinary path, a folder named .agents, and a disagreeing --space as typed", async () => {
+    it("leaves an ordinary path and a folder named .agents as typed", async () => {
       expect((await sentTo(["drive", "checkout", "notes/a.md", "r"])).body.path).toBe("notes/a.md");
       expect((await sentTo(["drive", "checkout", ".agents/notes/a.md", "r"])).body.path).toBe(".agents/notes/a.md");
       expect((await sentTo(["drive", "checkout", ".agents/drive/a.md", "r"])).body.path).toBe(".agents/drive/a.md");
-      const got = await sentTo(["drive", "checkout", ".agents/drive/personal/notes/a.md", "r", "--space", "s1"]);
-      expect([got.body.path, got.url]).toEqual([".agents/drive/personal/notes/a.md", expect.stringContaining("/drive/s1/")]);
+    });
+
+    it("refuses paths in two spaces, and a path in another space than --space, before any call", async () => {
+      fetchMock.mockClear();
+      const err = await run(["drive", "mv", ".agents/drive/personal/r.md", ".agents/drive/team-x/r.md"]).catch((e) => e);
+      expect(err.code).toBe(Exit.usage);
+      expect(err.message).toContain("two Drive spaces, personal and team-x");
+      expect(err.message).toContain("`la drive put` it with `--space team-x`, then `la drive rm` it with `--space personal`.");
+      await expect(run(["drive", "checkout", ".agents/drive/personal/notes/a.md", "r", "--space", "team-x"])).rejects.toThrow(/two Drive spaces, team-x and personal/);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    describe("--space as an id beside a mount path", () => {
+      const spaces = () =>
+        json(200, {
+          spaces: [
+            { id: "s1", kind: "personal", folder: "personal", usage: {} },
+            { id: "s2", kind: "team", folder: "team-x", usage: {} },
+          ],
+        });
+      const routes = { "GET /spaces": spaces, "POST /memo/checkout": () => json(200, { entry, change: {} }) };
+
+      it("runs when the id and the folder are one space", async () => {
+        serve(routes);
+        fetchMock.mockClear();
+        await run(["drive", "checkout", ".agents/drive/personal/notes/a.md", "r", "--space", "s1"]);
+        const got = sent("POST /memo/checkout")!;
+        expect([String(got[0]).includes("/drive/s1/"), JSON.parse(got[1].body).path]).toEqual([true, "notes/a.md"]);
+      });
+
+      it("refuses when they are different spaces, with the same words", async () => {
+        serve(routes);
+        fetchMock.mockClear();
+        const err = await run(["drive", "checkout", ".agents/drive/team-x/notes/a.md", "r", "--space", "s1"]).catch((e) => e);
+        expect(err.code).toBe(Exit.usage);
+        expect(err.message).toContain("two Drive spaces, s1 and team-x, and acts in one.");
+        expect(sent("POST /memo/checkout")).toBeUndefined();
+      });
+
+      it("refuses a folder that names no space, and runs nothing on the path in the other", async () => {
+        serve(routes);
+        fetchMock.mockClear();
+        const err = await run(["drive", "checkout", ".agents/drive/team-old/notes/a.md", "r", "--space", "s1"]).catch((e) => e);
+        expect([err.code, err.message]).toEqual([Exit.notFound, "No Drive space team-old"]);
+        expect(sent("POST /memo/checkout")).toBeUndefined();
+      });
+
+      it("refuses two different folders without asking the server", async () => {
+        fetchMock.mockClear();
+        await expect(run(["drive", "mv", ".agents/drive/org/a.md", ".agents/drive/team-x/a.md", "--space", "s1"])).rejects.toThrow(/two Drive spaces, org and team-x/);
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
     });
   });
 });

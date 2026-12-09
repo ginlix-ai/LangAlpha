@@ -1,0 +1,30 @@
+"""Threads: their messages and control, their lifecycle feed, and the
+summary an idle thread gets while its prompt cache is warm."""
+
+from __future__ import annotations
+
+from src.packs import HttpPart, Pack, ServerPart
+
+
+def _http() -> HttpPart:
+    from src.server.app.threads import router as threads_router
+    from src.server.app.user_events import router as user_events_router
+
+    return HttpPart(
+        routers=(
+            threads_router,  # /api/v1/threads/* - Thread CRUD, messages, control
+            user_events_router,  # /api/v1/users/me/thread-events - Thread lifecycle SSE feed
+        ),
+    )
+
+
+def _idle_compaction() -> None:
+    from src.server.services import idle_compaction
+
+    idle_compaction.register_outbox_executors()
+
+
+PACK = Pack(
+    name="server.threads",
+    server=ServerPart(http=_http, outbox_executors=(_idle_compaction,)),
+)

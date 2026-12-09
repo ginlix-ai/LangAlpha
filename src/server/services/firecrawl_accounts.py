@@ -27,7 +27,7 @@ import httpx
 from src.config import env
 from src.server.database import firecrawl_accounts as db
 from src.server.services import vendor_terms
-from src.server.services.egress import AccountUnavailable, RelayError, RelayRejection
+from src.server.services.egress.errors import AccountUnavailable, RelayError, RelayRejection
 
 logger = logging.getLogger(__name__)
 

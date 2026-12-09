@@ -19,9 +19,9 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.agent.claude_code.launcher import Credential
-from ptc_agent.config.core import SandboxConfig
-from ptc_agent.core.claude_code_clis import CliCount
+from harness.agent.claude_code.launcher import Credential
+from harness.config.core import SandboxConfig
+from harness.core.claude_code_clis import CliCount
 from src.llms.claude_code import ClaudeTurnFailed
 from src.server.app import claude_code as route
 from src.server.database.claude_code_hosted import CLAUDE_CODE_TURN, CLI_COMPUTER, CLOUD_TURN, Custody
@@ -281,7 +281,7 @@ async def test_only_the_worker_placement_minds_an_organizations_policy_on_the_wo
     with (
         platform(placement=placement),
         patch(f"{HOSTED}.backend_available", lambda: True),
-        patch("ptc_agent.core.claude_code_managed.local_managed", AsyncMock(return_value=["managed-settings.json"])),
+        patch("harness.core.claude_code_managed.local_managed", AsyncMock(return_value=["managed-settings.json"])),
     ):
         where = await hosted_module.cli_placement("user-1", "ws-1")
         assert (where.reason if isinstance(where, hosted_module.Refused) else None) == refusal
@@ -495,7 +495,7 @@ async def test_a_self_hosted_server_caps_the_saved_tokens_turns_at_once_wherever
             patch("src.config.settings.HOST_MODE", "oss"),
             patch(f"{HOSTED}.backend_available", lambda: True),
             patch("src.server.services.claude_code.saved.saved_refusal", AsyncMock(return_value=None)),
-            patch("ptc_agent.core.claude_code_managed.local_managed", AsyncMock(return_value=())),
+            patch("harness.core.claude_code_managed.local_managed", AsyncMock(return_value=())),
         ):
             detail = await _admit()
         assert (detail and detail["reason"]) == reason
@@ -607,7 +607,7 @@ async def test_the_run_is_not_sized_where_its_size_cannot_refuse_it():
     saved = {"access_token": "sk-ant-oat01-tok", "updated_at": "saved-at"}
     with (
         platform(placement=False, computer=SMALL), patch(f"{HOSTED}.backend_available", lambda: True),
-        patch("ptc_agent.core.claude_code_managed.local_managed", AsyncMock(return_value=())),
+        patch("harness.core.claude_code_managed.local_managed", AsyncMock(return_value=())),
         patch(f"{HOSTED}.tier_refusal") as sized,
         patch(f"{LAUNCHERS}.stored_row", AsyncMock(return_value=saved)),
     ):
@@ -676,7 +676,7 @@ async def test_the_setup_names_each_cloud_computer_too_small_whatever_the_user_c
 async def test_no_cloud_computer_is_too_small_where_none_runs_claude_code_in_its_sandbox(given, backend):
     with (
         platform(**given), patch(f"{HOSTED}.backend_available", lambda: backend),
-        patch("ptc_agent.core.claude_code_managed.local_managed", AsyncMock(return_value=())),
+        patch("harness.core.claude_code_managed.local_managed", AsyncMock(return_value=())),
     ):
         refusals, _ = await hosted_module.cloud_view("user-1")
     assert refusals == {}

@@ -638,7 +638,7 @@ describe('useChatMessages: refused steers belong to their view, not to a thread 
     });
 
     await settle(() =>
-      created.resolve({ thread_id: 'thread-pc', workspace_id: 'ws-pc', thread_index: 0, msg_type: 'ptc', title: null }),
+      created.resolve({ thread_id: 'thread-pc', workspace_id: 'ws-pc', thread_index: 0, msg_type: 'agent', title: null }),
     );
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1].message).toBe('first turn');

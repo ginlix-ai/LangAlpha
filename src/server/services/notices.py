@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Mapping, Optional
 
+from src.config.product import get_product
 from src.server.contracts.notices import Notice, PushKind, SettleNews
 from src.server.contracts.turn_kinds import BACKGROUND_ORIGINS, RunOrigin, run_origin
 from src.server.database import push_devices as push_db
@@ -23,8 +24,8 @@ from src.server.database.runs.hook_jobs import (
     USER_NOTIFICATION_HOOK,
     is_unchanged_quiet,
 )
-from src.server.services.report_back.handoff.keys import ORIGIN_THREAD_META
-from src.server.services.thread_lifecycle_feed import (
+from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_thread_of
+from src.server.ports.thread_lifecycle_feed import (
     build_notification_event,
     publish_user_event_strict,
 )
@@ -35,7 +36,6 @@ from src.server.services.shared_workspaces.access import thread_access, verdict
 logger = logging.getLogger(__name__)
 
 TITLE_LIMIT = 80
-FALLBACK_TITLE = "LangAlpha"
 
 #: The surfaces the web app draws; any other surface a turn ran on is a chat
 #: app, which answers the user itself.
@@ -62,7 +62,7 @@ _STARTED_BODIES = {
 def push_title(title: Optional[str]) -> str:
     title = (title or "").strip()
     if not title:
-        return FALLBACK_TITLE
+        return get_product().name
     if len(title) > TITLE_LIMIT:
         return title[: TITLE_LIMIT - 1].rstrip() + "…"
     return title
@@ -80,7 +80,7 @@ def push_owed(status: str, thread_id: str, run_meta: Mapping[str, Any]) -> bool:
     reports_elsewhere = (
         dispatcher
         and dispatcher != thread_id
-        and not run_meta.get("report_back_ptc_thread_id")
+        and not report_back_thread_of(run_meta)
     )
     if reports_elsewhere and status != "interrupted":
         return False
@@ -237,6 +237,6 @@ async def execute_user_notification(job: Dict[str, Any]) -> None:
 def register_outbox_executors() -> None:
     """Bind the user-notification executor. Must run before the drainer
     starts."""
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor(USER_NOTIFICATION_HOOK, execute_user_notification)

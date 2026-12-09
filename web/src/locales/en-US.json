@@ -9,7 +9,7 @@
       "title": "A new version is available",
       "description": "Reload now to update. Your agents keep working.",
       "blockedTitle": "This page needs a reload",
-      "blockedDescription": "LangAlpha was updated while this tab was open. Reload to continue.",
+      "blockedDescription": "{{brand}} was updated while this tab was open. Reload to continue.",
       "reload": "Reload"
     },
     "networkBanner": {
@@ -96,8 +96,8 @@
     "confirming": "Confirming your email…",
     "confirmedSigningIn": "Email confirmed — signing you in…",
     "confirmError": "This link is invalid or has expired.",
-    "shellHandoffTitle": "Opening LangAlpha…",
-    "shellHandoffBody": "We handed this link to the LangAlpha app so you finish signing in there.",
+    "shellHandoffTitle": "Opening {{brand}}…",
+    "shellHandoffBody": "We handed this link to the {{brand}} app so you finish signing in there.",
     "shellHandoffFallback": "Continue in this browser",
     "requestNewLink": "Request a new link",
     "confirmPassword": "Confirm password",
@@ -129,9 +129,7 @@
     }
   },
   "sidebar": {
-    "dashboard": "Dashboard",
     "chatAgent": "Chat Agent",
-    "marketView": "Market View",
     "automations": "Automations",
     "settings": "Settings",
     "help": "Help",
@@ -151,7 +149,6 @@
     "expand": "Show sidebar",
     "resize": "Resize sidebar",
     "plugins": "Plugins",
-    "orders": "Orders",
     "menu": "Menu",
     "library": "Library",
     "drive": "Drive"
@@ -310,8 +307,8 @@
     "cosTryAsking": "Try asking",
     "cosAllThreads": "All threads",
     "cosStarter1": "What have my Analysts been working on this week?",
-    "cosStarter2": "Set up a workspace to track semiconductor breadth",
-    "cosStarter3": "What moved in my watchlist today, and why?",
+    "cosStarter2": "Set up a workspace for a new project",
+    "cosStarter3": "What did my automations find today?",
     "createWorkspace": "Create Workspace",
     "failedLoadWorkspaces": "Failed to load workspaces. Please refresh the page.",
     "failedDeleteWorkspace": "Failed to delete workspace. Please try again.",
@@ -443,9 +440,9 @@
     "removeTitle": "Remove {{name}}?",
     "removeBody": "Its sandbox and everything on its disk are deleted. This can't be undone.",
     "removeBodyOwnMachine": "We stop using this machine and remove what we set up there for it. Your files in {{folder}} stay.",
-    "removeBodyOwnMachineDelete": "We stop using this machine and delete what LangAlpha put there.",
-    "alsoDeleteFiles": "Also delete LangAlpha's files from this machine",
-    "alsoDeleteFilesHint": "Deletes {{folder}}, its workspaces' folders included, and LangAlpha's runtime in ~/.langalpha (about 3 GB) unless another computer uses it. Files you put in {{folder}} yourself stay. The machine has to be connected.",
+    "removeBodyOwnMachineDelete": "We stop using this machine and delete what {{brand}} put there.",
+    "alsoDeleteFiles": "Also delete {{brand}}'s files from this machine",
+    "alsoDeleteFilesHint": "Deletes {{folder}}, its workspaces' folders included, and {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. Files you put in {{folder}} yourself stay. The machine has to be connected.",
     "filesDeleted": "Its files were deleted from the machine.",
     "filesRootKept": "{{folder}} stays, since it holds files of yours.",
     "filesRuntimeKept": "~/.langalpha stays, since another computer uses it.",
@@ -649,7 +646,7 @@
       "previewLabel": "Preview",
       "previewNotice": "Connecting your own machine is new, so use it with care. The agent can do anything the account you connect can do, so connect an account made for it rather than your own.",
       "pairIntro": "Run this on the machine you are adding (Linux or macOS), as the user the agent should work as:",
-      "pairIntroLocal": "Run this in a terminal on the computer running LangAlpha, as the user the agent should work as. To add another machine, set it up by hand.",
+      "pairIntroLocal": "Run this in a terminal on the computer running {{brand}}, as the user the agent should work as. To add another machine, set it up by hand.",
       "pairLoading": "Getting your command...",
       "viewScript": "View script",
       "waiting": "Waiting for your machine...",
@@ -710,24 +707,24 @@
     },
     "remoteControl": {
       "cardTitle": "This Mac",
-      "cardDesc": "Works even with LangAlpha closed",
+      "cardDesc": "Works even with {{brand}} closed",
       "alreadyAdded": "Already added",
       "title": "Remote control of this Mac",
-      "intro": "LangAlpha's agent will work on this Mac as {{account}}, with everything that account can do.",
+      "intro": "{{brand}}'s agent will work on this Mac as {{account}}, with everything that account can do.",
       "meansLabel": "What it means",
       "meansAccess": "It can run any command and read or change any file {{account}} can, in any folder. Its work stays in the folder you pick, but nothing on this Mac holds it there.",
-      "meansBackground": "It keeps working after you close LangAlpha. Remote control runs in the background and starts again when you log in, until you turn it off.",
+      "meansBackground": "It keeps working after you close {{brand}}. Remote control runs in the background and starts again when you log in, until you turn it off.",
       "meansCredentials": "It can read what command line tools keep for {{account}}, such as Git and cloud sign-ins, and reach your home or office network.",
-      "meansAccount": "Anyone who signs in to your LangAlpha account can direct it.",
+      "meansAccount": "Anyone who signs in to your {{brand}} account can direct it.",
       "stopLabel": "Stopping it",
-      "stop": "Pause it any time from the LangAlpha menu, or in System Settings under General, Login Items. Removing this computer in LangAlpha turns it off and deletes its keys from this Mac.",
-      "folderPrompts": "macOS may ask whether LangAlpha can open folders such as Documents or Desktop. You can say no: the agent's own folder does not need it.",
+      "stop": "Pause it any time from the {{brand}} menu, or in System Settings under General, Login Items. Removing this computer in {{brand}} turns it off and deletes its keys from this Mac.",
+      "folderPrompts": "macOS may ask whether {{brand}} can open folders such as Documents or Desktop. You can say no: the agent's own folder does not need it.",
       "previewNotice": "Remote control is in preview while we build more safeguards. Until then the agent has the same access you do, so turn it on only on a Mac where that is all right.",
-      "acknowledge": "I understand LangAlpha's agent can run commands and change files on this Mac as {{account}}.",
+      "acknowledge": "I understand {{brand}}'s agent can run commands and change files on this Mac as {{account}}.",
       "turnOn": "Turn on remote control",
       "turningOn": "Turning on remote control…",
       "connecting": "Connecting this Mac…",
-      "needsApproval": "macOS needs your OK. In System Settings, under General, Login Items, allow LangAlpha in the background, then continue.",
+      "needsApproval": "macOS needs your OK. In System Settings, under General, Login Items, allow {{brand}} in the background, then continue.",
       "continue": "Continue",
       "tryAgain": "Try again",
       "failed": "Couldn't turn on remote control. Try again.",
@@ -737,7 +734,7 @@
       "asAccount": "as {{account}}",
       "notConnected": "Not connected",
       "pairedElsewhere": "Connected to another account",
-      "paused": "Remote control is paused. Resume it from the LangAlpha menu.",
+      "paused": "Remote control is paused. Resume it from the {{brand}} menu.",
       "removeTurnsOff": "Remote control on this Mac turns off too.",
       "cardTitlePc": "This PC",
       "windowsSoon": "Windows support is coming soon",
@@ -767,7 +764,7 @@
       "reconnect": "Reconnect…"
     },
     "restartRefused": {
-      "folderMarked": "That folder is another computer's, possibly one from another LangAlpha account or server.",
+      "folderMarked": "That folder is another computer's, possibly one from another {{brand}} account or server.",
       "folderOwned": "Another of your computers works in that folder. Remove it to free the folder.",
       "notStopped": "This computer is starting or running. Try again once it has stopped.",
       "specInProgress": "A spec change is running on this computer. Try again once it finishes.",
@@ -781,7 +778,7 @@
       "folderLabel": "Folder",
       "takeBack": "Take the folder back",
       "takeBackDesc": "Keep using {{folder}}. If another computer works in it now, that computer stops working on this machine. The files in the folder stay.",
-      "takeBackOwned": "Keep using {{folder}}. Another computer works in it now, possibly one from another LangAlpha account or server. That computer stops working on this machine. The files in the folder stay.",
+      "takeBackOwned": "Keep using {{folder}}. Another computer works in it now, possibly one from another {{brand}} account or server. That computer stops working on this machine. The files in the folder stay.",
       "newFolder": "Use a new folder",
       "newFolderDesc": "Start again in another folder on this machine. The old folder is left as it is.",
       "newFolderLabel": "New folder",
@@ -799,8 +796,8 @@
       "desc": "Connect this computer to its machine again. Its folder and workspaces stay as they are.",
       "pairIntro": "Run this on the machine, as {{username}}:",
       "folderKept": "Workspaces stay in {{folder}}.",
-      "onThatMac": "{{name}} is connected by the LangAlpha app on its Mac. Open LangAlpha on that Mac and choose Reconnect there.",
-      "otherMac": "This Mac is already {{other}}. To reconnect {{name}}, open LangAlpha on the Mac it runs on and choose Reconnect there.",
+      "onThatMac": "{{name}} is connected by the {{brand}} app on its Mac. Open {{brand}} on that Mac and choose Reconnect there.",
+      "otherMac": "This Mac is already {{other}}. To reconnect {{name}}, open {{brand}} on the Mac it runs on and choose Reconnect there.",
       "takeBackNote": "{{folder}} is this computer's folder. Taking it back stops the other computer working there. The files in it stay.",
       "submit": "Reconnect",
       "submitting": "Reconnecting...",
@@ -883,7 +880,6 @@
     "sharedInWorkspace": "Shared in this workspace",
     "sharedOn": "Shared {{date}}",
     "stop": "Stop",
-    "signInForChart": "Sign in to open the live chart.",
     "statusLoadFailed": "Couldn't load the sharing settings."
   },
   "shareLink": {
@@ -918,11 +914,78 @@
     "loadFailedBody": "Something went wrong on the way. Try again in a moment.",
     "retry": "Retry",
     "signIn": "Sign in",
-    "goToLangAlpha": "Go to LangAlpha",
+    "goToLangAlpha": "Go to {{brand}}",
     "membersOnlyTitle": "This link is for members of an organization",
     "membersOnlyBody": "Sign in with your organization account to open it."
   },
   "chat": {
+    "statusBar": {
+      "computer": "Computer: {{name}}",
+      "computerPanel": "This thread's computer",
+      "computerNote": "This thread's commands, files and browser run here.",
+      "computerDetails": "Details",
+      "usage": "What this thread has used",
+      "tokens": "{{amount}} tokens",
+      "starting": "Starting workspace",
+      "restoring": "Restoring from storage"
+    },
+    "usagePanel": {
+      "tokens": "tokens",
+      "cacheHit": "{{percent}} cache hit",
+      "runningNote": "The turn under way is added once it ends.",
+      "loading": "Loading usage",
+      "failed": "Couldn't read this thread's usage.",
+      "parts": {
+        "cached": "Cached",
+        "cache_write": "Cache write",
+        "input": "Input",
+        "output": "Output"
+      },
+      "paidBy": "Paid by",
+      "estimate": "≈ {{amount}}",
+      "estimateNote": "Billed by your provider. ≈ is the API list price.",
+      "charged": "Charged",
+      "spent": "Spent",
+      "listValue": "Est. API value",
+      "credits": "{{amount}} credits",
+      "spentAmount": "{{amount}} spent",
+      "chargedAmount": "{{amount}} charged",
+      "view": "Usage view",
+      "breakdown": "Breakdown",
+      "subagents": "Subagents",
+      "empty": "Nothing used yet.",
+      "subagent": "Subagent",
+      "sections": {
+        "credits": "{{brand}} credits",
+        "serverKey": "Server keys",
+        "ownKeys": "Your keys",
+        "plans": "Your plans",
+        "members": "Other members",
+        "tools": "Web search and fetch"
+      },
+      "payers": {
+        "oauth": "Your plan",
+        "mixed": "Several payers"
+      },
+      "web": "Web",
+      "models": "Models",
+      "calls_one": "{{amount}} call",
+      "calls_other": "{{amount}} calls",
+      "toolKinds": {
+        "search": "Web searches",
+        "pages": "Pages read",
+        "images": "Image searches",
+        "research": "Research runs",
+        "other": "Other"
+      },
+      "dataTools": {
+        "alexandria_library_read": "Data catalog reads",
+        "firecrawl_scrape": "Scrapes",
+        "firecrawl_search": "Searches",
+        "firecrawl_crawl": "Crawls",
+        "firecrawl_map": "Site maps"
+      }
+    },
     "contextPanel": {
       "trigger": "Context window, {{percent}} used",
       "triggerDue": "Context window, {{percent}} used. Earlier messages will be summarized before your next one.",
@@ -931,12 +994,8 @@
       "title": "Context",
       "used": "{{used}} / {{threshold}} used ({{percent}})",
       "compacted": "Compacted · counted at the next reply",
+      "lastCached": "Read from cache, last reply",
       "compactAt": "Compact at",
-      "thread": "This thread",
-      "input": "Input",
-      "output": "Output",
-      "cacheHitRate": "Cache hit rate",
-      "lastCall": "last call {{percent}}",
       "counting": "Counting context",
       "computerStopped": "Breakdown is available while the computer is running.",
       "parts": {
@@ -1029,7 +1088,8 @@
     "reconnecting": "Reconnecting…",
     "offlineHistoryLoad": "You are offline, so this conversation could not be refreshed. It will catch up when your connection returns.",
     "jumpToLatest": {
-      "aria": "Scroll to latest message"
+      "aria": "Scroll to latest message",
+      "ariaLive": "Scroll to latest message, the reply is still arriving"
     },
     "minimap": {
       "untitledTurn": "Message without text",
@@ -1387,7 +1447,7 @@
       "starting": "Workflow starting…",
       "noProgress": "No recorded progress for this run."
     },
-    "ptcCard": {
+    "analystCard": {
       "handOffTo": "Hand off to the analyst <ws>in {{name}}</ws>",
       "handOffToAnalyst": "Hand off to the analyst",
       "onModel": "On {{model}}",
@@ -1427,33 +1487,6 @@
       "alwaysApprove": "Always allow",
       "alwaysApproveHint": "Hand this and later work to Analysts without asking. Turn it off in Settings."
     },
-    "marketWatch": {
-      "live": "Live",
-      "watching": "Watching {{symbols}}",
-      "chipTitle": "Live prices for the tickers the agent is watching",
-      "chipTitleUpdated": "Live prices for watched tickers — updated {{time}}",
-      "chipAction": "Open live market watch",
-      "panelTitle": "Market watch",
-      "panelUpdated": "Updated {{time}}",
-      "panelWaiting": "Live prices appear here while the agent is working.",
-      "panelEmpty": "No tickers are being watched.",
-      "pctFromClose": "{{move}} from previous close",
-      "pctFromPrice": "{{move}} from {{price}}",
-      "pctFromSet": "{{move}} from when it was set"
-    },
-    "marketAlert": {
-      "crossedAbove": "{{symbol}} crossed above {{level}}",
-      "crossedBelow": "{{symbol}} crossed below {{level}}",
-      "movedFromClose": "{{symbol}} moved {{move}} from previous close",
-      "movedFromSet": "{{symbol}} moved {{move}} since the target was set",
-      "pricedAt": "{{price}} at {{time}}",
-      "at": "at {{time}}",
-      "expiring": "{{symbol}} {{condition}} target expires at {{time}}",
-      "expiringSoon": "{{symbol}} {{condition}} target expires soon",
-      "woke": "Price alert woke the agent: {{alert}}",
-      "wokeGeneric": "Price alert woke the agent",
-      "generic": "Price alert"
-    },
     "wakeups": {
       "chipShort_one": "{{time}}",
       "chipShort_other": "{{count}} · {{time}}",
@@ -1463,10 +1496,6 @@
       "panelTitle": "Wakeups",
       "panelEmpty": "No wakeups in this thread.",
       "cancel": "Cancel",
-      "distance": "last trade {{price}} · {{away}} to go",
-      "distanceToTarget": "goes off at {{target}} · last trade {{price}} · {{away}} to go",
-      "distanceReached": "last trade {{price}} · at its level",
-      "away": "{{away}} away",
       "cancelAll": "Cancel all",
       "cancelling": "Cancelling…",
       "cancelLabel": "Cancel the wakeup {{label}}",
@@ -1476,7 +1505,6 @@
       "labelAt": "At {{time}}",
       "labelRepeat": "{{schedule}}",
       "labelRepeatZone": "{{schedule}} · {{zone}} time",
-      "labelOrder": "Order fills or ends · {{order}}",
       "stateNext": "Next {{time}}",
       "stateProgress": "{{done}} of {{total}} · next {{time}}",
       "stateLapses": "Pending · lapses {{when}}",
@@ -1490,13 +1518,8 @@
       "stateExpired": "Expired",
       "stateCancelled": "Cancelled",
       "woke": "Woke the agent: {{labels}}",
-      "wokeOrder": "Order update woke the agent: {{label}}",
       "arrived": "Wakeup: {{label}}",
       "check": "Check {{n}} of {{total}}",
-      "orderFilled": "{{order}} filled at {{price}}",
-      "orderPartial": "{{order}}: {{filled}} of {{qty}} filled",
-      "orderCancelled": "{{order}} cancelled",
-      "orderRejected": "{{order}} rejected",
       "quiet_one": "1 check · nothing new · {{time}}",
       "quiet_other": "{{count}} checks · nothing new · last {{time}}",
       "quietEntry": "{{time}} · {{labels}} · {{status}}",
@@ -1514,13 +1537,7 @@
       "summaryCancelled_one": "cancelled 1",
       "summaryCancelled_other": "cancelled {{count}}",
       "summaryCancelledAll": "cancelled all",
-      "summaryEnded": "ended the check",
-      "orderPartialCancelled": "{{order}}: {{filled}} of {{qty}} filled, then cancelled",
-      "orderFailed": "{{order}} failed",
-      "orderPartialExpired": "{{order}}: {{filled}} of {{qty}} filled, then expired",
-      "orderExpired": "{{order}} expired",
-      "orderConfirmed": "{{order}} confirmed at the broker",
-      "orderHandedOff": "{{order}} left the broker's instruction list"
+      "summaryEnded": "ended the check"
     },
     "missingWorkspaceOrThread": "Missing workspace or thread information",
     "accessDeniedTitle": "You don't have access to this conversation",
@@ -1544,7 +1561,6 @@
     "skip": "Skip",
     "workspaceStarting": "Starting workspace...",
     "workspaceRestoring": "Restoring workspace from storage, this usually takes about 60 seconds...",
-    "workspaceStateHelp": "Why is this taking a while?",
     "workspaceStateStartingTitle": "Starting your sandbox",
     "workspaceStateStartingBody": "Your sandbox is being reconnected. It typically takes a few seconds. Your files and conversation history are preserved.",
     "workspaceStateArchivedTitle": "Restoring from cold storage",
@@ -1625,6 +1641,9 @@
     "hideSummary": "Hide summary",
     "viewBrief": "View brief",
     "hideBrief": "Hide brief",
+    "viewFullText": "View full text",
+    "hideFullText": "Hide full text",
+    "automatedNotice": "Automated notice",
     "offloadedArgsNotification": "Tool arguments offloaded · {{count}} tools",
     "offloadedReadsNotification": "Stale read results offloaded · {{count}} reads",
     "offloadedNotification": "Context offloaded · {{args}} tool args, {{reads}} reads",
@@ -1687,7 +1706,7 @@
       "claudeCodeCliComputerOffline": "{{name}} is offline",
       "claudeCodeNeedsBiggerComputer": "Needs a Medium or larger cloud computer, or a computer of your own",
       "claudeCodeNeedsBiggerComputerHome": "Needs a Medium or larger cloud computer",
-      "claudeCodeNeedsBiggerComputerPlan": "Needs a Medium or larger cloud computer: change its spec or upgrade your LangAlpha plan, or use a computer of your own",
+      "claudeCodeNeedsBiggerComputerPlan": "Needs a Medium or larger cloud computer: change its spec or upgrade your {{brand}} plan, or use a computer of your own",
       "claudeCodeNeedsMedium": "Needs a Medium or larger cloud computer. Select to change its spec.",
       "claudeCodeNeedsMediumPlan": "Needs a Medium or larger cloud computer, which isn't on your plan. Select to upgrade.",
       "claudeCodeNeedsMediumResizing": "Its computer is changing to {{size}}."
@@ -1754,20 +1773,6 @@
     "a11y": {
       "toolCallCompleted": "completed",
       "toolCallFailed": "failed"
-    },
-    "chartLayerCard": {
-      "name": "{{symbol}} {{interval}} layers",
-      "showMore": "Show more",
-      "showLess": "Show less",
-      "open": "Open chart",
-      "openAria": "{{name}}. Open chart with these layers.",
-      "openAriaPricesOnly": "{{name}}. Open chart.",
-      "chipJumpTitle": "Switch the chart to {{symbol}} · {{timeframe}} to show these layers",
-      "chipShownTitle": "Shown on the chart",
-      "chipViewCount_one": "View {{count}} layer on chart",
-      "chipViewCount_other": "View {{count}} layers on chart",
-      "chipShownCount_one": "{{count}} layer on chart",
-      "chipShownCount_other": "{{count}} layers on chart"
     },
     "duration": {
       "subSecond": "<1s",
@@ -1839,8 +1844,8 @@
         "choice_changed": "How Claude Code runs on cloud computers changed as this turn started. Send your message again.",
         "needs_bigger_computer": "Claude Code runs on Medium or larger cloud computers, and this workspace's computer is smaller. Change its spec, or move this workspace to a computer of your own.",
         "needs_bigger_computer_home": "Claude Code runs on Medium or larger cloud computers, and Home's computer is smaller. Change its spec.",
-        "needs_bigger_computer_plan": "Claude Code runs on Medium or larger cloud computers, and this workspace's computer is smaller. Change its spec or upgrade your LangAlpha plan, or choose to run Claude Code on your own computers in Settings under Model access.",
-        "needs_bigger_computer_plan_home": "Claude Code runs on Medium or larger cloud computers, and Home's computer is smaller. Change its spec or upgrade your LangAlpha plan, or choose to run Claude Code on your own computers in Settings under Model access."
+        "needs_bigger_computer_plan": "Claude Code runs on Medium or larger cloud computers, and this workspace's computer is smaller. Change its spec or upgrade your {{brand}} plan, or choose to run Claude Code on your own computers in Settings under Model access.",
+        "needs_bigger_computer_plan_home": "Claude Code runs on Medium or larger cloud computers, and Home's computer is smaller. Change its spec or upgrade your {{brand}} plan, or choose to run Claude Code on your own computers in Settings under Model access."
       }
     },
     "status": {
@@ -1896,6 +1901,10 @@
       "imageFailed": "Couldn't add the image",
       "addToMessage": "Add to message"
     },
+    "preview": {
+      "empty": "(empty)",
+      "noContent": "(no preview content)"
+    },
     "addToContext": "Add to context",
     "addLinesToContext": "Add L{{start}}-{{end}} to context",
     "addLineToContext": "Add L{{line}} to context",
@@ -1904,18 +1913,7 @@
     "pastedText": "Pasted text",
     "chartInPanel": "Chart in panel",
     "pastedLines_one": "Pasted text · {{count}} line",
-    "pastedLines_other": "Pasted text · {{count}} lines",
-    "addToMemo": "Add to memo",
-    "syncWithMemo": "Sync with memo",
-    "memoAdding": "Adding \"{{name}}\" to memo",
-    "memoUploading": "Uploading…",
-    "memoAddSuccess": "Added \"{{name}}\" to memo",
-    "memoUpdateSuccess": "Synced \"{{name}}\" to latest",
-    "memoGenerating": "Generating description…",
-    "viewInMemo": "View in memo",
-    "memoAddError": "Failed to add to memo",
-    "memoUnsupportedType": "Memo only accepts .md, .txt, .csv, .json, or .pdf files.",
-    "inMemo": "In memo"
+    "pastedLines_other": "Pasted text · {{count}} lines"
   },
   "excelViewer": {
     "parsing": "Parsing spreadsheet…",
@@ -2013,24 +2011,12 @@
       "dismiss": "Hide guide",
       "progress": "{{done}} of {{total}} done",
       "tasks": {
-        "dashboard": {
-          "title": "Explore the dashboard",
-          "desc": "Watchlist, portfolio, and news on one live page."
-        },
-        "market": {
-          "title": "Check live markets",
-          "desc": "Streaming charts for any symbol."
-        },
-        "profile": {
-          "title": "Set up your investing profile",
-          "desc": "Risk, markets, style, and how the agent works with you."
-        },
         "createWorkspace": {
           "title": "Create a workspace"
         },
         "firstChat": {
           "title": "Run your first analysis",
-          "desc": "Ask about any ticker, sector, or filing."
+          "desc": "Ask a question, or hand the agent a task."
         },
         "models": {
           "title": "Choose your models",
@@ -2038,22 +2024,16 @@
         },
         "desktopApp": {
           "title": "Get the desktop app",
-          "desc": "LangAlpha in a window of its own, and on a Mac, your Mac as a computer."
+          "desc": "{{brand}} in a window of its own, and on a Mac, your Mac as a computer."
         },
         "remoteControl": {
           "title": "Turn on remote control",
-          "desc": "Let the agent work on this Mac, even with LangAlpha closed."
+          "desc": "Let the agent work on this Mac, even with {{brand}} closed."
         },
         "integrations": {
           "title": "Connect a chat app",
-          "desc": "Talk to LangAlpha from Slack, Telegram, iMessage, and more."
+          "desc": "Talk to {{brand}} from Slack, Telegram, iMessage, and more."
         }
-      }
-    },
-    "announce": {
-      "dashCustom": {
-        "modalTitle": "Customizable dashboard",
-        "modalBody": "Click the pencil on your dashboard to rearrange, resize, and add widgets, then attach any of them to chat."
       }
     },
     "whatsNew": {
@@ -2069,206 +2049,8 @@
       "reset": "Reset onboarding",
       "resetDone": "Onboarding reset. Tips and the guide start fresh."
     },
-    "kickoff": {
-      "threadTitle": "Getting started"
-    },
     "welcome": {
-      "skip": "Skip",
-      "cancel": "Cancel",
-      "continue": "Continue",
-      "save": "Save",
-      "optional": "Optional",
-      "saveFailed": "Couldn't save your investing profile. Try again.",
-      "loadFailed": "Couldn't load your investing profile.",
       "entry": "Set up investing profile",
-      "edit": "Edit investing profile",
-      "chat": {
-        "greeting": "Hi {{name}}.",
-        "greetingNoName": "Hi there.",
-        "intro": "I'm your LangAlpha Chief of Staff. I help you coordinate your AI analysts and manage your workspaces.",
-        "introNext": "First, a few questions about your portfolio and how you invest.",
-        "editIntro": "Here's your investing profile. Change any answer, then save.",
-        "lead": {
-          "brokerage": "Connect a brokerage account so I can work from your actual holdings, or continue without one for now.",
-          "elsewhere": "Which brokerages do you use? Then choose how you'd like to add your holdings.",
-          "experience": "Which best describes you? It helps me explain things at the right level.",
-          "risk": "How much risk are you comfortable with? It guides how I balance potential gains against losses.",
-          "markets": "Which markets do you invest in? I'll focus my research there.",
-          "style": "What do you base your decisions on? I'll lead with that kind of analysis.",
-          "agent": "Last, how should I answer your questions by default? Quickly, with research when a question needs it, or with full research every time?"
-        },
-        "composer": {
-          "waiting": "You can message me once we're set up",
-          "start": "Add a question or context to start with (optional)"
-        },
-        "edit": "Change answer",
-        "summary": {
-          "connected": "Connected {{brokerage}}",
-          "screenshots_one": "{{count}} screenshot",
-          "screenshots_other": "{{count}} screenshots",
-          "search": "I'll add them by search",
-          "skipped": "Skipped"
-        }
-      },
-      "banner": {
-        "title": "Set up your investing profile",
-        "desc": "Answer a few questions so the agent's research fits how you invest.",
-        "start": "Set up",
-        "resume": "Resume"
-      },
-      "brokerage": {
-        "none": "No brokerage can be connected here yet.",
-        "failed": "Couldn't connect {{brokerage}}. Try again, or continue without connecting.",
-        "desktopOnly": "{{brokerages}} can only be connected from the desktop app. <download>Download the desktop app</download>",
-        "desktopOutdated": "Update the desktop app to connect a brokerage. <download>Download the latest version</download>",
-        "permissionHelper": "How the agent handles orders at your connected brokerages. You can change this later in Settings.",
-        "elsewhereTitle": "Don't see your brokerage?",
-        "elsewhereBody": "You can still add your holdings from screenshots or by search.",
-        "elsewhereAction": "Continue without connecting"
-      },
-      "elsewhere": {
-        "brokerages": {
-          "fidelity": "Fidelity",
-          "schwab": "Charles Schwab",
-          "vanguard": "Vanguard",
-          "etrade": "E*TRADE",
-          "robinhood": "Robinhood",
-          "ibkr": "Interactive Brokers",
-          "webull": "Webull",
-          "moomoo": "moomoo",
-          "futu": "Futu",
-          "tiger": "Tiger Brokers",
-          "longbridge": "Longbridge",
-          "tastytrade": "tastytrade",
-          "other": "Other",
-          "none": "No account yet"
-        },
-        "otherLabel": "Your brokerage's name",
-        "otherPlaceholder": "Brokerage name",
-        "connectable": "You can connect {{brokerages}} so the agent can read your holdings directly. <connect>Connect instead</connect>",
-        "holdingsTitle": "Add your holdings",
-        "methods": {
-          "screenshot": {
-            "title": "Upload screenshots",
-            "desc": "Capture your positions and watchlist in your brokerage app. The agent checks with you before adding anything."
-          },
-          "search": {
-            "title": "Search and add",
-            "desc": "Find each holding by name or ticker."
-          }
-        }
-      },
-      "experience": {
-        "types": {
-          "individual": {
-            "title": "Individual investor",
-            "desc": "Investing or trading my own money."
-          },
-          "professional": {
-            "title": "Finance professional",
-            "desc": "Analyst, trader, portfolio manager or advisor."
-          },
-          "student": {
-            "title": "Student",
-            "desc": "Learning how markets work."
-          }
-        },
-        "yearsTitle": "How long have you been investing or trading?",
-        "years": {
-          "under_1y": "Under 1 year",
-          "1_3y": "1–3 years",
-          "3_10y": "3–10 years",
-          "over_10y": "Over 10 years"
-        },
-        "instrumentsTitle": "Which types of investments are you interested in?"
-      },
-      "risk": {
-        "levels": {
-          "conservative": {
-            "title": "Conservative",
-            "desc": "Protect capital first and aim for modest returns."
-          },
-          "moderate": {
-            "title": "Moderate",
-            "desc": "Accept some ups and downs in pursuit of long-term growth."
-          },
-          "growth": {
-            "title": "Growth",
-            "desc": "Accept larger swings in pursuit of higher returns."
-          },
-          "aggressive": {
-            "title": "Aggressive",
-            "desc": "Take concentrated positions and accept deep drawdowns."
-          }
-        },
-        "horizonTitle": "How long do you usually hold a position?",
-        "horizons": {
-          "intraday": "Intraday",
-          "days": "Days to weeks",
-          "months": "Months",
-          "years": "Years"
-        }
-      },
-      "instruments": {
-        "stock": "Stocks",
-        "etf": "ETFs",
-        "index": "Indices",
-        "option": "Options",
-        "future": "Futures",
-        "bond": "Bonds",
-        "fund": "Mutual funds",
-        "forex": "Forex",
-        "crypto": "Crypto",
-        "commodity": "Commodities"
-      },
-      "markets": {
-        "names": {
-          "us": "United States",
-          "hk": "Hong Kong",
-          "cn": "China A-shares",
-          "jp": "Japan",
-          "eu": "Europe"
-        },
-        "helpTitle": "What would you like help with?",
-        "help": {
-          "ideas": "Finding investment ideas",
-          "research": "Researching companies",
-          "portfolio": "Tracking my portfolio",
-          "news": "Keeping up with markets",
-          "trading": "Planning trades",
-          "learning": "Learning the basics"
-        }
-      },
-      "style": {
-        "approaches": {
-          "fundamental": "Fundamental analysis",
-          "macro": "Macro trends",
-          "quantitative": "Systematic and quant signals",
-          "technical": "Technical analysis",
-          "event_driven": "Earnings and events"
-        },
-        "stylesTitle": "Which investing styles fit you?",
-        "styles": {
-          "growth": "Growth",
-          "value": "Value",
-          "income": "Dividends and income",
-          "trading": "Active trading",
-          "index": "Passive and index"
-        },
-        "sectorsTitle": "Which sectors do you follow?",
-        "sectors": {
-          "technology": "Technology",
-          "semiconductors": "Semiconductors",
-          "healthcare": "Healthcare",
-          "financials": "Financials",
-          "energy": "Energy",
-          "consumer": "Consumer",
-          "industrials": "Industrials",
-          "real_estate": "Real estate",
-          "utilities": "Utilities",
-          "materials": "Materials"
-        }
-      },
       "agent": {
         "depth": {
           "light": {
@@ -2284,22 +2066,6 @@
             "desc": "Data and evidence checked before every answer. Takes longer and uses more credits."
           }
         },
-        "deliverableTitle": "What should an answer usually look like?",
-        "deliverable": {
-          "text": {
-            "title": "Text in the chat",
-            "desc": "A written answer, with tables where they help."
-          },
-          "markdown": {
-            "title": "Summary with a file",
-            "desc": "The full findings in a Markdown file, with the highlights in the reply."
-          },
-          "visual": {
-            "title": "Charts and reports",
-            "desc": "Interactive charts in the chat for a quick look, or a styled HTML report for long research. Takes longer and uses more credits."
-          }
-        },
-        "proactivityTitle": "When should I reach out to you?",
         "proactivity": {
           "proactive": {
             "title": "Regularly",
@@ -2307,44 +2073,13 @@
           },
           "when_needed": {
             "title": "When it matters",
-            "desc": "Only when something needs your attention, like a big move in a holding."
+            "desc": "Only when something needs your attention, like a result you were waiting for."
           },
           "on_request": {
             "title": "Only when asked",
             "desc": "No briefings or alerts unless you ask for them."
           }
         }
-      },
-      "start": {
-        "submit": "Start",
-        "waiting": "Loading {{brokerage}}…",
-        "failed": "Couldn't open the chat. Try again."
-      },
-      "holdings": {
-        "ticker": "Ticker",
-        "quantity": "Quantity",
-        "currency": "Currency",
-        "currencyPlaceholder": "e.g. BRL",
-        "remove": "Remove {{symbol}}",
-        "failed": "Couldn't add {{symbol}}.",
-        "search": "Search by name or ticker",
-        "noResults": "No matches for “{{query}}”",
-        "toHoldings": "Add to holdings",
-        "toWatchlist": "Add to watchlist",
-        "holdingsTitle": "Holdings",
-        "watchlistTitle": "Watchlist",
-        "watchlistRemove": "Remove {{symbol}} from the watchlist",
-        "watchlistFailed": "Couldn't add {{symbol}} to the watchlist."
-      },
-      "shots": {
-        "prompt": "Add screenshots of your positions or watchlist",
-        "hint": "Drop, paste or choose up to {{max}} images",
-        "add": "Add a screenshot",
-        "remove": "Remove {{name}}",
-        "tooMany": "Up to {{max}} screenshots; the rest were left out.",
-        "notImage": "{{name}} isn't a PNG, JPEG, WebP or GIF image.",
-        "unreadable": "{{name}} couldn't be read.",
-        "uploadFailed": "{{name}} couldn't be uploaded. Try adding it again."
       }
     },
     "chatApps": {
@@ -2388,7 +2123,7 @@
       "defaultModel": "Default model",
       "defaultModelDesc": "Runs every conversation, in one workspace or across all of them.",
       "backgroundModel": "Background model",
-      "backgroundModelDesc": "Runs background work: thread titles, reading web pages and summarizing memos.",
+      "backgroundModelDesc": "Runs background work: thread titles and reading web pages.",
       "backgroundPlaceholder": "Select background model...",
       "defaultsToBackground": "Defaults to the background model",
       "backgroundSameAsDefault": "Same as Default model",
@@ -2437,7 +2172,7 @@
     "plan": "{{plan}} plan",
     "claudeCode": "Claude Code",
     "ownKey": "Your key",
-    "credits": "LangAlpha credits",
+    "credits": "{{brand}} credits",
     "serverKey": "Server key",
     "locked": "locked"
   },
@@ -2507,7 +2242,7 @@
       "intro": "Sign in with your ChatGPT account using a short code.",
       "pickNote": "ChatGPT Plus, Pro, Business or Enterprise",
       "need": "A ChatGPT Plus, Pro, Business or Enterprise plan.",
-      "usage": "Usage counts against your ChatGPT plan, not your LangAlpha credits.",
+      "usage": "Usage counts against your ChatGPT plan, not your {{brand}} credits.",
       "usageOss": "Usage counts against your ChatGPT plan.",
       "time": "About a minute.",
       "consent": "I'm connecting my own ChatGPT account. Usage counts against my ChatGPT plan, and my sign-in is stored encrypted.",
@@ -2549,7 +2284,7 @@
       "moreActions": "More actions",
       "addTitle": "Add a setup token",
       "replaceTitle": "Replace setup token",
-      "separate": "LangAlpha keeps this token encrypted.",
+      "separate": "{{brand}} keeps this token encrypted.",
       "stepInstall": "Install Claude Code if you don't have it yet.",
       "installLink": "Install guide",
       "stepRun": "In a terminal, on this computer or any other, run:",
@@ -2569,7 +2304,7 @@
         "redis_unavailable": "Saving a token isn't available right now. Try again in a moment.",
         "computer_not_found": "This computer isn't available anymore.",
         "needs_perl": "Claude Code needs perl on this computer. Install perl, then try again.",
-        "computer_unsupported": "This computer runs musl (for example Alpine Linux), which LangAlpha's runtime doesn't support yet.",
+        "computer_unsupported": "This computer runs musl (for example Alpine Linux), which {{brand}}'s runtime doesn't support yet.",
         "cli_unavailable": "Couldn't set up Claude Code on this computer. Try again.",
         "write_failed": "Couldn't save the token on this computer. Try again.",
         "unknown": "Couldn't save the token. Try again."
@@ -2584,7 +2319,7 @@
       "expired": "This token expired by <date>{{date}}</date>. Add a new one to keep using Claude Code.",
       "expiresSoon": "This token expires by <date>{{date}}</date>. Add a new one before then so Claude Code keeps running.",
       "signIn": {
-        "intro": "Sign in to Claude, and LangAlpha makes the token for you.",
+        "intro": "Sign in to Claude, and {{brand}} makes the token for you.",
         "start": "Sign in with Claude",
         "codeHint": "After you approve, Claude shows a code. Copy all of it and paste it here.",
         "fieldLabel": "Code from Claude",
@@ -2593,7 +2328,7 @@
           "unavailable": "Claude Code isn't on for your account. Turn it on in Settings, under Model access.",
           "computer_not_found": "This computer isn't available anymore.",
           "needs_perl": "Claude Code needs perl on this computer. Install perl, then try again.",
-          "computer_unsupported": "This computer runs musl (for example Alpine Linux), which LangAlpha's runtime doesn't support yet.",
+          "computer_unsupported": "This computer runs musl (for example Alpine Linux), which {{brand}}'s runtime doesn't support yet.",
           "cli_unavailable": "Couldn't set up Claude Code on this computer. Send the code again.",
           "write_failed_spent": "Couldn't save the token on this computer, and the code can't be used again. Sign in again.",
           "redis_unavailable": "Signing in isn't available right now. Try again in a moment.",
@@ -2605,14 +2340,14 @@
           "check_unavailable": "Couldn't reach Claude to check the token. Send the code again.",
           "check_unavailable_spent": "Couldn't reach Claude to check the token, and the code can't be used again. Sign in again.",
           "token_rejected": "Claude made a token but refused a request on it. Your Claude plan may not include Claude Code.",
-          "unexpected_grant": "Claude answered in a way LangAlpha didn't expect. Sign in again.",
+          "unexpected_grant": "Claude answered in a way {{brand}} didn't expect. Sign in again.",
           "check_in_progress": "A token is already being checked. Wait a moment, then try again.",
           "unknown": "Couldn't finish signing in. Try again."
         }
       },
       "computer": {
         "separate": "This token stays on {{name}}.",
-        "signInIntro": "Sign in to Claude, and LangAlpha puts a token on {{name}}.",
+        "signInIntro": "Sign in to Claude, and {{brand}} puts a token on {{name}}.",
         "addTitle": "Add a setup token for {{name}}",
         "replaceTitle": "Replace the setup token on {{name}}",
         "removeTitle": "Remove the setup token from {{name}}?",
@@ -2621,7 +2356,7 @@
         "ownToken": "Uses its own token",
         "savedToken": "Uses your saved token",
         "noToken": "No setup token for this computer yet",
-        "policyBlocked": "Your organization's Claude Code policy is installed on this computer, so LangAlpha can't run Claude Code here.",
+        "policyBlocked": "Your organization's Claude Code policy is installed on this computer, so {{brand}} can't run Claude Code here.",
         "savedRejected": "Claude refused your saved token. It may have expired or been revoked.",
         "offline": "This computer isn't running, so its token can't be checked.",
         "addOwn": "Add its own token",
@@ -2638,25 +2373,25 @@
       "hosted": {
         "heading": "Where Claude Code runs",
         "local": "On your own computers",
-        "localDetail": "A computer of yours runs it, with a setup token LangAlpha doesn't keep.",
-        "stored": "On cloud computers, with your setup token stored by LangAlpha",
-        "storedDetail": "Medium or larger cloud computers run it. LangAlpha keeps your setup token encrypted.",
+        "localDetail": "A computer of yours runs it, with a setup token {{brand}} doesn't keep.",
+        "stored": "On cloud computers, with your setup token stored by {{brand}}",
+        "storedDetail": "Medium or larger cloud computers run it. {{brand}} keeps your setup token encrypted.",
         "paused": "Paused on cloud computers on this server. It still runs on your own computers.",
         "blocked": "Storing a setup token isn't available for your account. Claude Code still runs on your own computers."
       },
       "consent": {
-        "title": "Let LangAlpha store your setup token?",
-        "encrypted": "LangAlpha keeps your token encrypted and uses it only to run Claude Code for your threads. For each turn, it sends the token to the computer that runs the turn. LangAlpha's servers also use the token to check that it still works.",
+        "title": "Let {{brand}} store your setup token?",
+        "encrypted": "{{brand}} keeps your token encrypted and uses it only to run Claude Code for your threads. For each turn, it sends the token to the computer that runs the turn. {{brand}}'s servers also use the token to check that it still works.",
         "unattended": "Usage counts against your Claude plan, including automations, wakeups and turns another agent sends.",
         "terms": "Anthropic's terms for your Claude plan apply to this use, and you're responsible for following them. Anthropic may limit or suspend accounts that it finds break them.",
-        "undo": "You can switch back at any time, and LangAlpha deletes the token right away.",
+        "undo": "You can switch back at any time, and {{brand}} deletes the token right away.",
         "confirm": "Store my token",
-        "agree": "I agree to let LangAlpha store my setup token",
+        "agree": "I agree to let {{brand}} store my setup token",
         "termsLink": "Read Anthropic's terms"
       },
       "leaveStored": {
         "title": "Stop storing your setup token?",
-        "body": "LangAlpha deletes it now, and turns using it stop. Computers with their own token aren't affected.",
+        "body": "{{brand}} deletes it now, and turns using it stop. Computers with their own token aren't affected.",
         "confirm": "Delete token",
         "failed": "Couldn't switch. Your token is still stored. Try again."
       },
@@ -2674,8 +2409,8 @@
         "turnOn": "Turn on Claude Code",
         "mac": {
           "name": "Your Mac, with Remote control",
-          "noteBrowser": "Get the LangAlpha app for Mac, then turn on Remote control in it.",
-          "noteDesktop": "Lets the LangAlpha Agent work on this Mac, where Claude Code then runs.",
+          "noteBrowser": "Get the {{brand}} app for Mac, then turn on Remote control in it.",
+          "noteDesktop": "Lets the {{brand}} Agent work on this Mac, where Claude Code then runs.",
           "getApp": "Get the Mac app",
           "turnOn": "Turn on Remote control"
         },
@@ -2697,8 +2432,8 @@
           "titleMany": "Your computers are offline",
           "body": "You can sign in to Claude here once it's back online.",
           "bodyMany": "You can sign in to Claude here once one is back online.",
-          "helper": "Open LangAlpha on this Mac and check that Remote control is on.",
-          "ssh": "Check that it's on and accepts SSH from LangAlpha."
+          "helper": "Open {{brand}} on this Mac and check that Remote control is on.",
+          "ssh": "Check that it's on and accepts SSH from {{brand}}."
         },
         "ready": {
           "title": "Sign in to Claude to start",
@@ -2723,7 +2458,7 @@
         },
         "checking": {
           "title": "Checking your setup tokens",
-          "body": "LangAlpha is asking Claude whether each token works."
+          "body": "{{brand}} is asking Claude whether each token works."
         },
         "refused": {
           "title": "Sign in to Claude again",
@@ -2735,7 +2470,7 @@
           "title": "Turn off Claude Code?",
           "body": "Its models leave your model picker. Setup tokens on your computers stay until you remove them.",
           "confirm": "Turn off",
-          "bodyStored": "Its models leave your model picker, and LangAlpha deletes the token stored for cloud computers."
+          "bodyStored": "Its models leave your model picker, and {{brand}} deletes the token stored for cloud computers."
         },
         "savedName": "Your setup token",
         "savedDetailCloud": "Runs Claude Code on your cloud computers",
@@ -2806,9 +2541,9 @@
     "claude": {
       "name": "Claude",
       "intro": "Sign in on claude.ai, then paste the code it shows you.",
-      "pickNote": "Claude Pro or Max, called by LangAlpha",
+      "pickNote": "Claude Pro or Max, called by {{brand}}",
       "need": "A Claude Pro or Max plan.",
-      "usage": "Usage counts against your Claude plan, not your LangAlpha credits.",
+      "usage": "Usage counts against your Claude plan, not your {{brand}} credits.",
       "usageOss": "Usage counts against your Claude plan.",
       "time": "About a minute.",
       "consent": "I'm connecting my own Claude account. Usage counts against my Claude plan, and my sign-in is stored encrypted.",
@@ -2854,7 +2589,7 @@
       "intro": "Sign in with your Grok account using a short code.",
       "pickNote": "Grok plans that include API access",
       "need": "A Grok plan that includes API access.",
-      "usage": "Usage counts against your Grok plan, not your LangAlpha credits.",
+      "usage": "Usage counts against your Grok plan, not your {{brand}} credits.",
       "usageOss": "Usage counts against your Grok plan.",
       "time": "About a minute.",
       "consent": "I'm connecting my own Grok account. Usage counts against my Grok plan, and my sign-in is stored encrypted.",
@@ -2926,12 +2661,12 @@
       "showAll": "Show all ({{count}} more)",
       "hideAll": "Hide the rest",
       "notTuned": "Not tuned",
-      "notTunedNote": "LangAlpha hasn't tuned these models. They may handle tools or long research less well.",
+      "notTunedNote": "{{brand}} hasn't tuned these models. They may handle tools or long research less well.",
       "known": "Known",
       "filterPlaceholder": "Filter models",
       "searchLabel": "Find a model",
       "searchPlaceholder": "Search by name, e.g. sonnet or qwen",
-      "suggested": "Models LangAlpha knows:",
+      "suggested": "Models {{brand}} knows:",
       "noResults": "No tool-capable model matches \"{{query}}\". Try one of these:",
       "moreResults": "{{count}} more. Narrow the search to see them.",
       "context": "{{size}} context",
@@ -2997,7 +2732,7 @@
       "stopDetail": "Claude Code turns stop at your plan's limit and wait for it to reset. Nothing runs on another model.",
       "credits": "Use usage credits",
       "creditsDetail": "Claude Code keeps running on your usage credits, if they're on for your Claude account.",
-      "note": "Usage credits are on for the Claude account on {{names}}. Claude bills the first request past your limit to them before LangAlpha can stop, so turn them off in claude.ai if you never want them used.",
+      "note": "Usage credits are on for the Claude account on {{names}}. Claude bills the first request past your limit to them before {{brand}} can stop, so turn them off in claude.ai if you never want them used.",
       "noteLink": "Open claude.ai usage settings"
     },
     "short": {
@@ -3008,6 +2743,7 @@
       "seven_day_overage_included": "7d Fable"
     },
     "near": "You've used {{percent}}% of your Claude plan's {{window}} limit. It resets at {{time}}.",
+    "hideNearing": "Hide until reset",
     "limitDetail": "{{short}} limit used up, resets {{time}}",
     "limitReached": "Limit reached",
     "pending": "Plan usage shows after the next Claude Code turn",
@@ -3045,8 +2781,8 @@
   "palette": {
     "copyFailed": "Couldn't copy to the clipboard",
     "title": "Search and commands",
-    "label": "Search threads, files, tickers, settings, or ask anything",
-    "placeholder": "Search threads, files, tickers, settings, or ask anything",
+    "label": "Search threads, files, settings, or ask anything",
+    "placeholder": "Search threads, files, settings, or ask anything",
     "untitledThread": "Untitled thread",
     "analystIn": "Analyst in {{workspace}}",
     "askTitle": "Ask “{{query}}”",
@@ -3056,28 +2792,21 @@
       "actions": "Actions",
       "topHit": "Top hit",
       "threads": "Threads",
-      "tickers": "Tickers",
       "workspaces": "Workspaces",
       "skills": "Skills",
       "places": "Pages and settings",
       "ask": "Ask",
       "turns": "In conversations",
-      "ticker": "Ticker",
-      "threadsOn": "Your threads on {{symbol}}",
       "files": "Files"
     },
     "kind": {
       "workspace": "Workspace",
-      "page": "Page",
-      "chart": "Chart"
+      "page": "Page"
     },
     "do": {
       "open": "Open",
       "openInNewTab": "Open in new tab",
       "copyLink": "Copy link",
-      "openChart": "Open chart",
-      "newThreadAbout": "New thread about {{symbol}}",
-      "copySymbol": "Copy symbol",
       "newThreadIn": "New thread in {{workspace}}",
       "openInPlugins": "Open in Plugins",
       "useSkill": "Use in new thread",
@@ -3089,7 +2818,6 @@
       "actions": "Actions",
       "openAtTurn": "Open at this turn",
       "openThread": "Open thread",
-      "threadsMentioning": "Threads mentioning {{symbol}}",
       "searchIn": "Search in",
       "copyPath": "Copy path"
     },
@@ -3109,7 +2837,6 @@
     "search": "Search",
     "inThisThread": "{{agent}}, in this thread",
     "you": "You",
-    "narrowPlaceholder": "Narrow your threads on {{symbol}}",
     "busy": "Too many searches at once. Try again in a moment.",
     "searchFailed": "Couldn't search your conversations.",
     "kindFailed": {
@@ -3125,19 +2852,16 @@
     },
     "preview": {
       "missing": "Nothing to preview yet.",
-      "failed": "Couldn't load the preview.",
-      "today": "Today"
+      "failed": "Couldn't load the preview."
     },
     "scope": {
       "label": "Search in {{scope}}",
       "leave": "Stop searching here",
       "workspacePlaceholder": "Search these threads and files, or ask the agent",
       "threadPlaceholder": "Search this thread, or write to it",
-      "tickersHint": "Type a symbol or company name.",
       "threadHint": "Search in this thread",
       "noThreads": "No threads here yet.",
       "kinds": {
-        "tickers": "Tickers",
         "files": "Files",
         "threads": "Threads",
         "turns": "Conversations",
@@ -3145,7 +2869,6 @@
         "actions": "Actions"
       },
       "placeholders": {
-        "tickers": "Search tickers by symbol or company",
         "files": "Search files by name or path",
         "threads": "Search thread titles",
         "turns": "Search what was said in your conversations",
@@ -3168,7 +2891,6 @@
     },
     "prefixes": {
       "label": "Type one of these first to search one kind:",
-      "tickers": "tickers",
       "files": "files",
       "threads": "threads",
       "turns": "conversations",
@@ -3226,7 +2948,6 @@
       "submit": "Submit report",
       "categories": {
         "incorrectData": "Incorrect data or numbers",
-        "wrongTicker": "Wrong ticker or company",
         "outdated": "Outdated information",
         "flawedAnalysis": "Flawed analysis",
         "missingRisks": "Missing risk factors",
@@ -3267,20 +2988,14 @@
     "notNow": "Not now",
     "saveFailed": "Couldn't save that choice. Try again.",
     "scope": {
-      "quotes": "market prices",
-      "watchlists": "watchlists",
-      "news": "news",
-      "brief": "daily brief",
-      "earnings": "earnings calendar",
-      "portfolio": "portfolio",
       "threads": "recent threads"
     }
   },
   "kit": {
-    "notConnected": "Not connected to LangAlpha",
-    "noAnswer": "LangAlpha did not answer {{method}}",
-    "offline": "Open this page from LangAlpha to see live data.",
-    "scopePending": "Allow access to {{name}} in LangAlpha to show this.",
+    "notConnected": "Not connected to {{brand}}",
+    "noAnswer": "{{brand}} did not answer {{method}}",
+    "offline": "Open this page from {{brand}} to see live data.",
+    "scopePending": "Allow access to {{name}} in {{brand}} to show this.",
     "scopeMissing": "This dashboard has no access to {{name}}.",
     "scope": {
       "quotes": "market quotes",
@@ -3345,39 +3060,8 @@
     }
   },
   "menubar": {
-    "open": "Open LangAlpha",
+    "open": "Open {{brand}}",
     "settings": "Desktop app settings",
-    "market": {
-      "title": "Market",
-      "open": "Market open",
-      "pre": "Pre-market",
-      "after": "After hours",
-      "closed": "Market closed",
-      "unknown": "Market",
-      "closesIn": "Closes in {{time}}",
-      "opensIn": "Opens in {{time}}",
-      "endsIn": "Ends in {{time}}"
-    },
-    "duration": {
-      "hoursMinutes": "{{h}}h {{m}}m",
-      "minutes": "{{m}}m"
-    },
-    "portfolio": {
-      "title": "Portfolio · today",
-      "showValues": "Show values",
-      "hideValues": "Hide values",
-      "weight": "{{pct}}%",
-      "manualNote": "From the holdings you entered",
-      "otherCurrencies": "{{list}} not included",
-      "empty": "No holdings yet.",
-      "add": "Add holdings in LangAlpha"
-    },
-    "watchlist": {
-      "title": "Watchlist",
-      "count": "{{shown}} of {{total}}",
-      "empty": "Your watchlist is empty.",
-      "add": "Add symbols in LangAlpha"
-    },
     "agent": {
       "title": "Agent",
       "running": "Running",
@@ -3388,18 +3072,9 @@
       "more": "{{count}} more"
     },
     "signedOut": {
-      "title": "Sign in to LangAlpha",
-      "body": "The market, your portfolio and your agent's work show here once you're signed in.",
+      "title": "Sign in to {{brand}}",
+      "body": "Your agent's work shows here once you're signed in.",
       "action": "Sign in"
-    },
-    "tray": {
-      "portfolio": "Port"
-    },
-    "feed": {
-      "offline": "Offline",
-      "overdue": "Not updating",
-      "updated": "Updated {{time}}",
-      "more": "+{{count}} more"
     }
   },
   "marketIndex": {
@@ -3550,9 +3225,6 @@
       "cantBeUsed": "Can't be used.",
       "heldBody": "{{who}} doesn't allow work on a machine you bring. Its workspaces and their files stay."
     },
-    "trading": {
-      "off": "{{who}} doesn't allow trading. The agent can't place or change live orders for this account."
-    },
     "features": {
       "on": "On",
       "off": "Off",
@@ -3636,7 +3308,7 @@
       "title": "New shared workspace",
       "description": "A workspace on its own cloud computer for people in {{organization}}. Each person's turns use their own seat and rules.",
       "name": "Name",
-      "namePlaceholder": "Q4 earnings review",
+      "namePlaceholder": "Q4 planning",
       "purpose": "What it's for",
       "everyoneBody": "Anyone in the organization can open it and work in it.",
       "people": "People",
@@ -3856,7 +3528,7 @@
       "commandOnInThread": "A command from <thread>“{{thread}}”</thread> on “{{computer}}” asked to {{ask}}."
     },
     "note": {
-      "computerFiles": "LangAlpha's files on the machine are deleted too.",
+      "computerFiles": "{{brand}}'s files on the machine are deleted too.",
       "computerKey": "Our key is removed from ~/.ssh/authorized_keys too.",
       "computerWorkspaces": "Its workspaces are deleted with it: {{names}}.",
       "cannotUndo": "This can't be undone."
@@ -3876,7 +3548,7 @@
   },
   "vendorTerms": {
     "title": "Accept {{name}}'s terms",
-    "body": "Your agent wants to use {{name}} to read the web and its data catalog for you. LangAlpha sets up a {{name}} account for you to do this, and {{name}} asks you to accept its Terms of Service first.",
+    "body": "Your agent wants to use {{name}} to read the web and its data catalog for you. {{brand}} sets up a {{name}} account for you to do this, and {{name}} asks you to accept its Terms of Service first.",
     "link": "Read {{name}}'s Terms of Service",
     "accept": "Accept",
     "notNow": "Not now",
@@ -3894,7 +3566,7 @@
     "label": "Open pages",
     "newTab": "New tab",
     "close": "Close {{title}}",
-    "untitled": "LangAlpha",
+    "untitled": "{{brand}}",
     "full": "{{count}} tabs are open. Close one to open another."
   },
   "accountPortal": {

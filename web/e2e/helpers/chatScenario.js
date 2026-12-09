@@ -44,18 +44,25 @@ export const replayNothing = () => configureSSE({
 
 /**
  * Mocks the chat view on TH with nothing to replay, ready for a send. `layout`
- * sets the account's `tool_call_layout` preference; left out, the default
- * preferences apply.
+ * sets the account's `tool_call_layout` preference and `replyScroll` its
+ * `reply_scroll`; left out, the default preferences apply, which leave the
+ * view where it is under a reply that outgrows it.
  */
-export async function openThread(page, { layout } = {}) {
-  const prefs = defaultResponses['GET /users/me/preferences'];
+export async function openThread(page, { layout, replyScroll } = {}) {
   await mockAPI(page, {
     ...chatViewOverrides(),
-    'GET /users/me/preferences': layout
-      ? { ...prefs, other_preference: { ...prefs.other_preference, tool_call_layout: layout } }
-      : prefs,
+    ...preferencesWith({
+      ...(layout ? { tool_call_layout: layout } : {}),
+      ...(replyScroll ? { reply_scroll: replyScroll } : {}),
+    }),
   });
   await replayNothing();
+}
+
+/** The preferences mock with `other` laid over the defaults' `other_preference`. */
+export function preferencesWith(other) {
+  const prefs = defaultResponses['GET /users/me/preferences'];
+  return { 'GET /users/me/preferences': { ...prefs, other_preference: { ...prefs.other_preference, ...other } } };
 }
 
 /** Opens TH and sends `text` from the composer. */

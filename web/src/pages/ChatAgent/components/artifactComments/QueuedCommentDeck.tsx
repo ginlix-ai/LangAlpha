@@ -86,12 +86,13 @@ function Row({ comment, openers, onKeep }: {
   const { t } = useTranslation();
   const onOpen = useCommentOpener(openers, comment.kind);
   // An area's parts would starve in this slot; its size says what it is.
-  // Boxes and marks on a chart have no place: their heading ("On a box on
-  // page 3", "Sep 2 to Oct 14") is the label.
+  // A list with no place (boxes, marks on a chart) is labelled by its heading
+  // ("On a box on page 3", "Sep 2 to Oct 14").
   const { anchor } = comment;
-  const place = anchorLabel(anchor)?.trim();
+  const named = anchorLabel(anchor);
+  const place = named?.trim();
   const label = anchor.kind === 'area' ? areaTitle(t, anchor)
-    : anchor.kind === 'region' || anchor.kind === 'chart' ? spotPhrase(t, anchor)
+    : named === undefined && outlineOf(anchor) === 'list' ? spotPhrase(t, anchor)
     : place;
   const body = (
     <>

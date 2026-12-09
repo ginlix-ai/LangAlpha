@@ -1,0 +1,25 @@
+/* The Drive's folder picker (`FolderPicker`). */
+.folder-picker-list {
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 8px;
+  padding: 4px;
+}
+.folder-picker-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-right: 8px;
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  text-align: left;
+  color: var(--color-text-primary);
+}
+.folder-picker-row:hover { background-color: var(--color-bg-hover); }
+.folder-picker-row.is-picked { background-color: var(--color-bg-hover); font-weight: 500; }
+.folder-picker-here { margin-left: auto; font-size: 0.6875rem; color: var(--color-text-tertiary); }
+.folder-picker-note { padding: 6px 8px; font-size: 0.75rem; color: var(--color-text-tertiary); }

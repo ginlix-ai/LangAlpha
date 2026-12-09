@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { categorizeTool, getToolIcon, getCompletedRowTitle, getCompletedSummary, isFailedCall } from '../toolDisplayConfig';
 import { AGENT_PATH_TRAITS } from '../../utils/agentPathTraits';
 import { classifyAgentPath, ranElsewhere } from '../../utils/agentPaths';
+import { driveDestination } from '../../utils/agentArtifactRouting';
 import { RunningLine } from './ToolCallRow';
 import { RowIcon, FailedIconBadge, MoreInFlight } from './ActivityRowParts';
 import { FoldPanel } from './FoldPanel';
@@ -61,18 +62,19 @@ export const FileToolGroupRow = memo(function FileToolGroupRow({ items, onOpenFi
   const hasDiff = diffs.length > 0;
   const category = categorizeTool(toolName, item.toolCall, root);
   const singlePath = filePathOf(item);
+  const inDrive = (path: string) => driveDestination(classifyAgentPath(path, root)) !== null;
   const tab = category === 'memoryRead' || category === 'memoryWrite' ? 'memory'
-    : category === 'memo' || category === 'memoWrite' ? 'memo'
-    : singlePath && classifyAgentPath(singlePath, root).kind === 'drive' ? 'drive' : 'files';
+    : category === 'memo' || (singlePath && inDrive(singlePath)) ? 'drive' : 'files';
   const openLabel = t('toolArtifact:a11y.openInTab', { tab: t(`filePanel:tabs.${tab}`) });
   const singleLabel = getCompletedSummary(toolName, item.toolCall, t, { root })
     || (singlePath && AGENT_PATH_TRAITS[classifyAgentPath(singlePath, root).kind].plainFile ? singlePath.split('/').pop() : null);
   // A run keeps to one computer. On another one the path is that machine's,
   // and the file panel would read it here, so the pill opens the call.
   const elsewhere = ranElsewhere(item.toolCall?.args);
-  // Without a Drive there is no tab for a Drive path to open, so its pill opens the call too.
+  // Without a Drive there is no tab for a Drive path (or a memo, which is in
+  // the Drive) to open, so its pill opens the call too.
   const { drive } = useLinkActions();
-  const opensFile = (path: string) => !elsewhere && (drive || classifyAgentPath(path, root).kind !== 'drive');
+  const opensFile = (path: string) => !elsewhere && (drive || !inDrive(path));
   const openPath = (path: string) => {
     if (onOpenFile && opensFile(path)) onOpenFile(path);
     else {

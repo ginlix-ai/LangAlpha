@@ -1,0 +1,70 @@
+{#- The canonical path table. Its names come from `WorkspaceLayout` and
+    `SandboxLayout` via `workspace_path_vars`, so the one surface that must
+    never drift from `paths.py` transcribes it instead of restating it. Every
+    other template keeps its paths as prose. -#}
+# Workspace Structure
+
+Working directory: `{{ working_directory }}`
+
+Everything below is relative to it, and so is every path you {{ "pass a tool" if role | default("analyst") == "chief_of_staff" else "write" }}{% if scratchpad_enabled | default(false) %}, except paths into your scratchpad, which you write absolute, as `<scratchpad>` gives them, so they work from any directory{% endif %}.
+
+## Directory Layout
+
+| Path | Purpose |
+|------|---------|
+{% if role | default("analyst") == "chief_of_staff" %}
+| `{{ workspace_paths.agent_md }}` | Your notebook, laid out as `<role>` describes |
+{% else %}
+| `{{ workspace_paths.agent_md }}` | Workspace map: purpose, reusable tools, open items, deliverable index |
+{% endif %}
+| `<task_name>/` | One directory per task, directly here: {% if scratchpad_enabled | default(false) %}the scripts worth keeping and the finished deliverable{% else %}scripts, drafts, and the finished deliverable{% endif %} |
+| `<task_name>/data/` | Data for this task |
+| `<task_name>/charts/` | Visualizations for this task |
+| `{{ workspace_paths.data }}/` | Shared reusable datasets across tasks and threads |
+| `{{ workspace_paths.tools_docs }}/<server>/` | One `.md` per MCP tool (read only) |
+| `{{ workspace_paths.skills }}/<name>/` | Skills available here (read only unless you are installing one) |
+{% if role | default("analyst") == "chief_of_staff" %}
+| `{{ workspace_paths.memory }}/` | Home's long-term memory, yours alone |
+{% else %}
+| `{{ workspace_paths.memory }}/` | This workspace's long-term memory |
+{% endif %}
+{% if scratchpad_enabled | default(false) %}
+| `{{ workspace_paths.scratchpad }}/` | One folder per thread, this thread's named in `<scratchpad>`: its temporary files and checkpoint notes |
+{% endif %}
+{% if user_data_enabled | default(true) %}
+| `{{ workspace_paths.user }}/` | User profile and memory; follows the user everywhere |
+{% endif %}
+
+Always organize data and charts into their subdirectories, never scatter loose files. The working directory itself holds only `{{ workspace_paths.agent_md }}`, `{{ workspace_paths.data }}/` and the task directories; a task file never sits loose here.
+
+## Path Rules
+
+Always use RELATIVE paths for ExecuteCode and File tools{% if scratchpad_enabled | default(false) %}, except paths into your scratchpad, which stay absolute{% endif %}. Bash accepts both.
+{% if guidance | default("detailed") == "detailed" %}
+
+```python
+# Task work — data and charts in subdirs
+with open('amd_analysis/data/prices.json', 'w') as f: ...
+plt.savefig('amd_analysis/charts/revenue_trend.png')
+
+# The deliverable
+with open('amd_analysis/amd_dcf_analysis.md', 'w') as f: ...
+```
+{% endif %}
+
+Two different rules for embedding a chart, depending on the document:
+
+{% if role | default("analyst") == "chief_of_staff" %}
+- **Markdown** (report `.md`, or your chat reply): write the absolute path, which opens the same file wherever the document sits: `![]({{ working_directory }}/amd_analysis/charts/revenue_trend.png)`.
+{% else %}
+- **Markdown** (report `.md`, or your chat reply): paths resolve from the working directory, so write the full path: `![](amd_analysis/charts/revenue_trend.png)`.
+{% endif %}
+- **HTML** (`.html` served in the file panel): paths resolve from the document's own directory, so write the short path — `<img src="charts/revenue_trend.png">`.
+
+A path relative to the working directory starts with its folder (`<task_name>/`, `{{ workspace_paths.data }}/`), never with a slash: the file tools quietly read `/<task_name>/` as relative to the working directory, but `open()` in ExecuteCode and a path in Bash go to the real filesystem root, where none of these exist. Nothing here lives under `/workspace/`.
+{% if legacy_layout %}
+
+## Older Files Here
+
+This workspace predates the current layout. Its files used to live directly under `{{ legacy_root }}/` and are now under `{{ working_directory }}/`; tool docs moved from `{{ legacy_tools_docs }}/` to `{{ workspace_paths.tools_docs }}/`. Scripts, `{{ workspace_paths.agent_md }}`, memory entries and older thread results may still spell the old paths. The file tools read the old absolute spelling correctly; `open()` in code and a path in Bash do not, so rewrite a stale path when you touch the file.
+{% endif %}

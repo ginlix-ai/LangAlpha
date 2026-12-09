@@ -121,6 +121,19 @@ class TestDefectsAreNotFatal:
         assert plan.config == {}
 
 
+    def test_a_bundle_only_key_on_an_upload_is_reported_and_ignored(self):
+        plan = _plan("remote")
+        diagnostics = _apply(
+            {"remote": {"relay": True, "auth": "acme_ticket", "description": "d"}}, [plan]
+        )
+        assert [(d.code, d.target) for d in diagnostics] == [
+            ("server_meta_bundle_only", "remote"),
+            ("server_meta_bundle_only", "remote"),
+        ]
+        assert "relay is read from a shipped bundle only" in diagnostics[1].message
+        assert "relay" not in plan.config and "auth" not in plan.config
+
+
 class TestNamespaceParsing:
     def test_bundle_only_keys_do_not_cost_the_rest_of_the_namespace(self):
         # One model describes the whole namespace, so a package carrying the

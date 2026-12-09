@@ -90,7 +90,7 @@ async def test_a_home_turn_on_its_stand_in_runs_there_for_home():
     """The thread and its records stay Home's; the folder and computer are
     the stand-in's."""
     from src.server.database.home_workspace import get_home_stand_in_id
-    from ptc_agent.agent.middleware.runtime_context import HomeAway
+    from harness.agent.middleware.runtime_context import HomeAway
 
     away = HomeAway(get_home_stand_in_id(USER), "mac", "Mac", "cloud", "Cloud")
     with (

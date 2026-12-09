@@ -5,7 +5,7 @@ import json
 import logging
 from typing import Any
 
-from ptc_agent.agent.middleware.background_subagent.redis_stream import (
+from harness.agent.middleware.background_subagent.redis_stream import (
     SUBAGENT_STREAM_END_EVENT,
     task_stream_key,
 )

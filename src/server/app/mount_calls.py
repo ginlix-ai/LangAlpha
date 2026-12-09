@@ -14,9 +14,9 @@ from typing import Any
 
 from fastapi import Header, HTTPException, Request, Response
 
-from ptc_agent.core.paths import logged_path
-from ptc_agent.core.sandbox.livefs_mount import CallContext
-from ptc_agent.core.sandbox.livefs_runtime.protocol import CALL_HEADER
+from harness.core.paths import logged_path
+from harness.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_runtime.protocol import CALL_HEADER
 from src.server.auth.computer_token_core import Kind
 from src.server.services.livefs import outcomes, tokens
 from src.server.services.livefs.tokens import LivefsIdentity

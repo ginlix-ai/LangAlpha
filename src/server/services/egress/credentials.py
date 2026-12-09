@@ -4,9 +4,11 @@ A grant stores a reference, never a value, so this is where the kinds part
 company: ``oauth_mcp`` mints a bearer from the connection's token store,
 ``header_mcp`` expands the catalog row's own headers against the user's vault,
 the tier the row's probe verdict was earned against, ``platform_mcp`` sends
-the key the host holds for the user, which no sandbox file carries, and
-``org_mcp`` asks the auth service for a shared connector's headers or mints
-the member's own bearer, after reading the account again.
+the built-in's configured headers, expanded from the backend's environment,
+with what its credential kind gives for the caller over them, none of which
+any sandbox file carries, and ``org_mcp`` asks the auth service for a shared
+connector's headers or mints the member's own bearer, after reading the
+account again.
 All are read fresh on every call, which is what makes a rotated key and a
 revoked connection take effect on the next request rather than at the next
 sync. A header value also rides the sandbox's vault file for every workspace
@@ -39,21 +41,20 @@ from src.server.database.mcp_oauth import (
 )
 from src.server.database.mcp_servers import get_catalog_server
 from src.server.database.user_vault_secrets import get_user_secrets_decrypted
-from src.server.services.egress import AccountUnavailable, RelayError, RelayRejection
-from src.server.services.egress.platform_accounts import (
-    PLATFORM_ACCOUNTS,
-    PlatformServer,
-)
+from src.server.services.egress import builtin_parts
+from src.server.services.egress.builtin_parts import Caller
+from src.server.services.egress.errors import RelayError, RelayRejection
+from src.server.services.egress.platform_accounts import PlatformServer
 from src.server.services.mcp_oauth.lifecycle import (
     AccessToken,
     TokenUnavailable,
     ensure_fresh_access_token,
 )
-from src.server.services.vendor_terms import TERMS_REQUIRED
-from src.server.utils.egress_guard import RESERVED_HEADERS
+from harness.config.core import DATA_TOKEN_AUTH, MCPConfig
+from src.utils.egress_guard import RESERVED_HEADERS
 
 if TYPE_CHECKING:
-    from ptc_agent.config.core import MCPServerConfig
+    from harness.config.core import MCPServerConfig
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,9 @@ class VendorCredential:
 
     headers: Mapping[str, str] = field(default_factory=dict)
     token: AccessToken | None = None
+    #: The version of a credential kind's credential among the headers,
+    #: which ``CredentialKind.invalidate`` is handed back.
+    version: str | None = None
 
 
 async def resolve_vendor_credential(
@@ -76,15 +80,19 @@ async def resolve_vendor_credential(
     canonical: Any = None,
     *,
     platform: PlatformServer | None = None,
+    caller: Caller | None = None,
 ) -> VendorCredential:
     """Ready the credential for one authorized grant, or refuse the request.
 
     ``canonical`` is the frame being relayed, which an organization
     connector's credential request names. ``platform`` is the built-in a
-    platform grant names, already resolved by ``platform_server``.
+    platform grant names, already resolved by ``platform_server``, and
+    ``caller`` who its credential kind is asked for.
     """
     if platform is not None:
-        return await _platform_credential(grant["user_id"], platform)
+        if caller is None:
+            raise TypeError("a platform grant's credential is asked for a caller")
+        return await _platform_credential(caller, platform)
     kind = grant.get("kind")
     if kind == GRANT_KIND_HEADER_MCP:
         return await _header_credential(grant)
@@ -291,9 +299,9 @@ async def _header_credential(grant: Mapping[str, Any]) -> VendorCredential:
 
 def _builtin_server(name: str) -> MCPServerConfig | None:
     """The operator's config for built-in ``name``, if it still declares one."""
-    from src.server.app import setup
+    from src.server import runtime
 
-    config = setup.agent_config
+    config = runtime.agent_config
     if config is None:
         return None
     return next((s for s in config.mcp.servers if s.name == name and s.enabled), None)
@@ -305,41 +313,67 @@ async def platform_server(grant: Mapping[str, Any]) -> PlatformServer:
 
     Read per request rather than trusted from the grant row, for the reason
     the other kinds re-read their row: a deploy that drops the server, its
-    credential or its address, and a user who switches it off for the
-    account, have to stop the relay spending the key before the next sync
-    retires the grant.
+    credential or its address, a user who switches it off for the account,
+    and one its audience no longer admits, have to stop the relay spending
+    the key before the next sync retires the grant.
+
+    Of these, only the user's own switch is theirs to undo, so only it gets
+    the reconnect answer a user's own server gets. The rest are the
+    deployment's config, which the user never connected and cannot repair,
+    so they get the operator's ``server_unconfigured``.
     """
+    from src.server import runtime
+    from src.server.database.shared_workspaces import is_holder
+    from src.server.services.mcp_audience import admitted
     from src.server.services.mcp_config import account_disabled_builtins
+    from src.server.services.shared_workspaces.holder import withheld_from_holder
 
     name = grant.get("server_name") or ""
     server = _builtin_server(name)
-    account = PLATFORM_ACCOUNTS.get(server.auth or "") if server is not None else None
-    if server is None or account is None:
-        raise _unconfigured(name, "the built-in is gone or holds no per-user credential")
+    if server is None or not server.relay_bound:
+        raise builtin_parts.server_unconfigured(
+            name, "the built-in is gone or is not reached through the relay"
+        )
+    # A grant written before the server became one a holder goes without
+    # outlives the change until the next sync: refused as a grant that is
+    # not there, which is what the sync leaves.
+    if is_holder(grant["user_id"]) and withheld_from_holder(server):
+        raise RelayRejection(404, RelayError.NOT_FOUND)
+    kind = None
+    if server.auth not in (None, DATA_TOKEN_AUTH):
+        kind = builtin_parts.credential_kinds().get(server.auth)
+        if kind is None:
+            raise builtin_parts.server_unconfigured(
+                name, "no running part declares its credential kind"
+            )
     if server.url != grant.get("destination_url"):
-        raise _unconfigured(name, "the built-in now points somewhere else")
+        raise builtin_parts.server_unconfigured(name, "the built-in now points somewhere else")
     if name in await account_disabled_builtins(grant["user_id"]):
         raise _unconfigured(name, "the user has switched it off")
-    return PlatformServer(config=server, account=account)
-
-
-async def _platform_credential(user_id: str, platform: PlatformServer) -> VendorCredential:
-    try:
-        key = await platform.account.key_for(user_id)
-    except AccountUnavailable as e:
-        logger.warning(
-            "[egress_relay] no %s key for user %s: %s", platform.config.name, user_id, e.code
+    # Last of the refusals that read nothing of the frame, since it may wait
+    # on a source, and before any that do: a user the audience does not
+    # admit, with a grant written while it did or a frame written by hand,
+    # learns nothing of the server's tools from a refusal, and gets the
+    # answer a grant that is not there gets. A refusal above may answer
+    # otherwise, of the user's own grant and the deployment's config only.
+    # Read now; only an unknown answer is kept, briefly (``mcp_audience``).
+    if server.audience is not None and not await admitted(server, grant["user_id"]):
+        logger.info(
+            "[egress_relay] built-in %r refused for user %s: its audience does not admit them",
+            name, grant["user_id"],
         )
-        if e.code == TERMS_REQUIRED:
-            raise RelayRejection(
-                403,
-                RelayError.TERMS_REQUIRED,
-                f"the user has not accepted {platform.account.name}'s Terms of Service",
-            ) from e
-        raise RelayRejection(
-            503 if e.retryable else 403,
-            RelayError.CREDENTIAL_UNAVAILABLE,
-            "this service's account could not be set up for this user",
-            retry_after=30 if e.retryable else None,
-        ) from e
-    return VendorCredential(headers={"authorization": f"Bearer {key}"})
+        raise RelayRejection(404, RelayError.NOT_FOUND)
+    # The operator's networks are for a server that opted into the relay; a
+    # vendor's address on a credential kind alone stays public, whatever its
+    # DNS answers.
+    mcp = getattr(runtime.agent_config, "mcp", None)
+    networks = mcp.allowed_networks if server.relay and isinstance(mcp, MCPConfig) else ()
+    return PlatformServer(config=server, kind=kind, networks=networks)
+
+
+async def _platform_credential(caller: Caller, platform: PlatformServer) -> VendorCredential:
+    """The server's configured headers, expanded from the backend's
+    environment, with what its credential kind gives for the caller over
+    them (``builtin_parts.call_credential``)."""
+    credential = await builtin_parts.call_credential(platform.config, platform.kind, caller)
+    return VendorCredential(headers=dict(credential.headers), version=credential.version)

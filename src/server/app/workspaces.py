@@ -89,20 +89,20 @@ from src.server.models.computer import CLAIMABLE_FOR_START
 from src.server.models.workspace_move import WorkspaceMoveOut, WorkspaceMoveRequest
 from src.server.app.computers import accept_workspace_move
 from src.server.services.workspace_move import move_error_detail, move_from_row
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     ComputerNotFoundError,
     ComputerPreparingError,
     NeedsComputer,
     UnknownResourceTier,
 )
-from ptc_agent.core.sandbox.providers.ssh_errors import connect_failure
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.providers.ssh_errors import connect_failure
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from src.server.utils.error_sanitization import sandbox_failure_http
 from src.server.models.workspace_refresh import WorkspaceRefreshResponse
 from src.server.services.turn_runtime import ensure_home
 from src.server.services.ssh_computers import computer_away
 from src.server.services.workspace_manager import WorkspaceManager
-from src.server.services.workspace_status_pubsub import subscribe_to_status
+from src.server.ports.workspace_status_pubsub import subscribe_to_status
 from src.server.services.shared_workspaces.feed import publish_workspace_changed
 
 logger = logging.getLogger(__name__)

@@ -32,11 +32,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.types import Scope
 
 from src.server.auth import computer_token_core, oauth_resource, pats
-from src.server.database import order_attempts, turn_targets
+from src.server.database import turn_targets
 from src.server.database.computer import get_computer
 from src.server.database.workspace import get_workspace
 from src.server.models.chat import ChatRequest, ThreadOrigin
-from src.server.services import account, cli_tokens, membership
+from src.server.services import account, cli_tokens, membership, pending_work
 from src.server.services.shared_workspaces import access as reach
 from src.server.services.livefs import outcomes
 from src.server.utils.api import (
@@ -87,6 +87,12 @@ class CliCall:
     #: The workspace the command ran in, filed the same way: which folder a
     #: command means by default, checked against the user like any other id.
     workspace_id: str | None = None
+    #: The turn's run, the agent that ran the command (``main`` or a
+    #: subagent's name) and the surface the turn answers on, filed the same
+    #: way (``CallContext``).
+    run_id: str | None = None
+    agent: str | None = None
+    platform: str | None = None
 
     def running_thread(self) -> str | None:
         """The thread the command runs in; None for a command that names no
@@ -157,6 +163,9 @@ async def _computer_principal(request: Request, token: str) -> Principal:
         call_id,
         str(thread_id) if thread_id else None,
         str(workspace_id) if workspace_id else None,
+        run_id=context.run_id if context is not None else None,
+        agent=context.agent if context is not None else None,
+        platform=context.platform if context is not None else None,
     )
     return principal
 
@@ -493,7 +502,7 @@ async def check_turn_body(
         any(getattr(answer, "order_decisions", None) for answer in answers.values())
         or (
             (waiting := uuid_or_none(thread_id)) is not None
-            and await order_attempts.thread_awaits_order(waiting)
+            and await pending_work.awaits_app_answer(waiting)
         )
     ):
         raise forbidden("Orders are answered only in the app", "order_decision_forbidden")

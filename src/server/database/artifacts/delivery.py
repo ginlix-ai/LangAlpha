@@ -406,7 +406,7 @@ async def release_claim(*, user_id: str, request_key: str) -> list[tuple[str, st
     through :func:`release_unread`.
     """
     from src.server.database.runs.lifecycle import request_key_has_run
-    from src.server.database.runs.outbox import steer_key_taken
+    from src.server.database.runs.steers import steer_key_taken
 
     async with get_db_connection() as conn:
         async with conn.transaction():

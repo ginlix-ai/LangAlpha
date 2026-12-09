@@ -1,4 +1,4 @@
-"""Tests for ptc_agent.core.mcp_sanitize.
+"""Tests for harness.core.mcp_sanitize.
 
 Covers the vault-reference regex, identifier sanitization + collision
 detection, and untrusted-text neutralization for user MCP servers.
@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.core.mcp_sanitize import (
+from harness.core.mcp_sanitize import (
     VAULT_REF_RE,
     discovery_should_use_secrets,
     is_untrusted_server,
@@ -23,7 +23,7 @@ from ptc_agent.core.mcp_sanitize import (
     vault_refs,
 )
 
-from ptc_agent.config.core import MCPServerConfig
+from harness.config.core import MCPServerConfig
 
 
 class _Tool:

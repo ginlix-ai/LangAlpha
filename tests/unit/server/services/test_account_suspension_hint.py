@@ -78,7 +78,7 @@ async def _removed_then_down(cache, *, plan_on_record=True):
 
 async def _refusals(cache) -> dict:
     """Every place a suspended account is refused, asked as it asks."""
-    from src.server.services import account_suspension
+    from src.server.services.runs import account_stop
     from src.server.services.credit_gate_port import PlatformCreditGatePort
     from src.server.services.egress.direct_tools import DirectMCPBinding
     from src.server.services.egress.policy_gate import PolicyGate
@@ -100,7 +100,7 @@ async def _refusals(cache) -> dict:
             "src.server.database.runs.lifecycle.user_has_running_work",
             AsyncMock(return_value=True),
         ),
-        patch.object(account_suspension, "stop_account_work", stop),
+        patch.object(account_stop, "stop_account_work", stop),
         patch("src.server.services.egress.direct_tools.get_connection", AsyncMock()),
     ):
         epoch = cache.store.get(EPOCH)
@@ -114,7 +114,7 @@ async def _refusals(cache) -> dict:
             "relay": await PolicyGate("u", via="relay", caller=None).suspended(),
             "direct": await DirectMCPBinding(user_id="u").check("crm", "search"),
         }
-        await account_suspension._stop_if_suspended("u", epoch)
+        await account_stop._stop_if_suspended("u", epoch)
         out["notice_stop"] = stop.await_count == 1
     return out
 
@@ -292,7 +292,7 @@ async def _notice(body: bytes, *, door: bool):
             "src.server.database.mcp_config_version.bump_user_workspaces_mcp_version",
             AsyncMock(),
         ),
-        patch("src.server.services.account_suspension.stop_if_suspended_soon"),
+        patch("src.server.services.runs.account_stop.stop_if_suspended_soon"),
     ):
         await users.membership_changed("u", request)
     return forget.await_args.kwargs["suspended"], request.reads

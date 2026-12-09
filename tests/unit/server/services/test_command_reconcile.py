@@ -11,7 +11,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.jobs import WAITER_GONE_S, UnendedJob
+from harness.core.sandbox.jobs.protocol import UnendedJob
+from harness.core.sandbox.jobs.runner import WAITER_GONE_S
 from src.server.services.commands import reconcile
 from src.server.services.computer_manager._bringup import BringUpMixin
 

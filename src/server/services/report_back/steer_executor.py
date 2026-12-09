@@ -46,14 +46,14 @@ async def _agent_steer_body(
     home = origin.get("origin_home_thread_id")
     gen = origin.get("origin_dispatch_gen")
     if home and gen:
-        from src.server.services.report_back.handoff.keys import ptc_rb_resolved_key
+        from src.server.contracts.handoff_keys import rb_resolved_key
         from src.utils.cache.redis_cache import get_cache_client
 
         client = get_cache_client().client
         if client is None:
             # The gate fails closed without Redis too; retry rather than drop.
             raise RuntimeError("Redis is unavailable to read the dispatch gate")
-        if await client.sismember(ptc_rb_resolved_key(thread_id), gen):
+        if await client.sismember(rb_resolved_key(thread_id), gen):
             return None
     return {
         "messages": [{"role": "user", "content": payload.get("content") or ""}],
@@ -77,8 +77,11 @@ async def execute_steer(job: dict) -> None:
     """Execute one ``steer`` outbox job. Raising nacks, returning acks; the
     ack is fenced, so a row closed or taken here already is left as is."""
     from src.server.database.runs import lifecycle as tl_db
+    from src.server.database.runs import notification_parking as parking_db
     from src.server.database.runs import outbox as outbox_db
-    from src.server.services.hook_outbox import LEASE_SECONDS, MAX_ATTEMPTS
+    from src.server.database.runs import outbox_alerts as outbox_alerts_db
+    from src.server.database.runs import steers as steers_db
+    from src.server.ports.outbox import LEASE_SECONDS, MAX_ATTEMPTS
     from src.server.services.report_back.notify_turn import (
         TURN_ROOM_WAIT_S,
         park_unless_ready,
@@ -87,7 +90,7 @@ async def execute_steer(job: dict) -> None:
 
     job_id = str(job["hook_outbox_id"])
     attempts = job["attempts"]
-    row = await outbox_db.get_steer_job(job["idempotency_key"])
+    row = await steers_db.get_steer_job(job["idempotency_key"])
     if not _ours(row, attempts):
         return
     payload = row["payload"] or {}
@@ -95,13 +98,13 @@ async def execute_steer(job: dict) -> None:
     subject = f"steer {job_id}"
 
     async def finish(outcome: str, patch: dict | None = None) -> None:
-        if await outbox_db.finish_claimed_steer(
+        if await steers_db.finish_claimed_steer(
             job_id, attempts=attempts, outcome=outcome, patch=patch
         ):
             logger.info(f"{_LOG} Steer {job_id} on thread {thread_id}: {outcome}")
 
     async def repark() -> None:
-        status = await outbox_db.defer_claimed_job(
+        status = await parking_db.defer_claimed_job(
             job_id, attempts=attempts, max_attempts=MAX_ATTEMPTS
         )
         logger.info(f"{_LOG} Re-parked {subject} on {thread_id} (status={status})")
@@ -171,7 +174,7 @@ async def execute_steer(job: dict) -> None:
         )
 
     async def still_due() -> bool:
-        return _ours(await outbox_db.get_steer_job(job["idempotency_key"]), attempts)
+        return _ours(await steers_db.get_steer_job(job["idempotency_key"]), attempts)
 
     outcome, run_id = await post_notification_turn(
         thread_id=thread_id,
@@ -187,7 +190,7 @@ async def execute_steer(job: dict) -> None:
     if outcome in ("lost", "superseded", "taken"):
         return
     if outcome == "full":
-        await outbox_db.wait_for_room(job_id, attempts=attempts, wait_s=TURN_ROOM_WAIT_S)
+        await outbox_alerts_db.wait_for_room(job_id, attempts=attempts, wait_s=TURN_ROOM_WAIT_S)
         return
     if outcome == "cap":
         await repark()
@@ -226,14 +229,14 @@ async def _settle_dispatched(job: dict, attempts: int, run_id, fence, finish) ->
     existed under this key) read it all the same, so the row is closed as
     that run's input."""
     from src.server.database.runs import lifecycle as tl_db
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     deadline = asyncio.get_running_loop().time() + _START_WAIT_CAP
     while True:
         if not await fence():
             return  # START claimed the row, or a live turn took it
         if run_id:
-            row = await outbox_db.get_steer_job(job["idempotency_key"])
+            row = await steers_db.get_steer_job(job["idempotency_key"])
             if not _ours(row, attempts):
                 return
             if await tl_db.get_run(run_id) is not None:
@@ -260,6 +263,6 @@ async def _on_exhausted(job: dict) -> None:
 
 
 def register_outbox_executors() -> None:
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor("steer", execute_steer, on_exhausted=_on_exhausted)

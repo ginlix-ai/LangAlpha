@@ -12,6 +12,7 @@ from httpx import ASGITransport, AsyncClient
 from src.server.services.subagents import writes
 from src.server.services.subagents.context import SubagentsUnavailable
 from tests.conftest import create_test_app
+from tests.unit.packs.deployment import runs
 from tests.unit.server.services.subagents._fakes import install
 
 pytestmark = pytest.mark.asyncio
@@ -137,7 +138,8 @@ async def test_a_422_names_each_field_with_its_message_and_options(client):
     by_field = {e["field"]: e for e in detail["errors"]}
     assert set(by_field) == {"tools", "brokerages", "description"}
     assert all(isinstance(e["message"], str) and e["message"] for e in detail["errors"])
-    assert by_field["tools"]["options"] == ["web", "market_data", "code", "shell"]
+    # finance adds its market_data word where it runs.
+    assert by_field["tools"]["options"] == ["web", *(["market_data"] if runs("finance") else []), "code", "shell"]
     assert by_field["brokerages"]["options"] == ["off", "on"]
     # A limit has nothing to pick from.
     assert "options" not in by_field["description"]

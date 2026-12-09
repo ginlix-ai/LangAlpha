@@ -101,10 +101,13 @@ def refuse_conflict(found: Entry | None, if_match: str | None, if_none_match: bo
 class Tx:
     """One locked transaction on a space, and the changes made in it."""
 
-    def __init__(self, cur: Any, space_id: str, limits: Limits) -> None:
+    def __init__(self, cur: Any, space_id: str, limits: Limits, folder: str) -> None:
         self.cur = cur
         self.space_id = space_id
         self.limits = limits
+        #: The space's folder, which a ``la drive`` command the agent is told
+        #: to run names (``policy.la_drive``).
+        self.folder = folder
         self._seq: int | None = None
         #: Each file this transaction gave a new head, by id.
         self.written: set[str] = set()
@@ -678,11 +681,12 @@ async def _locked(
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                "SELECT 1 FROM drive_spaces WHERE space_id = %s FOR UPDATE", (space_id,)
+                "SELECT folder FROM drive_spaces WHERE space_id = %s FOR UPDATE", (space_id,)
             )
-            if await cur.fetchone() is None:
+            row = await cur.fetchone()
+            if row is None:
                 raise DriveError("not_found", "No such space")
-            tx = Tx(cur, space_id, limits)
+            tx = Tx(cur, space_id, limits, row["folder"])
             live_before = await retention.opening(tx) if allowance else None
             try:
                 yield tx

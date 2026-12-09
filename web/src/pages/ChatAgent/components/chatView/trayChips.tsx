@@ -4,7 +4,7 @@
  * jump to it; a chip that names one jumps straight there, unless its list is
  * where a control lives (a wakeup's Cancel, a command's Stop).
  */
-import type { ComponentProps, ComponentType, ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight } from 'lucide-react';
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -18,21 +18,23 @@ import { WakeupListRows } from '../wakeups/WakeupList';
 import { AnalystRow, InTrayList, TaskRow } from './statusRows';
 import { useThreadStatus, workSection, type StatusSectionId, type ThreadStatus } from './threadStatus';
 import type { TrayDensity } from './trayDensity';
-import { CHIP, chipFace, openStatusFace, type ChipFace, type FaceContext } from './trayFaces';
+import { CHIP } from './chipStyle';
+import { FaceButton } from './FaceButton';
+import { chipFace, openStatusFace, packChipControl, type ChipFace, type FaceContext } from './trayFaces';
 import type { RosterAnalyst } from './useAnalystRoster';
-import type { TrayChipId, TrayContents, TrayEntry } from './useTrayContents';
+import type { PackChipId, TrayChipId, TrayContents, TrayEntry } from './useTrayContents';
 
-interface ChipProps<K extends TrayChipId> {
+/** What a chip's control is handed: its entry, its face, and the thread's status. */
+export interface ChipProps<K extends TrayChipId> {
   value: NonNullable<TrayContents[K]>;
   face: ChipFace;
   status: ThreadStatus;
   ctx: FaceContext;
 }
 
-/** Each chip's control. The owed report has none: its face only ever says what runs. */
-const CHIPS: { [K in TrayChipId]?: ComponentType<ChipProps<K>> } = {
+/** Each base chip's control. The owed report has none: its face only ever says what runs. */
+const CHIPS: { [K in Exclude<TrayChipId, PackChipId>]?: ComponentType<ChipProps<K>> } = {
   plan: PlanChip,
-  watch: WatchChip,
   wakeups: WakeupsChip,
   commands: CommandsChip,
   tasks: TasksChip,
@@ -47,18 +49,9 @@ export function TrayChip<K extends TrayChipId>({ entry, density, status, ctx }: 
   ctx: FaceContext;
 }) {
   const face = chipFace(entry.id, entry.value, density, ctx);
-  const Chip: ComponentType<ChipProps<K>> | undefined = CHIPS[entry.id];
+  const Chip = (packChipControl(entry.id) ?? CHIPS[entry.id as Exclude<TrayChipId, PackChipId>]) as ComponentType<ChipProps<K>> | undefined;
   if (face.kind === 'status' || !Chip) return <StatusChip face={face} />;
   return <Chip value={entry.value} face={face} status={status} ctx={ctx} />;
-}
-
-/** A face drawn as the chip's button. */
-function FaceButton({ face, ...props }: { face: ChipFace } & ComponentProps<'button'>) {
-  return (
-    <button type="button" className={face.className} title={face.title} aria-label={face.name} {...props}>
-      {face.content}
-    </button>
-  );
 }
 
 /**
@@ -141,11 +134,6 @@ function PlanChip({ value: steps, face }: ChipProps<'plan'>) {
       </TrayList>
     </Popover>
   );
-}
-
-/** The tickers the agent is live-stamping, opening their live prices in the Status panel. */
-function WatchChip({ face, status }: ChipProps<'watch'>) {
-  return <FaceButton face={face} onClick={() => status.onOpenStatus('watch')} />;
 }
 
 /**

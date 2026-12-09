@@ -102,7 +102,7 @@ export function FileBody({ view, imageLoader, onOpenLink }: {
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { space, actions } = useDriveContext();
+  const { here: { ref: space }, actions } = useDriveContext();
 
   switch (view.kind) {
     case 'editor':

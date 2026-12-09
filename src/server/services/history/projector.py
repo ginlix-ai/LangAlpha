@@ -23,31 +23,29 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.background_subagent.workflow.emitter import (
+from harness.agent.middleware.background_subagent.workflow.emitter import (
     WORKFLOW_FRAME_FIELDS,
 )
-from ptc_agent.agent.middleware.compaction.brief import HANDOFF_UI_NAME
-from ptc_agent.agent.middleware.compaction.utils import (
+from harness.agent.middleware.compaction.brief import HANDOFF_UI_NAME
+from harness.agent.middleware.compaction.utils import (
     compaction_summary,
     parse_summary_message,
 )
-from ptc_agent.agent.middleware.compaction.usage_event import token_usage_fields
-from ptc_agent.agent.middleware.plan_close_out import is_close_out_reply
-from ptc_agent.agent.middleware.tool.argument_parsing import parse_tool_args
-from ptc_agent.agent.tools.computer_reach import ran_elsewhere
-from ptc_agent.agent.tools.plan import (
+from harness.agent.middleware.compaction.usage_event import token_usage_fields
+from harness.agent.middleware.plan_close_out import is_close_out_reply
+from harness.agent.middleware.tool.argument_parsing import parse_tool_args
+from harness.agent.tools.computer_reach import ran_elsewhere
+from harness.agent.tools.plan import (
     PLAN_ARTIFACT_TYPE,
     PlanStepDict,
     plan_payload,
     settled,
 )
-from ptc_agent.agent.transcript.classify import STEERING_MARKERS, human_kind
+from harness.agent.transcript.classify import STEERING_MARKERS, human_kind
 from src.llms.claude_code import PLAN_NOTICE_KEY, QUEUE_EVENT_TYPE
 from src.llms.content_utils import extract_content_with_type
-from src.server.utils.content_normalizer import normalize_text_content
-from src.server.utils.error_sanitization import (
-    sanitize_error_text as _sanitize_error_text,
-)
+from src.llms.content_normalizer import normalize_text_content
+from src.utils.error_text import sanitize_error_text as _sanitize_error_text
 from src.server.utils.text_phase import agreed_phase, block_phase
 
 if TYPE_CHECKING:

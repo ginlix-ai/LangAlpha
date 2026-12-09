@@ -56,12 +56,13 @@ describe('TranscriptStatus – turn held line', () => {
     ).toBeInTheDocument();
   });
 
-  it('renders nothing while not held, and beside the workspace line when both apply', () => {
+  it('renders nothing while not held, and leaves a start to the computer button', () => {
     const { unmount } = renderStatus({ turnHeld: null });
     expect(screen.queryByText(/Waiting for the/)).not.toBeInTheDocument();
     unmount();
     renderStatus({ turnHeld: 'handoff', workspaceStarting: 'starting' });
-    expect(screen.getByText('Starting workspace...')).toBeInTheDocument();
     expect(screen.getByText(/previous model/)).toBeInTheDocument();
+    // The computer's button under the composer says the start.
+    expect(screen.queryByText(/Starting workspace/)).not.toBeInTheDocument();
   });
 });

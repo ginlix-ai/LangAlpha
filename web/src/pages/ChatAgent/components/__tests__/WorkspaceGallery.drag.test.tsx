@@ -74,7 +74,10 @@ vi.mock('../../hooks/workspaceRowActions', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../hooks/workspaceRowActions')>(),
   pinWorkspaceRow: vi.fn(),
 }));
-vi.mock('../../hooks/utils/chatSessionRestore', () => ({ clearChatSession: vi.fn() }));
+vi.mock('../../hooks/utils/chatSessionRestore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/utils/chatSessionRestore')>()),
+  clearChatSession: vi.fn(),
+}));
 vi.mock('@/components/ui/use-toast', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/components/ui/use-toast')>(),
   toast: vi.fn(),

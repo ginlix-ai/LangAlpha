@@ -1,11 +1,11 @@
 """Why a computer's start failed, kept on its row for the owner to act on.
 
 A start runs behind a 202, so its failure otherwise reaches the owner only as
-a frame on a stream they may not be reading. Every start path records it as
-it fails, and the server, not the client, decides what fixes it: an SSH
-machine whose folder is taken needs a reinstall, one that lost its pairing a
-reconnect, and anything else (a machine that was only asleep included) a
-retry. Importable without the provider stack, because the router reads it on
+a frame on a stream they may not be reading. Every start path records it in
+the write that hands its claim back, and the server, not the client, decides
+what fixes it: an SSH machine whose folder is taken needs a reinstall, one
+that lost its pairing a reconnect, and anything else (a machine that was only
+asleep included) a retry. Importable without the provider stack, because the router reads it on
 every computer list.
 """
 
@@ -14,11 +14,10 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional
 
-from ptc_agent.core.sandbox.providers.ssh_errors import (
+from harness.core.sandbox.providers.ssh_errors import (
     SSHFolderMarked,
     connect_failure,
 )
-from src.server.database.computer import record_computer_start_failure
 from src.server.models.computer import StartFailure, StartFailureRemedy
 from src.server.utils.error_sanitization import sandbox_failure_http
 
@@ -68,26 +67,6 @@ def describe_start_failure(exc: BaseException) -> Dict[str, Any]:
         detail = sandbox_failure_http(exc).detail
         message = detail if isinstance(detail, str) else str(detail)
     return {"code": code, "message": message, "owner": owner}
-
-
-async def record_start_failure(computer_id: Optional[str], exc: BaseException) -> None:
-    """Record *exc* as the computer's last failed start, best effort.
-
-    Called from a start's failure path, which goes on to raise the start's
-    own error, so a failure to write never replaces it.
-    """
-    if not computer_id:
-        return
-    failure = describe_start_failure(exc)
-    try:
-        await record_computer_start_failure(computer_id, failure)
-    except Exception:
-        logger.exception(
-            "Could not record the failed start of computer %s", computer_id
-        )
-    from src.server.services.computer_usage.events import note_start_failure
-
-    note_start_failure(computer_id, str(failure.get("code") or START_FAILED))
 
 
 def start_failure_from_row(row: Dict[str, Any]) -> Optional[StartFailure]:

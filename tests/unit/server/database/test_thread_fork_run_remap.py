@@ -6,7 +6,7 @@ which in the fork is the new one."""
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-from ptc_agent.agent.middleware.background_subagent.workflow.ui_snapshot import (
+from harness.agent.middleware.background_subagent.workflow.ui_snapshot import (
     read_task_result,
 )
 from src.server.database.thread_fork import _remapped_blob, remap_launches, remap_ui_records

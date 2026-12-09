@@ -1,4 +1,4 @@
-import type { ChartView } from '@/pages/MarketView/types/chartView';
+import { hasPackContext, type PackRequestContext } from '@/packs/wire';
 
 const MARKET_WATCH_SKILL = {
   type: 'skills',
@@ -11,16 +11,17 @@ const MARKET_WATCH_SKILL = {
  * composer's and a widget's alike: the market-watch skill while the watch is
  * on (re-sent every turn, as MarketView's sends carry the chart-annotation
  * skill; not twice beside a typed /market-watch pill in `present`), and what
- * each chart in the panel shows, so the agent's snapshot paints the same view.
+ * the packs' surfaces in the panel say (a chart's view), so the agent's
+ * snapshot paints the same view.
  */
 export function hostSendParts(
   watching: boolean,
   present: readonly Record<string, unknown>[],
-  chartViews: ChartView[],
-): { contexts: Record<string, unknown>[]; options: { chartViews?: ChartView[] } } {
+  packContext: PackRequestContext,
+): { contexts: Record<string, unknown>[]; options: { packContext?: PackRequestContext } } {
   const watch = watching && !present.some((c) => c.type === 'skills' && c.name === 'market-watch');
   return {
     contexts: watch ? [{ ...MARKET_WATCH_SKILL }] : [],
-    options: chartViews.length > 0 ? { chartViews } : {},
+    options: hasPackContext(packContext) ? { packContext } : {},
   };
 }

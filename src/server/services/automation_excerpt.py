@@ -12,11 +12,11 @@ from typing import Any, NamedTuple, Optional
 
 from langchain_core.messages import AIMessage
 
-from ptc_agent.agent.middleware.image_capture import (
+from harness.agent.middleware.image_capture import (
     recorded_images,
     resolve_image_paths,
 )
-from ptc_agent.agent.tools.plan import PLAN_TOOL_NAME
+from harness.agent.tools.plan import PLAN_TOOL_NAME
 
 # Markup is stripped from this raw head, so it leaves room for links and
 # tables to collapse and still fill the excerpt, and a long answer never

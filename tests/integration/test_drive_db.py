@@ -102,7 +102,7 @@ async def test_upkeep_is_never_refused_for_room(space, db_conn, monkeypatch):
     """A space over its allowance, counted low by a drift: the recount
     raises its live bytes, which a change would be refused for; upkeep adds
     nothing, so it commits, the drift healed."""
-    from src.server.services import drive
+    from src.server.services.drive import service as drive
 
     await save_text(space, "a.bin", "x" * 100)
     async with db_conn.cursor() as cur:
@@ -132,7 +132,7 @@ async def test_the_sweep_takes_first_the_spaces_due_longest(space, db_conn):
     await save_text(space, "u.bin", "2")
     await make_due(db_conn, "u.bin", space)
     async with db_conn.cursor() as cur:
-        await cur.execute("INSERT INTO drive_spaces (kind) VALUES ('team') RETURNING space_id::text AS id")
+        await cur.execute("INSERT INTO drive_spaces (kind, org_id, team_id, folder) VALUES ('team', 'o', 't', 'team-t') RETURNING space_id::text AS id")
         other = (await cur.fetchone())["id"]
         try:
             await cur.execute(
@@ -394,7 +394,7 @@ async def test_a_clear_reaches_the_feed_as_the_file_unchanged(space):
 @pytest.fixture
 def announced(monkeypatch):
     """The service's upkeep, with this space's limits and the feed's wake counted."""
-    from src.server.services import drive
+    from src.server.services.drive import service as drive
 
     woken = AsyncMock()
     monkeypatch.setattr(drive, "_space_limits", AsyncMock(return_value=LIMITS))
@@ -404,13 +404,14 @@ def announced(monkeypatch):
 
 
 async def test_a_purge_moves_the_cursor_with_nothing_to_list(space, announced):
-    from src.server.services import drive
+    from src.server.services.drive import service as drive
 
     await save_text(space, "gone.bin", "x")
     async with writes.locked(space.space_id, LIMITS) as tx:
         await trash_rows.trash(tx, "gone.bin", person_of(space), None, False)
     before = await reads.cursor(space.space_id)
-    assert await drive.purge(space) == 1
+    # ``purge`` takes the space as its caller reached it: their own, which they manage.
+    assert await drive.purge(dataclasses.replace(space, manager=True)) == 1
     found = await reads.changes(space.space_id, before)
     assert (found.entries, found.resync) == ([], False)
     assert found.cursor > before
@@ -418,7 +419,7 @@ async def test_a_purge_moves_the_cursor_with_nothing_to_list(space, announced):
 
 
 async def test_a_sweep_that_drops_an_undo_copy_moves_the_cursor(space, announced, db_conn):
-    from src.server.services import drive
+    from src.server.services.drive import service as drive
 
     for text in ("1", "2"):
         await save_text(space, "trim.bin", text)
@@ -437,7 +438,7 @@ async def test_a_sweep_that_changes_nothing_a_client_sees_keeps_the_cursor(
     space, announced, monkeypatch
 ):
     """Freeing released copies moves no count a client reads."""
-    from src.server.services import drive
+    from src.server.services.drive import service as drive
 
     for text in ("1", "2"):
         await save_text(space, "freed.bin", text)
@@ -566,7 +567,7 @@ async def _upload(space, path="big.bin", *, sha="ab" * 32, if_match=None, if_non
 
 def _finish_without_a_store(monkeypatch, space):
     """The steps after the read-back, with the store's part answered here."""
-    from src.server.services import drive
+    from src.server.services.drive import service as drive
     from src.server.services.drive import uploads
 
     monkeypatch.setattr(uploads._bytes, "registered", AsyncMock(return_value=True))
@@ -753,7 +754,7 @@ async def test_the_expiry_sweep_spares_an_upload_renewed_meanwhile(space, test_d
 
 
 async def _room(space, path, ref, actor, limits):
-    from src.server.services import drive
+    from src.server.services.drive import service as drive
 
     await drive.room_for(
         space, path, ref, actor, if_match=None, if_none_match=False, bounds=limits

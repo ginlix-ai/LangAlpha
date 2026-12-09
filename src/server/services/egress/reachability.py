@@ -15,7 +15,7 @@ import os
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from ptc_agent.core.sandbox.providers import (
+from harness.core.sandbox.providers import (
     provider_class,
     provider_reaches_host_through_alias,
     provider_runs_remote,
@@ -24,7 +24,7 @@ from src.config import env
 from src.config.urls import enforce, host_class
 
 if TYPE_CHECKING:
-    from ptc_agent.config.core import SandboxConfig
+    from harness.config.core import SandboxConfig
 
 
 def effective_relay_base_url(provider: str) -> str:

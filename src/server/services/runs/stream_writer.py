@@ -153,10 +153,10 @@ async def steering_returned_frame(thread_id: str, run_id: str) -> str | None:
     server starts. Every other steer a run missed stays on the thread for
     the next one.
     """
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     try:
-        returned = await outbox_db.list_returned_platform_steers(run_id)
+        returned = await steers_db.list_returned_platform_steers(run_id)
     except Exception:
         logger.exception(f"Failed to read returned steers for run {run_id}")
         return None

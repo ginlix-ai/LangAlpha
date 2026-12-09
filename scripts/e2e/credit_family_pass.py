@@ -16,7 +16,7 @@ import asyncio
 import sys
 import uuid
 
-from ptc_agent.agent.middleware.credit_gate import CreditGateState, CreditLease
+from harness.agent.middleware.credit_gate import CreditGateState, CreditLease
 from src.server.services.credit_gate_port import PlatformCreditGatePort
 
 if len(sys.argv) != 2:

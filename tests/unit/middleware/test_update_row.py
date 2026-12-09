@@ -14,13 +14,13 @@ from datetime import UTC, datetime
 
 import pytest
 
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.runtime_context import (
     HARNESS_BLOCKS,
     TURN_ROW_KIND,
     render_update_row,
 )
-from ptc_agent.agent.middleware.runtime_context.durable import DurableUpdate
-from ptc_agent.agent.middleware.runtime_context.harness_blocks import (
+from harness.agent.middleware.runtime_context.durable import DurableUpdate
+from harness.agent.middleware.runtime_context.harness_blocks import (
     harness_block_for,
     harness_update_kind,
 )

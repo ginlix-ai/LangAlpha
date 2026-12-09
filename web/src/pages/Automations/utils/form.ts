@@ -1,17 +1,13 @@
-import type {
-  Automation,
-  AutomationPayload,
-  AutomationUpdatePayload,
-  PriceCondition,
-  PriceTriggerConfig,
-  TriggerType,
-} from '@/types/automation';
+import type { Automation, AutomationPayload, AutomationUpdatePayload, BaseTriggerType, TriggerType } from '@/types/automation';
 import type { ComposerScope } from '@/components/ui/chat-input.types';
+import type { TriggerBody } from '@/packs/slots/automationForms';
+import type { PackAutomationFormFields } from '@/packs/wire';
 import { deviceTimezone } from '@/lib/deviceTimezone';
 import { DEFAULT_CRON } from './cron';
 import { rezone } from './moments';
 import { runsInHome } from './place';
-import { MIN_COOLDOWN_MINUTES, isIndexSymbol, isPctCondition, isValidSymbol, normalizeSymbol } from './price';
+import { INSTRUCTION_RULES, triggerForm } from './triggerForms';
+import { TRIGGER_CHOICES, isBaseTriggerType } from './triggerKinds';
 
 // ── Form State ─────────────────────────────────────────────
 
@@ -20,11 +16,9 @@ import { MIN_COOLDOWN_MINUTES, isIndexSymbol, isPctCondition, isValidSymbol, nor
  *  Home to open. */
 export const ALL_WORKSPACES = 'all' satisfies ComposerScope;
 
-type Retrigger = PriceTriggerConfig['retrigger']['mode'];
-
-/** The form as it is edited. Numbers a field may hold empty, the price level
- *  and the cooldown, stay strings until the payload reads them. */
-export interface FormState {
+/** The form as it is edited: these fields, and the ones the packs' trigger
+ *  editors add (`PackAutomationFormFields`). */
+interface BaseFormState {
   name: string;
   description: string;
   trigger_type: TriggerType;
@@ -40,15 +34,16 @@ export interface FormState {
   /** Every channel the automation delivers to. The form offers one of Slack
    *  or Discord, but the agent can set others, and an edit keeps them. */
   delivery_methods: string[];
-  price_symbol: string;
-  price_condition_type: PriceCondition['type'];
-  price_value: string;
-  price_reference: NonNullable<PriceCondition['reference']>;
-  price_retrigger_mode: Retrigger;
-  price_cooldown_minutes: string;
 }
 
+export type FormState = BaseFormState & PackAutomationFormFields;
+
 export type FormPatch = <K extends keyof FormState>(key: K, value: FormState[K]) => void;
+
+/** Each pack type's fields, as a new form holds them, after the base ones. */
+function packDefaults(): Partial<FormState> {
+  return Object.assign({}, ...TRIGGER_CHOICES.map(({ id }) => triggerForm(id)?.defaults));
+}
 
 export const INITIAL_FORM: FormState = {
   name: '',
@@ -64,22 +59,18 @@ export const INITIAL_FORM: FormState = {
   thread_strategy: 'continue',
   max_failures: 3,
   delivery_methods: [],
-  price_symbol: '',
-  price_condition_type: 'price_above',
-  price_value: '',
-  price_reference: 'previous_close',
-  price_retrigger_mode: 'one_shot',
-  price_cooldown_minutes: '',
-};
+  ...packDefaults(),
+} as FormState;
 
 /** `homeId` is Home's id, which a row in Home names, so the row opens on All
  *  workspaces. */
 export function automationToFormState(automation: Automation, timezone = deviceTimezone(), homeId?: string): FormState {
-  const tc = automation.trigger_config;
-  const condition = tc?.conditions?.[0];
-  // A config written before retrigger modes were renamed still says 'cooldown'.
-  const mode: string | undefined = tc?.retrigger?.mode;
-  const cooldown = tc?.retrigger?.cooldown_seconds;
+  // Every pack type's fields, so the form keeps one shape: the automation's
+  // own type reads them from it, and the rest start as a new form's.
+  const packFields = TRIGGER_CHOICES.map(({ id }) => {
+    const kind = triggerForm(id);
+    return kind && id === automation.trigger_type ? { ...kind.defaults, ...kind.read(automation) } : kind?.defaults;
+  });
   return {
     name: automation.name,
     description: automation.description ?? '',
@@ -94,13 +85,8 @@ export function automationToFormState(automation: Automation, timezone = deviceT
     thread_strategy: automation.thread_strategy,
     max_failures: automation.max_failures,
     delivery_methods: automation.delivery_config?.methods ?? [],
-    price_symbol: tc?.symbol ?? '',
-    price_condition_type: condition?.type ?? 'price_above',
-    price_value: condition?.value != null ? String(condition.value) : '',
-    price_reference: condition?.reference ?? 'previous_close',
-    price_retrigger_mode: mode === 'recurring' || mode === 'cooldown' ? 'recurring' : 'one_shot',
-    price_cooldown_minutes: cooldown ? String(Math.round(cooldown / 60)) : '',
-  };
+    ...Object.assign({}, ...packFields),
+  } as FormState;
 }
 
 /** A new zone for the form. A one-time run keeps the time it reads: 2:15 PM
@@ -131,22 +117,9 @@ export interface FormProblem {
   section: 'when' | 'instruction' | 'more';
 }
 
-/** How a template's instruction names its ticker. Only a price trigger has
- *  a symbol to fill it with. */
-const SYMBOL_PLACEHOLDER = '{symbol}';
-
-function fillSymbol(form: FormState): string {
-  const symbol = normalizeSymbol(form.price_symbol);
-  return symbol ? form.instruction.replaceAll(SYMBOL_PLACEHOLDER, symbol) : form.instruction;
-}
-
-/** The cooldown as whole minutes, or null when none was typed. The validator
- *  and the serializer both read it here, because a number field hands over
- *  `1e3` as typed and `parseInt` reads that as 1. */
-function cooldownMinutes(text: string): number | null {
-  const trimmed = text.trim();
-  const mins = Number(trimmed);
-  return trimmed && Number.isInteger(mins) ? mins : null;
+/** The instruction as it is saved, with what a pack's template leaves open filled in. */
+function filledInstruction(form: FormState): string {
+  return INSTRUCTION_RULES.reduce((text, rule) => rule.fill(form, text), form.instruction);
 }
 
 /**
@@ -166,22 +139,11 @@ export function validateForm(
     if (Number.isNaN(at)) return { messageKey: 'automation:onceHint', section: 'when' };
     if (at <= now) return { messageKey: 'automation:oncePassed', section: 'when' };
   }
-  if (form.trigger_type === 'price') {
-    if (!isValidSymbol(form.price_symbol)) return { messageKey: 'automation:priceSymbolInvalid', section: 'when' };
-    const level = Number(form.price_value);
-    if (!form.price_value.trim() || !Number.isFinite(level) || level <= 0) {
-      return { messageKey: 'automation:priceValuePositive', section: 'when' };
-    }
-    if (form.price_retrigger_mode === 'recurring' && form.price_cooldown_minutes.trim()) {
-      const mins = cooldownMinutes(form.price_cooldown_minutes);
-      if (mins === null || mins < MIN_COOLDOWN_MINUTES) {
-        return { messageKey: 'automation:cooldownTooShort', section: 'more' };
-      }
-    }
-  }
-  // Saved unfilled, the agent would be asked about "{symbol}" itself.
-  if (fillSymbol(form).includes(SYMBOL_PLACEHOLDER)) {
-    return { messageKey: 'automation:instructionSymbolUnfilled', section: 'instruction' };
+  const kindProblem = triggerForm(form.trigger_type)?.validate(form);
+  if (kindProblem) return kindProblem;
+  for (const rule of INSTRUCTION_RULES) {
+    const problem = rule.check(form);
+    if (problem) return problem;
   }
   if (!form.place) return { messageKey: 'agents.workspaceRequired', section: 'more' };
   return null;
@@ -189,33 +151,10 @@ export function validateForm(
 
 // ── Payloads ───────────────────────────────────────────────
 
-/** The price fields of the form as the trigger config the server stores, so
- *  the form can preview exactly what it will save. */
-export function formToPriceConfig(form: FormState): PriceTriggerConfig {
-  const type = form.price_condition_type;
-  const condition: PriceCondition = { type, value: parseFloat(form.price_value) || 0 };
-  if (isPctCondition(type)) condition.reference = form.price_reference;
-
-  const retrigger: PriceTriggerConfig['retrigger'] = { mode: form.price_retrigger_mode };
-  if (retrigger.mode === 'recurring') {
-    const mins = cooldownMinutes(form.price_cooldown_minutes);
-    if (mins !== null && mins >= MIN_COOLDOWN_MINUTES) retrigger.cooldown_seconds = mins * 60;
-  }
-
-  const symbol = normalizeSymbol(form.price_symbol);
-  return {
-    symbol,
-    ...(isIndexSymbol(symbol) ? { market: 'index' as const } : {}),
-    conditions: [condition],
-    retrigger,
-  };
-}
-
 type Settings = Pick<
   AutomationPayload,
   'name' | 'workspace_id' | 'instruction' | 'thread_strategy' | 'max_failures' | 'delivery_config'
 >;
-type Trigger = Pick<AutomationUpdatePayload, 'cron_expression' | 'next_run_at' | 'timezone' | 'trigger_config'>;
 
 /** What every save states, whatever starts the automation. `workspaceId` is
  *  where it runs, Home's id for the Chief of Staff. */
@@ -223,7 +162,7 @@ function settingsPayload(form: FormState, workspaceId: string): Settings {
   return {
     name: form.name,
     workspace_id: workspaceId,
-    instruction: fillSymbol(form),
+    instruction: filledInstruction(form),
     thread_strategy: form.thread_strategy,
     max_failures: form.max_failures,
     delivery_config: { methods: form.delivery_methods },
@@ -231,15 +170,16 @@ function settingsPayload(form: FormState, workspaceId: string): Settings {
 }
 
 /** What starts the automation. A schedule and a moment are read in their
- *  zone, so the zone goes with them. */
-function triggerPayload(form: FormState): Trigger {
+ *  zone, so the zone goes with them. A type nothing in this build claims
+ *  says nothing, which an edit's patch reads as leaving it as it is. */
+function triggerPayload(form: FormState): TriggerBody {
   switch (form.trigger_type) {
     case 'cron':
       return { cron_expression: form.cron_expression, timezone: form.timezone };
     case 'once':
       return form.next_run_at ? { next_run_at: new Date(form.next_run_at).toISOString(), timezone: form.timezone } : {};
-    case 'price':
-      return { trigger_config: formToPriceConfig(form) };
+    default:
+      return triggerForm(form.trigger_type)?.body(form) ?? {};
   }
 }
 
@@ -253,46 +193,24 @@ export function formStateToPayload(form: FormState, workspaceId: string): Automa
   };
 }
 
-const CONDITION_FIELDS = ['price_condition_type', 'price_value', 'price_reference'] as const;
-const RETRIGGER_FIELDS = ['price_retrigger_mode', 'price_cooldown_minutes'] as const;
-
-/** The fields each kind of trigger is built from. */
-const TRIGGER_FIELDS: Record<TriggerType, readonly (keyof FormState)[]> = {
+/** The fields each base type is built from. */
+const BASE_TRIGGER_FIELDS: Record<BaseTriggerType, readonly (keyof FormState)[]> = {
   cron: ['cron_expression', 'timezone'],
   once: ['next_run_at', 'timezone'],
-  price: ['price_symbol', ...CONDITION_FIELDS, ...RETRIGGER_FIELDS],
 };
 
-/**
- * The saved trigger with the form's changes laid over it. The form edits one
- * condition and rounds the cooldown to minutes, so the config rebuilt from
- * the form would drop any further condition the agent wrote, an explicit
- * market, and a cooldown that is not whole minutes. Only the parts the reader
- * changed are taken from it.
- */
-function mergePriceConfig(
-  saved: PriceTriggerConfig,
-  edited: PriceTriggerConfig,
-  form: FormState,
-  initial: FormState,
-): PriceTriggerConfig {
-  const out: PriceTriggerConfig = { ...saved, conditions: [...saved.conditions] };
-  if (form.price_symbol !== initial.price_symbol) {
-    out.symbol = edited.symbol;
-    if (edited.market) out.market = edited.market;
-    else delete out.market;
-  }
-  if (CONDITION_FIELDS.some((k) => form[k] !== initial[k])) out.conditions[0] = edited.conditions[0];
-  if (RETRIGGER_FIELDS.some((k) => form[k] !== initial[k])) out.retrigger = edited.retrigger;
-  return out;
+function triggerFields(type: TriggerType): readonly (keyof FormState)[] {
+  if (isBaseTriggerType(type)) return BASE_TRIGGER_FIELDS[type];
+  return triggerForm(type)?.fields ?? [];
 }
 
 /**
  * An edit as the patch the server applies: the settings every save restates,
  * and the trigger only where it changed. A schedule restated unchanged would
- * still make the server recompute the next run, and a price config restated
- * from the form would lose what the form cannot show (see mergePriceConfig).
- * The description always goes, since an emptied one is a change to clear it.
+ * still make the server recompute the next run, and a pack's trigger is laid
+ * over what the automation keeps (`TriggerForm.update`), since the form
+ * may not show all of it. The description always goes, since an emptied one
+ * is a change to clear it.
  */
 export function formStateToUpdatePayload(
   form: FormState,
@@ -301,9 +219,7 @@ export function formStateToUpdatePayload(
   workspaceId: string,
 ): AutomationUpdatePayload {
   const payload: AutomationUpdatePayload = { ...settingsPayload(form, workspaceId), description: form.description };
-  if (!TRIGGER_FIELDS[form.trigger_type].some((k) => form[k] !== initial[k])) return payload;
-  const trigger = triggerPayload(form);
-  const saved = original.trigger_config;
-  if (trigger.trigger_config && saved) trigger.trigger_config = mergePriceConfig(saved, trigger.trigger_config, form, initial);
-  return { ...payload, ...trigger };
+  if (!triggerFields(form.trigger_type).some((k) => form[k] !== initial[k])) return payload;
+  const kind = triggerForm(form.trigger_type);
+  return { ...payload, ...(kind ? kind.update(form, initial, original) : triggerPayload(form)) };
 }

@@ -42,7 +42,7 @@ export function KeyField({
       if (stored) await update.mutateAsync({ name, body: { value } });
       else await create.mutateAsync({ name, value });
     } catch (err) {
-      setError(formatApiErrorDetail(err));
+      setError(formatApiErrorDetail(err, t));
       return;
     }
     setValue('');

@@ -37,6 +37,7 @@ import { useReleaseRefusedRemoteControl, useThisMac, useThisMacAvailability } fr
 import { openComputerSpec, type ComputersPanelView, type ComputersReturn } from '../hooks/computerPanelStore';
 import {
   deletedBeforeRefusal,
+  pendingFor,
   primaryName,
   removalEndedMessage,
   removeRefusalMessage,
@@ -117,11 +118,6 @@ type CreateForm = 'closed' | 'fromRail' | 'awaitingRoom' | 'destination';
 
 /** A machine's Claude Code token dialog: the sheet, for what it does, or the removal. */
 type ClaudeCodeDialog = { computerId: string; action: SheetAction | 'remove' };
-
-/** True while `mutation` is running for the machine `computerId`. */
-function pendingFor(mutation: { isPending: boolean; variables?: { computerId: string } }, computerId: string): boolean {
-  return mutation.isPending && mutation.variables?.computerId === computerId;
-}
 
 function ComputersPanel({
   opened,
@@ -644,7 +640,7 @@ function returnLabel(t: Translate, place: ComputersReturn): string {
 /** A refused remove request: a 409 the route names, in this app's words, else the server's sentence. */
 function removeErrorMessage(err: unknown, t: Translate, placement: HomePlacement | undefined): string {
   const code = apiErrorStatus(err) === 409 ? apiErrorObject(err)?.code : undefined;
-  return removeRefusalMessage(typeof code === 'string' ? code : undefined, apiErrorReason(err), t, placement?.computer_name);
+  return removeRefusalMessage(typeof code === 'string' ? code : undefined, apiErrorReason(err, t), t, placement?.computer_name);
 }
 
 export default ComputersDialog;

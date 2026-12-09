@@ -175,7 +175,7 @@ export function useBulkRunner(
           lines.push(
             t(done ? 'plugins:bulk.failedNamed' : 'plugins:bulk.failedReason', {
               names: names(failed.map((f) => f.item)),
-              reason: formatApiErrorDetail(failed[0].error),
+              reason: formatApiErrorDetail(failed[0].error, t),
             }),
           );
         }

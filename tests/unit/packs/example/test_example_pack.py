@@ -1,0 +1,731 @@
+"""The sample pack: its routes and its tool keep one reading list in the
+store, refuse past its limit with the pack's own code, and tell the user's
+feed of each change; its profile file shows the list, and beside finance its
+tool follows finance's.
+
+Run with ``LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example``.
+"""
+
+from __future__ import annotations
+
+import json
+from unittest.mock import AsyncMock
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from langgraph.store.memory import InMemoryStore
+
+from src.packs.example import reading_list
+from src.packs.example.routes import router
+from src.packs.example.tool import make_add_reading_item
+from src.packs.example.user_data import READING_LIST_FILE
+from src.server import runtime
+from src.server.agent_files.db_json_route import UserDataValidationError
+from src.server.ports.thread_lifecycle_feed import EVENT_VERSION
+from src.server.services import pack_feed
+from src.server.services.profile_files import profile_files
+from src.server.utils.api import get_current_user_id
+from tests.conftest import create_test_app
+from tests.unit.packs.test_agent_parts import DEFAULT_TOOLS, _build
+
+USER = "test-user-123"
+GONE, THEIRS = "1" * 32, "2" * 32
+
+
+@pytest.fixture
+def store(monkeypatch) -> InMemoryStore:
+    made = InMemoryStore()
+    monkeypatch.setattr(runtime, "store", made)
+    return made
+
+
+@pytest.fixture(autouse=True)
+def published(monkeypatch) -> AsyncMock:
+    """What reaches the user feed's publish, past the pack API's checks."""
+    sent = AsyncMock()
+    monkeypatch.setattr(pack_feed, "publish_user_event", sent)
+    return sent
+
+
+def _changed(change: str, item_id: str) -> dict:
+    return {
+        "v": EVENT_VERSION,
+        "type": "example.reading_list_changed",
+        "change": change,
+        "item_id": item_id,
+    }
+
+
+async def _fill(store: InMemoryStore) -> None:
+    for n in range(reading_list.LIMIT):
+        await _put(store, f"{n:032x}", f"2026-01-01T00:00:{n % 60:02d}+00:00")
+
+
+async def _put(store: InMemoryStore, key: str, added_at: str) -> None:
+    await store.aput(
+        reading_list.namespace(USER),
+        key,
+        {"url": f"https://example.com/{key}", "title": key, "added_at": added_at},
+    )
+
+
+def _client() -> AsyncClient:
+    return AsyncClient(
+        transport=ASGITransport(app=create_test_app(router)), base_url="http://test"
+    )
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_list_is_read_newest_first(store):
+    await _put(store, "older", "2026-01-01T00:00:00+00:00")
+    await _put(store, "newer", "2026-02-01T00:00:00+00:00")
+
+    async with _client() as client:
+        response = await client.get("/api/v1/example/reading-list")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [
+            {
+                "id": key,
+                "url": f"https://example.com/{key}",
+                "title": key,
+                "added_at": added_at,
+            }
+            for key, added_at in (
+                ("newer", "2026-02-01T00:00:00+00:00"),
+                ("older", "2026-01-01T00:00:00+00:00"),
+            )
+        ]
+    }
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_an_item_is_deleted_once_and_then_is_not_found(store, published):
+    await _put(store, GONE, "2026-01-01T00:00:00+00:00")
+
+    async with _client() as client:
+        first = await client.delete(f"/api/v1/example/reading-list/{GONE}")
+        second = await client.delete(f"/api/v1/example/reading-list/{GONE}")
+
+    assert (first.status_code, second.status_code) == (204, 404)
+    assert await reading_list.list_items(USER) == []
+    # Once, for the delete that found the item.
+    published.assert_awaited_once_with(USER, _changed("deleted", GONE))
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_a_page_is_added_by_its_address_and_the_user_is_told(store, published):
+    async with _client() as client:
+        added = await client.post(
+            "/api/v1/example/reading-list", json={"url": "https://example.com/a"}
+        )
+
+    assert added.status_code == 201
+    body = added.json()
+    assert (body["url"], body["title"]) == ("https://example.com/a", "https://example.com/a")
+    published.assert_awaited_once_with(USER, _changed("added", body["id"]))
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_an_add_past_the_limit_is_refused_with_the_packs_code(store, published):
+    await _fill(store)
+
+    async with _client() as client:
+        refused = await client.post(
+            "/api/v1/example/reading-list",
+            json={"url": "https://example.com/one-more", "title": "One more"},
+        )
+
+    assert refused.status_code == 409
+    assert refused.json() == {
+        "detail": {
+            "code": "example.list_full",
+            "message": "Your reading list is full. Remove one to add another.",
+            "limit": reading_list.LIMIT,
+        }
+    }
+    assert len(await reading_list.list_items(USER)) == reading_list.LIMIT
+    published.assert_not_awaited()
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_route_refuses_an_address_that_is_not_a_web_page(store, published):
+    async with _client() as client:
+        refused = await client.post(
+            "/api/v1/example/reading-list", json={"url": "file:///etc", "title": "x"}
+        )
+
+    assert refused.status_code == 400
+    assert await reading_list.list_items(USER) == []
+    published.assert_not_awaited()
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_one_user_neither_reads_nor_deletes_anothers_item(store):
+    await _put(store, THEIRS, "2026-01-01T00:00:00+00:00")
+    app = create_test_app(router)
+    app.dependency_overrides[get_current_user_id] = lambda: "another-user"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        listed = await client.get("/api/v1/example/reading-list")
+        deleted = await client.delete(f"/api/v1/example/reading-list/{THEIRS}")
+
+    assert listed.json() == {"items": []}
+    assert deleted.status_code == 404
+    assert [item.id for item in await reading_list.list_items(USER)] == [THEIRS]
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_tool_adds_the_row_the_routes_read(store, published):
+    tool = make_add_reading_item(USER)
+
+    said = await tool.ainvoke({"url": "https://example.com/a", "title": "A"})
+
+    async with _client() as client:
+        items = (await client.get("/api/v1/example/reading-list")).json()["items"]
+    assert said == "Added 'A' to the reading list."
+    assert [(i["url"], i["title"]) for i in items] == [("https://example.com/a", "A")]
+    published.assert_awaited_once_with(USER, _changed("added", items[0]["id"]))
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_tool_refuses_an_address_that_is_not_a_web_page(store, published):
+    said = await make_add_reading_item(USER).ainvoke({"url": "file:///etc", "title": "x"})
+
+    assert said == "Not added: 'file:///etc' is not an http or https address."
+    assert await reading_list.list_items(USER) == []
+    published.assert_not_awaited()
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_tool_refuses_past_the_limit_in_its_own_words(store, published):
+    await _fill(store)
+
+    said = await make_add_reading_item(USER).ainvoke(
+        {"url": "https://example.com/one-more", "title": "One more"}
+    )
+
+    assert said == (
+        f"Not added: the reading list already holds {reading_list.LIMIT} items; "
+        "the user removes one in the app to add another."
+    )
+    assert len(await reading_list.list_items(USER)) == reading_list.LIMIT
+    published.assert_not_awaited()
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_profile_file_shows_the_list_and_refuses_a_write(store):
+    await _put(store, "kept", "2026-01-01T00:00:00+00:00")
+    file = profile_files()[READING_LIST_FILE]
+
+    content, _ = file.render(await file.fetch(USER))
+
+    assert '"url": "https://example.com/kept"' in content
+    with pytest.raises(UserDataValidationError, match="read-only"):
+        await file.parse(USER, None, content, None)
+
+
+def test_beside_finance_the_samples_tool_follows_finances(deploy):
+    deploy("finance", "example")
+
+    tools = _build().tools
+
+    at = DEFAULT_TOOLS.index("screen_stocks") + 1
+    assert tools == [*DEFAULT_TOOLS[:at], "AddReadingItem", *DEFAULT_TOOLS[at:]]
+
+
+def test_a_builtin_names_the_samples_credential_kind(deploy, monkeypatch):
+    deploy("example")
+    from harness.config.utils import create_mcp_config
+    from src.packs.example.credential import READER
+    from src.server.services.egress.builtin_parts import credential_kinds
+
+    (server,) = (
+        s
+        for s in create_mcp_config({
+            "tool_discovery_enabled": True,
+            "servers": [{
+                "name": "reader", "transport": "http",
+                "url": "https://reader.example.com/mcp", "auth": "example_reader",
+            }],
+        }).servers
+        if s.name == "reader"
+    )
+
+    assert credential_kinds()[server.auth] is READER
+    monkeypatch.delenv("EXAMPLE_READER_STORE", raising=False)
+    assert READER.missing() == "EXAMPLE_READER_STORE is not set"
+
+
+@pytest.fixture
+def reader_store(monkeypatch, tmp_path):
+    path = tmp_path / "reader.json"
+    monkeypatch.setenv("EXAMPLE_READER_STORE", str(path))
+    return path
+
+
+def _reader_server(**fields):
+    from harness.config.core import MCPServerConfig
+
+    return MCPServerConfig(
+        name="reader", transport="http", url="https://reader.example.com/mcp",
+        auth="example_reader", **fields,
+    )
+
+
+def _caller(user: str = USER):
+    from src.server.pack_api.relay import Caller
+
+    return Caller(user_id=user, computer_id=None, server_name="reader", tool_name="search")
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_readers_calls_carry_each_users_own_token(reader_store):
+    from src.packs.example import reader_store as store
+    from src.packs.example.credential import READER
+    from src.server.pack_api.relay import RelayError, RelayRejection, wire_headers
+
+    store.store(reader_store, USER, "token-of-the-user")
+
+    assert READER.missing() is None
+    assert await wire_headers(_reader_server(), READER, _caller()) == {
+        "authorization": "Bearer token-of-the-user",
+        "user-agent": "LangAlpha",
+    }
+    with pytest.raises(RelayRejection) as refused:
+        await wire_headers(_reader_server(), READER, _caller("another-user"))
+    assert (refused.value.status, refused.value.code) == (403, RelayError.CREDENTIAL_MISSING)
+    assert "renew" in refused.value.detail
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_reader_awaits_a_token_to_list_its_tools(reader_store):
+    from src.packs.example import reader_store as store
+    from src.packs.example.credential import READER
+    from src.server.pack_api.relay import CredentialPending
+
+    with pytest.raises(CredentialPending):
+        await READER.discovery_headers()
+
+    store.store(reader_store, "first-user", "older")
+    newer = store.store(reader_store, USER, "newer")
+
+    lent = await READER.discovery_headers()
+    assert (dict(lent.headers), lent.version) == ({"authorization": "Bearer newer"}, newer)
+
+    # A 403 is what an account may not do, as on a call: left alone.
+    await READER.discovery_refused(lent, 403)
+    assert (await READER.discovery_headers()).version == newer
+    assert store.usable(reader_store, USER) is not None
+
+    # A 401 refused the one lent: the next lent is the one before it, and
+    # the user's own calls are refused until they store another.
+    await READER.discovery_refused(lent, 401)
+    lent = await READER.discovery_headers()
+    assert dict(lent.headers) == {"authorization": "Bearer older"}
+    assert store.usable(reader_store, USER) is None
+
+    await READER.discovery_refused(lent, 401)
+    with pytest.raises(CredentialPending):
+        await READER.discovery_headers()
+
+
+_SIGNED_OUT = {"code": -32001, "message": "signed out", "data": {"reason": "reader_signed_out"}}
+
+
+@pytest.mark.pack("example")
+@pytest.mark.parametrize(
+    ("frame", "refused"),
+    [
+        ({"error": _SIGNED_OUT}, True),
+        # Only the code and the reason the service sets, never words: a
+        # message or a tool's text may echo what the call asked.
+        ({"error": {**_SIGNED_OUT, "data": {"reason": "rate_limited"}}}, False),
+        ({"error": {**_SIGNED_OUT, "code": -32000}}, False),
+        ({"error": {"code": -32000, "message": "reader_signed_out"}}, False),
+        ({"result": {"isError": True, "content": [{"type": "text", "text": "reader_signed_out"}]}}, False),
+        ({"result": {"content": [{"type": "text", "text": json.dumps({"error": _SIGNED_OUT})}]}}, False),
+    ],
+)
+def test_the_reader_knows_a_signed_out_answer(frame, refused):
+    from src.packs.example.credential import READER
+
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, **frame}).encode()
+    assert READER.refused(200, body) is refused
+    assert READER.refused(200, b"event: message\ndata: " + body + b"\n\n") is refused
+
+
+@pytest.mark.pack("example")
+@pytest.mark.parametrize(
+    ("status", "refused"),
+    [(401, True), (403, False), (429, False), (500, False), (200, False)],
+)
+def test_the_reader_takes_a_plain_401_as_its_token_refused(status, refused):
+    from src.packs.example.credential import READER
+
+    assert READER.refused(status, b"unauthorized") is refused
+    # The signed-out marker counts only in an answer, not in an error status's body.
+    marked = json.dumps({"jsonrpc": "2.0", "id": 1, "error": _SIGNED_OUT}).encode()
+    assert READER.refused(500, marked) is False
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_discovery_sends_the_lent_token_where_a_call_sends_the_users(reader_store):
+    from src.packs.example import reader_store as store
+    from src.packs.example.credential import READER
+    from src.server.pack_api.relay import CredentialPending, discovery_wire_headers
+
+    server = _reader_server()
+    with pytest.raises(CredentialPending):
+        await discovery_wire_headers(server, READER)
+
+    store.store(reader_store, "first-user", "older")
+    store.store(reader_store, USER, "newer")
+
+    assert await discovery_wire_headers(server, READER) == {"authorization": "Bearer newer"}
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_a_refused_token_is_invalidated_only_at_its_own_version(reader_store):
+    from src.packs.example import reader_store as store
+    from src.packs.example.credential import READER
+    from src.server.pack_api.relay import RelayRejection, wire_headers
+
+    store.store(reader_store, USER, "first")
+    refused = await READER.credential_for(_caller())
+    store.store(reader_store, USER, "second")
+
+    # The refused call carried the first; the user has stored a second since.
+    await READER.invalidate(_caller(), refused.version)
+    assert await wire_headers(_reader_server(), READER, _caller()) == {
+        "authorization": "Bearer second",
+        "user-agent": "LangAlpha",
+    }
+
+    current = await READER.credential_for(_caller())
+    await READER.invalidate(_caller(), current.version)
+    with pytest.raises(RelayRejection):
+        await wire_headers(_reader_server(), READER, _caller())
+
+
+@pytest.mark.pack("example")
+def test_a_token_is_stored_from_the_command_line(reader_store, monkeypatch):
+    import io
+
+    from src.packs.example import reader_store as store
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("cli-token\n"))
+
+    assert store.main(["store", USER]) == 0
+    assert store.usable(reader_store, USER).token == "cli-token"
+
+
+@pytest.mark.pack("example")
+def test_writers_in_many_threads_lose_no_write(reader_store):
+    """Workers write one file: each read-modify-write holds the lock, so no
+    store overwrites another's and an invalidation sees the version it
+    guards."""
+    import threading
+
+    from src.packs.example import reader_store as store
+
+    users = [f"user-{n}" for n in range(24)]
+    versions: dict[str, str] = {}
+    start = threading.Barrier(len(users))
+
+    def _store(user: str) -> None:
+        start.wait()
+        versions[user] = store.store(reader_store, user, f"token-{user}")
+
+    threads = [threading.Thread(target=_store, args=(user,)) for user in users]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert {user: store.usable(reader_store, user).version for user in users} == versions
+
+    start = threading.Barrier(len(users))
+
+    def _invalidate(user: str) -> None:
+        start.wait()
+        store.invalidate(reader_store, user, versions[user])
+
+    threads = [threading.Thread(target=_invalidate, args=(user,)) for user in users]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert all(store.usable(reader_store, user) is None for user in users)
+
+
+def test_a_builtin_names_the_samples_argument_source(deploy):
+    deploy("example")
+    from harness.config.utils import create_mcp_config
+    from src.packs.example.tenant import TENANT
+    from src.server.services.egress.builtin_parts import argument_sources
+
+    (server,) = (
+        s
+        for s in create_mcp_config({
+            "tool_discovery_enabled": True,
+            "servers": [{
+                "name": "reader", "transport": "http",
+                "url": "https://reader.example.com/mcp", "auth": "example_reader",
+                "host_arguments": {"tenant": "example_tenant"},
+            }],
+        }).servers
+        if s.name == "reader"
+    )
+
+    assert argument_sources()[server.host_arguments["tenant"]] is TENANT
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_each_users_calls_are_filled_with_their_own_tenant(reader_store):
+    from src.packs.example import reader_store as store
+    from src.server.pack_api.relay import RelayError, RelayRejection, filled_arguments
+
+    store.put_in_tenant(reader_store, USER, "acme")
+    # Storing a token keeps the tenant, and putting them in one keeps the token.
+    store.store(reader_store, USER, "token-of-the-user")
+    store.put_in_tenant(reader_store, "another-user", "globex")
+
+    server = _reader_server(host_arguments={"tenant": "example_tenant"})
+    # Whatever the call says, under any spelling, the caller's own goes.
+    sent = {"q": "x", "Tenant": "other", "tenant": "other"}
+
+    assert await filled_arguments(server, "search", sent, _caller()) == {
+        "q": "x", "tenant": "acme"
+    }
+    assert await filled_arguments(server, "search", sent, _caller("another-user")) == {
+        "q": "x", "tenant": "globex"
+    }
+    # A tool whose schema has no tenant gets none, the computer's taken out.
+    assert await filled_arguments(server, "ping", sent, _caller(), takes=()) == {"q": "x"}
+    assert store.usable(reader_store, USER).token == "token-of-the-user"
+    with pytest.raises(RelayRejection) as refused:
+        await filled_arguments(server, "search", sent, _caller("a-user-in-no-tenant"))
+    assert (refused.value.status, refused.value.code) == (403, RelayError.CALLER_UNRESOLVED)
+    assert refused.value.detail == "they ask the operator to put them in a tenant"
+
+
+@pytest.mark.pack("example")
+def test_a_tenant_is_put_from_the_command_line(reader_store, monkeypatch):
+    import io
+
+    from src.packs.example import reader_store as store
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("acme\n"))
+
+    assert store.main(["tenant", USER]) == 0
+    assert store.tenant_of(reader_store, USER) == "acme"
+
+
+def test_a_builtin_names_the_samples_audience_source(deploy):
+    deploy("example")
+    from harness.config.utils import create_mcp_config
+    from src.packs.example.audience import ROLES
+    from src.server.services.egress.builtin_parts import audience_sources
+
+    (server,) = (
+        s
+        for s in create_mcp_config({
+            "tool_discovery_enabled": True,
+            "servers": [{
+                "name": "reader", "transport": "http",
+                "url": "https://reader.example.com/mcp", "auth": "example_reader",
+                "audience": {"roles": ["reader"], "role_source": "example_roles"},
+            }],
+        }).servers
+        if s.name == "reader"
+    )
+
+    assert audience_sources()[server.audience.role_source] is ROLES
+
+
+class _Bumps:
+    """A connection that records what the bump's transaction runs."""
+
+    def __init__(self) -> None:
+        self.statements: list[tuple[str, tuple]] = []
+
+    def connect(self):
+        from contextlib import asynccontextmanager
+
+        record = self.statements
+
+        class _Cursor:
+            async def execute(self, sql, params=()):
+                record.append((" ".join(sql.split()), params))
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        class _Transaction:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        class _Conn:
+            def cursor(self):
+                return _Cursor()
+
+            def transaction(self):
+                return _Transaction()
+
+        @asynccontextmanager
+        async def opened():
+            yield _Conn()
+
+        return opened()
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_each_users_roles_are_what_the_operator_gave(reader_store, monkeypatch):
+    from src.packs.example import reader_store as store
+    from src.packs.example.audience import ROLES
+
+    store.store(reader_store, USER, "token-of-the-user")
+    store.set_role(reader_store, USER, "reader", held=True)
+    # Storing a token again keeps the roles, and a role keeps the token.
+    store.store(reader_store, USER, "a-newer-token")
+
+    assert await ROLES.roles(USER) == frozenset({"reader"})
+    assert await ROLES.roles("a-user-with-no-row") == frozenset()
+    assert store.usable(reader_store, USER).token == "a-newer-token"
+    monkeypatch.delenv("EXAMPLE_READER_STORE")
+    # Not set up here: no answer, which withholds.
+    assert await ROLES.roles(USER) is None
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_only_a_reader_is_offered_the_reader(reader_store, monkeypatch):
+    from src.packs.example import reader_store as store
+    from src.server.pack_api.relay import admits
+
+    server = _reader_server(audience={"roles": ["reader"], "role_source": "example_roles"})
+    listed = _reader_server(audience={"users": ["listed-user"]})
+
+    assert await admits(server, USER) is False
+    store.set_role(reader_store, USER, "reader", held=True)
+    assert await admits(server, USER) is True
+    assert await admits(server, "another-user") is False
+    assert await admits(listed, "listed-user") is True
+    # A shared workspace's holder is no person, whatever it is given.
+    store.set_role(reader_store, "shared-holder-1", "reader", held=True)
+    assert await admits(server, "shared-holder-1") is False
+    # Nor is it offered a server open to everyone that fills a tenant.
+    scoped = _reader_server(host_arguments={"tenant": "example_tenant"})
+    assert await admits(scoped, USER) is True
+    assert await admits(scoped, "shared-holder-1") is False
+    # Not set up here: no answer, which withholds.
+    monkeypatch.delenv("EXAMPLE_READER_STORE")
+    assert await admits(server, USER) is False
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_reader_is_told_each_callers_tenant_in_a_header(reader_store, monkeypatch):
+    from harness.config.core import MCPServerConfig
+    from src.packs.example import reader_store as store
+    from src.packs.example.credential import READER
+    from src.server.pack_api.relay import RelayError, RelayRejection, wire_headers
+
+    store.store(reader_store, USER, "token-of-the-user")
+    store.store(reader_store, "a-user-in-no-tenant", "their-token")
+    store.put_in_tenant(reader_store, USER, "acme")
+    server = _reader_server(
+        identity_headers={"X-Caller-Id": "user_id", "X-Reader-Tenant": "example_tenant_name"}
+    )
+
+    assert await wire_headers(server, READER, _caller()) == {
+        "authorization": "Bearer token-of-the-user",
+        "user-agent": "LangAlpha",
+        "x-caller-id": USER,
+        "x-reader-tenant": "acme",
+    }
+    # No tenant, no header; the user's id still goes.
+    assert await wire_headers(server, READER, _caller("a-user-in-no-tenant")) == {
+        "authorization": "Bearer their-token",
+        "user-agent": "LangAlpha",
+        "x-caller-id": "a-user-in-no-tenant",
+    }
+    # A store that cannot be read refuses the call rather than send none. On
+    # the operator's key, since the reader's own kind reads the store first.
+    monkeypatch.delenv("EXAMPLE_READER_STORE")
+    keyed = MCPServerConfig(
+        name="reader", transport="http", url="https://reader.example.com/mcp", relay=True,
+        headers={"Authorization": "Bearer operator-key"},
+        identity_headers={"X-Reader-Tenant": "example_tenant_name"},
+    )
+    with pytest.raises(RelayRejection) as refused:
+        await wire_headers(keyed, None, _caller())
+    assert (refused.value.status, refused.value.code) == (503, RelayError.CALLER_UNRESOLVED)
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_role_change_bumps_versions(reader_store):
+    from src.packs.example import reader_store as store
+    from src.packs.example.audience import change_role
+
+    db = _Bumps()
+
+    assert await change_role(USER, "reader", held=True, connect=db.connect) is True
+    assert store.roles_of(reader_store, USER) == {"reader"}
+    assert db.statements == [
+        ("SELECT pg_advisory_xact_lock(hashtext(%s::text))", (USER,)),
+        (
+            "UPDATE workspaces SET mcp_config_version = mcp_config_version + 1 "
+            "WHERE user_id = %s",
+            (USER,),
+        ),
+    ]
+
+    # Again: nothing changes, and the bump is made all the same, so a run
+    # whose bump failed is mended by running it again.
+    assert await change_role(USER, "reader", held=True, connect=db.connect) is False
+    assert len(db.statements) == 4
+
+    assert await change_role(USER, "reader", held=False, connect=db.connect) is True
+    assert store.roles_of(reader_store, USER) == frozenset()
+    assert len(db.statements) == 6
+
+
+@pytest.mark.pack("example")
+def test_a_role_is_given_and_taken_from_the_command_line(reader_store):
+    from src.packs.example import audience
+    from src.packs.example import reader_store as store
+
+    db = _Bumps()
+
+    assert audience.main(["grant", USER, "reader"], connect=db.connect) == 0
+    assert store.roles_of(reader_store, USER) == {"reader"}
+    assert audience.main(["revoke", USER, "reader"], connect=db.connect) == 0
+    assert store.roles_of(reader_store, USER) == frozenset()
+    assert audience.main(["promote", USER, "reader"], connect=db.connect) == 2

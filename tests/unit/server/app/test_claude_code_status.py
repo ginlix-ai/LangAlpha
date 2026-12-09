@@ -14,11 +14,12 @@ import pytest_asyncio
 from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.core import claude_code_managed
+from harness.core import claude_code_managed
 from src.server.app import claude_code as route
 from src.server.services import claude_oauth
 from src.server.services.claude_code import checks, flow
 from src.server.services.claude_code.saved import token_check_key
+from src.server.services.llm.claude_code import claude_code_off_message
 from src.server.services.oauth_signin import OAuthRefusal, PendingSignIn
 from tests.conftest import create_test_app
 from tests.unit.server.services.claude_code.fakes import Cache as _Cache, serving
@@ -56,7 +57,7 @@ async def _status(client, *, token="tok", answer=True, runs=True, rows=True, opt
         _switches(runs=runs, rows=rows, opted_in=opted_in),
         patch(f"{SAVED}.stored_row", new_callable=AsyncMock, return_value={"access_token": token, "updated_at": None} if token else None),
         patch(f"{SAVED}.get_oauth_connection", new_callable=AsyncMock, return_value={"email": None} if token else None),
-        patch("ptc_agent.agent.claude_code.runtime.token_works", check),
+        patch("harness.agent.claude_code.runtime.token_works", check),
     ):
         response = await client.get("/api/v1/claude-code/status")
         if settle:
@@ -198,7 +199,7 @@ async def _token_call(
         patch(f"{SAVED}.connection_change", new=store.change),
         patch(f"{SAVED}.upsert_oauth_tokens", new=store.upsert),
         patch(f"{SAVED}.delete_oauth_tokens", new=store.delete),
-        patch("ptc_agent.agent.claude_code.runtime.token_works", check),
+        patch("harness.agent.claude_code.runtime.token_works", check),
     ):
         response = await client.request(method, path, json=body)
     return response, check, store
@@ -412,7 +413,7 @@ async def test_where_a_policy_is_installed_on_the_backend_no_code_is_spent_and_n
     call = {"path": f"{SIGN_IN}/code", "body": {"code": "code#state-1"}} if path == "sign-in" else {"body": {"token": "tok"}}
     response, check, store = await _token_call(client, "POST" if path == "sign-in" else "PUT", cache=cache, mint=mint, **call)
     assert response.status_code == 400
-    assert response.json()["error"] == {"code": "policy_blocked", "message": flow.POLICY_BLOCKED, "retryable": False}
+    assert response.json()["error"] == {"code": "policy_blocked", "message": claude_code_off_message("policy_blocked"), "retryable": False}
     mint.assert_not_awaited()
     check.assert_not_awaited()
     assert store.writes == [] and FLOW_KEY in cache.values

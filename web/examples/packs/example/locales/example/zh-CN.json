@@ -1,0 +1,15 @@
+{
+  "title": "阅读清单",
+  "description": "稍后要看的网页，最新的在前。可以在这里添加，也可以让 Agent 来加。",
+  "empty": "阅读清单还是空的。让 Agent 帮你加一个网页吧。",
+  "loadFailed": "阅读清单加载失败。",
+  "addLabel": "网页地址",
+  "addPlaceholder": "https://…",
+  "add": "添加",
+  "adding": "正在添加…",
+  "added": "添加于 {{date}}",
+  "remove": "移除",
+  "removeLabel": "从阅读清单中移除 {{title}}",
+  "removing": "正在移除…",
+  "removeFailed": "这个网页没能移除，请再试一次。"
+}

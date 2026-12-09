@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.graph import START, StateGraph
 
-from ptc_agent.agent.state import DeltaAgentState
+from harness.agent.state import DeltaAgentState
 
 THREAD = "thread-1"
 

@@ -19,16 +19,16 @@ from langchain_core.runnables.config import var_child_runnable_config
 from langchain_openai import ChatOpenAI
 from langgraph.constants import TAG_NOSTREAM
 
-from ptc_agent.agent.middleware.compaction import compact as compact_module
-from ptc_agent.agent.middleware.compaction import middleware as mw_module
-from ptc_agent.agent.middleware.compaction.compact import Summarizer
-from ptc_agent.agent.middleware.compaction.measure import Estimate
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.summarize import PROVIDER_LEAD
-from ptc_agent.agent.middleware.compaction.summary_request import summary_prompt
-from ptc_agent.agent.middleware.compaction.types import CONTEXT_SUMMARY_PREFIX
-from ptc_agent.agent.middleware.compaction.utils import parse_summary_message, summary_source
-from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY
+from harness.agent.middleware.compaction import compact as compact_module
+from harness.agent.middleware.compaction import middleware as mw_module
+from harness.agent.middleware.compaction.compact import Summarizer
+from harness.agent.middleware.compaction.measure import Estimate
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.summarize import PROVIDER_LEAD
+from harness.agent.middleware.compaction.summary_request import summary_prompt
+from harness.agent.middleware.compaction.types import CONTEXT_SUMMARY_PREFIX
+from harness.agent.middleware.compaction.utils import parse_summary_message, summary_source
+from harness.agent.transcript.sender import MEMBER_SENDER_KEY
 from src.llms.provider_compaction import COMPACTION_BETA, SIDECAR_KEY, is_compaction_request
 
 pytestmark = pytest.mark.asyncio
@@ -309,8 +309,8 @@ class TestTheFeature:
     def _built(features, native=True):
         from unittest.mock import patch
 
-        from ptc_agent.config import AgentConfig, LLMConfig
-        from ptc_agent.config.core import (
+        from harness.config import AgentConfig, LLMConfig
+        from harness.config.core import (
             DaytonaConfig,
             FilesystemConfig,
             LoggingConfig,

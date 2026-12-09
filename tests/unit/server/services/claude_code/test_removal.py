@@ -30,7 +30,7 @@ async def test_removal_waits_for_a_change_in_flight_then_removes_whether_or_not_
         cache.locks.pop(change_lock(CID))
 
     monkeypatch.setattr(machines, "REMOVAL_WAIT_S", 2)
-    with serving(cache), patch("ptc_agent.agent.claude_code.machine_token.remove_machine_token", new=remove):
+    with serving(cache), patch("harness.agent.claude_code.machine_token.remove_machine_token", new=remove):
         ending = asyncio.create_task(release()) if released_after else None
         assert await remove_for_removed_computer("link", CID)
         if ending:
@@ -61,8 +61,8 @@ async def test_a_removed_token_leaves_the_kept_answer_even_where_its_plan_row_ca
         return True
 
     monkeypatch.setattr(machines.claude_code_plan, "forget_plan", no_pool)
-    with serving(cache), patch("ptc_agent.agent.claude_code.machine_token.remove_machine_token", new=removed), \
-            patch("ptc_agent.agent.claude_code.machine_token.machine_state", new=stands):
+    with serving(cache), patch("harness.agent.claude_code.machine_token.remove_machine_token", new=removed), \
+            patch("harness.agent.claude_code.machine_token.machine_state", new=stands):
         home = machines.MachineHome("u-1", {"computer_id": CID, "user_id": "u-1"})
         home._machine = SimpleNamespace(link=lambda: _link())
         with pytest.raises(RuntimeError):

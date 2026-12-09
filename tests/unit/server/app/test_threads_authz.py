@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.config.agent import CredentialSource
+from harness.config.agent import CredentialSource
 from tests.conftest import create_test_app, pin_chat_limit
 
 THREADS_MOD = "src.server.app.threads.messaging"
@@ -67,7 +67,7 @@ def _stub_downstream(owner_id, ws_owner=CALLER):
     the auth user, a POST should sail through both the thread and workspace
     guards and reach a 200 SSE stream.
     """
-    from src.server.app import setup as setup_module
+    from src.server import runtime
 
     wm_singleton = MagicMock()
     wm_singleton.has_ready_session.return_value = True
@@ -94,7 +94,7 @@ def _stub_downstream(owner_id, ws_owner=CALLER):
                 }
             ),
         ),
-        patch.object(setup_module, "agent_config", MagicMock()),
+        patch.object(runtime, "agent_config", MagicMock()),
         patch(
             "src.server.services.llm.config.resolve_llm_config",
             new=AsyncMock(return_value=_make_config()),
@@ -108,7 +108,7 @@ def _stub_downstream(owner_id, ws_owner=CALLER):
             return_value=wm_singleton,
         ),
         patch(
-            "src.server.handlers.chat.astream_ptc_workflow",
+            "src.server.handlers.chat.astream_agent_workflow",
             return_value=_empty_async_gen(),
         ),
         patch(
@@ -129,7 +129,7 @@ def _stub_downstream(owner_id, ws_owner=CALLER):
         yield
 
 
-_PTC_BODY = {
+_CHAT_BODY = {
     "workspace_id": "ws-placeholder",
     "messages": [{"role": "user", "content": "test query"}],
 }
@@ -139,7 +139,7 @@ async def _post(app, path: str, *, headers=None):
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as c:
-        return await c.post(path, json=_PTC_BODY, headers=headers or {})
+        return await c.post(path, json=_CHAT_BODY, headers=headers or {})
 
 
 # ---------------------------------------------------------------------------

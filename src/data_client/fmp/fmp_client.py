@@ -363,22 +363,6 @@ class FMPClient:
     # Valuation
     # =====================================================================
 
-    async def get_dcf(self, symbol: str) -> List[Dict]:
-        return await self._make_request(
-            "discounted-cash-flow", params={"symbol": symbol}
-        )
-
-    async def get_historical_dcf(
-        self, symbol: str, period: str = "annual", limit: int = 5
-    ) -> List[Dict]:
-        """Historical DCF time series.
-
-        The stable API no longer exposes this endpoint, so we return an
-        empty list rather than 404. Callers (fundamentals_mcp_server) treat
-        an empty list as "data unavailable".
-        """
-        return []
-
     async def get_custom_dcf(
         self,
         symbol: str,
@@ -425,14 +409,6 @@ class FMPClient:
         }
         return await self._make_request(
             "custom-discounted-cash-flow", params=params, use_cache=False
-        )
-
-    async def get_enterprise_value(
-        self, symbol: str, period: str = "annual", limit: int = 5
-    ) -> List[Dict]:
-        return await self._make_request(
-            "enterprise-values",
-            params={"symbol": symbol, "period": period, "limit": limit},
         )
 
     # =====================================================================

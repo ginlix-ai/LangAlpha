@@ -74,6 +74,15 @@ describe('starting', () => {
     await sup.stop()
   })
 
+  test('the migrate step moves every chain to its head, the base\'s and each pack\'s', async () => {
+    const tree = fakeTree()
+    const sup = supervisor(tree, tempRoot())
+    assert.equal((await sup.start()).ok, true)
+    // Neither --base-only nor a pack's name: one run, base first, then every pack on disk.
+    assert.deepEqual(calls(tree).filter((line) => steps(line) === 'migrate'), ['migrate'])
+    await sup.stop()
+  })
+
   test('a database named by URL starts no Postgres', async () => {
     const tree = fakeTree()
     const sup = supervisor(tree, tempRoot(), { env: { LANGALPHA_DESKTOP_PG_URL: 'postgres://u:p%40ss@127.0.0.1:5999/db1' } })
@@ -420,6 +429,27 @@ describe('data a newer version migrated', () => {
     assert.equal(fs.readFileSync(path.join(data, 'users-data'), 'utf8'), 'precious')
     assert.equal(fs.existsSync(`${data}.before-upgrade`), false)
     assert.deepEqual(Object.keys(sup.pids()), [])
+  })
+
+  test('a pack\'s chain a newer version moved is refused as the base\'s is, naming the revision', async () => {
+    const userData = tempRoot()
+    const first = supervisor(fakeTree({ digest: 'two' }), userData)
+    await first.start()
+    await first.stop()
+    const data = path.join(userData, 'stack', 'pg', 'data')
+    fs.writeFileSync(path.join(data, 'users-data'), 'precious')
+
+    const older = fakeTree({ digest: 'one' })
+    control(older, { newerData: 'finance 0002' })
+    const result = await supervisor(older, userData).start()
+    assert.equal(result.ok, false)
+    assert.equal(result.failure.step, 'migrate')
+    assert.match(result.failure.message, /newer version of LangAlpha/)
+    assert.match(result.failure.tail, /finance 0002/)
+    assert.match(result.failure.dataNote, /not changed/)
+    assert.deepEqual(calls(older).map(steps).filter((s) => s !== 'postgres' && s !== 'valkey'), ['check'])
+    assert.equal(fs.readFileSync(path.join(data, 'users-data'), 'utf8'), 'precious')
+    assert.equal(fs.existsSync(`${data}.before-upgrade`), false)
   })
 
   test('a check that fails migrates nothing', async () => {

@@ -334,8 +334,8 @@ async def test_a_declined_resume_settles_the_stopped_run(settled, refire):
         patch("src.server.database.runs.restart_resume.settle_declined", settle),
         patch("src.server.services.automation_settlement.settle_unresumed", unresumed),
         patch(
-            "src.server.services.hook_outbox.HookOutboxDrainer.get_instance",
-            return_value=drainer,
+            "src.server.ports.outbox.nudge",
+            new=drainer.nudge,
         ),
     ):
         await restart.execute_restart_resume(_job())
@@ -461,7 +461,7 @@ async def test_a_resume_asks_again_by_the_clock_instead_of_parking():
             patch(_LATEST, AsyncMock(return_value=None)),
             patch.object(notify_turn, "park_while_thread_busy", park),
             patch.object(notify_turn, "post_notification_turn", AsyncMock(return_value=post_outcome)),
-            patch("src.server.database.runs.outbox.wait_for_room", waits),
+            patch("src.server.database.runs.outbox_alerts.wait_for_room", waits),
         ):
             assert await notify_turn.run_report_back(_job(), pipeline) is None
         park.assert_not_awaited()

@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.jobs import JobState, Outbox
-from ptc_agent.core.sandbox.runtime import RuntimeState
+from harness.core.sandbox.jobs.protocol import JobState, Outbox
+from harness.core.sandbox.runtime import RuntimeState
 from src.server.database.runs.command_runs import Outcome
 from src.server.services.commands import control, settle
 
@@ -567,3 +567,36 @@ async def test_an_own_machine_that_is_away_is_never_dialed(status):
     ):
         async with control.computer_jobs_runtime(computer):
             pass
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_threads_checkpoints_go_in_its_rows_transaction():
+    """Checkpoints left under the id would be read again by any row made
+    later under it, deleted conversation and all."""
+    order: list = []
+
+    class _Conn:
+        @asynccontextmanager
+        async def transaction(self):
+            order.append("begin")
+            yield
+            order.append("commit")
+
+    async def delete_thread(thread_id, conn):
+        order.append(("row", thread_id))
+
+    async def delete_checkpoints(conn, thread_id):
+        order.append(("checkpoints", thread_id))
+
+    with (
+        patch("src.server.services.writer_guard.guard_enabled", return_value=True),
+        patch("src.server.database.conversation.threads_write.delete_thread", delete_thread),
+        patch("src.server.database.thread_fork.delete_checkpoints", delete_checkpoints),
+        patch(
+            "src.server.database.conversation.threads_write.forget_thread_exists",
+            new=AsyncMock(side_effect=lambda t: order.append(("forget", t))),
+        ),
+    ):
+        await control._delete_thread_and_checkpoints("t", _Conn())
+
+    assert order == ["begin", ("row", "t"), ("checkpoints", "t"), "commit", ("forget", "t")]

@@ -1,7 +1,7 @@
-"""Reading wakeups: the tool, the thread API, the price monitor, delivery."""
+"""Reading wakeups: the tool, the thread API, delivery."""
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional
 
 from psycopg.rows import dict_row
 
@@ -9,27 +9,25 @@ from src.server.database.pool import get_db_connection
 from src.server.database.runs.outbox import waiting_alert_sql
 from src.server.database.wakeups.contract import (
     TOO_LATE_SQL,
-    WAKEUP_COLUMNS,
-    attempt_sql,
     cols,
     is_uuid,
     jobs_of_sql,
+    kind_columns_sql,
     normalize,
     open_sql,
     pending_sql,
     unread_fire_sql,
-    uuids,
 )
 
 
 async def get_wakeup(wakeup_id: str) -> Optional[Dict[str, Any]]:
-    """One wakeup; an order's carries ``attempt``, the order it watches."""
+    """One wakeup, with the columns the running kinds add (``kind_columns_sql``)."""
     if not is_uuid(wakeup_id):
         return None
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                f"SELECT {cols('w')}, {attempt_sql('w')} FROM wakeups w"
+                f"SELECT {cols('w')}{kind_columns_sql('w')} FROM wakeups w"
                 " WHERE w.wakeup_id = %s",
                 (str(wakeup_id),),
             )
@@ -58,7 +56,7 @@ async def get_thread_wakeup(thread_id: str, short_id: str) -> Optional[Dict[str,
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                f"SELECT {cols('w')}, {attempt_sql('w')}, {_plan_hold_sql('w')} FROM wakeups w"
+                f"SELECT {cols('w')}{kind_columns_sql('w')}, {_plan_hold_sql('w')} FROM wakeups w"
                 " WHERE w.conversation_thread_id = %s AND w.short_id = %s",
                 (str(thread_id), short_id),
             )
@@ -66,12 +64,12 @@ async def get_thread_wakeup(thread_id: str, short_id: str) -> Optional[Dict[str,
 
 
 async def list_pending(thread_id: str) -> List[Dict[str, Any]]:
-    """What can still fire, in the order it was set, each order's with ``attempt``."""
+    """What can still fire, in the order it was set, each with the kinds' columns."""
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""
-                SELECT {cols("w")}, {attempt_sql("w")} FROM wakeups w
+                SELECT {cols("w")}{kind_columns_sql("w")} FROM wakeups w
                 WHERE w.conversation_thread_id = %s AND {pending_sql("w")}
                 ORDER BY w.created_at
                 """,
@@ -91,8 +89,8 @@ async def list_thread_wakeups(
     it) and whether one is held after its wake was refused
     (``notice_waiting``), which is what tells a notice waiting on usage from
     one waiting on the next turn, and the Claude plan's hold on one that
-    waits for the plan to reset (``notice_plan_hold``). An order's row carries ``attempt``,
-    the order it watches.
+    waits for the plan to reset (``notice_plan_hold``). Each carries the
+    columns the running kinds add.
     """
     open_w = open_sql("w")
     async with get_db_connection() as conn:
@@ -113,8 +111,8 @@ async def list_thread_wakeups(
                 )
                 SELECT {cols("w")}, picked.is_open,
                        COALESCE(j.notice_too_late, false) AS notice_too_late,
-                       COALESCE(j.notice_waiting, false) AS notice_waiting,
-                       {attempt_sql("w")}, {_plan_hold_sql("w")}
+                       COALESCE(j.notice_waiting, false) AS notice_waiting{kind_columns_sql("w")},
+                       {_plan_hold_sql("w")}
                 FROM picked
                 JOIN wakeups w ON w.wakeup_id = picked.wakeup_id
                 LEFT JOIN LATERAL (
@@ -130,24 +128,5 @@ async def list_thread_wakeups(
                          w.updated_at DESC
                 """,
                 {"thread": thread_id, "since": ended_since, "limit": ended_limit},
-            )
-            return [normalize(r) for r in await cur.fetchall()]
-
-
-async def list_armed_price_wakeups(
-    thread_ids: Optional[Sequence[str]] = None,
-) -> List[Dict[str, Any]]:
-    """Armed price wakeups of every thread, or of ``thread_ids`` only: a change
-    names the thread it touched, so a monitor re-reads that thread alone."""
-    clauses = [pending_sql(), "kind = 'price'"]
-    params: List[Any] = []
-    if thread_ids is not None:
-        clauses.append("conversation_thread_id = ANY(%s::uuid[])")
-        params.append(uuids(thread_ids))
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"SELECT {WAKEUP_COLUMNS} FROM wakeups WHERE {' AND '.join(clauses)}",
-                params,
             )
             return [normalize(r) for r in await cur.fetchall()]

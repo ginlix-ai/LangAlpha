@@ -17,8 +17,8 @@ from src.server.app.drive import (
     _entries_out,
     _entry_out,
     _Errors,
+    _named,
     _one_of,
-    _titled,
     _version_out,
 )
 from src.server.app.drive_http import etag_of
@@ -42,7 +42,7 @@ from src.server.models.drive import (
     VersionOut,
     VersionTextOut,
 )
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.services.drive import extract, memo, texts
 
 router = APIRouter(prefix="/api/v1/drive", tags=["Drive"])
@@ -62,7 +62,7 @@ async def explain_version(
             sp, entry.entry_id, body.seq, body.note, actor=_actor(principal, request)
         )
         shown = _version_out(entry, made)
-        await _titled(principal.user_id, [shown.actor])
+        await _named(principal.user_id, [shown.actor], titled=True)
         return shown
 
 
@@ -200,7 +200,7 @@ async def get_record(
                         added=item.added, removed=item.removed,
                     )
                 )
-        await _titled(principal.user_id, (i.actor for i in items))
+        await _named(principal.user_id, (i.actor for i in items), titled=True)
     return RecordOut(items=items, next=page.next, counting=page.counting)
 
 
@@ -223,7 +223,7 @@ async def get_attribution(space: str, principal: ReadPrincipal, id: str) -> Attr
         entry = await drive.stat(sp, entry_id=id)
         found = await texts.attribution(sp, id)
         shown = [_version_out(entry, v) for v in found.versions]
-        await _titled(principal.user_id, (v.actor for v in shown))
+        await _named(principal.user_id, (v.actor for v in shown), titled=True)
     return AttributionOut(
         seq=found.seq,
         sha256=found.sha256,

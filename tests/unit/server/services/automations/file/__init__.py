@@ -1,6 +1,6 @@
 """The automation files: how a row reads as its file, and how a save lands.
 
-The PTC agent manages automations by editing one file per automation, so the
+The agent manages automations by editing one file per automation, so the
 file's shape and the save semantics are the agent's whole interface to its
 automations. A save goes through ``AutomationsBackend`` as the agent's Write
 does, and runs the real lifecycle rules against an in-memory table whose

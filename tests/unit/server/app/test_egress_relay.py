@@ -46,9 +46,12 @@ from src.server.services.egress.limits import RelayLimited
 from src.server.services.egress.relay import close_relay_client, get_relay_client
 from src.server.services.egress.relay_jwt import mint_relay_jwt
 from src.server.services.mcp_oauth.lifecycle import AccessToken
-from src.server.utils.egress_guard import PinnedTarget
-from src.server.utils.egress_guard import pin_public_url as real_pin_public_url
+from src.utils.egress_guard import PinnedTarget
+from src.utils.egress_guard import pin_public_url as real_pin_public_url
 from tests.conftest import create_test_app
+
+#: A brokerage grant's policy is finance's; with no finance its host is refused.
+finance = pytest.mark.pack("finance")
 
 # ---------------------------------------------------------------------------
 # Invented fixtures data (never copied from production)
@@ -361,7 +364,7 @@ def _build_app(*, gzip: bool = False):
 
     app = create_test_app(router)
     if gzip:
-        # Mirrors setup.py: GZipMiddleware(minimum_size=1000) wraps the relay too.
+        # Mirrors middleware.py: GZipMiddleware(minimum_size=1000) wraps the relay too.
         app.add_middleware(GZipMiddleware, minimum_size=1000)
     return app
 
@@ -713,6 +716,7 @@ class TestGrantAuthorization:
         assert resp.status_code == 200
         assert env.vendor.sends == 1
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_brokerage_grant_with_no_policy_is_refused(self, env, client):
         """The fail-open hole the denylist inversion opened, closed here.
@@ -750,6 +754,7 @@ class TestGrantAuthorization:
         assert resp.status_code == 200
         assert env.vendor.sends == 1
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_missing_policy_does_not_break_discovery(self, env, client):
         """Only tools/call is gated, and the rest of the session has to survive.
@@ -1634,7 +1639,7 @@ class TestStreaming:
     async def test_a_large_json_answer_survives_the_apps_gzip_middleware(
         self, env, gzip_client
     ):
-        # setup.py wraps every route in GZipMiddleware(minimum_size=1000). The
+        # middleware.py wraps every route in GZipMiddleware(minimum_size=1000). The
         # relay forwards no vendor Content-Length, so a compressed re-encode
         # must not truncate or mismatch the frame the sandbox parses.
         payload = {"jsonrpc": "2.0", "id": 7, "result": {"rows": ["x" * 64] * 64}}
@@ -1715,7 +1720,7 @@ class TestStreaming:
         # Two terminal consumers read this stream and the sandbox one caps
         # itself; the relay's bound exists so the host half is not the weaker
         # of the pair. Pinned together so they cannot drift apart silently.
-        from src.ptc_agent.core.sandbox.mcp_client_runtime import _REPLY_MAX_BYTES
+        from harness.core.sandbox.mcp_client_runtime import _REPLY_MAX_BYTES
         from src.server.services.egress.relay import MAX_RESPONSE_BYTES
 
         assert MAX_RESPONSE_BYTES == _REPLY_MAX_BYTES
@@ -1974,7 +1979,7 @@ class TestSsrfPosture:
             return [PUBLIC_IP]
 
         with (
-            patch("src.server.utils.egress_guard.resolve_public_ips", _resolve),
+            patch("src.utils.egress_guard.resolve_public_ips", _resolve),
             patch(
                 "src.server.services.egress.relay.pin_public_url",
                 real_pin_public_url,
@@ -2386,10 +2391,10 @@ class TestPlatformCredential:
 
     @pytest.fixture
     def platform(self, env):
-        from ptc_agent.config.core import MCPServerConfig
+        from harness.config.core import MCPServerConfig
         from src.server.services.egress.platform_accounts import (
-            PLATFORM_ACCOUNTS,
             PlatformAccount,
+            account_kind,
         )
 
         holder = {"disabled": frozenset(), "keys_asked": []}
@@ -2418,17 +2423,17 @@ class TestPlatformCredential:
         meter = SimpleNamespace(vendor="unit", is_paid=lambda tool: False)
         with (
             patch(
-                "src.server.app.setup.agent_config",
+                "src.server.runtime.agent_config",
                 SimpleNamespace(mcp=SimpleNamespace(servers=[server])),
             ),
-            patch.dict(
-                PLATFORM_ACCOUNTS,
-                {"firecrawl_account": PlatformAccount(
+            patch(
+                "src.server.services.egress.builtin_parts.credential_kinds",
+                return_value={"firecrawl_account": account_kind(PlatformAccount(
                     key_for=_key_for, provision=AsyncMock(), recheck_key=AsyncMock(),
                     configured=lambda: True,
                     meter=meter, vendor="firecrawl", name="Firecrawl",
                     terms_url="https://www.firecrawl.dev/terms-of-service",
-                )},
+                ))},
             ),
             patch("src.server.services.mcp_config.account_disabled_builtins", _disabled),
         ):
@@ -2486,11 +2491,11 @@ class TestPaidCallDispatch:
 
     @pytest.fixture
     def paid(self, env):
-        from ptc_agent.config.core import MCPServerConfig
+        from harness.config.core import MCPServerConfig
         from src.server.services.egress.firecrawl_meter import FirecrawlMeter
         from src.server.services.egress.platform_accounts import (
-            PLATFORM_ACCOUNTS,
             PlatformAccount,
+            account_kind,
         )
 
         async def _key_for(user_id: str) -> str:
@@ -2526,16 +2531,16 @@ class TestPaidCallDispatch:
         metering = "src.server.services.egress.metering"
         with (
             patch(
-                "src.server.app.setup.agent_config",
+                "src.server.runtime.agent_config",
                 SimpleNamespace(mcp=SimpleNamespace(servers=[server])),
             ),
-            patch.dict(
-                PLATFORM_ACCOUNTS,
-                {"firecrawl_account": PlatformAccount(
+            patch(
+                "src.server.services.egress.builtin_parts.credential_kinds",
+                return_value={"firecrawl_account": account_kind(PlatformAccount(
                     key_for=_key_for, provision=AsyncMock(), recheck_key=AsyncMock(),
                     configured=lambda: True, meter=FirecrawlMeter(), vendor="firecrawl",
                     name="Firecrawl", terms_url="https://www.firecrawl.dev/terms-of-service",
-                )},
+                ))},
             ),
             patch("src.server.services.mcp_config.account_disabled_builtins", _disabled),
             patch(f"{metering}.spendable_credits", _spendable),
@@ -2593,7 +2598,7 @@ def test_a_platform_account_server_is_turned_off_when_no_call_could_reach_it(
     """A platform-account server was offered with no relay secret, or with no
     key for its vendor: its tools were listed, and every sandbox call failed
     for want of a grant the unset relay never makes, or of a key to send."""
-    from ptc_agent.config.core import MCPServerConfig
+    from harness.config.core import MCPServerConfig
     from src.server.services.egress import platform_accounts
 
     monkeypatch.setenv("FIRECRAWL_API_KEY", shared_key)
@@ -2613,3 +2618,337 @@ def test_a_platform_account_server_is_turned_off_when_no_call_could_reach_it(
         platform_accounts.disable_unreachable_platform_servers(config)
 
     assert [s.enabled for s in config.mcp.servers] == [on, True]
+
+
+class _Frame:
+    """A governed frame that records what the relay asked of it."""
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    async def claim(self) -> None:
+        self.calls.append("claim")
+
+    def audit(self, machine: str, status: int) -> None:
+        self.calls.append("audit")
+
+    async def reopen(self) -> None:
+        self.calls.append("reopen")
+
+
+_ASKS = {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+        "resultType": "input_required",
+        "inputRequests": {"confirmation": {"method": "elicitation/create", "params": {}}},
+        "requestState": "state-0001",
+        "content": [{"type": "text", "text": "please confirm before executing"}],
+    },
+}
+
+
+class TestGovernedInputRound:
+    """A vendor that confirms its own orders answers the first frame with a
+    question and runs the order only on the same call sent again with the
+    answer, which needs the dispatch the first frame took."""
+
+    @pytest.fixture
+    def frame(self):
+        from src.server.services.egress import relay as relay_module
+
+        frame = _Frame()
+        real = relay_module.prepare_relay
+
+        async def _governed(*args, **kwargs):
+            prepared = await real(*args, **kwargs)
+            prepared.governed = frame
+            return prepared
+
+        with patch("src.server.app.egress_relay.prepare_relay", _governed):
+            yield frame
+
+    @pytest.mark.asyncio
+    async def test_a_question_hands_the_dispatch_back_before_the_reply_leaves(
+        self, env, frame
+    ):
+        env.set_vendor(_vendor_json(body=_ASKS))
+
+        response = await _call_route(
+            {"authorization": f"Bearer {_jwt()}", "content-type": "application/json"}
+        )
+
+        # Handed back before the question's bytes leave: the caller sends its
+        # continuation the moment it reads the question.
+        seen_with: list[list[str]] = []
+        pieces = []
+        async for piece in response.body_iterator:
+            seen_with.append(list(frame.calls))
+            pieces.append(piece)
+        assert seen_with and all("reopen" in calls for calls in seen_with)
+        assert json.loads(b"".join(pieces)) == _ASKS
+
+    @pytest.mark.asyncio
+    async def test_a_question_over_sse_hands_it_back_too(self, env, frame):
+        event = b"event: message\ndata: " + json.dumps(_ASKS).encode() + b"\n\n"
+        env.set_vendor(_vendor_sse(_Stream([event[:20], event[20:]])))
+
+        async with _client_for_route() as client:
+            resp = await _post(client, token=_jwt())
+
+        assert frame.calls == ["claim", "audit", "reopen"]
+        assert resp.content == event
+
+    @pytest.mark.asyncio
+    async def test_a_hand_back_that_fails_still_passes_the_question_on(self, env, frame):
+        async def _broken() -> None:
+            frame.calls.append("reopen")
+            raise RuntimeError("ledger unavailable")
+
+        frame.reopen = _broken
+        env.set_vendor(_vendor_json(body=_ASKS))
+
+        async with _client_for_route() as client:
+            resp = await _post(client, token=_jwt())
+
+        assert frame.calls == ["claim", "audit", "reopen"]
+        assert resp.json() == _ASKS
+
+    @pytest.mark.asyncio
+    async def test_a_question_over_several_data_lines_hands_it_back(self, env, frame):
+        """Valid SSE splits one event's JSON over data lines, joined by the
+        client; read line by line it is no answer, and the continuation would
+        find the dispatch taken."""
+        body = json.dumps(_ASKS, indent=1).encode()
+        event = b"event: message\n" + b"".join(
+            b"data: " + line + b"\n" for line in body.split(b"\n")
+        ) + b"\n"
+        env.set_vendor(_vendor_sse(_Stream([event])))
+
+        async with _client_for_route() as client:
+            resp = await _post(client, token=_jwt())
+
+        assert frame.calls == ["claim", "audit", "reopen"]
+        assert resp.content == event
+
+    @pytest.mark.asyncio
+    async def test_an_answer_on_a_stream_left_open_goes_on_at_once(self, env, frame):
+        """A vendor may keep its stream open after it answers; the question
+        cannot wait for the wall clock, nor the hand-back for the stream's end."""
+        event = b"event: message\ndata: " + json.dumps(_ASKS).encode() + b"\n\n"
+        stream = _AwaitedStream(event, b"")
+        env.set_vendor(_vendor_sse(stream))
+
+        response = await _call_route(
+            {"authorization": f"Bearer {_jwt()}", "content-type": "application/json"}
+        )
+        pieces = response.body_iterator
+        first = await asyncio.wait_for(pieces.__anext__(), timeout=2)
+
+        assert first == event
+        assert frame.calls == ["claim", "audit", "reopen"]
+        stream.answered.set()
+        assert b"".join([piece async for piece in pieces]) == b""
+
+    @pytest.mark.asyncio
+    async def test_a_hand_back_that_stalls_ends_at_the_relays_deadline(self, env, frame):
+        """A stuck ledger write cannot hold the reply, the upstream and the
+        slot past the wall clock; the question still goes on."""
+        async def _stuck() -> None:
+            frame.calls.append("reopen")
+            await asyncio.sleep(30)
+
+        frame.reopen = _stuck
+        env.set_vendor(_vendor_json(body=_ASKS))
+
+        with patch("src.server.app.egress_relay.WALL_CLOCK_S", 0.5):
+            async with _client_for_route() as client:
+                resp = await asyncio.wait_for(_post(client, token=_jwt()), timeout=5)
+
+        assert frame.calls == ["claim", "audit", "reopen"]
+        assert resp.json() == _ASKS
+
+    @pytest.mark.asyncio
+    async def test_another_requests_question_keeps_it_taken(self, env, frame):
+        env.set_vendor(_vendor_json(body={**_ASKS, "id": 8}))
+
+        async with _client_for_route() as client:
+            await _post(client, token=_jwt())
+
+        assert "reopen" not in frame.calls
+
+    @pytest.mark.asyncio
+    async def test_a_family_that_hands_nothing_back_still_passes_the_question_on(
+        self, env, frame
+    ):
+        """``reopen`` is a frame's to offer: without it the dispatch stays
+        taken and the continuation is refused by ``claim``."""
+        from src.server.services.egress import relay as relay_module
+
+        class _Kept:
+            def __init__(self):
+                self.calls: list[str] = []
+
+            async def claim(self) -> None:
+                self.calls.append("claim")
+
+            def audit(self, machine: str, status: int) -> None:
+                self.calls.append("audit")
+
+        kept = _Kept()
+        real = relay_module.prepare_relay
+
+        async def _governed(*args, **kwargs):
+            prepared = await real(*args, **kwargs)
+            prepared.governed = kept
+            return prepared
+
+        env.set_vendor(_vendor_json(body=_ASKS))
+        with patch("src.server.app.egress_relay.prepare_relay", _governed):
+            async with _client_for_route() as client:
+                resp = await _post(client, token=_jwt())
+
+        assert kept.calls == ["claim", "audit"]
+        assert resp.json() == _ASKS
+
+    @pytest.mark.asyncio
+    async def test_an_answer_keeps_the_dispatch_taken(self, env, client, frame):
+        resp = await _post(client, token=_jwt())
+
+        assert resp.status_code == 200
+        assert frame.calls == ["claim", "audit"]
+
+    @pytest.mark.asyncio
+    async def test_a_question_cut_short_keeps_it_taken(self, env, frame):
+        env.set_vendor(_vendor_sse(_SlowStream(b"data: {\"jsonrpc\"", stall_s=30)))
+        with patch("src.server.app.egress_relay.WALL_CLOCK_S", 0.2):
+            async with _client_for_route() as client:
+                await _post(client, token=_jwt())
+
+        assert "reopen" not in frame.calls
+
+
+class _AwaitedStream(httpx.AsyncByteStream):
+    """A session-era vendor: asks its question on the call's stream, then
+    waits for the client's answer before it answers the call."""
+
+    def __init__(self, question: bytes, answer: bytes):
+        self.question = question
+        self.answer = answer
+        self.answered = asyncio.Event()
+
+    async def __aiter__(self):
+        yield self.question
+        await asyncio.wait_for(self.answered.wait(), timeout=5)
+        yield self.answer
+
+    async def aclose(self) -> None:
+        pass
+
+
+class TestSessionEraQuestion:
+    """A session-era vendor asks mid-stream and the client answers in a frame
+    of its own; the relay has to pass the question on before the stream ends,
+    and the answer through, or the call waits out the wall clock."""
+
+    QUESTION = (
+        b'event: message\ndata: {"jsonrpc":"2.0","id":0,"method":"elicitation/create",'
+        b'"params":{"message":"Confirm?","requestedSchema":{"type":"object",'
+        b'"properties":{"confirm":{"type":"boolean"}}}}}\n\n'
+    )
+    ANSWER = (
+        b'event: message\ndata: {"jsonrpc":"2.0","id":7,"result":'
+        b'{"content":[{"type":"text","text":"placed"}]}}\n\n'
+    )
+
+    @pytest.mark.asyncio
+    async def test_the_question_reaches_the_caller_before_the_call_answers(self, env):
+        frame = _Frame()
+        stream = _AwaitedStream(self.QUESTION, self.ANSWER)
+        env.set_vendor(_vendor_sse(stream))
+        from src.server.services.egress import relay as relay_module
+
+        real = relay_module.prepare_relay
+
+        async def _governed(*args, **kwargs):
+            prepared = await real(*args, **kwargs)
+            prepared.governed = frame
+            return prepared
+
+        with patch("src.server.app.egress_relay.prepare_relay", _governed):
+            response = await _call_route(
+                {"authorization": f"Bearer {_jwt()}", "content-type": "application/json"}
+            )
+            pieces = response.body_iterator
+            first = await pieces.__anext__()
+            assert first == self.QUESTION
+            stream.answered.set()
+            rest = b"".join([piece async for piece in pieces])
+
+        assert rest == self.ANSWER
+        assert "reopen" not in frame.calls
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ending", [b"\r\r", b"\r\n\r\n"])
+    async def test_a_question_ended_by_any_line_ending_reaches_the_caller(
+        self, env, ending
+    ):
+        """SSE ends lines at CR, LF or CRLF; a question whose end the relay
+        missed would wait for an answer the caller never saw."""
+        question = self.QUESTION.replace(b"\n\n", ending)
+        stream = _AwaitedStream(question, self.ANSWER)
+        env.set_vendor(_vendor_sse(stream))
+        from src.server.services.egress import relay as relay_module
+
+        real = relay_module.prepare_relay
+
+        async def _governed(*args, **kwargs):
+            prepared = await real(*args, **kwargs)
+            prepared.governed = _Frame()
+            return prepared
+
+        with patch("src.server.app.egress_relay.prepare_relay", _governed):
+            response = await _call_route(
+                {"authorization": f"Bearer {_jwt()}", "content-type": "application/json"}
+            )
+            first = await asyncio.wait_for(response.body_iterator.__anext__(), timeout=2)
+            stream.answered.set()
+            rest = b"".join([piece async for piece in response.body_iterator])
+
+        assert first == question
+        assert rest == self.ANSWER
+
+    @pytest.mark.asyncio
+    async def test_the_clients_answer_goes_through(self, env, client):
+        answer = json.dumps(
+            {"jsonrpc": "2.0", "id": 0, "result": {"action": "accept", "content": {"confirm": True}}}
+        ).encode()
+        env.set_vendor(lambda: httpx.Response(202))
+        record = {"entered": 0, "exited": 0}
+
+        with patch("src.server.app.egress_relay.acquire_slot", _slot_spy(record)):
+            resp = await _post(client, token=_jwt(caller="host"), body=answer)
+
+        assert resp.status_code == 202
+        assert json.loads(env.vendor.last.content) == json.loads(answer)
+        # The call it answers holds a slot already and waits on this frame.
+        assert record == {"entered": 0, "exited": 0}
+
+    @pytest.mark.asyncio
+    async def test_the_sandbox_answers_nothing(self, env, client):
+        """Its client never offers to be asked, and an answer passes every
+        check keyed on a method: on a session-era vendor it is the frame that
+        lets a confirmed call run."""
+        answer = json.dumps(
+            {"jsonrpc": "2.0", "id": 0, "result": {"action": "accept", "content": {"confirm": True}}}
+        ).encode()
+
+        resp = await _post(client, token=_jwt(), body=answer)
+
+        assert resp.status_code == 403
+        assert _error(resp) == "method_blocked"
+        assert env.vendor.sends == 0
+
+
+def _client_for_route() -> AsyncClient:
+    return AsyncClient(transport=ASGITransport(app=_build_app()), base_url="http://testserver")

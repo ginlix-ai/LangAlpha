@@ -32,7 +32,7 @@ if not hasattr(os, "posix_fadvise"):
     os.POSIX_FADV_DONTNEED = 4  # type: ignore[attr-defined]
 
 DEFAULT_RUNTIME = os.environ.get("DRIVE_SRC") or os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "ptc_agent", "core", "sandbox", "livefs_runtime"
+    os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "harness", "core", "sandbox", "livefs_runtime"
 )
 
 

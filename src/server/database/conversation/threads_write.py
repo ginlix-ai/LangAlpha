@@ -8,6 +8,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
+from src.server.contracts.msg_types import AGENT_MSG_TYPE
 from src.server.contracts.status import (
     RAW_TERMINAL_SNAPSHOT_STATUSES,
     TERMINAL_STATUSES,
@@ -75,7 +76,7 @@ async def create_thread(
     conversation_thread_id: str,
     workspace_id: str,
     current_status: str,
-    msg_type: str = "ptc",
+    msg_type: str = AGENT_MSG_TYPE,
     title: Optional[str] = None,
     external_id: Optional[str] = None,
     platform: Optional[str] = None,
@@ -91,8 +92,8 @@ async def create_thread(
     Create a thread entry, numbered next in its workspace
     (``lock_thread_index``).
 
-    `msg_type` names the agent the thread runs on: 'ptc', the full agent, for
-    every new thread.
+    `msg_type` names the agent the thread runs on: 'agent' for every new
+    thread.
     `platform` records the user surface the chat originated from. Conventions:
       - "web"                   — main ChatAgent page
       - "market_view:<SYMBOL>"  — MarketView side panel, symbol uppercased
@@ -555,7 +556,12 @@ async def truncate_thread_from_turn(
 
 
 async def delete_thread(conversation_thread_id: str, conn=None) -> bool:
-    """Delete thread (CASCADE to queries, responses).
+    """Delete thread (CASCADE to queries, responses), and unpin every
+    automation from it in the same statement.
+
+    The thread's checkpoints stay, so an automation still pinned to its id
+    would make the row again and run on the deleted conversation; a pin with
+    no row only ever means a thread whose first turn has not run yet.
 
     ``conn`` pins the delete to the caller's session — the mutation fence's
     locked connection, so the destructive statement dies with the lock."""
@@ -564,10 +570,15 @@ async def delete_thread(conversation_thread_id: str, conn=None) -> bool:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
+                WITH unpinned AS (
+                    UPDATE automations
+                       SET conversation_thread_id = NULL, updated_at = NOW()
+                     WHERE conversation_thread_id = %(id)s
+                )
                 DELETE FROM conversation_threads
-                WHERE conversation_thread_id = %s
+                WHERE conversation_thread_id = %(id)s
             """,
-                (conversation_thread_id,),
+                {"id": conversation_thread_id},
             )
 
             logger.info(f"Deleted thread: {conversation_thread_id}")
@@ -595,7 +606,7 @@ async def delete_unused_thread(conversation_thread_id: str, *, request_key: str)
     run or steer, since that copy carries what the refused one claimed.
     """
     from src.server.database.runs.lifecycle import request_key_has_run
-    from src.server.database.runs.outbox import steer_key_taken
+    from src.server.database.runs.steers import steer_key_taken
 
     async with pool.get_db_connection() as conn:
         async with conn.transaction():
@@ -630,18 +641,36 @@ async def delete_unused_thread(conversation_thread_id: str, *, request_key: str)
                     (conversation_thread_id,),
                 )
                 deleted = cur.rowcount > 0
+                if deleted:
+                    # As delete_thread does: a pin left on the id would make
+                    # the row again.
+                    await cur.execute(
+                        """
+                        UPDATE automations
+                           SET conversation_thread_id = NULL, updated_at = NOW()
+                         WHERE conversation_thread_id = %s
+                        """,
+                        (conversation_thread_id,),
+                    )
     # After the commit, as a retry of the send under this thread id would
     # otherwise skip making the row it needs.
     if deleted:
-        from src.utils.cache.redis_cache import get_cache_client
-
-        cache = get_cache_client()
-        if cache.enabled and cache.client:
-            try:
-                await cache.client.delete(thread_exists_key(conversation_thread_id))
-            except Exception:
-                logger.debug("Evicting a removed thread's existence failed", exc_info=True)
+        await forget_thread_exists(conversation_thread_id)
     return deleted
+
+
+async def forget_thread_exists(conversation_thread_id: str) -> None:
+    """Drop a deleted thread's cached existence, once its delete committed:
+    a send under the id would otherwise take the row for there and skip
+    making it."""
+    from src.utils.cache.redis_cache import get_cache_client
+
+    cache = get_cache_client()
+    if cache.enabled and cache.client:
+        try:
+            await cache.client.delete(thread_exists_key(conversation_thread_id))
+        except Exception:
+            logger.debug("Evicting a removed thread's existence failed", exc_info=True)
 
 
 _UNSET = object()

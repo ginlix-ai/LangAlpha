@@ -18,7 +18,7 @@ import os
 import stat
 from pathlib import Path
 
-from ptc_agent.core.sandbox.skill_sync import _SCRIPT
+from harness.core.sandbox.skill_sync import _SCRIPT
 from src.server.services.user_skills.validate import _ignored
 
 

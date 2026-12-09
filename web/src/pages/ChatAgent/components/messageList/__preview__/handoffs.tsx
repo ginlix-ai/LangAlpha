@@ -9,7 +9,7 @@ import { switchLocale } from '@/lib/locale';
 import { ThemeProvider, useTheme } from '@/contexts/ThemeContext';
 import '@/index.css';
 import type { MessageProvenance, RunModel } from '@/types/chat';
-import { DispatchStatusProvider } from '@/pages/ChatAgent/hooks/usePTCDispatchStatus';
+import { DispatchStatusProvider } from '@/pages/ChatAgent/hooks/useAnalystDispatchStatus';
 import type { DispatchLiveness, DispatchRunLiveness } from '@/pages/ChatAgent/utils/api';
 import { HandoffApproval } from '../../analystHandoff/HandoffApproval';
 import { HandoffDeclined } from '../../analystHandoff/HandoffDeclined';

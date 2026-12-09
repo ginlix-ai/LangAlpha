@@ -18,7 +18,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from ptc_agent.agent.middleware.order_governance import RECEIPT_KEY
+from src.packs.finance.order_governance import RECEIPT_KEY
 from src.server.services.brokerage_orders import Failure
 
 # The summary's fields, in the order a reader meets them. Anything the ledger

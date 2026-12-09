@@ -15,7 +15,7 @@ import type { Computer, ComputerStartFailure } from '@/types/api';
 import type { ThisMac } from '../hooks/useRemoteControl';
 import type { PowerAction } from '../hooks/useComputerActions';
 import { usePrepareStage } from '../hooks/computerPreparation';
-import { isComputerPreparing, isComputerStatusTransitional, prepareStepLabel } from '../utils/computerStatus';
+import { isComputerInMotion, isComputerPreparing, isComputerStatusTransitional, prepareStepLabel } from '../utils/computerStatus';
 import { ComputerStatusIndicator } from './computerStatusUi';
 import { tierLabel } from './tierUi';
 import { activeSpecChange, effectiveTier, specChangeLabel, SpecChangeProgress } from './specChangeUi';
@@ -186,7 +186,7 @@ export function ComputerNotes({ computer, thisMac, prepareHintId, primaryNote = 
       {failure && <StartFailureNote failure={failure} className="computer-card-note" />}
       {thisMac?.paused && (
         <p className="computer-card-note">
-          {t('computer.remoteControl.paused', 'Remote control is paused. Resume it from the LangAlpha menu.')}
+          {t('computer.remoteControl.paused', 'Remote control is paused. Resume it from the {{brand}} menu.')}
         </p>
       )}
       {isComputerPreparing(computer) && (
@@ -281,7 +281,10 @@ export function SpecRow({ computer, onChangeSpec }: Pick<ComputerSpecRowsProps, 
  * the machine themselves. A machine that paired with another account is the
  * exception, since only Reconnect brings it back.
  */
-export function StartFailureAction({ computer, actions }: { computer: Computer; actions: MachineActions }) {
+export function StartFailureAction({ computer, actions }: {
+  computer: Computer;
+  actions: Pick<MachineActions, 'powerBusy' | 'reinstall' | 'reconnect'>;
+}) {
   const { t } = useTranslation();
   const remedy = startFailureRemedy(computer);
   if (!remedy) return null;
@@ -297,11 +300,14 @@ export function StartFailureAction({ computer, actions }: { computer: Computer; 
   );
 }
 
-/** Start or Stop, whichever the machine is not, and no Start for a machine Reconnect alone can bring back. */
-export function PowerButton({ computer, actions }: { computer: Computer; actions: MachineActions }) {
+/** Start or Stop, whichever the machine is not. Neither while it moves between
+ *  states, where its spinner already says what is happening, and no Start for
+ *  a machine Reconnect alone can bring back. */
+export function PowerButton({ computer, actions }: { computer: Computer; actions: Pick<MachineActions, 'powerBusy' | 'power'> }) {
   const { t } = useTranslation();
   const specChange = activeSpecChange(computer);
   const own = useOwnMachineHeld(computer);
+  if (isComputerInMotion(computer.status)) return null;
   if (computer.status === 'stopped' && pairedElsewhere(computer)) return null;
   // Stopping a machine a rule holds stays open; starting one does not.
   if (own.held && computer.status !== 'running') return null;
@@ -325,7 +331,7 @@ export function PowerButton({ computer, actions }: { computer: Computer; actions
       size="sm"
       variant={quiet ? 'outline' : 'default'}
       disabled={
-        actions.powerBusy || isComputerStatusTransitional(computer.status) || !!specChange || computer.status === 'deleted'
+        actions.powerBusy || !!specChange || computer.status === 'deleted'
       }
       onClick={() => actions.power('start')}
       data-computer-power

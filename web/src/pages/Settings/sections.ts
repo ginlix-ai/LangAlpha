@@ -2,7 +2,6 @@ import type { ComponentType } from 'react';
 import {
   AppWindow,
   Bot,
-  CandlestickChart,
   CircleUser,
   Cpu,
   CreditCard,
@@ -10,18 +9,20 @@ import {
   Globe,
   MessageSquare,
   Palette,
-  PieChart,
   Plug,
   Server,
   ServerCog,
   SlidersHorizontal,
 } from 'lucide-react';
+import settingsMetaParts from 'virtual:packs/settingsMeta';
 import { isPlatformMode } from '@/config/hostMode';
 import { canDesktopSettings } from '@/lib/desktop';
-import { TRADING_PERMISSION_ANCHOR } from '@/lib/tradingPermission';
 import { readPortalPage } from '@/components/AccountPortal/portalPaths';
+import { KeyOwners, mergeSlot, type Placed } from '@/packs/merge';
+import { BASE_OWNER, PackClash } from '@/packs/types';
+import { BUILD_PACKS, ownerOffered, type OfferedPacks } from '@/packs/offered';
 
-interface SectionMeta {
+export interface SectionMeta {
   labelKey: string;
   /** What the section holds, in a line under its title. */
   descKey: string;
@@ -39,13 +40,12 @@ interface SectionMeta {
 }
 
 /**
- * The Settings page's sections, keyed by the `?tab=` values links already
- * carry: `model` and `preferences` (the investing profile) kept their names
- * when the page was regrouped, so every link written before still lands.
+ * The Settings page's own sections, keyed by the `?tab=` values links already
+ * carry: `model` kept its name when the page was regrouped, so every link
+ * written before still lands.
  */
-export const SECTIONS = {
+const BASE_SECTIONS = {
   account: { labelKey: 'settings:section.account', descKey: 'settings:definition.account', icon: CircleUser },
-  preferences: { labelKey: 'settings:section.preferences', descKey: 'settings:definition.preferences', icon: PieChart },
   plan: { labelKey: 'settings:section.plan', descKey: 'settings:definition.plan', icon: CreditCard, platformOnly: true, portalPage: '/billing' },
   general: { labelKey: 'settings:section.general', descKey: 'settings:definition.general', icon: SlidersHorizontal },
   appearance: { labelKey: 'settings:section.appearance', descKey: 'settings:definition.appearance', icon: Palette },
@@ -59,40 +59,124 @@ export const SECTIONS = {
   model: { labelKey: 'settings:section.model', descKey: 'settings:definition.model', icon: Cpu },
   server: { labelKey: 'settings:section.server', descKey: 'settings:definition.server', icon: ServerCog, selfHostedOnly: true },
   integrations: { labelKey: 'settings:section.integrations', descKey: 'settings:definition.integrations', icon: Plug, platformOnly: true, portalPage: '/integrations' },
-  trading: { labelKey: 'settings:section.trading', descKey: 'settings:definition.trading', icon: CandlestickChart },
   experiments: { labelKey: 'settings:section.experiments', descKey: 'settings:definition.experiments', icon: FlaskConical },
 } satisfies Record<string, SectionMeta>;
 
-export type Section = keyof typeof SECTIONS;
+export type BaseSection = keyof typeof BASE_SECTIONS;
+
+/** A section base draws, or one a pack's `settingsMeta` adds. */
+export type Section = BaseSection | (string & {});
+
+export function isBaseSection(section: Section): section is BaseSection {
+  return Object.hasOwn(BASE_SECTIONS, section);
+}
+
+export type SettingsGroupId = 'account' | 'app' | 'agent' | 'labs';
+
+interface SettingsGroup<S extends Section = Section> {
+  id: SettingsGroupId;
+  labelKey: string;
+  sections: readonly S[];
+  /** Where the account portal's pages for the account itself join the
+   *  group, and the portal's other groups follow it. */
+  portalAfter?: S;
+  /** Base's own place for them, where a pack moved them after a section of its own. */
+  basePortalAfter?: S;
+}
+
+/** The rail's groups as base draws them. */
+const BASE_GROUPS = [
+  { id: 'account', labelKey: 'settings:group.account', sections: ['account', 'plan'], portalAfter: 'account' },
+  { id: 'app', labelKey: 'settings:group.app', sections: ['general', 'appearance', 'chat', 'artifacts', 'desktop'] },
+  { id: 'agent', labelKey: 'settings:group.agent', sections: ['agent', 'computers', 'model', 'server', 'integrations'] },
+  { id: 'labs', labelKey: 'settings:group.labs', sections: ['experiments'] },
+] as const satisfies readonly SettingsGroup<BaseSection>[];
+
+/**
+ * Each selected pack's sections placed in their groups, with the pack that
+ * adds each. A pack may move the account portal's pages after a section of
+ * its own, once per group.
+ */
+function mergeSections() {
+  const owners = new KeyOwners('settings sections');
+  const sectionOwners = new Map<string, string>();
+  for (const id of Object.keys(BASE_SECTIONS)) owners.claim(id, BASE_OWNER);
+  const meta: Record<string, SectionMeta> = {};
+  const placed = new Map<SettingsGroupId, Placed<string>[]>();
+  const portalAnchors = new Map<SettingsGroupId, { pack: string; section: string }>();
+  for (const { pack, part } of settingsMetaParts) {
+    for (const [id, { group, place, portalAnchor, ...sectionMeta }] of Object.entries(part.sections ?? {})) {
+      owners.claim(id, pack);
+      const base = BASE_GROUPS.find((g) => g.id === group);
+      if (!base) throw new PackClash(`settings sections: ${pack} puts "${id}" in the group "${group}", which nothing holds`);
+      if (portalAnchor) {
+        const prior = portalAnchors.get(group);
+        if (!('portalAfter' in base)) throw new PackClash(`settings sections: ${pack} puts the portal's pages after "${id}", but the ${group} group takes none`);
+        if (prior) throw new PackClash(`settings sections: the portal's place in the ${group} group is claimed by ${prior.pack} and by ${pack}`);
+        portalAnchors.set(group, { pack, section: id });
+      }
+      meta[id] = sectionMeta;
+      sectionOwners.set(id, pack);
+      placed.set(group, [...(placed.get(group) ?? []), { pack, place, entry: id }]);
+    }
+  }
+  const groups: readonly SettingsGroup[] = BASE_GROUPS.map((group): SettingsGroup => ({
+    id: group.id,
+    labelKey: group.labelKey,
+    sections: mergeSlot(`settings sections in ${group.id}`, group.sections, placed.get(group.id) ?? [], (id) => id),
+    portalAfter: portalAnchors.get(group.id)?.section ?? ('portalAfter' in group ? group.portalAfter : undefined),
+    basePortalAfter: 'portalAfter' in group ? group.portalAfter : undefined,
+  }));
+  const all: Record<string, SectionMeta> = { ...BASE_SECTIONS, ...meta };
+  // In drawn order, as the rail and the palette list them.
+  const sections = Object.fromEntries(groups.flatMap((group) => group.sections.map((id) => [id, all[id]])));
+  return { groups, sections, sectionOwners };
+}
+
+const merged = mergeSections();
+
+export const SECTIONS: typeof BASE_SECTIONS & Readonly<Record<Section, SectionMeta>> =
+  merged.sections as typeof BASE_SECTIONS & Readonly<Record<Section, SectionMeta>>;
+
+/** The pack that adds each section base does not draw. */
+export const PACK_SECTION_OWNERS: ReadonlyMap<string, string> = merged.sectionOwners;
 
 /** The portal page that replaces the section once the portal has listed its
  *  pages, for a section that is only a way out to the portal. */
 export function portalPageFor(section: Section): string | undefined {
-  const meta: SectionMeta = SECTIONS[section];
-  return meta.portalPage;
+  return SECTIONS[section].portalPage;
 }
 
-/** Whether this build draws the section. */
-export function sectionShown(section: Section): boolean {
-  const meta: SectionMeta = SECTIONS[section];
+/** Whether this build draws the section, with these packs offered (a pack's section only while its pack is). */
+export function sectionShown(section: Section, offered: OfferedPacks = BUILD_PACKS): boolean {
+  const meta = SECTIONS[section];
+  if (!ownerOffered(PACK_SECTION_OWNERS.get(section), offered)) return false;
   if (meta.desktopOnly && !canDesktopSettings()) return false;
   return isPlatformMode ? !meta.selfHostedOnly : !meta.platformOnly;
 }
 
 /** Whether the section is offered in Settings' rail, its search and the
  *  command palette: not one the portal's pages replace once they are listed. */
-export function sectionOffered(section: Section, portalListed: boolean): boolean {
-  return sectionShown(section) && !(portalListed && portalPageFor(section) !== undefined);
+export function sectionOffered(section: Section, portalListed: boolean, offered: OfferedPacks = BUILD_PACKS): boolean {
+  return sectionShown(section, offered) && !(portalListed && portalPageFor(section) !== undefined);
 }
 
 /** The rail's groups. `portalAfter` is where the account portal's pages for
  *  the account itself join the group, and the portal's other groups follow it. */
-export const GROUPS: readonly { labelKey: string; sections: readonly Section[]; portalAfter?: Section }[] = [
-  { labelKey: 'settings:group.account', sections: ['account', 'preferences', 'plan'], portalAfter: 'preferences' },
-  { labelKey: 'settings:group.app', sections: ['general', 'appearance', 'chat', 'artifacts', 'desktop'] },
-  { labelKey: 'settings:group.agent', sections: ['agent', 'computers', 'model', 'server', 'integrations', 'trading'] },
-  { labelKey: 'settings:group.labs', sections: ['experiments'] },
-];
+export const GROUPS: readonly SettingsGroup[] = merged.groups;
+
+/**
+ * Where in `shown`, the group's sections the rail draws, the portal's pages
+ * go: after the section a pack anchors them to, after base's own anchor when
+ * that one is not drawn (its pack not offered), else last.
+ */
+export function portalIndex(group: SettingsGroup, shown: readonly Section[]): number {
+  for (const anchor of [group.portalAfter, group.basePortalAfter]) {
+    const at = anchor === undefined ? -1 : shown.indexOf(anchor);
+    if (at >= 0) return at + 1;
+  }
+  return shown.length;
+}
 
 /**
  * One setting: the section it lives in, the anchor its row carries, and the
@@ -117,13 +201,15 @@ export interface SettingEntry {
   alsoKeys?: readonly string[];
 }
 
-export const SETTINGS = {
+interface BaseSettingEntry extends SettingEntry {
+  section: BaseSection;
+}
+
+const BASE_SETTINGS = {
   photo: { section: 'account', anchor: 'photo', labelKey: 'settings:photo', descKey: 'settings:photoDesc' },
   name: { section: 'account', anchor: 'name', labelKey: 'common.name', descKey: 'settings:nameDesc' },
   email: { section: 'account', anchor: 'email', labelKey: 'common.email', descKey: 'settings:emailCannotBeChanged' },
   logout: { section: 'account', anchor: 'sign-out', labelKey: 'account.logout', descKey: 'settings:logoutDesc' },
-  investingAnswers: { section: 'preferences', anchor: 'investing-profile', labelKey: 'settings:investingAnswers', descKey: 'settings:preferencesDesc' },
-  resetPreferences: { section: 'preferences', anchor: 'reset-preferences', labelKey: 'settings:resetPreferences', descKey: 'settings:resetPreferencesDesc' },
   plan: { section: 'plan', anchor: 'plan', labelKey: 'settings:planUsage.plan', descKey: 'settings:planUsage.planDesc' },
   usage: { section: 'plan', anchor: 'usage', labelKey: 'settings:planUsage.usage', descKey: 'settings:planUsage.usageDesc' },
   billing: { section: 'plan', anchor: 'billing', labelKey: 'settings:planUsage.billing', descKey: 'settings:planUsage.billingDesc' },
@@ -138,7 +224,7 @@ export const SETTINGS = {
   turnDisplay: { section: 'chat', anchor: 'stream-reasoning', labelKey: 'settings:turnDisplay', descKey: 'settings:turnDisplayDesc' },
   streamingMode: { section: 'chat', anchor: 'response-delivery', labelKey: 'settings:streamingMode', descKey: 'settings:streamingModeDesc' },
   toolCallLayout: { section: 'chat', anchor: 'tool-calls', labelKey: 'settings:toolCallLayout', descKey: 'settings:toolCallLayoutDesc' },
-  turnEndScroll: { section: 'chat', anchor: 'turn-end', labelKey: 'settings:turnEndScroll', descKey: 'settings:turnEndScrollDesc' },
+  replyScroll: { section: 'chat', anchor: 'reply-scroll', labelKey: 'settings:replyScroll', descKey: 'settings:replyScrollDesc' },
   composerTray: { section: 'chat', anchor: 'composer-tray', labelKey: 'settings:composerTray', descKey: 'settings:composerTrayDesc' },
   voiceInput: { section: 'chat', anchor: 'voice-input', labelKey: 'settings:voiceInput', descKey: 'settings:voiceInputDesc' },
   commentDestination: { section: 'artifacts', anchor: 'comment-destination', labelKey: 'settings:artifacts.destination', descKey: 'settings:artifacts.destinationDesc' },
@@ -152,15 +238,8 @@ export const SETTINGS = {
   notifyStarted: { section: 'desktop', anchor: 'notify-started', labelKey: 'settings:desktop.notifyStarted', descKey: 'settings:desktop.notifyStartedDesc', alsoKeys: ['settings:desktop.notificationsGroup', 'settings:desktop.badge'] },
   // The rows under it are drawn only where the platform can do them.
   menubarIcon: { section: 'desktop', anchor: 'menubar-icon', labelKey: 'settings:desktop.menubarIcon', descKey: 'settings:desktop.menubarIconDesc', alsoKeys: ['settings:desktop.shortcut', 'settings:desktop.keepRunning', 'settings:desktop.openAtLogin'] },
-  // Drawn while the icon is on, which it is by default. Rotate / side by side
-  // and the logo switch are drawn only where the text sits beside the icon
-  // (macOS), so they are found through the list they lay out.
-  menubarItems: { section: 'desktop', anchor: 'menubar-items', labelKey: 'settings:desktop.menubarItems', descKey: 'settings:desktop.menubarItemsDesc', alsoKeys: ['settings:desktop.menubarStyle', 'settings:desktop.menubarStyleRotate', 'settings:desktop.menubarStyleSide', 'settings:desktop.menubarLogo', 'settings:desktop.addSymbol'] },
-  menubarShow: { section: 'desktop', anchor: 'menubar-show', labelKey: 'settings:desktop.menubarShow', descKey: 'settings:desktop.menubarShowDesc', alsoKeys: ['settings:desktop.menubarGroup'] },
-  menubarExtendedHours: { section: 'desktop', anchor: 'menubar-extended-hours', labelKey: 'settings:desktop.menubarExtended', descKey: 'settings:desktop.menubarExtendedDesc', alsoKeys: ['settings:desktop.menubarGroup'] },
+  // Drawn while the icon is on, which it is by default.
   panelSections: { section: 'desktop', anchor: 'panel-sections', labelKey: 'settings:desktop.panelSections', descKey: 'settings:desktop.panelSectionsDesc', alsoKeys: ['settings:desktop.panelGroup'] },
-  panelTiles: { section: 'desktop', anchor: 'panel-tiles', labelKey: 'settings:desktop.panelTiles', descKey: 'settings:desktop.panelTilesDesc', alsoKeys: ['settings:desktop.panelGroup'] },
-  panelWatchlist: { section: 'desktop', anchor: 'panel-watchlist', labelKey: 'settings:desktop.panelWatchlist', descKey: 'settings:desktop.panelWatchlistDesc', alsoKeys: ['settings:desktop.panelGroup'] },
   outputFormat: { section: 'agent', anchor: 'output-format', labelKey: 'settings:outputFormat', descKey: 'settings:outputFormatDesc' },
   researchDepth: { section: 'agent', anchor: 'research-depth', labelKey: 'settings:researchDepth', descKey: 'settings:researchDepthDesc' },
   reachingOut: { section: 'agent', anchor: 'reaching-out', labelKey: 'settings:reachingOut', descKey: 'settings:reachingOutDesc' },
@@ -200,9 +279,40 @@ export const SETTINGS = {
   webSearchKeys: { section: 'server', anchor: 'web-search', labelKey: 'setup:services.webSearch', descKey: 'settings:server.webSearchDesc' },
   chatApps: { section: 'integrations', anchor: 'chat-apps', labelKey: 'settings:integrations.chatApps', descKey: 'settings:integrations.chatAppsDesc' },
   connectedApps: { section: 'integrations', anchor: 'connected-apps', labelKey: 'settings:integrations.connectedApps', descKey: 'settings:integrations.connectedAppsDesc' },
-  tradingPermission: { section: 'trading', anchor: TRADING_PERMISSION_ANCHOR, labelKey: 'settings:tradingPermission.title', descKey: 'settings:tradingPermission.desc' },
   experiments: { section: 'experiments', anchor: 'experiments', labelKey: 'settings:experiments', descKey: 'settings:experimentsIntro' },
-} satisfies Record<string, SettingEntry>;
+} satisfies Record<string, BaseSettingEntry>;
+
+/**
+ * Base's settings and each selected pack's, in the order the command palette
+ * lists them. Throws on an id or anchor two owners claim, and on a pack's
+ * setting in a section nothing draws.
+ */
+function mergeSettings(): { settings: Readonly<Record<string, SettingEntry>>; owners: ReadonlyMap<string, string> } {
+  const anchors = new KeyOwners('setting anchors');
+  const owners = new Map<string, string>();
+  for (const entry of Object.values(BASE_SETTINGS)) anchors.claim(entry.anchor, BASE_OWNER);
+  const placed: Placed<[string, SettingEntry]>[] = [];
+  for (const { pack, part } of settingsMetaParts) {
+    for (const [id, { place, ...entry }] of Object.entries(part.settings ?? {})) {
+      if (!Object.hasOwn(SECTIONS, entry.section)) {
+        throw new PackClash(`searchable settings: ${pack} puts "${id}" in the section "${entry.section}", which nothing holds`);
+      }
+      anchors.claim(entry.anchor, pack);
+      owners.set(entry.anchor, pack);
+      placed.push({ pack, place, entry: [id, entry] });
+    }
+  }
+  const settings = Object.fromEntries(mergeSlot<[string, SettingEntry]>('searchable settings', Object.entries(BASE_SETTINGS), placed, ([id]) => id));
+  return { settings, owners };
+}
+
+const mergedSettings = mergeSettings();
+
+export const SETTINGS: typeof BASE_SETTINGS & Readonly<Record<string, SettingEntry>> =
+  mergedSettings.settings as typeof BASE_SETTINGS & Readonly<Record<string, SettingEntry>>;
+
+/** The pack that adds each setting base does not hold, by anchor. */
+const SETTING_OWNERS = mergedSettings.owners;
 
 const ENTRIES: readonly SettingEntry[] = Object.values(SETTINGS);
 
@@ -212,16 +322,18 @@ export function settingAt(hash: string): SettingEntry | undefined {
   return anchor ? ENTRIES.find((entry) => entry.anchor === anchor) : undefined;
 }
 
-/** Every setting the search can find on this surface. */
+/** Every setting the search can find on this surface, with these packs offered. */
 export function searchableSettings(
   desktop: boolean,
   featureOn: (key: string) => boolean = () => true,
+  offered: OfferedPacks = BUILD_PACKS,
 ): SettingEntry[] {
   return ENTRIES.filter(
     (entry) =>
       (desktop || !entry.desktopOnly) &&
       (!entry.feature || featureOn(entry.feature)) &&
-      sectionShown(entry.section),
+      ownerOffered(SETTING_OWNERS.get(entry.anchor), offered) &&
+      sectionShown(entry.section, offered),
   );
 }
 
@@ -242,7 +354,7 @@ export function settingSearchText(entry: SettingEntry, t: (key: string) => strin
 function asSection(param: string | null): Section | null {
   // The page before the regroup called the profile tab `userInfo`.
   if (param === 'userInfo') return 'account';
-  return param !== null && Object.hasOwn(SECTIONS, param) ? (param as Section) : null;
+  return param !== null && Object.hasOwn(SECTIONS, param) ? param : null;
 }
 
 /**
@@ -250,8 +362,8 @@ function asSection(param: string | null): Section | null {
  * link written when that setting lived elsewhere (Trading permission under
  * `?tab=preferences`) still opens on it.
  */
-export function readSection(params: URLSearchParams, hash: string): Section {
-  return [settingAt(hash)?.section, asSection(params.get('tab'))].find((s) => s && sectionShown(s)) ?? 'account';
+export function readSection(params: URLSearchParams, hash: string, offered: OfferedPacks = BUILD_PACKS): Section {
+  return [settingAt(hash)?.section, asSection(params.get('tab'))].find((s) => s && sectionShown(s, offered)) ?? 'account';
 }
 
 /**
@@ -266,8 +378,13 @@ export type SettingsView =
   | { kind: 'portal'; page: string }
   | { kind: 'away'; page: string };
 
-export function readSettingsView(params: URLSearchParams, hash: string, portalHere: boolean): SettingsView {
+export function readSettingsView(
+  params: URLSearchParams,
+  hash: string,
+  portalHere: boolean,
+  offered: OfferedPacks = BUILD_PACKS,
+): SettingsView {
   const page = readPortalPage(params);
   if (page !== null) return portalHere ? { kind: 'portal', page } : { kind: 'away', page };
-  return { kind: 'section', section: readSection(params, hash) };
+  return { kind: 'section', section: readSection(params, hash, offered) };
 }

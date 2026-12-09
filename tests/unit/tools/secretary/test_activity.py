@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from src.packs.finance import activity as finance_activity
 from src.server.contracts.status import PUBLIC_STATUSES
 from src.server.models.automation import FailureReason
 from src.tools.secretary import activity
@@ -33,13 +34,14 @@ def _at(hour: int, minute: int = 0, day: int = 5) -> datetime:
     return datetime(2026, 10, day, hour, minute, tzinfo=timezone.utc)
 
 
-def _render(**rows) -> str:
+def _render(*, holdings=(), **rows) -> str:
+    """The block, with finance's holdings section where the read puts it."""
     kwargs = dict(
         workspaces=[],
         workspace_total=0,
         threads=[],
         runs=[],
-        holdings=[],
+        sections=[finance_activity.render_holdings(list(holdings))],
         home_id=HOME,
         placement=ComputerPlacement(),
         zone=NY,
@@ -357,7 +359,7 @@ def test_holdings_lead_with_the_largest_position_and_stop_at_the_cap():
     text = _render(holdings=holdings)
     assert text.startswith(
         "Holdings by currency, largest cost basis first "
-        f"({activity.HOLDINGS} of 26): BIG 3 @ 1000; S24 1 @ 24;"
+        f"({finance_activity.HOLDINGS} of 26): BIG 3 @ 1000; S24 1 @ 24;"
     )
     assert "S05" not in text
 
@@ -389,7 +391,7 @@ def test_the_cap_keeps_each_currencys_largest():
         {"symbol": "TINY", "quantity": 1, "average_cost": 1, "currency": "USD"}
     )
     text = _render(holdings=holdings)
-    assert f"({activity.HOLDINGS} of 26)" in text
+    assert f"({finance_activity.HOLDINGS} of 26)" in text
     assert text.endswith("; TINY 1 @ 1 USD")
     assert "A24 1 @ 124 CNY" in text
     assert "A05" not in text
@@ -424,17 +426,29 @@ async def _read(timezone_name: str = "UTC", **reads) -> str | None:
     }
     with ExitStack() as stack:
         for name, stub in stubs.items():
-            stack.enter_context(patch.object(activity, name, stub))
+            # The holdings read moved to finance with its section.
+            owner = finance_activity if name == "get_user_portfolio" else activity
+            stack.enter_context(patch.object(owner, name, stub))
         return await activity.read_activity(
             "u", home_id=HOME, thread_id="t", timezone=timezone_name, computers=[]
         )
 
 
 @pytest.mark.asyncio
-async def test_a_read_that_fails_answers_none_so_the_next_turn_asks_again():
+@pytest.mark.parametrize(
+    "read",
+    [
+        "get_workspaces_for_user",
+        "get_recent_threads_for_user",
+        "list_settled_since",
+        # The holdings section is finance's, read where finance runs.
+        pytest.param("get_user_portfolio", marks=pytest.mark.pack("finance")),
+    ],
+)
+async def test_a_read_that_fails_answers_none_so_the_next_turn_asks_again(read):
     """A partial block would freeze as the truth and file a row once the
     missing part came back."""
-    assert await _read(get_user_portfolio=AsyncMock(side_effect=RuntimeError)) is None
+    assert await _read(**{read: AsyncMock(side_effect=RuntimeError)}) is None
 
 
 @pytest.mark.asyncio

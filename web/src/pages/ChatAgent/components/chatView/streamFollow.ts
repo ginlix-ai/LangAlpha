@@ -330,7 +330,7 @@ export interface StreamFollowControls {
   /** Takes the reader to the turn they just started, wherever they were. */
   rejoin(start: TurnStart): void;
   /** Brings the start of reply bubble `id` under the viewport top, for a turn
-   *  that finished under the 'reply_start' preference. */
+   *  that finished under the 'follow_start' preference. */
   landOnReply(id: string): void;
 }
 

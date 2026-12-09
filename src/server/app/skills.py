@@ -27,13 +27,13 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
 
-from ptc_agent.agent.middleware.skills import (
-    SKILL_REGISTRY,
+from harness.agent.middleware.skills import (
     build_effective_skill_registry,
+    builtin_skills,
     list_skills,
     resolve_skill_dir,
 )
-from ptc_agent.agent.middleware.skills.discovery import validate_skill_name
+from harness.agent.middleware.skills.discovery import validate_skill_name
 from src.server.database.account_disables import list_account_disables
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.home_workspace import get_home_stand_in_id, is_home_id
@@ -61,6 +61,7 @@ from src.server.models.skill import (
     SkillsResponse,
 )
 from src.server.services import skill_archive_storage
+from src.server.services.mcp_audience import withheld_skills
 from src.server.services.features import (
     get_disabled_builtin_skills,
     get_skill_command_overrides,
@@ -234,6 +235,15 @@ async def _require_owned_workspace(workspace_id: str, user_id: str) -> None:
     require_workspace_owner(await db_get_workspace(workspace_id), user_id=user_id)
 
 
+async def _offered_platform_skills(user_id: str | None) -> list[dict]:
+    """The platform skills listed to ``user_id``: less those shipped beside a
+    built-in server they go without, which teach its use
+    (``mcp_audience.withheld_skills``; with no user, every audience-limited
+    server's)."""
+    withheld = await withheld_skills(user_id)
+    return [entry for entry in list_skills() if entry["name"] not in withheld]
+
+
 async def _assemble_skills(
     user_id: str,
     include_disabled: bool,
@@ -242,7 +252,7 @@ async def _assemble_skills(
     """The merged listing for one scope: platform + user tier, plus — inside a
     workspace — that workspace's rows shadowing same-named user skills and its
     disables of inherited ones."""
-    platform = list_skills()
+    platform = await _offered_platform_skills(user_id)
     disabled_builtins = await get_disabled_builtin_skills(user_id)
     overrides = await get_skill_command_overrides(user_id)
     bundles = await _bundle_state(user_id)
@@ -337,7 +347,7 @@ async def _assemble_all_scopes(user_id: str, include_disabled: bool) -> dict:
         disables_by_name.setdefault(d["name"], []).append(d["workspace_id"])
 
     skills: list[SkillInfo] = []
-    for entry in list_skills():
+    for entry in await _offered_platform_skills(user_id):
         user_dis = entry["name"] in disabled_builtins
         if user_dis and not include_disabled:
             continue
@@ -407,7 +417,7 @@ async def get_skills(
     if user_id is None:
         # No attribution here: the bundle a skill came from is only meaningful
         # next to the switch that turns it off, and this view has no account.
-        return {"skills": [_platform_info(s) for s in list_skills()]}
+        return {"skills": [_platform_info(s) for s in await _offered_platform_skills(None)]}
     return await _assemble_skills(user_id, include_disabled, workspace_id)
 
 
@@ -439,10 +449,7 @@ async def get_skill_limits() -> SkillLimitsResponse:
 async def _upload_skill_archive(
     user_id: str, file: UploadFile, *, workspace_id: str | None = None
 ) -> SkillInfo:
-    """Shared upload pipeline for both scopes.
-
-    Mirrors the memo upload's phase ordering (:func:`store_skill_archive`).
-    """
+    """Shared upload pipeline for both scopes."""
     try:
         raw = await read_capped(file, MAX_SKILL_ARCHIVE_BYTES)
     except HTTPException as e:
@@ -516,7 +523,7 @@ async def _apply_user_command_edit(
 
     # A registry name is definitively the platform tier: user skill names can
     # never equal builtin names (reserved at upload).
-    skill = SKILL_REGISTRY.get(name)
+    skill = builtin_skills().get(name)
     if skill is not None:
         return await _apply_platform_command_edit(user_id, skill, command)
 
@@ -547,7 +554,7 @@ async def _apply_workspace_command_edit(
         raise HTTPException(status_code=409, detail=str(e))
     if row is not None:
         return _user_row_to_info(row)
-    if name in SKILL_REGISTRY or await get_user_skill(user_id, name) is not None:
+    if name in builtin_skills() or await get_user_skill(user_id, name) is not None:
         raise HTTPException(
             status_code=409,
             detail="This skill is inherited; rename its command in Plugins",
@@ -581,7 +588,7 @@ async def patch_skill(
     if row is not None:
         return _user_row_to_info(row)
 
-    skill = SKILL_REGISTRY.get(name)
+    skill = builtin_skills().get(name)
     if skill is None:
         raise HTTPException(status_code=404, detail="Skill not found")
     disabled = await set_builtin_skill_disabled(user_id, name, disabled=not body.enabled)
@@ -712,8 +719,10 @@ async def _skill_folder(
     # account tier only, matching the row branch above: this reads a skill's
     # source for management, and a workspace deny-list scopes where a skill
     # runs, not whether its owner may look at it.
+    # One withheld from the reader answers as a name that is no skill.
     registry = build_effective_skill_registry(
         disabled_skills=await get_disabled_builtin_skills(user_id)
+        | await withheld_skills(user_id)
     )
     skill = registry.get(name)
     # The configured drop-in root, not the field default: an operator who
@@ -898,7 +907,7 @@ async def patch_workspace_skill(
             info.disabled_scope = "workspace"
         return info
 
-    skill = SKILL_REGISTRY.get(name)
+    skill = builtin_skills().get(name)
     if skill is None:
         raise HTTPException(status_code=404, detail="Skill not found")
     user_disabled = name in await get_disabled_builtin_skills(user_id)

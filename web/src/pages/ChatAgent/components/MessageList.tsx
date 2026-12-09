@@ -19,7 +19,7 @@ import type { NotificationRenderBlock } from './messageList/buildRenderBlocks';
 import { useMessageActions } from './messageList/MessageActionsContext';
 import { isReportRow, leadingContextNotices } from './messageList/messagePredicates';
 import { ReportRow, type ReportProvenance } from './messageList/ReportRow';
-import { planReportChartCards } from './chartLayerGrouping';
+import { planReportBlocks } from './messageList/blockKinds';
 import { HandoffPlacesContext, placeHandoffs, samePlaces } from './analystHandoff/reportLinks';
 import {
   computeReplyEnds, computeTurnTails, hasTurn, hiddenOpenerTurns, liveTurns, messageTimeMs, projectTurns, turnSpans, turnStartTimes, type ProjectedMessage,
@@ -212,18 +212,19 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // tail then run over the VISIBLE list, so a hidden bubble never steals an
   // affordance from a painted one.
   const projected = React.useMemo(() => projectTurns(messages), [messages]);
-  // A chart a report row cards is carded there for its whole turn, so every
-  // projection of that turn's messages leaves it out, with the same set, or
-  // the projection cache would answer one reader with another's build.
-  const reportCharts = React.useMemo(() => planReportChartCards(projected), [projected]);
+  // What a report row draws for its turn (a chart's layers) is drawn there for
+  // the whole turn, so every projection of that turn's messages leaves it out,
+  // with the same set, or the projection cache would answer one reader with
+  // another's build.
+  const reportBlocks = React.useMemo(() => planReportBlocks(projected), [projected]);
   const rootDir = folders?.rootDir;
   const projectWhole = React.useCallback(
-    (message: MessageRecord) => projectMessageContent(message, isSubagentView, rootDir, reportCharts.omitByMessage.get(message)),
-    [isSubagentView, rootDir, reportCharts],
+    (message: MessageRecord) => projectMessageContent(message, isSubagentView, rootDir, reportBlocks.leftByMessage.get(message)),
+    [isSubagentView, rootDir, reportBlocks],
   );
   const visible = React.useMemo(
-    () => visibleProjection(projected, isSubagentView, rootDir, (message) => reportCharts.omitByMessage.get(message)),
-    [projected, isSubagentView, rootDir, reportCharts],
+    () => visibleProjection(projected, isSubagentView, rootDir, (message) => reportBlocks.leftByMessage.get(message)),
+    [projected, isSubagentView, rootDir, reportBlocks],
   );
   // Where each turn sits in the list: its message and its replies.
   const spans = React.useMemo(() => turnSpans(visible), [visible]);
@@ -534,7 +535,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
                 together={!head && !holdAbove && !!prev && isReportRow(prev)}
                 readOnly={readOnly}
                 dispatcherContext={dispatcherContext}
-                chartCards={reportCharts.byReport.get(message.id as string)}
+                blocks={reportBlocks.byReport.get(message.id as string)}
                 taskThreadId={borrowedFrom}
               />
             </React.Fragment>

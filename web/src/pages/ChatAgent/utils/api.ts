@@ -30,7 +30,6 @@ export * from './api/metadata';
 export * from './api/feedback';
 export * from './api/userVault';
 export * from './api/memory';
-export * from './api/memos';
 export * from './api/mcp';
 export * from './api/mcpBuiltins';
 export * from './api/mcpOauth';

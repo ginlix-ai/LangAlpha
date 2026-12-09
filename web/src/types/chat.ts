@@ -4,7 +4,6 @@ import type {
   Attachment,
   ToolCallData,
   ToolCallResultData,
-  OrderProposal,
   ProvenanceEnvelopeKey,
   ProvenanceEvent,
 } from './sse';
@@ -13,7 +12,7 @@ import type { PlanBilled } from '@/api/model';
 import type { CliWait } from '@/lib/claudeCodeQueue';
 import type { DispatchingAgent, ReportOutcome } from './api';
 import type { CommandFailureReason, CommandTool } from './commands';
-import type { PublishedLayer } from '@/pages/MarketView/types/chartLayer';
+import type { PackApprovalFields, PackCommandReportProvenance } from '@/packs/wire';
 
 // --- Content Segments (discriminated union) ---
 
@@ -112,7 +111,7 @@ export interface HandOffNotice {
 }
 
 /** Which expander toggle label a notification's detail takes. */
-export type NotificationDetailKind = 'summary' | 'brief' | 'error';
+export type NotificationDetailKind = 'summary' | 'brief' | 'error' | 'message';
 
 /**
  * What a notification draws beyond a plain labelled divider, one kind each.
@@ -167,8 +166,8 @@ export interface StartQuestionSegment {
   order: number;
 }
 
-export interface PTCAgentSegment {
-  type: 'ptc_agent';
+export interface AnalystSegment {
+  type: 'delegate_to_analyst';
   proposalId: string;
   order: number;
 }
@@ -213,7 +212,7 @@ export type ContentSegment =
   | UserQuestionSegment
   | CreateWorkspaceSegment
   | StartQuestionSegment
-  | PTCAgentSegment
+  | AnalystSegment
   | DeleteWorkspaceSegment
   | StopWorkspaceSegment
   | DeleteThreadSegment
@@ -395,7 +394,11 @@ export interface ToolApprovalPosition {
   count: number;
 }
 
-export interface ToolApprovalState {
+/**
+ * A stopped call's card. What a pack adds to it (an order the call would
+ * place) is its `PackApprovalFields`, carried from the action request.
+ */
+export interface ToolApprovalState extends PackApprovalFields {
   status: 'pending' | 'approved' | 'rejected';
   /** The full `mcp__<server>__<tool>` name the interrupt named. */
   toolName: string;
@@ -420,9 +423,6 @@ export interface ToolApprovalState {
    * cannot hand one order the verdict the user gave another.
    */
   attemptId?: string;
-  /** The order this call would place, for the summary the card draws above the
-   *  raw arguments. Null, or absent, for a call that places none. */
-  order?: OrderProposal | null;
   /** The reason typed on Reject, if any. */
   reason?: string | null;
 }
@@ -467,7 +467,7 @@ export interface RunModel {
 
 /** A `delegate_to_analyst` hand-off, as the approval request carried it or,
  *  made without asking, as its result did (`utils/preapprovedCards.ts`). */
-export interface PTCAgentProposalState {
+export interface AnalystProposalState {
   proposalId?: string;
   status: 'pending' | 'approved' | 'rejected';
   workspace_id?: string;
@@ -569,14 +569,11 @@ export type MessageProvenance =
   /** A background command of the agent's that ended. `toolCallId` is the
    *  call it started from, whose tool card the report opens; null for a
    *  command whose call had no id. */
-  | {
+  | ({
       kind: 'command_report'; tool: CommandTool; description: string | null; status: 'completed' | 'failed' | 'stopped';
       failureReason: CommandFailureReason | null;
       toolCallId: string | null;
-      /** The chart layers it published in the background, drawn under its
-       *  line as the cards an inline call's are. Absent when none. */
-      chartLayers?: PublishedLayer[];
-    };
+    } & PackCommandReportProvenance);
 
 /** One OHLCV bar a chart pick gave the agent. Times are ISO8601. */
 export interface PreviewBar {
@@ -630,7 +627,7 @@ export type UserMessage = {
    * chip cards below the user bubble (like attachments) and forwarded to the
    * backend via `additional_context`.
    */
-  widgetSnapshots?: import('@/pages/Dashboard/widgets/framework/contextSnapshot').WidgetContextSnapshot[];
+  widgetSnapshots?: import('@/lib/chatContext/contextSnapshot').WidgetContextSnapshot[];
   /**
    * Regions and price levels a message picked on a chart carried, read back
    * from its turn's query metadata and drawn as read-only cards below the
@@ -722,7 +719,7 @@ export type AssistantMessage = {
   userQuestions?: Record<string, UserQuestionState>;
   workspaceProposals?: Record<string, WorkspaceProposalState>;
   questionProposals?: Record<string, QuestionProposalState>;
-  ptcAgentProposals?: Record<string, PTCAgentProposalState>;
+  analystProposals?: Record<string, AnalystProposalState>;
   secretaryActionProposals?: Record<string, SecretaryActionProposalState>;
   creditPauses?: Record<string, CreditPauseState>;
   toolApprovals?: Record<string, ToolApprovalState>;
@@ -774,6 +771,11 @@ export type NotificationMessage = {
   /** Optional longer text (e.g. a compaction summary) surfaced via the
    *  notification's expand toggle. */
   detail?: string;
+  /** Picks the expander toggle label, 'summary' by default. */
+  detailKind?: NotificationDetailKind;
+  /** A catalog key drawn in place of `content`, translated when shown so a
+   *  replayed row follows a language switch. */
+  labelKey?: string;
   /** Set on a wakeup's row, a price alert's included, which is drawn from
    *  this instead of `content`: a notification rides the turn it sits in, as
    *  the wakeup does. */

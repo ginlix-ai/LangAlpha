@@ -274,14 +274,13 @@
       "Returns:",
       "    dict: {symbol, count, data, source, data_type, period, fallback_from?}.",
       "    data is {key_metrics, ratios}: period records, newest first.",
-      "    key_metrics fields: marketCap, enterpriseValue, evToEBITDA,",
+      "    key_metrics fields: marketCap, enterpriseValue, evToEBITDA, evToSales,",
       "    freeCashFlowYield. ratios fields: netProfitMargin, returnOnEquity,",
       "    currentRatio, debtToEquityRatio, priceToEarningsRatio. source \"tushare\"",
-      "    rows lack both lists' price-based fields; market cap and EV are in",
-      "    get_historical_valuation. date is \"YYYY-MM-DD\". A quarter row's",
-      "    flow-based fields cover that quarter alone; its P/E fields annualize",
-      "    the quarter's EPS (x4). fallback_from: source that failed before FMP",
-      "    answered. On error: {error: <code>, detail, symbol}."
+      "    rows lack both lists' price-based fields. date is \"YYYY-MM-DD\". A",
+      "    quarter row's flow-based fields cover that quarter alone; its P/E",
+      "    fields annualize the quarter's EPS (x4). fallback_from: source that",
+      "    failed before FMP answered. On error: {error: <code>, detail, symbol}."
     ],
     "params": [
       "limit",
@@ -340,36 +339,6 @@
       "    fractions (0.1 = 10%); a quarter row grows on the prior quarter, not the",
       "    year-ago one. Field names are FMP-native camelCase; date is",
       "    \"YYYY-MM-DD\". fallback_from: source that failed before FMP answered.",
-      "    On error: {error: <code>, detail, symbol}."
-    ],
-    "params": [
-      "limit",
-      "period",
-      "symbol"
-    ],
-    "required": [
-      "symbol"
-    ]
-  },
-  "mcp:fundamentals:get_historical_valuation": {
-    "doc_lines": [
-      "Fetch DCF fair value and enterprise value history.",
-      "",
-      "Args:",
-      "    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".",
-      "    period: \"annual\" | \"quarter\".",
-      "    limit: Number of periods (default 10).",
-      "",
-      "Returns:",
-      "    dict: {symbol, currency, count, data, source, data_type, period}. data",
-      "    is {current_dcf, historical_dcf, enterprise_value}, each a list; count",
-      "    is the total. current_dcf fields: symbol, date, dcf, stockPrice, per",
-      "    share in `currency` (absent when the venue is unknown). historical_dcf",
-      "    is always []. enterprise_value fields, newest first: date,",
-      "    reportedCurrency, stockPrice, marketCapitalization, enterpriseValue,",
-      "    priced in reportedCurrency (the filings' currency, which can differ",
-      "    from `currency`; null when unknown). Field names are FMP-native",
-      "    camelCase; date is \"YYYY-MM-DD\".",
       "    On error: {error: <code>, detail, symbol}."
     ],
     "params": [

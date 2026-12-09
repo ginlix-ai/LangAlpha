@@ -9,6 +9,7 @@ import { renderHookWithProviders, renderWithProviders } from '@/test/utils';
 import type { DriveEntry, DriveRecordEvent, DriveRecordVersion, DriveTrashItem } from '@/types/drive';
 import { MemoRecord } from '../components/MemoRecord';
 import { DriveContext, type DriveContextValue } from '../driveContext';
+import { personalHere } from './spaceFixture';
 import { useDriveActions, type DriveActions } from '../useDriveActions';
 
 vi.mock('@/api/drive', async (importOriginal) => ({
@@ -51,7 +52,7 @@ function renderRecord(onPick = vi.fn(), entry: DriveEntry = memo) {
     explain: vi.fn().mockResolvedValue(true), clearHistory: vi.fn().mockResolvedValue(true), pending: { explain: false, clearHistory: false },
   } as unknown as DriveActions;
   const ctx = {
-    space: 'personal', actions, go: vi.fn(), open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, host: 'page' as const, fileCrumbs: false,
+    here: personalHere(), actions, go: vi.fn(), open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false,
     ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
   } as DriveContextValue;
   const { queryClient, container, rerender } = renderWithProviders(<DriveContext value={ctx}><MemoRecord entry={entry} onPick={onPick} /></DriveContext>);
@@ -518,7 +519,7 @@ describe('useDriveActions', () => {
   });
 
   beforeEach(() => vi.mocked(toast).mockClear());
-  const usage = { bytes: 5_020 * MB, entries: 10, max_bytes: 5_120 * MB, trash_bytes: 300 * MB, max_entries: 100_000, max_file_bytes: 50 * MB };
+  const usage = { bytes: 5_020 * MB, entries: 10, max_bytes: 5_120 * MB, pool_bytes: null, trash_bytes: 300 * MB, max_entries: 100_000, max_file_bytes: 50 * MB };
   const refusal = (status: number, type: string) => new ApiError(`Request failed with status code ${status}`, 'ERR_BAD_RESPONSE', {
     data: { detail: { type, message: 'refused' } }, status, statusText: '', headers: {},
   });

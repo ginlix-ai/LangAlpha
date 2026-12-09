@@ -23,7 +23,8 @@ import { useLinkActions } from '../contexts/LinkActionsContext';
 import { isWebAddress, WebLinkMenu } from './WebLinkMenu';
 import { DriveLinkMenu } from './DriveLinkMenu';
 import { classifyAgentPath, onOtherComputer, parseAgentHref, parseAgentPath } from '../utils/agentPaths';
-import { drivePathHref, driveRouteLocation } from '../utils/agentArtifactRouting';
+import { driveHref } from '@/lib/driveLinks';
+import { driveDestination, driveRouteLocation } from '../utils/agentArtifactRouting';
 import { prepareMarkdownSource } from '../utils/markdownSource';
 import { splitFileLocation, type OpenFileHandler } from '../utils/fileLocation';
 import { splitMarkdownBlocks, scanStreamingBlock } from '../utils/markdownBlocks';
@@ -836,9 +837,9 @@ function Markdown({ content, variant = 'panel', className = '', style, onOpenFil
           if (!other && !wsRef && onOtherComputer(parseAgentHref(path, folders?.rootDir), folders)) return <span {...props}>{children}</span>;
           // A Drive file opens beside the chat; a modified click opens it on
           // the Drive page in a new tab, as any other page of the app does.
-          const drive = classifyAgentPath(opened, folders?.rootDir);
-          if (drive.kind === 'drive' && !driveOn) return <span {...props}>{children}</span>;
-          const pageHref = drivePages && drive.kind === 'drive' ? drivePathHref(drive) : undefined;
+          const drive = driveDestination(classifyAgentPath(opened, folders?.rootDir));
+          if (drive && !driveOn) return <span {...props}>{children}</span>;
+          const pageHref = drivePages && drive ? driveHref(drive) : undefined;
           const link = (
             <a
               className="underline hover:opacity-80 transition-opacity cursor-pointer"

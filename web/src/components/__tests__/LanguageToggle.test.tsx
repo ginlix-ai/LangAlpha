@@ -14,7 +14,7 @@ import { getLocaleCookie } from '@/lib/locale';
 import { queryKeys } from '@/lib/queryKeys';
 
 const updateCurrentUser = vi.fn(async (_data: Record<string, unknown>): Promise<Record<string, unknown>> => ({}));
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   updateCurrentUser: (data: Record<string, unknown>) => updateCurrentUser(data),
 }));
 

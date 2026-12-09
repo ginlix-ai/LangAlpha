@@ -16,9 +16,9 @@
 import React from 'react';
 import type { FeedbackResult, SubagentInfo } from './types';
 import type { ThumbDownFollowUp, ThumbDownFollowUpOutcome } from '../../hooks/useChatFeedback';
-import type { PTCAgentProposalState, ToolApprovalPosition } from '@/types/chat';
+import type { AnalystProposalState, ToolApprovalPosition } from '@/types/chat';
 import type { OpenFileHandler } from '../../utils/fileLocation';
-import type { ChartTabSpec } from '../filePanel/types';
+import type { PackTarget } from '../filePanel/types';
 import type { ArtifactCommentOpeners } from '../artifactComments/artifactCommentReply';
 import type { EditDraftStore } from '../../hooks/utils/editDrafts';
 import type { WidgetPrompts } from '../../utils/widgetPrompt';
@@ -58,11 +58,11 @@ export interface MessageActions {
    *  click and the card's busy state must agree on it. */
   downloadKeyFor?: (path: string, workspaceId?: string) => string;
   onOpenSources?: (messageId: string) => void;
-  /** Opens a live chart for a symbol beside the chat; absent where there is no panel to land in. */
-  onOpenChart?: (spec: ChartTabSpec) => void;
-  /** Opens a file or a chart beside the chat on one of its comments, by its
-   *  kind; a kind with no place to land in is left out (a shared chat has
-   *  none, the market page only its chart). */
+  /** Opens a pack's tab beside the chat, as a card's click asks (a stock's live chart); absent where there is no panel to land in. */
+  onOpenPackTab?: (target: PackTarget) => void;
+  /** Opens a file or a pack's target (a chart) beside the chat on one of its
+   *  comments, by its kind; a kind with no place to land in is left out (a
+   *  shared chat has none, the market page only its chart). */
   onOpenArtifactComment?: ArtifactCommentOpeners;
   /** Opens a tool call's result by id; the host reads the live record. */
   onToolCallDetailClick?: (toolCallId: string) => void;
@@ -72,8 +72,8 @@ export interface MessageActions {
   onRejectCreateWorkspace?: (proposalData: Record<string, unknown>) => void;
   onApproveStartQuestion?: (proposalData: Record<string, unknown>) => void;
   onRejectStartQuestion?: (proposalData: Record<string, unknown>) => void;
-  onApprovePTCAgent?: (proposal: PTCAgentProposalState, overrides: { report_back?: boolean } | undefined, proposalId: string, interruptId: string) => void;
-  onRejectPTCAgent?: (proposal: PTCAgentProposalState, proposalId: string, interruptId: string) => void;
+  onApproveAnalyst?: (proposal: AnalystProposalState, overrides: { report_back?: boolean } | undefined, proposalId: string, interruptId: string) => void;
+  onRejectAnalyst?: (proposal: AnalystProposalState, proposalId: string, interruptId: string) => void;
   onApproveSecretaryAction?: (proposalData: Record<string, unknown>) => void;
   onRejectSecretaryAction?: (proposalData: Record<string, unknown>) => void;
   onResumeCreditPause?: (pauseId: string, interruptId: string) => void;

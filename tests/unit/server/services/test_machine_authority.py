@@ -17,17 +17,19 @@ it consults has to be the machine's.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import FilesystemConfig
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-from ptc_agent.core.sandbox.runtime import RuntimeState, SandboxTransientError
+from harness.config.core import FilesystemConfig
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.core.sandbox.runtime import RuntimeState, SandboxTransientError
 from src.server.services.computer_manager import ComputerBinding, ComputerManager
 from src.server.services.workspace_manager import WorkspaceManager
 from tests.computer_manager_patch import cm_patch
@@ -131,7 +133,7 @@ class TestBindingThroughTheMachine(_Base):
         )
         with bind as machine_bind, read:
             bound = await manager._bind_machine_identity(
-                _binding(ws_id),
+                replace(_binding(ws_id), start_claim="claim-1"),
                 sandbox_id="sandbox-abc",
                 expected_previous_sandbox_id=None,
                 platform_secret_version=4,
@@ -143,6 +145,9 @@ class TestBindingThroughTheMachine(_Base):
             expected_previous_provider_ref=None,
             platform_secret_version=4,
             expected_host_unavailable_since=None,
+            built_tier=None,
+            start_claim="claim-1",
+            expected_running=False,
         )
         assert bound is row
 
@@ -195,16 +200,21 @@ class TestClaimingTheStart(_Base):
         ws_id = str(uuid.uuid4())
         row = _workspace(ws_id, status="starting")
         _bind, claim, read = _patch_statements(
-            computer_row=_computer(shadowed=[ws_id], status="starting"),
+            computer_row={
+                **_computer(shadowed=[ws_id], status="starting"),
+                "start_claim_id": "claim-1",
+            },
             workspace_row=row,
         )
         with claim as machine_claim, read:
-            claimed = await manager._claim_machine_for_start(
+            claimed_binding, claimed = await manager._claim_machine_for_start(
                 _binding(ws_id), from_status="stopped"
             )
 
         machine_claim.assert_awaited_once_with(COMPUTER_ID, from_status="stopped")
         assert claimed is row
+        # The binding carries the claim the machine's row was given.
+        assert claimed_binding.start_claim == "claim-1"
 
     @pytest.mark.asyncio
     async def test_the_claim_fences_on_the_state_the_caller_saw(self):
@@ -213,7 +223,10 @@ class TestClaimingTheStart(_Base):
         manager = self._manager()
         ws_id = str(uuid.uuid4())
         _bind, claim, read = _patch_statements(
-            computer_row=_computer(shadowed=[ws_id], status="starting"),
+            computer_row={
+                **_computer(shadowed=[ws_id], status="starting"),
+                "start_claim_id": "claim-1",
+            },
             workspace_row=_workspace(ws_id, status="starting"),
         )
         with claim as machine_claim, read:
@@ -431,6 +444,233 @@ class TestStopEntersThroughTheMachine(_Base):
                 await manager._archive_machine(COMPUTER_ID, workspace_id=ws_id)
 
 
+class TestStopDeadline(_Base):
+    @pytest.mark.asyncio
+    async def test_a_backup_that_never_answers_fails_the_stop_into_the_reconcile(self):
+        """Prod 2026-12-03: a stop waited 14 h on a backup call that never
+        answered, holding the machine lock, until a deploy restarted the
+        process. Bounded, it fails into the reconcile, which leaves the machine
+        as its provider has it, and never runs the provider stop."""
+        import asyncio
+
+        manager = self._manager()
+
+        async def _never(*_a, **_kw):
+            await asyncio.Event().wait()
+
+        manager._backup_machine_files_to_db = AsyncMock(side_effect=_never)
+        manager._reconcile_provider_stop = AsyncMock(return_value=True)
+        manager._stop_result = AsyncMock(return_value={"status": "running"})
+        manager._detached_sandbox_teardown = AsyncMock()
+        manager._settle_machine_stop = AsyncMock()
+
+        with patch(f"{_LIFECYCLE}._STOP_BACKUP_DEADLINE_S", 0.05):
+            result = await asyncio.wait_for(
+                manager._finish_claimed_stop(
+                    _binding("ws-1"), workspace_id="ws-1", durable_sandbox_id="sandbox-abc"
+                ),
+                5,
+            )
+
+        assert result == {"status": "running"}
+        manager._reconcile_provider_stop.assert_awaited_once()
+        manager._detached_sandbox_teardown.assert_not_awaited()
+        manager._settle_machine_stop.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_stop_its_machine_did_not_answer_ends_the_sessions_work(self):
+        """A backup cut by its deadline on an unreachable machine settles
+        through here rather than the stop's own timeout handler, and the
+        session's reconnect or init would otherwise act on the machine after
+        its row reads stopped."""
+        manager = self._manager()
+        session = MagicMock()
+        session.sandbox.cancel_background_tasks = AsyncMock()
+        manager._cached_session = MagicMock(return_value=session)
+        manager._retire_session = AsyncMock()
+        manager._settle_machine_stop = AsyncMock()
+
+        await manager._settle_unanswered_stop("computer-1")
+
+        manager._retire_session.assert_awaited_once()
+        session.sandbox.cancel_background_tasks.assert_awaited_once()
+        manager._settle_machine_stop.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_backup_that_times_out_retires_the_session_it_hung_on(self):
+        """The reconnect or init the backup waited on is shielded from the stop
+        that gave up on it; kept, the next call on this worker would join it.
+        Its timeout fails the stop through a reconcile that cannot settle the
+        row, and the stop retires the session on its way out."""
+        manager = self._manager()
+        sandbox = SimpleNamespace(cancel_background_tasks=AsyncMock())
+        session = SimpleNamespace(sandbox=sandbox)
+        manager._put_session(COMPUTER_ID, session)
+        manager._machine_has_active_tasks = AsyncMock(return_value=False)
+        manager._claim_machine_for_stop = AsyncMock(
+            return_value=_computer(shadowed=[], status="stopping")
+        )
+        manager._stop_catch_ups = AsyncMock()
+
+        async def _never(*_a, **_kw):
+            await asyncio.Event().wait()
+
+        manager._backup_machine_files_to_db = AsyncMock(side_effect=_never)
+        manager._reconcile_provider_stop = AsyncMock(return_value=False)
+
+        @asynccontextmanager
+        async def _heartbeat(_computer_id, **_kw):
+            yield
+
+        with (
+            patch(f"{_LIFECYCLE}._STOP_BACKUP_DEADLINE_S", 0.05),
+            patch(f"{_LIFECYCLE}.computer_stop_heartbeat", _heartbeat),
+            patch(f"{_LIFECYCLE}.wait_for_sync", AsyncMock()),
+            pytest.raises(TimeoutError),
+        ):
+            await asyncio.wait_for(manager._stop_machine(COMPUTER_ID, workspace_id="ws-1"), 5)
+
+        manager._reconcile_provider_stop.assert_awaited_once()
+        assert manager._cached_session(COMPUTER_ID) is None
+        sandbox.cancel_background_tasks.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_the_whole_stop_is_bounded_and_retires_its_session(self):
+        """A stop can also hang before the backup, on a catch-up or a sync that
+        will not end. The outer deadline ends it with the row left 'stopping'
+        for recovery, its heartbeat let go and its session retired; the cancel
+        reaches the stop's body, whose own failure handling does not see it."""
+        manager = self._manager()
+        manager._machine_has_active_tasks = AsyncMock(return_value=False)
+        manager._claim_machine_for_stop = AsyncMock(
+            return_value=_computer(shadowed=[], status="stopping")
+        )
+        manager._stop_catch_ups = AsyncMock()
+        manager._retire_stuck_session = AsyncMock()
+        manager._finish_claimed_stop = AsyncMock()
+        heartbeat_held = []
+
+        @asynccontextmanager
+        async def _heartbeat(computer_id, *, max_hold_s):
+            heartbeat_held.append(max_hold_s)
+            try:
+                yield
+            finally:
+                heartbeat_held.append("released")
+
+        async def _never(*_a, **_kw):
+            await asyncio.Event().wait()
+
+        with (
+            patch(f"{_LIFECYCLE}._STOP_DEADLINE_S", 0.05),
+            patch(f"{_LIFECYCLE}.computer_stop_heartbeat", _heartbeat),
+            patch(f"{_LIFECYCLE}.wait_for_sync", AsyncMock(side_effect=_never)),
+            pytest.raises(TimeoutError),
+        ):
+            await asyncio.wait_for(manager._stop_machine(COMPUTER_ID), 5)
+
+        manager._finish_claimed_stop.assert_not_awaited()
+        manager._retire_stuck_session.assert_awaited_once_with(COMPUTER_ID, reason=ANY)
+        assert heartbeat_held[-1] == "released"
+
+    def test_the_stop_heartbeat_outlives_the_deadline_but_not_by_much(self):
+        from src.server.services.computer_manager import _lifecycle
+
+        assert _lifecycle._STOP_DEADLINE_S > _lifecycle._STOP_BACKUP_DEADLINE_S
+        assert 0 < _lifecycle._STOP_HEARTBEAT_GRACE_S <= _lifecycle._STOP_DEADLINE_S
+
+
+class TestStartHeartbeatSpansTheRestart(_Base):
+    @pytest.mark.asyncio
+    async def test_the_claim_is_renewed_for_the_whole_restart(self):
+        """A first build on a slow link can take minutes, and the claim was
+        renewed only through the first provision, so other workers' waiters
+        read the start as abandoned. The heartbeat now spans the whole
+        restart, renews this start's own claim, and ends with it however it
+        ends."""
+        manager = self._manager()
+        manager._claim_machine_for_start = AsyncMock(
+            return_value=(replace(_binding("ws-1"), start_claim="claim-1"), {"status": "starting"})
+        )
+        events = []
+
+        @asynccontextmanager
+        async def _heartbeat(computer_id, start_claim):
+            events.append(("enter", computer_id, start_claim))
+            try:
+                yield
+            finally:
+                events.append(("exit", computer_id))
+
+        async def _restart(*_a, **_kw):
+            events.append("restart")
+            return "session"
+
+        manager._computer_start_heartbeat = _heartbeat
+        manager._restart_workspace = AsyncMock(side_effect=_restart)
+
+        start_by = asyncio.get_running_loop().time() + 60
+        got = await manager._claim_and_restart(
+            _binding("ws-1"), "user-1", None, from_status="stopped", start_by=start_by
+        )
+
+        assert got == "session"
+        assert events == [("enter", COMPUTER_ID, "claim-1"), "restart", ("exit", COMPUTER_ID)]
+
+        events.clear()
+        manager._restart_workspace = AsyncMock(side_effect=RuntimeError("boot failed"))
+        manager._release_start = AsyncMock()
+        with pytest.raises(RuntimeError, match="boot failed"):
+            await manager._claim_and_restart(
+                _binding("ws-1"), "user-1", None, from_status="stopped", start_by=start_by
+            )
+        assert events == [("enter", COMPUTER_ID, "claim-1"), ("exit", COMPUTER_ID)]
+
+    @pytest.mark.asyncio
+    async def test_a_restart_wedged_past_the_start_deadline_is_reverted(self):
+        """Renewed for as long as the restart runs, a restart wedged on a call
+        that never answers would hold a live start until its worker restarts.
+        The start's deadline ends it: the heartbeat lets go and the claim is
+        handed back, so the next caller starts afresh."""
+        manager = self._manager()
+        manager._claim_machine_for_start = AsyncMock(
+            return_value=(replace(_binding("ws-1"), start_claim="claim-1"), {"status": "starting"})
+        )
+        events = []
+
+        @asynccontextmanager
+        async def _heartbeat(computer_id, start_claim):
+            events.append("enter")
+            try:
+                yield
+            finally:
+                events.append("exit")
+
+        async def _never(*_a, **_kw):
+            await asyncio.Event().wait()
+
+        manager._computer_start_heartbeat = _heartbeat
+        manager._restart_workspace = AsyncMock(side_effect=_never)
+        manager._release_start = AsyncMock()
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(
+                manager._claim_and_restart(
+                    _binding("ws-1"),
+                    "user-1",
+                    None,
+                    from_status="stopped",
+                    start_by=asyncio.get_running_loop().time() + 0.05,
+                ),
+                5,
+            )
+
+        assert events == ["enter", "exit"]
+        manager._release_start.assert_awaited_once()
+        released_id, released_claim = manager._release_start.await_args.args
+        assert (released_id, released_claim) == (COMPUTER_ID, "claim-1")
+        assert isinstance(manager._release_start.await_args.kwargs["failure"], TimeoutError)
+
+
 class TestStopOwnershipFence(_Base):
     @pytest.mark.asyncio
     async def test_a_live_heartbeat_prevents_stopping_recovery(self):
@@ -484,7 +724,7 @@ class TestStopOwnershipFence(_Base):
         ],
     )
     async def test_an_errored_sandbox_settles_an_abandoned_stop(self, state, settles):
-        from ptc_agent.core.sandbox.runtime import RuntimeState
+        from harness.core.sandbox.runtime import RuntimeState
 
         manager = self._manager()
         manager._settle_machine_stop = AsyncMock()

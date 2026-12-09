@@ -59,7 +59,7 @@ def _fetching(calls: list[str], *, delay: float = 0.05, unknown=frozenset()):
 
     return (
         patch.object(firecrawl_catalog, "_fetch", _fetch),
-        patch("src.server.utils.egress_guard.pin_public_url", _pin),
+        patch("src.utils.egress_guard.pin_public_url", _pin),
         patch("src.server.services.egress.relay.get_relay_client", lambda: None),
     )
 
@@ -123,7 +123,7 @@ def test_a_per_record_capability_keeps_its_declared_count():
 def test_a_long_or_junk_run_list_is_refused_before_any_lookup():
     """Thousands of runs naming made-up providers each cost two catalog
     requests and a DNS lookup on the relay's shared client, at once."""
-    from src.server.services.egress import RelayError
+    from src.server.services.egress.errors import RelayError
     from src.server.services.egress.firecrawl_meter import FirecrawlMeter
 
     meter = FirecrawlMeter()
@@ -152,7 +152,7 @@ def test_a_catalog_frame_the_meter_cannot_fully_price_is_refused(arguments):
     """Each was held at the one-credit minimum while Firecrawl could run
     more than the meter read: a run it skipped, runs under a key it does
     not read, or a pinned version priced at the current one's price."""
-    from src.server.services.egress import RelayError
+    from src.server.services.egress.errors import RelayError
     from src.server.services.egress.firecrawl_meter import FirecrawlMeter
 
     refusal = FirecrawlMeter().refusal("alexandria_library_read", arguments)

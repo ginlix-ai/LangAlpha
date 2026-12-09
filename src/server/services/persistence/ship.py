@@ -21,13 +21,13 @@ import posixpath
 from collections import defaultdict
 from typing import Any
 
-from ptc_agent.agent.tools.computer_reach import (
+from harness.agent.tools.computer_reach import (
     ComputerUnreachable,
     Shipment,
     Shipped,
     ShipmentTooLarge,
 )
-from ptc_agent.core.paths import logged_path
+from harness.core.paths import logged_path
 from src.server.database.blob_keys import blob_key
 from src.server.database.workspace_file_blobs import registered_blobs
 from src.server.services.persistence.blobs import _persist_packed, _push_direct

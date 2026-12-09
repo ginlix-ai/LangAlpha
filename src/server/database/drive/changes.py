@@ -162,7 +162,7 @@ async def for_save(
         return None, note
     current = await latest(found.entry_id, actor, tx.cur.connection)
     open_ = current is not None and await _is_open(tx, current)
-    match policy.under(found, actor, note, current, open_):
+    match policy.under(found, actor, note, current, open_, folder=tx.folder):
         case policy.Start(reason):
             return await _start(tx, found, actor, reason, current), reason
         case policy.Join(change_id, reason):
@@ -210,7 +210,7 @@ async def checkout(tx: Tx, found: Entry, actor: Actor, reason: str | None) -> Ch
     if reason is not None:
         change_id = await _start(tx, found, actor, reason, current)
     elif current is None:
-        raise DriveError("not_found", policy.nothing_to_continue(found.path))
+        raise DriveError("not_found", policy.nothing_to_continue(found.path, folder=tx.folder))
     else:
         change_id, reason = await _touch(tx, current.change_id, reopen=True), current.reason
     adopted = await _adopt(tx, found, actor, change_id, reason)

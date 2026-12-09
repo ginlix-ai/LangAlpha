@@ -11,7 +11,7 @@ import { MemoryRouter } from 'react-router';
 import type { Wakeup } from '@/types/wakeups';
 import type { PlanStep } from '@/types/chat';
 import type { CommandRun } from '@/types/commands';
-import type { ThreadQuote } from '../threadQuotesContext';
+import type { ThreadQuote } from '@/packs/finance/chat/threadQuotesContext';
 import type { TrayLayout } from '../trayDensity';
 import type { TrayFoldPhase } from '../useTrayFold';
 import type { TrayContents } from '../useTrayContents';
@@ -31,7 +31,7 @@ vi.mock('../useTrayDensity', () => ({
 }));
 
 import { ComposerTray, ComposerTrayStrip } from '../ComposerTray';
-import { FixedThreadQuotes } from '../threadQuotes';
+import { FixedThreadQuotes } from '@/packs/finance/chat/threadQuotes';
 import { ThreadStatusContext, threadWork, type ThreadStatus } from '../threadStatus';
 
 const EMPTY: TrayContents = { plan: null, watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null };

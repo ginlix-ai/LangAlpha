@@ -18,8 +18,8 @@ from typing import Any
 import anyio
 from fastapi import HTTPException
 
-from ptc_agent.core.paths import TRANSIENT_ROOT_PREFIX
-from ptc_agent.core.sandbox.retry import RetryPolicy
+from harness.core.paths import TRANSIENT_ROOT_PREFIX
+from harness.core.sandbox.retry import RetryPolicy
 from src.config.settings import get_conversation_pool_max
 from src.server.database import workspace_file_uploads as db
 from src.server.database.workspace_file import WorkspaceSyncBusy, workspace_sync_lock
@@ -50,7 +50,7 @@ from src.server.services.store_multipart import (
 )
 from src.server.services.sweep_loop import JitteredSweeper
 from src.server.services.thread_folders import ThreadFolderGate
-from src.server.utils.error_sanitization import single_line
+from src.utils.error_text import single_line
 from src.utils.concurrency import cancel_and_join
 from src.utils.storage import get_signed_url, is_storage_enabled
 
@@ -132,9 +132,7 @@ async def free_disk_bytes(sandbox: Any, work_dir: str) -> int | None:
     """
     command, timeout = disk_command(work_dir, breakdown=False)
     try:
-        result = await sandbox._runtime_call(
-            sandbox.runtime.exec, command, timeout, retry_policy=RetryPolicy.SAFE
-        )
+        result = await sandbox._exec_call(command, timeout, retry_policy=RetryPolicy.SAFE)
     except Exception as e:
         logger.warning(f"Disk reading for an upload failed: {single_line(str(e))}")
         return None
@@ -452,9 +450,7 @@ async def _clear_staging(
         f"&& [ \"$(ls -di -- {dest} | awk '{{print $1}}')\" = {inode} ]; then echo placed; "
         f"else echo none; fi"
     )
-    result = await sandbox._runtime_call(
-        sandbox.runtime.exec, command, 60, retry_policy=RetryPolicy.SAFE
-    )
+    result = await sandbox._exec_call(command, 60, retry_policy=RetryPolicy.SAFE)
     lines = (result.stdout or "").split()
     if result.exit_code != 0 or not lines or lines[-1] not in ("staged", "placed", "none"):
         raise RuntimeError(f"clearing staging failed: exit {result.exit_code}")
@@ -462,8 +458,8 @@ async def _clear_staging(
 
 
 async def _inode_of(sandbox: Any, path: str) -> int:
-    result = await sandbox._runtime_call(
-        sandbox.runtime.exec, f"ls -di -- {shlex.quote(path)}", 30, retry_policy=RetryPolicy.SAFE
+    result = await sandbox._exec_call(
+        f"ls -di -- {shlex.quote(path)}", 30, retry_policy=RetryPolicy.SAFE
     )
     first = (result.stdout or "").split()[:1]
     if result.exit_code != 0 or not first or not first[0].isdigit():
@@ -493,8 +489,7 @@ def _raise_unless_ok(row: dict[str, Any], result: dict[str, Any] | None) -> None
 
 async def _remove(sandbox: Any, path: str) -> None:
     try:
-        await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        await sandbox._exec_call(
             f"rm -f -- {shlex.quote(path)}",
             30,
             retry_policy=RetryPolicy.SAFE,

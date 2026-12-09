@@ -26,7 +26,7 @@ async def insights(patched_get_db_connection, test_db_pool):
 
 
 async def _claim(type: str = "market_update"):
-    from src.server.database.market_insight import claim_system_insight
+    from src.packs.finance.database.market_insight import claim_system_insight
 
     return await claim_system_insight(
         type, fresh_within=WINDOW, in_flight_within=IN_FLIGHT, model="background"

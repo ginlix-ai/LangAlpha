@@ -8,7 +8,7 @@ import { payerLabel, payerOfBilling } from '@/lib/modelPayer';
 import { CACHE_ONLY_META, queryKeys } from '@/lib/queryKeys';
 import { modelPrefs } from '@/lib/modelPreferences';
 import { indexCatalog, ownProviderNames } from '@/lib/providerCatalog';
-import { getPreferences } from '@/pages/Dashboard/utils/api';
+import { getPreferences } from '@/api/user';
 import type { UserPreferences } from '@/types/api';
 
 /**

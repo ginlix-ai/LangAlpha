@@ -15,14 +15,14 @@ import time
 
 import pytest
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers._ssh_authorized_key import (
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers._ssh_authorized_key import (
     admits,
     authorized_key_line,
     converge_script,
     remove_script,
 )
-from ptc_agent.core.sandbox.providers._ssh_shell import home_shared_script
+from harness.core.sandbox.providers._ssh_shell import home_shared_script
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
 

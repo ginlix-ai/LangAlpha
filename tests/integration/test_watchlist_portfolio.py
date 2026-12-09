@@ -20,7 +20,7 @@ class TestWatchlistCRUD:
     async def test_create_watchlist(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.watchlist import create_watchlist
+        from src.packs.finance.database.watchlist import create_watchlist
 
         wl = await create_watchlist(
             user_id=seed_user["user_id"],
@@ -36,7 +36,7 @@ class TestWatchlistCRUD:
     async def test_create_duplicate_name_raises(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.watchlist import create_watchlist
+        from src.packs.finance.database.watchlist import create_watchlist
 
         await create_watchlist(user_id=seed_user["user_id"], name="Dupes")
 
@@ -46,7 +46,7 @@ class TestWatchlistCRUD:
     async def test_get_user_watchlists(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.watchlist import (
+        from src.packs.finance.database.watchlist import (
             create_watchlist,
             get_user_watchlists,
         )
@@ -60,7 +60,7 @@ class TestWatchlistCRUD:
     async def test_update_watchlist(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.watchlist import create_watchlist, update_watchlist
+        from src.packs.finance.database.watchlist import create_watchlist, update_watchlist
 
         wl = await create_watchlist(
             user_id=seed_user["user_id"], name="Old Name"
@@ -80,7 +80,7 @@ class TestWatchlistCRUD:
     async def test_delete_watchlist(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.watchlist import (
+        from src.packs.finance.database.watchlist import (
             create_watchlist,
             delete_watchlist,
             get_user_watchlists,
@@ -101,7 +101,7 @@ class TestWatchlistCRUD:
     async def test_get_or_create_default_watchlist(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.watchlist import get_or_create_default_watchlist
+        from src.packs.finance.database.watchlist import get_or_create_default_watchlist
 
         # First call creates the default
         default1 = await get_or_create_default_watchlist(seed_user["user_id"])
@@ -119,7 +119,7 @@ class TestWatchlistItems:
     async def test_add_and_list_items(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.watchlist import (
+        from src.packs.finance.database.watchlist import (
             create_watchlist,
             create_watchlist_item,
             get_watchlist_items,
@@ -150,7 +150,7 @@ class TestWatchlistItems:
     async def test_duplicate_item_raises(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.watchlist import (
+        from src.packs.finance.database.watchlist import (
             create_watchlist,
             create_watchlist_item,
         )
@@ -178,7 +178,7 @@ class TestWatchlistItems:
     async def test_delete_watchlist_item(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.watchlist import (
+        from src.packs.finance.database.watchlist import (
             create_watchlist,
             create_watchlist_item,
             delete_watchlist_item,
@@ -217,7 +217,7 @@ class TestPortfolioCRUD:
     async def test_create_portfolio_holding(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.portfolio import upsert_portfolio_holding
+        from src.packs.finance.database.portfolio import upsert_portfolio_holding
 
         holding, merge_details = await upsert_portfolio_holding(
             user_id=seed_user["user_id"],
@@ -239,7 +239,7 @@ class TestPortfolioCRUD:
     async def test_duplicate_holding_merges(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.portfolio import upsert_portfolio_holding
+        from src.packs.finance.database.portfolio import upsert_portfolio_holding
 
         await upsert_portfolio_holding(
             user_id=seed_user["user_id"],
@@ -266,7 +266,7 @@ class TestPortfolioCRUD:
     async def test_get_user_portfolio(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.portfolio import (
+        from src.packs.finance.database.portfolio import (
             upsert_portfolio_holding,
             get_user_portfolio,
         )
@@ -292,7 +292,7 @@ class TestPortfolioCRUD:
     async def test_update_portfolio_holding(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.portfolio import (
+        from src.packs.finance.database.portfolio import (
             upsert_portfolio_holding,
             update_portfolio_holding,
         )
@@ -321,7 +321,7 @@ class TestPortfolioCRUD:
     async def test_delete_portfolio_holding(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.portfolio import (
+        from src.packs.finance.database.portfolio import (
             upsert_portfolio_holding,
             delete_portfolio_holding,
             get_user_portfolio,
@@ -345,7 +345,7 @@ class TestPortfolioCRUD:
     async def test_get_portfolio_holding_by_id(
         self, seed_user, patched_get_db_connection
     ):
-        from src.server.database.portfolio import (
+        from src.packs.finance.database.portfolio import (
             upsert_portfolio_holding,
             get_portfolio_holding,
         )

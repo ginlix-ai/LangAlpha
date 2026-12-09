@@ -9,7 +9,7 @@ import type { Thread } from '@/types/api';
 import { Section } from './primitives';
 import type { SectionProps } from './panelContext';
 import { useAgentAttention } from './useGlanceState';
-import { useRecentThreadsGlance } from './useGlanceData';
+import { useRecentThreadsGlance } from './panelReads';
 
 const AGENT_ROWS = 6;
 

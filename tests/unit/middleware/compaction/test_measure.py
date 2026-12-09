@@ -13,13 +13,13 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 
-from ptc_agent.agent.middleware.compaction import measure, utils
-from ptc_agent.agent.middleware.compaction import middleware as middleware_module
-from ptc_agent.agent.middleware.compaction.compact import Compaction
-from ptc_agent.agent.middleware.compaction.measure import Estimate, keep_cutoff
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.summarize import Summary
-from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+from harness.agent.middleware.compaction import measure, utils
+from harness.agent.middleware.compaction import middleware as middleware_module
+from harness.agent.middleware.compaction.compact import Compaction
+from harness.agent.middleware.compaction.measure import Estimate, keep_cutoff
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.summarize import Summary
+from harness.agent.middleware.compaction.utils import build_summary_message
 
 
 def _call(tool_call_id: str) -> dict:

@@ -12,8 +12,13 @@ sibling workers are safe without leadership: the lock probe serializes them
 per run and the CAS is single-winner regardless.
 
 Runs periodically only when the WriterGuard fence is active. Without the
-fence there is no liveness oracle, so scanning is startup-only (this
-process restarting is the proof of death) — exactly Phase 1's sweep.
+fence there is no liveness oracle for this process's own runs, so scanning
+is startup-only (this process restarting is the proof of death), sound
+because ``fence_presence`` refuses an unfenced process any sibling, and the
+locks are probed even then, so a fenced process's live runs are never
+reaped by an unfenced start. The runs that pass leaves for a held lock, and
+no others, are tried again until settled: a fenced process that vanished
+keeps its locks until the database gives its sessions up.
 """
 
 import asyncio
@@ -28,6 +33,7 @@ from src.server.database.runs import credit_ledger
 from src.server.database.runs import subagent_repair
 from src.server.database.runs import subagent_runs as sr_db
 from src.server.database.runs import lifecycle as tl_db
+from src.server.services.runs import fence_presence
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +68,10 @@ class RecoveryScanner:
         self._stop_event = asyncio.Event()
         self._sweep_tick = 0
         self._warned_stuck: set[str] = set()
+        # Unfenced only: the runs and task runs open at this process's start
+        # that its startup pass could not settle.
+        self._left_runs: set[str] = set()
+        self._left_task_runs: set[str] = set()
 
     @classmethod
     def get_instance(cls) -> "RecoveryScanner":
@@ -78,8 +88,19 @@ class RecoveryScanner:
         if self._loop_task is not None and not self._loop_task.done():
             return
         if not wg.guard_enabled():
-            logger.info(
-                "[RecoveryScanner] fence inactive; recovery is startup-only"
+            left = len(self._left_runs) + len(self._left_task_runs)
+            if not left:
+                logger.info(
+                    "[RecoveryScanner] fence inactive; recovery is startup-only"
+                )
+                return
+            self._stop_event = asyncio.Event()
+            self._loop_task = asyncio.create_task(
+                self._retry_left(), name="recovery-startup-retry"
+            )
+            logger.warning(
+                f"[RecoveryScanner] fence inactive; startup recovery left {left} "
+                f"run(s) whose lock was held, and tries them again until settled"
             )
             return
         self._stop_event = asyncio.Event()
@@ -128,6 +149,8 @@ class RecoveryScanner:
                 return
             except TimeoutError:
                 pass
+            if fence_presence.retaking():
+                continue
             try:
                 await self.scan_once()
             except asyncio.CancelledError:
@@ -138,9 +161,10 @@ class RecoveryScanner:
     # ----------------------------------------------------------------- scan
 
     async def scan_once(self, *, assume_dead: bool = False) -> int:
-        """One pass over open runs. ``assume_dead`` (startup, single worker,
-        no fence) finalizes without a lock probe — this process restarting
-        is the proof no executor exists."""
+        """One pass over open runs. ``assume_dead`` (startup, no fence)
+        finalizes every run whose lock is free: this process restarting is
+        the proof none of its own has an executor, and a run a fenced
+        process still executes holds its lock."""
         from src.server.services import writer_guard as wg
 
         try:
@@ -202,10 +226,81 @@ class RecoveryScanner:
             # No fence, no liveness oracle: a periodic scan here would reap
             # LIVE runs of this very process.
             return 0
-        recovered = await self._scan(open_runs, None) if open_runs else 0
-        if open_task_runs:
-            recovered += await self._scan_task_runs(open_task_runs, None)
+        # Unfenced, this process's own runs hold no lock and its restart is
+        # their proof of death; a fenced process's live run still holds its
+        # lock, so the locks are probed all the same and a held one is left.
+        recovered = await self._probe_scan(open_runs, open_task_runs)
+        # A held lock may be a fenced process's that vanished, whose sessions
+        # the database has not given up yet. No periodic scan runs unfenced,
+        # so what this pass left is kept, and start() tries it again.
+        self._left_runs = {str(r["conversation_response_id"]) for r in open_runs}
+        self._left_task_runs = {str(r["task_run_id"]) for r in open_task_runs}
+        await self._still_left()
         return recovered
+
+    async def _probe_scan(
+        self, open_runs: List[Dict[str, Any]], open_task_runs: List[Dict[str, Any]]
+    ) -> int:
+        """Recover the runs whose lock is free, probing on a session of this
+        pass's own; closing it lets go of every probe it took."""
+        from src.server.database.pool import open_session_connection
+
+        try:
+            probe = await open_session_connection()
+        except Exception:
+            logger.error(
+                "[RecoveryScanner] no session to probe run locks on", exc_info=True
+            )
+            return 0
+        try:
+            recovered = await self._scan(open_runs, probe) if open_runs else 0
+            if open_task_runs:
+                recovered += await self._scan_task_runs(open_task_runs, probe)
+            return recovered
+        finally:
+            await probe.close()
+
+    async def _still_left(
+        self,
+    ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """The rows of what the startup pass left that are still open, after
+        dropping the settled ones from what is kept. A run opened since is
+        never among them: it is this process's own, live, and holds no lock."""
+        try:
+            open_runs = [
+                r
+                for r in await tl_db.list_open_runs()
+                if str(r["conversation_response_id"]) in self._left_runs
+            ]
+            open_task_runs = [
+                r
+                for r in await sr_db.list_open_task_runs()
+                if str(r["task_run_id"]) in self._left_task_runs
+            ]
+        except Exception:
+            logger.error("[RecoveryScanner] open-run query failed", exc_info=True)
+            return [], []
+        self._left_runs = {str(r["conversation_response_id"]) for r in open_runs}
+        self._left_task_runs = {str(r["task_run_id"]) for r in open_task_runs}
+        return open_runs, open_task_runs
+
+    async def _retry_left(self) -> None:
+        interval = get_recovery_scan_interval()
+        while self._left_runs or self._left_task_runs:
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=interval)
+                return
+            except TimeoutError:
+                pass
+            try:
+                open_runs, open_task_runs = await self._still_left()
+                if open_runs or open_task_runs:
+                    await self._probe_scan(open_runs, open_task_runs)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.error("[RecoveryScanner] startup retry failed", exc_info=True)
+        logger.info("[RecoveryScanner] every run startup recovery left is settled")
 
     async def _scan(
         self, open_runs: List[Dict[str, Any]], lock_conn
@@ -215,9 +310,11 @@ class RecoveryScanner:
         recovered = 0
         self._warned_stuck &= {str(r["conversation_response_id"]) for r in open_runs}
         for run in open_runs:
-            if self._stop_event.is_set():
+            if self._stop_event.is_set() or fence_presence.retaking():
                 # Shutting down: current run finished cleanly; leave the
-                # rest to sibling workers or the next startup scan.
+                # rest to sibling workers or the next startup scan. Or this
+                # process's presence session ended while the pass ran, and
+                # a free lock no longer proves a run dead.
                 break
             run_id = str(run["conversation_response_id"])
             thread_id = str(run["conversation_thread_id"])
@@ -302,7 +399,7 @@ class RecoveryScanner:
 
         recovered = 0
         for run in open_task_runs:
-            if self._stop_event.is_set():
+            if self._stop_event.is_set() or fence_presence.retaking():
                 break
             task_run_id = str(run["task_run_id"])
             thread_id = str(run["thread_id"])
@@ -387,7 +484,7 @@ class RecoveryScanner:
         disabled cache has no keys to stamp and never blocks recovery.
         """
         try:
-            from ptc_agent.agent.middleware.background_subagent.redis_stream import (
+            from harness.agent.middleware.background_subagent.redis_stream import (
                 stamp_task_retention,
             )
 
@@ -479,10 +576,10 @@ class RecoveryScanner:
         tip_matches = False
         pending_interrupts: List[Any] = []
         try:
-            from src.server.app import setup
+            from src.server import runtime
             from src.server.utils.checkpoint_helpers import newest_checkpoint
 
-            saver = setup.checkpointer
+            saver = runtime.checkpointer
             cp = (
                 await saver.aget_tuple(
                     {"configurable": {"thread_id": thread_id}}
@@ -529,10 +626,8 @@ class RecoveryScanner:
             return "cancelled", None, None, newest, stamp
 
         if pending_interrupts:
-            from src.server.contracts.status import (
-                INTERRUPT_REASON_CREDIT_PAUSE,
-                classify_interrupts,
-            )
+            from harness.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
+            from src.server.contracts.status import classify_interrupts
 
             reason, pause_message = classify_interrupts(pending_interrupts)
             # Stamped as the owner's finalize stamps it, so settling the
@@ -559,7 +654,7 @@ class RecoveryScanner:
         which its row holds for the run_end and a replay: no finalize of its
         own gathered them. None on a failed read, which leaves the live view
         the file as it is now."""
-        from ptc_agent.agent.middleware.image_capture import recorded_images
+        from harness.agent.middleware.image_capture import recorded_images
         from src.server.services.history.reader import CheckpointHistoryReader
 
         try:

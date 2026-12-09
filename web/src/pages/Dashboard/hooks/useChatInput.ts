@@ -10,7 +10,7 @@ import { warmWorkspace } from '../../ChatAgent/utils/warmWorkspace';
 import { useWorkspaces } from '../../../hooks/useWorkspaces';
 import { resolveChatWorkspace } from '@/hooks/useHomeWorkspace';
 import { ContextBus } from '@/lib/contextBus';
-import type { WidgetContextSnapshot } from '../widgets/framework/contextSnapshot';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 
 interface SlashCommand {
   type: string;

@@ -18,8 +18,8 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables.config import var_child_runnable_config
 from langchain_core.tools import StructuredTool
 
-from ptc_agent.agent.middleware import model_resilience
-from ptc_agent.agent.middleware.compaction import (
+from harness.agent.middleware import model_resilience
+from harness.agent.middleware.compaction import (
     Compact,
     NoCompaction,
     Compaction,
@@ -30,16 +30,16 @@ from ptc_agent.agent.middleware.compaction import (
     ask_between_turns,
     record_offloads,
 )
-from ptc_agent.agent.middleware.compaction.compact import Summarizer
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.rebuild import (
+from harness.agent.middleware.compaction.compact import Summarizer
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.rebuild import (
     LAST_ANSWER_KEY,
     TurnStartRebuilds,
     next_summary,
     offloaded_reading,
 )
-from ptc_agent.agent.middleware.compaction.summary_request import _SUMMARY_END, summary_prompt
-from ptc_agent.agent.middleware.compaction.utils import (
+from harness.agent.middleware.compaction.summary_request import _SUMMARY_END, summary_prompt
+from harness.agent.middleware.compaction.utils import (
     build_summary_message,
     handed_off,
     parse_summary_message,
@@ -240,7 +240,7 @@ class TestCompact:
 
     async def test_the_ask_is_gone_once_answered(self):
         """A turn's call after a call between turns is a turn's again."""
-        from ptc_agent.agent.middleware.compaction.between_turns import asked
+        from harness.agent.middleware.compaction.between_turns import asked
 
         agent, _ = _agent(_model())
         await ask_between_turns(agent, {"messages": _history()}, Compact(), thread_id="t-1")

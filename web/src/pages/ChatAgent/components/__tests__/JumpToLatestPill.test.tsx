@@ -40,6 +40,21 @@ describe('JumpToLatestPill', () => {
     expect(screen.getByRole('button').textContent).toBe('');
   });
 
+  // A view left above a reply still arriving must not read as a finished one.
+  it("carries the agent's mark, and says so, while a turn runs out of sight", () => {
+    const { container, rerender } = render(<JumpToLatestPill visible hasNew={false} live onJump={() => {}} />);
+    expect(container.querySelector('.breathing-dot')).not.toBeNull();
+    expect(screen.getByRole('button')).toHaveAccessibleName(/still arriving/);
+    rerender(<JumpToLatestPill visible hasNew={false} onJump={() => {}} />);
+    expect(container.querySelector('.breathing-dot')).toBeNull();
+    expect(screen.getByRole('button')).toHaveAccessibleName('Scroll to latest message');
+  });
+
+  it('shows no mark while closed', () => {
+    const { container } = render(<JumpToLatestPill visible={false} hasNew={false} live onJump={() => {}} />);
+    expect(container.querySelector('.breathing-dot')).toBeNull();
+  });
+
   it('calls onJump when clicked', () => {
     const onJump = vi.fn();
     render(<JumpToLatestPill visible hasNew={false} onJump={onJump} />);

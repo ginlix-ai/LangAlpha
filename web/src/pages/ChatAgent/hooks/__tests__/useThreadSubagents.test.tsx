@@ -34,7 +34,7 @@ vi.mock('../../utils/api', () => ({
   updateThread: mocks.updateThread,
 }));
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   getPreferences: mocks.getPreferences,
   updatePreferences: mocks.updatePreferences,
 }));

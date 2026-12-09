@@ -74,7 +74,7 @@ the run and which worker attacks it.
 | 19 | Steer vs finalize | ✅ | 3 turns on A, steers on B at 0.6–1.1× a calibrated turn length. Accepted → `delivered` or `turn` (that turn exists and completes), read once; refused → `not_running` with no row written |
 | 20 | Steer vs cancel | ✅ | steer on B, `/cancel?run_id` on A or B at 0–1s gaps. `returned` and listed in that `/cancel`'s `returned_steers` (or the re-asked one), never in the checkpoint; or `delivered`, never returned; nothing else |
 | 21 | Chief of Staff hand-off steered into a live turn | ✅ | the `dispatch.py` POST (dispatched, `origin` agent + `origin_home_thread_id`/`origin_dispatch_gen`) on B into A's analyst turn → 200 `steered` naming the live run, row `steer:dispatch:{gen}` `delivered`/`turn`, gen in the run's `dispatch_gens` (and on the turn's `origin_dispatch_gen`). Home is a fresh gate thread. A hand-off that finds the turn over is a plain `dispatched` run carrying the gen |
-| 22 | Task steer vs task finish | ✅ | PTC turn with one background Task (real sandbox, 2 reps). `delivered`, `resumed` (a `cause='resume'` run, read once in `task:{id}`) or `returned` (one `replay_facts.steering_returned` entry, unread), exactly one of them |
+| 22 | Task steer vs task finish | ✅ | Main-agent turn with one background Task (real sandbox, 2 reps). `delivered`, `resumed` (a `cause='resume'` run, read once in `task:{id}`) or `returned` (one `replay_facts.steering_returned` entry, unread), exactly one of them |
 | 23 | Missed steer vs new send | ✅ | steer on B mid-generation, new send on B or A the moment the run ends → steer `turn`/`delivered`, each read once, steer before the new message in the checkpoint |
 
 Manual procedures and full evidence for every cell live in the original

@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_mount import CallContext
 from src.server.services.livefs import cache, outcomes
 from tests.unit.redis_mock_pipeline import attach_pipeline
 
@@ -375,6 +375,17 @@ async def test_who_a_command_runs_for_is_read_back_by_its_own_computer_and_call(
     assert redis.ttl[f"livefs:{{{COMPUTER}}}:ctx:{CALL_A}"] == 86400
     for computer, call in ((COMPUTER, CALL_B), ("computer-2", CALL_A), (COMPUTER, None)):
         assert await outcomes.call_context(computer, call) is None
+
+
+@pytest.mark.asyncio
+async def test_the_turns_run_agent_and_surface_are_read_back_with_the_call(redis):
+    # `la <app>` acts for the turn's own chat, which only these name.
+    context = CallContext(
+        workspace_id="ws-1", thread_id="thread-1", run_id="run-1", agent="main", platform="slack"
+    )
+    await outcomes.open_call(COMPUTER, CALL_A, context)
+
+    assert await outcomes.call_context(COMPUTER, CALL_A) == context
 
 
 @pytest.mark.asyncio

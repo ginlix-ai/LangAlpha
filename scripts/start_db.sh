@@ -168,7 +168,7 @@ ensure_database() {
 # Setup database tables
 setup_tables() {
     log_info "Running database migrations..."
-    uv run alembic upgrade head
+    uv run python -m src.packs.migrate upgrade
     log_info "Database setup complete"
 }
 

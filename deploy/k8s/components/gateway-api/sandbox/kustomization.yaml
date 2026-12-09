@@ -1,0 +1,8 @@
+# The sandbox-facing host, as ../../ingress/sandbox: only the file mount
+# (/api/v1/livefs) and the egress relay (/v1/egress), each route of which
+# checks its own token, on a host of its own set as SERVER_SANDBOX_URL.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - sandbox.yaml

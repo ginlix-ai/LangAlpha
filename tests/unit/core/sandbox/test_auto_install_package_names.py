@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.core.sandbox import mcp_setup
+from harness.core.sandbox import mcp_setup
 
 
 class TestMissingImport:
@@ -65,9 +65,9 @@ class TestInstallPackageQuoting:
         """Defense in depth for callers that don't come via the parser."""
         sandbox = MagicMock()
         sandbox.runtime = MagicMock()
-        sandbox._runtime_call = AsyncMock(return_value=MagicMock(exit_code=0))
+        sandbox._exec_call = AsyncMock(return_value=MagicMock(exit_code=0))
 
         assert await mcp_setup._install_package(sandbox, "x; rm -rf /") is True
 
-        command = sandbox._runtime_call.await_args.args[1]
+        command = sandbox._exec_call.await_args.args[0]
         assert command == "uv pip install -q 'x; rm -rf /'"

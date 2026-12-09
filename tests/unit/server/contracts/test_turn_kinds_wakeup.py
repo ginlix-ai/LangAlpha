@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from ptc_agent.agent.transcript.classify import (
+from harness.agent.transcript.classify import (
     MARKET_TARGET_TRIGGER,
     WAKE_TRIGGER,
     is_steering_trigger,

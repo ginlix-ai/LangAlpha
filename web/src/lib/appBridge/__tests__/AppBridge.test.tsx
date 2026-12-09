@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@/i18n';
 import { AppBridge, type BridgeOptions } from '../AppBridge';
-import type { MethodEntry } from '../methods';
+import type { MethodEntry, StreamEntry } from '@/packs/slots/bridge';
 
 const navigate = vi.fn();
 const grant = vi.fn();
@@ -27,9 +27,9 @@ vi.mock('@/lib/quotes', async (importOriginal) => ({
 vi.mock('../methods', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../methods')>();
   const replaced: Record<string, MethodEntry> = {
-    'news.list': { ...actual.METHODS['news.list'], run: () => news() },
-    'portfolio.holdings': { ...actual.METHODS['portfolio.holdings'], run: () => holdings() },
-    'quotes.stream': { ...actual.METHODS['quotes.stream'], first: (...args) => readQuoteArgs(...args) },
+    'news.list': { scope: 'news', kind: 'read', run: () => news() },
+    'portfolio.holdings': { scope: 'portfolio', kind: 'read', run: () => holdings() },
+    'quotes.stream': { ...(actual.METHODS['quotes.stream'] as StreamEntry<unknown>), first: (...args) => readQuoteArgs(...args) },
   };
   return {
     ...actual,

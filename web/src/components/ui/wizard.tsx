@@ -6,6 +6,7 @@
  * titlebar on the macOS desktop shell: it carries the drag and clears the
  * window buttons (see `.wizard-topbar` in wizard.css).
  */
+import { BRAND_NAME } from '@/config/brand';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import { Check } from 'lucide-react';
 import { LanguageToggle } from '@/components/LanguageToggle';
@@ -15,8 +16,7 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion, type Variants 
 import { DURATION, EASE_REVEAL, SPRING_INDICATOR, TWEEN } from '@/lib/motion';
 import { useTheme } from '@/contexts/ThemeContext';
 import { cn } from '@/lib/utils';
-import logoLight from '@/assets/img/logo.svg';
-import logoDark from '@/assets/img/logo-dark.svg';
+import { logoOnDark, logoOnLight } from '@/config/brandAssets';
 import './wizard.css';
 
 interface WizardShellProps {
@@ -104,7 +104,7 @@ export function WizardShell({ progress, exit, footer, stepKey, stepIndex, childr
  */
 export function WizardTopBar({ progress, exit }: { progress?: ReactNode; exit?: ReactNode }) {
   const { theme } = useTheme();
-  const logo = theme === 'light' ? logoDark : logoLight;
+  const logo = theme === 'light' ? logoOnLight : logoOnDark;
   return (
     <header
       data-chrome="drag"
@@ -113,7 +113,7 @@ export function WizardTopBar({ progress, exit }: { progress?: ReactNode; exit?: 
       <div className="flex min-w-0 items-center gap-2 justify-self-start">
         <img src={logo} alt="" className="h-6 w-6 shrink-0 object-contain" />
         <span className="wizard-wordmark title-font truncate text-[0.9375rem] font-semibold text-(--color-text-primary)">
-          LangAlpha
+          {BRAND_NAME}
         </span>
       </div>
       <div className="justify-self-center">{progress}</div>

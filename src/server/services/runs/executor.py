@@ -1430,7 +1430,7 @@ class LocalRunExecutor:
         user_id: Optional[str],
         workspace_id: Optional[str],
     ) -> None:
-        from src.observability.sentry import capture_turn_failure
+        from src.server.telemetry.sentry import capture_turn_failure
         from src.server.services.runs.stream_errors import failure_kind_metadata
 
         if failure_kind_metadata(exc).get("error_kind") == "internal":
@@ -1456,7 +1456,7 @@ class LocalRunExecutor:
         from src.server.services.background_registry_store import (
             BackgroundRegistryStore,
         )
-        from ptc_agent.agent.middleware.background_subagent.tail_drain import (
+        from harness.agent.middleware.background_subagent.tail_drain import (
             drain_tail_writers,
         )
 

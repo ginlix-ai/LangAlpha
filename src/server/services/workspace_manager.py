@@ -14,9 +14,9 @@ from collections.abc import Callable, Collection
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Dict, NamedTuple, Optional
 
-from ptc_agent.core.sandbox.providers import SELF_STOPPING_KINDS, is_machine_kind
-from ptc_agent.core.sandbox.runtime import RuntimeState, SandboxTransientError
-from ptc_agent.core.session import Session
+from harness.core.sandbox.providers import SELF_STOPPING_KINDS, is_machine_kind
+from harness.core.sandbox.runtime import RuntimeState, SandboxTransientError
+from harness.core.session import Session
 
 from src.observability import safe_add, workspace_created
 from src.server.database.computer import (
@@ -28,7 +28,6 @@ from src.server.database.computer import (
     get_computers_by_status,
     list_removals_after_home_moves,
     take_removal_intent,
-    update_computer_status,
 )
 from src.server.database.conversation import forget_workspace_exists
 from src.server.database.home_stand_in import stand_in_on
@@ -56,22 +55,23 @@ from src.server.database.workspace_folders import (
 )
 from src.server.database.workspace_names import checked_workspace_name
 from src.server.models.computer import ComputerRemoveResponse, ComputerStatus
-from src.server.services.computer_usage.events import note_start_failure
 from src.server.services.path_lock_coordination import STOP_HEARTBEAT_UNAVAILABLE_RECOVERY_S
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     ComputerNotFoundError,
     ComputerPreparingError,
     ComputerRemovalRefused,
     Retirement,
-)
-from src.server.services.computer_manager import ComputerManager
-from src.server.services.computer_manager._sync_turn import wait_for_sync
-from src.server.services.account import refuse_machine_use
-from src.server.services.computer_manager._types import (
-    MachineTarget,
     WorkspaceNotFound,
     WorkspaceNotOnComputer,
 )
+from src.server.services.computer_manager import ComputerManager
+from src.server.services.computer_manager._sync_turn import wait_for_sync
+from src.server.services.computer_manager._machines import (
+    START_CLAIM_STATUSES,
+    start_claim_expires_in,
+)
+from src.server.services.account import refuse_machine_use
+from src.server.services.computer_manager._types import MachineTarget
 from src.server.services.idle_policy import spared_by_idle_sweep
 from src.server.services.persistence.file import FilePersistenceService
 
@@ -379,7 +379,7 @@ class WorkspaceManager(ComputerManager):
         in thread dirs at the root, where no workspace's bring-up looks, so
         they are judged here against Home's threads. Never fails the reach.
         """
-        from ptc_agent.core.paths import SandboxLayout
+        from harness.core.paths import SandboxLayout
         from src.server.database.home_workspace import get_home_workspace_id
         from src.server.services.computer_manager import _thread_dirs
 
@@ -1127,7 +1127,7 @@ class WorkspaceManager(ComputerManager):
         reverted = 0
 
         starting_computers: list[Dict[str, Any]] = []
-        for stuck_status in ("starting", "creating"):
+        for stuck_status in START_CLAIM_STATUSES:
             rows = await get_computers_by_status(stuck_status, limit=1000)
             if len(rows) == 1000:
                 logger.warning(
@@ -1137,60 +1137,12 @@ class WorkspaceManager(ComputerManager):
                 )
             starting_computers.extend(rows)
         for computer in starting_computers:
-            stuck_status = computer["status"]
-            updated_at = computer.get("updated_at")
-            if not updated_at:
+            if start_claim_expires_in(
+                computer, now=now, stale_after=self.reap_stuck_after
+            ):
                 continue
-            if updated_at.tzinfo is None:
-                updated_at = updated_at.replace(tzinfo=timezone.utc)
-            if (now - updated_at).total_seconds() <= self.reap_stuck_after:
-                continue
-
-            computer_id = str(computer["computer_id"])
-            if self._pending_lazy_start(computer_id):
-                # A lazy-start owner on THIS worker is still mid-flight. It
-                # owns the row's transition (promote on success, revert on
-                # failure); reaping here would discard its membership and
-                # no-op that promotion, leaving a ready session behind a
-                # 'stopped' row. Cross-process stuck rows have no local
-                # membership and fall through to the reap below.
-                continue
-            logger.warning(
-                f"Reaping computer {computer_id} stuck in {stuck_status!r} for "
-                f"{(now - updated_at).total_seconds():.0f}s "
-                f"(threshold {self.reap_stuck_after:.0f}s); reverting to 'stopped'"
-            )
-            try:
-                # Spec replacement owns this durable state while holding the
-                # cross-worker machine key. A timeout here means it is still
-                # live work, not an abandoned start. A crashed owner releases
-                # its session lock and is recovered by the next sweep.
-                async with self._machine_decision_lock(computer_id) as locked:
-                    if not locked:
-                        continue
-                    current = await get_computer(computer_id)
-                    if current is None or current.get("status") != stuck_status:
-                        continue
-                    changed = await update_computer_status(
-                        computer_id,
-                        "stopped",
-                        expected=stuck_status,
-                        updated_before=now - timedelta(seconds=self.reap_stuck_after),
-                    )
-                if changed is None:
-                    # The start owner renewed after this sweep read its row.
-                    continue
-                machine = self._machine_if_known(computer_id)
-                if machine is not None:
-                    machine.pending_lazy_sync = False
-                # Its owner died or hung, so nothing else will say the start
-                # failed: without this it reads as a claim handed back.
-                note_start_failure(computer_id, "abandoned")
+            if await self._revert_abandoned_start(str(computer["computer_id"]), now=now):
                 reverted += 1
-            except Exception as e:
-                logger.error(
-                    f"Error reaping stuck-starting computer {computer_id}: {e}"
-                )
 
         if reverted > 0:
             logger.info(

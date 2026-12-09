@@ -38,7 +38,7 @@ from src.server.database.egress_grants import (
 from src.server.services.egress.grant_scope import grant_refs
 
 if TYPE_CHECKING:
-    from ptc_agent.core.session import Session
+    from harness.core.session import Session
     from src.server.services.mcp_config import ResolvedMCP
 
 logger = logging.getLogger(__name__)
@@ -151,7 +151,7 @@ async def refresh_computer_grant_map(
     denies retired IDs. Serialize the surviving map's read and publication
     with ordinary session binds so a stale best-effort refresh cannot win.
     """
-    from ptc_agent.core.paths import SandboxLayout
+    from harness.core.paths import SandboxLayout
 
     async with user_egress_state_lock(user_id) as conn:
         grants = await active_relay_grants_for_computer(
@@ -230,7 +230,7 @@ async def _push_credentials(
     the caller keeps a retry signal. Callers serialize the read and publication
     under the owner's egress lock; this helper only performs the side effect.
     """
-    from ptc_agent.core.session import EgressBinding
+    from harness.core.session import EgressBinding
     from src.server.services.egress.reachability import (
         effective_relay_base_url,
         relay_reachability_warning,

@@ -35,7 +35,7 @@ def m(monkeypatch, tmp_path):
     # An empty operator config unless a test writes one, never whichever
     # agent_config.yaml the run starts beside.
     (tmp_path / "agent_config.yaml").write_text("")
-    monkeypatch.setenv("PTC_CONFIG_FILE", str(tmp_path / "agent_config.yaml"))
+    monkeypatch.setenv("LANGALPHA_CONFIG_FILE", str(tmp_path / "agent_config.yaml"))
     return module
 
 
@@ -936,11 +936,11 @@ def test_an_app_env_overlay_decides_which_servers_ran(m, tmp_path, monkeypatch):
 
 
 def test_without_a_config_file_every_bundled_server_ran(m, tmp_path, monkeypatch):
-    """A PTC_CONFIG_FILE that does not exist is passed over, as the runtime
+    """A LANGALPHA_CONFIG_FILE that does not exist is passed over, as the runtime
     passes over it."""
     empty = tmp_path / "empty"
     empty.mkdir()
-    monkeypatch.setenv("PTC_CONFIG_FILE", str(empty / "missing.yaml"))
+    monkeypatch.setenv("LANGALPHA_CONFIG_FILE", str(empty / "missing.yaml"))
     monkeypatch.chdir(empty)
     monkeypatch.setenv("HOME", str(empty))
     assert m._builtin_servers() == dict.fromkeys(m._bundled_server_names(), True)

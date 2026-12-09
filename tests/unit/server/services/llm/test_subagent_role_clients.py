@@ -8,9 +8,9 @@ import pytest
 
 from src.server.services.policy import ALLOW_ALL
 
-from ptc_agent.agent.subagents.definition import SubagentDefinition
-from ptc_agent.agent.subagents.merge import ResolvedSubagents
-from ptc_agent.config.agent import CredentialSource
+from harness.agent.subagents.definition import SubagentDefinition
+from harness.agent.subagents.merge import ResolvedSubagents
+from harness.config.agent import CredentialSource
 from src.server.services.llm import clients
 from src.server.services.llm.clients import LLMRole, ResolvedClient
 from src.server.services.llm.subagents import subagent_roles

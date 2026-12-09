@@ -11,10 +11,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.asset_gate import AssetGate
-from ptc_agent.core.sandbox.livefs_runtime.protocol import MountError
-from ptc_agent.core.sandbox.migration import CURRENT_LAYOUT_VERSION
-from ptc_agent.core.sandbox.runtime import SandboxGoneError
+from harness.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox.livefs_runtime.protocol import MountError
+from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
+from harness.core.sandbox.runtime import SandboxGoneError
 from src.server.services.computer_manager import _catch_up
 from src.server.services.computer_manager._types import MachineState
 from src.server.services.livefs.mount import MountState
@@ -355,6 +355,49 @@ class TestAnAcquireThatWaitedOrRetriedIsStillItsTurns(_Base):
 
         assert got is session
         assert manager._acquire_session.await_args.kwargs["assets_later"] is True
+
+    async def test_a_joiner_of_a_start_waits_for_its_owner_past_the_plain_wait(self):
+        """The owner of a start's second phase may promote at any point in the
+        start's deadline, which the caller's bound already holds the joiner
+        to: the plain wait for a sync would have it give up on a start still
+        within it."""
+        manager = _make_manager()
+        manager.start_wait_timeout = 0.05
+        session = _turn_session()
+        owner_done = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.3, owner_done.set)
+
+        async def row(_workspace_id):
+            status = "running" if owner_done.is_set() else "starting"
+            return {"status": status, "mcp_config_version": 1}
+
+        patches = (
+            ("_apply_session_mcp", AsyncMock(return_value=None)),
+            ("_freeze_tool_view", MagicMock()),
+            ("_cached_session", MagicMock(return_value=session)),
+            ("_record_sync", MagicMock()),
+        )
+        with ExitStack() as stack:
+            for name, new in patches:
+                stack.enter_context(patch.object(manager, name, new=new))
+            stack.enter_context(
+                patch(f"{_LIFECYCLE}.db_get_workspace", AsyncMock(side_effect=row))
+            )
+            got = await asyncio.wait_for(
+                manager._complete_phase2_sync(
+                    _current_binding(),
+                    session,
+                    workspace_user_id="user-1",
+                    needs_sync=True,
+                    needs_deferred_sync=True,
+                    phase2_owner=False,
+                    phase2_event=owner_done,
+                    mark=lambda _phase: None,
+                ),
+                5,
+            )
+
+        assert got is session
 
     @pytest.mark.parametrize("asked", [True, False])
     async def test_after_another_callers_phase_two_the_sync_is_the_turns_to_hand_over(
@@ -1010,7 +1053,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
 
     async def _phase2(self, manager, session, *, lazy, later=True, restored=True, mcp=None):
         @asynccontextmanager
-        async def heartbeat(_computer_id):
+        async def heartbeat(_computer_id, _start_claim):
             yield
 
         released = asyncio.Event()
@@ -1078,6 +1121,25 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
             "mark": _catch_up._no_mark,
         }
 
+    @pytest.mark.parametrize("lazy", [True, False])
+    async def test_a_start_waits_on_its_reconnect_for_as_long_as_its_deadline(
+        self, lazy
+    ):
+        """An archived restore has 300 s of its own after the calls ahead of it,
+        so the usual readiness wait can end while it still boots, and the
+        revert that follows invites a second start. A start's Phase 2 leaves
+        the bound to the start's deadline; a warm sync keeps the usual wait."""
+        from harness.core.sandbox.runtime import READY_WAIT_S
+
+        manager = _make_manager()
+        session = _turn_session()
+
+        await self._phase2(manager, session, lazy=lazy)
+
+        assert session.sandbox.ensure_sandbox_ready.await_args.kwargs == {
+            "timeout": None if lazy else READY_WAIT_S
+        }
+
     async def test_a_start_whose_restore_is_unfinished_records_no_attach(self):
         manager = _make_manager()
 
@@ -1142,7 +1204,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
 
     async def test_a_start_cut_short_before_its_hand_over_records_no_attach(self):
         manager = _make_manager()
-        manager._machine("comp-1").pending_lazy_sync = True
+        manager._machine("comp-1").lazy_start_claim = "claim-1"
 
         with (
             patch.object(
@@ -1174,7 +1236,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
         unit = AsyncMock(return_value=True)
 
         @asynccontextmanager
-        async def heartbeat(_computer_id):
+        async def heartbeat(_computer_id, _start_claim):
             yield
 
         def mark(_phase):

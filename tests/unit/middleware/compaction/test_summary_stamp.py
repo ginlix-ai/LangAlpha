@@ -14,16 +14,16 @@ from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
-from ptc_agent.agent.middleware.compaction import middleware as mw_module
-from ptc_agent.agent.middleware.compaction.compact import Compaction
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.summarize import Summary
-from ptc_agent.agent.middleware.compaction.utils import (
+from harness.agent.middleware.compaction import middleware as mw_module
+from harness.agent.middleware.compaction.compact import Compaction
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.summarize import Summary
+from harness.agent.middleware.compaction.utils import (
     build_summary_message,
     compaction_summary,
 )
-from ptc_agent.agent.middleware.compaction.measure import context_growth
-from ptc_agent.agent.middleware.model_resilience import FALLBACK_KEY
+from harness.agent.middleware.compaction.measure import context_growth
+from harness.agent.middleware.model_resilience import FALLBACK_KEY
 
 pytestmark = pytest.mark.asyncio
 

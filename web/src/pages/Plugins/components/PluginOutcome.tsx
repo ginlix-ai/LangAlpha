@@ -134,7 +134,7 @@ export function usePluginOutcome(
       const next = { plugin: followUp.plugin, report: mergeReport(result.report, followUp.report) };
       setUpgraded({ of: outcome, result: next, error: null });
     } catch (err) {
-      setUpgraded({ of: outcome, result, error: formatApiErrorDetail(err) });
+      setUpgraded({ of: outcome, result, error: formatApiErrorDetail(err, t) });
     }
   }
 

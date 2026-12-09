@@ -192,7 +192,7 @@ edition's output directory and refuses a parent holding several.
 | `src/origins.js` | what counts as ours: **by origin, never by path** |
 | `src/oauth.js` | system-browser OAuth, intercepted (below) |
 | `src/deeplink.js` | `langalpha://` scheme, for magic links clicked with the app closed, and integration logins, installs and console pages the browser hands back |
-| `src/preload.js` | the renderer bridge: version, platform, `windowRole`, `capabilities`, `setTheme`, `openExternal`, `savePdf`, the connector OAuth trio, `getRemoteControl` / `enableRemoteControl` / `disableRemoteControl`, and the menu bar (`setTrayItems`, `onTrayRefresh`, `openInMain`, `hideMenubar`), notification, menu-command and desktop-settings members (below) |
+| `src/preload.js` | the renderer bridge: version, platform, `windowRole`, `capabilities`, `setTheme`, `openExternal`, `savePdf`, the connector OAuth trio, `getRemoteControl` / `enableRemoteControl` / `disableRemoteControl`, and the menu bar (`setTrayItems`, `onTrayRefresh`, `openInMain`, `hideMenubar`), notification, menu-command and desktop-settings members (below), and `setPacks` |
 | `src/browserHost/` | the agent's browser on this Mac: `profile.js` the tabs' session, `host.js` the tabs, `view.js` the tab drawn in the main window, `gate.js` the DevTools gate the engine attaches to, `record.js` where it is, `googleSignin.js` Google's sign-in in the person's Chrome, `index.js` the wiring and the bridge's channels (below) |
 | `src/ports.js`, `src/poll.js` | loopback ports and waits on a monotonic clock, shared by the bundled stack and the browser host (outside `src/stack/`, which the hosted edition does not ship) |
 | `src/remoteControl.js` | remote control of this Mac: the helper's login item, its folder, and the confirmation before a pairing (below) |
@@ -207,6 +207,7 @@ edition's output directory and refuses a parent holding several.
 | `src/desktopSettings.js` | the desktop settings' shape, validation, merge and what each platform supports. **Pure** |
 | `src/desktopSettingsService.js` | the live settings: a patch applied and broadcast, `onChange` for each feature that acts on one, and their IPC |
 | `src/commands.js` | menu commands: what the main window's page declared, enabling the menu by it, and delivering one to it |
+| `src/packItems.js` | which menu items lead to one pack's pages, and whether the packs the app offers keep them. **Pure** |
 | `src/attention.js` | the Dock badge and Dock menu, the Windows overlay dot and jump list task |
 | `src/shortcut.js` | the global shortcut that toggles the panel |
 | `src/lifecycle.js` | quitting and what closing the last of the user's windows means (below) |
@@ -613,6 +614,17 @@ a key that does nothing. A new document declares afresh. `open { path }` is the 
 the shell loads the path itself when the page does not take it. With no main window every
 command is enabled and opens one, then waits for its page to declare the command.
 
+**A pack's items follow the server.** Go › Market and Orders, Market Glance in the menus
+and the Dock menu, and the icon menu's lines and finance panel sections belong to the
+finance pack (`PACK_ITEMS` in `packItems.js`), and show only while the app offers it. The
+main window's page and the menu bar's say which packs they offer once the server's
+features have answered (`setPacks`); the answer counts only for the app origin that gave
+it, so a switch to another server shows every item again until its page says. Until then,
+and with a page too old to say, every item shows, as a server from before packs ran them
+all. An answer that keeps the same items rebuilds nothing. Hidden, not greyed: greyed
+already means a page that has not declared the command yet. The settings keep a hidden
+section or line, so a server that runs the pack again shows the user's choice.
+
 **Desktop settings** (`desktop` in the store; shape and validation in `desktopSettings.js`)
 are edited from the app's Settings and kept here, because the shell is what acts on each.
 Read back field by field like every other key, so one bad value in a hand-edited file
@@ -725,8 +737,8 @@ as `extraResources`, at `Resources/backend/`:
 | | |
 |---|---|
 | `python/` | python-build-standalone through `uv python install`, relocatable, with the locked dependencies installed into the prefix from `uv export --frozen --no-dev`. Not a venv: those record the absolute path they were made at |
-| `app/` | the backend's source and everything it reads from its tree, from `git ls-files`, so an overlay or a `.env` cannot come along |
-| `web/` | `web/` built with `VITE_HOST_MODE=oss` and no API base, served by the backend itself through `LANGALPHA_WEB_DIST`, so API and app are one origin |
+| `app/` | the backend's source and everything it reads from its tree, with each folder `config.yaml`'s `pack_roots` names, from `git ls-files`, so an overlay or a `.env` cannot come along |
+| `web/` | `web/` built with `VITE_HOST_MODE=oss`, no API base, and the packs the staged backend runs (its `config.yaml`'s `packs` as `VITE_PACKS`, whatever the builder's `web/.env` says), served by the backend itself through `LANGALPHA_WEB_DIST`, so API and app are one origin |
 | `pg/` | Postgres 18 from zonky's embedded-postgres-binaries on Maven Central, pinned by SHA-256. Its macOS archives are EnterpriseDB's own signed builds, thinned here to one architecture |
 | `valkey/` | built from the pinned source tag, since the project publishes no macOS binaries |
 
@@ -767,17 +779,19 @@ stack is up.
 - **The encryption key is generated once** into a 0600 file and never replaced, with a
   damaged file reported rather than regenerated: a new key would make every saved provider
   key unreadable.
-- **Migrations run on every launch.** Some of them commit outside the run's transaction
-  (`autocommit_block`), so a failure partway cannot roll back. When a tree's migrations
-  differ from the last set that ran (`migrationsDigest`), the data folder is copied first,
-  by clone where the filesystem can, and a failure puts it back and says so. A launch that
-  finds that copy still there knows an upgrade was cut off and restores it before anything
-  else.
+- **Migrations run on every launch**, the base's chain and then each pack's
+  (`python -m src.packs.migrate upgrade`). Some of them commit outside the run's
+  transaction (`autocommit_block`), so a failure partway cannot roll back. When a tree's
+  migrations, a pack's included, differ from the last set that ran (`migrationsDigest`),
+  the data folder is copied first, by clone where the filesystem can, and a failure puts
+  it back and says so. A launch that finds that copy still there knows an upgrade was cut
+  off and restores it before anything else.
 - **Data a newer release migrated is refused** before any migration runs, with nothing
-  changed: the database's `alembic_version` names a revision this tree's migrations do not
-  have (`REVISION_CHECK` in `stack/plan.js`). Otherwise an older app opened on that data
-  fails partway through `alembic upgrade` with "Can't locate revision". Checked only when the
-  migrations changed since the last run, or for a database the app does not manage.
+  changed: the base's or a pack's version table names a revision this tree's chains do
+  not have (the runner's `unknown`, exit 3; `REVISION_CHECK_ARGS` in `stack/plan.js`).
+  Otherwise an older app opened on that data fails partway through the upgrade with
+  "Can't locate revision". Checked only when the migrations changed since the last run,
+  or for a database the app does not manage.
 - **Another Postgres major's data folder is refused**, off `PG_VERSION`, before anything
   touches it. There is no upgrade path yet: moving the bundle to a new major needs one, and
   until it has one such a build cannot open an existing install's data.

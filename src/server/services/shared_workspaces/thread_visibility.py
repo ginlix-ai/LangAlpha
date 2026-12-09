@@ -17,7 +17,7 @@ from src.server.database.conversation import thread_reach
 from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.shared_workspaces.access import thread_access
-from src.server.services.thread_lifecycle_feed import (
+from src.server.ports.thread_lifecycle_feed import (
     EVENT_VERSION,
     VISIBILITY_EVENT,
     publish_user_event,

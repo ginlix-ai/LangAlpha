@@ -1,6 +1,6 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../lib/queryKeys';
-import { getFeatures, setFeatureOverride } from '../api/features';
+import { getFeatures, setFeatureOverride, type FeaturesResponse } from '../api/features';
 import type { FeatureState } from '../types/api';
 import type { ClaudeCodeSetup } from '../api/model';
 
@@ -17,8 +17,10 @@ export const featuresQuery = queryOptions({
   staleTime: FEATURES_STALE_TIME_MS,
 });
 
+const selectFeatures = (envelope: FeaturesResponse) => envelope.features;
+
 export function useFeatures() {
-  return useQuery(featuresQuery);
+  return useQuery({ ...featuresQuery, select: selectFeatures });
 }
 
 /** Whether a flag is on in a read of the flags; no read yet means off. */
@@ -47,7 +49,8 @@ export function useSetFeatureOverride() {
     mutationFn: ({ key, enabled }: { key: string; enabled: boolean | null }) =>
       setFeatureOverride(key, enabled),
     onSuccess: (features: FeatureState[], { key, enabled }) => {
-      queryClient.setQueryData(queryKeys.features.list(), features);
+      // The override's answer carries the flags alone; the packs stay as read.
+      queryClient.setQueryData<FeaturesResponse>(featuresQuery.queryKey, (envelope) => ({ ...envelope, features }));
       // The setup answer says whether Claude Code is on; a reread that fails
       // must not leave it saying otherwise.
       if (key === 'claude_code_runtime' && enabled !== null) {

@@ -12,7 +12,7 @@ import pytest
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
 
-from tests.unit.ptc_agent.agent.prefix_stability import BINDING_BETA, Wire, anthropic_model, reply
+from tests.unit.harness.agent.prefix_stability import BINDING_BETA, Wire, anthropic_model, reply
 
 
 @pytest.mark.asyncio

@@ -49,10 +49,9 @@ from src.server.database.user_vault_secrets import (
     get_user_secret_names,
 )
 from src.server.database.workspace import get_workspace as db_get_workspace
-from src.server.services import activity
+from src.server.services import activity, connector_families
 from src.server.database.org_keys import org_key
 from src.server.services.activity import Action
-from src.server.services.brokerages import brokerage_names
 from src.server.services.computer_manager import MachineTarget
 from src.server.services.mcp_apply import (
     schedule_proactive_apply,
@@ -225,7 +224,7 @@ def _effective_server(
         origin=origin,
         transport=srv.transport,
         enabled=entry.state is State.ACTIVE,
-        editable=user_row and srv.name not in brokerage_names(),
+        editable=user_row and connector_families.preset(srv.name) is None,
         status=status,
         error=error,
         tool_count=len(tools),
@@ -243,8 +242,10 @@ def _effective_server(
         discovery_uses_secrets=bool(getattr(srv, "discovery_uses_secrets", False)),
         command=srv.command,
         args=list(srv.args or []),
-        # An organization connector's address is the relay's to dial.
-        url=None if origin is Origin.ORG else srv.url,
+        # An organization connector's address, and a relayed built-in's, is
+        # the relay's to dial; the latter may be on the deployment's own
+        # network, which is none of a user's business.
+        url=None if origin is Origin.ORG or (origin is Origin.BUILTIN and srv.relay) else srv.url,
         config_version=config_version,
     )
 
@@ -254,9 +255,9 @@ def _effective_server(
 async def list_servers(workspace_id: str, user_id: CurrentUserId) -> EffectiveServerList:
     workspace = await _require_owned_workspace(workspace_id, user_id)
 
-    from src.server.app import setup
+    from src.server import runtime
 
-    base_config = setup.agent_config
+    base_config = runtime.agent_config
     if base_config is None:
         # Startup race: report an empty effective set rather than 500.
         return EffectiveServerList(
@@ -640,10 +641,10 @@ async def discover_server(
 ) -> dict:
     workspace = await _require_owned_workspace(workspace_id, user_id)
 
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.mcp_discovery import discover_and_cache
 
-    base_config = setup.agent_config
+    base_config = runtime.agent_config
     if base_config is None:
         raise HTTPException(status_code=503, detail="Agent config not ready")
 
@@ -796,9 +797,9 @@ async def _sync_sandbox_grants_now(workspace_id: str, user_id: str) -> None:
     read from the same ``grant_scope``: narrowing it to the directly bound
     servers would retire the grants the sandbox wrappers dial through.
     """
-    from src.server.app import setup
+    from src.server import runtime
 
-    base_config = setup.agent_config
+    base_config = runtime.agent_config
     if base_config is None:
         return
     from src.server.services.egress.grant_resync import sync_grants_until_current

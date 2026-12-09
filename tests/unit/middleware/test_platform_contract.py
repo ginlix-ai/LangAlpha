@@ -22,7 +22,7 @@ from langchain.agents.middleware.types import ModelRequest
 from langchain_anthropic.chat_models import ChatAnthropic
 from langchain_core.messages import HumanMessage
 
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.runtime_context import (
     KNOWN_SURFACES,
     Surface,
     RowCarrierMiddleware,
@@ -162,7 +162,7 @@ def _rules(
     symbol: str | None = None,
     level: str = "lean",
 ) -> str:
-    from ptc_agent.agent.prompts import guidance_template_vars, init_loader
+    from harness.agent.prompts import guidance_template_vars, init_loader
 
     return init_loader().render(
         "envelope/surface_rules.md.j2",

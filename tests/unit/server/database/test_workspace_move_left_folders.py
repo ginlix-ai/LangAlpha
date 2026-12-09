@@ -19,7 +19,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.server.database.ssh_tunnels import computer_tunnel_not_live_sql
 from src.server.database.workspace_move import (
+    LEFT_FOLDER_RETRY_MAX_S,
     LEFT_FOLDER_RETRY_S,
     claim_folders_left_in_place,
     left_folder_taken,
@@ -96,21 +98,38 @@ async def test_a_row_tried_lately_waits_out_the_retry_then_goes_behind_untried_o
     where = _inner_where(conn.sql)
     assert (
         "AND ( m.left_folder_tried_at IS NULL"
-        " OR m.left_folder_tried_at < NOW() - make_interval(secs => %(retry_s)s) )"
+        " OR m.left_folder_tried_at < NOW() - make_interval(secs => LEAST("
     ) in where
     assert conn.params["retry_s"] == LEFT_FOLDER_RETRY_S
     assert "ORDER BY m.left_folder_tried_at NULLS FIRST, m.finished_at LIMIT" in conn.sql
 
 
 @pytest.mark.asyncio
-async def test_only_a_gone_source_or_one_running_on_a_reachable_host_is_due():
-    """A gone source costs no dial; a host the provider reports unavailable
-    would only time out."""
+async def test_the_wait_after_a_try_grows_with_how_long_the_folder_was_left():
+    """A machine the server dials directly gives no sign it is back, so a
+    folder left on one that stays dark is tried a few times a day, not every
+    window: a quarter of its age at the try, from the window to the cap."""
     _, conn = await _claim()
 
     assert (
+        "make_interval(secs => LEAST( %(retry_max_s)s, GREATEST(%(retry_s)s,"
+        " EXTRACT(EPOCH FROM m.left_folder_tried_at - m.finished_at) / 4)))"
+    ) in _inner_where(conn.sql)
+    assert conn.params["retry_max_s"] == LEFT_FOLDER_RETRY_MAX_S == 6 * 60 * 60
+
+
+@pytest.mark.asyncio
+async def test_only_a_gone_source_or_one_running_on_a_reachable_host_is_due():
+    """A gone source costs no dial; a host the provider reports unavailable,
+    or a machine whose tunnel is not live, would only fail. The folder is
+    never released for that: its name stays held until the machine is back."""
+    _, conn = await _claim()
+
+    tunnel = " ".join(computer_tunnel_not_live_sql("m.source_computer_id::text").split())
+    assert (
         "AND ( c.computer_id IS NULL OR c.status = 'deleted'"
-        " OR (c.status = 'running' AND c.host_unavailable_since IS NULL) )"
+        " OR (c.status = 'running' AND c.host_unavailable_since IS NULL"
+        f" AND NOT {tunnel}) )"
     ) in _inner_where(conn.sql)
     assert "AND m.phase = 'done'" in _inner_where(conn.sql)
 
@@ -156,3 +175,18 @@ async def test_a_name_held_by_any_spelling_folding_alike_is_taken(folder, held, 
     # Every name a workspace row holds, a staged row's landings included, and
     # none of the move holds, the sweep's own among them.
     names.assert_awaited_once_with(SOURCE, conn=conn, left_by_moves=False)
+
+
+def test_a_tunnel_not_live_is_one_down_or_paired_elsewhere_judged_once_the_gateway_settles():
+    """A machine paired again past its tunnel is not down to a turn, which
+    tells its owner to reconnect it, but a background dial there fails all
+    the same, so the passes that leave such machines out leave that one too."""
+    from src.server.database import ssh_tunnels
+
+    sql = computer_tunnel_not_live_sql("m.source_computer_id::text")
+
+    assert sql == ssh_tunnels._tunnel_judged_sql(
+        "m.source_computer_id::text", ssh_tunnels._LIVE
+    )
+    assert ssh_tunnels._GATEWAY_SETTLED in sql
+    assert ssh_tunnels._PAIRED_ELSEWHERE not in sql

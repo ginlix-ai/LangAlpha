@@ -20,8 +20,8 @@ from types import SimpleNamespace
 import pytest
 from claude_agent_sdk import ClaudeAgentOptions
 
-from ptc_agent.agent.claude_code.machine_token import TOKEN_FD_ENV
-from ptc_agent.agent.claude_code.machine_token import (
+from harness.agent.claude_code.machine_token import TOKEN_FD_ENV
+from harness.agent.claude_code.machine_token import (
     STREAM_BOOT,
     discard_staged_token,
     machine_state,
@@ -29,11 +29,11 @@ from ptc_agent.agent.claude_code.machine_token import (
     remove_machine_token,
     stage_machine_token,
 )
-from ptc_agent.agent.claude_code.ssh_launcher import SSHLauncher
-from ptc_agent.core.sandbox.providers._ssh_transport import Link, Machine
+from harness.agent.claude_code.ssh_launcher import SSHLauncher
+from harness.core.sandbox.providers._ssh_transport import Link, Machine
 from src.llms.claude_code import ClaudeTurnFailed
 from tests.integration.claude_code.test_ssh_launcher import launcher_finds
-from tests.unit.ptc_agent.agent.claude_code.local_link import LocalConn, LocalProcess
+from tests.unit.harness.agent.claude_code.local_link import LocalConn, LocalProcess
 
 pytestmark = [pytest.mark.integration, pytest.mark.provider_docker, pytest.mark.enable_socket]
 

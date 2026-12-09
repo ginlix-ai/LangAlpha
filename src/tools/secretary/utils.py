@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from ptc_agent.core.sandbox.providers import MACHINE_KINDS
+from harness.core.sandbox.providers import MACHINE_KINDS
 
 
 def spoken_computer_name(name: str | None) -> str:

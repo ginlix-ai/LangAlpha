@@ -1,5 +1,5 @@
 """Writing the brief a thread hands Claude Code when it moves there from
-another model (``ptc_agent.agent.middleware.compaction.brief``).
+another model (``harness.agent.middleware.compaction.brief``).
 
 The model the thread was on writes it where it reads the thread cheaply
 (``CompactionMiddleware._reads_cheaply``), else the compaction model; when
@@ -23,8 +23,8 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.middleware.compaction import WriteBrief
-from ptc_agent.agent.middleware.compaction.brief import (
+from harness.agent.middleware.compaction import WriteBrief
+from harness.agent.middleware.compaction.brief import (
     BRIEF_KEY,
     HandOffBrief,
     brief_due,
@@ -78,7 +78,7 @@ async def _brief_between_turns(
     """Write the thread's brief under the fence and keep it in the checkpoint
     for the turn to read; ``started`` is True once the fence is held."""
     from src.server.handlers.thread_maintenance import _hold_thread_mutation
-    from ptc_agent.core.sandbox.attach_only import SandboxNotRunning, attach_only
+    from harness.core.sandbox.attach_only import SandboxNotRunning, attach_only
 
     try:
         with attach_only():
@@ -166,7 +166,7 @@ async def brief_for_turn(
     server's digest. The turn keeps what it is handed, so a retry of it, and
     a regenerate or an edit just after it (``brief_kept_at_head``), reads it
     rather than pay for it again."""
-    from ptc_agent.agent.graph import build_ptc_graph_with_session
+    from src.server.services.agent_build import build_agent_graph_with_session
     from src.server.database.conversation import get_thread_auth_meta
     from src.server.handlers.thread_maintenance import ThreadAgent, _resolver
 
@@ -177,7 +177,7 @@ async def brief_for_turn(
             resolve = await _resolver(user_id, thread_id, meta, route, inputs.identity)
             async for writer in _writers(thread_id, resolve, reader):
                 try:
-                    built = await build_ptc_graph_with_session(
+                    built = await build_agent_graph_with_session(
                         session=session, config=writer.config, checkpointer=get_checkpointer(),
                         **inputs.build_kwargs(),
                     )

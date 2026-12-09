@@ -4,7 +4,7 @@ import { en } from 'zod/locales';
 /**
  * Client-side validation for user-configured MCP servers — a mirror of the
  * backend Pydantic validators in `src/server/models/mcp_server.py` and the
- * SSRF/secret policy in `src/ptc_agent/core/mcp_sanitize.py`. Keep the two in
+ * SSRF/secret policy in `src/harness/core/mcp_sanitize.py`. Keep the two in
  * sync: the backend is authoritative (it re-validates everything), but matching
  * here gives instant feedback and avoids round-tripping obviously-bad input.
  *

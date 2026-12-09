@@ -9,19 +9,34 @@ from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Set, Tuple
 
-from ptc_agent.core.mcp_composite import builtin_registry_of
-from ptc_agent.core.mcp_registry import get_global_registry
-from ptc_agent.core.sandbox.browser_runtime.protocol import Choices
-from ptc_agent.core.sandbox.providers import provider_class
-from ptc_agent.core.sandbox.runtime import SandboxProvider
-from ptc_agent.core.session import Session
+from harness.core.mcp_composite import builtin_registry_of
+from harness.core.mcp_registry import get_global_registry
+from harness.core.sandbox.browser_runtime.protocol import Choices
+from harness.core.sandbox.providers import provider_class
+from harness.core.sandbox.runtime import SandboxProvider
+from harness.core.session import Session
+from src.server.database.sql_fences import StartClaim
 from src.server.services import browser_settings
 from src.server.services.livefs.drive_mount import DriveRuns
 from src.server.services.livefs.tracker import MountTracker
+from src.server.services.turn_profile import NOTHING
 
 if TYPE_CHECKING:
     from src.server.services.computer_manager._bringup import BringUp
-    from src.server.services.trading_rule import TradingRule
+
+
+def builtin_without(registry: Any, hidden: frozenset[str] = frozenset()) -> Any:
+    """The built-in registry less ``hidden`` and less every built-in with an
+    audience: what a workspace is given when no resolve of its own stands
+    behind its view, which cannot say whom an audience admits. The registry
+    itself when there is nothing to leave out."""
+    from harness.core.mcp_registry import build_composite_registry
+    from src.server.services.mcp_audience import audience_limited
+
+    names = frozenset(hidden) | audience_limited()
+    if registry is None or not names:
+        return registry
+    return build_composite_registry(registry, [], {}, names)
 
 
 # This cache stores which projects this process has already materialised on a
@@ -49,35 +64,6 @@ as you work. The system prompt has full guidelines on what to maintain.
 
 ## Deliverables
 """
-
-
-class WorkspaceNotOnComputer(ValueError):
-    """Nothing below the edge resolve has a second addressing mode to fall back to.
-
-    Reachable for a Home that was never bound, and for a row that
-    disappeared between two reads."""
-
-    def __init__(self, workspace_id: str):
-        self.workspace_id = workspace_id
-        super().__init__(
-            f"Workspace {workspace_id} is not on a computer, so it has no "
-            "sandbox lifecycle"
-        )
-
-
-class WorkspaceNotFound(ValueError):
-    """The workspace is deleted, or is not on the computer the caller named.
-
-    A ValueError, as a route answers any not found, and a type of its own so
-    a caller that expects another request to have deleted it can tell that
-    from every other refusal a delete raises as a ValueError."""
-
-    def __init__(self, workspace_id: str, *, computer_id: Optional[str] = None):
-        self.workspace_id = workspace_id
-        super().__init__(
-            f"Workspace {workspace_id} not found"
-            + (f" on computer {computer_id}" if computer_id else "")
-        )
 
 
 def row_facts(row: Mapping[str, Any]) -> Dict[str, Any]:
@@ -127,6 +113,9 @@ class ComputerBinding:
     #: The folder layout the machine's last sync reported; None until one has.
     layout_version: Optional[int] = None
     toolset_version: Optional[str] = None
+    #: The start claim this caller holds on the machine's row, which the
+    #: start's own writes fence on; None for a caller that holds none.
+    start_claim: Optional[StartClaim] = None
 
     def with_row(self, row: Mapping[str, Any]) -> "ComputerBinding":
         """This binding with what *row*, a fresher read of the computer, says
@@ -196,10 +185,10 @@ class WorkspaceToolView:
     mcp_config_version: Optional[int]
     mcp_servers: tuple[Any, ...] = ()
     mcp_settled_servers: frozenset[str] = frozenset()
-    # Off the same resolve as the direct tools but not out of them: a server
-    # whose tools no snapshot or grant lets bind still has the settings the
-    # rule describes.
-    trading_rule: Optional["TradingRule"] = None
+    # What the running packs add to the turn's profile, off the same resolve
+    # as the direct tools but not out of them: a server whose tools no
+    # snapshot or grant lets bind still has the settings it describes.
+    turn_profile: Mapping[str, Any] = field(default_factory=lambda: NOTHING)
     #: The organization's connector list this view was resolved from
     #: (``ResolvedMCP.org_digest``); "" when it lists none.
     org_digest: str = ""
@@ -219,7 +208,7 @@ class WorkspaceToolView:
             mcp_settled_servers=frozenset(
                 getattr(session, "mcp_settled_servers", ()) or ()
             ),
-            trading_rule=getattr(session, "trading_rule", None),
+            turn_profile=getattr(session, "turn_profile", None) or NOTHING,
         )
 
     def builtins_superseded(self) -> bool:
@@ -232,18 +221,34 @@ class WorkspaceToolView:
         return current is not None and builtin_registry_of(self.mcp_registry) is not current
 
     @classmethod
-    def builtin_only(cls, workspace_id: str, session: Session) -> "WorkspaceToolView":
+    def builtin_only(
+        cls, workspace_id: str, session: Session, owner_id: str | None = None
+    ) -> "WorkspaceToolView":
         """What a project gets when its own composite never installed: the
-        built-in servers and no directly bound tools, never a sibling's set."""
+        built-in servers and no directly bound tools, never a sibling's set.
+        Without those its audiences leave out (``builtin_without``), and,
+        unless ``owner_id`` (the computer's owner, None when this worker has
+        not resolved for it) is a person, without those a shared workspace's
+        holder goes without, as its resolve would leave them out."""
+        from src.server.database.shared_workspaces import is_holder
+        from src.server.services.mcp_audience import audience_limited
+        from src.server.services.shared_workspaces.holder import withheld_from_holder
+
+        servers = tuple(getattr(session, "_pristine_mcp_servers", ()) or ())
+        hidden = audience_limited()
+        if owner_id is None or is_holder(owner_id):
+            hidden |= frozenset(s.name for s in servers if withheld_from_holder(s))
         return cls(
             workspace_id=workspace_id,
             session=session,
-            mcp_registry=session._builtin_mcp_registry or session.mcp_registry,
+            mcp_registry=builtin_without(
+                session._builtin_mcp_registry or session.mcp_registry, hidden
+            ),
             mcp_tool_summary=None,
             direct_mcp_tools=MappingProxyType({}),
             egress_binding=None,
             mcp_config_version=None,
-            mcp_servers=tuple(getattr(session, "_pristine_mcp_servers", ()) or ()),
+            mcp_servers=tuple(s for s in servers if s.name not in hidden),
             mcp_settled_servers=frozenset(),
         )
 
@@ -275,15 +280,18 @@ class MachineState:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     session: Optional[Session] = None
     meta: Optional[SessionMetadata] = None
+    # Whom the machine's workspaces resolve their servers for, as the last
+    # resolve here named them; a view no resolve stands behind reads it.
+    owner_id: Optional[str] = None
     # Which folder holds the machine's root files; see _layout_root_owner_dir.
     # A machine's root owner never changes, so one read per machine per process
     # is enough. root_owner_read distinguishes "read, has none" from "unread",
     # which keeps a failed read out of the cache.
     root_owner_dir: Optional[str] = None
     root_owner_read: bool = False
-    # This worker owns an unpromoted lazy start: it promotes on success and
-    # reverts on failure, so no other path may retire or reap the row.
-    pending_lazy_sync: bool = False
+    # The claim of the unpromoted lazy start this worker owns, which its
+    # Phase 2 fences on in whichever acquire runs it; see pending_lazy_sync.
+    lazy_start_claim: Optional[StartClaim] = None
     # Elevated tier seen at restart; Phase 2 rechecks the entitlement without an
     # extra read for standard-tier machines.
     pending_tier_recheck: bool = False
@@ -325,6 +333,12 @@ class MachineState:
     # path, with no deadline, for the rest of the session.
     catch_up_cut: bool = False
 
+    @property
+    def pending_lazy_sync(self) -> bool:
+        """This worker owns an unpromoted lazy start: it promotes on success
+        and reverts on failure, so no other path may retire or reap the row."""
+        return self.lazy_start_claim is not None
+
     def forget_session(self) -> None:
         """Drop everything the session owned, keeping the lock its caller may hold.
 
@@ -333,7 +347,7 @@ class MachineState:
         and run alongside."""
         self.session = None
         self.meta = None
-        self.pending_lazy_sync = False
+        self.lazy_start_claim = None
         self.pending_tier_recheck = False
         self.resolve_superseded.clear()
         self.phase2_event = None

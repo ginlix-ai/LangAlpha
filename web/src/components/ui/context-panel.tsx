@@ -110,7 +110,7 @@ function CountedPanel({ tokenUsage, threadId, note }: {
   const { t } = useTranslation();
   const locale = useLocale();
   const breakdown = useContextBreakdown(threadId);
-  const { totalInput, totalOutput, totalCached, lastInput, lastCached, total, threshold, contextLimit } = tokenUsage;
+  const { lastInput, lastCached, total, threshold, contextLimit } = tokenUsage;
   // Since a compaction the window is unknown until the next call, and a
   // breakdown of it would read the conversation from that unknown total.
   const compacted = !!tokenUsage.compacted;
@@ -122,7 +122,6 @@ function CountedPanel({ tokenUsage, threadId, note }: {
   const counting = !compacted && breakdown.isPending && breakdown.fetchStatus !== 'idle';
   const stopped = !compacted && breakdown.data?.reason === 'computer_stopped';
 
-  const threadRate = hitRate(totalCached, totalInput);
   const lastRate = hitRate(lastCached, lastInput);
 
   return (
@@ -178,33 +177,23 @@ function CountedPanel({ tokenUsage, threadId, note }: {
         ) : null}
       </SwapCell>
 
-      <div className="mt-3 flex items-baseline justify-between gap-3 rounded-lg border border-(--color-border-muted) px-2.5 py-2">
-        <span className="text-(--color-text-secondary)">{t('chat.contextPanel.compactAt')}</span>
-        <span className="flex-none">
-          <span className="font-medium">{compactNumber(threshold, locale)}</span>
-          {contextLimit !== null && (
-            <span className="text-(--color-text-tertiary)"> / {compactNumber(contextLimit, locale)}</span>
-          )}
-        </span>
-      </div>
-
-      <div className="mt-3 border-t border-(--color-border-muted) pt-2.5 text-(--color-text-tertiary)">
-        <div className="mb-1 text-[0.6875rem] font-medium">{t('chat.contextPanel.thread')}</div>
-        <dl className="flex flex-col gap-1">
-          <Row label={t('chat.contextPanel.input')}>{compactNumber(totalInput, locale)}</Row>
-          <Row label={t('chat.contextPanel.output')}>{compactNumber(totalOutput, locale)}</Row>
-          {(threadRate !== null || lastRate !== null) && (
-            <Row label={t('chat.contextPanel.cacheHitRate')}>
-              {lastRate !== null && (
-                <span className="text-(--color-text-quaternary)">
-                  {t('chat.contextPanel.lastCall', { percent: percent(lastRate, locale) })}
-                </span>
-              )}
-              {threadRate !== null && <span>{percent(threadRate, locale)}</span>}
-            </Row>
-          )}
-        </dl>
-      </div>
+      {/* The window's own figures. What the thread has used over all its
+          runs, and what it cost, is the usage panel's under the composer. */}
+      <dl className="mt-3 flex flex-col gap-1 rounded-lg border border-(--color-border-muted) px-2.5 py-2">
+        <Row label={t('chat.contextPanel.compactAt')}>
+          <span>
+            <span className="font-medium">{compactNumber(threshold, locale)}</span>
+            {contextLimit !== null && (
+              <span className="text-(--color-text-tertiary)"> / {compactNumber(contextLimit, locale)}</span>
+            )}
+          </span>
+        </Row>
+        {lastRate !== null && !compacted && (
+          <Row label={t('chat.contextPanel.lastCached')}>
+            <span className="font-medium">{percent(lastRate, locale)}</span>
+          </Row>
+        )}
+      </dl>
     </>
   );
 }
@@ -212,7 +201,7 @@ function CountedPanel({ tokenUsage, threadId, note }: {
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-3">
-      <dt className="min-w-0 truncate">{label}</dt>
+      <dt className="min-w-0 truncate text-(--color-text-secondary)">{label}</dt>
       <dd className="flex flex-none items-baseline gap-2">{children}</dd>
     </div>
   );

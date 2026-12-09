@@ -18,8 +18,8 @@ from typing import Any
 import pytest
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.order_governance import RECEIPT_KEY, Settled
-from src.server.database.order_attempts import CONFIRM_TOKEN_KEY
+from src.packs.finance.order_governance import RECEIPT_KEY, Settled
+from src.packs.finance.database.order_attempts import CONFIRM_TOKEN_KEY
 from src.server.models.orders import attempt_row_to_response, receipt_from_attempt
 from src.server.services.brokerage_orders import BrokerOrder, OrderOutcome, adapter_for
 from src.server.services.brokerage_orders.models import TERMINAL_STATUSES
@@ -153,10 +153,12 @@ def _replayed(row: dict[str, Any]) -> dict:
     return receipt_from_attempt(attempt_row_to_response(row))[RECEIPT_KEY]
 
 
-async def _complete(monkeypatch, row: dict[str, Any], result: ToolMessage) -> dict:
+async def _complete(
+    monkeypatch, row: dict[str, Any], result: ToolMessage, declined: tuple[str, ...] = ()
+) -> dict:
     _fake_db(monkeypatch, row)
     ledger = OrderAttemptLedger(user_id="u1", thread_id="t1")
-    fragment = (await ledger.complete(row["attempt_id"], result)).receipt
+    fragment = (await ledger.complete(row["attempt_id"], result, declined)).receipt
     assert fragment is not None
     # The client routes an artifact to its card by ``type``, like every other.
     assert fragment["type"] == RECEIPT_KEY
@@ -255,6 +257,35 @@ async def test_a_transport_error_after_dispatch_receipts_as_unknown(monkeypatch)
     assert receipt["outcome"]["status"] == "unknown"
     assert receipt["outcome"]["failure"]["kind"] == "transport"
     assert receipt["outcome"]["completed_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_failure_after_a_declined_question_receipts_as_refused(monkeypatch):
+    """A vendor told no runs nothing; filed as unknown, the sweep could match
+    the row to an order the user placed themselves."""
+    receipt = await _complete(
+        monkeypatch,
+        _row(dispatched_at=datetime(2026, 9, 9, 12, 0, 0, tzinfo=UTC)),
+        ToolMessage(content="Error: user declined", tool_call_id="call-1", status="error"),
+        declined=("Order price is far from market, continue?",),
+    )
+
+    assert receipt["outcome"]["status"] == "refused"
+    failure = receipt["outcome"]["failure"]
+    assert failure["code"] == "vendor_question_declined"
+    assert "far from market" in failure["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_placement_after_a_declined_question_is_the_vendors_word(monkeypatch):
+    receipt = await _complete(
+        monkeypatch,
+        _row(dispatched_at=datetime(2026, 9, 9, 12, 0, 0, tzinfo=UTC)),
+        ToolMessage(content=PLACED, tool_call_id="call-1"),
+        declined=("Also enable notifications?",),
+    )
+
+    assert receipt["outcome"]["status"] == "submitted"
 
 
 @pytest.mark.asyncio

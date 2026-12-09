@@ -44,6 +44,7 @@ from src.server.database.sql_fences import (
     move_stale,
     takes_a_workspace_sql,
 )
+from src.server.database.ssh_tunnels import computer_tunnel_not_live_sql
 from src.server.database.workspace import (
     SANDBOX_STAMP_KEYS,
     WorkspaceDirNameTaken,
@@ -94,8 +95,11 @@ _NOT_LAPSED = f"NOT (phase = ANY(%(early)s) AND {move_stale()})"
 #: its owner brought, the folder is theirs and is never removed.
 LEFTOVERS_KEEP_DAYS = 7
 #: How long a folder a move from the backup left waits after a try before the
-#: sweep claims it again.
+#: sweep claims it again, at the least.
 LEFT_FOLDER_RETRY_S = 15 * 60
+#: The longest it waits: the wait after a try is a quarter of how long the
+#: folder had been left by then, between the two.
+LEFT_FOLDER_RETRY_MAX_S = 6 * 60 * 60
 
 
 class MoveRefused(Exception):
@@ -990,13 +994,20 @@ async def claim_folders_left_in_place(limit: int = 1) -> List[Dict[str, Any]]:
     ``set_left_folder_aside`` records it moved aside, or its computer went.
     Setting one aside dials its owner's machine, which may not answer, so the
     claim stamps the row and it is due again only ``LEFT_FOLDER_RETRY_S``
-    later: one worker tries it per window, and a row that never clears goes
-    behind those untried. One at a time by default, so the window starts when
-    the row's try does.
+    later, longer the longer the folder has been left, up to
+    ``LEFT_FOLDER_RETRY_MAX_S``: one worker tries it per window, and a row that
+    never clears goes behind those untried. One at a time by default, so the
+    window starts when the row's try does.
+
+    Never given up by releasing the name, which would let a workspace given it
+    later take the stale copy the folder's sync marker vouches for. A machine
+    whose tunnel is not live is not claimed at all, since a dial there only
+    fails; the row is due on the first pass after it connects again. One the
+    server dials directly gives no such sign, so its tries only thin out.
     """
     async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
-            """
+            f"""
             UPDATE workspace_moves claimed
             SET left_folder_tried_at = NOW()
             FROM (
@@ -1008,11 +1019,14 @@ async def claim_folders_left_in_place(limit: int = 1) -> List[Dict[str, Any]]:
                   AND m.phase = 'done'
                   AND (
                       c.computer_id IS NULL OR c.status = 'deleted'
-                      OR (c.status = 'running' AND c.host_unavailable_since IS NULL)
+                      OR (c.status = 'running' AND c.host_unavailable_since IS NULL
+                          AND NOT {computer_tunnel_not_live_sql("m.source_computer_id::text")})
                   )
                   AND (
                       m.left_folder_tried_at IS NULL
-                      OR m.left_folder_tried_at < NOW() - make_interval(secs => %(retry_s)s)
+                      OR m.left_folder_tried_at < NOW() - make_interval(secs => LEAST(
+                          %(retry_max_s)s, GREATEST(%(retry_s)s, EXTRACT(EPOCH FROM
+                              m.left_folder_tried_at - m.finished_at) / 4)))
                   )
                 ORDER BY m.left_folder_tried_at NULLS FIRST, m.finished_at
                 LIMIT %(limit)s
@@ -1022,7 +1036,11 @@ async def claim_folders_left_in_place(limit: int = 1) -> List[Dict[str, Any]]:
             RETURNING claimed.move_id, claimed.source_computer_id, claimed.source_folder,
                 due.source_gone
             """,
-            {"retry_s": LEFT_FOLDER_RETRY_S, "limit": limit},
+            {
+                "retry_s": LEFT_FOLDER_RETRY_S,
+                "retry_max_s": LEFT_FOLDER_RETRY_MAX_S,
+                "limit": limit,
+            },
         )
         return [dict(row) for row in await cur.fetchall()]
 

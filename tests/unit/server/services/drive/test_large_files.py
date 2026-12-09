@@ -4,10 +4,11 @@ limits a deployment's storage sets."""
 import pytest
 
 from src.config.models import DriveConfig
-from src.server.services import drive
-from src.server.services.drive import Limits
+from src.server.services.drive import service as drive
+from src.server.services.drive.service import Limits
 from src.server.services.drive import content_bytes, uploads
 from src.server.services.drive.data_files import is_data_file
+from tests.unit.server.services.drive.conftest import personal
 
 MIB = 1024 * 1024
 
@@ -66,7 +67,7 @@ def _deployment(monkeypatch, *, store: bool, parts: bool, given: int | None = No
 
 
 async def _caps() -> tuple[int | None, int, int]:
-    bounds = await drive._limits("u1")
+    bounds = await drive.limits(personal("u1"))
     return bounds.max_space_bytes, bounds.max_file_bytes, bounds.max_request_bytes
 
 
@@ -96,7 +97,7 @@ async def test_without_a_store_the_database_limits_hold(monkeypatch):
 
 def test_the_refusal_names_the_limit_in_mb():
     bounds = Limits(max_space_bytes=None, max_entries=1, max_trash_bytes=None,
-                    max_file_bytes=5 * 1024 * MIB, max_request_bytes=50 * MIB)
+                    max_file_bytes=5 * 1024 * MIB, max_request_bytes=50 * MIB, allowance_bytes=None)
     with pytest.raises(drive.DriveError) as refused:
         bounds.too_large(5 * 1024 * MIB + 1)
     assert refused.value.message == "A file is at most 5120 MB"

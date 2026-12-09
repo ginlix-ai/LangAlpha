@@ -20,13 +20,13 @@ from e2b.sandbox_async.commands.command_handle import AsyncCommandHandle
 from packaging.version import Version
 from protobuf import Oneof
 
-from ptc_agent.core.sandbox.providers import _daytona_stream, _docker_stream, _e2b_stream, _streams
-from ptc_agent.core.sandbox.providers._daytona_stream import LineHoldback, LineReplay
-from ptc_agent.core.sandbox.providers._streams import PID_MARK, PidLine, pid_marked
-from ptc_agent.core.sandbox.providers.daytona_runtime import DaytonaRuntime
-from ptc_agent.core.sandbox.providers.docker import DockerRuntime
-from ptc_agent.core.sandbox.providers.e2b_runtime import E2BRuntime
-from ptc_agent.core.sandbox.runtime import ExecResult, StreamProcess
+from harness.core.sandbox.providers import _daytona_stream, _docker_stream, _e2b_stream, _streams
+from harness.core.sandbox.providers._daytona_stream import LineHoldback, LineReplay
+from harness.core.sandbox.providers._streams import PID_MARK, PidLine, pid_marked
+from harness.core.sandbox.providers.daytona_runtime import DaytonaRuntime
+from harness.core.sandbox.providers.docker import DockerRuntime
+from harness.core.sandbox.providers.e2b_runtime import E2BRuntime
+from harness.core.sandbox.runtime import ExecResult, StreamProcess
 
 MARK = f"{PID_MARK} 4242\n"
 
@@ -298,7 +298,7 @@ async def test_daytona_writes_whole_lines_in_order(no_reattach_delay):
     runtime, process = _daytona([[("err", MARK), None]])
     sent: list[str] = []
 
-    async def send(session_id, command_id, text):
+    async def send(session_id, command_id, text, **_):
         await asyncio.sleep(0.01 * (len(sent) % 3))
         sent.append(text)
 
@@ -334,7 +334,9 @@ async def test_daytona_holds_input_until_the_command_has_started(no_reattach_del
     process.send_session_command_input.assert_not_awaited()
     started.set()
     await asyncio.wait_for(write, 1)
-    process.send_session_command_input.assert_awaited_once_with(stream._session_id, "cmd", "hi\n")
+    process.send_session_command_input.assert_awaited_once_with(
+        stream._session_id, "cmd", "hi\n", request_timeout=30
+    )
     process.get_session_command.return_value = SimpleNamespace(exit_code=0)
     await stream.close()
 
@@ -475,7 +477,7 @@ async def test_a_cancelled_close_still_tears_down_once(no_reattach_delay):
     await stream.wait()
     gate = asyncio.Event()
 
-    async def delete(session_id):
+    async def delete(session_id, **_):
         await gate.wait()
 
     process.delete_session = AsyncMock(side_effect=delete)

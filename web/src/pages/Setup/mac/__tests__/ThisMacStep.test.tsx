@@ -44,7 +44,7 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => ({
   getHomeWorkspace: vi.fn(),
   startWorkspace: vi.fn(),
 }));
-vi.mock('@/pages/Dashboard/utils/api', () => ({ updateCurrentUser: vi.fn() }));
+vi.mock('@/api/user', () => ({ updateCurrentUser: vi.fn() }));
 vi.mock('@/pages/ThisMac/computerChoiceGate', () => ({ markAskedOnThisMac: vi.fn() }));
 const account = vi.hoisted(() => ({ userId: 'u1' }));
 vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: { user_id: account.userId }, isLoading: false, isError: false }) }));
@@ -60,7 +60,7 @@ vi.mock('@/pages/Setup/answers/flow', () => ({
 import {
   createComputer, createSshPairing, getComputerProviders, getComputers, getHomeWorkspace, getSshPairing, startWorkspace,
 } from '@/pages/ChatAgent/utils/api';
-import { updateCurrentUser } from '@/pages/Dashboard/utils/api';
+import { updateCurrentUser } from '@/api/user';
 import { markAskedOnThisMac } from '@/pages/ThisMac/computerChoiceGate';
 import ThisMacStep from '../ThisMacStep';
 

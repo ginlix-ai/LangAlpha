@@ -815,14 +815,18 @@ def _substituted(value: Any) -> Any:
 def _agent_config() -> Any:
     # Searched and substituted as the runtime does, so this is the document the
     # resolver read; restated, since a migration runs without the app stack.
-    explicit = os.getenv("PTC_CONFIG_FILE")
+    explicit = os.getenv("LANGALPHA_CONFIG_FILE")
     cwd = Path.cwd()
     root = next((p for p in (cwd, *cwd.parents) if (p / ".git").exists()), cwd)
     candidates = [Path(explicit)] if explicit else []
+    xdg = os.getenv("XDG_CONFIG_HOME") or ""
+    config_dir = (Path(xdg) if xdg.startswith("/") else Path.home() / ".config") / "langalpha"
     candidates += [
-        p / "agent_config.yaml" for p in (cwd, root, Path.home() / ".ptc-agent")
+        p / "agent_config.yaml"
+        for p in (cwd, root, config_dir, Path.home() / ".ptc-agent")
     ]
-    path = next((p for p in candidates if p.is_file()), None)
+    # os.path's probe reads an unsearchable folder as absent.
+    path = next((p for p in candidates if os.path.isfile(p)), None)
     if path is None:
         return None
     return _substituted(_with_overlay(path, yaml.safe_load(path.read_text())))

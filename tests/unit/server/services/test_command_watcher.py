@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.jobs import JobState, Outbox
+from harness.core.sandbox.jobs.protocol import JobState, Outbox
 from src.server.database.runs.command_runs import Outcome
 from src.server.services.commands import settle
 from src.server.services.commands import watcher as w
@@ -220,8 +220,8 @@ class _Harness:
                 return None
             ended = {**judged, "status": outcome.status}
             # The finalize stores the outbox's layers; its row keeps their entries.
-            if (outbox := kw.get("outbox")) and outbox.layers:
-                ended["outbox_layers"] = list(outbox.layers)
+            if (outbox := kw.get("outbox")) and outbox.entries:
+                ended["outbox_layers"] = list(outbox.entries)
             return ended
 
         async def discard(exec_fn, refs):
@@ -277,9 +277,11 @@ class _Harness:
         return {c.args[0]: c.args[1] for c in self.calls.finalize.call_args_list}
 
 
-async def _pass(h, rows, coverage=None):
+async def _pass(h, rows, coverage=None, holdable=None):
     cov = {THREAD: coverage or settle.Coverage(last_end=NOW - timedelta(minutes=5))}
-    return await w.CommandWatcher()._check_computer(COMPUTER, h.rows(rows), cov, NOW)
+    return await w.CommandWatcher()._check_computer(
+        COMPUTER, h.rows(rows), cov, NOW, {} if holdable is None else holdable
+    )
 
 
 @pytest.mark.asyncio
@@ -337,6 +339,9 @@ async def test_a_failed_trace_read_leaves_the_row_and_its_trace_for_the_next_pas
     h.calls.discard.assert_not_called()
 
 
+#: A job's chart layers are taken by finance's command outbox.
+finance = pytest.mark.pack("finance")
+
 _ENTRY = {
     "workspace_id": "22222222-2222-2222-2222-222222222222",
     "chart_id": "NVDA:1day", "symbol": "NVDA", "timeframe": "1day",
@@ -360,6 +365,7 @@ def writer():
         yield w_
 
 
+@finance
 @pytest.mark.asyncio
 async def test_an_ended_jobs_layers_are_stored_by_its_finalize_then_streamed(writer):
     """A handed-off job's chart layers are validated when it is settled, in
@@ -368,7 +374,7 @@ async def test_an_ended_jobs_layers_are_stored_by_its_finalize_then_streamed(wri
     after."""
     row = _row("bg-00000000000a")
     with _Harness(_computer(), {"bg-00000000000a": _state(exit_code=0)}) as h, patch(
-        "src.server.database.chart_annotation.add_layers", new=AsyncMock()
+        "src.packs.finance.database.chart_annotation.add_layers", new=AsyncMock()
     ) as add:
         writer.side_effect = lambda _: h.calls.event()
         h.outbox = Outbox((_layer_line(),))
@@ -376,12 +382,12 @@ async def test_an_ended_jobs_layers_are_stored_by_its_finalize_then_streamed(wri
     # Never stored apart from the finalize.
     add.assert_not_awaited()
     outbox = h.calls.finalize.call_args.kwargs["outbox"]
-    [(ref, body)] = outbox.rows
+    [(ref, body)] = outbox.command_outbox.rows
     assert (ref.workspace_id, ref.chart_id, ref.layer_id) == (
         row["workspace_id"], "SPY:5min", body["id"],
     )
     assert outbox.report.startswith(f"Published chart layer {body['id']} ")
-    assert [e["layer_id"] for e in outbox.layers] == [body["id"]]
+    assert [e["layer_id"] for e in outbox.entries] == [body["id"]]
     assert outbox.unsaved_report.startswith(f"Chart layer {body['id']!r} NOT published")
     assert [c for c in h.order() if c in ("finalize", "event", "discard")] == [
         "finalize", "event", "discard",
@@ -389,6 +395,7 @@ async def test_an_ended_jobs_layers_are_stored_by_its_finalize_then_streamed(wri
     assert writer.call_args.args[0]["payload"]["op"] == "add"
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_settle_that_loses_its_finalize_stores_and_streams_nothing(writer):
     """A stopper and the watcher racing, or a retry of a settle that already
@@ -399,7 +406,7 @@ async def test_a_settle_that_loses_its_finalize_stores_and_streams_nothing(write
         h.finalize_wins = False
         h.outbox = Outbox((_layer_line(),))
         await _pass(h, [row])
-    assert h.calls.finalize.call_args.kwargs["outbox"].rows
+    assert h.calls.finalize.call_args.kwargs["outbox"].command_outbox.rows
     writer.assert_not_called()
 
 
@@ -416,6 +423,7 @@ def test_a_settled_rows_published_layers_reach_its_command_report():
     assert command_report(row).chart_layers == [_ENTRY]
 
 
+@finance
 @pytest.mark.asyncio
 async def test_staging_is_total_so_a_broken_outbox_still_ends_the_command(writer):
     """``stage_outbox`` never raises: the read-back says it failed, and the
@@ -431,7 +439,7 @@ async def test_staging_is_total_so_a_broken_outbox_still_ends_the_command(writer
         "Chart layers NOT published: they could not be processed. "
         "Publish them again in a moment."
     )
-    assert not outbox.rows and outbox.layers is None
+    assert not outbox.command_outbox.rows and outbox.entries is None
     writer.assert_not_called()
 
 
@@ -464,7 +472,7 @@ async def test_a_pass_sets_the_next_check_only_for_the_computers_it_reached():
     reached = _row("bg-00000000000a", next_check_at=lease)
     dark = {**_row("bg-00000000000b", next_check_at=lease), "computer_id": "dark"}
 
-    async def check_computer(self, computer_id, rows, coverage, now):
+    async def check_computer(self, computer_id, rows, coverage, now, holdable):
         if computer_id == "dark":
             raise TimeoutError("connect")
         return 0
@@ -485,7 +493,7 @@ async def test_a_claim_with_more_slow_computers_than_slots_ends_inside_its_budge
     ends before another worker's claim can take the same rows."""
     rows = [{**_row(f"bg-00000000{i:04d}"), "computer_id": f"c{i}"} for i in range(20)]
 
-    async def check_computer(self, computer_id, rows, coverage, now):
+    async def check_computer(self, computer_id, rows, coverage, now, holdable):
         await asyncio.sleep(3600)
 
     loop = asyncio.get_running_loop()
@@ -597,7 +605,7 @@ async def test_an_away_machines_commands_are_looked_at_again_quietly_without_a_d
     reached = _row("bg-00000000000a", next_check_at=lease)
     asleep = {**_row("bg-00000000000b", next_check_at=lease), "computer_id": "away"}
 
-    async def check_computer(self, computer_id, rows, coverage, now):
+    async def check_computer(self, computer_id, rows, coverage, now, holdable):
         if computer_id == "away":
             return w._StillAway(w.AWAY_RECHECK_S)
         return 0
@@ -619,8 +627,8 @@ async def test_an_away_machines_commands_are_looked_at_again_quietly_without_a_d
 
 def _dial_unanswered():
     """A direct dial the machine did not answer, as the runtime raises it."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-    from ptc_agent.core.sandbox.runtime import SandboxTransientError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.runtime import SandboxTransientError
 
     try:
         raise SSHConnectError("timeout", "mini did not answer within 10 seconds.")
@@ -680,7 +688,7 @@ async def test_a_machine_that_never_comes_back_has_its_commands_settled_as_lost(
 @pytest.mark.asyncio
 async def test_the_tunnel_gateway_down_is_not_the_machine_away():
     """Ours to fix, and no reason to give the machine's commands up."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 
     row = _row(away_since=NOW - timedelta(days=30))
     gateway = SSHConnectError("gateway_unreachable", "The tunnel is not answering.")

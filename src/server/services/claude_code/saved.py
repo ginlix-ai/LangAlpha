@@ -19,7 +19,8 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 from .hosted import TurnsNotStopped, saved_token_runs, stop_stored_turns
-from ptc_agent.core.claude_code_managed import local_managed
+from harness.core.claude_code_managed import local_managed
+from src.config.product import get_product
 from src.server.services.oauth_signin import OAuthRefusal, PendingSignIn
 from src.server.database import claude_code_plan
 from src.server.database.claude_code_plan import SAVED
@@ -53,8 +54,8 @@ from .flow import MACHINE_IO_S, POLICY_BLOCKED, busy, changing, require, rows_on
 from .plan import CheckReports, CredentialPlan, UserPlan, plan_views
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.claude_code.launcher import LocalLauncher
-    from ptc_agent.agent.claude_code.plan import PlanLog
+    from harness.agent.claude_code.launcher import LocalLauncher
+    from harness.agent.claude_code.plan import PlanLog
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +155,7 @@ def _launcher(token: str, plan: PlanLog | None = None) -> LocalLauncher:
     """The backend's own CLI, signed in with ``token`` alone, as its check
     needs, keeping what it reports of the plan behind the saved token where
     ``plan`` is given: ``token`` is that one."""
-    from ptc_agent.agent.claude_code.launcher import LocalLauncher
+    from harness.agent.claude_code.launcher import LocalLauncher
 
     return LocalLauncher(token=token, plan=plan)
 
@@ -325,7 +326,7 @@ class SavedHome:
 
     def warm(self) -> None:
         """Start fetching the backend's CLI as the user starts a sign-in."""
-        from ptc_agent.agent.claude_code.cli_install import fetch_worker_cli
+        from harness.agent.claude_code.cli_install import fetch_worker_cli
 
         fetch_worker_cli()
 
@@ -337,8 +338,10 @@ class SavedHome:
         if not install:
             return
         if await local_managed():
-            raise OAuthRefusal(400, "policy_blocked", POLICY_BLOCKED, retryable=False)
-        from ptc_agent.agent.claude_code import cli_install
+            raise OAuthRefusal(
+                400, "policy_blocked", POLICY_BLOCKED.format(product=get_product().name), retryable=False,
+            )
+        from harness.agent.claude_code import cli_install
 
         try:
             await asyncio.shield(cli_install.fetch_worker_cli())

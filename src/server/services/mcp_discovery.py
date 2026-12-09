@@ -14,8 +14,8 @@ import logging
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.mcp_sanitize import (
+from harness.config.core import MCPServerConfig
+from harness.core.mcp_sanitize import (
     discovery_affecting_payload,
     sanitize_tool_name,
     sanitize_tool_text,

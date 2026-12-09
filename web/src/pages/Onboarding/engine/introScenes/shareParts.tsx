@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@/config/brand';
 import type { CSSProperties, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Copy, ExternalLink, FileDown, Link2, Lock, X } from 'lucide-react';
@@ -431,7 +432,7 @@ export function SharedFileBar({ name }: { name: string }) {
         className={cn('title-font shrink-0 font-semibold', sm)}
         style={{ color: 'var(--color-text-primary)' }}
       >
-        LangAlpha
+        {BRAND_NAME}
       </span>
       <span className={cn('shrink-0', sm)} style={{ color: 'var(--color-text-quaternary)' }}>
         /

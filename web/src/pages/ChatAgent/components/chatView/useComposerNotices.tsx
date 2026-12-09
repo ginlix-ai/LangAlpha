@@ -4,12 +4,14 @@ import { subscriptionKey } from '@/api/oauth';
 import { CheckNowFor } from '@/components/modelAccess/PlanCheck';
 import { NoticeAction, NoticeBody, type ComposerNotice, type ComposerNotices } from '@/components/ui/chat-input.notices';
 import { useAllModels } from '@/hooks/useAllModels';
-import { usePlanClock, usePlanOut } from '@/hooks/useClaudeCodePlan';
+import { hidePlanNearing, useNearingHidden, usePlanClock, usePlanOut } from '@/hooks/useClaudeCodePlan';
 import { useClaudeCodeSteps } from '@/hooks/useClaudeCodeSteps';
 import { useModelName, usePaidByLabel } from '@/hooks/useModelName';
 import { useTurnClaudeCode } from '@/hooks/useWorkspaceClaudeCode';
 import { isClaudeCodeModel } from '@/lib/claudeCode';
-import { composerPlanLine, creditsRefused, pickerPlanHold } from '@/lib/claudeCodePlan';
+import {
+  composerPlanLine, creditsRefused, pickerPlanHold, planNearing,
+} from '@/lib/claudeCodePlan';
 import type { DueSummary } from '../../hooks/useNextSummaryHint';
 import type { useThreadModel } from '../../hooks/useThreadModel';
 import type { useThreadSubagents } from '../../hooks/useThreadSubagents';
@@ -107,7 +109,9 @@ function useLapsedNotice(lapsed: ThreadModel['lapsed']): ComposerNotice | null {
    workspace's turns run on (the Chief of Staff's in Home), is at or near its
    limit. The picker is where another model is picked, so the notice acts only
    where the user chose usage credits and the account has them off: Check now
-   then costs nothing, and reads them once they are on. */
+   then costs nothing, and reads them once they are on. Short of the limit the
+   user can hide it until that window resets: turns still run, and the picker's
+   meter keeps the share in view. */
 function usePlanNotice(
   model: string | null, chiefOfStaff: boolean, workspaceId: string | null | undefined,
 ): ComposerNotice | null {
@@ -117,7 +121,13 @@ function usePlanNotice(
   const { plan, meter } = useTurnClaudeCode(chiefOfStaff, workspaceId);
   const { planOut } = usePlanOut();
   const claudeCode = model && isClaudeCodeModel(metadata[model]) ? model : null;
-  const text = claudeCode ? composerPlanLine(t, plan, planOut, claudeCode, clock) : null;
+  const hidden = useNearingHidden();
+  const near = claudeCode ? planNearing(plan, claudeCode, clock.now, hidden) : null;
+  const text = claudeCode ? composerPlanLine(t, plan, planOut, claudeCode, clock, hidden) : null;
+  const hideLabel = t('claudeCodePlan.hideNearing');
+  // The notice is memoized over what it says, never over the plan's objects.
+  const nearWindow = near?.window ?? null;
+  const nearReset = near?.resetsAt ?? null;
   // Opens again once the limit holds the model, after a nearing that was seen.
   const held = !!text && !!claudeCode && !!pickerPlanHold(t, plan, planOut, claudeCode, clock);
   const credential = meter?.credential ?? null;
@@ -138,9 +148,12 @@ function usePlanNotice(
       key: `plan:${claudeCode}:${held ? 'held' : 'near'}`,
       tone: 'warning',
       text,
+      hide: nearWindow && nearReset
+        ? { label: hideLabel, run: () => hidePlanNearing(nearWindow, nearReset) }
+        : undefined,
       content: <NoticeBody>{check && <CheckNowFor target={check} />}</NoticeBody>,
     };
-  }, [text, claudeCode, held, checkKind, checkComputer, checkAfter]);
+  }, [text, claudeCode, held, checkKind, checkComputer, checkAfter, nearWindow, nearReset, hideLabel]);
 }
 
 function useHeldDefaultNotice(heldDefault: ThreadModel['heldDefault']): ComposerNotice | null {

@@ -9,8 +9,8 @@ from contextlib import AsyncExitStack
 from dataclasses import replace
 from typing import Any, Dict
 
-from ptc_agent.core.sandbox.providers import provider_class
-from ptc_agent.core.session import Session
+from harness.core.sandbox.providers import provider_class
+from harness.core.session import Session
 
 from src.server.database.computer import (
     computer_capacity_lock,
@@ -263,6 +263,7 @@ class WorkspaceEntitlementsMixin:
         fresh = replace(
             self._binding_from_computer(binding.workspace_id, computer),
             dir_name=binding.dir_name,
+            start_claim=binding.start_claim,
         )
         tier = fresh.resource_tier or "standard"
         if tier == "standard":
@@ -286,15 +287,14 @@ class WorkspaceEntitlementsMixin:
             await self._end_replaced_usage_run(computer_id, sandbox_id)
         if self._cached_session(computer_id) is session:
             await self._clear_session(computer_id, evict_session=session)
-        # _clear_session clears pending_lazy_sync; re-arm it so a recovery
-        # failure hits Phase 2's revert-to-'stopped' + re-raise handler instead
-        # of being tolerated as a warm re-sync hiccup.
-        machine.pending_lazy_sync = True
-        recovered = await self._recover_sandbox(
+        # The claim rides on ``fresh`` into the recovery's bind and on Phase 2's
+        # binding into its release; none goes back on the machine, where a
+        # start that replaced this session meanwhile may hold its own. A
+        # recovery failure still reaches Phase 2's release and re-raise: the
+        # session it holds is no longer the cached one.
+        return await self._recover_sandbox(
             fresh, user_id, self._core_config_for(fresh)
         )
-        machine.pending_lazy_sync = False
-        return recovered
 
     async def _apply_autostop_for_always_on(
         self,

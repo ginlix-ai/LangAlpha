@@ -50,7 +50,7 @@ class TestCreateQueryIdempotentConflict:
                 conversation_thread_id="t-1",
                 turn_index=3,
                 content="new content",
-                query_type="ptc",
+                query_type="initial",
             )
 
         err = excinfo.value
@@ -81,7 +81,7 @@ class TestCreateQueryIdempotentConflict:
                 conversation_thread_id="t-1",
                 turn_index=0,
                 content="anything",
-                query_type="ptc",
+                query_type="initial",
             )
 
         assert excinfo.value.existing_content is None

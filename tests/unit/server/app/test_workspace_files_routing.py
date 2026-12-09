@@ -22,9 +22,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.app.workspace_files.crud import list_workspace_files
 from src.server.services.shared_workspaces.access import Access
+from tests.unit.sandbox_call_fakes import FakeSandboxCalls
 
 # Every listing also carries the user's data files, read from their rows.
 # These tests pin the routing; test_workspace_files_virtual.py pins those.
@@ -401,7 +402,7 @@ def _tunnel_down() -> AsyncMock:
 
 def _away_machine_manager() -> MagicMock:
     """A workspace manager whose acquisition finds the owner's machine's tunnel down."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 
     manager = MagicMock()
     manager.get_instance.return_value.get_session_for_workspace = AsyncMock(
@@ -692,7 +693,7 @@ class _LocalShell:
         return SimpleNamespace(stdout=done.stdout, stderr=done.stderr, exit_code=done.returncode)
 
 
-class _LocalSandbox:
+class _LocalSandbox(FakeSandboxCalls):
     """The sandbox surface the read and the guarded write use, over a folder here."""
 
     sandbox_id = "sb-local"
@@ -716,7 +717,7 @@ class _LocalSandbox:
         return True
 
     async def awrite_file_text_guarded(self, filepath, content, guard):
-        from ptc_agent.core.sandbox.text_write import awrite_file_text_guarded
+        from harness.core.sandbox.text_write import awrite_file_text_guarded
 
         return await awrite_file_text_guarded(self, filepath, content, guard)
 
@@ -1004,7 +1005,7 @@ async def test_a_large_save_run_again_after_it_landed_reports_it_landed(tmp_path
     import os
     from pathlib import Path
 
-    monkeypatch.setattr("ptc_agent.core.sandbox.text_write._INLINE_TEXT_WRITE_LIMIT", 8)
+    monkeypatch.setattr("harness.core.sandbox.text_write._INLINE_TEXT_WRITE_LIMIT", 8)
     root = os.path.realpath(tmp_path)
     notes = Path(root, "notes.md")
     notes.write_text("# Notes")
@@ -1027,7 +1028,7 @@ async def test_a_large_save_that_never_reached_its_script_leaves_nothing_staged(
     import os
     from pathlib import Path
 
-    monkeypatch.setattr("ptc_agent.core.sandbox.text_write._INLINE_TEXT_WRITE_LIMIT", 8)
+    monkeypatch.setattr("harness.core.sandbox.text_write._INLINE_TEXT_WRITE_LIMIT", 8)
     root = os.path.realpath(tmp_path)
     notes = Path(root, "notes.md")
     notes.write_text("# Notes")
@@ -1047,7 +1048,7 @@ async def test_a_save_waits_for_another_saves_check_and_rename(tmp_path):
     import os
     from pathlib import Path
 
-    from ptc_agent.core.sandbox.text_write import _guard_lock
+    from harness.core.sandbox.text_write import _guard_lock
 
     root = os.path.realpath(tmp_path)
     notes = Path(root, "notes.md")
@@ -1085,7 +1086,7 @@ async def test_a_save_takes_the_lock_only_from_a_save_that_is_gone(tmp_path, mon
 
     from fastapi import HTTPException
 
-    from ptc_agent.core.sandbox import text_write
+    from harness.core.sandbox import text_write
 
     monkeypatch.setattr(text_write, "_GUARD_LOCK_TRIES", 2)
     root = os.path.realpath(tmp_path)
@@ -1141,7 +1142,7 @@ async def test_a_save_waits_out_a_lock_whose_holder_has_not_written_its_id(
 
     from fastapi import HTTPException
 
-    from ptc_agent.core.sandbox import text_write
+    from harness.core.sandbox import text_write
 
     monkeypatch.setattr(text_write, "_GUARD_LOCK_TRIES", 2)
     root = os.path.realpath(tmp_path)
@@ -1201,7 +1202,7 @@ async def test_a_save_leaves_a_dead_holders_lock_to_the_save_that_claimed_it(
 
     from fastapi import HTTPException
 
-    from ptc_agent.core.sandbox import text_write
+    from harness.core.sandbox import text_write
 
     monkeypatch.setattr(text_write, "_GUARD_LOCK_TRIES", 2)
     root = os.path.realpath(tmp_path)
@@ -1256,8 +1257,8 @@ async def test_a_payload_that_arrives_short_is_never_renamed_in(tmp_path, monkey
 
     import shlex
 
-    from ptc_agent.core.sandbox import text_write
-    from ptc_agent.core.sandbox.file_version import version_line
+    from harness.core.sandbox import text_write
+    from harness.core.sandbox.file_version import version_line
 
     root = os.path.realpath(tmp_path)
     notes = Path(root, "notes.md")
@@ -1296,7 +1297,7 @@ async def test_a_rewrite_after_a_short_landing_keeps_a_save_that_landed_between(
 
     from fastapi import HTTPException
 
-    from ptc_agent.core.sandbox import text_write
+    from harness.core.sandbox import text_write
 
     root = os.path.realpath(tmp_path)
     notes = Path(root, "notes.md")
@@ -1362,7 +1363,7 @@ async def test_a_redacted_read_names_no_version_until_its_stamp_settles():
     from pathlib import Path
     from unittest.mock import patch
 
-    from ptc_agent.core.sandbox.file_version import FileStamp
+    from harness.core.sandbox.file_version import FileStamp
     from src.server.app.workspace_files.crud import read_workspace_file
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -1403,7 +1404,7 @@ async def test_a_save_from_a_stamp_not_yet_settled_is_held_to_the_texts_hash():
 
     from fastapi import HTTPException
 
-    from ptc_agent.core.sandbox.file_version import FileStamp
+    from harness.core.sandbox.file_version import FileStamp
     from src.server.app.workspace_files.crud import (
         WriteFileRequest,
         read_workspace_file,

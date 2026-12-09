@@ -1,5 +1,5 @@
 """
-Tests for ptc_agent.core.sandbox.runtime — ABCs and data classes.
+Tests for harness.core.sandbox.runtime — ABCs and data classes.
 
 Covers:
 - ExecResult, RuntimeState data classes
@@ -9,7 +9,7 @@ Covers:
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.runtime import (
     ExecResult,
     RuntimeState,
     SandboxProvider,

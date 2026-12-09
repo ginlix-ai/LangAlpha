@@ -11,7 +11,8 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { grouped2 } from '@/lib/format';
 import { cn, utcMsToETDate } from '@/lib/utils';
-import { TermCard, TermChange } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermCard } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange } from '@/packs/finance/chat/TermMarks';
 import type { IndexData } from '@/types/market';
 
 

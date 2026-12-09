@@ -14,6 +14,42 @@ export function nameOf(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1);
 }
 
+/** The server's limits on a name and on a whole path, in bytes of UTF-8. */
+const MAX_NAME_BYTES = 255;
+const MAX_PATH_BYTES = 1024;
+
+const utf8 = new TextEncoder();
+const byteLength = (text: string) => utf8.encode(text).length;
+
+/** `text` cut to at most `budget` bytes of UTF-8, on a character. */
+function cutToBytes(text: string, budget: number): string {
+  let kept = '';
+  let used = 0;
+  for (const ch of text) {
+    used += byteLength(ch);
+    if (used > budget) break;
+    kept += ch;
+  }
+  return kept.replace(/ +$/, '');
+}
+
+/**
+ * `path` as the server names a file put beside one that has its name:
+ * `name (n).ext`, or `name (n)` where there is no extension (a dotfile has
+ * none), the name before the number shortened so the whole keeps the server's
+ * limits. `n` of 1 is the path itself.
+ */
+export function besidePath(path: string, n: number): string {
+  if (n <= 1) return path;
+  const parent = parentOf(path);
+  const name = nameOf(path);
+  const dot = name.lastIndexOf('.');
+  const suffix = ` (${n})${dot > 0 ? name.slice(dot) : ''}`;
+  const room = MAX_PATH_BYTES - (parent ? byteLength(parent) + 1 : 0);
+  const stem = cutToBytes(dot > 0 ? name.slice(0, dot) : name, Math.min(MAX_NAME_BYTES, room) - byteLength(suffix));
+  return parent ? `${parent}/${stem}${suffix}` : `${stem}${suffix}`;
+}
+
 /** `dir` and a path inside it, `..` and `.` folded, never climbing above the root. */
 export function joinDrivePath(dir: string, rel: string): string {
   const out: string[] = [];

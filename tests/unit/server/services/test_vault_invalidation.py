@@ -21,7 +21,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock
 import pytest
 
 import src.server.services.vault_invalidation as vi
-from ptc_agent.config.core import MCPServerConfig
+from harness.config.core import MCPServerConfig
 from src.server.services.vault_invalidation import refs_for_server
 
 

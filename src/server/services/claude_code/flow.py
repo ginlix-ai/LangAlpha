@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from pydantic import BaseModel
 
+from src.config.product import get_product
 from src.llms.claude_code import FEATURE, is_token_text, rows_available
 from src.server.services.oauth_signin import OAuthRefusal, PendingSignIn, exchange_failure
 from src.server.models.claude_code import CodeBody, TokenBody
@@ -35,7 +36,7 @@ from src.utils.cache.redis_cache import get_cache_client
 from .checks import CHECK_CLEANUP_S, CHECK_S, MARGIN_S, Held, holds, require_works
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.claude_code.launcher import Launcher
+    from harness.agent.claude_code.launcher import Launcher
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +52,11 @@ MINT_S = 30
 #: The longest a dial, a write to or a removal from a machine may take, and a
 #: removal of the saved token.
 MACHINE_IO_S = 30
-#: Why Claude Code is refused where an organization's managed Claude Code settings are installed.
+#: Why Claude Code is refused where an organization's managed Claude Code
+#: settings are installed, with ``{product}`` for the product's name.
 POLICY_BLOCKED = (
-    "Your organization's Claude Code policy is installed on this computer, so LangAlpha can't run Claude Code here."
+    "Your organization's Claude Code policy is installed on this computer, so "
+    "{product} can't run Claude Code here."
 )
 
 
@@ -213,7 +216,10 @@ async def _mint(flow: PendingSignIn, raw: str, who: str) -> tuple[claude_oauth.S
     except claude_oauth.UnexpectedGrant as e:
         await flow.claim(stored)
         logger.error(f"[claude_code] sign-in got an unexpected grant for {who}: {e}")
-        raise OAuthRefusal(502, "unexpected_grant", "Claude answered in a way LangAlpha did not expect. Sign in again.", retryable=False) from None
+        raise OAuthRefusal(
+            502, "unexpected_grant",
+            f"Claude answered in a way {get_product().name} did not expect. Sign in again.", retryable=False,
+        ) from None
     except Exception as e:
         logger.warning(f"[claude_code] sign-in exchange failed for {who}: {type(e).__name__}")
         if exchange_failure("Claude", e).error["retryable"]:

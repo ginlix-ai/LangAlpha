@@ -12,7 +12,7 @@ import { RunModelPart } from '../messageList/RunModelPart';
 import { DispatchStatusBadge, DispatchStatusWords } from '../dispatchStatusUi';
 import { ElapsedClock, RunPart } from '../messageList/runCard';
 import { SubagentGlyph } from '../mcp/subagentGlyph';
-import type { PTCDispatchStatus } from '../../hooks/usePTCDispatchStatus';
+import type { AnalystDispatchStatus } from '../../hooks/useAnalystDispatchStatus';
 import { isTerminalStatus, sidebarAgentRowLabel, type SubagentTerminalStatus } from '../../session/subagents/subagentStatus';
 import type { RosterTask } from './delegatedWork';
 import type { RosterAnalyst } from './useAnalystRoster';
@@ -32,7 +32,7 @@ export function RowClose({ children }: { children: ReactElement }): ReactElement
 }
 
 /** A settled task in the Analysts' glyphs, so the two lists read alike. */
-const SETTLED_TASK_LOOK: Record<SubagentTerminalStatus, PTCDispatchStatus> = {
+const SETTLED_TASK_LOOK: Record<SubagentTerminalStatus, AnalystDispatchStatus> = {
   completed: 'completed',
   error: 'failed',
   cancelled: 'stopped',
@@ -44,7 +44,7 @@ const SETTLED_TASK_LOOK: Record<SubagentTerminalStatus, PTCDispatchStatus> = {
  * task without a final status has none.
  */
 // eslint-disable-next-line react-refresh/only-export-components
-export function taskDispatchStatus(row: RosterTask): PTCDispatchStatus | null {
+export function taskDispatchStatus(row: RosterTask): AnalystDispatchStatus | null {
   if (row.running) return 'running';
   return isTerminalStatus(row.status) ? SETTLED_TASK_LOOK[row.status] : null;
 }
@@ -58,7 +58,7 @@ interface WorkRowProps {
   kind: string;
   /** The model it runs on, between its kind and its status. */
   model?: RunModel;
-  status: PTCDispatchStatus | null;
+  status: AnalystDispatchStatus | null;
   /** When the work started, for the status's clock; without it, no clock. */
   startedAt?: number;
   clock?: boolean;

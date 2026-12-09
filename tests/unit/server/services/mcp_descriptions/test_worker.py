@@ -21,6 +21,8 @@ REFUSED = {"name": "place_event_instruction", "description": "order", "input_sch
 NAMES = [t["name"] for t in (QUOTES, PENDING, REFUSED)]
 WEBULL = brokerage_by_name("webull").url
 MINE = "https://mcp.example.com/mcp"
+#: A brokerage's shared description and the tools its grant refuses are finance's.
+finance = pytest.mark.pack("finance")
 EVERY_GROUP = Scope.at_brokerage("webull", group_keys_for("webull"))
 
 
@@ -93,6 +95,7 @@ def _mine(env, description=""):
     return Scope.of("u9", "mine", MINE, None, dial_identity("mine", env.db.rows[("u9", "mine")]))
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_brokerage_is_described_on_the_platform_model_for_the_users_who_read_it(env):
     assert await worker.run_job(_job([QUOTES, PENDING]), env.llm)
@@ -104,6 +107,7 @@ async def test_a_brokerage_is_described_on_the_platform_model_for_the_users_who_
     assert env.db.bumped == ["u1"]
 
 
+@finance
 @pytest.mark.asyncio
 async def test_the_description_never_covers_a_tool_no_grant_can_call(env):
     await worker.run_job(_job([QUOTES, PENDING, REFUSED]), env.llm)
@@ -112,6 +116,7 @@ async def test_the_description_never_covers_a_tool_no_grant_can_call(env):
     assert env.db.current[EVERY_GROUP.key]["server_digest"] == server_digest([QUOTES, PENDING])
 
 
+@finance
 @pytest.mark.asyncio
 async def test_the_description_covers_only_what_the_grant_leaves_the_agent(env):
     scope = Scope.at_brokerage("webull", ["market_data"])
@@ -169,6 +174,7 @@ async def test_no_description_is_written_that_nobody_would_read(env):
     assert (env.llm.calls, env.db.finished) == ([], [1, 1, 1])
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_grant_that_leaves_no_tools_is_not_described(env):
     assert not await worker.run_job(_job([REFUSED], scope=Scope.at_brokerage("webull", ())), env.llm)
@@ -190,7 +196,12 @@ async def test_users_servers_are_not_described_once_switched_off(env, monkeypatc
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "answer",
-    ["", "word " * 200, "Places orders; call place_event_instruction to trade."],
+    [
+        "",
+        "word " * 200,
+        # Names a tool the brokerage's grant refuses.
+        pytest.param("Places orders; call place_event_instruction to trade.", marks=finance),
+    ],
 )
 async def test_an_answer_the_agent_should_not_read_is_retried_not_stored(env, answer):
     env.llm.answer = answer

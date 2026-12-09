@@ -18,7 +18,7 @@ import pytest
 
 from psycopg.errors import LockNotAvailable
 
-from ptc_agent.core.paths import SandboxLayout
+from harness.core.paths import SandboxLayout
 from src.server.database import workspace_file as wf
 from src.server.services.persistence import backup, restore
 from src.server.services.persistence.transfer import ScanResult
@@ -289,6 +289,7 @@ async def test_restore_holds_the_same_lock_across_the_flag_and_the_transfer():
     sandbox = MagicMock()
     sandbox.working_dir = ROOT
     sandbox.aupload_file_bytes = AsyncMock(return_value=True)
+    sandbox.adownload_file_bytes = AsyncMock(return_value=None)  # no sync marker
 
     with (
         patch.object(restore, "workspace_sync_lock", _lock),

@@ -17,7 +17,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
 
-from ptc_agent.agent.middleware.background_subagent.redis_stream import (
+from harness.agent.middleware.background_subagent.redis_stream import (
     task_stream_key,
 )
 from src.server.database.conversation.responses import replace_lane_provenance

@@ -7,9 +7,12 @@
  * memo, `?tab=` picks the record, the changes or who wrote what, `?v=` the
  * version shown or compared and `?vs=` what it is compared with. On any
  * file, `?comment=` opens one of its comments, once, and `?comments=open`
- * its comment list, once, at the first answer not read yet. `space`
- * names a space by id and is left out for the personal one, the only one
- * there is for now.
+ * its comment list, once, at the first answer not read yet. `?pane=1`
+ * keeps the file's pane beside a folder or the memo list with nothing in
+ * it, so a list a file was open beside stays the width it was. `space`
+ * names a team's or the organization's space by id and is left out for the
+ * personal one; an agent's link may name it by its folder (`team-<slug>`),
+ * which the page writes back as the id.
  */
 export interface DriveLocation {
   space?: string | null;
@@ -18,6 +21,13 @@ export interface DriveLocation {
   trash?: boolean;
   /** The list of every memo, in place of a folder. */
   memos?: boolean;
+  /**
+   * With no file open, the file's pane kept beside the list, empty: where
+   * the person was reading a file and moved to another folder, view or
+   * space, the list stays a column until they close the pane. The trash
+   * shows no pane and carries this for the place it is left for.
+   */
+  pane?: boolean;
   /** A version of the open file: shown in place of its head, or the one Changes shows. */
   version?: number | null;
   /** A memo's view other than its document. */
@@ -55,6 +65,8 @@ export function driveHref(loc: DriveLocation = {}): string {
       else if (loc.ask) params.set('comment', loc.ask.comment);
     } else if (loc.dir && !loc.memos) params.set('dir', loc.dir);
   }
+  // Through the trash too, which shows no pane: leaving it comes back to the column.
+  if (loc.pane && (loc.trash || !loc.file)) params.set('pane', '1');
   const query = params.toString();
   return query ? `${DRIVE_ROUTE}?${query}` : DRIVE_ROUTE;
 }
@@ -72,6 +84,7 @@ export interface ReadLocation {
   file: string | null;
   trash: boolean;
   memos: boolean;
+  pane: boolean;
   version: number | null;
   tab: MemoTab | null;
   against: number | null;
@@ -94,6 +107,7 @@ export function readDriveLocation(params: URLSearchParams): ReadLocation {
     file: cleanDrivePath(params.get('file')) || null,
     trash: params.get('trash') === '1',
     memos: params.get('memos') === '1',
+    pane: params.get('pane') === '1',
     version: seqParam(params.get('v')),
     tab: MEMO_TABS.find((known) => known === tab) ?? legacy,
     against: seqParam(params.get('vs')),
@@ -109,6 +123,7 @@ export function fillLocation(loc: DriveLocation): ReadLocation {
     file: cleanDrivePath(loc.file) || null,
     trash: !!loc.trash,
     memos: !!loc.memos,
+    pane: !!loc.pane,
     version: loc.version ?? null,
     tab: loc.tab ?? null,
     against: loc.against ?? null,
@@ -123,4 +138,13 @@ export function fillLocation(loc: DriveLocation): ReadLocation {
  */
 export function withFile(loc: ReadLocation, path: string): DriveLocation {
   return { file: path, tab: loc.tab, version: loc.version, against: loc.against };
+}
+
+/**
+ * Whether a place is laid out as a column beside the file's pane rather than
+ * as the list alone: a file is open, or its pane was kept. One pane at a
+ * time (`single`: a phone, a narrow panel) keeps no empty pane.
+ */
+export function showsPane(loc: DriveLocation, single: boolean): boolean {
+  return !loc.trash && (!!loc.file || (!!loc.pane && !single));
 }

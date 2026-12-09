@@ -4,7 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 import { runAuthResets } from '@/lib/authResets';
 import { userLocalStorage } from '@/lib/userStorage';
 import { freshStrips, handChatStrips, releaseChatStrips } from '../freshStrips';
-import { useFileTabs, lastChartSymbol, lastChartStorageKey, tabsStorageKey, threadTabsStorageKey, type FileTab } from '../useFileTabs';
+import { useFileTabs, tabsStorageKey, threadTabsStorageKey, type FileTab } from '../useFileTabs';
 
 /** File paths in strip order; the empty tab reads as null. */
 const paths = (tabs: FileTab[]) => tabs.map((t) => (t.kind === 'file' ? t.path : null));
@@ -303,23 +303,20 @@ describe('useFileTabs persistence', () => {
 
   it('still reads a strip written before tabs carried a kind', () => {
     // File tabs were stored as `{ path, preview }` and every other kind carried
-    // `path: null, preview: false` beside its own fields; a chart could also
-    // have no interval yet.
+    // `path: null, preview: false` beside its own fields.
     userLocalStorage.setItem(threadTabsStorageKey('ws', 't1'), JSON.stringify({
       tabs: [
         { path: 'a.md', preview: true },
         { path: null, kind: 'settings', preview: false },
         { path: null, kind: 'preview', preview: false, port: 8050, title: 'Dashboard' },
-        { path: null, kind: 'chart', preview: false, symbol: 'NVDA' },
       ],
-      active: 3,
+      active: 2,
     }));
     const { result } = renderHook(() => useFileTabs('ws', 't1'));
 
-    expect(result.current.tabs.map((t) => t.kind)).toEqual(['file', 'settings', 'preview', 'chart']);
+    expect(result.current.tabs.map((t) => t.kind)).toEqual(['file', 'settings', 'preview']);
     expect(result.current.tabs[0]).toMatchObject({ path: 'a.md', preview: true, location: null, locationSeq: 0 });
-    expect(result.current.tabs[2]).toMatchObject({ port: 8050, title: 'Dashboard' });
-    expect(result.current.activeTab).toMatchObject({ kind: 'chart', symbol: 'NVDA', timeframe: '1day' });
+    expect(result.current.activeTab).toMatchObject({ port: 8050, title: 'Dashboard' });
   });
 
   it('drops the entries it cannot read and keeps the rest', () => {
@@ -367,19 +364,29 @@ describe('useFileTabs persistence', () => {
     expect(paths(result.current.tabs)).toEqual([null]);
   });
 
-  it('keeps memory and memo across a reload, and lets the watch tab go', () => {
+  it('keeps memory across a reload, and lets the watch tab go', () => {
     const first = renderHook(() => useFileTabs('ws', 't1'));
     act(() => first.result.current.openMemory());
-    act(() => first.result.current.openMemo());
     act(() => first.result.current.openStatus());
 
     // A watch may be over by the next mount, so its tab is not written; the
-    // stores are always there to come back to.
-    expect(stored(threadTabsStorageKey('ws', 't1'))).toEqual({ tabs: [{ kind: 'memory' }, { kind: 'memo' }], active: 1 });
+    // store is always there to come back to.
+    expect(stored(threadTabsStorageKey('ws', 't1'))).toEqual({ tabs: [{ kind: 'memory' }], active: 0 });
     first.unmount();
 
     const { result } = renderHook(() => useFileTabs('ws', 't1'));
-    expect(result.current.tabs.map((t) => t.kind)).toEqual(['memory', 'memo']);
+    expect(result.current.tabs.map((t) => t.kind)).toEqual(['memory']);
+  });
+
+  it('drops a saved Memo tab, which this build has no tab for', () => {
+    userLocalStorage.setItem(threadTabsStorageKey('ws', 't1'), JSON.stringify({
+      tabs: [{ kind: 'memory' }, { kind: 'memo' }, { kind: 'file', path: 'a.md', preview: false }],
+      active: 1,
+    }));
+    const { result } = renderHook(() => useFileTabs('ws', 't1'));
+
+    expect(result.current.tabs.map((t) => t.kind)).toEqual(['memory', 'file']);
+    expect(result.current.activeTab.kind).toBe('memory');
   });
 
   it('opens each store once, and comes back to the tab it has', () => {
@@ -691,20 +698,6 @@ describe('useFileTabs thread scope', () => {
     expect(result.current.tabs.every((t) => t.kind === 'file')).toBe(true);
   });
 
-  it('drops a stored chart whose symbol is not a ticker and uppercases one that is', () => {
-    userLocalStorage.setItem(threadTabsStorageKey('ws', 't1'), JSON.stringify({
-      tabs: [
-        { kind: 'chart', symbol: '   ' },
-        { kind: 'chart', symbol: 'amd' },
-        { kind: 'file', path: 'a.md', preview: false },
-      ],
-      active: 1,
-    }));
-    const { result } = renderHook(() => useFileTabs('ws', 't1'));
-    expect(result.current.tabs.map((t) => t.kind)).toEqual(['chart', 'file']);
-    expect(result.current.activeTab).toMatchObject({ kind: 'chart', symbol: 'AMD' });
-  });
-
   it('starts a new workspace empty, ignoring a stale workspace strip an older build stored', () => {
     userLocalStorage.setItem(tabsStorageKey('ws2'), JSON.stringify({ tabs: [{ kind: 'file', path: 'z.md', preview: false }], active: 0 }));
     const { result, rerender } = renderHook(
@@ -752,145 +745,6 @@ describe('useFileTabs opens a file in the workspace it moves to', () => {
     );
     rerender({ ws: 'nvidia', open: 'charts/drop_cn.png' });
     expect(activePath(result.current)).toBe('charts/drop_cn.png');
-  });
-});
-
-describe('useFileTabs chart tabs', () => {
-  it('opens one tab per symbol and comes back to it', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    act(() => result.current.openChart({ symbol: 'GOOGL', timeframe: '1day' }));
-    act(() => result.current.openFile('notes.md', { pin: true }));
-    act(() => result.current.openChart({ symbol: 'googl' }));
-
-    const charts = result.current.tabs.filter((t) => t.kind === 'chart');
-    expect(charts).toHaveLength(1);
-    expect(result.current.activeTab).toMatchObject({ kind: 'chart', symbol: 'GOOGL', timeframe: '1day' });
-  });
-
-  it('opens on the daily interval when none is named', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    act(() => result.current.openChart({ symbol: 'GOOGL' }));
-    expect(result.current.activeTab).toMatchObject({ kind: 'chart', timeframe: '1day' });
-  });
-
-  it('moves the chart to a named interval and keeps the last one otherwise', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    act(() => result.current.openChart({ symbol: 'GOOGL', timeframe: '1day' }));
-    act(() => result.current.openChart({ symbol: 'GOOGL', timeframe: '1hour' }));
-    expect(result.current.activeTab).toMatchObject({ timeframe: '1hour' });
-
-    act(() => result.current.openChart({ symbol: 'GOOGL' }));
-    expect(result.current.activeTab).toMatchObject({ timeframe: '1hour' });
-  });
-
-  it('persists the symbol and interval, and restores the tab from them', () => {
-    const first = renderHook(() => useFileTabs('ws', 't1'));
-    act(() => first.result.current.openChart({ symbol: 'NVDA', timeframe: '4hour' }));
-    expect(stored(threadTabsStorageKey('ws', 't1')).tabs).toEqual([{ kind: 'chart', symbol: 'NVDA', timeframe: '4hour' }]);
-    first.unmount();
-
-    const { result } = renderHook(() => useFileTabs('ws', 't1'));
-    expect(result.current.activeTab).toMatchObject({ kind: 'chart', symbol: 'NVDA', timeframe: '4hour' });
-  });
-
-  it('restores a chart tab whose stored interval this build no longer has on the daily view', () => {
-    userLocalStorage.setItem(
-      threadTabsStorageKey('ws', 't1'),
-      JSON.stringify({ tabs: [{ kind: 'chart', symbol: 'NVDA', timeframe: '7min' }], active: 0 }),
-    );
-    const { result } = renderHook(() => useFileTabs('ws', 't1'));
-    expect(result.current.activeTab).toMatchObject({ kind: 'chart', symbol: 'NVDA', timeframe: '1day' });
-  });
-
-  it('drops a stored chart tab with no symbol', () => {
-    userLocalStorage.setItem(threadTabsStorageKey('ws', 't1'), JSON.stringify({ tabs: [{ kind: 'chart' }], active: 0 }));
-    const { result } = renderHook(() => useFileTabs('ws', 't1'));
-    expect(paths(result.current.tabs)).toEqual([null]);
-  });
-
-  it('lets a chart tab be patched in place, which is how the toolbar interval is remembered', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    act(() => result.current.openChart({ symbol: 'GOOGL' }));
-    const id = result.current.activeId;
-    act(() => result.current.patchTab(id, (t) => (t.kind === 'chart' ? { ...t, timeframe: '1hour' } : t)));
-
-    expect(result.current.activeTab).toMatchObject({ id, symbol: 'GOOGL', timeframe: '1hour' });
-    expect(result.current.tabs).toHaveLength(1);
-  });
-});
-
-describe('useFileTabs chart retarget', () => {
-  it('points a chart tab at another symbol in place, keeping its interval', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    act(() => result.current.openChart({ symbol: 'GOOGL', timeframe: '1hour' }));
-    const id = result.current.activeId;
-    act(() => result.current.retargetChart(id, 'msft'));
-
-    expect(result.current.tabs).toHaveLength(1);
-    expect(result.current.activeTab).toMatchObject({ id, symbol: 'MSFT', timeframe: '1hour' });
-  });
-
-  it('folds into the tab that already shows the symbol, on the interval being looked at', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    act(() => result.current.openChart({ symbol: 'GOOGL', timeframe: '1day' }));
-    const googl = result.current.activeId;
-    act(() => result.current.newTab());
-    act(() => result.current.openChart({ symbol: 'NVDA', timeframe: '1hour' }));
-    act(() => result.current.retargetChart(result.current.activeId, 'GOOGL'));
-
-    expect(result.current.tabs.filter((t) => t.kind === 'chart')).toHaveLength(1);
-    expect(result.current.activeId).toBe(googl);
-    expect(result.current.activeTab).toMatchObject({ symbol: 'GOOGL', timeframe: '1hour' });
-  });
-
-  it('keeps the drawings of the tab being switched when it folds into another', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    const wsA = '11111111-1111-4111-8111-111111111111';
-    const wsB = '22222222-2222-4222-8222-222222222222';
-    act(() => result.current.openChart({ symbol: 'NVDA', workspaceId: wsB }));
-    act(() => result.current.newTab());
-    act(() => result.current.openChart({ symbol: 'AAPL', workspaceId: wsA }));
-    act(() => result.current.retargetChart(result.current.activeId, 'NVDA'));
-    expect(result.current.activeTab).toMatchObject({ symbol: 'NVDA', workspaceId: wsA });
-
-    // A tab on the panel's own workspace folds in without the other's.
-    act(() => result.current.newTab());
-    act(() => result.current.openChart({ symbol: 'MSFT' }));
-    act(() => result.current.retargetChart(result.current.activeId, 'NVDA'));
-    expect(result.current.activeTab).toMatchObject({ symbol: 'NVDA' });
-    expect(result.current.activeTab).not.toHaveProperty('workspaceId');
-  });
-
-  it('takes the instrument forms the providers serve besides equities', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    act(() => result.current.openChart({ symbol: 'eurusd=x' }));
-    expect(result.current.activeTab).toMatchObject({ kind: 'chart', symbol: 'EURUSD=X' });
-    act(() => result.current.retargetChart(result.current.activeId, 'X:BTCUSD'));
-    expect(result.current.activeTab).toMatchObject({ symbol: 'X:BTCUSD' });
-  });
-
-  it('ignores a blank ticker', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    act(() => result.current.openChart({ symbol: 'GOOGL' }));
-    act(() => result.current.retargetChart(result.current.activeId, '   '));
-    expect(result.current.activeTab).toMatchObject({ symbol: 'GOOGL' });
-  });
-
-  it('remembers the last symbol for the next chart opened blind', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    expect(lastChartSymbol('ws')).toBe('SPY');
-    act(() => result.current.openChart({ symbol: 'AMD' }));
-    expect(lastChartSymbol('ws')).toBe('AMD');
-    expect(lastChartSymbol('other')).toBe('SPY');
-  });
-
-  it('falls back to the default when the stored symbol is not a ticker', () => {
-    userLocalStorage.setItem(lastChartStorageKey('ws'), '   ');
-    expect(lastChartSymbol('ws')).toBe('SPY');
-    userLocalStorage.setItem(lastChartStorageKey('ws'), 'not a ticker at all');
-    expect(lastChartSymbol('ws')).toBe('SPY');
-    userLocalStorage.setItem(lastChartStorageKey('ws'), 'amd');
-    expect(lastChartSymbol('ws')).toBe('AMD');
   });
 });
 
@@ -989,7 +843,7 @@ describe('useFileTabs history', () => {
     while (can(result, 'back')) {
       step(result, 'back');
       const tab = result.current.activeTab;
-      seen.push(tab.kind === 'chart' ? tab.symbol : tab.kind);
+      seen.push(tab.kind);
     }
     return seen;
   };
@@ -1024,10 +878,10 @@ describe('useFileTabs history', () => {
   it('keeps each tab to its own history, with switching tabs no step at all', () => {
     const { result } = renderHook(() => useFileTabs('ws'));
     act(() => result.current.openFile('a.md', { pin: true }));
-    act(() => result.current.openChart({ symbol: 'SPY' }));
+    act(() => result.current.openBrowser());
     act(() => result.current.activate(result.current.tabs[0].id));
 
-    // The pinned file filled the empty tab; the chart opened beside it.
+    // The pinned file filled the empty tab; the browser opened beside it.
     expect(can(result, 'back')).toBe(true);
     act(() => result.current.activate(result.current.tabs[1].id));
     expect(can(result, 'back')).toBe(false);
@@ -1068,49 +922,6 @@ describe('useFileTabs history', () => {
     step(result, 'back');
     expect(result.current.activeTab.kind).toBe('empty');
     expect(paths(result.current.tabs).filter((p) => p === 'a.md')).toHaveLength(1);
-  });
-
-  it('counts a chart moved to another ticker as a step', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    act(() => result.current.openChart({ symbol: 'SPY' }));
-    act(() => result.current.retargetChart(result.current.activeId, 'AAPL'));
-
-    step(result, 'back');
-    expect(result.current.activeTab).toMatchObject({ kind: 'chart', symbol: 'SPY' });
-  });
-
-  it('remembers the ticker a step lands on for the next chart opened blind', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    act(() => result.current.openChart({ symbol: 'AMD' }));
-    act(() => result.current.retargetChart(result.current.activeId, 'NVDA'));
-    step(result, 'back');
-    expect(lastChartSymbol('ws')).toBe('AMD');
-  });
-
-  // The reader moved the tab, so where it had been is still theirs to go back to.
-  it('carries a chart tab\'s history into the tab it folds into', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    act(() => result.current.openChart({ symbol: 'MSFT' }));
-    act(() => result.current.newTab());
-    act(() => result.current.openChart({ symbol: 'SPY' }));
-    act(() => result.current.retargetChart(result.current.activeId, 'AAPL'));
-    act(() => result.current.retargetChart(result.current.activeId, 'MSFT'));
-
-    expect(result.current.tabs.filter((t) => t.kind === 'chart')).toHaveLength(1);
-    // Both tabs began on an empty tab, so the two journeys meet on that step,
-    // and it is taken once: every Back press changes what the tab shows.
-    expect(backWalk(result)).toEqual(['AAPL', 'SPY', 'empty']);
-  });
-
-  it('keeps the history of the tab a chart folds into', () => {
-    const { result } = renderHook(() => useFileTabs('ws'));
-    act(() => result.current.openChart({ symbol: 'TSLA' }));
-    act(() => result.current.retargetChart(result.current.activeId, 'MSFT'));
-    act(() => result.current.newTab());
-    act(() => result.current.openChart({ symbol: 'SPY' }));
-    act(() => result.current.retargetChart(result.current.activeId, 'MSFT'));
-
-    expect(backWalk(result)).toEqual(['SPY', 'empty', 'TSLA', 'empty']);
   });
 
   it('has no Back onto the file it shows once the step between two visits is deleted', () => {
@@ -1194,6 +1005,19 @@ describe('useFileTabs Drive tabs', () => {
     act(() => result.current.stepHistory(result.current.activeId, 'back'));
     expect(result.current.activeTab).toMatchObject({ kind: 'drive', loc: { file: 'm.md' } });
     expect(result.current.activeTab.kind === 'drive' && result.current.activeTab.loc.memos).toBeFalsy();
+  });
+
+  it("keeps a file's pane kept beside a folder through an open of that folder, and counts closing it as a step", () => {
+    const { result } = renderHook(() => useFileTabs('ws'));
+    act(() => result.current.openDrive({ loc: { dir: 'research', pane: true }, pin: true }));
+    // An open of the place that names no pane leaves the reader's.
+    act(() => result.current.openDrive({ loc: { dir: 'research' } }));
+    expect(result.current.activeTab).toMatchObject({ kind: 'drive', loc: { dir: 'research', pane: true } });
+
+    act(() => result.current.goDrive(result.current.activeId, { dir: 'research', pane: false }));
+    expect(result.current.activeTab.kind === 'drive' && result.current.activeTab.loc.pane).toBe(false);
+    act(() => result.current.stepHistory(result.current.activeId, 'back'));
+    expect(result.current.activeTab).toMatchObject({ kind: 'drive', loc: { dir: 'research', pane: true } });
   });
 
   it('closes a loaned tab corrected onto a place another tab shows, and shows that tab', () => {

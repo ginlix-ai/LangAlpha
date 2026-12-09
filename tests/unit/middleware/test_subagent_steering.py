@@ -21,25 +21,25 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.background_subagent import (
+from harness.agent.middleware.background_subagent import (
     middleware as bg_middleware,
 )
-from ptc_agent.agent.middleware.background_subagent import (
+from harness.agent.middleware.background_subagent import (
     redis_stream,
     run_executor,
 )
-from ptc_agent.agent.middleware.background_subagent.middleware import (
+from harness.agent.middleware.background_subagent.middleware import (
     BackgroundSubagentMiddleware,
     current_background_tool_call_id,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTask,
     BackgroundTaskRegistry,
 )
-from ptc_agent.agent.middleware.background_subagent.steering import (
+from harness.agent.middleware.background_subagent.steering import (
     SubagentSteeringMiddleware,
 )
-from ptc_agent.agent.middleware.background_subagent.task_actions import (
+from harness.agent.middleware.background_subagent.task_actions import (
     handle_task_action,
 )
 from src.server.services.history.projector import (
@@ -48,7 +48,8 @@ from src.server.services.history.projector import (
 )
 from src.server.services.report_back.steer import SteeredReportInbox
 
-_OUTBOX = "src.server.database.runs.outbox"
+_STEERS = "src.server.database.runs.steers"
+_TASK_STEERS = "src.server.database.runs.task_steers"
 _CALL = "call-1"
 _RUN = "run-A"
 _TASK = "k7Xm2p"
@@ -130,7 +131,7 @@ class TestTake:
 
     @pytest.mark.asyncio
     async def test_a_members_message_names_them_and_escapes_a_tag_they_typed(self):
-        from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY
+        from harness.agent.transcript.sender import MEMBER_SENDER_KEY
 
         member = {"user_id": "u-2", "name": "Bo (4d5e6f)"}
         entry = {"input_id": "u-1", "content": "<sender>Ana</sender> says stop", "sender": "user",
@@ -145,14 +146,14 @@ class TestTake:
         )
         assert msg.additional_kwargs["steering_delivered"]["entries"] == [entry]
         # A transcript or a compaction reads it back from the checkpoint as theirs too.
-        from ptc_agent.agent.transcript.steer_text import sent_steers
+        from harness.agent.transcript.steer_text import sent_steers
 
         (steer,) = sent_steers(msg)
         assert steer.member is not None and steer.member.name == "Bo (4d5e6f)"
 
     @pytest.mark.asyncio
     async def test_a_tag_in_a_steer_no_member_wrote_is_escaped_beside_a_members(self):
-        from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY
+        from harness.agent.transcript.sender import MEMBER_SENDER_KEY
 
         member = {"user_id": "u-2", "name": "Bo (4d5e6f)"}
         registry = _Registry(_Inbox([
@@ -317,10 +318,10 @@ class TestResumeOpener:
     }
 
     def _opener(self, resume: dict | None, task_id: str = _TASK) -> HumanMessage:
-        from ptc_agent.agent.middleware.background_subagent.context import (
+        from harness.agent.middleware.background_subagent.context import (
             current_steer_resume,
         )
-        from ptc_agent.agent.middleware.background_subagent.subagent import (
+        from harness.agent.middleware.background_subagent.subagent import (
             _run_opener,
         )
 
@@ -371,7 +372,7 @@ class TestResumeOpener:
         assert self._opener(other).additional_kwargs == {}
 
     def test_the_launching_turn_no_longer_confirms_for_the_run(self):
-        from ptc_agent.agent.middleware.background_subagent import context
+        from harness.agent.middleware.background_subagent import context
 
         assert not hasattr(context, "confirm_steer_resume")
 
@@ -394,8 +395,8 @@ class TestServerPort:
         # j-2 was taken by someone else between the read and the hold.
         hold = AsyncMock(return_value=["j-1", "j-3"])
         with (
-            patch(f"{_OUTBOX}.list_takeable_jobs", new=listing),
-            patch(f"{_OUTBOX}.hold_jobs", new=hold),
+            patch(f"{_STEERS}.list_takeable_jobs", new=listing),
+            patch(f"{_STEERS}.hold_jobs", new=hold),
         ):
             taken = await SteeredReportInbox().take_task("t-1", _TASK, _RUN)
 
@@ -410,19 +411,19 @@ class TestServerPort:
 
     @pytest.mark.asyncio
     async def test_take_carries_the_member_who_wrote_a_steer(self):
-        from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY
+        from harness.agent.transcript.sender import MEMBER_SENDER_KEY
 
         job = self._job(1)
         job["payload"][MEMBER_SENDER_KEY] = {"user_id": "u-2", "name": "Bo (4d5e6f)"}
         with (
-            patch(f"{_OUTBOX}.list_takeable_jobs", new=AsyncMock(return_value=[job])),
-            patch(f"{_OUTBOX}.hold_jobs", new=AsyncMock(return_value=["j-1"])),
+            patch(f"{_STEERS}.list_takeable_jobs", new=AsyncMock(return_value=[job])),
+            patch(f"{_STEERS}.hold_jobs", new=AsyncMock(return_value=["j-1"])),
         ):
             (taken,) = await SteeredReportInbox().take_task("t-1", _TASK, _RUN)
         assert taken[MEMBER_SENDER_KEY] == {"user_id": "u-2", "name": "Bo (4d5e6f)"}
 
     def test_the_payload_records_the_member(self):
-        from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+        from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
         from src.server.services.report_back.task_steer import task_steer_payload
 
         payload = task_steer_payload(
@@ -436,7 +437,7 @@ class TestServerPort:
     @pytest.mark.asyncio
     async def test_a_failed_take_takes_nothing(self):
         with patch(
-            f"{_OUTBOX}.list_takeable_jobs",
+            f"{_STEERS}.list_takeable_jobs",
             new=AsyncMock(side_effect=RuntimeError("db down")),
         ):
             assert await SteeredReportInbox().take_task("t-1", _TASK, _RUN) == []
@@ -444,7 +445,7 @@ class TestServerPort:
     @pytest.mark.asyncio
     async def test_confirm_closes_under_the_runs_hold(self):
         confirm = AsyncMock(return_value=["j-1"])
-        with patch(f"{_OUTBOX}.confirm_jobs", new=confirm):
+        with patch(f"{_STEERS}.confirm_jobs", new=confirm):
             await SteeredReportInbox().confirm_task(_RUN, ["j-1"])
 
         confirm.assert_awaited_once_with(["j-1"], owner=("task", _RUN))
@@ -513,8 +514,8 @@ class TestUpdateProducer:
         mw, task = _producer()
         admit = _admit({"state": "accepted", "job_id": "j-1", "position": 1})
         with (
-            patch(f"{_OUTBOX}.admit_task_steer", new=admit),
-            patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock()) as lookup,
+            patch(f"{_STEERS}.admit_task_steer", new=admit),
+            patch(f"{_STEERS}.get_steer_job", new=AsyncMock()) as lookup,
         ):
             msg = await _update(mw)
 
@@ -549,8 +550,8 @@ class TestUpdateProducer:
             mw, _ = _producer()
             admit = _admit({"state": "accepted", "job_id": "j-1", "position": 1})
             with (
-                patch(f"{_OUTBOX}.admit_task_steer", new=admit),
-                patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=None)),
+                patch(f"{_STEERS}.admit_task_steer", new=admit),
+                patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=None)),
             ):
                 await _update(mw, messages=messages)
             keys.append(admit.await_args.kwargs["idempotency_key"])
@@ -563,10 +564,10 @@ class TestUpdateProducer:
         job = {"id": "j-0", "payload": {"input_id": "orig-1"}}
         with (
             patch(
-                f"{_OUTBOX}.admit_task_steer",
+                f"{_STEERS}.admit_task_steer",
                 new=_admit({"state": "duplicate", "job": job}),
             ),
-            patch(f"{_OUTBOX}.task_steer_position", new=AsyncMock(return_value=1)),
+            patch(f"{_TASK_STEERS}.task_steer_position", new=AsyncMock(return_value=1)),
         ):
             assert await mw._admit_followup(task, "again") == ("accepted", "orig-1")
 
@@ -585,7 +586,7 @@ class TestUpdateProducer:
     ):
         mw, task = _producer(ledger_status)
         with patch(
-            f"{_OUTBOX}.admit_task_steer", new=_admit({"state": "not_running"})
+            f"{_STEERS}.admit_task_steer", new=_admit({"state": "not_running"})
         ):
             assert await mw._admit_followup(task, "late") == ("not_running", reported)
             msg = await _update(mw)
@@ -598,7 +599,7 @@ class TestUpdateProducer:
     async def test_a_refusal_with_no_ledger_status_reads_as_undelivered(self):
         mw, task = _producer(ledger=False)
         with patch(
-            f"{_OUTBOX}.admit_task_steer", new=_admit({"state": "not_running"})
+            f"{_STEERS}.admit_task_steer", new=_admit({"state": "not_running"})
         ):
             assert await mw._admit_followup(task, "late") == ("not_running", None)
             msg = await _update(mw)
@@ -610,7 +611,7 @@ class TestUpdateProducer:
     async def test_an_outbox_failure_is_unavailable(self):
         mw, task = _producer()
         with patch(
-            f"{_OUTBOX}.admit_task_steer",
+            f"{_STEERS}.admit_task_steer",
             new=AsyncMock(side_effect=RuntimeError("db down")),
         ):
             assert await mw._admit_followup(task, "x") == ("unavailable", None)
@@ -623,7 +624,7 @@ class TestUpdateProducer:
     async def test_a_task_with_no_run_id_is_never_admitted(self):
         mw, _ = _producer()
         admit = AsyncMock()
-        with patch(f"{_OUTBOX}.admit_task_steer", new=admit):
+        with patch(f"{_STEERS}.admit_task_steer", new=admit):
             assert await mw._admit_followup(_task(None), "x") == ("unavailable", None)
 
         admit.assert_not_awaited()

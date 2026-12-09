@@ -15,14 +15,16 @@ on:
   pull_request:
     branches: [main]
     paths: &daytona_paths
-      - src/ptc_agent/core/**
-      - src/ptc_agent/config/**
-      - src/ptc_agent/agent/backends/**
-      - src/ptc_agent/agent/filesystem_routes.py
-      - src/ptc_agent/agent/middleware/skills/**
+      - src/harness/core/**
+      - src/harness/config/**
+      - src/harness/agent/backends/**
+      - src/harness/agent/filesystem_routes.py
+      - src/server/agent_files/**
+      - src/harness/agent/middleware/skills/**
       - src/server/app/computers*.py
       - src/server/app/workspace_files/**
       - src/server/app/workspace_sandbox.py
+      - src/server/contracts/computer_errors.py
       - src/server/database/computer.py
       - src/server/database/computer_names.py
       - src/server/database/computer_root.py
@@ -32,12 +34,13 @@ on:
       - src/server/services/computer_manager/**
       - src/server/services/persistence/**
       - src/server/services/platform_secret_rollout.py
+      - src/server/services/thread_agent.py
       - src/server/services/toolset.py
       - src/server/services/toolset_sweep.py
       - src/server/services/warm_files.py
       - src/server/services/workspace_file_containment.py
       - src/server/services/workspace_files.py
-      - src/server/services/workspace_layout.py
+      - src/server/ports/workspace_layout.py
       - src/server/services/workspace_manager.py
       - src/server/utils/multimodal_context.py
       - src/server/utils/secret_redactor.py
@@ -106,10 +109,9 @@ jobs:
               - Dockerfile.sandbox
               - libs/market-protocol/**
               - libs/chartkit/**
-              - src/ptc_agent/core/sandbox/providers/docker.py
-              - src/ptc_agent/core/sandbox/providers/_docker_image.py
-              - src/ptc_agent/core/sandbox/toolset_runtime/**
-              - src/ptc_agent/core/sandbox/providers/_chart_capture.py
+              - src/harness/core/sandbox/providers/docker.py
+              - src/harness/core/sandbox/providers/_docker_image.py
+              - src/harness/core/sandbox/toolset_runtime/**
               - tests/integration/sandbox/providers/**
 
   # -----------------------------------------------------------------------

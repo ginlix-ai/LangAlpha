@@ -29,7 +29,7 @@ from typing import Any
 
 import yaml
 
-from ptc_agent.config.file_utils import AGENT_CONFIG_FILE, load_agent_config
+from harness.config.file_utils import AGENT_CONFIG_FILE, load_agent_config
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +102,7 @@ def get_blob_transfer_mode(sandbox_provider: str | None) -> str:
         return "relay"
     if mode != "auto":
         return mode
-    from ptc_agent.core.sandbox.providers import provider_runs_remote
+    from harness.core.sandbox.providers import provider_runs_remote
 
     return "direct" if provider_runs_remote(sandbox_provider) else "relay"
 

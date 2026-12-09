@@ -24,14 +24,14 @@ class TestCreateThread:
             conversation_thread_id=thread_id,
             workspace_id=ws_id,
             current_status="in_progress",
-            msg_type="ptc",
+            msg_type="agent",
             title="Hello world",
         )
 
         assert str(thread["conversation_thread_id"]) == thread_id
         assert str(thread["workspace_id"]) == ws_id
         assert thread["current_status"] == "in_progress"
-        assert thread["msg_type"] == "ptc"
+        assert thread["msg_type"] == "agent"
         assert thread["title"] == "Hello world"
         assert thread["thread_index"] == 0
 
@@ -46,13 +46,13 @@ class TestCreateThread:
             conversation_thread_id=str(uuid.uuid4()),
             workspace_id=ws_id,
             current_status="completed",
-            msg_type="ptc",
+            msg_type="agent",
         )
         t2 = await create_thread(
             conversation_thread_id=str(uuid.uuid4()),
             workspace_id=ws_id,
             current_status="in_progress",
-            msg_type="ptc",
+            msg_type="agent",
         )
 
         assert t1["thread_index"] == 0
@@ -68,7 +68,7 @@ class TestCreateThread:
             conversation_thread_id=str(uuid.uuid4()),
             workspace_id=ws_id,
             current_status="in_progress",
-            msg_type="ptc",
+            msg_type="agent",
             external_id="telegram:12345:42",
             platform="telegram",
         )
@@ -120,7 +120,7 @@ class TestEnsureThreadExists:
             conversation_thread_id=thread_id,
             workspace_id=ws_id,
             current_status="completed",
-            msg_type="ptc",
+            msg_type="agent",
         )
 
         # ensure_thread_exists should update status, not create duplicate
@@ -155,7 +155,7 @@ class TestQueryCRUD:
             conversation_thread_id=thread_id,
             workspace_id=ws_id,
             current_status="in_progress",
-            msg_type="ptc",
+            msg_type="agent",
         )
 
         # Insert two queries
@@ -199,7 +199,7 @@ class TestQueryCRUD:
             conversation_thread_id=thread_id,
             workspace_id=ws_id,
             current_status="in_progress",
-            msg_type="ptc",
+            msg_type="agent",
         )
 
         query_id = str(uuid.uuid4())
@@ -257,7 +257,7 @@ class TestResponseCRUD:
             conversation_thread_id=thread_id,
             workspace_id=ws_id,
             current_status="in_progress",
-            msg_type="ptc",
+            msg_type="agent",
         )
 
         await seed_response(
@@ -291,7 +291,7 @@ class TestThreadLifecycle:
             conversation_thread_id=thread_id,
             workspace_id=ws_id,
             current_status="in_progress",
-            msg_type="ptc",
+            msg_type="agent",
         )
 
         result = await update_thread_status(thread_id, "completed")
@@ -311,7 +311,7 @@ class TestThreadLifecycle:
             conversation_thread_id=thread_id,
             workspace_id=ws_id,
             current_status="in_progress",
-            msg_type="ptc",
+            msg_type="agent",
             title="Original title",
         )
 
@@ -336,7 +336,7 @@ class TestThreadLifecycle:
             conversation_thread_id=thread_id,
             workspace_id=ws_id,
             current_status="in_progress",
-            msg_type="ptc",
+            msg_type="agent",
         )
 
         await create_query(

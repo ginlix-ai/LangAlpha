@@ -11,7 +11,7 @@ const DETACH = { type: "bool", help: "return once the turn has started, with its
 /** What ``threads output`` says on stderr after ``Thread <id>`` when the
  *  thread is still running, with ``--json`` too. An agent polling from a
  *  shell reads it, and its loop guard counts each such read as a poll
- *  (``LA_STILL_RUNNING`` in src/ptc_agent/agent/limits.py, held to this line
+ *  (``LA_STILL_RUNNING`` in src/harness/agent/limits.py, held to this line
  *  by a test): reword both together. */
 export const STILL_RUNNING = "is still running; this is its text so far.";
 

@@ -40,7 +40,7 @@ from src.server.database.workspace import get_workspace
 from src.server.models.mcp_server import McpServerInput
 from src.server.services import activity
 from src.server.services.activity import Action
-from src.server.services.brokerages import brokerage_by_name, brokerage_names
+from src.server.services import connector_families
 from src.server.services.mcp_apply import schedule_proactive_apply
 from src.server.services.mcp_catalog import (
     CatalogEdit,
@@ -76,7 +76,9 @@ from src.server.services.mcp_validation import (
     check_http_error,
     check_server,
 )
-from src.server.services.account import refuse_user_connector
+from src.server.services.account import (
+    refuse_user_connector,
+)
 from src.server.services.plugins import (
     PendingPluginInstall,
     PluginRejected,
@@ -262,8 +264,9 @@ class BrokerageAdd(_Add):
         super().__init__(user_id, brokerage_server(name))
 
     async def refuse(self) -> None:
-        brokerage = brokerage_by_name(self.server.name)
-        label = brokerage.label if brokerage is not None else self.server.name
+        connector_families.refuse_unserved(self.server.url)
+        preset = connector_families.preset(self.server.name)
+        label = preset.label if preset is not None else self.server.name
         await refuse_unplaceable(
             self.user_id,
             self.server.name,
@@ -308,15 +311,19 @@ class ServerEdit:
                 raise HTTPException(
                     status_code=409, detail="Cannot edit a built-in server"
                 )
-            if self.name in brokerage_names():
+            if connector_families.preset(self.name) is not None:
+                family = connector_families.family_of(self.name)
                 raise HTTPException(
                     status_code=409,
-                    detail="Manage this brokerage connection from Plugins",
+                    detail=f"Manage this {family.name} connection from Plugins",
                 )
         if self.server.name != self.name:
             raise HTTPException(
                 status_code=409, detail="name in body must match the path name"
             )
+        # Asked of the address the edit leaves, so moving a row off a host
+        # whose pack does not run here stays possible.
+        connector_families.refuse_unserved(self.server.url)
         if self.workspace_id is None:
             return None
         ref = await classify_server_name(self.workspace_id, self.user_id, self.name)

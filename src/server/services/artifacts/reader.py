@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol
 
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.services.persistence.file import FilePersistenceService
 from src.server.services.persistence.transfer import EXCLUDE_DIR_NAMES
 from src.server.services.served_paths import may_be_artifact

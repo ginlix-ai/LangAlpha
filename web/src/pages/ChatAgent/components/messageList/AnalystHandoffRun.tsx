@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence } from '@/lib/framer';
-import type { PTCAgentProposalState } from '@/types/chat';
-import { useDispatchStatuses } from '../../hooks/usePTCDispatchStatus';
+import type { AnalystProposalState } from '@/types/chat';
+import { useDispatchStatuses } from '../../hooks/useAnalystDispatchStatus';
 import { useOpenDispatchedThread, type DispatcherContext } from '../../hooks/useOpenDispatchedThread';
 import { ResolveSwap, TOGETHER } from '../decisionCardMotion';
 import { HandoffApproval } from '../analystHandoff/HandoffApproval';
@@ -16,7 +16,7 @@ import { useMessageActions, type MessageActions } from './MessageActionsContext'
 export interface AnalystHandoffMember {
   /** The render block's key, stable for the hand-off's life. */
   key: string;
-  proposal: PTCAgentProposalState;
+  proposal: AnalystProposalState;
   proposalId: string;
 }
 
@@ -145,8 +145,8 @@ export function AnalystHandoffRun({
   dispatcherContext,
 }: {
   members: AnalystHandoffMember[];
-  onApprove?: MessageActions['onApprovePTCAgent'];
-  onReject?: MessageActions['onRejectPTCAgent'];
+  onApprove?: MessageActions['onApproveAnalyst'];
+  onReject?: MessageActions['onRejectAnalyst'];
   dispatcherContext?: DispatcherContext | null;
 }): React.ReactElement | null {
   const places = useHandoffPlaces();

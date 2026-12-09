@@ -5,7 +5,7 @@ import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
 import TimezonePicker from '@/components/TimezonePicker';
-import { updateCurrentUser } from '@/pages/Dashboard/utils/api';
+import { updateCurrentUser } from '@/api/user';
 import { useUser } from '@/hooks/useUser';
 import { useLocale } from '@/hooks/useLocale';
 import { applyLocale } from '@/hooks/useLocaleChoice';

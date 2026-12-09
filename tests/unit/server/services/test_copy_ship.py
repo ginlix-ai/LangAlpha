@@ -22,12 +22,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.agent.tools import copy_file as cf
-from ptc_agent.agent.tools.computer_reach import ComputerTarget, ComputerUnreachable
-from ptc_agent.core.paths import lexical_path
-from ptc_agent.core.project_context import ProjectContext
+from harness.agent.tools import copy_file as cf
+from harness.agent.tools.computer_reach import ComputerTarget, ComputerUnreachable
+from harness.core.paths import lexical_path
+from harness.core.project_context import ProjectContext
 from src.server.services.persistence import blobs, ship, transfer
 from src.server.services.persistence.ship import StoreUnreachable, ship_via_store
+from tests.unit.sandbox_call_fakes import FakeSandboxCalls
 
 USER = "user-ship"
 
@@ -106,7 +107,7 @@ def store(bucket, monkeypatch):
     return bucket
 
 
-class Machine:
+class Machine(FakeSandboxCalls):
     """A computer's sandbox calls, served from a local folder, the transfer
     runtime run as the python3 subprocess a computer runs."""
 
@@ -119,8 +120,8 @@ class Machine:
         )
         self.runtime = SimpleNamespace(exec=self._exec, upload_file=self._upload)
 
-    async def _runtime_call(self, fn, *args, retry_policy=None):
-        return await fn(*args)
+    async def _runtime_call(self, fn, *args, retry_policy=None, **kwargs):
+        return await fn(*args, **kwargs)
 
     async def _exec(self, command, timeout):
         done = await asyncio.to_thread(

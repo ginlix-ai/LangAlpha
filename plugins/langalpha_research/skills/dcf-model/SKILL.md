@@ -14,7 +14,7 @@ Evidence labels, source tiers, staleness, the readiness posture and the intake l
 
 ## Tools
 
-- **fundamentals MCP**: `get_financial_statements`, `get_financial_ratios`, `get_growth_metrics`, `get_historical_valuation`; diluted shares come from here
+- **fundamentals MCP**: `get_financial_statements`, `get_financial_ratios`, `get_growth_metrics`; diluted shares come from here
 - **macro MCP**: `get_treasury_rates`, `get_market_risk_premium`
 - **`get_company_overview`**: share price, analyst consensus, earnings surprises, revenue segmentation
 - **`yf_fundamentals` MCP**: `compare_valuations`, whose per-symbol record carries the `beta` field
@@ -49,7 +49,7 @@ A required input that cannot be sourced is written into the cell as required-and
 
 **Present each stage as you finish it.**
 
-A PTC turn is not chat-interactive at every step, so this is not a blocking question: present the block, say what you are about to build next, and carry on unless the user objects. The point is that a wrong margin assumption surfaces while it is cheap to fix, not after 75 sensitivity formulas have been wired to it.
+A turn is not chat-interactive at every step, so this is not a blocking question: present the block, say what you are about to build next, and carry on unless the user objects. The point is that a wrong margin assumption surfaces while it is cheap to fix, not after 75 sensitivity formulas have been wired to it.
 
 1. **Inputs** - revenue, margins, diluted shares, net debt, beta, risk-free rate, each with its source
 2. **Projections** - the projected top line and margin build, with the implied growth rates
@@ -64,7 +64,7 @@ Do not build the model end to end and present it complete.
 
 - **Financial statements**: fundamentals MCP `get_financial_statements(symbol, 'all', 'annual', 5)`; the diluted share count is `weightedAverageShsOutDil` on the income-statement records
 - **Ratios and metrics**: `get_financial_ratios(symbol)`; **growth rates**: `get_growth_metrics(symbol)`
-- **Historical valuation**: `get_historical_valuation(symbol)` for the DCF fair value against price and the enterprise-value history; the exit-multiple back-check takes its comparison from `evToEBITDA` in `get_financial_ratios`
+- **Historical valuation**: `get_financial_ratios(symbol)`, whose `key_metrics` carry the enterprise-value history (`enterpriseValue`) and the `evToEBITDA` the exit-multiple back-check compares against; a CN A share's rows (`source` `"tushare"`) carry neither, so its back-check records an evidence gap
 - **Risk-free rate**: macro MCP `get_treasury_rates()`, the 10Y
 - **Equity risk premium**: macro MCP `get_market_risk_premium()`; `as_of` is null (the table is undated), so the basis comment cites the table that `method` names and says it is undated, not the run date
 - **Consensus and price**: `get_company_overview`

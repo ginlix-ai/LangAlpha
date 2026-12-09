@@ -127,38 +127,61 @@ def test_docx_reads_nested_paragraphs_in_document_order():
 
 
 def _readers(monkeypatch, plumber, pypdf):
-    from ptc_agent.agent.memo import pdf
-
-    monkeypatch.setattr(pdf, "_pdfplumber_extract", plumber)
-    monkeypatch.setattr(pdf, "_pypdf_extract", pypdf)
+    monkeypatch.setattr(child, "_pdfplumber_extract", plumber)
+    monkeypatch.setattr(child, "_pypdf_extract", pypdf)
 
 
 def _raise(error):
-    def read(data):
+    def read(data, cap):
         raise error
 
     return read
 
 
 def test_pdf_statuses(monkeypatch):
-    from ptc_agent.agent.memo.pdf import MemoPdfTooManyPagesError
-
     long = "Revenue grew twelve percent year over year, margins up."
-    _readers(monkeypatch, lambda d: long, _raise(AssertionError("not reached")))
+    _readers(monkeypatch, lambda d, cap: long, _raise(AssertionError("not reached")))
     assert child.read_out("pdf", b"", 1 << 20)[0] == "ok"
-    _readers(monkeypatch, _raise(MemoPdfTooManyPagesError("600 pages")), lambda d: long)
+    _readers(monkeypatch, _raise(child.TooLarge("600 pages")), lambda d, cap: long)
     assert child.read_out("pdf", b"", 1 << 20)[0] == "too_large"
-    _readers(monkeypatch, lambda d: " \n", lambda d: "")
+    _readers(monkeypatch, lambda d, cap: " \n", lambda d, cap: "")
     assert child.read_out("pdf", b"", 1 << 20)[0] == "empty"
     # A text layer of one word is text; too short only means the other reader is tried.
-    _readers(monkeypatch, lambda d: "", lambda d: "Approved")
+    _readers(monkeypatch, lambda d, cap: "", lambda d, cap: "Approved")
     assert child.read_out("pdf", b"", 1 << 20) == ("ok", b"Approved", False)
-    _readers(monkeypatch, _raise(ValueError("bad xref")), lambda d: long)
+    _readers(monkeypatch, _raise(ValueError("bad xref")), lambda d, cap: long)
     assert child.read_out("pdf", b"", 1 << 20)[0] == "ok"
     _readers(monkeypatch, _raise(ValueError("bad xref")), _raise(KeyError("Root")))
     assert child.read_out("pdf", b"", 1 << 20)[0] == "failed"
-    _readers(monkeypatch, _raise(MemoryError()), lambda d: long)
+    _readers(monkeypatch, _raise(MemoryError()), lambda d, cap: long)
     assert child.read_out("pdf", b"", 1 << 20)[0] == "too_large"
+
+
+def test_both_pdf_readers_refuse_past_the_page_cap(monkeypatch):
+    import pypdf
+
+    monkeypatch.setattr(child, "PDF_MAX_PAGES", 2)
+    writer = pypdf.PdfWriter()
+    for _ in range(3):
+        writer.add_blank_page(width=72, height=72)
+    out = io.BytesIO()
+    writer.write(out)
+    for read in (child._pdfplumber_extract, child._pypdf_extract):
+        with pytest.raises(child.TooLarge, match="3 pages; max is 2"):
+            read(out.getvalue(), 1 << 20)
+    assert child.read_out("pdf", out.getvalue(), 1 << 20)[0] == "too_large"
+
+
+def test_a_pdf_is_read_to_the_page_that_passes_the_cap():
+    pages = iter(["first", " \n", "third", "never read"])
+    assert child._paged(4, pages, 8) == "--- Page 1 ---\n\nfirst\n\n--- Page 3 ---\n\nthird"
+    assert next(pages) == "never read"
+
+
+def test_a_page_with_a_lone_surrogate_is_counted_not_refused():
+    """A broken font map leaves one, which ``capped`` replaces later."""
+    text = child._paged(1, ["broken \ud800 glyph"], 1_000)
+    assert child.capped(text, 1_000) == ("--- Page 1 ---\n\nbroken ? glyph".encode(), False)
 
 
 def _wrapped_memory_error():
@@ -187,7 +210,7 @@ def test_a_pdf_a_reader_cannot_hold_is_too_large(monkeypatch, plumber, pypdf):
 
 def test_lone_surrogates_are_stored(monkeypatch):
     text = "Broken font map \ud800 here; " * 5
-    _readers(monkeypatch, lambda d: text, lambda d: text)
+    _readers(monkeypatch, lambda d, cap: text, lambda d, cap: text)
     status, out, cut = child.read_out("pdf", b"", 1 << 20)
     assert status == "ok" and not cut
     assert "\ud800" not in out.decode("utf-8")

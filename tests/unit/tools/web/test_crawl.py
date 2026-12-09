@@ -14,7 +14,7 @@ from langsmith.run_helpers import tracing_context
 from langsmith.run_trees import RunTree
 
 import src.tools.web.crawl as crawl_mod
-from src.tools.decorators import set_tool_tracker, start_tool_tracking
+from src.utils.tracking.tool_usage import set_tool_tracker, start_tool_tracking
 from src.tools.web.types import (
     CrawlJob,
     CrawlPage,

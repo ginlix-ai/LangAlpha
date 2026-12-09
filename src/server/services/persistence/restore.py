@@ -14,14 +14,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.agent.middleware.skills.lock import (
+from harness.agent.middleware.skills.lock import (
     LOCK_FILENAME,
     is_shared_tier,
     parse_skills_lock,
 )
-from ptc_agent.core.paths import THREAD_DIR_NAME, WorkspaceLayout
-from ptc_agent.core.path_fold import SERVER_HELD_FOLDERS
-from ptc_agent.core.sandbox.assets import delivered_skill_names
+from harness.core.paths import THREAD_DIR_NAME, WorkspaceLayout
+from harness.core.path_fold import SERVER_HELD_FOLDERS
+from harness.core.sandbox.assets import delivered_skill_names
 from src.server.database.workspace_file import (
     SYNC_LOCK_WAIT,
     WorkspaceSyncBusy,
@@ -244,6 +244,20 @@ _NOT_RESTORED = (*DEFERRED_RESTORE_DIRS, *(f.path for f in SERVER_HELD_FOLDERS))
 async def _restore_locked(
     workspace_id: str, sandbox: Any, conn: Any, layout: WorkspaceLayout
 ) -> dict[str, Any]:
+    # Every acquisition that found the marker missing queues on this lock,
+    # and the first through it lays the folder and writes the marker. Read
+    # it again here, or each one behind lays the whole folder once more,
+    # holding the lock as long: minutes apiece on a machine behind a slow
+    # tunnel. A marker only stands after a restore that came back clean or
+    # an owner's keep, and neither leaves anything to lay. The flag this
+    # caller raised before waiting is cleared as a completed restore's is.
+    if await sandbox.adownload_file_bytes(_sync_marker_path(layout)) is not None:
+        await _clear_restore_flag(workspace_id, sandbox, conn=conn)
+        logger.info(
+            f"Workspace {workspace_id} was restored while this restore waited "
+            f"for its lock; nothing left to lay"
+        )
+        return {"restored": 0, "errors": 0}
     # Evicted results and the rest of the scratchpads come afterwards, in
     # restore_deferred.
     rows = await get_files_for_workspace(

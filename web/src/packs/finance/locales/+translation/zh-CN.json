@@ -1,0 +1,440 @@
+{
+  "sidebar": {
+    "dashboard": "仪表盘",
+    "marketView": "行情中心",
+    "orders": "订单"
+  },
+  "onboarding": {
+    "welcome": {
+      "edit": "编辑投资画像",
+      "skip": "跳过",
+      "cancel": "取消",
+      "continue": "继续",
+      "save": "保存",
+      "optional": "可选",
+      "saveFailed": "投资画像保存失败，请重试。",
+      "loadFailed": "投资画像加载失败。",
+      "chat": {
+        "greeting": "你好，{{name}}。",
+        "greetingNoName": "你好。",
+        "intro": "我是你在 {{brand}} 的 Chief of Staff Agent，帮你协调 AI 分析师、管理各个工作区。",
+        "introNext": "先问你几个问题，了解一下你的投资组合和投资习惯。",
+        "editIntro": "这是你的投资画像。修改任意一项后保存即可。",
+        "lead": {
+          "brokerage": "连接券商账户后，我就能结合你的实际持仓做研究。也可以先跳过，以后再连。",
+          "elsewhere": "你的账户开在哪些券商？选好后，再挑一种方式添加持仓。",
+          "experience": "下面哪一项最符合你的情况？这样我讲解时能把握好深浅。",
+          "risk": "你能接受多大的风险？我会按你的风险偏好，权衡潜在收益和亏损。",
+          "markets": "你主要投资哪些市场？研究时我会重点关注。",
+          "style": "你做投资决策时主要看什么？我会优先给你这类分析。",
+          "agent": "最后，你希望我通常怎么回答问题？是快速作答、看问题决定研究深度，还是每次都先充分研究？"
+        },
+        "composer": {
+          "waiting": "设置完成后，你就可以给我发消息了",
+          "start": "想先问什么，或有什么背景要补充，可以写在这里（选填）"
+        },
+        "edit": "修改回答",
+        "summary": {
+          "connected": "已连接 {{brokerage}}",
+          "screenshots_one": "{{count}} 张截图",
+          "screenshots_other": "{{count}} 张截图",
+          "search": "搜索添加持仓",
+          "skipped": "已跳过"
+        }
+      },
+      "banner": {
+        "title": "设置投资画像",
+        "desc": "回答几个问题，让 Agent 更了解你的投资习惯，提供更适合你的研究。",
+        "start": "去设置",
+        "resume": "继续设置"
+      },
+      "brokerage": {
+        "none": "暂时没有可连接的券商。",
+        "failed": "连接 {{brokerage}} 失败。请重试，或先跳过这一步。",
+        "desktopOnly": "{{brokerages}} 只能在桌面应用中连接。<download>下载桌面应用</download>",
+        "desktopOutdated": "更新桌面应用后才能连接券商。<download>下载最新版本</download>",
+        "permissionHelper": "选择 Agent 如何处理已连接的券商账户中的订单，之后也可以在设置中修改。",
+        "elsewhereTitle": "找不到你的券商？",
+        "elsewhereBody": "也可以用截图或搜索添加持仓。",
+        "elsewhereAction": "不连接，继续"
+      },
+      "elsewhere": {
+        "brokerages": {
+          "fidelity": "富达",
+          "schwab": "嘉信理财",
+          "vanguard": "先锋领航",
+          "etrade": "E*TRADE",
+          "robinhood": "Robinhood",
+          "ibkr": "盈透证券",
+          "webull": "微牛",
+          "moomoo": "moomoo",
+          "futu": "富途牛牛",
+          "tiger": "老虎证券",
+          "longbridge": "长桥证券",
+          "tastytrade": "tastytrade",
+          "other": "其他",
+          "none": "还没有账户"
+        },
+        "otherLabel": "券商名称",
+        "otherPlaceholder": "券商名称",
+        "connectable": "连接 {{brokerages}} 后，Agent 可以直接读取你的持仓。<connect>去连接</connect>",
+        "holdingsTitle": "添加持仓",
+        "methods": {
+          "screenshot": {
+            "title": "上传截图",
+            "desc": "截取券商 App 中的持仓和自选页面。Agent 会先和你确认要添加的内容。"
+          },
+          "search": {
+            "title": "搜索添加",
+            "desc": "按名称或代码逐个添加。"
+          }
+        }
+      },
+      "experience": {
+        "types": {
+          "individual": {
+            "title": "个人投资者",
+            "desc": "用自己的资金投资或交易。"
+          },
+          "professional": {
+            "title": "金融从业者",
+            "desc": "分析师、交易员、基金经理或投资顾问。"
+          },
+          "student": {
+            "title": "学生",
+            "desc": "正在学习市场知识。"
+          }
+        },
+        "yearsTitle": "你做投资或交易有多久了？",
+        "years": {
+          "under_1y": "不到 1 年",
+          "1_3y": "1–3 年",
+          "3_10y": "3–10 年",
+          "over_10y": "10 年以上"
+        },
+        "instrumentsTitle": "你对哪些投资品种感兴趣？"
+      },
+      "risk": {
+        "levels": {
+          "conservative": {
+            "title": "保守",
+            "desc": "优先保护本金，追求适度收益。"
+          },
+          "moderate": {
+            "title": "稳健",
+            "desc": "接受一定波动，追求资产长期增值。"
+          },
+          "growth": {
+            "title": "进取",
+            "desc": "承受较大波动，追求更高回报。"
+          },
+          "aggressive": {
+            "title": "激进",
+            "desc": "集中持仓，可接受大幅回撤。"
+          }
+        },
+        "horizonTitle": "你通常持仓多久？",
+        "horizons": {
+          "intraday": "日内",
+          "days": "几天到几周",
+          "months": "几个月",
+          "years": "数年"
+        }
+      },
+      "instruments": {
+        "stock": "股票",
+        "etf": "ETF",
+        "index": "指数",
+        "option": "期权",
+        "future": "期货",
+        "bond": "债券",
+        "fund": "基金",
+        "forex": "外汇",
+        "crypto": "加密货币",
+        "commodity": "大宗商品"
+      },
+      "markets": {
+        "names": {
+          "us": "美国",
+          "hk": "香港",
+          "cn": "A 股",
+          "jp": "日本",
+          "eu": "欧洲"
+        },
+        "helpTitle": "你希望我在哪些方面帮你？",
+        "help": {
+          "ideas": "发掘投资机会",
+          "research": "研究公司",
+          "portfolio": "跟踪我的持仓",
+          "news": "关注市场动态",
+          "trading": "制定交易计划",
+          "learning": "学习投资基础"
+        }
+      },
+      "style": {
+        "approaches": {
+          "fundamental": "基本面分析",
+          "macro": "宏观趋势",
+          "quantitative": "系统化策略与量化信号",
+          "technical": "技术分析",
+          "event_driven": "财报与事件"
+        },
+        "stylesTitle": "你偏向哪些投资风格？",
+        "styles": {
+          "growth": "成长",
+          "value": "价值",
+          "income": "股息收益",
+          "trading": "短线交易",
+          "index": "被动与指数投资"
+        },
+        "sectorsTitle": "你关注哪些行业？",
+        "sectors": {
+          "technology": "科技",
+          "semiconductors": "半导体",
+          "healthcare": "医疗健康",
+          "financials": "金融",
+          "energy": "能源",
+          "consumer": "消费",
+          "industrials": "工业",
+          "real_estate": "房地产",
+          "utilities": "公用事业",
+          "materials": "原材料"
+        }
+      },
+      "start": {
+        "submit": "开始",
+        "waiting": "正在加载 {{brokerage}}…",
+        "failed": "无法打开对话，请重试。"
+      },
+      "holdings": {
+        "ticker": "代码",
+        "quantity": "数量",
+        "currency": "币种",
+        "currencyPlaceholder": "例如 BRL",
+        "remove": "移除 {{symbol}}",
+        "failed": "无法添加 {{symbol}}。",
+        "search": "按名称或代码搜索",
+        "noResults": "没有找到与“{{query}}”相关的结果",
+        "toHoldings": "加入持仓",
+        "toWatchlist": "加入自选",
+        "holdingsTitle": "持仓",
+        "watchlistTitle": "自选",
+        "watchlistRemove": "从自选中移除 {{symbol}}",
+        "watchlistFailed": "无法将 {{symbol}} 加入自选。"
+      },
+      "shots": {
+        "prompt": "添加持仓或自选列表的截图",
+        "hint": "拖入、粘贴或选择图片，最多 {{max}} 张",
+        "add": "添加截图",
+        "remove": "移除 {{name}}",
+        "tooMany": "最多只能添加 {{max}} 张截图，其余的已忽略。",
+        "notImage": "{{name}} 不是 PNG、JPEG、WebP 或 GIF 图片。",
+        "unreadable": "无法读取 {{name}}。",
+        "uploadFailed": "{{name}} 上传失败，请重新添加。"
+      },
+      "agent": {
+        "deliverableTitle": "你通常希望回答以什么形式呈现？",
+        "deliverable": {
+          "text": {
+            "title": "文字回复",
+            "desc": "在对话中用文字回答，必要时配表格。"
+          },
+          "markdown": {
+            "title": "摘要加文件",
+            "desc": "完整结果写入 Markdown 文件，回复里给出要点。"
+          },
+          "visual": {
+            "title": "图表和报告",
+            "desc": "快速查看时用对话中的交互式图表，长篇研究生成排版好的 HTML 报告，耗时更长，消耗更多 credits。"
+          }
+        },
+        "proactivityTitle": "你希望我什么时候主动提供简报或提醒？"
+      }
+    },
+    "kickoff": {
+      "threadTitle": "开始使用"
+    },
+    "gettingStarted": {
+      "tasks": {
+        "dashboard": {
+          "title": "探索仪表盘",
+          "desc": "自选股、组合与新闻，在一个页面实时更新。"
+        },
+        "market": {
+          "title": "查看实时行情",
+          "desc": "任意标的的实时行情图表。"
+        },
+        "profile": {
+          "title": "设置投资画像",
+          "desc": "风险、市场、风格，以及 Agent 怎么配合你。"
+        }
+      }
+    },
+    "announce": {
+      "dashCustom": {
+        "modalTitle": "可自定义的仪表盘",
+        "modalBody": "点击仪表盘上的铅笔图标，即可重新排列、调整大小并添加小组件，还能将它们附加到对话中。"
+      }
+    }
+  },
+  "organization": {
+    "trading": {
+      "off": "{{who}}不允许交易。Agent 无法为此账户下达或修改实盘订单。"
+    }
+  },
+  "share": {
+    "signInForChart": "登录后可打开实时图表。"
+  },
+  "chat": {
+    "chartLayerCard": {
+      "name": "{{symbol}} {{interval}} 图层",
+      "showMore": "展开",
+      "showLess": "收起",
+      "open": "打开图表",
+      "openAria": "{{name}}。打开带有这些图层的图表。",
+      "openAriaPricesOnly": "{{name}}。打开图表。",
+      "chipJumpTitle": "将图表切换到 {{symbol}} · {{timeframe}} 以显示这些图层",
+      "chipShownTitle": "已显示在图表上",
+      "chipViewCount_one": "在图表上查看 {{count}} 个图层",
+      "chipViewCount_other": "在图表上查看 {{count}} 个图层",
+      "chipShownCount_one": "图表上有 {{count}} 个图层",
+      "chipShownCount_other": "图表上有 {{count}} 个图层"
+    },
+    "marketWatch": {
+      "chipAction": "打开实时市场监控",
+      "chipTitle": "正在为 Agent 监控的股票推送实时价格",
+      "chipTitleUpdated": "监控股票的实时价格 — 更新于 {{time}}",
+      "live": "实时",
+      "panelEmpty": "当前没有正在监控的股票。",
+      "panelTitle": "市场监控",
+      "panelUpdated": "更新于 {{time}}",
+      "panelWaiting": "Agent 工作时，实时价格将显示在这里。",
+      "pctFromClose": "较前收盘价 {{move}}",
+      "pctFromPrice": "较 {{price}} {{move}}",
+      "pctFromSet": "较设置时 {{move}}",
+      "watching": "正在监控 {{symbols}}"
+    },
+    "marketAlert": {
+      "crossedAbove": "{{symbol}} 涨破 {{level}}",
+      "crossedBelow": "{{symbol}} 跌破 {{level}}",
+      "movedFromClose": "{{symbol}} 较前收盘价变动 {{move}}",
+      "movedFromSet": "{{symbol}} 较设置时变动 {{move}}",
+      "pricedAt": "{{time}} 报 {{price}}",
+      "at": "于 {{time}}",
+      "expiring": "{{symbol}} {{condition}} 的价格目标将于 {{time}} 到期",
+      "expiringSoon": "{{symbol}} {{condition}} 的价格目标即将到期",
+      "woke": "价格提醒唤醒了 Agent：{{alert}}",
+      "wokeGeneric": "价格提醒唤醒了 Agent",
+      "generic": "价格提醒"
+    },
+    "wakeups": {
+      "away": "还差 {{away}}",
+      "distance": "最新成交 {{price}} · 还差 {{away}}",
+      "distanceReached": "最新成交 {{price}} · 已到触发价",
+      "distanceToTarget": "触发价 {{target}} · 最新成交 {{price}} · 还差 {{away}}",
+      "labelOrder": "订单成交或结束 · {{order}}",
+      "orderCancelled": "{{order}} 已取消",
+      "orderConfirmed": "{{order}} 已在券商处确认",
+      "orderExpired": "{{order}} 已过期",
+      "orderFailed": "{{order}} 失败",
+      "orderFilled": "{{order}} 已成交，均价 {{price}}",
+      "orderHandedOff": "{{order}} 已从券商指令列表移除",
+      "orderPartial": "{{order}} 部分成交 {{filled}}/{{qty}}",
+      "orderPartialCancelled": "{{order}} 部分成交 {{filled}}/{{qty}} 后取消",
+      "orderPartialExpired": "{{order}} 部分成交 {{filled}}/{{qty}} 后过期",
+      "orderRejected": "{{order}} 被拒绝",
+      "wokeOrder": "订单更新唤醒了 Agent：{{label}}"
+    }
+  },
+  "palette": {
+    "group": {
+      "tickers": "股票代码",
+      "ticker": "股票",
+      "threadsOn": "与 {{symbol}} 相关的对话"
+    },
+    "kind": {
+      "chart": "图表"
+    },
+    "do": {
+      "openChart": "打开图表",
+      "newThreadAbout": "新建关于 {{symbol}} 的对话",
+      "copySymbol": "复制代码",
+      "threadsMentioning": "提及 {{symbol}} 的对话"
+    },
+    "narrowPlaceholder": "在与 {{symbol}} 相关的对话中筛选",
+    "preview": {
+      "today": "今日"
+    },
+    "scope": {
+      "tickersHint": "输入股票代码或公司名称。",
+      "kinds": {
+        "tickers": "股票代码"
+      },
+      "placeholders": {
+        "tickers": "按代码或公司名搜索股票"
+      }
+    },
+    "prefixes": {
+      "tickers": "股票代码"
+    }
+  },
+  "menubar": {
+    "market": {
+      "title": "市场",
+      "open": "交易中",
+      "pre": "盘前",
+      "after": "盘后",
+      "closed": "已休市",
+      "unknown": "市场",
+      "closesIn": "{{time}}后收盘",
+      "opensIn": "{{time}}后开盘",
+      "endsIn": "{{time}}后结束"
+    },
+    "duration": {
+      "hoursMinutes": "{{h}} 小时 {{m}} 分钟",
+      "minutes": "{{m}} 分钟"
+    },
+    "portfolio": {
+      "title": "投资组合 · 今日",
+      "showValues": "显示数值",
+      "hideValues": "隐藏数值",
+      "weight": "{{pct}}%",
+      "manualNote": "基于您手动录入的持仓",
+      "otherCurrencies": "未计入 {{list}}",
+      "empty": "还没有持仓。",
+      "add": "在 {{brand}} 中添加持仓"
+    },
+    "watchlist": {
+      "title": "自选股",
+      "count": "{{shown}} / {{total}}",
+      "empty": "自选列表为空。",
+      "add": "在 {{brand}} 中添加股票"
+    },
+    "tray": {
+      "portfolio": "持仓"
+    },
+    "feed": {
+      "offline": "离线",
+      "overdue": "未在更新",
+      "updated": "更新于 {{time}}",
+      "more": "另 {{count}} 个"
+    }
+  },
+  "appBridge": {
+    "scope": {
+      "quotes": "行情",
+      "watchlists": "自选列表",
+      "news": "新闻",
+      "brief": "每日简报",
+      "earnings": "财报日历",
+      "portfolio": "持仓"
+    }
+  },
+  "report": {
+    "thumbs": {
+      "categories": {
+        "wrongTicker": "股票代码或公司错误"
+      }
+    }
+  }
+}

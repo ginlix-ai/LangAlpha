@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
+from harness.core.paths import SandboxLayout
 from src.server.database.workspace_file import datetime_to_micros, micros_to_datetime
 from src.server.services.persistence import backup, blobs, resolve, restore
 from src.server.services.persistence._rows import (
@@ -27,8 +27,9 @@ from src.server.services.persistence._rows import (
     _row_base,
 )
 from src.server.services.persistence.sync_result import SyncResult, UnsavedFile
-from src.server.services.persistence.transfer import ScanEntry, ScanResult
+from src.server.services.persistence.transfer import SYNC_MARKER_NAME, ScanEntry, ScanResult
 from tests.unit.server.services._no_db import NoDbConn
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 
 @pytest.fixture(autouse=True)
@@ -87,7 +88,11 @@ def _sandbox(provider="daytona"):
     sb = MagicMock()
     sb.working_dir = ROOT
     sb.config.sandbox.provider = provider
-    sb.adownload_file_bytes = AsyncMock(return_value=b"abc")
+    # Every read hands back the bytes but the sync marker's, which is absent:
+    # the folder is unrestored, as a restore finds it.
+    sb.adownload_file_bytes = AsyncMock(
+        side_effect=lambda path: None if path.endswith(SYNC_MARKER_NAME) else b"abc"
+    )
     return sb
 
 
@@ -543,7 +548,7 @@ async def test_restore_relay_mode_never_presigns(restore_db):
 
 def _exec_sandbox(*responses):
     """A sandbox whose runtime.exec yields ``responses`` in order."""
-    sandbox = MagicMock()
+    sandbox = with_call_helpers(MagicMock())
     sandbox.working_dir = "/home/workspace"
     sandbox.runtime.exec = AsyncMock(
         side_effect=[MagicMock(stdout=out, exit_code=code) for out, code in responses]
@@ -613,7 +618,7 @@ async def test_transfer_op_without_a_result_line_is_a_runtime_error():
 async def test_transfer_op_on_an_unattached_runtime_is_a_sandbox_error():
     """A lazy start names its sandbox before attaching the runtime; reaching
     it then raised an AttributeError, which the error funnel calls a bug."""
-    from ptc_agent.core.sandbox.runtime import SandboxTransientError
+    from harness.core.sandbox.runtime import SandboxTransientError
     from src.server.services.persistence import transfer
 
     sandbox = _exec_sandbox()

@@ -24,7 +24,7 @@ from src.server.services.shared_workspaces.access import shared_org_of
 logger = logging.getLogger(__name__)
 
 # Latency-sensitive: the creation SSE holds open waiting for this call, so the
-# cap is tighter than memo metadata's 60s. On timeout the raw-query title stays.
+# cap is tight. On timeout the raw-query title stays.
 _LLM_TIMEOUT_S = 15.0
 
 # The first query can be arbitrarily long (pasted documents); a title needs
@@ -165,7 +165,7 @@ async def generate_thread_title(
 
     # Best-effort feed hint so sidebars replace the raw-query fallback live
     # (dispatched threads have no mounted view to learn the title otherwise).
-    from src.server.services.thread_lifecycle_feed import publish_thread_title
+    from src.server.services.thread_feed import publish_thread_title
 
     workspace_id = str(updated["workspace_id"])
     try:
@@ -222,9 +222,9 @@ def schedule_title_generation(
     still need to await it.
     """
     global _llm_service_missing_logged
-    from src.server.app import setup
+    from src.server import runtime
 
-    llm_service = getattr(setup, "llm_service", None)
+    llm_service = getattr(runtime, "llm_service", None)
     if llm_service is None:
         if not _llm_service_missing_logged:
             _llm_service_missing_logged = True

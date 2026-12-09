@@ -11,8 +11,8 @@ import {
   serializeQuoteRowsToMarkdown,
   serializeRowsToMarkdown,
   summarizeOhlcv,
-  wrapWidgetContext,
 } from '../snapshotSerializers';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 
 describe('wrapWidgetContext', () => {
   it('emits a single attribute and a body', () => {

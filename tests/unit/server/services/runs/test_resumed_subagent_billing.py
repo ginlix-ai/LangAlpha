@@ -17,14 +17,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.middleware import (
+from harness.agent.middleware.background_subagent.middleware import (
     BackgroundSubagentMiddleware,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTask,
     BackgroundTaskRegistry,
 )
-from ptc_agent.agent.middleware.background_subagent.run_executor import (
+from harness.agent.middleware.background_subagent.run_executor import (
     _merge_subagent_usage,
 )
 from src.server.services.background_registry_store import BackgroundRegistryStore
@@ -33,8 +33,8 @@ from src.server.services.runs.subagent_usage import bill_resumed_round
 
 THREAD = "thread-resume"
 COLLECTION = "src.server.services.runs.subagent_collection"
-WRITER_CLOCK = "ptc_agent.agent.middleware.background_subagent.tail_drain.longest_writer_clock"
-STOP_UNWIND = "ptc_agent.agent.middleware.background_subagent.tail_drain.STOP_UNWIND_S"
+WRITER_CLOCK = "harness.agent.middleware.background_subagent.tail_drain.longest_writer_clock"
+STOP_UNWIND = "harness.agent.middleware.background_subagent.tail_drain.STOP_UNWIND_S"
 RUN_ENDING = "src.server.database.runs.lifecycle.get_run_ending"
 
 COMPLETED = {"status": "completed", "metadata": {"is_byok": False}}

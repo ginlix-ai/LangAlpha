@@ -13,13 +13,13 @@ import { ThemeProvider } from '@/contexts/ThemeContext';
 import { queryKeys } from '@/lib/queryKeys';
 import { getCardStyle, restoreCardStyle, setCardStyle, type CardStyle } from '@/lib/cardStyle';
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   getPreferences: vi.fn(),
   updatePreferences: vi.fn(),
   clearPreferences: vi.fn(),
 }));
 
-import { getPreferences, updatePreferences } from '@/pages/Dashboard/utils/api';
+import { getPreferences, updatePreferences } from '@/api/user';
 import { useAppearance, useSyncAppearance } from '../useAppearance';
 
 const mockGet = getPreferences as unknown as ReturnType<typeof vi.fn>;

@@ -16,7 +16,7 @@ import asyncio
 import logging
 from typing import Any, Awaitable, Optional
 
-from src.observability.langsmith_feedback import mirror_rating, remove_rating, tracing_enabled
+from src.server.telemetry.langsmith_feedback import mirror_rating, remove_rating, tracing_enabled
 from src.server.database.conversation import get_feedback_for_thread, upsert_feedback
 from src.server.database.conversation.feedback import (
     RatingChanged,

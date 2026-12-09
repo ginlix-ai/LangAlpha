@@ -24,10 +24,10 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any, Dict, Optional
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers import ssh as ssh_provider
-from ptc_agent.core.sandbox.providers._ssh_transport import Link
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers import ssh as ssh_provider
+from harness.core.sandbox.providers._ssh_transport import Link
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.database import ssh_tunnels as db
 from src.server.services.ssh_computers import SSH_KIND, load_client_key, tunnel_of
 from src.server.services.ssh_tunnels import (

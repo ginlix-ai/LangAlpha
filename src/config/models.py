@@ -155,19 +155,6 @@ class RedisTTLConfig(BaseModel):
         default=300, description="TTL for workflow cancel flag (5 minutes)"
     )
     market_watch: int = Field(default=21600, description="Market watch list TTL in seconds")
-    memo_metadata_inflight: int = Field(
-        default=300,
-        description=(
-            "TTL for the cross-worker visibility key marking a memo metadata "
-            "task as in flight (5 minutes)"
-        ),
-    )
-    memo_metadata_cancel: int = Field(
-        default=60,
-        description=(
-            "TTL for the cooperative cross-worker memo metadata cancel flag (1 minute)"
-        ),
-    )
 
 
 class RedisSWRConfig(BaseModel):
@@ -485,7 +472,7 @@ class WorkflowOrchestrationConfig(BaseModel):
 
     enabled: bool = Field(
         default=True,
-        description="Expose the RunWorkflow tool to the PTC main agent",
+        description="Expose the RunWorkflow tool to the main agent",
     )
     memory_limit_mb: int = Field(
         default=128,
@@ -676,6 +663,16 @@ class DriveConfig(BaseModel):
             "old versions included; the trash is not counted. A personal "
             "space whose owner the deployment's account service gives an "
             "allowance takes that instead"
+        ),
+    )
+    max_organization_bytes: int = Field(
+        default=50 * 1024 * 1024 * 1024,
+        ge=0,
+        description=(
+            "Bytes the live files of an organization's spaces (its own and "
+            "its teams') may keep between them with object storage, their old "
+            "versions included; the trash is not counted. Without object "
+            "storage each of those spaces takes max_space_bytes_in_database"
         ),
     )
     max_space_bytes_in_database: int = Field(

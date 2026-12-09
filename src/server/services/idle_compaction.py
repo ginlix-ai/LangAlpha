@@ -33,14 +33,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, Optional
 
-from ptc_agent.agent.middleware.compaction import idle
-from ptc_agent.agent.middleware.compaction.idle import IDLE_DEADLINE_MARGIN_S
-from ptc_agent.agent.middleware.compaction.measure import measured_tokens
-from ptc_agent.agent.middleware.compaction.rebuild import IDLE_TTL_SECONDS, LAST_ANSWER_KEY, cold_threshold
-from ptc_agent.agent.middleware.compaction.types import IdleClock
-from ptc_agent.config.agent import CompactionConfig
+from harness.agent.middleware.compaction import idle
+from harness.agent.middleware.compaction.idle import IDLE_DEADLINE_MARGIN_S
+from harness.agent.middleware.compaction.measure import measured_tokens
+from harness.agent.middleware.compaction.rebuild import IDLE_TTL_SECONDS, LAST_ANSWER_KEY, cold_threshold
+from harness.agent.middleware.compaction.types import IdleClock
+from harness.config.agent import CompactionConfig
 from src.server.database import idle_compactions as idle_db
 from src.server.database.runs.hook_jobs import IDLE_COMPACT_HOOK
+from src.server.ports.thread_lifecycle_feed import build_lifecycle_event, publish_user_event
 from src.server.services.idle_policy import spared_by_idle_sweep
 
 logger = logging.getLogger(__name__)
@@ -155,11 +156,11 @@ async def arm_after_turn(job: dict[str, Any]) -> None:
     completed turn, or drop the one an earlier turn armed when this one
     leaves nothing to fire. Only for the thread's latest run: a job that runs
     late leaves the later turn's row alone."""
-    from src.server.app import setup
+    from src.server import runtime
 
     payload = job.get("payload") or {}
     thread_id = str(payload["thread_id"])
-    settings = setup.agent_config.compaction if setup.agent_config is not None else None
+    settings = runtime.agent_config.compaction if runtime.agent_config is not None else None
     if settings is None or not idle.enabled():
         return
     reason, run_seq = await _arm(thread_id, payload, settings)
@@ -175,7 +176,7 @@ async def arm_after_turn(job: dict[str, Any]) -> None:
 async def _arm(thread_id: str, payload: Mapping[str, Any], settings: CompactionConfig) -> tuple[str | None, int]:
     """Arm the firing and return no reason, else say why not; with the
     arming run's ``run_seq``, which bounds what a disarm may drop."""
-    from ptc_agent.agent.claude_code.session import claude_code_rules
+    from harness.agent.claude_code.session import claude_code_rules
     from src.server.database.computer import get_computer_for_workspace
     from src.server.database.conversation import threads_read
     from src.server.database.runs import lifecycle as tl_db
@@ -264,7 +265,7 @@ async def _claude_code_firing(
     from src.server.utils.checkpoint_helpers import read_claude_session
 
     # Only a Claude Code thread loads the SDK (see ``read_next_summary``).
-    from ptc_agent.agent.claude_code.compaction import CompactionRules
+    from harness.agent.claude_code.compaction import CompactionRules
 
     due, reason = CompactionRules.from_reading(rules).idle_plan(await read_claude_session(thread_id, pointer))
     if not due:
@@ -315,8 +316,28 @@ def starts_computer(computer: Mapping[str, Any], settings: CompactionConfig) -> 
         return False
 
 
+async def publish_thread_compacted(
+    *,
+    user_id: Optional[str],
+    thread_id: str,
+    workspace_id: Optional[str],
+    original_message_count: int,
+    summary_text: str,
+    shared_org: Optional[str] = None,
+) -> None:
+    """A summary written while the thread sat idle: no stream carries it, so
+    a tab with the thread open learns of it only from this event or its next
+    load, which would leave the old context showing as current meanwhile."""
+    event = build_lifecycle_event(
+        type="thread_compacted", thread_id=thread_id, workspace_id=workspace_id
+    )
+    event["original_message_count"] = original_message_count
+    event["summary_text"] = summary_text
+    await publish_user_event(user_id, event, shared_org=shared_org)
+
+
 def register_outbox_executors() -> None:
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor(IDLE_COMPACT_HOOK, arm_after_turn)
 

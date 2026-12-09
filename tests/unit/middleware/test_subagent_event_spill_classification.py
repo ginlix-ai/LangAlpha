@@ -20,8 +20,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 import redis.exceptions as redis_exceptions
 
-from ptc_agent.agent.middleware.background_subagent import redis_stream
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent import redis_stream
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )
 

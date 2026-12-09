@@ -15,7 +15,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.runtime import (
     MetricSample,
     RuntimeState,
     SandboxAllocation,

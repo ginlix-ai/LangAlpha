@@ -22,7 +22,7 @@ from src.server.services.report_back.handoff.carry import PriorAttempt, carried_
 from src.server.services.turn_runtime import TurnRoute
 from src.server.services.shared_workspaces.turn import TurnIdentity
 
-PTC = "src.server.handlers.chat.ptc_run"
+AGENT_RUN = "src.server.handlers.chat.agent_run"
 _LATEST = "src.server.database.runs.lifecycle.get_latest_attempt"
 _GET_RUN = "src.server.database.runs.lifecycle.get_run"
 
@@ -125,27 +125,27 @@ async def _stamped(
     run_metadata: dict | None = None,
 ) -> dict:
     """Run the turn up to its START write; what it stamped there."""
-    from src.server.handlers.chat.ptc_run import astream_ptc_workflow
+    from src.server.handlers.chat.agent_run import astream_agent_workflow
 
     config = MagicMock()
     config.llm.name = "claude-test"
     config.subagents.enabled = False
     with (
-        patch(f"{PTC}.setup"),
-        patch(f"{PTC}.WorkspaceManager") as workspaces,
-        patch(f"{PTC}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
-        patch(f"{PTC}.wait_or_steer", new=AsyncMock(return_value=(True, None))),
-        patch(f"{PTC}.read_disk_notice", new=AsyncMock(return_value=(None, False))),
+        patch(f"{AGENT_RUN}.runtime"),
+        patch(f"{AGENT_RUN}.WorkspaceManager") as workspaces,
+        patch(f"{AGENT_RUN}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
+        patch(f"{AGENT_RUN}.wait_or_steer", new=AsyncMock(return_value=(True, None))),
+        patch(f"{AGENT_RUN}.read_disk_notice", new=AsyncMock(return_value=(None, False))),
         patch("src.server.services.shared_workspaces.turn.get_user_profile_for_prompt", new=AsyncMock(return_value=None)),
-        patch(f"{PTC}._resolve_fork", return_value=("Q", None)),
-        patch(f"{PTC}._resolve_origin_meta", new=AsyncMock(return_value={})),
-        patch(f"{PTC}.carry.carried_pair", new=MagicMock(return_value={})),
-        patch(f"{PTC}.init_tracking", return_value=(MagicMock(), MagicMock())),
-        patch(f"{PTC}.begin_run", new=AsyncMock(side_effect=_Admitted())) as begin,
+        patch(f"{AGENT_RUN}._resolve_fork", return_value=("Q", None)),
+        patch(f"{AGENT_RUN}._resolve_origin_meta", new=AsyncMock(return_value={})),
+        patch(f"{AGENT_RUN}.carry.carried_pair", new=MagicMock(return_value={})),
+        patch(f"{AGENT_RUN}.init_tracking", return_value=(MagicMock(), MagicMock())),
+        patch(f"{AGENT_RUN}.begin_run", new=AsyncMock(side_effect=_Admitted())) as begin,
         patch(_LATEST, new=AsyncMock(return_value=latest)),
     ):
         workspaces.get_instance.return_value.has_ready_session.return_value = True
-        gen = astream_ptc_workflow(
+        gen = astream_agent_workflow(
             request=request,
             thread_id="t-1",
             run_id="r-1",

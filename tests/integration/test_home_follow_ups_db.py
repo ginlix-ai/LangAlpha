@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.agent import AgentConfig, SkillsConfig
-from ptc_agent.config.core import (
+from harness.config.agent import AgentConfig, SkillsConfig
+from harness.config.core import (
     FilesystemConfig,
     LoggingConfig,
     MCPConfig,

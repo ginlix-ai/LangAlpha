@@ -1,4 +1,6 @@
 """Settled behavior of the sections engine on small synthetic filings shaped like real ones."""
+import os
+
 import pytest
 
 from edgar_engine.sections import extract_sections
@@ -454,9 +456,10 @@ def test_header_supplies_form_and_date_and_offsets_index_the_text():
 
 @pytest.mark.network
 def test_real_annual_report():
-    from edgar import Filing, set_identity
+    from edgar import Filing
 
-    set_identity("LangAlpha EdgarEngine user@example.com")
+    if not os.environ.get("EDGAR_IDENTITY"):
+        pytest.skip("reads sec.gov, which needs EDGAR_IDENTITY (a name and an email)")
     filing = Filing(cik=320193, company="", form="10-K", filing_date="2023-11-03", accession_no="0000320193-23-000106")
     from edgar_engine.sections import sections_for_filing
 

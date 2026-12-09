@@ -92,8 +92,8 @@ export const ToolCallRow = memo(function ToolCallRow({ item, onClick, running = 
   const isMemory = cat === 'memoryRead' || cat === 'memoryWrite';
   const tabLabel = isMemory
     ? t('filePanel:tabs.memory')
-    : cat === 'memo' || cat === 'memoWrite'
-      ? t('filePanel:tabs.memo')
+    : cat === 'memo'
+      ? t('filePanel:tabs.drive')
       : t('filePanel:tabs.files');
 
   // No pill → the row title becomes the click target so the affordance isn't

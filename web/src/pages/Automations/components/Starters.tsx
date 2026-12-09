@@ -1,11 +1,10 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowRight } from 'lucide-react';
-import { STARTER_ORDER, templatesById, type TemplateId } from '../utils/templates';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { templatesById, templatesFor, type TemplateId } from '../utils/templates';
 import { Cadence } from './CadenceMarks';
 import './Starters.css';
-
-const STARTERS = templatesById(STARTER_ORDER);
 
 /**
  * The page before anything is set up. Each starting point is listed with
@@ -15,11 +14,13 @@ const STARTERS = templatesById(STARTER_ORDER);
  */
 export default function Starters({ onPick }: { onPick: (id: TemplateId) => void }) {
   const { t } = useTranslation();
+  const templates = templatesFor(useServerPacks());
+  const starters = templatesById(templates.starterOrder, templates.all);
   return (
     <div className="automations-zero">
       <h2 className="automations-kicker">{t('automation:startFrom')}</h2>
       <ul className="automations-ledger">
-        {STARTERS.map((tpl) => (
+        {starters.map((tpl) => (
           <li key={tpl.id}>
             <button type="button" className="automations-starter automations-ledger-row" onClick={() => onPick(tpl.id)}>
               <span className="automations-starter-when">

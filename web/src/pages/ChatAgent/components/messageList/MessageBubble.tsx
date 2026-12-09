@@ -4,11 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { Building2, Check, Copy, FileSearch, GitBranch, Info, Pencil, RefreshCw, RotateCcw, StopCircle, ThumbsDown, ThumbsUp, WifiOff } from 'lucide-react';
 import { useAccount } from '@/hooks/useAccount';
 import { ThumbDownDialog } from '../ThumbDownSentDialog';
-import FigureEightLoading, { FADE_MS } from '@/components/ui/figure-eight-loading';
 import { copyText } from '@/lib/clipboard';
-import { AnimatePresence, motion } from '@/lib/framer';
+import { AnimatePresence } from '@/lib/framer';
 import { focusIsLost, lastInputWasPointer } from '@/lib/inputModality';
-import { DURATION, EASE_COLLAPSE } from '@/lib/motion';
+import { useMotionSafe } from '@/lib/reducedMotion';
 import { useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import { CitationMetadataProvider } from '../CitationMetadataContext';
 import TextMessageContent, { TurnErrorCard } from '../TextMessageContent';
@@ -16,9 +15,10 @@ import { ReportFailure } from '@/components/ui/error-banner';
 import { isReportable } from '@/lib/upstreamFailure';
 import { SentMessageBody } from './SentMessageBody';
 import type { StructuredError } from '@/utils/rateLimitError';
-import { countDedupedSources, type CreditPauseState, type MessageProvenance, type UserMessage, type PendingToolCallChunk, type ProvenanceRecord, type PTCAgentProposalState, type SubagentTaskRecord, type ToolApprovalState, type TurnStop, type WidgetDraft } from '@/types/chat';
+import { countDedupedSources, type CreditPauseState, type MessageProvenance, type UserMessage, type PendingToolCallChunk, type ProvenanceRecord, type AnalystProposalState, type SubagentTaskRecord, type ToolApprovalState, type TurnStop, type WidgetDraft } from '@/types/chat';
 import { TextShimmer } from '@/components/ui/text-shimmer';
-import { AttachmentCard, InlineSelectionCards, InlineWidgetDeck } from './attachments';
+import { AttachmentCard, InlineWidgetDeck } from './attachments';
+import { PackUserDecks } from './packUserDecks';
 import type { AttachmentData, WidgetChipShape } from './attachments';
 import { MessageContentSegments } from './MessageContentSegments';
 import { OverflowCollapse } from './OverflowCollapse';
@@ -46,8 +46,9 @@ import { CommentSendBody } from '../artifactComments/CommentSendBody';
 import { InPlaceSwap } from '@/components/ui/crossfade';
 import { CollapseClockContext, isFreshSend, playEntrance, turnEndDelays } from './transcriptMotion';
 import { useMessageTyping, useProseReport } from './proseTyping';
+import { TurnLiveMark } from './TurnLiveMark';
 import type { TurnFile } from '../../utils/turnFiles';
-import { holdsAnswerText, projectMessageContent, type ContentProjection } from './contentProjection';
+import { holdsAnswerText, projectMessageContent, showsRunningStep, type ContentProjection } from './contentProjection';
 import { isImeComposing } from '@/lib/ime';
 import { onScreenKeyboardUp } from '@/lib/visualViewport';
 import { EMPTY_OBJ } from './types';
@@ -56,23 +57,6 @@ import type { ContentSegmentRecord, FeedbackResult, FoldState, MessageRecord, To
 import type { HtmlWidgetData } from '../../hooks/utils/types';
 
 // --- MessageBubble ---
-
-/** How long answer text must sit still before the streaming indicator fades
- *  back in. Longer than a token-cadence gap, shorter than a tool call or a
- *  thinking pause. */
-const TEXT_STILL_MS = 700;
-
-/** Whether `busy` has stayed false for `ms`. Turns false the moment it holds. */
-function useStillFor(busy: boolean, ms: number): boolean {
-  const [still, setStill] = useState(!busy);
-  if (busy && still) setStill(false);
-  useEffect(() => {
-    if (busy) return;
-    const timer = setTimeout(() => setStill(true), ms);
-    return () => clearTimeout(timer);
-  }, [busy, ms]);
-  return still;
-}
 
 /** The stopped chip closing a stopped turn, in quiet ink, not red: the
  *  user's own stop, their account's suspension, or a computer that stopped
@@ -109,10 +93,6 @@ const SEND_RISE_PX = 8;
  *  streams: it has no segment until the call lands, and its projection
  *  already carries the call as a preparing activity block. */
 const NO_SEGMENTS: ContentSegmentRecord[] = [];
-
-/** The indicator's row closes in px (never from `auto`: an auto exit inside
- *  the chat scroller forces a layout a row short and clamps the scroll). */
-const INDICATOR_EXIT = { duration: DURATION.exit, ease: EASE_COLLAPSE };
 
 /** The footer's icon buttons: hover changes the fill, a press presses in. */
 const ACTION_BUTTON = 'press p-1 min-h-7 min-w-7 inline-flex items-center justify-center rounded hover:bg-(--color-bg-elevated) disabled:opacity-50 disabled:pointer-events-none';
@@ -215,8 +195,6 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   const hasAttachments = isUser && attachments && attachments.length > 0;
   const widgetSnapshots = message.widgetSnapshots as WidgetChipShape[] | undefined;
   const hasWidgetSnapshots = isUser && widgetSnapshots && widgetSnapshots.length > 0;
-  const chartSelections = message.chartSelections as UserMessage['chartSelections'];
-  const hasChartSelections = isUser && chartSelections && chartSelections.length > 0;
   const provenance = isUser ? (message.provenance as MessageProvenance | undefined) : undefined;
   const shared = useSharedBubble(message as UserMessage, turnIndex);
   // Another member's message in a shared workspace's thread, drawn at the
@@ -296,18 +274,17 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // content-free finish but a tool call's, so an indicator on it left the turn
   // looking finished between two calls.
   const showIndicator = isAssistant && isTurnTail && turnLive && !held;
-  // Answer text typing out is its own sign the turn is alive, so the indicator
-  // fades out for it, and back in once the text has sat still for
-  // TEXT_STILL_MS: a reply that pauses mid-paragraph still reads as working,
-  // and the gaps between bursts don't blink it. Thoughts and tool calls never
-  // hide it. Paragraph delivery shows text whole, so a paragraph held back is a
-  // pause, not typing.
+  // One live mark at a time: the indicator gives way while answer text types
+  // or a step runs (TurnLiveMark). Paragraph delivery shows text whole, so a
+  // paragraph held back is a pause, not typing.
   const typing = useMessageTyping(message.id as string, showIndicator);
   // Only a reply's prose holds its turn running while it types, so only a
   // reply reports its typing.
   const replyId = isAssistant ? message.id as string : undefined;
-  const { streamingMode } = useTranscriptDisplay();
-  const textStill = useStillFor(typing && streamingMode !== 'paragraph', TEXT_STILL_MS);
+  const { streamingMode, toolCallLayout } = useTranscriptDisplay();
+  // A step's row pulses and shimmers, which a reader who asked for less
+  // motion has stilled; the status line's glyph keeps turning for them.
+  const stepMoves = useMotionSafe() || toolCallLayout === 'status';
   // Whether this bubble has drawn its turn running, so what the end brings
   // (the deck, the Sources pill) arrives in order rather than being there.
   const [sawLive, setSawLive] = useState(!!turnLive);
@@ -652,7 +629,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         isTurnTail={isTurnTail}
         endsReply={endsReply}
         isSubagentView={isSubagentView}
-        ptcAgentProposals={(message.ptcAgentProposals as Record<string, PTCAgentProposalState>) || EMPTY_OBJ}
+        analystProposals={(message.analystProposals as Record<string, AnalystProposalState>) || EMPTY_OBJ}
         secretaryActionProposals={(message.secretaryActionProposals as Record<string, Record<string, unknown>>) || EMPTY_OBJ}
         creditPauses={(message.creditPauses as Record<string, CreditPauseState>) || EMPTY_OBJ}
         toolApprovals={(message.toolApprovals as Record<string, ToolApprovalState>) || EMPTY_OBJ}
@@ -703,42 +680,21 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           <TurnErrorCard err={failure} />
           {reportThreadId && isReportable(failure) && (
             <div className="mt-1.5 flex">
-              <ReportFailure error={failure} threadId={reportThreadId} />
+              <ReportFailure error={failure} threadId={reportThreadId} unloaded={unloaded} />
             </div>
           )}
         </div>
       )}
 
-      {/* Streaming indicator, for the whole turn (see `showIndicator`). While
-          answer text types it fades rather than unmounts, so its row stays
-          and the transcript bottom does not hop by a line on every pause. */}
+      {/* Streaming indicator, for the whole turn (see `showIndicator`). */}
       <AnimatePresence initial={false}>
-      {showIndicator && (() => {
-        const hasContent = projection.blocks.length > 0 || (message.content as string)?.trim();
-        const size = isMobile ? 20 : 24;
-        // The gap above the glyph is padding inside the row, not a margin:
-        // content that renders zero-height (text still held back, a block
-        // with nothing to show yet) lets a margin collapse out through the
-        // bubble's top, and the bubble then jumps up as the first visible
-        // content lands.
-        const gap = hasContent ? 12 : 0;
-        return (
-          <motion.div
+        {showIndicator && (
+          <TurnLiveMark
             key="streaming-indicator"
-            className="transition-opacity"
-            // eslint-disable-next-line no-restricted-syntax -- the dots' own fade, shared with their settle timer, which no token names
-            style={{ opacity: textStill ? 1 : 0, transitionDuration: `${FADE_MS}ms`, height: size + gap, paddingTop: gap, overflow: 'hidden' }}
-            exit={{ height: 0, paddingTop: 0, opacity: 0, transition: INDICATOR_EXIT }}
-            aria-hidden={!textStill}
-            data-testid="streaming-indicator"
-            // What the welcome flow's pending mark becomes in its hand-off
-            // (welcome/handoff.css), named only while that runs.
-            data-handoff="agent"
-          >
-            <FigureEightLoading active={textStill} className={`${isMobile ? 'h-[20px]' : 'h-[24px]'} text-(--color-accent-primary)`} />
-          </motion.div>
-        );
-      })()}
+            busy={(typing && streamingMode !== 'paragraph') || (stepMoves && showsRunningStep(projection))}
+            gap={projection.blocks.length > 0 || (message.content as string)?.trim() ? 12 : 0}
+          />
+        )}
       </AnimatePresence>
     </>
   );
@@ -929,11 +885,9 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           <InlineWidgetDeck snapshots={widgetSnapshots!} />
         )}
 
-        {/* Chart selection cards -- the regions / price levels the user picked
-            on the chart and attached to this send. Read-only summary. */}
-        {hasChartSelections && (
-          <InlineSelectionCards selections={chartSelections!} />
-        )}
+        {/* What a pack draws of what this send carried for it (the regions
+            and price levels picked on a chart). Read-only. */}
+        {isUser && <PackUserDecks message={message as UserMessage} />}
         </>
         )}
 

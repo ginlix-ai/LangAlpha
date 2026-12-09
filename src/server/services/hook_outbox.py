@@ -22,20 +22,28 @@ import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, Iterable, Optional
 
+from src.server.database.runs import notification_parking as parking_db
 from src.server.database.runs import outbox as outbox_db
+from src.server.database.runs import outbox_alerts as outbox_alerts_db
 from src.server.database.ssh_tunnels import AWAY_GIVE_UP_DAYS
+from src.server.ports.outbox import (
+    _CLOSE_FOLLOWUPS,
+    _EXECUTORS,
+    _EXHAUST_FOLLOWUPS,
+    LEASE_SECONDS,
+    MAX_ATTEMPTS,
+    bind_drainer_wake,
+)
 
 logger = logging.getLogger(__name__)
 
 CLAIM_BATCH = 20
-LEASE_SECONDS = 60
 POLL_INTERVAL = 5.0
-MAX_ATTEMPTS = 5
 # Bound on concurrently executing jobs per drainer. Same-ordering-key jobs are
 # never co-claimable (the claim query hides a job while an earlier open job
 # shares its key), so concurrency here never reorders a chain.
 MAX_CONCURRENT_JOBS = 10
-# task_report_back jobs hold their slot through an entire PTC notification
+# task_report_back jobs hold their slot through an entire notification
 # turn (sandbox bringup + a full agent run — tens of minutes); cap their
 # share so a burst of tail completions can't starve hand-off report-backs and
 # cheap wakes. Excluded types stay unclaimed but still head their chains.
@@ -79,7 +87,7 @@ PURGE_INTERVAL = 3600.0
 PURGE_BATCH = 5000
 # How often the drainer closes alerts (a price target's or a wakeup's notice)
 # no turn will take in, and how often it revives dead ones. Neither is urgent; a revive waits out a
-# cool-down anyway (``outbox.revive_dead_alerts``), and reads terminal rows.
+# cool-down anyway (``outbox_alerts.revive_dead_alerts``), and reads terminal rows.
 ALERT_CLOSE_INTERVAL = 60.0
 ALERT_REVIVE_INTERVAL = 600.0
 # How often the drainer gives up the notifications parked for a computer that
@@ -90,6 +98,14 @@ LOST_COMPUTER_INTERVAL = 60.0
 # computer could not be reached, once it connects again: a wake or a
 # report-back arrives within this of the machine coming back.
 COMPUTER_RELEASE_INTERVAL = 15.0
+# How often the drainer releases report-backs parked behind a question or
+# approval unanswered past ``notification_parking.CARD_IDLE``: the report comes
+# within this of the card's ten minutes.
+IDLE_CARD_INTERVAL = 30.0
+# How often the drainer closes report-backs parked for their thread past
+# ``PARKED_REPORT_TTL_DAYS``, and what waits behind one as old. Days late
+# either way.
+STALE_REPORT_INTERVAL = 60.0
 
 
 # ---------------------------------------------------------------------------
@@ -100,9 +116,9 @@ COMPUTER_RELEASE_INTERVAL = 15.0
 # never an error.
 #
 # Only the infra-owned burst_release lives here. Domain executors register
-# from their owning handlers modules at startup (register_hook_executor,
+# from their owning modules at startup (``ports.outbox.register_hook_executor``,
 # called by each module's register_outbox_executors() before the drainer
-# starts) — the outbox never imports handlers.
+# starts), so the outbox never imports handlers.
 # ---------------------------------------------------------------------------
 
 
@@ -115,40 +131,7 @@ async def _exec_burst_release(job: Dict[str, Any]) -> None:
         await release_burst_slot(user_id, payload.get("slot_id"), strict=True)
 
 
-_EXECUTORS: Dict[str, Callable[[Dict[str, Any]], Awaitable[None]]] = {
-    "burst_release": _exec_burst_release,
-}
-# Optional per-type followups once a row stops being open: run best-effort
-# AFTER a successful fenced ack, or once the row is parked dead (e.g. a
-# "reconcile now" wake whose whole point is that the row is no longer open).
-# A failure never un-acks the job.
-_CLOSE_FOLLOWUPS: Dict[str, Callable[[Dict[str, Any]], Awaitable[None]]] = {}
-# Best-effort followups for a row its type settles itself at the attempts
-# ceiling rather than parking it dead (a steer, ``outbox._exhaust_steers``;
-# an alert, ``outbox._exhaust_alerts``).
-_EXHAUST_FOLLOWUPS: Dict[str, Callable[[Dict[str, Any]], Awaitable[None]]] = {}
-
-
-def register_hook_executor(
-    hook_type: str,
-    executor: Callable[[Dict[str, Any]], Awaitable[None]],
-    *,
-    on_closed: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
-    on_exhausted: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
-) -> None:
-    """Bind a hook_type to its executor. Idempotent for the same function;
-    a different executor for a registered type is a wiring bug — raise."""
-    existing = _EXECUTORS.get(hook_type)
-    if existing is not None and existing is not executor:
-        raise ValueError(
-            f"hook_type {hook_type!r} already registered to "
-            f"{existing.__qualname__}; refusing {executor.__qualname__}"
-        )
-    _EXECUTORS[hook_type] = executor
-    if on_closed is not None:
-        _CLOSE_FOLLOWUPS[hook_type] = on_closed
-    if on_exhausted is not None:
-        _EXHAUST_FOLLOWUPS[hook_type] = on_exhausted
+_EXECUTORS["burst_release"] = _exec_burst_release
 
 
 # Dead-letter compensation (a dead report_back's watch_clear) is inserted
@@ -199,6 +182,13 @@ async def _log_released_for_computer(row: Dict[str, Any]) -> None:
     logger.info(
         f"[HookOutbox] released job={row.get('hook_outbox_id')} "
         f"type={row.get('hook_type')}: its turn can run now"
+    )
+
+
+async def _log_released_behind_idle_card(row: Dict[str, Any]) -> None:
+    logger.info(
+        f"[HookOutbox] released job={row.get('hook_outbox_id')} "
+        f"type={row.get('hook_type')}: the card it waits behind is unanswered"
     )
 
 
@@ -257,6 +247,7 @@ class HookOutboxDrainer:
     def __init__(self) -> None:
         self._task: Optional[asyncio.Task] = None
         self._nudge = asyncio.Event()
+        bind_drainer_wake(self._nudge.set)
         self._stopping = asyncio.Event()
         # task -> hook_type, so per-type quotas can count in-flight work.
         self._inflight: Dict[asyncio.Task, str] = {}
@@ -288,17 +279,17 @@ class HookOutboxDrainer:
             # deleted) is closed rather than left pending for good.
             _Sweep(
                 "alert revive", ALERT_REVIVE_INTERVAL,
-                lambda: outbox_db.revive_dead_alerts(),
+                lambda: outbox_alerts_db.revive_dead_alerts(),
                 _log_revived_alert,
             ),
             _Sweep(
                 "alert close", ALERT_CLOSE_INTERVAL,
-                lambda: outbox_db.close_unowed_waiting_alerts(),
+                lambda: outbox_alerts_db.close_unowed_waiting_alerts(),
                 _log_closed_alert,
             ),
             _Sweep(
                 "lost computer", LOST_COMPUTER_INTERVAL,
-                lambda: outbox_db.close_for_lost_computers(),
+                lambda: parking_db.close_for_lost_computers(),
                 self._gave_up_for_lost_computer,
             ),
             # A notification parked while its computer was away is due again
@@ -307,8 +298,24 @@ class HookOutboxDrainer:
             # claim after the sweeps takes what it releases on the same pass.
             _Sweep(
                 "computer release", COMPUTER_RELEASE_INTERVAL,
-                lambda: outbox_db.release_for_reachable_computers(),
+                lambda: parking_db.release_for_reachable_computers(),
                 _log_released_for_computer,
+            ),
+            # A report parked behind a question or approval the user has left
+            # unanswered past ``CARD_IDLE`` is due again: its turn sets the
+            # card aside and runs (``agent_change.set_aside_card``).
+            _Sweep(
+                "idle card", IDLE_CARD_INTERVAL,
+                lambda: parking_db.release_reports_behind_idle_cards(),
+                _log_released_behind_idle_card,
+            ),
+            # A report parked for a turn that never ends (a credit pause nobody
+            # tops up, a thread nobody opens again) is closed after a week,
+            # so it stops heading its thread's chain.
+            _Sweep(
+                "stale report", STALE_REPORT_INTERVAL,
+                lambda: parking_db.close_stale_parked_reports(),
+                self._closed_stale_report,
             ),
             # Retention: purge terminal rows past every read-back window so
             # the table (and the sweeps above) stays flat on a long-lived
@@ -363,10 +370,6 @@ class HookOutboxDrainer:
             except Exception:
                 pass
         self._inflight.clear()
-
-    def nudge(self) -> None:
-        """Post-commit hint that new jobs exist; the 5s poll is the backstop."""
-        self._nudge.set()
 
     async def _loop(self) -> None:
         while not self._stopping.is_set():
@@ -451,6 +454,14 @@ class HookOutboxDrainer:
             await self._exhaust_followup(gave_up)
         elif gave_up.get("status") == "done":
             await self._close_followup(gave_up)
+
+    async def _closed_stale_report(self, closed: Dict[str, Any]) -> None:
+        logger.info(
+            f"[HookOutbox] closed job={closed.get('hook_outbox_id')} "
+            f"type={closed.get('hook_type')}: undelivered for over "
+            f"{parking_db.PARKED_REPORT_TTL_DAYS} days behind a turn that never ended"
+        )
+        await self._close_followup(closed)
 
     async def _wait_for_nudge(self) -> None:
         try:

@@ -23,6 +23,8 @@ const h = vi.hoisted(() => ({
   planOut: 'stop' as PlanOut,
   meter: undefined as { credential: { kind: 'saved' } | null; checkAfter: number | null } | undefined,
   steps: 'none' as 'pending' | 'none',
+  hiddenNearings: [] as string[],
+  hide: vi.fn(),
 }));
 
 vi.mock('@/hooks/useAllModels', () => ({
@@ -45,6 +47,8 @@ vi.mock('@/components/modelAccess/PlanCheck', () => ({
 vi.mock('@/hooks/useClaudeCodePlan', () => ({
   usePlanClock: () => ({ locale: 'en-US', zone: 'America/New_York', now: Date.parse('2026-11-06T19:05:00Z') }),
   usePlanOut: () => ({ planOut: h.planOut }),
+  useNearingHidden: () => (near: { window: string; resetsAt: string }) => h.hiddenNearings.includes(`${near.window}@${near.resetsAt}`),
+  hidePlanNearing: h.hide,
 }));
 
 import { NoticeHeader } from '@/components/ui/chat-input.notices';
@@ -109,6 +113,8 @@ beforeEach(() => {
   h.planOut = 'stop';
   h.meter = { credential: { kind: 'saved' }, checkAfter: null };
   h.steps = 'none';
+  h.hiddenNearings = [];
+  h.hide.mockReset();
 });
 
 describe('the model notice', () => {
@@ -247,6 +253,47 @@ describe("the Claude plan's notice", () => {
     h.plan = limited('five_hour', 'on');
     show(<Notices model={code} />);
     expect(document.querySelector('[data-key]')?.getAttribute('data-key')).not.toBe(near);
+  });
+
+  it('hides a nearing until its window resets, and never a limit', () => {
+    const nearing = (resetsAt: string): ClaudeCodePlan => (
+      { ...limited('five_hour', null), five_hour: { used: 0.9, resets_at: resetsAt }, limits: [] }
+    );
+    h.plan = nearing('2026-11-06T20:40:00Z');
+    const { unmount } = show(<Notices model={code} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Hide until reset' }));
+    expect(h.hide).toHaveBeenCalledWith('five_hour', '2026-11-06T20:40:00Z');
+    unmount();
+
+    h.hiddenNearings = ['five_hour@2026-11-06T20:40:00Z'];
+    const hidden = show(<Notices model={code} />);
+    expect(screen.queryByRole('status')).toBeNull();
+    hidden.unmount();
+
+    // The next window's nearing is a new one.
+    h.plan = nearing('2026-11-07T01:40:00Z');
+    const next = show(<Notices model={code} />);
+    expect(screen.getByRole('status')).toHaveTextContent("You've used 90%");
+    next.unmount();
+
+    h.plan = limited('five_hour', 'on');
+    show(<Notices model={code} />);
+    expect(screen.getByRole('status')).toHaveTextContent('used up');
+    expect(screen.queryByRole('button', { name: 'Hide until reset' })).toBeNull();
+  });
+
+  it('warns of the other window once it nears, though the fuller one is hidden', () => {
+    h.plan = {
+      ...limited('five_hour', null),
+      five_hour: { used: 0.85, resets_at: '2026-11-06T20:40:00Z' },
+      seven_day: { used: 0.96, resets_at: '2026-11-10T14:00:00Z' },
+      limits: [],
+    };
+    h.hiddenNearings = ['seven_day@2026-11-10T14:00:00Z'];
+    show(<Notices model={code} />);
+    expect(screen.getByRole('status')).toHaveTextContent("You've used 85%");
+    fireEvent.click(screen.getByRole('button', { name: 'Hide until reset' }));
+    expect(h.hide).toHaveBeenCalledWith('five_hour', '2026-11-06T20:40:00Z');
   });
 
   it('says nothing on another model, below 80%, or for another family', () => {

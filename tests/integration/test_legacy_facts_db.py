@@ -105,7 +105,7 @@ def _json(value) -> str:
 async def _lines(thread_id: str):
     """The thread's turn 0 as a replay projects it now, from its rows."""
     from src.server.database.conversation import get_replay_thread_data
-    from src.server.services.history.replay import project_turns
+    from src.server.services.history.replay.pages import project_turns
 
     rows = await get_replay_thread_data(thread_id)
     lines = await project_turns(rows, TIP, turn_indexes=[0])
@@ -127,7 +127,7 @@ async def test_a_legacy_row_replays_with_the_facts_its_read_returns(turn):
 
 
 async def test_a_credit_pause_settles_on_its_stamped_words(turn, seed_response):
-    from src.server.contracts.status import INTERRUPT_REASON_CREDIT_PAUSE
+    from harness.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
     from src.server.database.automation_executions import get_settling_run
     from src.server.services.automation_outcomes import run_failure_message
 

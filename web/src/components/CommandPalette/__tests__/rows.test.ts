@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SearchFileHit, SearchThreadHit, SearchTurnHit } from '@/api/search';
 import type { Thread } from '@/types/api';
 import { formatQuoteBlock } from '@/components/ui/chat-input.wire';
-import { askRow, fileRow, threadOfHit, threadOfList, threadRow, tickerRow, turnRow, type Verbs } from '../rows';
+import { askRow, fileRow, threadOfHit, threadOfList, threadRow, turnRow, type Verbs } from '../rows';
 import type { PaletteAction } from '../types';
 
 const verbs = (extra: Partial<Verbs> = {}): Verbs => ({
@@ -15,7 +15,7 @@ const verbs = (extra: Partial<Verbs> = {}): Verbs => ({
   openThread: vi.fn(),
   newThread: vi.fn(),
   openFile: vi.fn(),
-  openChart: vi.fn(),
+  go: vi.fn(),
   copy: vi.fn(),
   openInNewTab: vi.fn(),
   renameThread: vi.fn(),
@@ -203,20 +203,6 @@ describe('fileRow', () => {
   it('names only the workspace for a file at the folder root, unbolded when only the folder matched', () => {
     expect(fileRow(fileHit('notes.md'), verbs())).toMatchObject({ title: 'notes.md', meta: 'Semis', spans: undefined });
     expect(fileRow(fileHit('results/a.md', [[0, 7]]), verbs()).spans).toBeUndefined();
-  });
-});
-
-describe('tickerRow', () => {
-  it('opens the ticker’s own view as a view, not a run, and offers it nowhere in that view', () => {
-    const row = tickerRow('NVDA', 'NVIDIA', 'NASDAQ', verbs());
-    expect(ids(row.actions)).toEqual(['chart', 'new-tab', 'new-thread', 'mentioning', 'copy-symbol']);
-    expect(row.actions[3]).toMatchObject({ effect: 'open', view: { kind: 'ticker', symbol: 'NVDA', via: 'drill' } });
-    expect(ids(tickerRow('NVDA', '', undefined, verbs(), { inView: true }).actions)).toEqual(['chart', 'new-tab', 'new-thread', 'copy-symbol']);
-  });
-
-  it('starts no thread where none can be started', () => {
-    const v = verbs({ newWork: { workspaceId: undefined, pending: false, canStartThread: false, where: undefined } });
-    expect(ids(tickerRow('NVDA', '', undefined, v).actions)).toEqual(['chart', 'new-tab', 'mentioning', 'copy-symbol']);
   });
 });
 

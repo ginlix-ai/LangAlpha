@@ -39,10 +39,10 @@ import pytest_asyncio
 asyncssh = pytest.importorskip("asyncssh")
 pytest.importorskip("claude_agent_sdk")
 
-from ptc_agent.agent.claude_code import cli_install  # noqa: E402
-from ptc_agent.agent.claude_code.cli_install import CliInstallError, CliPin, CliUnsupported, PlatformPin, ensure_cli  # noqa: E402
-from ptc_agent.agent.claude_code.ssh_launcher import kill_if_cli  # noqa: E402
-from ptc_agent.core.sandbox.providers._ssh_transport import Link  # noqa: E402
+from harness.agent.claude_code import cli_install  # noqa: E402
+from harness.agent.claude_code.cli_install import CliInstallError, CliPin, CliUnsupported, PlatformPin, ensure_cli  # noqa: E402
+from harness.agent.claude_code.ssh_launcher import kill_if_cli  # noqa: E402
+from harness.core.sandbox.providers._ssh_transport import Link  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 IMAGES = {

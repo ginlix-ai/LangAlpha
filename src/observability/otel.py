@@ -53,6 +53,18 @@ _runtime_installed: bool = False
 _tracer_provider = None
 _meter_provider = None
 
+# How the server's requests are traced, for the class patch and the app alike.
+# The ASGI layer otherwise opens a span for every message a request sends or
+# receives: one per event of an SSE stream or WebSocket, all children of the
+# request's own span, which already holds its status and duration. A replay
+# yields its events back to back, thousands on a long thread, faster than
+# the batch processor drains its queue (2048), and a full queue drops its
+# oldest spans, which are other requests' database and HTTP spans.
+FASTAPI_INSTRUMENT_KWARGS: dict[str, Any] = {
+    "server_request_hook": drop_span_query,
+    "exclude_spans": ["receive", "send"],
+}
+
 
 def _is_enabled() -> bool:
     return bool(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip())
@@ -72,7 +84,7 @@ def _install_classpatches() -> None:
     try:
         from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
-        FastAPIInstrumentor().instrument(server_request_hook=drop_span_query)
+        FastAPIInstrumentor().instrument(**FASTAPI_INSTRUMENT_KWARGS)
     except Exception as exc:  # noqa: BLE001
         logger.warning("OTel FastAPI instrumentor failed: %s", exc)
 

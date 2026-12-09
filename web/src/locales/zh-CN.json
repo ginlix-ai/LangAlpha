@@ -9,7 +9,7 @@
       "title": "有新版本可用",
       "description": "请立即重新加载以完成更新，Agent 会继续运行。",
       "blockedTitle": "此页面需要重新加载",
-      "blockedDescription": "此标签页打开期间 LangAlpha 已更新，重新加载即可继续。",
+      "blockedDescription": "此标签页打开期间 {{brand}} 已更新，重新加载即可继续。",
       "reload": "重新加载"
     },
     "networkBanner": {
@@ -96,8 +96,8 @@
     "confirming": "正在确认邮箱…",
     "confirmedSigningIn": "邮箱已确认，正在登录…",
     "confirmError": "链接无效或已过期。",
-    "shellHandoffTitle": "正在打开 LangAlpha…",
-    "shellHandoffBody": "此链接已交给 LangAlpha 应用，请在应用中完成登录。",
+    "shellHandoffTitle": "正在打开 {{brand}}…",
+    "shellHandoffBody": "此链接已交给 {{brand}} 应用，请在应用中完成登录。",
     "shellHandoffFallback": "在浏览器中继续",
     "requestNewLink": "重新获取链接",
     "confirmPassword": "确认密码",
@@ -129,9 +129,7 @@
     }
   },
   "sidebar": {
-    "dashboard": "仪表盘",
     "chatAgent": "智能对话",
-    "marketView": "行情中心",
     "automations": "自动化",
     "settings": "设置",
     "help": "帮助",
@@ -151,7 +149,6 @@
     "expand": "显示侧边栏",
     "resize": "调整侧边栏宽度",
     "plugins": "插件",
-    "orders": "订单",
     "menu": "菜单",
     "library": "资料库",
     "drive": "Drive"
@@ -310,8 +307,8 @@
     "cosTryAsking": "试着问问",
     "cosAllThreads": "全部对话",
     "cosStarter1": "这周我的分析师们都在做什么？",
-    "cosStarter2": "建一个工作区，跟踪半导体板块的广度",
-    "cosStarter3": "我的自选股今天有什么异动？为什么？",
+    "cosStarter2": "为新项目建一个工作区",
+    "cosStarter3": "我的自动化今天有什么发现？",
     "createWorkspace": "创建工作区",
     "failedLoadWorkspaces": "加载工作区失败，请刷新页面。",
     "failedDeleteWorkspace": "删除工作区失败，请重试。",
@@ -440,8 +437,8 @@
     "removeTitle": "移除 {{name}}？",
     "removeBody": "它的沙箱和磁盘上的所有内容都会被删除，此操作无法撤销。",
     "removeBodyOwnMachine": "我们将停止使用这台机器，并移除在上面为它设置的内容。{{folder}} 中的文件会保留。",
-    "removeBodyOwnMachineDelete": "我们将停止使用这台机器，并删除 LangAlpha 放在上面的内容。",
-    "alsoDeleteFiles": "同时从这台机器上删除 LangAlpha 的文件",
+    "removeBodyOwnMachineDelete": "我们将停止使用这台机器，并删除 {{brand}} 放在上面的内容。",
+    "alsoDeleteFiles": "同时从这台机器上删除 {{brand}} 的文件",
     "alsoDeleteFilesHint": "删除 {{folder}}（包括其中各工作区的文件夹），以及 ~/.langalpha 中约 3 GB 的运行环境（如果没有其他计算机在使用）。你自己放进 {{folder}} 的文件会保留。机器需要处于连接状态。",
     "filesDeleted": "已从这台机器上删除它的文件。",
     "filesRootKept": "{{folder}} 中有你自己的文件，因此保留。",
@@ -646,7 +643,7 @@
       "previewLabel": "预览",
       "previewNotice": "连接自己的机器是一项新功能，请谨慎使用。Agent 可以执行所连接账户能做的任何操作，建议为它单独创建一个账户，而不是使用你自己的账户。",
       "pairIntro": "请在要添加的机器（Linux 或 macOS）上，以 Agent 要使用的用户身份运行这条命令：",
-      "pairIntroLocal": "请在运行 LangAlpha 的这台电脑的终端里，以 Agent 要使用的用户身份运行这条命令。要添加其他机器，请手动设置。",
+      "pairIntroLocal": "请在运行 {{brand}} 的这台电脑的终端里，以 Agent 要使用的用户身份运行这条命令。要添加其他机器，请手动设置。",
       "pairLoading": "正在获取命令...",
       "viewScript": "查看脚本",
       "waiting": "正在等待你的机器...",
@@ -706,24 +703,24 @@
     },
     "remoteControl": {
       "cardTitle": "这台 Mac",
-      "cardDesc": "关闭 LangAlpha 后仍可工作",
+      "cardDesc": "关闭 {{brand}} 后仍可工作",
       "alreadyAdded": "已添加",
       "title": "远程控制这台 Mac",
-      "intro": "LangAlpha 的 Agent 将以 {{account}} 的身份在这台 Mac 上工作，拥有这个账户的全部权限。",
+      "intro": "{{brand}} 的 Agent 将以 {{account}} 的身份在这台 Mac 上工作，拥有这个账户的全部权限。",
       "meansLabel": "这意味着",
       "meansAccess": "它可以运行任何命令，在任何文件夹中读取或修改 {{account}} 有权访问的任何文件。它的工作会放在你选择的文件夹里，但这台 Mac 上没有任何机制把它限制在那里。",
-      "meansBackground": "关闭 LangAlpha 后它仍会继续工作。远程控制在后台运行，每次登录都会自动启动，直到你将它关闭。",
+      "meansBackground": "关闭 {{brand}} 后它仍会继续工作。远程控制在后台运行，每次登录都会自动启动，直到你将它关闭。",
       "meansCredentials": "它可以读取命令行工具为 {{account}} 保存的内容，例如 Git 和云服务的登录信息，也能访问你的家庭或办公网络。",
-      "meansAccount": "任何登录你的 LangAlpha 账号的人都可以指挥它。",
+      "meansAccount": "任何登录你的 {{brand}} 账号的人都可以指挥它。",
       "stopLabel": "如何停止",
-      "stop": "你可以随时在 LangAlpha 菜单中暂停它，也可以在“系统设置 > 通用 > 登录项”中关闭。在 LangAlpha 中移除这台计算机会关闭远程控制，并从这台 Mac 上删除它的密钥。",
-      "folderPrompts": "macOS 可能会询问是否允许 LangAlpha 访问“文稿”“桌面”等文件夹。你可以拒绝：Agent 自己的文件夹不需要这项权限。",
+      "stop": "你可以随时在 {{brand}} 菜单中暂停它，也可以在“系统设置 > 通用 > 登录项”中关闭。在 {{brand}} 中移除这台计算机会关闭远程控制，并从这台 Mac 上删除它的密钥。",
+      "folderPrompts": "macOS 可能会询问是否允许 {{brand}} 访问“文稿”“桌面”等文件夹。你可以拒绝：Agent 自己的文件夹不需要这项权限。",
       "previewNotice": "远程控制仍处于预览阶段，我们正在加入更多安全保护。在此之前，Agent 拥有与你相同的访问权限，因此请只在可以接受这一点的 Mac 上开启。",
-      "acknowledge": "我了解 LangAlpha 的 Agent 能以 {{account}} 的身份在这台 Mac 上运行命令、修改文件。",
+      "acknowledge": "我了解 {{brand}} 的 Agent 能以 {{account}} 的身份在这台 Mac 上运行命令、修改文件。",
       "turnOn": "开启远程控制",
       "turningOn": "正在开启远程控制…",
       "connecting": "正在连接这台 Mac…",
-      "needsApproval": "需要你在 macOS 中确认。请在“系统设置 > 通用 > 登录项”中允许 LangAlpha 在后台运行，然后点击“继续”。",
+      "needsApproval": "需要你在 macOS 中确认。请在“系统设置 > 通用 > 登录项”中允许 {{brand}} 在后台运行，然后点击“继续”。",
       "continue": "继续",
       "tryAgain": "重试",
       "failed": "无法开启远程控制，请重试。",
@@ -733,7 +730,7 @@
       "asAccount": "以 {{account}} 身份",
       "notConnected": "未连接",
       "pairedElsewhere": "已连接到其他账号",
-      "paused": "远程控制已暂停，可在 LangAlpha 菜单中恢复。",
+      "paused": "远程控制已暂停，可在 {{brand}} 菜单中恢复。",
       "removeTurnsOff": "这台 Mac 上的远程控制也会随之关闭。",
       "cardTitlePc": "这台电脑",
       "windowsSoon": "即将支持 Windows",
@@ -763,7 +760,7 @@
       "reconnect": "重新连接…"
     },
     "restartRefused": {
-      "folderMarked": "该文件夹属于另一台计算机，可能来自另一个 LangAlpha 账户或服务器。",
+      "folderMarked": "该文件夹属于另一台计算机，可能来自另一个 {{brand}} 账户或服务器。",
       "folderOwned": "你的另一台计算机正在使用该文件夹。移除那台计算机即可释放该文件夹。",
       "notStopped": "这台计算机正在启动或运行中。请在它停止后重试。",
       "specInProgress": "这台计算机正在更改配置。请在完成后重试。",
@@ -777,7 +774,7 @@
       "folderLabel": "文件夹",
       "takeBack": "收回该文件夹",
       "takeBackDesc": "继续使用 {{folder}}。如果另一台计算机正在使用它，那台计算机将无法再在这台机器上工作。文件夹中的文件会保留。",
-      "takeBackOwned": "继续使用 {{folder}}。另一台计算机正在使用它，可能来自另一个 LangAlpha 账户或服务器。那台计算机将无法再在这台机器上工作。文件夹中的文件会保留。",
+      "takeBackOwned": "继续使用 {{folder}}。另一台计算机正在使用它，可能来自另一个 {{brand}} 账户或服务器。那台计算机将无法再在这台机器上工作。文件夹中的文件会保留。",
       "newFolder": "使用新文件夹",
       "newFolderDesc": "在这台机器上的另一个文件夹中重新开始。旧文件夹保持原样。",
       "newFolderLabel": "新文件夹",
@@ -795,8 +792,8 @@
       "desc": "将这台计算机重新连接到它的机器。它的文件夹和工作区保持不变。",
       "pairIntro": "以 {{username}} 身份在该机器上运行：",
       "folderKept": "工作区仍保存在 {{folder}} 中。",
-      "onThatMac": "{{name}} 由其 Mac 上的 LangAlpha 应用连接。请在那台 Mac 上打开 LangAlpha，并在那里选择重新连接。",
-      "otherMac": "这台 Mac 已是 {{other}}。要重新连接 {{name}}，请在它所在的 Mac 上打开 LangAlpha，并在那里选择重新连接。",
+      "onThatMac": "{{name}} 由其 Mac 上的 {{brand}} 应用连接。请在那台 Mac 上打开 {{brand}}，并在那里选择重新连接。",
+      "otherMac": "这台 Mac 已是 {{other}}。要重新连接 {{name}}，请在它所在的 Mac 上打开 {{brand}}，并在那里选择重新连接。",
       "takeBackNote": "{{folder}} 是这台计算机的文件夹。收回后，另一台计算机将无法再在其中工作。其中的文件会保留。",
       "submit": "重新连接",
       "submitting": "正在重新连接...",
@@ -878,7 +875,6 @@
     "sharedInWorkspace": "此工作区中已分享",
     "sharedOn": "分享于 {{date}}",
     "stop": "停止",
-    "signInForChart": "登录后可打开实时图表。",
     "statusLoadFailed": "无法加载分享设置。"
   },
   "shareLink": {
@@ -913,11 +909,77 @@
     "loadFailedBody": "加载过程中出了点问题，请稍后重试。",
     "retry": "重试",
     "signIn": "登录",
-    "goToLangAlpha": "前往 LangAlpha",
+    "goToLangAlpha": "前往 {{brand}}",
     "membersOnlyTitle": "此链接仅对组织成员开放",
     "membersOnlyBody": "请使用你的组织账号登录后打开。"
   },
   "chat": {
+    "statusBar": {
+      "computer": "电脑：{{name}}",
+      "computerPanel": "这个对话的电脑",
+      "computerNote": "这个对话的命令、文件和浏览器都在这台电脑上运行。",
+      "computerDetails": "详情",
+      "usage": "这个对话的用量",
+      "tokens": "{{amount}} tokens",
+      "starting": "正在启动工作区",
+      "restoring": "正在从存储恢复"
+    },
+    "usagePanel": {
+      "tokens": "tokens",
+      "cacheHit": "缓存命中 {{percent}}",
+      "runningNote": "进行中的这一轮结束后才会计入。",
+      "loading": "正在加载用量",
+      "failed": "无法读取此对话的用量。",
+      "parts": {
+        "cached": "缓存读取",
+        "cache_write": "缓存写入",
+        "input": "输入",
+        "output": "输出"
+      },
+      "paidBy": "付费方",
+      "estimate": "≈ {{amount}}",
+      "estimateNote": "由你的服务商计费，≈ 为 API 标价估算。",
+      "charged": "已扣除",
+      "spent": "花费",
+      "listValue": "按 API 价估算",
+      "credits": "{{amount}} 积分",
+      "spentAmount": "花费 {{amount}}",
+      "chargedAmount": "已扣 {{amount}}",
+      "view": "用量视图",
+      "breakdown": "明细",
+      "subagents": "子 Agent",
+      "empty": "还没有用量。",
+      "subagent": "子 Agent",
+      "sections": {
+        "credits": "{{brand}} 积分",
+        "serverKey": "服务器密钥",
+        "ownKeys": "你的密钥",
+        "plans": "你的订阅",
+        "members": "其他成员",
+        "tools": "联网搜索与抓取"
+      },
+      "payers": {
+        "oauth": "你的订阅",
+        "mixed": "多个付费方"
+      },
+      "web": "联网",
+      "models": "模型",
+      "calls_other": "{{amount}} 次调用",
+      "toolKinds": {
+        "search": "网页搜索",
+        "pages": "网页读取",
+        "images": "图片搜索",
+        "research": "深度研究",
+        "other": "其他"
+      },
+      "dataTools": {
+        "alexandria_library_read": "数据目录读取",
+        "firecrawl_scrape": "网页抓取",
+        "firecrawl_search": "搜索",
+        "firecrawl_crawl": "整站爬取",
+        "firecrawl_map": "站点地图"
+      }
+    },
     "contextPanel": {
       "trigger": "上下文已用 {{percent}}",
       "triggerDue": "上下文已用 {{percent}}。发送下一条消息前，会先总结之前的对话。",
@@ -926,12 +988,8 @@
       "title": "上下文",
       "used": "已用 {{used}} / {{threshold}}（{{percent}}）",
       "compacted": "已压缩 · 下次回复时重新计算",
+      "lastCached": "上一次回复的缓存命中",
       "compactAt": "压缩阈值",
-      "thread": "本对话",
-      "input": "输入",
-      "output": "输出",
-      "cacheHitRate": "缓存命中率",
-      "lastCall": "最近一次 {{percent}}",
       "counting": "正在统计上下文",
       "computerStopped": "计算机运行时才能查看明细。",
       "parts": {
@@ -1019,7 +1077,8 @@
     "reconnecting": "重新连接中…",
     "offlineHistoryLoad": "网络已断开，无法刷新此对话。恢复连接后会自动同步。",
     "jumpToLatest": {
-      "aria": "滚动到最新消息"
+      "aria": "滚动到最新消息",
+      "ariaLive": "滚动到最新消息，回复仍在生成"
     },
     "minimap": {
       "untitledTurn": "无文字消息",
@@ -1375,7 +1434,7 @@
       "starting": "工作流启动中…",
       "noProgress": "本次运行没有记录到进度。"
     },
-    "ptcCard": {
+    "analystCard": {
       "handOffTo": "交给<ws> {{name}} 的</ws>分析师",
       "handOffToAnalyst": "交给分析师",
       "onModel": "使用 {{model}}",
@@ -1413,33 +1472,6 @@
       "alwaysApprove": "始终允许",
       "alwaysApproveHint": "这次及以后交给分析师的任务都不再询问，可在设置中关闭。"
     },
-    "marketWatch": {
-      "live": "实时",
-      "watching": "正在监控 {{symbols}}",
-      "chipTitle": "正在为 Agent 监控的股票推送实时价格",
-      "chipTitleUpdated": "监控股票的实时价格 — 更新于 {{time}}",
-      "chipAction": "打开实时市场监控",
-      "panelTitle": "市场监控",
-      "panelUpdated": "更新于 {{time}}",
-      "panelWaiting": "Agent 工作时，实时价格将显示在这里。",
-      "panelEmpty": "当前没有正在监控的股票。",
-      "pctFromClose": "较前收盘价 {{move}}",
-      "pctFromPrice": "较 {{price}} {{move}}",
-      "pctFromSet": "较设置时 {{move}}"
-    },
-    "marketAlert": {
-      "crossedAbove": "{{symbol}} 涨破 {{level}}",
-      "crossedBelow": "{{symbol}} 跌破 {{level}}",
-      "movedFromClose": "{{symbol}} 较前收盘价变动 {{move}}",
-      "movedFromSet": "{{symbol}} 较设置时变动 {{move}}",
-      "pricedAt": "{{time}} 报 {{price}}",
-      "at": "于 {{time}}",
-      "expiring": "{{symbol}} {{condition}} 的价格目标将于 {{time}} 到期",
-      "expiringSoon": "{{symbol}} {{condition}} 的价格目标即将到期",
-      "woke": "价格提醒唤醒了 Agent：{{alert}}",
-      "wokeGeneric": "价格提醒唤醒了 Agent",
-      "generic": "价格提醒"
-    },
     "wakeups": {
       "chipShort_one": "{{time}}",
       "chipShort_other": "{{count}} · {{time}}",
@@ -1449,10 +1481,6 @@
       "panelTitle": "唤醒",
       "panelEmpty": "此对话暂无唤醒。",
       "cancel": "取消",
-      "distance": "最新成交 {{price}} · 还差 {{away}}",
-      "distanceToTarget": "触发价 {{target}} · 最新成交 {{price}} · 还差 {{away}}",
-      "distanceReached": "最新成交 {{price}} · 已到触发价",
-      "away": "还差 {{away}}",
       "cancelAll": "全部取消",
       "cancelling": "正在取消…",
       "cancelLabel": "取消唤醒：{{label}}",
@@ -1462,7 +1490,6 @@
       "labelAt": "{{time}}",
       "labelRepeat": "{{schedule}}",
       "labelRepeatZone": "{{schedule}} · {{zone}}时间",
-      "labelOrder": "订单成交或结束 · {{order}}",
       "stateNext": "下次 {{time}}",
       "stateProgress": "已检查 {{done}}/{{total}} 次 · 下次 {{time}}",
       "stateLapses": "等待中 · {{when}}失效",
@@ -1476,13 +1503,8 @@
       "stateExpired": "已过期",
       "stateCancelled": "已取消",
       "woke": "已唤醒 Agent：{{labels}}",
-      "wokeOrder": "订单更新唤醒了 Agent：{{label}}",
       "arrived": "唤醒：{{label}}",
       "check": "第 {{n}}/{{total}} 次检查",
-      "orderFilled": "{{order}} 已成交，均价 {{price}}",
-      "orderPartial": "{{order}} 部分成交 {{filled}}/{{qty}}",
-      "orderCancelled": "{{order}} 已取消",
-      "orderRejected": "{{order}} 被拒绝",
       "quiet_one": "1 次检查 · 无新情况 · {{time}}",
       "quiet_other": "{{count}} 次检查 · 无新情况 · 最近一次 {{time}}",
       "quietEntry": "{{time}} · {{labels}} · {{status}}",
@@ -1500,13 +1522,7 @@
       "summaryCancelled_one": "取消 1 个",
       "summaryCancelled_other": "取消 {{count}} 个",
       "summaryCancelledAll": "全部取消",
-      "summaryEnded": "结束检查",
-      "orderPartialCancelled": "{{order}} 部分成交 {{filled}}/{{qty}} 后取消",
-      "orderFailed": "{{order}} 失败",
-      "orderPartialExpired": "{{order}} 部分成交 {{filled}}/{{qty}} 后过期",
-      "orderExpired": "{{order}} 已过期",
-      "orderConfirmed": "{{order}} 已在券商处确认",
-      "orderHandedOff": "{{order}} 已从券商指令列表移除"
+      "summaryEnded": "结束检查"
     },
     "missingWorkspaceOrThread": "缺少工作区或对话信息",
     "accessDeniedTitle": "你没有权限查看此对话",
@@ -1530,7 +1546,6 @@
     "skip": "跳过",
     "workspaceStarting": "正在启动工作区...",
     "workspaceRestoring": "正在从存档恢复工作区，约需 60 秒...",
-    "workspaceStateHelp": "为什么需要等待？",
     "workspaceStateStartingTitle": "正在启动沙箱",
     "workspaceStateStartingBody": "沙箱正在重新连接，通常只需几秒钟。您的文件和对话历史都已保留。",
     "workspaceStateArchivedTitle": "正在从冷存储中恢复",
@@ -1607,6 +1622,9 @@
     "hideSummary": "隐藏摘要",
     "viewBrief": "查看交接摘要",
     "hideBrief": "隐藏交接摘要",
+    "viewFullText": "查看全文",
+    "hideFullText": "收起全文",
+    "automatedNotice": "自动通知",
     "offloadedArgsNotification": "工具参数已转存 · {{count}} 个工具",
     "offloadedReadsNotification": "过期读取结果已转存 · {{count}} 个读取",
     "offloadedNotification": "上下文已转存 · {{args}} 个工具参数, {{reads}} 个读取",
@@ -1669,7 +1687,7 @@
       "claudeCodeCliComputerOffline": "{{name}} 目前离线",
       "claudeCodeNeedsBiggerComputer": "需要中型及以上规格的云端计算机，或你自己的电脑",
       "claudeCodeNeedsBiggerComputerHome": "需要中型及以上规格的云端计算机",
-      "claudeCodeNeedsBiggerComputerPlan": "需要中型及以上规格的云端计算机：可更改规格或升级 LangAlpha 套餐，或使用你自己的电脑",
+      "claudeCodeNeedsBiggerComputerPlan": "需要中型及以上规格的云端计算机：可更改规格或升级 {{brand}} 套餐，或使用你自己的电脑",
       "claudeCodeNeedsMedium": "需要中型及以上的云端计算机。选择即可更改规格。",
       "claudeCodeNeedsMediumPlan": "需要中型及以上的云端计算机，当前套餐不含。选择即可升级套餐。",
       "claudeCodeNeedsMediumResizing": "所在计算机正在改为{{size}}。"
@@ -1736,20 +1754,6 @@
     "a11y": {
       "toolCallCompleted": "已完成",
       "toolCallFailed": "已失败"
-    },
-    "chartLayerCard": {
-      "name": "{{symbol}} {{interval}} 图层",
-      "showMore": "展开",
-      "showLess": "收起",
-      "open": "打开图表",
-      "openAria": "{{name}}。打开带有这些图层的图表。",
-      "openAriaPricesOnly": "{{name}}。打开图表。",
-      "chipJumpTitle": "将图表切换到 {{symbol}} · {{timeframe}} 以显示这些图层",
-      "chipShownTitle": "已显示在图表上",
-      "chipViewCount_one": "在图表上查看 {{count}} 个图层",
-      "chipViewCount_other": "在图表上查看 {{count}} 个图层",
-      "chipShownCount_one": "图表上有 {{count}} 个图层",
-      "chipShownCount_other": "图表上有 {{count}} 个图层"
     },
     "duration": {
       "subSecond": "不到 1 秒",
@@ -1821,8 +1825,8 @@
         "choice_changed": "本轮开始时，云端计算机上 Claude Code 的运行方式发生了变化。请重新发送你的消息。",
         "needs_bigger_computer": "Claude Code 可在中型及以上规格的云端计算机上运行，而此工作区所在的计算机规格较小。你可以更改这台计算机的规格，或把此工作区移到你自己的电脑上。",
         "needs_bigger_computer_home": "Claude Code 可在中型及以上规格的云端计算机上运行，而 Home 所在的计算机规格较小。你可以更改这台计算机的规格。",
-        "needs_bigger_computer_plan": "Claude Code 只在中型及以上规格的云端计算机上运行，而此工作区所在的计算机规格更小。请更改它的规格或升级 LangAlpha 套餐，或在设置的“模型接入”中改为在你自己的电脑上运行 Claude Code。",
-        "needs_bigger_computer_plan_home": "Claude Code 只在中型及以上规格的云端计算机上运行，而 Home 所在的计算机规格更小。请更改它的规格或升级 LangAlpha 套餐，或在设置的“模型接入”中改为在你自己的电脑上运行 Claude Code。"
+        "needs_bigger_computer_plan": "Claude Code 只在中型及以上规格的云端计算机上运行，而此工作区所在的计算机规格更小。请更改它的规格或升级 {{brand}} 套餐，或在设置的“模型接入”中改为在你自己的电脑上运行 Claude Code。",
+        "needs_bigger_computer_plan_home": "Claude Code 只在中型及以上规格的云端计算机上运行，而 Home 所在的计算机规格更小。请更改它的规格或升级 {{brand}} 套餐，或在设置的“模型接入”中改为在你自己的电脑上运行 Claude Code。"
       }
     },
     "status": {
@@ -1878,6 +1882,10 @@
       "imageFailed": "无法添加图片",
       "addToMessage": "添加到消息"
     },
+    "preview": {
+      "empty": "（空）",
+      "noContent": "（无预览内容）"
+    },
     "addToContext": "添加到上下文",
     "addLinesToContext": "添加 L{{start}}-{{end}} 到上下文",
     "addLineToContext": "添加 L{{line}} 到上下文",
@@ -1886,18 +1894,7 @@
     "pastedText": "粘贴的文本",
     "chartInPanel": "面板中的图表",
     "pastedLines_one": "粘贴的文本 · {{count}} 行",
-    "pastedLines_other": "粘贴的文本 · {{count}} 行",
-    "addToMemo": "添加到备忘录",
-    "syncWithMemo": "同步到备忘录",
-    "memoAdding": "正在将 \"{{name}}\" 添加到备忘录",
-    "memoUploading": "正在上传…",
-    "memoAddSuccess": "已将 \"{{name}}\" 添加到备忘录",
-    "memoUpdateSuccess": "\"{{name}}\" 已同步至最新",
-    "memoGenerating": "正在生成描述…",
-    "viewInMemo": "在备忘录中查看",
-    "memoAddError": "添加到备忘录失败",
-    "memoUnsupportedType": "备忘录仅支持 .md、.txt、.csv、.json 或 .pdf 文件。",
-    "inMemo": "已在备忘录中"
+    "pastedLines_other": "粘贴的文本 · {{count}} 行"
   },
   "excelViewer": {
     "parsing": "正在解析表格…",
@@ -1994,24 +1991,12 @@
       "dismiss": "隐藏引导",
       "progress": "已完成 {{done}}/{{total}}",
       "tasks": {
-        "dashboard": {
-          "title": "探索仪表盘",
-          "desc": "自选股、组合与新闻，在一个页面实时更新。"
-        },
-        "market": {
-          "title": "查看实时行情",
-          "desc": "任意标的的实时行情图表。"
-        },
-        "profile": {
-          "title": "设置投资画像",
-          "desc": "风险、市场、风格，以及 Agent 怎么配合你。"
-        },
         "createWorkspace": {
           "title": "创建工作区"
         },
         "firstChat": {
           "title": "开始第一次分析",
-          "desc": "询问任意股票、行业或财报。"
+          "desc": "提一个问题，或交给 Agent 一项任务。"
         },
         "models": {
           "title": "选择模型",
@@ -2019,22 +2004,16 @@
         },
         "desktopApp": {
           "title": "下载桌面应用",
-          "desc": "在独立窗口中使用 LangAlpha；在 Mac 上还能把这台 Mac 用作计算机。"
+          "desc": "在独立窗口中使用 {{brand}}；在 Mac 上还能把这台 Mac 用作计算机。"
         },
         "remoteControl": {
           "title": "开启远程控制",
-          "desc": "让 Agent 在这台 Mac 上工作，关闭 LangAlpha 后仍可继续。"
+          "desc": "让 Agent 在这台 Mac 上工作，关闭 {{brand}} 后仍可继续。"
         },
         "integrations": {
           "title": "连接聊天应用",
-          "desc": "在 Slack、飞书、Telegram 等应用里和 LangAlpha 对话。"
+          "desc": "在 Slack、飞书、Telegram 等应用里和 {{brand}} 对话。"
         }
-      }
-    },
-    "announce": {
-      "dashCustom": {
-        "modalTitle": "可自定义的仪表盘",
-        "modalBody": "点击仪表盘上的铅笔图标，即可重新排列、调整大小并添加小组件，还能将它们附加到对话中。"
       }
     },
     "whatsNew": {
@@ -2050,206 +2029,8 @@
       "reset": "重置新手引导",
       "resetDone": "新手引导已重置，提示与指南将重新开始。"
     },
-    "kickoff": {
-      "threadTitle": "开始使用"
-    },
     "welcome": {
-      "skip": "跳过",
-      "cancel": "取消",
-      "continue": "继续",
-      "save": "保存",
-      "optional": "可选",
-      "saveFailed": "投资画像保存失败，请重试。",
-      "loadFailed": "投资画像加载失败。",
       "entry": "设置投资画像",
-      "edit": "编辑投资画像",
-      "chat": {
-        "greeting": "你好，{{name}}。",
-        "greetingNoName": "你好。",
-        "intro": "我是你在 LangAlpha 的 Chief of Staff Agent，帮你协调 AI 分析师、管理各个工作区。",
-        "introNext": "先问你几个问题，了解一下你的投资组合和投资习惯。",
-        "editIntro": "这是你的投资画像。修改任意一项后保存即可。",
-        "lead": {
-          "brokerage": "连接券商账户后，我就能结合你的实际持仓做研究。也可以先跳过，以后再连。",
-          "elsewhere": "你的账户开在哪些券商？选好后，再挑一种方式添加持仓。",
-          "experience": "下面哪一项最符合你的情况？这样我讲解时能把握好深浅。",
-          "risk": "你能接受多大的风险？我会按你的风险偏好，权衡潜在收益和亏损。",
-          "markets": "你主要投资哪些市场？研究时我会重点关注。",
-          "style": "你做投资决策时主要看什么？我会优先给你这类分析。",
-          "agent": "最后，你希望我通常怎么回答问题？是快速作答、看问题决定研究深度，还是每次都先充分研究？"
-        },
-        "composer": {
-          "waiting": "设置完成后，你就可以给我发消息了",
-          "start": "想先问什么，或有什么背景要补充，可以写在这里（选填）"
-        },
-        "edit": "修改回答",
-        "summary": {
-          "connected": "已连接 {{brokerage}}",
-          "screenshots_one": "{{count}} 张截图",
-          "screenshots_other": "{{count}} 张截图",
-          "search": "搜索添加持仓",
-          "skipped": "已跳过"
-        }
-      },
-      "banner": {
-        "title": "设置投资画像",
-        "desc": "回答几个问题，让 Agent 更了解你的投资习惯，提供更适合你的研究。",
-        "start": "去设置",
-        "resume": "继续设置"
-      },
-      "brokerage": {
-        "none": "暂时没有可连接的券商。",
-        "failed": "连接 {{brokerage}} 失败。请重试，或先跳过这一步。",
-        "desktopOnly": "{{brokerages}} 只能在桌面应用中连接。<download>下载桌面应用</download>",
-        "desktopOutdated": "更新桌面应用后才能连接券商。<download>下载最新版本</download>",
-        "permissionHelper": "选择 Agent 如何处理已连接的券商账户中的订单，之后也可以在设置中修改。",
-        "elsewhereTitle": "找不到你的券商？",
-        "elsewhereBody": "也可以用截图或搜索添加持仓。",
-        "elsewhereAction": "不连接，继续"
-      },
-      "elsewhere": {
-        "brokerages": {
-          "fidelity": "富达",
-          "schwab": "嘉信理财",
-          "vanguard": "先锋领航",
-          "etrade": "E*TRADE",
-          "robinhood": "Robinhood",
-          "ibkr": "盈透证券",
-          "webull": "微牛",
-          "moomoo": "moomoo",
-          "futu": "富途牛牛",
-          "tiger": "老虎证券",
-          "longbridge": "长桥证券",
-          "tastytrade": "tastytrade",
-          "other": "其他",
-          "none": "还没有账户"
-        },
-        "otherLabel": "券商名称",
-        "otherPlaceholder": "券商名称",
-        "connectable": "连接 {{brokerages}} 后，Agent 可以直接读取你的持仓。<connect>去连接</connect>",
-        "holdingsTitle": "添加持仓",
-        "methods": {
-          "screenshot": {
-            "title": "上传截图",
-            "desc": "截取券商 App 中的持仓和自选页面。Agent 会先和你确认要添加的内容。"
-          },
-          "search": {
-            "title": "搜索添加",
-            "desc": "按名称或代码逐个添加。"
-          }
-        }
-      },
-      "experience": {
-        "types": {
-          "individual": {
-            "title": "个人投资者",
-            "desc": "用自己的资金投资或交易。"
-          },
-          "professional": {
-            "title": "金融从业者",
-            "desc": "分析师、交易员、基金经理或投资顾问。"
-          },
-          "student": {
-            "title": "学生",
-            "desc": "正在学习市场知识。"
-          }
-        },
-        "yearsTitle": "你做投资或交易有多久了？",
-        "years": {
-          "under_1y": "不到 1 年",
-          "1_3y": "1–3 年",
-          "3_10y": "3–10 年",
-          "over_10y": "10 年以上"
-        },
-        "instrumentsTitle": "你对哪些投资品种感兴趣？"
-      },
-      "risk": {
-        "levels": {
-          "conservative": {
-            "title": "保守",
-            "desc": "优先保护本金，追求适度收益。"
-          },
-          "moderate": {
-            "title": "稳健",
-            "desc": "接受一定波动，追求资产长期增值。"
-          },
-          "growth": {
-            "title": "进取",
-            "desc": "承受较大波动，追求更高回报。"
-          },
-          "aggressive": {
-            "title": "激进",
-            "desc": "集中持仓，可接受大幅回撤。"
-          }
-        },
-        "horizonTitle": "你通常持仓多久？",
-        "horizons": {
-          "intraday": "日内",
-          "days": "几天到几周",
-          "months": "几个月",
-          "years": "数年"
-        }
-      },
-      "instruments": {
-        "stock": "股票",
-        "etf": "ETF",
-        "index": "指数",
-        "option": "期权",
-        "future": "期货",
-        "bond": "债券",
-        "fund": "基金",
-        "forex": "外汇",
-        "crypto": "加密货币",
-        "commodity": "大宗商品"
-      },
-      "markets": {
-        "names": {
-          "us": "美国",
-          "hk": "香港",
-          "cn": "A 股",
-          "jp": "日本",
-          "eu": "欧洲"
-        },
-        "helpTitle": "你希望我在哪些方面帮你？",
-        "help": {
-          "ideas": "发掘投资机会",
-          "research": "研究公司",
-          "portfolio": "跟踪我的持仓",
-          "news": "关注市场动态",
-          "trading": "制定交易计划",
-          "learning": "学习投资基础"
-        }
-      },
-      "style": {
-        "approaches": {
-          "fundamental": "基本面分析",
-          "macro": "宏观趋势",
-          "quantitative": "系统化策略与量化信号",
-          "technical": "技术分析",
-          "event_driven": "财报与事件"
-        },
-        "stylesTitle": "你偏向哪些投资风格？",
-        "styles": {
-          "growth": "成长",
-          "value": "价值",
-          "income": "股息收益",
-          "trading": "短线交易",
-          "index": "被动与指数投资"
-        },
-        "sectorsTitle": "你关注哪些行业？",
-        "sectors": {
-          "technology": "科技",
-          "semiconductors": "半导体",
-          "healthcare": "医疗健康",
-          "financials": "金融",
-          "energy": "能源",
-          "consumer": "消费",
-          "industrials": "工业",
-          "real_estate": "房地产",
-          "utilities": "公用事业",
-          "materials": "原材料"
-        }
-      },
       "agent": {
         "depth": {
           "light": {
@@ -2265,22 +2046,6 @@
             "desc": "每次回答前都核实数据和证据，耗时更长，消耗更多 credits。"
           }
         },
-        "deliverableTitle": "你通常希望回答以什么形式呈现？",
-        "deliverable": {
-          "text": {
-            "title": "文字回复",
-            "desc": "在对话中用文字回答，必要时配表格。"
-          },
-          "markdown": {
-            "title": "摘要加文件",
-            "desc": "完整结果写入 Markdown 文件，回复里给出要点。"
-          },
-          "visual": {
-            "title": "图表和报告",
-            "desc": "快速查看时用对话中的交互式图表，长篇研究生成排版好的 HTML 报告，耗时更长，消耗更多 credits。"
-          }
-        },
-        "proactivityTitle": "你希望我什么时候主动提供简报或提醒？",
         "proactivity": {
           "proactive": {
             "title": "定期更新",
@@ -2288,44 +2053,13 @@
           },
           "when_needed": {
             "title": "重要变动时",
-            "desc": "只在需要你留意时提醒，比如持仓大幅波动。"
+            "desc": "只在需要你留意时提醒，比如你在等的结果出来了。"
           },
           "on_request": {
             "title": "仅在你要求时",
             "desc": "不主动安排简报或提醒，你提出时再安排。"
           }
         }
-      },
-      "start": {
-        "submit": "开始",
-        "waiting": "正在加载 {{brokerage}}…",
-        "failed": "无法打开对话，请重试。"
-      },
-      "holdings": {
-        "ticker": "代码",
-        "quantity": "数量",
-        "currency": "币种",
-        "currencyPlaceholder": "例如 BRL",
-        "remove": "移除 {{symbol}}",
-        "failed": "无法添加 {{symbol}}。",
-        "search": "按名称或代码搜索",
-        "noResults": "没有找到与“{{query}}”相关的结果",
-        "toHoldings": "加入持仓",
-        "toWatchlist": "加入自选",
-        "holdingsTitle": "持仓",
-        "watchlistTitle": "自选",
-        "watchlistRemove": "从自选中移除 {{symbol}}",
-        "watchlistFailed": "无法将 {{symbol}} 加入自选。"
-      },
-      "shots": {
-        "prompt": "添加持仓或自选列表的截图",
-        "hint": "拖入、粘贴或选择图片，最多 {{max}} 张",
-        "add": "添加截图",
-        "remove": "移除 {{name}}",
-        "tooMany": "最多只能添加 {{max}} 张截图，其余的已忽略。",
-        "notImage": "{{name}} 不是 PNG、JPEG、WebP 或 GIF 图片。",
-        "unreadable": "无法读取 {{name}}。",
-        "uploadFailed": "{{name}} 上传失败，请重新添加。"
       }
     },
     "chatApps": {
@@ -2369,7 +2103,7 @@
       "defaultModel": "默认模型",
       "defaultModelDesc": "运行所有对话，无论是在单个工作区还是跨所有工作区。",
       "backgroundModel": "后台模型",
-      "backgroundModelDesc": "运行后台任务：生成对话标题、读取网页、总结备忘录。",
+      "backgroundModelDesc": "运行后台任务：生成对话标题、读取网页。",
       "backgroundPlaceholder": "选择后台模型...",
       "defaultsToBackground": "默认使用后台模型",
       "backgroundSameAsDefault": "与默认模型相同",
@@ -2418,7 +2152,7 @@
     "plan": "{{plan}} 订阅",
     "claudeCode": "Claude Code",
     "ownKey": "你的密钥",
-    "credits": "LangAlpha 积分",
+    "credits": "{{brand}} 积分",
     "serverKey": "服务器密钥",
     "locked": "未解锁"
   },
@@ -2488,7 +2222,7 @@
       "intro": "使用一个短代码登录您的 ChatGPT 账户。",
       "pickNote": "ChatGPT Plus、Pro、Business 或 Enterprise",
       "need": "ChatGPT Plus、Pro、Business 或 Enterprise 套餐。",
-      "usage": "用量计入您的 ChatGPT 套餐，不消耗 LangAlpha 积分。",
+      "usage": "用量计入您的 ChatGPT 套餐，不消耗 {{brand}} 积分。",
       "usageOss": "用量计入您的 ChatGPT 套餐。",
       "time": "大约一分钟。",
       "consent": "我连接的是我自己的 ChatGPT 账户。用量计入我的 ChatGPT 套餐，登录信息将加密存储。",
@@ -2530,7 +2264,7 @@
       "moreActions": "更多操作",
       "addTitle": "添加 setup token",
       "replaceTitle": "替换 setup token",
-      "separate": "LangAlpha 会加密保存此 token。",
+      "separate": "{{brand}} 会加密保存此 token。",
       "stepInstall": "如果尚未安装 Claude Code，请先安装。",
       "installLink": "安装指南",
       "stepRun": "在本机或任意一台电脑的终端中运行：",
@@ -2550,7 +2284,7 @@
         "redis_unavailable": "暂时无法保存 token，请稍后重试。",
         "computer_not_found": "这台电脑已不可用。",
         "needs_perl": "这台电脑上的 Claude Code 需要 perl。请安装 perl 后重试。",
-        "computer_unsupported": "这台电脑运行的是 musl（例如 Alpine Linux），LangAlpha 的运行环境暂不支持。",
+        "computer_unsupported": "这台电脑运行的是 musl（例如 Alpine Linux），{{brand}} 的运行环境暂不支持。",
         "cli_unavailable": "无法在这台电脑上设置 Claude Code，请重试。",
         "write_failed": "无法在这台电脑上保存 token，请重试。",
         "unknown": "无法保存 token，请重试。"
@@ -2565,7 +2299,7 @@
       "expired": "此 token 最晚已于 <date>{{date}}</date> 过期。请添加新的 token 以继续使用 Claude Code。",
       "expiresSoon": "此 token 最晚将于 <date>{{date}}</date> 过期。请在此之前添加新的 token，让 Claude Code 继续运行。",
       "signIn": {
-        "intro": "登录 Claude，LangAlpha 会为你生成 token。",
+        "intro": "登录 Claude，{{brand}} 会为你生成 token。",
         "start": "使用 Claude 登录",
         "codeHint": "批准后，Claude 会显示一段代码。请完整复制并粘贴到这里。",
         "fieldLabel": "来自 Claude 的代码",
@@ -2574,7 +2308,7 @@
           "unavailable": "你的账户未开启 Claude Code。请在设置的模型接入中开启。",
           "computer_not_found": "这台电脑已不可用。",
           "needs_perl": "这台电脑上的 Claude Code 需要 perl。请安装 perl 后重试。",
-          "computer_unsupported": "这台电脑运行的是 musl（例如 Alpine Linux），LangAlpha 的运行环境暂不支持。",
+          "computer_unsupported": "这台电脑运行的是 musl（例如 Alpine Linux），{{brand}} 的运行环境暂不支持。",
           "cli_unavailable": "无法在这台电脑上设置 Claude Code，请重新发送代码。",
           "write_failed_spent": "无法在这台电脑上保存 token，且此代码已无法再次使用。请重新登录。",
           "redis_unavailable": "登录暂时不可用，请稍后重试。",
@@ -2593,7 +2327,7 @@
       },
       "computer": {
         "separate": "此 token 只保存在 {{name}} 上。",
-        "signInIntro": "登录 Claude，LangAlpha 会把 token 放到 {{name}} 上。",
+        "signInIntro": "登录 Claude，{{brand}} 会把 token 放到 {{name}} 上。",
         "addTitle": "为 {{name}} 添加 setup token",
         "replaceTitle": "替换 {{name}} 上的 setup token",
         "removeTitle": "从 {{name}} 移除 setup token？",
@@ -2602,7 +2336,7 @@
         "ownToken": "使用这台电脑自己的 token",
         "savedToken": "使用你已保存的 token",
         "noToken": "这台电脑还没有 setup token",
-        "policyBlocked": "这台电脑上装有你所在组织的 Claude Code 策略，因此 LangAlpha 无法在这里运行 Claude Code。",
+        "policyBlocked": "这台电脑上装有你所在组织的 Claude Code 策略，因此 {{brand}} 无法在这里运行 Claude Code。",
         "savedRejected": "Claude 拒绝了你已保存的 token，它可能已过期或被撤销。",
         "offline": "这台电脑未在运行，无法检查它的 token。",
         "addOwn": "为它添加 token",
@@ -2619,25 +2353,25 @@
       "hosted": {
         "heading": "Claude Code 在哪里运行",
         "local": "在你自己的电脑上",
-        "localDetail": "由你自己的电脑运行，LangAlpha 不保留 setup token。",
-        "stored": "在云端计算机上，使用 LangAlpha 为你保存的 setup token",
-        "storedDetail": "由中型及以上的云端计算机运行，LangAlpha 加密保存你的 setup token。",
+        "localDetail": "由你自己的电脑运行，{{brand}} 不保留 setup token。",
+        "stored": "在云端计算机上，使用 {{brand}} 为你保存的 setup token",
+        "storedDetail": "由中型及以上的云端计算机运行，{{brand}} 加密保存你的 setup token。",
         "paused": "此服务器已暂停在云端计算机上运行，你自己的电脑照常运行。",
         "blocked": "你的账户无法保存 setup token。Claude Code 在你自己的电脑上照常运行。"
       },
       "consent": {
-        "title": "让 LangAlpha 保存你的 setup token？",
-        "encrypted": "LangAlpha 会加密保存你的 token，只用于为你的对话运行 Claude Code。每轮对话，LangAlpha 会把 token 发给运行这轮对话的计算机。LangAlpha 的服务器也会用它检查 token 是否仍然可用。",
+        "title": "让 {{brand}} 保存你的 setup token？",
+        "encrypted": "{{brand}} 会加密保存你的 token，只用于为你的对话运行 Claude Code。每轮对话，{{brand}} 会把 token 发给运行这轮对话的计算机。{{brand}} 的服务器也会用它检查 token 是否仍然可用。",
         "unattended": "用量计入你的 Claude 套餐，包括自动化、唤醒以及其他 Agent 发来的对话。",
         "terms": "这种使用方式适用 Anthropic 为你的 Claude 套餐制定的条款，你需要自行确保遵守。Anthropic 可能会限制或停用它认定违反条款的账户。",
-        "undo": "你可以随时切换回来，LangAlpha 会立即删除此 token。",
+        "undo": "你可以随时切换回来，{{brand}} 会立即删除此 token。",
         "confirm": "保存我的 token",
-        "agree": "我同意让 LangAlpha 保存我的 setup token",
+        "agree": "我同意让 {{brand}} 保存我的 setup token",
         "termsLink": "阅读 Anthropic 条款"
       },
       "leaveStored": {
         "title": "停止保存你的 setup token？",
-        "body": "LangAlpha 会立即删除它，正在使用它的对话会停止。有自己 token 的电脑不受影响。",
+        "body": "{{brand}} 会立即删除它，正在使用它的对话会停止。有自己 token 的电脑不受影响。",
         "confirm": "删除 token",
         "failed": "切换失败，你的 token 仍处于保存状态。请重试。"
       },
@@ -2655,8 +2389,8 @@
         "turnOn": "开启 Claude Code",
         "mac": {
           "name": "通过远程控制连接你的 Mac",
-          "noteBrowser": "下载 LangAlpha Mac 版，然后在应用中开启远程控制。",
-          "noteDesktop": "让 LangAlpha 的 Agent 在这台 Mac 上工作，Claude Code 随后就在这里运行。",
+          "noteBrowser": "下载 {{brand}} Mac 版，然后在应用中开启远程控制。",
+          "noteDesktop": "让 {{brand}} 的 Agent 在这台 Mac 上工作，Claude Code 随后就在这里运行。",
           "getApp": "下载 Mac 版",
           "turnOn": "开启远程控制"
         },
@@ -2678,8 +2412,8 @@
           "titleMany": "你的电脑都处于离线状态",
           "body": "等它重新上线，就可以在这里登录 Claude。",
           "bodyMany": "等其中一台重新上线，就可以在这里登录 Claude。",
-          "helper": "在这台 Mac 上打开 LangAlpha，确认远程控制已开启。",
-          "ssh": "确认它已开机，并允许 LangAlpha 通过 SSH 连接。"
+          "helper": "在这台 Mac 上打开 {{brand}}，确认远程控制已开启。",
+          "ssh": "确认它已开机，并允许 {{brand}} 通过 SSH 连接。"
         },
         "ready": {
           "title": "登录 Claude 即可开始",
@@ -2704,7 +2438,7 @@
         },
         "checking": {
           "title": "正在检查 setup token",
-          "body": "LangAlpha 正在向 Claude 确认每个 token 是否有效。"
+          "body": "{{brand}} 正在向 Claude 确认每个 token 是否有效。"
         },
         "refused": {
           "title": "请重新登录 Claude",
@@ -2716,7 +2450,7 @@
           "title": "关闭 Claude Code？",
           "body": "它的模型将从模型选择器中移除。电脑上的 setup token 会保留，直到你将其移除。",
           "confirm": "关闭",
-          "bodyStored": "它的模型将从模型选择器中移除，LangAlpha 会删除为云端计算机保存的 token。"
+          "bodyStored": "它的模型将从模型选择器中移除，{{brand}} 会删除为云端计算机保存的 token。"
         },
         "savedName": "你的 setup token",
         "savedDetailCloud": "用于在你的云端计算机上运行 Claude Code",
@@ -2787,9 +2521,9 @@
     "claude": {
       "name": "Claude",
       "intro": "在 claude.ai 登录，然后粘贴页面显示的代码。",
-      "pickNote": "Claude Pro 或 Max，由 LangAlpha 调用",
+      "pickNote": "Claude Pro 或 Max，由 {{brand}} 调用",
       "need": "Claude Pro 或 Max 套餐。",
-      "usage": "用量计入您的 Claude 套餐，不消耗 LangAlpha 积分。",
+      "usage": "用量计入您的 Claude 套餐，不消耗 {{brand}} 积分。",
       "usageOss": "用量计入您的 Claude 套餐。",
       "time": "大约一分钟。",
       "consent": "我连接的是我自己的 Claude 账户。用量计入我的 Claude 套餐，登录信息将加密存储。",
@@ -2835,7 +2569,7 @@
       "intro": "使用一个短代码登录您的 Grok 账户。",
       "pickNote": "包含 API 访问权限的 Grok 套餐",
       "need": "包含 API 访问权限的 Grok 套餐。",
-      "usage": "用量计入您的 Grok 套餐，不消耗 LangAlpha 积分。",
+      "usage": "用量计入您的 Grok 套餐，不消耗 {{brand}} 积分。",
       "usageOss": "用量计入您的 Grok 套餐。",
       "time": "大约一分钟。",
       "consent": "我连接的是我自己的 Grok 账户。用量计入我的 Grok 套餐，登录信息将加密存储。",
@@ -2907,12 +2641,12 @@
       "showAll": "显示全部（另有 {{count}} 个）",
       "hideAll": "收起其余",
       "notTuned": "未调优",
-      "notTunedNote": "LangAlpha 尚未针对这些模型调优，它们在工具调用或长时间研究上可能表现较差。",
+      "notTunedNote": "{{brand}} 尚未针对这些模型调优，它们在工具调用或长时间研究上可能表现较差。",
       "known": "已知",
       "filterPlaceholder": "筛选模型",
       "searchLabel": "查找模型",
       "searchPlaceholder": "按名称搜索，例如 sonnet 或 qwen",
-      "suggested": "LangAlpha 已知的模型：",
+      "suggested": "{{brand}} 已知的模型：",
       "noResults": "没有支持工具调用的模型匹配“{{query}}”。可以试试这些：",
       "moreResults": "还有 {{count}} 个，缩小搜索范围即可查看。",
       "context": "{{size}} 上下文",
@@ -2978,7 +2712,7 @@
       "stopDetail": "Claude Code 在套餐达到限额时停止，等待重置。不会改用其他模型。",
       "credits": "使用额外用量",
       "creditsDetail": "如果你的 Claude 账户开启了额外用量，Claude Code 会继续用它运行。",
-      "note": "{{names}} 上的 Claude 账户开启了额外用量。超出限额的第一次请求会在 LangAlpha 停止之前计入额外用量。如果永远不想使用，请在 claude.ai 中关闭。",
+      "note": "{{names}} 上的 Claude 账户开启了额外用量。超出限额的第一次请求会在 {{brand}} 停止之前计入额外用量。如果永远不想使用，请在 claude.ai 中关闭。",
       "noteLink": "打开 claude.ai 用量设置"
     },
     "short": {
@@ -2989,6 +2723,7 @@
       "seven_day_overage_included": "7 天 Fable"
     },
     "near": "{{window}}已用 {{percent}}%，将于 {{time}} 重置。",
+    "hideNearing": "重置前不再提示",
     "limitDetail": "{{short}}限额已用完，{{time}} 重置",
     "limitReached": "已达限额",
     "pending": "下一轮 Claude Code 运行后显示套餐用量",
@@ -3026,8 +2761,8 @@
   "palette": {
     "copyFailed": "无法复制到剪贴板",
     "title": "搜索与命令",
-    "label": "搜索对话、文件、股票代码、设置，或直接提问",
-    "placeholder": "搜索对话、文件、股票代码、设置，或直接提问",
+    "label": "搜索对话、文件、设置，或直接提问",
+    "placeholder": "搜索对话、文件、设置，或直接提问",
     "untitledThread": "未命名对话",
     "analystIn": "{{workspace}} 的分析师",
     "askTitle": "提问“{{query}}”",
@@ -3037,28 +2772,21 @@
       "actions": "操作",
       "topHit": "最佳匹配",
       "threads": "对话",
-      "tickers": "股票代码",
       "workspaces": "工作区",
       "skills": "技能",
       "places": "页面与设置",
       "ask": "提问",
       "turns": "对话内容",
-      "ticker": "股票",
-      "threadsOn": "与 {{symbol}} 相关的对话",
       "files": "文件"
     },
     "kind": {
       "workspace": "工作区",
-      "page": "页面",
-      "chart": "图表"
+      "page": "页面"
     },
     "do": {
       "open": "打开",
       "openInNewTab": "在新标签页打开",
       "copyLink": "复制链接",
-      "openChart": "打开图表",
-      "newThreadAbout": "新建关于 {{symbol}} 的对话",
-      "copySymbol": "复制代码",
       "newThreadIn": "在 {{workspace}} 新建对话",
       "openInPlugins": "在插件中打开",
       "useSkill": "在新对话中使用",
@@ -3070,7 +2798,6 @@
       "actions": "操作",
       "openAtTurn": "定位到这一轮",
       "openThread": "打开对话",
-      "threadsMentioning": "提及 {{symbol}} 的对话",
       "searchIn": "在其中搜索",
       "copyPath": "复制路径"
     },
@@ -3090,7 +2817,6 @@
     "search": "搜索",
     "inThisThread": "{{agent}}，在此对话中",
     "you": "你",
-    "narrowPlaceholder": "在与 {{symbol}} 相关的对话中筛选",
     "busy": "搜索过于频繁，请稍后再试。",
     "searchFailed": "无法搜索对话。",
     "kindFailed": {
@@ -3106,19 +2832,16 @@
     },
     "preview": {
       "missing": "暂无可预览的内容。",
-      "failed": "无法加载预览。",
-      "today": "今日"
+      "failed": "无法加载预览。"
     },
     "scope": {
       "label": "在 {{scope}} 中搜索",
       "leave": "退出此范围",
       "workspacePlaceholder": "搜索这里的对话和文件，或向 Agent 提问",
       "threadPlaceholder": "在此对话中搜索，或继续写",
-      "tickersHint": "输入股票代码或公司名称。",
       "threadHint": "在此对话中搜索",
       "noThreads": "这里还没有对话。",
       "kinds": {
-        "tickers": "股票代码",
         "files": "文件",
         "threads": "对话",
         "turns": "对话内容",
@@ -3126,7 +2849,6 @@
         "actions": "操作"
       },
       "placeholders": {
-        "tickers": "按代码或公司名搜索股票",
         "files": "按文件名或路径搜索文件",
         "threads": "搜索对话标题",
         "turns": "搜索对话中说过的内容",
@@ -3149,7 +2871,6 @@
     },
     "prefixes": {
       "label": "先输入以下前缀，只搜索一类内容：",
-      "tickers": "股票代码",
       "files": "文件",
       "threads": "对话",
       "turns": "对话内容",
@@ -3207,7 +2928,6 @@
       "submit": "提交报告",
       "categories": {
         "incorrectData": "数据或数字错误",
-        "wrongTicker": "股票代码或公司错误",
         "outdated": "信息过时",
         "flawedAnalysis": "分析有误",
         "missingRisks": "遗漏风险因素",
@@ -3248,20 +2968,14 @@
     "notNow": "暂不",
     "saveFailed": "无法保存这项设置，请重试。",
     "scope": {
-      "quotes": "行情",
-      "watchlists": "自选列表",
-      "news": "新闻",
-      "brief": "每日简报",
-      "earnings": "财报日历",
-      "portfolio": "持仓",
       "threads": "最近对话"
     }
   },
   "kit": {
-    "notConnected": "未连接到 LangAlpha",
-    "noAnswer": "LangAlpha 未响应 {{method}}",
-    "offline": "请在 LangAlpha 中打开此页面以查看实时数据。",
-    "scopePending": "请在 LangAlpha 中允许访问{{name}}，以显示此内容。",
+    "notConnected": "未连接到 {{brand}}",
+    "noAnswer": "{{brand}} 未响应 {{method}}",
+    "offline": "请在 {{brand}} 中打开此页面以查看实时数据。",
+    "scopePending": "请在 {{brand}} 中允许访问{{name}}，以显示此内容。",
     "scopeMissing": "此仪表盘无权访问{{name}}。",
     "scope": {
       "quotes": "行情",
@@ -3326,39 +3040,8 @@
     }
   },
   "menubar": {
-    "open": "打开 LangAlpha",
+    "open": "打开 {{brand}}",
     "settings": "桌面应用设置",
-    "market": {
-      "title": "市场",
-      "open": "交易中",
-      "pre": "盘前",
-      "after": "盘后",
-      "closed": "已休市",
-      "unknown": "市场",
-      "closesIn": "{{time}}后收盘",
-      "opensIn": "{{time}}后开盘",
-      "endsIn": "{{time}}后结束"
-    },
-    "duration": {
-      "hoursMinutes": "{{h}} 小时 {{m}} 分钟",
-      "minutes": "{{m}} 分钟"
-    },
-    "portfolio": {
-      "title": "投资组合 · 今日",
-      "showValues": "显示数值",
-      "hideValues": "隐藏数值",
-      "weight": "{{pct}}%",
-      "manualNote": "基于您手动录入的持仓",
-      "otherCurrencies": "未计入 {{list}}",
-      "empty": "还没有持仓。",
-      "add": "在 LangAlpha 中添加持仓"
-    },
-    "watchlist": {
-      "title": "自选股",
-      "count": "{{shown}} / {{total}}",
-      "empty": "自选列表为空。",
-      "add": "在 LangAlpha 中添加股票"
-    },
     "agent": {
       "title": "Agent",
       "running": "运行中",
@@ -3369,18 +3052,9 @@
       "more": "还有 {{count}} 个"
     },
     "signedOut": {
-      "title": "登录 LangAlpha",
-      "body": "登录后，这里会显示市场行情、您的投资组合和 Agent 的工作进度。",
+      "title": "登录 {{brand}}",
+      "body": "登录后，这里会显示 Agent 的工作进度。",
       "action": "登录"
-    },
-    "tray": {
-      "portfolio": "持仓"
-    },
-    "feed": {
-      "offline": "离线",
-      "overdue": "未在更新",
-      "updated": "更新于 {{time}}",
-      "more": "另 {{count}} 个"
     }
   },
   "marketIndex": {
@@ -3530,9 +3204,6 @@
       "cantBeUsed": "无法使用。",
       "heldBody": "{{who}}不允许在你自己的机器上工作。它的工作区和文件都会保留。"
     },
-    "trading": {
-      "off": "{{who}}不允许交易。Agent 无法为此账户下达或修改实盘订单。"
-    },
     "features": {
       "on": "开启",
       "off": "关闭",
@@ -3615,7 +3286,7 @@
       "title": "新建共享工作区",
       "description": "供 {{organization}} 成员使用的工作区，运行在它自己的云端电脑上。每个人的轮次都使用本人的席位和规则。",
       "name": "名称",
-      "namePlaceholder": "第四季度财报复盘",
+      "namePlaceholder": "第四季度规划",
       "purpose": "用途",
       "everyoneBody": "组织里的任何人都可以打开并在其中工作。",
       "people": "成员",
@@ -3834,7 +3505,7 @@
       "commandOnInThread": "<thread>“{{thread}}”</thread>在“{{computer}}”上运行的命令请求{{ask}}。"
     },
     "note": {
-      "computerFiles": "LangAlpha 在这台机器上的文件也会一并删除。",
+      "computerFiles": "{{brand}} 在这台机器上的文件也会一并删除。",
       "computerKey": "我们的密钥也会从 ~/.ssh/authorized_keys 中移除。",
       "computerWorkspaces": "它上面的工作区会一并删除：{{names}}。",
       "cannotUndo": "此操作无法撤销。"
@@ -3854,7 +3525,7 @@
   },
   "vendorTerms": {
     "title": "接受 {{name}} 的服务条款",
-    "body": "你的 Agent 想用 {{name}} 为你读取网页和它的数据目录。为此 LangAlpha 会为你开通一个 {{name}} 账户，而 {{name}} 要求你先接受它的服务条款。",
+    "body": "你的 Agent 想用 {{name}} 为你读取网页和它的数据目录。为此 {{brand}} 会为你开通一个 {{name}} 账户，而 {{name}} 要求你先接受它的服务条款。",
     "link": "阅读 {{name}} 的服务条款",
     "accept": "接受",
     "notNow": "以后再说",
@@ -3872,7 +3543,7 @@
     "label": "已打开的页面",
     "newTab": "新标签页",
     "close": "关闭{{title}}",
-    "untitled": "LangAlpha",
+    "untitled": "{{brand}}",
     "full": "已打开 {{count}} 个标签页，请先关闭一个再打开新的。"
   },
   "accountPortal": {

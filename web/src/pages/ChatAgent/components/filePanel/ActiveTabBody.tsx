@@ -4,13 +4,13 @@ import type { OpenFileHandler } from '../../utils/fileLocation';
 import { SandboxSettingsContent } from '../SandboxSettingsPanel';
 import type { SubagentInfo } from '../ToolCallDetailView';
 import type { ContextPayload } from '@/components/ui/chat-input.types';
-import type { ApiAdapter, ChartTabSpec, PanelTarget } from './types';
+import type { ApiAdapter, PanelTarget, PackTarget } from './types';
 import type { BrowserViewSession } from './browserStream';
 import type { FileTab, FileTabsApi } from './useFileTabs';
 import type { CommentUi } from '../viewers/html/comments/useCommentUi';
 import { BrowserViewer } from '../viewers/BrowserViewer';
-import { ChartTab } from './ChartTab';
 import { StoreTab } from './StoreTab';
+import { PACK_TAB_BODIES } from './tabKinds';
 import { FileViewer, type FileViewerProps } from './FileViewer';
 import { EmptyTab } from './EmptyTab';
 import { useTranscriptRead, type TranscriptReader } from './useTranscript';
@@ -18,7 +18,7 @@ import { withCopy } from '@/i18n';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 
 // Tool results draw market-data cards, and those carry the chart stack, so
-// like the chart tab they load when looked at rather than with the panel.
+// they load when looked at rather than with the panel.
 const DetailPanel = React.lazy(withCopy(() => import('../DetailPanel'), ['automation']));
 const SourcesPanel = React.lazy(() => import('../SourcesPanel'));
 // The Drive tab is the Drive page's own code, its viewers and editor included.
@@ -31,12 +31,12 @@ interface ActiveTabBodyProps {
   apiAdapter: ApiAdapter | null;
   target: PanelTarget | null;
   onTargetMemoryHandled?: (seq?: number) => void;
-  onTargetMemoHandled?: (seq?: number) => void;
   onOpenFile: OpenFileHandler | null;
   onOpenSubagentTask: ((info: SubagentInfo) => void) | null;
   transcript: TranscriptReader | null;
   onAddContext: ((ctx: ContextPayload) => void) | null;
-  onOpenInMarketView: ((spec: ChartTabSpec) => void) | null;
+  /** Leaves the panel for the page that shows a pack tab's view whole. */
+  onOpenPage: ((target: PackTarget) => void) | null;
   /** What the file viewer needs beyond the tab's own path: the bytes, the edit and focus state, and the handlers. */
   file: Omit<FileViewerProps, 'path' | 'workspaceId' | 'servePrefix' | 'onPageCount'>;
   onPageCount: (path: string, pages: number) => void;
@@ -55,25 +55,26 @@ interface ActiveTabBodyProps {
 
 /** What fills the viewer slot for the active tab. Preview panes are rendered beside this, kept mounted. */
 export function ActiveTabBody({
-  activeTab, tabs, workspaceId, apiAdapter, target, onTargetMemoryHandled, onTargetMemoHandled,
+  activeTab, tabs, workspaceId, apiAdapter, target, onTargetMemoryHandled,
   onOpenFile, onOpenSubagentTask, transcript, onAddContext,
-  onOpenInMarketView, file, onPageCount, canUpload, browser, browserComputer, commentUi, active,
+  onOpenPage, file, onPageCount, canUpload, browser, browserComputer, commentUi, active,
 }: ActiveTabBodyProps): React.ReactNode {
   switch (activeTab.kind) {
     case 'preview':
       return null;
     case 'browser':
       return browser && <BrowserViewer view={browser} computerName={browserComputer} />;
-    case 'chart':
+    case 'pack':
       return (
-        <ChartTab
+        <PackTabBody
           tab={activeTab}
           tabs={tabs}
           workspaceId={workspaceId}
           onAddContext={onAddContext}
-          onOpenInMarketView={onOpenInMarketView}
+          onOpenPage={onOpenPage}
           commentUi={commentUi}
           active={active}
+          canUpload={canUpload}
         />
       );
     case 'drive':
@@ -94,7 +95,6 @@ export function ActiveTabBody({
         />
       );
     case 'memory':
-    case 'memo':
     case 'status':
       return (
         <StoreTab
@@ -102,7 +102,6 @@ export function ActiveTabBody({
           workspaceId={workspaceId}
           target={target}
           onTargetMemoryHandled={onTargetMemoryHandled}
-          onTargetMemoHandled={onTargetMemoHandled}
           onOpenFile={onOpenFile}
         />
       );
@@ -125,6 +124,39 @@ export function ActiveTabBody({
     default:
       return activeTab satisfies never;
   }
+}
+
+/** A pack's tab, drawn by its kind's body; one this build carries no body for shows the empty tab. */
+function PackTabBody({ tab, tabs, workspaceId, onAddContext, onOpenPage, commentUi, active, canUpload }: {
+  tab: Extract<FileTab, { kind: 'pack' }>;
+  tabs: FileTabsApi;
+  workspaceId: string;
+  onAddContext: ((ctx: ContextPayload) => void) | null;
+  onOpenPage: ((target: PackTarget) => void) | null;
+  commentUi: CommentUi | null;
+  active: boolean;
+  canUpload: boolean;
+}): React.ReactNode {
+  const { id, packKind, spec } = tab;
+  const { updateTab, retargetTab } = tabs;
+  const onChange = useCallback((next: object) => updateTab(id, next), [updateTab, id]);
+  const onRetarget = useCallback((next: object) => retargetTab(id, packKind, next), [retargetTab, id, packKind]);
+  const openPage = useCallback((ask: object) => onOpenPage?.({ kind: 'pack', packKind, ask }), [onOpenPage, packKind]);
+  const Body = Object.hasOwn(PACK_TAB_BODIES, packKind) ? PACK_TAB_BODIES[packKind] : undefined;
+  if (!Body) return <EmptyTab canUpload={canUpload} />;
+  return (
+    <Body
+      spec={spec}
+      tabId={id}
+      workspaceId={workspaceId}
+      onChange={onChange}
+      onRetarget={onRetarget}
+      onAddContext={onAddContext}
+      onOpenPage={onOpenPage ? openPage : null}
+      commentUi={commentUi}
+      active={active}
+    />
+  );
 }
 
 /**

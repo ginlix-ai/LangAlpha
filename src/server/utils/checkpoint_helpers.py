@@ -18,21 +18,12 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
+from src.server import runtime
+
 if TYPE_CHECKING:
     from src.server.database.runs.lifecycle import NewestCheckpoint
 
 _logger = logging.getLogger(__name__)
-
-
-def _setup():
-    """The app's setup module, read at call time.
-
-    Importing it at module load builds the whole app, and the app's routers
-    import history, which imports this module: a cold import of history
-    then fails on the half-built cycle."""
-    from src.server.app import setup
-
-    return setup
 
 # Type variable for decorated functions
 F = TypeVar("F", bound=Callable[..., Any])
@@ -87,7 +78,7 @@ def require_checkpointer(func: F) -> F:
     """
     @wraps(func)
     async def wrapper(*args: Any, **kwargs: Any) -> Any:
-        if not _setup().checkpointer:
+        if not runtime.checkpointer:
             raise HTTPException(
                 status_code=500,
                 detail="Checkpointer not initialized"
@@ -106,7 +97,7 @@ def get_checkpointer():
     Raises:
         HTTPException: If checkpointer is not initialized
     """
-    checkpointer = _setup().checkpointer
+    checkpointer = runtime.checkpointer
     if not checkpointer:
         raise HTTPException(
             status_code=500,
@@ -122,8 +113,8 @@ async def read_claude_session(
     in ``checkpoint_ns``, the thread's or a task lane's, replayed from the
     checkpoints' writes: the channel keeps no value of its own in a
     checkpoint, so a raw read of one has none."""
-    from ptc_agent.agent.claude_code.session import SessionState
-    from ptc_agent.agent.middleware.background_subagent.workflow.ui_snapshot import (
+    from harness.agent.claude_code.session import SessionState
+    from harness.agent.middleware.background_subagent.workflow.ui_snapshot import (
         task_namespace_graph,
     )
 
@@ -175,7 +166,7 @@ async def write_fork_root(thread_id: str, conn: Any) -> None:
     from src.server.services import writer_guard
 
     if not writer_guard.guard_enabled():
-        await ensure_fork_root(_setup().checkpointer, thread_id)
+        await ensure_fork_root(runtime.checkpointer, thread_id)
         return
     # A saver of its own, whose lock is not the session's: START holds that
     # one for the whole transaction.
@@ -631,7 +622,7 @@ async def checkpoint_on_branch(
     """
     if checkpoint_id == FORK_ROOT_CHECKPOINT_ID:
         return True
-    checkpointer = checkpointer or _setup().checkpointer
+    checkpointer = checkpointer or runtime.checkpointer
     if checkpointer is None:
         return False
     if isinstance(checkpointer, AsyncPostgresSaver):
@@ -771,6 +762,46 @@ async def turn_base_checkpoint_id(checkpointer: Any, thread_id: str) -> str | No
         )
         return None
     return pointer
+
+
+async def waiting_interrupt_ids(
+    checkpointer: Any, thread_id: str, checkpoint_id: str | None
+) -> set[str]:
+    """The interrupts a turn starting at ``checkpoint_id`` (the newest for
+    None) would find waiting: the cards the user can still answer.
+
+    A checkpoint's own interrupts come first, less those of a task that has
+    finished, as LangGraph reads them (one of parallel cards answered while
+    another waits): a step that ran again on an update raised a new one
+    there. Beneath that, an update leaves the step under it waiting only when
+    it wrote no messages and marked no node as run, as a stop's flush
+    (``teardown``) writes one; an update that answered the step's calls (an
+    agent change, a set-aside, an inject) wrote messages and ended it.
+    """
+    from langgraph.pregel._task_status import read_task_statuses
+
+    cp = await checkpointer.aget_tuple(build_checkpoint_config(thread_id, checkpoint_id))
+    while cp is not None:
+        own = {
+            str(interrupt.id)
+            for status in read_task_statuses(cp.pending_writes or ()).values()
+            for interrupt in status.pending_interrupts
+        }
+        if own or (cp.metadata or {}).get("source") != "update" or cp.parent_config is None:
+            return own
+        parent = await checkpointer.aget_tuple(cp.parent_config)
+        if parent is None or not _leaves_step_waiting(parent.checkpoint, cp.checkpoint):
+            return set()
+        cp = parent
+    return set()
+
+
+def _leaves_step_waiting(before: Any, update: Any) -> bool:
+    """Whether ``update``, written on ``before``, left its step as it was."""
+    return before["versions_seen"] == update["versions_seen"] and (
+        before["channel_versions"].get("messages")
+        == update["channel_versions"].get("messages")
+    )
 
 
 async def update_at_commit(

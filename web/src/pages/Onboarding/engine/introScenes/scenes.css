@@ -1,4 +1,5 @@
-/* The scenes' utilities. index.css leaves this folder out of its scan, so the
+/* The scenes' utilities. index.css leaves this folder and each pack's
+   introScenes/ out of its scan, so the
    classes only a scene uses ship with the scenes rather than on every page
    load. Scoped to the intro's visual panel, so a utility this sheet repeats
    from index.css can never win a tie against an app rule elsewhere once it
@@ -12,6 +13,7 @@
 @import '../../../../styles/tailwind-theme.css';
 @reference '../../../../styles/tokens.css';
 @source './';
+@source '../../../../packs/*/introScenes/**/*.{ts,tsx}';
 
 :where(.intro-visual) {
   @tailwind utilities source(none);

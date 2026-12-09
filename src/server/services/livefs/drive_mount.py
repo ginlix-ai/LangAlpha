@@ -10,11 +10,18 @@ and never for a shared workspace's computer, which holds no one's own files.
 
 What was last brought about is remembered in Redis per computer, so a turn
 whose computer already has it asks the sandbox nothing. The memory names the
-sandbox, the code, the server address and the folders, and lapses after
-``RECHECK_S``, so a daemon that died unseen is started again within that; a
-file mount found restarted (the sandbox restarted with it) asks again at
-once. The daemon stays the truth: ``drive-start`` and ``drive-link`` are
-idempotent and cheap on a computer already serving.
+sandbox, the code, the server address and the folders, beside the spaces
+the daemon was started on, and lapses after ``RECHECK_S``, so a daemon that died unseen is started again
+within that; a file mount found restarted (the sandbox restarted with it)
+asks again at once. The daemon stays the truth: ``drive-start`` and
+``drive-link`` are idempotent and cheap on a computer already serving.
+
+A daemon loads the user's spaces once, so the spaces are read at every
+converge (each acquire's) and their digest handed to ``drive-start``, which
+replaces a daemon started on another set: a team joined, left, renamed or
+deleted shows at the user's next turn on the computer. Membership is read
+from the account, whose cache a membership notice clears on every worker,
+so nothing else need be told.
 
 ``converge`` only brings the sandbox to what is due and says what it did.
 What this worker then believes about the mount is the ``DriveMount`` handed
@@ -33,14 +40,13 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import drive_mount, livefs_mount
-from ptc_agent.core.sandbox.drive_mount import DriveDisk
-from ptc_agent.core.sandbox.livefs_runtime.protocol import MountError
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import drive_mount, livefs_mount
+from harness.core.sandbox.drive_mount import DriveDisk
+from harness.core.sandbox.livefs_runtime.protocol import MountError
 from src.server.database import workspace as workspace_db
-from src.server.database.shared_workspaces import is_holder
 from src.server.database.workspace_folders import is_top_level, workspace_folders_lock
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.services.egress.reachability import effective_relay_base_url
 from src.server.services.livefs import cache, drive_notices, outcomes
 from src.server.services.livefs.tracker import sandbox_id
@@ -103,6 +109,9 @@ class Converged(enum.Enum):
     OFF = "off"
     #: A settle or sync held the folders: nothing was asked.
     BUSY = "busy"
+    #: The owner's account could not be read: nothing was asked, and a
+    #: daemon serving keeps serving what it has.
+    UNREAD = "unread"
     FAILED = "failed"
 
     @property
@@ -133,19 +142,45 @@ def _off_key(computer_id: str) -> str:
     return f"{cache.tag(computer_id)}:drive-off"
 
 
-async def wanted(user_id: str | None) -> bool:
-    """Whether ``user_id``'s computers are to have the Drive at all."""
-    return bool(user_id and not is_holder(user_id) and await drive.enabled(user_id))
+def _spaces_key(computer_id: str) -> str:
+    """The spaces the serving daemon was started on: the one record of them
+    here, kept past ``RECHECK_S`` so a converge can tell a replacement
+    coming from a relink."""
+    return f"{cache.tag(computer_id)}:drive-spaces"
 
 
-async def due(sandbox: Any, user_id: str | None) -> bool:
-    """Whether the Drive is to be mounted on ``sandbox``."""
-    return bool(
-        sandbox is not None
-        and getattr(sandbox, "mounts_livefs", False)
-        and getattr(sandbox, "runtime", None) is not None
-        and await wanted(user_id)
-    )
+class NotDue(enum.Enum):
+    """Why a user's computers are not to have the Drive mounted on spaces."""
+
+    #: Not theirs to have: the feature is off, or they are no person.
+    OFF = "off"
+    #: Their account cannot be read now, which reads every feature off and
+    #: so says nothing of the Drive: a mount is neither stopped nor started.
+    UNREAD = "unread"
+
+
+async def wanted(user_id: str | None) -> str | NotDue:
+    """The digest of the spaces ``user_id``'s computers show the Drive on,
+    or why they show none."""
+    if not user_id:
+        return NotDue.OFF
+    try:
+        await drive.require(user_id)
+        found = await drive.spaces(user_id)
+    except drive.DriveError as exc:
+        return NotDue.UNREAD if exc.code == "unavailable" else NotDue.OFF
+    return drive_mount.spaces_digest((s.space_id, s.folder) for s in found)
+
+
+async def due(sandbox: Any, user_id: str | None) -> str | NotDue:
+    """``wanted``, on ``sandbox``: never where the file mount is not."""
+    if (
+        sandbox is None
+        or not getattr(sandbox, "mounts_livefs", False)
+        or getattr(sandbox, "runtime", None) is None
+    ):
+        return NotDue.OFF
+    return await wanted(user_id)
 
 
 async def targets(computer_id: str, layout: SandboxLayout) -> list[str]:
@@ -170,12 +205,15 @@ async def converge(
     user_id: str | None,
     provider: str,
     force: bool = False,
+    replacing: Callable[[], None] | None = None,
 ) -> Convergence:
     """Bring the Drive mount on ``sandbox`` to what is due, and say what was
-    done. ``force`` asks the sandbox whatever was remembered."""
+    done. ``force`` asks the sandbox whatever was remembered; ``replacing``
+    is called once it is known the serving daemon is replaced for its
+    spaces, before the replacement."""
     computer_id = str(computer_id)
     try:
-        return await _converge(sandbox, computer_id, user_id, provider, force)
+        return await _converge(sandbox, computer_id, user_id, provider, force, replacing)
     except Exception:
         logger.warning(
             "drive mount not brought up on computer %s", computer_id, exc_info=True
@@ -184,10 +222,22 @@ async def converge(
 
 
 async def _converge(
-    sandbox: Any, computer_id: str, user_id: str | None, provider: str, force: bool
+    sandbox: Any,
+    computer_id: str,
+    user_id: str | None,
+    provider: str,
+    force: bool,
+    replacing: Callable[[], None] | None,
 ) -> Convergence:
     memo = get_cache_client()
-    if not await due(sandbox, user_id):
+    spaces = await due(sandbox, user_id)
+    if spaces is NotDue.UNREAD:
+        logger.info(
+            "drive mount left as it is on computer %s: the account is not read",
+            computer_id,
+        )
+        return Convergence(Converged.UNREAD)
+    if spaces is NotDue.OFF:
         if (
             sandbox is None
             or getattr(sandbox, "runtime", None) is None
@@ -212,23 +262,38 @@ async def _converge(
                 )
                 return Convergence(Converged.FAILED)
             await memo.delete(_memo_key(computer_id))
+            await memo.delete(_spaces_key(computer_id))
             await memo.set(_off_key(computer_id), True, OFF_S)
         logger.info("drive mount stopped on computer %s", computer_id)
         return Convergence(Converged.STOPPED)
     base_url = effective_relay_base_url(provider)
+    # Only a hint this early, the comparison that decides being the one under
+    # the lock: a settle or sync may hold the folders for several tries, and a
+    # command starting meanwhile waits for the new daemon rather than run
+    # against folders the serving one does not have.
+    if replacing is not None and await memo.get(_spaces_key(computer_id)) not in (None, spaces):
+        replacing()
     async with workspace_folders_lock(computer_id, wait_s=_LOCK_WAIT_S) as folders:
         if folders is None:
             return Convergence(Converged.BUSY)
+        started_on = await memo.get(_spaces_key(computer_id))
         wanted_now = {
             "sandbox": sandbox_id(sandbox),
             "code": livefs_mount.code_version(),
             "base_url": base_url,
             "targets": await targets(computer_id, sandbox.layout),
         }
-        if not force and await memo.get(_memo_key(computer_id)) == wanted_now:
+        if (
+            not force
+            and started_on == spaces
+            and await memo.get(_memo_key(computer_id)) == wanted_now
+        ):
             return Convergence(Converged.KEPT)
         await memo.delete(_off_key(computer_id))
-        started = await drive_mount.start(sandbox, base_url=base_url)
+        replaces = started_on not in (None, spaces)
+        if replacing is not None and replaces:
+            replacing()
+        started = await drive_mount.start(sandbox, base_url=base_url, spaces=spaces)
         if not started.ok:
             level = (
                 logging.INFO
@@ -243,6 +308,7 @@ async def _converge(
                 started.reason or "",
             )
             return Convergence(Converged.FAILED)
+        await memo.set(_spaces_key(computer_id), spaces, OFF_S)
         linked = await drive_mount.link(sandbox, wanted_now["targets"])
         if linked.ok:
             await memo.set(_memo_key(computer_id), wanted_now, RECHECK_S)
@@ -262,14 +328,20 @@ async def _converge(
             linked.set_aside,
         )
     if started.started:
-        logger.info("drive mount serving on computer %s", computer_id)
+        logger.info(
+            "drive mount %s on computer %s",
+            "replaced for the user's spaces" if replaces else "serving",
+            computer_id,
+        )
     return Convergence(Converged.SERVING, linked.set_aside or {})
 
 
 async def forget(computer_id: str) -> None:
     """The computer left service: its sandbox and token are gone, so the
     next one starts from nothing."""
-    await get_cache_client().delete(_memo_key(str(computer_id)))
+    client = get_cache_client()
+    await client.delete(_memo_key(str(computer_id)))
+    await client.delete(_spaces_key(str(computer_id)))
 
 
 class DriveRuns:
@@ -282,6 +354,16 @@ class DriveRuns:
     def __init__(self) -> None:
         self._task: asyncio.Task[Convergence] | None = None
         self._sandbox: str | None = None
+        #: The run under way; runs never overlap, each waiting for the last.
+        self._running: asyncio.Task[Convergence] | None = None
+        #: The run under way when it replaces a serving daemon for its
+        #: spaces, which a command naming the Drive waits for, as it would
+        #: for a first start.
+        self.replacing: asyncio.Task[Convergence] | None = None
+
+    def replacing_now(self) -> None:
+        """Called from inside a run: it replaces the serving daemon."""
+        self.replacing = self._running
 
     def soon(
         self,
@@ -302,11 +384,18 @@ class DriveRuns:
         async def after_running() -> Convergence:
             if running is not None and not running.done():
                 await asyncio.wait({running})
-            return await run()
+            self._running = task
+            try:
+                return await run()
+            finally:
+                self._running = None
+                if self.replacing is task:
+                    self.replacing = None
 
-        self._task = asyncio.get_running_loop().create_task(after_running())
+        task = asyncio.get_running_loop().create_task(after_running())
+        self._task = task
         self._sandbox = sandbox
-        return self._task
+        return task
 
 
 class DriveMount:
@@ -366,9 +455,10 @@ class DriveMount:
 
     def _outstanding(self) -> list[asyncio.Task[Convergence]]:
         """The runs a command naming the Drive waits for, their answers taken
-        first for those that ended."""
+        first for those that ended: one asked while nothing served, a forced
+        one, and one found replacing the daemon for its spaces."""
         self._take_done()
-        return [task for task, waits in self._asked if waits]
+        return [task for task, waits in self._asked if waits or task is self._runs.replacing]
 
     def _take_done(self) -> None:
         while self._asked and self._asked[0][0].done():
@@ -383,6 +473,7 @@ class DriveMount:
             user_id=self.user_id,
             provider=self.provider,
             force=force,
+            replacing=self._runs.replacing_now,
         )
 
     async def _converge_past_busy(self, force: bool) -> Convergence:
@@ -396,6 +487,11 @@ class DriveMount:
 
     def _take(self, found: Convergence) -> None:
         belief = found.done.belief
+        if found.done is Converged.UNREAD and self.belief in (Belief.UNKNOWN, Belief.UNAVAILABLE):
+            # Nothing known of the mount and nothing asked: asked again after
+            # a failure's backoff, which each failed ask starts anew, not at
+            # every call meanwhile.
+            belief = Belief.UNAVAILABLE
         if belief is None:
             return
         self.belief = belief
@@ -424,7 +520,9 @@ class DriveMount:
                 # Never mounted here: the feature decides whether that
                 # matters, read once for the sandbox's life.
                 self.belief = (
-                    Belief.UNAVAILABLE if await wanted(self.user_id) else Belief.OFF
+                    Belief.OFF
+                    if await wanted(self.user_id) is NotDue.OFF
+                    else Belief.UNAVAILABLE
                 )
             elif not self._mount_starting():
                 self.converge_soon()

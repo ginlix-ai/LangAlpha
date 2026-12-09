@@ -19,21 +19,21 @@ import sys
 
 import pytest
 
-from ptc_agent.agent.middleware.tool.code_validation import CodeValidationMiddleware
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core import tool_generator as tg
-from ptc_agent.core.mcp_schema import MCPToolInfo
-from ptc_agent.core.paths import SandboxLayout, WorkspaceLayout
-from ptc_agent.core.project_context import ROOT_CLAIM, ProjectContext
-from ptc_agent.core.sandbox import mcp_client_runtime as runtime
-from ptc_agent.core.sandbox.tool_overlay import (
+from harness.agent.middleware.tool.code_validation import CodeValidationMiddleware
+from harness.config.core import MCPServerConfig
+from harness.core import tool_generator as tg
+from harness.core.mcp_schema import MCPToolInfo
+from harness.core.paths import SandboxLayout, WorkspaceLayout
+from harness.core.project_context import ROOT_CLAIM, ProjectContext
+from harness.core.sandbox import mcp_client_runtime as runtime
+from harness.core.sandbox.tool_overlay import (
     _SCRIPT,
     _build_command,
     _relative_link_target,
     overlay_link_plan,
 )
-from ptc_agent.core.sandbox.vault_helper import VAULT_MODULE_SOURCE
-from ptc_agent.core.tool_generator import (
+from harness.core.sandbox.vault_helper import VAULT_MODULE_SOURCE
+from harness.core.tool_generator import (
     MCP_CLIENT_CODEGEN_VERSION,
     ToolFunctionGenerator,
 )

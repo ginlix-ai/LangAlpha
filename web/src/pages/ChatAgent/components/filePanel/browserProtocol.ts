@@ -22,7 +22,34 @@ export interface PageEvent {
   tab: string | null;
 }
 
-export type StreamEvent = FrameEvent | PageEvent;
+/** A new encoding starts on the video stream: at its start, and whenever the
+ *  page is resized or another tab shows. Its decoder is configured from this. */
+export interface VideoEvent {
+  kind: 'video';
+  codec: string;
+  /** The encoded picture's size. */
+  width: number;
+  height: number;
+  /** The page's width, the space input coordinates are in; null when unsaid. */
+  pageWidth: number | null;
+}
+
+/** This browser cannot be watched as video: the frames on the stream's own
+ *  address show it instead. */
+export interface UnavailableEvent {
+  kind: 'unavailable';
+}
+
+export type StreamEvent = FrameEvent | PageEvent | VideoEvent | UnavailableEvent;
+
+/** One H.264 access unit off the video stream, in Annex B, a keyframe carrying
+ *  its SPS and PPS, so the decoder needs no description. */
+export interface VideoChunk {
+  key: boolean;
+  /** When the machine captured it. */
+  timestampUs: number;
+  data: Uint8Array;
+}
 
 export interface Modifiers {
   alt: boolean;
@@ -174,6 +201,45 @@ export function streamSocketUrl(viewUrl: string, maxFps: number = STREAM_FPS.rem
   return url.toString();
 }
 
+/** The codec this page is checked for before it asks for video. The stream
+ *  names the one it encodes in each `video` message, which the decoder takes. */
+export const VIDEO_CODEC = 'avc1.42E033';
+
+/** How often the video stream beats while a page at rest sends nothing else
+ *  (the bridge's `VIDEO_BEAT_S`): three missed, and its link is taken for dead. */
+export const VIDEO_BEAT_MS = 10_000;
+
+/** The video stream's socket address. It paces itself, so it takes no frame
+ *  rate and no acks. */
+export function videoSocketUrl(videoUrl: string): string {
+  const url = new URL(videoUrl);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.toString();
+}
+
+/** Asks the video stream to start again from a keyframe. */
+export const KEYFRAME_REQUEST = JSON.stringify({ type: 'keyframe' });
+
+/** A flags byte (keyframe at bit 0) and the capture time, then the access unit. */
+const CHUNK_HEADER_BYTES = 9;
+const KEYFRAME_FLAG = 0x01;
+
+/** A binary message off the video stream, or null for one too short to carry a picture. */
+export function readVideoChunk(raw: ArrayBuffer): VideoChunk | null {
+  if (raw.byteLength <= CHUNK_HEADER_BYTES) return null;
+  const view = new DataView(raw);
+  return {
+    key: (view.getUint8(0) & KEYFRAME_FLAG) !== 0,
+    // Microseconds since the epoch need 51 bits, which a double holds exactly.
+    timestampUs: Number(view.getBigUint64(1)),
+    data: new Uint8Array(raw, CHUNK_HEADER_BYTES),
+  };
+}
+
+function positive(value: unknown): number | null {
+  return typeof value === 'number' && value > 0 ? value : null;
+}
+
 function activeTab(tabs: unknown): PageEvent {
   if (!Array.isArray(tabs)) return { kind: 'page', url: null, tab: null };
   const active = (tabs.find((tab) => (tab as { active?: unknown })?.active === true) ?? tabs[0]) as
@@ -193,6 +259,7 @@ function activeTab(tabs: unknown): PageEvent {
 export function readStreamMessage(raw: unknown): StreamEvent | null {
   let message: {
     type?: unknown; seq?: unknown; data?: unknown; metadata?: { deviceWidth?: unknown } | null; tabs?: unknown; url?: unknown;
+    codec?: unknown; width?: unknown; height?: unknown; pageWidth?: unknown;
   };
   try {
     message = JSON.parse(String(raw));
@@ -203,12 +270,18 @@ export function readStreamMessage(raw: unknown): StreamEvent | null {
   // The showing tab went to another page: the engine names its tabs only after
   // a command, so a person following a link there is known by this alone.
   if (message.type === 'url') return typeof message.url === 'string' ? { kind: 'page', url: message.url, tab: null } : null;
+  if (message.type === 'video') {
+    const width = positive(message.width);
+    const height = positive(message.height);
+    if (typeof message.codec !== 'string' || !message.codec || width === null || height === null) return null;
+    return { kind: 'video', codec: message.codec, width, height, pageWidth: positive(message.pageWidth) };
+  }
+  if (message.type === 'unavailable') return { kind: 'unavailable' };
   if (message.type !== 'frame' || typeof message.data !== 'string') return null;
-  const width = message.metadata?.deviceWidth;
   return {
     kind: 'frame',
     jpegBase64: message.data,
-    pageWidth: typeof width === 'number' && width > 0 ? width : null,
+    pageWidth: positive(message.metadata?.deviceWidth),
     ack: typeof message.seq === 'number' ? JSON.stringify({ type: 'ack', seq: message.seq }) : null,
   };
 }

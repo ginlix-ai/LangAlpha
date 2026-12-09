@@ -17,7 +17,7 @@ from datetime import datetime, timezone as dt_timezone
 from typing import Any, NamedTuple
 from urllib.parse import quote, unquote
 
-from ptc_agent.core.paths import computer_roots
+from harness.core.paths import computer_roots
 from src.llms.model_identity import model_label
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.conversation.responses import get_recent_responses_for_thread
@@ -26,7 +26,8 @@ from src.server.database.runs import lifecycle as tl_db
 from src.server.services.forks.model import ForkLineage
 from src.server.services.history.committed import committed_texts
 from src.server.services.runs.stream_writer import stream_key
-from src.tools.wakeups.clock import Zone, user_zone_of
+from src.server.contracts.handoff_keys import report_back_thread_of
+from src.server.contracts.wakeup_clock import Zone, user_zone_of
 from src.utils.cache.redis_cache import get_cache_client
 
 logger = logging.getLogger(__name__)
@@ -532,7 +533,7 @@ def _run_block(run: dict[str, Any], text: str, zone: Zone) -> str:
     if (attempt := run.get("attempt_no") or 1) > 1:
         parts.append(f"attempt {attempt} of the same request")
     if isinstance(metadata, dict) and (
-        analyst := metadata.get("report_back_ptc_thread_id")
+        analyst := report_back_thread_of(metadata)
     ):
         parts.append(f"a report-back on analyst thread {analyst}")
     if not text:

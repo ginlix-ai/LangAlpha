@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from src.config.env import EGRESS_RELAY_SECRET
 from src.server.database.mcp_oauth import SERVABLE, get_connection, list_connections
-from src.server.database.order_reconciliation import active_grant_for_connection
+from src.packs.finance.database.order_reconciliation import active_grant_for_connection
 from src.server.services.brokerage_capabilities import order_tool, vendor_for_url
 from src.server.services.brokerage_orders import (
     ListingIncomplete,

@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from src.server.services.claude_code.hosted import Hosted, OnCloud, OnOwn
 
 from src.llms.claude_code import PlanLimit, PlanReading, PlanStopped, binding_limit
-from ptc_agent.agent.claude_code.machine_token import MachineState
+from harness.agent.claude_code.machine_token import MachineState
 from src.server.database import claude_code_plan as store
 from src.server.services.claude_code import checks, saved
 from src.server.services.claude_code.checks import check_would_bill
@@ -455,7 +455,7 @@ async def test_a_saved_tokens_check_that_would_bill_sends_nothing_and_keeps_the_
     rows["rows"] = {"saved": _held(PlanLimit("five_hour", datetime.now(UTC) + timedelta(hours=1)), credits="on")}
     works, keep = AsyncMock(return_value=True), AsyncMock()
     monkeypatch.setattr(checks, "token_check_model", lambda: "claude-haiku-5-5")
-    monkeypatch.setattr("ptc_agent.agent.claude_code.runtime.token_works", works)
+    monkeypatch.setattr("harness.agent.claude_code.runtime.token_works", works)
     monkeypatch.setattr(saved, "keep_check", keep)
     row = {"access_token": "sk-ant-oat01-x", "updated_at": NOW, "needs_reauth_at": NOW if flagged else None}
     await saved.check_token("u", row, "key", AsyncMock(return_value=True))
@@ -469,8 +469,8 @@ async def test_a_machines_check_that_would_bill_sends_nothing_and_keeps_the_last
     rows["rows"] = {"computer:c-1": _held(PlanLimit("five_hour", datetime.now(UTC) + timedelta(hours=1)))}
     works = AsyncMock(return_value=True)
     monkeypatch.setattr(checks, "token_check_model", lambda: "claude-haiku-5-5")
-    monkeypatch.setattr("ptc_agent.agent.claude_code.runtime.token_works", works)
-    monkeypatch.setattr("ptc_agent.agent.claude_code.machine_token.machine_state",
+    monkeypatch.setattr("harness.agent.claude_code.runtime.token_works", works)
+    monkeypatch.setattr("harness.agent.claude_code.machine_token.machine_state",
                         AsyncMock(return_value=MachineState("file", True, "~/.claude")))
     before = MachineAnswer(last, email="me@example.com", checked_at=1.0) if last else None
     answer = await check_machine(SimpleNamespace(link=AsyncMock()), "u", "c-1", before)

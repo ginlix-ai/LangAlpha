@@ -14,7 +14,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from src.server.services import firecrawl_accounts, vendor_terms
-from src.server.services.egress import AccountUnavailable, RelayError, RelayRejection
+from src.server.services.egress.builtin_parts import Caller
+from src.server.services.egress.errors import AccountUnavailable, RelayError, RelayRejection
 from tests.unit.server.vendor_terms_fakes import FakeRedis, fake_cache
 
 USER = "user-terms"
@@ -53,11 +54,24 @@ def _firecrawl(partner: AsyncMock, published: list[dict]):
 
 def _server():
     from src.server.services.egress import credentials
-    from src.server.services.egress.platform_accounts import PLATFORM_ACCOUNTS
+    from src.server.services.egress.builtin_parts import credential_kinds
+
+    from harness.config.core import MCPServerConfig
 
     return credentials.PlatformServer(
-        config=AsyncMock(), account=PLATFORM_ACCOUNTS["firecrawl_account"]
+        config=MCPServerConfig(
+            name="firecrawl",
+            transport="http",
+            url="https://mcp.firecrawl.dev/v2/mcp",
+            headers={"Authorization": "Bearer ${FIRECRAWL_API_KEY}"},
+            auth="firecrawl_account",
+        ),
+        kind=credential_kinds()["firecrawl_account"],
     )
+
+
+#: Who the relay asks the credential for.
+CALLER = Caller(user_id=USER, computer_id=None, server_name="firecrawl", tool_name=None)
 
 
 @pytest.mark.asyncio
@@ -70,7 +84,7 @@ async def test_the_relay_asks_and_the_accept_creates_the_account():
         server = _server()
         for _ in range(2):
             with pytest.raises(RelayRejection) as refused:
-                await credentials._platform_credential(USER, server)
+                await credentials._platform_credential(CALLER, server)
             assert refused.value.status == 403
             assert refused.value.code is RelayError.TERMS_REQUIRED
             assert refused.value.detail == "the user has not accepted Firecrawl's Terms of Service"
@@ -81,7 +95,7 @@ async def test_the_relay_asks_and_the_accept_creates_the_account():
         first = await vendor_terms.pending(USER)
         assert [p["vendor"] for p in first] == ["firecrawl"]
         with pytest.raises(RelayRejection):
-            await credentials._platform_credential(USER, server)
+            await credentials._platform_credential(CALLER, server)
         assert await vendor_terms.pending(USER) == first
 
         assert await vendor_terms.accept(USER, "firecrawl") == {"vendor": "firecrawl"}
@@ -93,8 +107,9 @@ async def test_the_relay_asks_and_the_accept_creates_the_account():
         # A second accept (another tab) finds the account and asks no one.
         assert await vendor_terms.accept(USER, "firecrawl") == {"vendor": "firecrawl"}
         partner.assert_awaited_once()
-        assert (await credentials._platform_credential(USER, server)).headers == {
-            "authorization": "Bearer fc-new"
+        assert (await credentials._platform_credential(CALLER, server)).headers == {
+            "authorization": "Bearer fc-new",
+            "user-agent": "LangAlpha",
         }
 
 

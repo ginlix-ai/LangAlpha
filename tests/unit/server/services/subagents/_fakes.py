@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 
-from ptc_agent.agent.subagents.definition import SubagentDefinition
-from ptc_agent.agent.subagents.merge import BaseSubagent
+from harness.agent.subagents.definition import SubagentDefinition
+from harness.agent.subagents.merge import BaseSubagent
 from src.server.services.subagents.context import Connector, SubagentContext
 
 USER = "user-fake-1"
@@ -222,7 +222,7 @@ class World:
 
 def install(monkeypatch: pytest.MonkeyPatch) -> World:
     """Point the service's reads and writes at a fresh ``World``."""
-    from ptc_agent.agent.backends import db_json_route
+    from src.server.agent_files import db_json_route
     from src.server.database import pool, user_subagents
     from src.server.database.conversation import threads_read
     from src.server.services.subagents import file, writes

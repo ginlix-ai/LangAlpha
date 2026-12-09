@@ -1,0 +1,8 @@
+{
+  "desktop": {
+    "menubarIconDesc": "Markets, your portfolio and the agent's activity, a click away.",
+    "notifyWakeup": "Wakeups and price alerts",
+    "notifyWakeupDesc": "When the agent checks back in on its own, or a price alert fires.",
+    "notifyStartedDesc": "A silent notice as a price alert or automation begins, replaced by its result. A wakeup tells you only when it found something."
+  }
+}

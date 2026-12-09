@@ -181,6 +181,27 @@ def upgrade() -> None:
         """)
 
 
+def downgrade_refusal(bind) -> str | None:
+    """Why the database cannot go below 039, or None. ``python -m
+    src.packs.migrate`` asks it before any revision of a downgrade runs, and
+    the downgrade again under its lock."""
+    moved = bind.execute(text(_MOVED_ROWS_SQL)).scalar()
+    if moved:
+        return (
+            f"{moved} workspace_files rows keep their bytes in object storage; "
+            "run scripts/ops/backfill_workspace_file_blobs.py --reverse --apply "
+            "before downgrading"
+        )
+    flagged = bind.execute(text(_FLAGGED_WORKSPACES_SQL)).scalar()
+    if flagged:
+        return (
+            f"{flagged} workspace(s) have an incomplete file restore recorded in "
+            "files_restore_incomplete_at; start each one so the restore completes "
+            "before downgrading"
+        )
+    return None
+
+
 def downgrade() -> None:
     """Drop the blob schema.
 
@@ -210,20 +231,9 @@ def downgrade() -> None:
     bind.execute(
         text("LOCK TABLE workspace_files, workspaces IN ACCESS EXCLUSIVE MODE")
     )
-    moved = bind.execute(text(_MOVED_ROWS_SQL)).scalar()
-    if moved:
-        raise RuntimeError(
-            f"{moved} workspace_files rows keep their bytes in object storage; "
-            "run scripts/ops/backfill_workspace_file_blobs.py --reverse --apply "
-            "before downgrading"
-        )
-    flagged = bind.execute(text(_FLAGGED_WORKSPACES_SQL)).scalar()
-    if flagged:
-        raise RuntimeError(
-            f"{flagged} workspace(s) have an incomplete file restore recorded in "
-            "files_restore_incomplete_at; start each one so the restore completes "
-            "before downgrading"
-        )
+    refusal = downgrade_refusal(bind)
+    if refusal:
+        raise RuntimeError(refusal)
 
     # The partial indexes go with their columns below. Dropping them
     # CONCURRENTLY first would need an autocommit block, which commits the

@@ -54,7 +54,7 @@ const VAULT_REF = /^\$\{vault:[^}]+\}$/;
 /**
  * Whether a config value can only be a stand-in, never a credential.
  *
- * Narrower than `looks_like_placeholder` in `src/ptc_agent/core/mcp_sanitize.py`
+ * Narrower than `looks_like_placeholder` in `src/harness/core/mcp_sanitize.py`
  * on purpose. There a hit only keeps a value out of the import's cross-server
  * dedupe; here it stops a save or holds an import on a question, so a hint
  * word that merely sits inside a real value (`/Users/alice/todo.md`,
@@ -83,7 +83,7 @@ export function placeholderId(configName: string, literal: string): string {
   return `${configName}\u0000${literal}`;
 }
 
-// Mirrors `_SECRET_KEY_RE` in `src/ptc_agent/core/mcp_sanitize.py`, the rule the
+// Mirrors `_SECRET_KEY_RE` in `src/harness/core/mcp_sanitize.py`, the rule the
 // backend import uses to pick which argv value it vaults. Key signal only, and
 // deliberately so: the element after a flag is as often a package name, a port
 // or a path, so `todo-mcp-server` after `-y` must not read as a stand-in. Only

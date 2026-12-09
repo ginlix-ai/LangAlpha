@@ -203,7 +203,7 @@
   cursor: not-allowed;
 }
 
-/* ====== Row Status Group (memo badge + backup dot) ====== */
+/* ====== Row Status Group (backup dot) ====== */
 .file-panel-row-status {
   display: inline-flex;
   align-items: center;
@@ -211,12 +211,6 @@
   margin-left: auto;
   flex-shrink: 0;
 }
-.file-panel-memo-badge {
-  display: inline-flex;
-  align-items: center;
-  line-height: 0;
-}
-
 /* ====== Backup Status Dot ====== */
 .file-panel-backup-dot {
   width: 6px;
@@ -308,7 +302,7 @@
 :root:not([data-card-style='balanced']) .file-panel-item-active .truncate { font-weight: 700; }
 
 /* ====== Pinned stores ======
-   Memory, memo and a chart, pinned above the listing as rows of it, with a
+   Memory, the Drive and the live views, pinned above the listing as rows of it, with a
    hairline under the group: they open a tab the way a file does, but they are
    not in the tree and a search of it must not read as having hidden them. */
 .file-panel-store-group {

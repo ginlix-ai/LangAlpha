@@ -1,0 +1,12 @@
+# The sandbox-facing host: the one address cloud sandboxes (Daytona, E2B)
+# call back to, set as SERVER_SANDBOX_URL. A host of its own, separate from
+# the app's, carrying only the two paths whose every route checks its own
+# token: the file mount (/api/v1/livefs) and the egress relay (/v1/egress).
+# Nothing on it reaches a route that would take a caller with no token for
+# the owner. README.md, "Sign-in and exposure", says what this leaves out
+# (the la CLI inside cloud sandboxes) and why.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - sandbox.yaml

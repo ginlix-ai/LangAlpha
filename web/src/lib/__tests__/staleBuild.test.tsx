@@ -696,6 +696,195 @@ describe('StaleBuildBoundary', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  describe('a view whose code a deploy removed', () => {
+    // As in reloadIfStale's tests: the build recorded just before the reload
+    // is what shows one was asked for.
+    const reloadedAway = () => sessionStorage.getItem('__la_switch_reload__');
+    const serverServes = (build: string) =>
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+        ok: true,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ build }),
+      }));
+    const deadRoute = () =>
+      React.lazy(() => Promise.reject(new Error(`${CHUNK_MSG}${window.location.origin}/assets/Gallery-1a2b3c4d.js`)));
+    const openPane = (variant: 'pane' | 'app' = 'pane') => {
+      const Lazy = deadRoute();
+      return render(
+        <React.Suspense fallback={null}>
+          <StaleBuildBoundary variant={variant}>
+            <Lazy />
+          </StaleBuildBoundary>
+        </React.Suspense>,
+      );
+    };
+    // A request still out when the answer lands: the reload waits for it to
+    // settle, polling, and is let go here once the test has acted.
+    const waitingOnARequest = async () => {
+      serverServes('index-NEWER.js');
+      const settleRequest = trackRequest(authGeneration());
+      const pane = openPane();
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+      await new Promise((r) => setTimeout(r, 150));
+      expect(reloadedAway()).toBeNull();
+      return { pane, settleRequest };
+    };
+    const pastTheNextPolls = () => new Promise((r) => setTimeout(r, 300));
+
+    beforeEach(() => setEntryScript('index-CURRENT.js'));
+
+    it('reloads into the new build once the server names one', async () => {
+      serverServes('index-NEWER.js');
+      openPane();
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+      await vi.waitFor(() => expect(reloadedAway()).toBe('index-CURRENT.js'));
+    });
+
+    it('reloads from the app boundary as from a pane', async () => {
+      serverServes('index-NEWER.js');
+      openPane('app');
+      await vi.waitFor(() => expect(reloadedAway()).toBe('index-CURRENT.js'));
+    });
+
+    it('keeps the card when the server still serves this build', async () => {
+      // A chunk a flaky network dropped fails the same way; a reload there
+      // would land on an offline page rather than a newer build.
+      const fetchSpy = vi.fn().mockResolvedValue({
+        ok: true,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ build: 'index-CURRENT.js' }),
+      });
+      vi.stubGlobal('fetch', fetchSpy);
+      openPane();
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      // Past every step of the check and the reload it would lead to.
+      await new Promise((r) => setTimeout(r, 0));
+      expect(reloadedAway()).toBeNull();
+    });
+
+    it('asks the server even inside the version check throttle', async () => {
+      serverServes('index-CURRENT.js');
+      await checkForNewBuild();
+      serverServes('index-NEWER.js');
+      openPane();
+      await vi.waitFor(() => expect(reloadedAway()).toBe('index-CURRENT.js'));
+    });
+
+    it('keeps the card, not a loop, when a reload already came back on this build', async () => {
+      sessionStorage.setItem('__la_switch_reload__', 'index-CURRENT.js');
+      const fetchSpy = vi.fn().mockResolvedValue({
+        ok: true,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ build: 'index-NEWER.js' }),
+      });
+      vi.stubGlobal('fetch', fetchSpy);
+      const reload = vi.spyOn(sessionStorage, 'setItem');
+      openPane();
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      // Past every step of the check and the reload it would lead to.
+      await new Promise((r) => setTimeout(r, 0));
+      expect(reload).not.toHaveBeenCalledWith('__la_switch_reload__', expect.anything());
+    });
+
+    it('keeps the card when the user moves on while the server is asked', async () => {
+      // A reload then would land over what they opened next.
+      let answer: (value: unknown) => void = () => {};
+      const fetchSpy = vi.fn().mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+      vi.stubGlobal('fetch', fetchSpy);
+      openPane();
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+      answer({
+        ok: true,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ build: 'index-NEWER.js' }),
+      });
+      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(reloadedAway()).toBeNull();
+    });
+
+    it('keeps the card while a dialog is open beside it', async () => {
+      // A pane can fall to a view no click opened; a dialog the user has up
+      // elsewhere keeps what they typed in it.
+      serverServes('index-NEWER.js');
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      document.body.appendChild(dialog);
+      try {
+        openPane();
+        expect(await screen.findByRole('alert')).toBeInTheDocument();
+        await new Promise((r) => setTimeout(r, 0));
+        await new Promise((r) => setTimeout(r, 0));
+        expect(reloadedAway()).toBeNull();
+      } finally {
+        dialog.remove();
+      }
+    });
+
+    it('counts no dialog that is mounted but not shown', async () => {
+      // The quote composer stays mounted with display: none while its panel
+      // is inactive; nothing the user sees is held by it.
+      serverServes('index-NEWER.js');
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      dialog.style.display = 'none';
+      document.body.appendChild(dialog);
+      try {
+        openPane();
+        await vi.waitFor(() => expect(reloadedAway()).toBe('index-CURRENT.js'));
+      } finally {
+        dialog.remove();
+      }
+    });
+
+    it('reloads once a request still out when the server answered settles', async () => {
+      const { settleRequest } = await waitingOnARequest();
+      settleRequest();
+      await vi.waitFor(() => expect(reloadedAway()).toBe('index-CURRENT.js'));
+    });
+
+    it('keeps the card when a dialog opens while a request settles', async () => {
+      // The feed can open a dialog with no input from the user.
+      const { settleRequest } = await waitingOnARequest();
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      document.body.appendChild(dialog);
+      try {
+        settleRequest();
+        await pastTheNextPolls();
+        expect(reloadedAway()).toBeNull();
+      } finally {
+        dialog.remove();
+      }
+    });
+
+    it('reloads nothing once the card is gone while a request settles', async () => {
+      // What replaced the card is a view the user has, not the blocked one.
+      const { pane, settleRequest } = await waitingOnARequest();
+      pane.unmount();
+      settleRequest();
+      await pastTheNextPolls();
+      expect(reloadedAway()).toBeNull();
+    });
+
+    it('leaves a page with a dead dialog mounted, with the toast to reload from', async () => {
+      serverServes('index-NEWER.js');
+      const Dialog = deadRoute();
+      render(
+        <MountOnceOpen open>
+          <Dialog />
+        </MountOnceOpen>,
+      );
+      await vi.waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+      expect(reloadedAway()).toBeNull();
+    });
+  });
+
   it('catches a rejected React.lazy from inside the Suspense it sits in', async () => {
     // Main.tsx puts this boundary INSIDE <Suspense> rather than around it. The
     // placement is not cosmetic: the boundary is keyed by route so navigating

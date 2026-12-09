@@ -68,6 +68,14 @@ async def arm_wakeups(
     """
     if not specs:
         return []
+    # The column checks only the shape of a kind, so a row is held here to
+    # the kinds something on this server fires. Imported here, so loading
+    # the database layer loads no tool package.
+    from src.tools.wakeups.kinds import offered
+
+    unknown = sorted({spec.kind for spec in specs} - set(offered()))
+    if unknown:
+        raise ValueError(f"wakeup kinds {unknown} are not fired on this server")
     async with get_db_connection() as conn:
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:

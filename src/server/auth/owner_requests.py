@@ -20,9 +20,10 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from src.config.product import get_product
+
 OWNER_SECRET_ENV = "LANGALPHA_OWNER_SECRET"
 OWNER_HEADER = "x-langalpha-owner"
-REFUSAL = "This server takes a request with no token only from the LangAlpha app."
 
 
 def is_owner(scope: Mapping[str, Any]) -> bool:
@@ -38,7 +39,12 @@ def is_owner(scope: Mapping[str, Any]) -> bool:
     return False
 
 
+def refusal() -> str:
+    """What a request the owner fallback will not answer is told."""
+    return f"This server takes a request with no token only from the {get_product().name} app."
+
+
 def refuse_unless_owner(scope: Mapping[str, Any]) -> None:
     """Raise 401 where the open-source owner fallback would answer anyone else."""
     if not is_owner(scope):
-        raise HTTPException(status_code=401, detail=REFUSAL)
+        raise HTTPException(status_code=401, detail=refusal())

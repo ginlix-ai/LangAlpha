@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.core.sandbox.browser_runtime import protocol
-from ptc_agent.core.sandbox.browser_runtime.protocol import NO_REVISION, REVISION_PATTERN, Choices
+from harness.core.sandbox.browser_runtime import protocol
+from harness.core.sandbox.browser_runtime.protocol import NO_REVISION, REVISION_PATTERN, Choices
 from src.server.database import computer as computer_db
 from src.server.models.computer import BrowserChoicesUpdate, ComputerBrowserQualityRequest
 from src.server.services import browser_settings, browser_view

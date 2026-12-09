@@ -18,14 +18,14 @@ from dataclasses import dataclass
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit, urlunsplit
 
-from ptc_agent.core.sandbox.browser_runtime import protocol
-from ptc_agent.core.sandbox.browser_runtime.protocol import (
+from harness.core.sandbox.browser_runtime import protocol
+from harness.core.sandbox.browser_runtime.protocol import (
     HoldAction,
     InstallRefusal,
     NavigateAction,
     NavigateRefusal,
 )
-from ptc_agent.core.sandbox.runtime import RuntimeState
+from harness.core.sandbox.runtime import RuntimeState
 from src.server.services import data_token_sweep, toolset
 from src.server.services.preview_base import preview_base
 from src.server.services.preview_capabilities import proxied, publish
@@ -99,13 +99,16 @@ class BrowserView:
     stream without the round trip through the server: on a machine of the
     person's own, whose bridge listens on its loopback, for its owner only.
     ``native`` is a browser the desktop app on that machine hosts, which the
-    app shows its owner in place of the stream, also for its owner only."""
+    app shows its owner in place of the stream, also for its owner only.
+    ``video_url`` is the same page as H.264 video, on the same link, where the
+    machine can send it so (``protocol.VIDEO_SUFFIX``)."""
 
     state: ViewState
     url: str | None = None
     expires_in: int | None = None
     local_url: str | None = None
     native: bool = False
+    video_url: str | None = None
 
 
 async def browser_view(
@@ -179,7 +182,12 @@ async def browser_view(
     owner_on_own_machine = sandbox.installs_browser and viewer_id is None
     local = _local_url(port, status.token) if owner_on_own_machine else None
     return BrowserView(
-        "running", url, VIEW_LIFETIME_S, local, native=owner_on_own_machine and status.host == "desktop"
+        "running",
+        url,
+        VIEW_LIFETIME_S,
+        local,
+        native=owner_on_own_machine and status.host == "desktop",
+        video_url=_video_url(url) if status.video else None,
     )
 
 
@@ -206,6 +214,12 @@ async def _updating(
     if seen.converging:
         return True
     return computer_id is not None and toolset.converge_soon(sandbox, computer_id, seen.version)
+
+
+def _video_url(url: str) -> str:
+    """*url*'s video, on the same link: the provider's query stays on it."""
+    parts = urlsplit(url)
+    return urlunsplit(parts._replace(path=parts.path + protocol.VIDEO_SUFFIX))
 
 
 def _local_url(port: int, token: str) -> str:

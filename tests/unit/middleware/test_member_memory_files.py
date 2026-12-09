@@ -26,23 +26,23 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 from pydantic import Field
 
-from ptc_agent.agent.backends import user_memory_namespace
-from ptc_agent.agent.backends.composite import CompositeFilesystemBackend
-from ptc_agent.agent.filesystem_routes import subagent_backend
-from ptc_agent.agent.middleware.compaction.summary_request import _summarizable
-from ptc_agent.agent.middleware.member_context import (
+from harness.agent.backends import user_memory_namespace
+from harness.agent.backends.composite import CompositeFilesystemBackend
+from harness.agent.filesystem_routes import subagent_backend
+from harness.agent.middleware.compaction.summary_request import _summarizable
+from harness.agent.middleware.member_context import (
     MEMBER_READ_KEY,
     MemberContext,
     MemberContextMiddleware,
     member_memory,
 )
-from ptc_agent.agent.middleware.member_context.files import MEMORY_READ_CHARS, alias_of, close_members
-from ptc_agent.agent.middleware.runtime_context import RowCarrierMiddleware
-from ptc_agent.agent.middleware.sender_naming import SenderNamingMiddleware
-from ptc_agent.agent.tools.grep import create_grep_tool
-from ptc_agent.agent.transcript.render import render_segment
-from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY
-from ptc_agent.core.paths import WorkspaceLayout
+from harness.agent.middleware.member_context.files import MEMORY_READ_CHARS, alias_of, close_members
+from harness.agent.middleware.runtime_context import RowCarrierMiddleware
+from harness.agent.middleware.sender_naming import SenderNamingMiddleware
+from harness.agent.tools.grep import create_grep_tool
+from harness.agent.transcript.render import render_segment
+from harness.agent.transcript.sender import MEMBER_SENDER_KEY
+from harness.core.paths import WorkspaceLayout
 
 ANA = "a0000000-0000-4000-8000-000000000001"
 BO = "b0000000-0000-4000-8000-000000000002"
@@ -317,7 +317,7 @@ class TestOnlyReadAndGlobReachIt:
         assert await files.agrep_rich("PERIWINKLE", ".agents") == [f"{ROOT}/report.md"]
         # Nor a search aimed inside it with a filter the walk cannot follow,
         # which goes to the disk as rg's own answer.
-        from ptc_agent.agent.backends.search_match import RgRefused, RgWalk
+        from harness.agent.backends.search_match import RgRefused, RgWalk
 
         odd = "{*.md,{*.txt,*.json}}"
         with pytest.raises(RgRefused):
@@ -363,7 +363,7 @@ class TestOnlyReadAndGlobReachIt:
         assert subagent_backend(shared, LAYOUT).route_for(FILE) is None
 
     def test_the_mount_never_serves_it(self):
-        from ptc_agent.agent.middleware.member_context import MemberMemory
+        from harness.agent.middleware.member_context import MemberMemory
 
         assert MemberMemory.mountable is False
 
@@ -700,8 +700,8 @@ class TestEveryEntryGoesByAnAlias:
 
     @pytest.mark.asyncio
     async def test_a_large_memory_file_is_read_a_window_at_a_time(self):
-        from ptc_agent.agent.middleware.member_context.files import MEMORY_READ_CHARS
-        from ptc_agent.agent.middleware.member_context.middleware import FILL_BUDGET_CHARS
+        from harness.agent.middleware.member_context.files import MEMORY_READ_CHARS
+        from harness.agent.middleware.member_context.middleware import FILL_BUDGET_CHARS
 
         store = InMemoryStore()
         await store.aput(user_memory_namespace(ANA), "big.md", {"content": "\n".join(f"line {i} " + "x" * 60 for i in range(1_500))})
@@ -863,7 +863,7 @@ class TestThroughAGraph:
 async def test_the_index_deadline_covers_the_listing(monkeypatch):
     import asyncio
 
-    from ptc_agent.agent.middleware.member_context import files as files_module
+    from harness.agent.middleware.member_context import files as files_module
 
     middleware, _, _ = await _files()
     memory = middleware._mount.memory
@@ -878,7 +878,7 @@ async def test_the_index_deadline_covers_the_listing(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_listing_cut_short_leaves_the_memory_out(monkeypatch):
-    from ptc_agent.agent.backends.langgraph_store import StoreListingIncomplete
+    from harness.agent.backends.langgraph_store import StoreListingIncomplete
 
     middleware, _, _ = await _files()
     memory = middleware._mount.memory
@@ -937,7 +937,7 @@ class TestASummaryIsWrittenFromTheStubs:
 
     @pytest.mark.asyncio
     async def test_the_providers_summary_holds_none_of_their_memory(self):
-        from ptc_agent.agent.middleware.compaction import CompactionMiddleware
+        from harness.agent.middleware.compaction import CompactionMiddleware
 
         async def summary(request, handler, history):
             with pytest.raises(ValueError):  # the stand-in model writes no compaction
@@ -949,7 +949,7 @@ class TestASummaryIsWrittenFromTheStubs:
 
     @pytest.mark.asyncio
     async def test_the_agents_own_summary_holds_none_of_their_memory(self):
-        from ptc_agent.agent.middleware.compaction import CompactionMiddleware
+        from harness.agent.middleware.compaction import CompactionMiddleware
 
         async def summary(request, handler, history):
             with pytest.raises(ValueError):  # the stand-in model's summary has no closing line
@@ -961,8 +961,8 @@ class TestASummaryIsWrittenFromTheStubs:
 
     @pytest.mark.asyncio
     async def test_a_hand_off_summary_holds_none_of_their_memory(self, monkeypatch):
-        from ptc_agent.agent.middleware.compaction import CompactionMiddleware
-        from ptc_agent.agent.middleware.compaction import middleware as compaction
+        from harness.agent.middleware.compaction import CompactionMiddleware
+        from harness.agent.middleware.compaction import middleware as compaction
 
         # A summary only the provider can read, written out as text.
         monkeypatch.setattr(compaction, "provider_only", lambda message: True)

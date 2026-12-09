@@ -3,6 +3,7 @@ import { driveErrorMessage, driveErrorType } from '@/api/drive';
 import { apiErrorStatus, edgeBlockOf } from '@/api/errors';
 import { formatBytes } from '@/lib/format';
 import type { DriveUsage } from '@/types/drive';
+import { allowance, allowanceContext, sharesAllowance } from './driveUsage';
 
 export interface Refusal {
   /** Why a name was refused, for the field it was typed in. */
@@ -54,14 +55,17 @@ export function driveRefusal(err: unknown, t: TFunction, ctx: RefusalContext): R
       return { toast: { title: t('drive:errors.gone') } };
     case 'over_quota': {
       const { usage, size } = ctx;
-      if (usage?.max_bytes == null) return { toast: { title: t('drive:upload.full') } };
-      const left = formatBytes(Math.max(0, usage.max_bytes - usage.bytes), ctx.locale);
-      const max = formatBytes(usage.max_bytes, ctx.locale);
+      // A team or organization space is refused for the allowance its organization shares.
+      const context = allowanceContext(!!usage && sharesAllowance(usage));
+      const room = usage && allowance(usage);
+      if (!room) return { toast: { title: t('drive:upload.full', { context }) } };
+      const left = formatBytes(room.left, ctx.locale);
+      const max = formatBytes(room.max, ctx.locale);
       return {
         toast: {
           title: size
-            ? t('drive:errors.noRoomFile', { name, size: formatBytes(size, ctx.locale), left, max })
-            : t('drive:errors.noRoom', { name, left, max }),
+            ? t('drive:errors.noRoomFile', { name, size: formatBytes(size, ctx.locale), left, max, context })
+            : t('drive:errors.noRoom', { name, left, max, context }),
         },
       };
     }
@@ -88,6 +92,12 @@ export function driveRefusal(err: unknown, t: TFunction, ctx: RefusalContext): R
   const edge = edgeBlockOf(err);
   if (edge) {
     return { toast: { title: ctx.failed, description: t(edge === 'content' ? 'drive:errors.blocked' : 'edgeBlock.challenge') } };
+  }
+  // A page that offered what the caller may not do (the space's manager was
+  // changed meanwhile): the server's own sentence says why.
+  if (apiErrorStatus(err) === 403) {
+    const said = driveErrorMessage(err);
+    return { toast: said ? { title: ctx.failed, description: said } : { title: ctx.failed } };
   }
   // A 413 with no Drive body came from something in front of the server,
   // whose limit is its own: the Drive's would name the wrong one.

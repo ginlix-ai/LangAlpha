@@ -1,7 +1,7 @@
 """Bundles that ship with the app, presented as installed plugins.
 
 The same packages the config loader reads to compose the built-in MCP server
-set (``ptc_agent.config.plugins``), shaped for the Plugins page: what a bundle
+set (``harness.config.plugins``), shaped for the Plugins page: what a bundle
 is called, who wrote it, and which servers and skills it owns. They are read
 from disk rather than installed -- nothing fetches them, they occupy none of a
 user's plugin slots, and uninstall has nothing to remove.
@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import functools
 import logging
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
-from ptc_agent.config.plugins import BUNDLES_DIR, Bundle, bundles
+from harness.agent.parts import AgentPart, absent, installed
+from harness.config.plugins import Bundle, bundle_folders, bundles, bundles_on_disk
 from src.server.models.plugin import PluginComponentRef, PluginInfo
 from src.server.services.plugins.agents import AGENTS_DIR, AgentPlan, collect_agents
 from src.server.services.icon_urls import source_icon_url
@@ -40,8 +42,7 @@ def _name(bundle: Bundle) -> str | None:
     rename of the other from quietly detaching a user's disable, or a mark,
     from the package it names.
     """
-    name = bundle.manifest.get("name")
-    return name if isinstance(name, str) and name else None
+    return bundle.package
 
 
 def _text(value: object) -> str | None:
@@ -68,13 +69,21 @@ def _skill_names(bundle: Bundle) -> tuple[list[str], bool]:
     refuse rather than subtract too little. It is the same outcome an
     unreadable manifest already gets, which is what the empty case must not be
     confused with.
+
+    A skill of a pack this deployment does not run is not the bundle's here:
+    it is never loaded, so there is nothing of it to list or switch off.
     """
+    from harness.agent.middleware.skills.registry import absent_skills
+
     skills_dir = bundle.path / "skills"
     if not skills_dir.is_dir():
         return [], True
+    left_out = absent_skills()
     try:
         names = sorted(
-            d.name for d in skills_dir.iterdir() if (d / "SKILL.md").is_file()
+            d.name
+            for d in skills_dir.iterdir()
+            if (d / "SKILL.md").is_file() and d.name not in left_out
         )
     except OSError as e:
         logger.error("bundled plugin: cannot read %s: %s", skills_dir, e)
@@ -95,7 +104,7 @@ def _components(bundle: Bundle) -> list[PluginComponentRef]:
     Ownership still counts them: ``_skill_names`` answers for what is on disk,
     because a disable has to subtract everything the bundle brought.
     """
-    from ptc_agent.agent.middleware.skills import list_skills
+    from harness.agent.middleware.skills import list_skills
 
     listed = {entry["name"] for entry in list_skills()}
     skills, _readable = _skill_names(bundle)
@@ -137,7 +146,6 @@ def _agent_plans(bundle: Bundle) -> list[AgentPlan]:
     return plans
 
 
-@functools.lru_cache(maxsize=1)
 def bundled_agent_plans() -> tuple[tuple[str, AgentPlan], ...]:
     """Every bundle's subagents that read, as (bundle name, plan), in bundle order.
 
@@ -145,7 +153,16 @@ def bundled_agent_plans() -> tuple[tuple[str, AgentPlan], ...]:
     ``plugins/`` is an image layer nothing writes while the server runs, which
     is why the server set the bundles ship is composed once at startup too.
     """
-    if not any(BUNDLES_DIR.glob(f"*/{AGENTS_DIR}")):
+    return _bundled_agent_plans(installed(), absent())
+
+
+@functools.lru_cache(maxsize=8)
+def _bundled_agent_plans(
+    parts: tuple[AgentPart, ...], absent_parts: tuple[AgentPart, ...]
+) -> tuple[tuple[str, AgentPlan], ...]:
+    # Keyed on the installed parts, since a plan's tools are read with their
+    # tool words, and on the absent ones, whose bundles are not read.
+    if not any(any(folder.glob(f"*/{AGENTS_DIR}")) for folder in bundle_folders()):
         return ()  # no manifest needs reading without the folder
     out: list[tuple[str, AgentPlan]] = []
     for bundle in bundles():
@@ -280,9 +297,9 @@ def enforcement_owners() -> ComponentOwners:
     Falls back to a live read wherever no snapshot was taken (the CLI, tests),
     which is the map that process would have frozen anyway.
     """
-    from src.server.app import setup
+    from src.server import runtime
 
-    return setup.bundle_owners or component_owners()
+    return runtime.bundle_owners or component_owners()
 
 
 def _bundle_mark(bundle: Bundle) -> str | None:
@@ -296,12 +313,20 @@ def _bundle_mark(bundle: Bundle) -> str | None:
 
 
 def _info(
-    bundle: Bundle, disabled: Collection[str], icon_url: str | None
+    bundle: Bundle,
+    disabled: Collection[str],
+    icon_url: str | None,
+    withheld: Mapping[str, Collection[str]] = MappingProxyType({}),
 ) -> PluginInfo | None:
     manifest: dict[str, Any] = bundle.manifest
     name = _name(bundle)
     if name is None:
         logger.warning("bundled plugin: %s has no usable name", bundle.path)
+        return None
+    components = _components(bundle)
+    shown = [c for c in components if c.name not in withheld.get(c.kind, ())]
+    if components and not shown:
+        # Everything it brings is withheld from this reader.
         return None
     author = manifest.get("author")
     keywords = manifest.get("keywords")
@@ -320,15 +345,21 @@ def _info(
         keywords=[
             k for k in (keywords if isinstance(keywords, list) else []) if isinstance(k, str)
         ],
-        components=_components(bundle),
+        components=shown,
     )
 
 
-async def list_bundled(disabled: Collection[str] = ()) -> list[PluginInfo]:
+async def list_bundled(
+    disabled: Collection[str] = (),
+    withheld: Mapping[str, Collection[str]] = MappingProxyType({}),
+) -> list[PluginInfo]:
     """Every bundle under ``plugins/``, name-ordered. Never raises.
 
     ``disabled`` is the caller's own switched-off set; a bundle absent from it
-    is enabled, which is what makes a fresh account cost no rows.
+    is enabled, which is what makes a fresh account cost no rows. ``withheld``
+    names, by component kind (``mcp``, ``skill``), what the caller goes
+    without (``mcp_audience``): each card leaves it out, and a bundle left
+    with nothing to show is not listed.
 
     Never raises, per bundle: this answers one endpoint that lists every
     package a user has, so a manifest nobody validated must cost that package
@@ -338,7 +369,9 @@ async def list_bundled(disabled: Collection[str] = ()) -> list[PluginInfo]:
     out: list[PluginInfo] = []
     for bundle in bundles():
         try:
-            info = _info(bundle, disabled, await source_icon_url(_bundle_mark(bundle)))
+            info = _info(
+                bundle, disabled, await source_icon_url(_bundle_mark(bundle)), withheld
+            )
         except (TypeError, ValueError) as e:  # pydantic's error is a ValueError
             logger.warning("bundled plugin: %s is unusable: %s", bundle.path, e)
             continue
@@ -360,5 +393,7 @@ def server_icon_source(name: str, server: str) -> str | None:
 
 
 def bundled_names() -> frozenset[str]:
-    """Every bundle this build ships, by the name the API answers to."""
-    return frozenset(n for b in bundles() if (n := _name(b)) is not None)
+    """Every bundle this build ships, by the name the API answers to,
+    including those of the packs this deployment does not run: the name is
+    the pack's to take back when it runs."""
+    return frozenset(n for b in bundles_on_disk() if (n := _name(b)) is not None)

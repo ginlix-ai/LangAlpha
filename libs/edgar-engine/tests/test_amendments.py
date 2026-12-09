@@ -1,4 +1,5 @@
 """Amendments: linking to the original, scope, the as-amended merge and get_sections views, on synthetic filings."""
+import os
 from dataclasses import replace
 from datetime import date
 
@@ -569,11 +570,12 @@ LIVE_AMENDMENTS = ["0001193125-24-108802", "0001193125-24-127331"]
 
 @pytest.mark.network
 def test_real_amendments_merge_by_source():
-    from edgar import find, set_identity
+    from edgar import find
 
     from edgar_engine.filings import list_filings
 
-    set_identity("LangAlpha EdgarEngine user@example.com")
+    if not os.environ.get("EDGAR_IDENTITY"):
+        pytest.skip("reads sec.gov, which needs EDGAR_IDENTITY (a name and an email)")
     cik = find(LIVE_ORIGINAL).cik
     listed = list_filings(cik, "10-K", amendments=True, filed_on_or_before="2024-12-31")
     original = by_accession(listed)[LIVE_ORIGINAL]

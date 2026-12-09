@@ -124,9 +124,6 @@
     "gemini-3.1-flash-lite": {
       "any": 0.060181
     },
-    "minimax-m3": {
-      "any": 0.507613
-    },
     "qwen3.7-plus": {
       "any": 0.217026
     },

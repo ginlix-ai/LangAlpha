@@ -30,6 +30,9 @@ from typing import Any, Literal
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
+import src.packs as packs
+from src.packs import PackError
+from src.server.contracts.tool_binding_words import read_bindings, read_preset
 from src.server.database.mcp_config_version import (
     bump_user_versions,
     bump_workspace_version,
@@ -98,13 +101,42 @@ _CATALOG_SELECT = """
            s.tool_binding, s.binding_preset, s.order_approval,
            s.probe_kicked_at,
            s.created_at, s.updated_at, s.plugin_id, s.plugin_server_key,
-           p.name AS plugin_name, p.enabled AS plugin_enabled,
-           tp.level AS trading_level,
-           tp.agreement_version AS trading_agreement_version
+           p.name AS plugin_name, p.enabled AS plugin_enabled
     FROM user_mcp_servers s
     LEFT JOIN user_plugins p ON p.user_plugin_id = s.plugin_id
-    LEFT JOIN trading_permissions tp ON tp.user_id = s.user_id
 """
+
+
+async def _as_read(cur, user_id: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``rows`` of ``_CATALOG_SELECT`` as every reader hands them back, with
+    what the running packs add to each (``ServerPart.mcp_row_fields``).
+
+    Read on the select's own cursor, once for all the rows: every catalog
+    select is one user's. The pack's read is a statement of its own, in a
+    caller's transaction or outside one, so under read committed it can see
+    a change committed after the select.
+    """
+    if not rows:
+        return []
+    base = _catalog_row_to_dict(rows[0], {})
+    added: dict[str, Any] = {}
+    given_by: dict[str, str] = {}
+    for pack_name, read in packs.declared("mcp_row_fields").running:
+        for key, value in (await read(cur, user_id)).items():
+            # Either value would silently replace the other.
+            if key in base:
+                raise PackError(
+                    f"the pack {pack_name!r} adds the MCP catalog field {key!r}, "
+                    f"which every catalog row already has"
+                )
+            if key in given_by:
+                raise PackError(
+                    f"the packs {given_by[key]!r} and {pack_name!r} both add "
+                    f"the MCP catalog field {key!r}"
+                )
+            given_by[key] = pack_name
+            added[key] = value
+    return [_catalog_row_to_dict(row, added) for row in rows]
 
 
 async def _read_catalog_row(cur, user_id: str, name: str) -> dict[str, Any] | None:
@@ -115,13 +147,15 @@ async def _read_catalog_row(cur, user_id: str, name: str) -> dict[str, Any] | No
     come back None and ``plugin_name is None`` would mean either "no owner" or
     "the writer could not say". Inside the writer's transaction the re-read sees
     its own uncommitted write, which keeps the joined shape the only shape any
-    caller ever handles.
+    caller ever handles. Returned as every reader hands a row back
+    (``_as_read``).
     """
     await cur.execute(
         _CATALOG_SELECT + "WHERE s.user_id = %s AND s.name = %s",
         (user_id, name),
     )
-    return await cur.fetchone()
+    row = await cur.fetchone()
+    return (await _as_read(cur, user_id, [row]))[0] if row else None
 
 
 async def list_catalog_servers(user_id: str) -> list[dict[str, Any]]:
@@ -132,7 +166,7 @@ async def list_catalog_servers(user_id: str) -> list[dict[str, Any]]:
                 _CATALOG_SELECT + "WHERE s.user_id = %s ORDER BY s.name",
                 (user_id,),
             )
-            return [_catalog_row_to_dict(r) for r in await cur.fetchall()]
+            return await _as_read(cur, user_id, await cur.fetchall())
 
 
 async def get_catalog_server(
@@ -166,7 +200,7 @@ async def get_catalog_server(
                 (user_id, name),
             )
             row = await cur.fetchone()
-            return _catalog_row_to_dict(row) if row else None
+            return (await _as_read(cur, user_id, [row]))[0] if row else None
 
 
 async def create_catalog_server(
@@ -246,9 +280,7 @@ async def create_catalog_server(
                 if enabled:
                     await bump_user_versions(cur, user_id)
                 logger.info(f"[mcp_db] create_catalog_server user_id={user_id} name={name}")
-                return _catalog_row_to_dict(
-                    await _read_catalog_row(cur, user_id, name)
-                )
+                return await _read_catalog_row(cur, user_id, name)
 
 
 async def create_workspace_catalog_server(
@@ -360,7 +392,7 @@ async def update_catalog_server(
                 if row["enabled"]:
                     await bump_user_versions(cur, user_id)
                 logger.info(f"[mcp_db] update_catalog_server user_id={user_id} name={name}")
-                return _catalog_row_to_dict(row)
+                return row
 
 
 async def delete_catalog_server(
@@ -465,7 +497,7 @@ async def set_catalog_server_enabled(
                     f"[mcp_db] set_catalog_server_enabled user_id={user_id} "
                     f"name={name} enabled={enabled}"
                 )
-                return _catalog_row_to_dict(row)
+                return row
 
 
 async def set_catalog_server_new_workspace_default(
@@ -497,7 +529,7 @@ async def set_catalog_server_new_workspace_default(
                     f"[mcp_db] set_catalog_server_new_workspace_default "
                     f"user_id={user_id} name={name} enabled={enabled}"
                 )
-                return _catalog_row_to_dict(row)
+                return row
 
 
 async def claim_probe_kick(
@@ -559,7 +591,7 @@ async def list_enabled_user_servers(user_id: str) -> list[dict[str, Any]]:
                 """,
                 (user_id,),
             )
-            return [_catalog_row_to_dict(r) for r in await cur.fetchall()]
+            return await _as_read(cur, user_id, await cur.fetchall())
 
 
 # ---------------------------------------------------------------------------
@@ -920,12 +952,13 @@ async def start_new_workspace_selection(
 # ---------------------------------------------------------------------------
 
 
-def _catalog_row_to_dict(row: dict[str, Any]) -> dict[str, Any]:
+def _catalog_row_to_dict(row: dict[str, Any], added: Mapping[str, Any]) -> dict[str, Any]:
     """Normalize a user_mcp_servers row into a plain JSON-friendly dict.
 
     Takes ``_CATALOG_SELECT``'s joined shape, which is what every reader and
     every writer hands back, so ``plugin_name is None`` means the row has no
-    plugin owner and nothing else.
+    plugin owner and nothing else. ``added`` is what the running packs add to
+    the row (``_as_read``).
     """
     return {
         "user_mcp_server_id": str(row["user_mcp_server_id"]),
@@ -950,19 +983,15 @@ def _catalog_row_to_dict(row: dict[str, Any]) -> dict[str, Any]:
         "enabled": bool(row["enabled"]),
         "enabled_in_new_workspaces": bool(row["enabled_in_new_workspaces"]),
         # .get(): rows built by tests and by the plugin planner predate the
-        # binding columns; an absent value is the untouched-row default.
-        "tool_binding": dict(row.get("tool_binding") or {}),
-        "binding_preset": row.get("binding_preset"),
+        # binding columns; an absent value is the untouched-row default. Read
+        # into the words the code speaks, whichever spelling the row holds.
+        "tool_binding": read_bindings(row.get("tool_binding") or {}),
+        "binding_preset": read_preset(row.get("binding_preset")),
         # Left as stored rather than filled out here: a row stores only the
         # modes a user set, and the rest are filled in under the level by the
         # one reader that knows the rule (``inputs_from_row``).
         "order_approval": row.get("order_approval"),
-        # The owner's trading permission as stored, joined on so every reader
-        # that judges an order off a row judges it under the level of that
-        # moment; the per-call gate re-reads the row for this. Passed through
-        # raw: ``inputs_from_row`` is the one place the agreement is judged.
-        "trading_level": row["trading_level"],
-        "trading_agreement_version": row["trading_agreement_version"],
+        **added,
         # When a probe was last claimed for this row, so a reader can tell a
         # kick still in flight from one that never started. Indexed, not
         # .get(): it is part of ``_CATALOG_SELECT``.

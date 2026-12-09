@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from ptc_agent.core.sandbox import mcp_client_runtime as m
+from harness.core.sandbox import mcp_client_runtime as m
 
 # A skippable notification (no id), so a flood exercises the size bound rather
 # than tripping the invalid-framing path first. 33 chars with the newline.

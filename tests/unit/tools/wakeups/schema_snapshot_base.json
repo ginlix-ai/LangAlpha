@@ -1,0 +1,255 @@
+{
+  "ScheduleWakeupArgs": {
+    "$defs": {
+      "WakeupTrigger": {
+        "additionalProperties": false,
+        "description": "Set exactly one of at, cron.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fire once at this time, ISO 8601 (\"2026-10-21T08:30\"), read in timezone unless it carries an offset; 1 minute to 7 days ahead.",
+            "title": "At"
+          },
+          "cron": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fire repeatedly on this 5-field cron, read in timezone: \"*/5 * * * *\" every 5 minutes, \"0 9 * * 1-5\" weekdays at 9:00. Fires are at least 5 minutes apart, and market holidays still fire. A series fires at most 24 times and lasts at most 7 days, so every 5 minutes ends after 2 hours; set until to stop it sooner.",
+            "title": "Cron"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A few words naming what this wakeup is for, shown to the user (\"NVDA pullback entry\"). Optional.",
+            "title": "Label"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The IANA timezone at, cron and until are read in (\"America/New_York\"); the user's by default. For a market's hours, use its exchange's timezone and write the hours on that clock, so they hold for a user elsewhere and across daylight-saving changes.",
+            "title": "Timezone"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "With cron: stop the series after this time, ISO 8601 (\"2026-10-20T16:00\" for today only), read like at.",
+            "title": "Until"
+          }
+        },
+        "title": "WakeupTrigger",
+        "type": "object"
+      }
+    },
+    "description": "Arguments of `schedule_wakeup`; every one optional, none described.",
+    "properties": {
+      "cancel": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cancel"
+      },
+      "quiet": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Quiet"
+      },
+      "triggers": {
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/$defs/WakeupTrigger"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Triggers"
+      }
+    },
+    "title": "ScheduleWakeupArgs",
+    "type": "object"
+  },
+  "as_the_model_sees_it": {
+    "function": {
+      "description": "Come back to this conversation later, or when something happens, to carry on a task whose next step you already know: at a time or on a repeating schedule. Call with no arguments to see what is pending.\n\nA wakeup carries nothing but what fired, so before you end the turn tell the user what you set, when it stops, and what you will do when it fires; that reply is what you will pick up from. It is not for background tasks or hand-offs, which report back on their own. At most 20 can be pending in a conversation; a series counts as one.\n\nArgs:\n    triggers: Wakeups to set.\n    cancel: Ids of wakeups to cancel, or \"all\".\n    quiet: End a turn that a wakeup started, without a reply: one short line on what you checked and found, shown to the user in the list of quiet checks.\n\nReturns:\n    What is pending afterwards: each wakeup's id (for cancel; the user knows it by its label), what it waits for, and when it next fires and stops or lapses.\n\nA wakeup that fires while you are working arrives in this turn; otherwise it starts a new turn here with no user message. When that turn finds nothing the user needs to hear, end it with quiet instead of replying. Cancel your own wakeups once their goal is met.",
+      "name": "schedule_wakeup",
+      "parameters": {
+        "properties": {
+          "cancel": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "quiet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "triggers": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": false,
+                  "description": "Set exactly one of at, cron.",
+                  "properties": {
+                    "at": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Fire once at this time, ISO 8601 (\"2026-10-21T08:30\"), read in timezone unless it carries an offset; 1 minute to 7 days ahead.",
+                      "title": "At"
+                    },
+                    "cron": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Fire repeatedly on this 5-field cron, read in timezone: \"*/5 * * * *\" every 5 minutes, \"0 9 * * 1-5\" weekdays at 9:00. Fires are at least 5 minutes apart, and market holidays still fire. A series fires at most 24 times and lasts at most 7 days, so every 5 minutes ends after 2 hours; set until to stop it sooner.",
+                      "title": "Cron"
+                    },
+                    "label": {
+                      "anyOf": [
+                        {
+                          "maxLength": 40,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "A few words naming what this wakeup is for, shown to the user (\"NVDA pullback entry\"). Optional.",
+                      "title": "Label"
+                    },
+                    "timezone": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "The IANA timezone at, cron and until are read in (\"America/New_York\"); the user's by default. For a market's hours, use its exchange's timezone and write the hours on that clock, so they hold for a user elsewhere and across daylight-saving changes.",
+                      "title": "Timezone"
+                    },
+                    "until": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "With cron: stop the series after this time, ISO 8601 (\"2026-10-20T16:00\" for today only), read like at.",
+                      "title": "Until"
+                    }
+                  },
+                  "title": "WakeupTrigger",
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  }
+}

@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from psycopg.rows import dict_row
 
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.database.computer import (
     COMPUTER_STATUSES,
     get_computer,
@@ -36,7 +36,9 @@ from src.server.database.sql_fences import (
     FENCE_LIVE_WORKSPACE,
     FENCE_NOT_DELETED,
     FENCE_TAKES_WORKSPACES,
+    StartClaim,
     shadowed_write,
+    start_claim_fence,
     workspace_move_fences,
 )
 from src.server.database.user_lock import lock_user_writes
@@ -59,7 +61,7 @@ from src.server.database.workspace_names import (
     workspace_folder_name,
     workspace_name_key,
 )
-from src.server.services.workspace_status_pubsub import publish_status_change
+from src.server.ports.workspace_status_pubsub import publish_status_change
 from src.server.utils.pg_sanitize import normalize_uuid
 
 logger = logging.getLogger(__name__)
@@ -1297,12 +1299,15 @@ async def update_workspace_status(
     status: str,
     *,
     expected_computer_always_on: Optional[bool] = None,
+    start_claim: Optional[StartClaim] = None,
     conn=None,
 ) -> Optional[Dict[str, Any]]:
     """Only the provider-ref CAS may change the durable sandbox binding.
 
     Deleted rows retain sandbox_id; the tombstone guard prevents a racing reaper
-    from reviving and handing out that sandbox.
+    from reviving and handing out that sandbox. A start promoting its machine
+    passes its ``start_claim``, as ``update_computer_status`` takes it, and the
+    workspace is then written only with its computer.
     """
     try:
         now = datetime.now(timezone.utc)
@@ -1316,22 +1321,29 @@ async def update_workspace_status(
                 if status == "running"
                 else ""
             )
-            always_on_guard = (
+            claim_clause = "" if status == "starting" else ", start_claim_id = NULL"
+            computer_guard = (
                 "\n                  AND c.is_always_on = %(expected_always_on)s"
                 if expected_computer_always_on is not None
                 else ""
             )
+            if start_claim is not None:
+                computer_guard += f"\n                  AND {start_claim_fence('c')}"
+            # A guarded machine write that missed leaves its projects alone.
             shadow_guard = (
                 "\n                  AND (SELECT count(*) FROM comp) > 0"
-                if expected_computer_always_on is not None
+                if computer_guard
                 else ""
             )
             query = shadowed_write(
                 authority="workspace",
-                computer_set=f"status = %(status)s{stopped_at_clause}{running_clause}",
+                computer_set=(
+                    f"status = %(status)s{stopped_at_clause}{running_clause}"
+                    f"{claim_clause}"
+                ),
                 workspace_set=f"status = %(status)s{stopped_at_clause}",
                 workspace_fence=FENCE_NOT_DELETED,
-                computer_guard=always_on_guard,
+                computer_guard=computer_guard,
                 workspace_guard=shadow_guard,
                 computer_returning="c.computer_id AS mirrored_computer_id",
                 workspace_returning=_WS_COLS,
@@ -1351,6 +1363,7 @@ async def update_workspace_status(
             "now": now,
             "workspace_id": workspace_id,
             "expected_always_on": expected_computer_always_on,
+            "start_claim": start_claim,
         }
 
         async with _ws_cursor(conn) as cur:
@@ -1437,36 +1450,43 @@ async def flag_sibling_restores_pending(
     *,
     except_workspace_id: str,
     expected_provider_ref: Optional[str],
+    start_claim: Optional[StartClaim] = None,
 ) -> int:
     """Raise the completeness flag on every other project of a machine being recreated.
 
     A recreate restores only the project that asked for it; the rest rejoin
     lazily, and until then an empty or stray folder of theirs on the new
-    sandbox reads to a sync as the user having deleted everything. Fenced by
-    the machine's ref, which is the identity the recreate replaces, so a
-    provisioner that already lost the race flags nothing.
+    sandbox reads to a sync as the user having deleted everything. Fenced as
+    the recreate's bind is: on the machine's ref, the identity the recreate
+    replaces, and on the start's claim, so a provisioner that already lost the
+    race, or a start the reaper took over, flags nothing. A rebuild that holds
+    no claim fences on the ref alone: its bind takes any running row with that
+    ref, and a start that defers hands the row back running on it.
     """
+    claim_guard = start_claim_fence("c") if start_claim is not None else "TRUE"
     async with _ws_cursor() as cur:
         await cur.execute(
-            """
+            f"""
             UPDATE workspaces w
-            SET files_restore_incomplete_at = %s
-            WHERE w.computer_id = %s
-              AND w.workspace_id <> %s
+            SET files_restore_incomplete_at = %(now)s
+            WHERE w.computer_id = %(computer_id)s
+              AND w.workspace_id <> %(except_workspace_id)s
               AND w.status <> 'deleted'
               AND w.files_restore_incomplete_at IS NULL
               AND EXISTS (
                   SELECT 1 FROM computers c
                   WHERE c.computer_id = w.computer_id
-                    AND c.provider_ref IS NOT DISTINCT FROM %s
+                    AND c.provider_ref IS NOT DISTINCT FROM %(expected_provider_ref)s
+                    AND {claim_guard}
               )
             """,
-            (
-                datetime.now(timezone.utc),
-                normalize_uuid(computer_id),
-                normalize_uuid(except_workspace_id),
-                expected_provider_ref,
-            ),
+            {
+                "now": datetime.now(timezone.utc),
+                "computer_id": normalize_uuid(computer_id),
+                "except_workspace_id": normalize_uuid(except_workspace_id),
+                "expected_provider_ref": expected_provider_ref,
+                "start_claim": start_claim,
+            },
         )
         return cur.rowcount
 

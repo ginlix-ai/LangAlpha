@@ -8,6 +8,7 @@ would retarget a mutating job at whatever ``.env`` is on disk.
 from __future__ import annotations
 
 import hashlib
+from typing import NewType
 
 # Share the bind fence across entry points. A whitelist could reject future
 # transitional states and make losing binders destroy valid provisions.
@@ -15,6 +16,20 @@ FENCE_BINDABLE = "status NOT IN ('deleted', 'stopping', 'stopped')"
 
 # Tombstones retain provider_ref; prevent a racing reaper from reviving a billed machine.
 FENCE_NOT_DELETED = "status <> 'deleted'"
+
+# The id a start claim stamps on the computer's row
+# (``try_claim_computer_for_start``), which only the start that took it holds.
+StartClaim = NewType("StartClaim", str)
+
+
+def start_claim_fence(alias: str = "") -> str:
+    """Whether the row is still the 'starting' of the start holding
+    ``%(start_claim)s``. Every write a start makes on its own claim matches on
+    this, so a start the stuck-start reaper took over cannot move, renew or
+    bind into the start that claimed the row after it."""
+    c = f"{alias}." if alias else ""
+    return f"{c}status = 'starting' AND {c}start_claim_id = %(start_claim)s::uuid"
+
 
 # A user's Home has no computer until its first start or turn, and then takes
 # its computer's status like any workspace on it. Until then a machine-scoped

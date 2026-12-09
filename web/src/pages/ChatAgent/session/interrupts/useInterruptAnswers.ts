@@ -7,7 +7,7 @@
 
 import { useCallback, useMemo } from 'react';
 import type { HitlDecisionBody, HitlResponseBody, HitlResumeEntry } from '@/types/api';
-import type { AssistantMessage, PTCAgentProposalState, ToolApprovalPosition } from '@/types/chat';
+import type { AssistantMessage, AnalystProposalState, ToolApprovalPosition } from '@/types/chat';
 import type { ReportBackWatch } from '../../hooks/useReportBackWatch';
 import type { PendingInterrupt, SetMessages } from '../types';
 import type { AnswerBoard } from './answerBoard';
@@ -21,8 +21,8 @@ interface InterruptAnswerDeps {
   resumeWithHitlResponse: (hitlResponse: HitlResponseBody) => unknown;
   answerBoard: AnswerBoard;
   /** tool_call_id to proposal id, read by the resumed stream to backfill the
-   *  dispatched thread onto the approved PTC card. */
-  pendingPTCBackfillRef: { current: Map<string, string> };
+   *  dispatched thread onto the approved hand-off card. */
+  pendingAnalystBackfillRef: { current: Map<string, string> };
   armReportBackWatch: ReportBackWatch['arm'];
   threadIdRef: { current: string };
 }
@@ -32,7 +32,7 @@ export function useInterruptAnswers({
   setMessages,
   resumeWithHitlResponse,
   answerBoard,
-  pendingPTCBackfillRef,
+  pendingAnalystBackfillRef,
   armReportBackWatch,
   threadIdRef,
 }: InterruptAnswerDeps) {
@@ -82,10 +82,10 @@ export function useInterruptAnswers({
     handleRejectSecretaryAction: () => decidePendingProposal('secretaryActionProposals', 'reject'),
   }), [decidePendingProposal]);
 
-  // The clicked PTC card supplies its own proposal and interrupt ids, for the
+  // The clicked hand-off card supplies its own proposal and interrupt ids, for the
   // same reason the board exists.
-  const handleApprovePTCAgent = useCallback((
-    proposal?: PTCAgentProposalState,
+  const handleApproveAnalyst = useCallback((
+    proposal?: AnalystProposalState,
     overrides?: { report_back?: boolean },
     proposalId?: string,
     interruptId?: string,
@@ -97,11 +97,11 @@ export function useInterruptAnswers({
     // stays right under parallel dispatches.
     const toolCallId = proposal?.tool_call_id;
     if (toolCallId) {
-      pendingPTCBackfillRef.current.set(toolCallId, proposalId);
+      pendingAnalystBackfillRef.current.set(toolCallId, proposalId);
     }
 
     // Arm the report-back watch at dispatch, not at the dispatch turn's stream
-    // end: the wake is pub/sub with no replay, so a fast PTC finishing mid-turn
+    // end: the wake is pub/sub with no replay, so a fast analyst finishing mid-turn
     // would hit zero subscribers and lose the report-back. Subscribing now
     // latches such a wake (enqueued before the reconcile's isStreamingRef bail)
     // to attach at stream end. No named run exists yet (approval is what
@@ -110,19 +110,19 @@ export function useInterruptAnswers({
       armReportBackWatch(threadIdRef.current, null, null);
     }
 
-    setMessages((prev) => setCardStatus(prev, 'ptcAgentProposals', proposalId, 'approved'));
+    setMessages((prev) => setCardStatus(prev, 'analystProposals', proposalId, 'approved'));
     const decision: HitlDecisionBody & { overrides?: { report_back?: boolean } } = { type: 'approve' };
     if (overrides) decision.overrides = overrides;
     collectHitlResponseAndMaybeResume(interruptId, { decisions: [decision] });
-  }, [collectHitlResponseAndMaybeResume, setMessages, pendingPTCBackfillRef, armReportBackWatch, threadIdRef]);
+  }, [collectHitlResponseAndMaybeResume, setMessages, pendingAnalystBackfillRef, armReportBackWatch, threadIdRef]);
 
-  const handleRejectPTCAgent = useCallback((
-    _proposal?: PTCAgentProposalState,
+  const handleRejectAnalyst = useCallback((
+    _proposal?: AnalystProposalState,
     proposalId?: string,
     interruptId?: string,
   ) => {
     if (!proposalId || !interruptId) return;
-    setMessages((prev) => setCardStatus(prev, 'ptcAgentProposals', proposalId, 'rejected'));
+    setMessages((prev) => setCardStatus(prev, 'analystProposals', proposalId, 'rejected'));
     collectHitlResponseAndMaybeResume(interruptId, { decisions: [{ type: 'reject' }] });
   }, [collectHitlResponseAndMaybeResume, setMessages]);
 
@@ -169,8 +169,8 @@ export function useInterruptAnswers({
     handleAnswerQuestion,
     handleSkipQuestion,
     ...proposalHandlers,
-    handleApprovePTCAgent,
-    handleRejectPTCAgent,
+    handleApproveAnalyst,
+    handleRejectAnalyst,
     handleResumeCreditPause,
     handleApproveToolCall,
     handleRejectToolCall,

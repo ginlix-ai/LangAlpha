@@ -115,7 +115,7 @@ SLICE_EXCLUDED: dict[str, tuple[frozenset[str], str]] = {
 
 
 def _module_file(module: str) -> Path | None:
-    # ptc_agent is a top-level package that lives under src/.
+    # harness is a top-level package that lives under src/.
     parts = module.split(".")
     base = ROOT.joinpath(*parts) if parts[0] == "src" else ROOT.joinpath("src", *parts)
     for candidate in (base.with_suffix(".py"), base / "__init__.py"):
@@ -200,9 +200,9 @@ def test_every_exclusion_is_still_imported():
     assert sorted(set(EXCLUDED) - imported) == []
 
 
-# The slice key follows ptc_agent imports too: the cut calls the transcript
+# The slice key follows harness imports too: the cut calls the transcript
 # classifier, which no lines version would catch.
-_SLICE_ROOTS = ("src", "ptc_agent")
+_SLICE_ROOTS = ("src", "harness")
 
 
 def test_every_import_of_the_slice_cut_is_digested_or_excluded():
@@ -223,7 +223,7 @@ def test_a_dropped_slice_dependency_is_caught():
     assert any(
         line.startswith(
             "src/server/services/history/slices.py imports "
-            "src/ptc_agent/agent/transcript/classify.py"
+            "src/harness/agent/transcript/classify.py"
         )
         for line in _unaccounted(without, SLICE_EXCLUDED, _SLICE_ROOTS)
     )

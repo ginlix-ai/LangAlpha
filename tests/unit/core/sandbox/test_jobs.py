@@ -25,11 +25,14 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import execution, jobs
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import execution
+from harness.core.sandbox.jobs import protocol
+from harness.core.sandbox.jobs import runner as jobs
 from chartkit.protocol import CHART_FILE_ENV
-from ptc_agent.core.sandbox.providers._ssh_shell import stop_script
-from ptc_agent.core.sandbox.runtime import ExecResult
+from harness.core.sandbox._shared import EXCEPTION_FILE_ENV, PREVIOUS_ENV_NAMES
+from harness.core.sandbox.providers._ssh_shell import stop_script
+from harness.core.sandbox.runtime import ExecResult
 
 # Clean, so no shell function or shim on the developer's PATH changes what runs.
 _PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -98,7 +101,7 @@ class Computer:
     def stop_all(self) -> None:
         for ref in self.refs:
             subprocess.run(
-                ["bash", "-c", jobs.stop_script(ref, "x", discard=True)],
+                ["bash", "-c", protocol.stop_script(ref, "x", discard=True)],
                 env={"PATH": _PATH},
                 capture_output=True,
                 timeout=30,
@@ -180,15 +183,15 @@ def test_wait_reply_keeps_output_bytes_and_reads_trace():
         f"noise\n{n} H done 3 {len(out)} 9\n{out}"
         f'\n{n} T\n{{"server":"s"}}\n{{"cut'
     )
-    reply = jobs.protocol.parse_wait_reply(_reply(stdout), n)
+    reply = protocol.parse_wait_reply(_reply(stdout), n)
     assert (reply.status, reply.exit_code) == ("ended", 3)
     assert reply.output == out
-    assert jobs.protocol.parse_trace(reply.trace_text) == [{"server": "s"}]
+    assert protocol.parse_trace(reply.trace_text) == [{"server": "s"}]
 
 
 def test_wait_reply_ignores_lines_framed_by_another_nonce():
     out = "x\nother H done 0 1 0\ny\n"
-    reply = jobs.protocol.parse_wait_reply(
+    reply = protocol.parse_wait_reply(
         _reply(f"\nn2 H done 0 {len(out)} 0\n{out}\nn2 T\n"), "n2"
     )
     assert reply.output == out
@@ -199,20 +202,20 @@ def test_wait_reply_ignores_lines_framed_by_another_nonce():
     [("H vanished - 0 0", "vanished"), ("H reaped v 0 0", "vanished"), ("H running - - -", "running")],
 )
 def test_wait_reply_for_a_job_with_no_exit(line, status):
-    reply = jobs.protocol.parse_wait_reply(_reply(f"\nn {line}\n"), "n")
+    reply = protocol.parse_wait_reply(_reply(f"\nn {line}\n"), "n")
     assert (reply.status, reply.exit_code) == (status, None)
 
 
 @pytest.mark.parametrize(("free_kib", "disk_full"), [("512", True), ("50000000", False), (None, False)])
 def test_a_launch_that_set_up_nothing_reports_the_free_space_it_found(free_kib, disk_full):
     stdout = "\nn H nolaunch - - -\n" + (f"\nn F {free_kib}\n" if free_kib else "")
-    reply = jobs.protocol.parse_wait_reply(_reply(stdout), "n")
+    reply = protocol.parse_wait_reply(_reply(stdout), "n")
     assert (reply.status, reply.disk_full) == ("nolaunch", disk_full)
 
 
 def test_wait_reply_with_no_header_raises_with_what_the_exec_said():
-    with pytest.raises(jobs.JobReplyError, match=r"\(exit 2\): bash: line 1: oops"):
-        jobs.protocol.parse_wait_reply(ExecResult("bash: line 1: oops", "", 2), "n")
+    with pytest.raises(protocol.JobReplyError, match=r"\(exit 2\): bash: line 1: oops"):
+        protocol.parse_wait_reply(ExecResult("bash: line 1: oops", "", 2), "n")
 
 
 def test_states_reply_records():
@@ -223,8 +226,8 @@ def test_states_reply_records():
         "\nn S bg-d missing - -\n"
         "\nn S bg-e reaped 0 stop\n"
     )
-    states = jobs.protocol.parse_states_reply(_reply(stdout), "n")
-    assert states["bg-a"] == jobs.JobState(found=True, exit_code=None, vanished=False, tail="tick")
+    states = protocol.parse_states_reply(_reply(stdout), "n")
+    assert states["bg-a"] == protocol.JobState(found=True, exit_code=None, vanished=False, tail="tick")
     assert states["bg-b"].exit_code == 2 and not states["bg-b"].vanished
     assert states["bg-c"].vanished and states["bg-c"].stopped
     assert states["bg-c"].exit_code is None
@@ -312,7 +315,7 @@ async def test_a_trace_read_to_record_stays_for_the_discard(shell, computer):
         await asyncio.sleep(0.05)
     await jobs.stop_job(shell, spec.ref)
     read = await jobs.read_job_end(shell, spec.ref, trace=True)
-    assert read == ([{"server": "s"}], jobs.Outbox())
+    assert read == ([{"server": "s"}], protocol.Outbox())
     assert await jobs.read_job_end(shell, spec.ref, trace=True) == read
     await jobs.discard_jobs(shell, [spec.ref])
     assert not os.path.exists(spec.ref.trace_path)
@@ -327,7 +330,7 @@ async def test_a_trace_read_with_no_answer_raises_rather_than_reading_as_no_call
     async def silent(script: str, timeout: int) -> ExecResult:
         return ExecResult("", "", 0)
 
-    with pytest.raises(jobs.JobReplyError):
+    with pytest.raises(protocol.JobReplyError):
         await jobs.read_job_end(silent, spec.ref, trace=True)
 
 
@@ -337,56 +340,56 @@ async def test_a_trace_too_large_to_read_is_skipped_and_reads_as_none(
 ):
     spec = computer.spec("true")
     Path(spec.ref.trace_path).write_text('{"server":"s"}\n' * 4)
-    monkeypatch.setattr(jobs.protocol, "_TRACE_READ_MAX", 16)
-    assert await jobs.read_job_end(shell, spec.ref, trace=True) == ([], jobs.Outbox())
+    monkeypatch.setattr(protocol, "_TRACE_READ_MAX", 16)
+    assert await jobs.read_job_end(shell, spec.ref, trace=True) == ([], protocol.Outbox())
     assert os.path.exists(spec.ref.trace_path)
 
 
 def _charting(computer: Computer, command: str) -> jobs.JobSpec:
     """A job whose environment names its outbox, as every job's does."""
     spec = computer.spec(command)
-    outbox = f"{spec.ref.state_dir}/{jobs.OUTBOX_FILE}"
+    outbox = f"{spec.ref.state_dir}/{protocol.OUTBOX_FILE}"
     return dataclasses.replace(spec, env={**spec.env, CHART_FILE_ENV: outbox})
 
 
 def test_wait_reply_reads_the_outbox_after_the_raised_record():
     stdout = '\nn H done 1 2 0\nhi\nn T\n\nn R\nnumpy\nn O 24\n{"id":"a"}\n{"id":"b"}\n'
-    reply = jobs.protocol.parse_wait_reply(_reply(stdout), "n")
+    reply = protocol.parse_wait_reply(_reply(stdout), "n")
     assert reply.raised == "numpy"
-    assert reply.outbox == jobs.Outbox(('{"id":"a"}', '{"id":"b"}'))
+    assert reply.outbox == protocol.Outbox(('{"id":"a"}', '{"id":"b"}'))
 
 
 def test_a_reply_with_no_outbox_section_reads_none():
     """A job that wrote nothing to its outbox has no section: no records,
     nothing cut."""
-    reply = jobs.protocol.parse_wait_reply(_reply("\nn H done 0 0 0\n\nn T\n"), "n")
-    assert reply.outbox == jobs.Outbox() and not reply.outbox
+    reply = protocol.parse_wait_reply(_reply("\nn H done 0 0 0\n\nn T\n"), "n")
+    assert reply.outbox == protocol.Outbox() and not reply.outbox
 
 
 def test_the_outbox_splits_on_newlines_only_and_a_cut_file_drops_its_partial_line():
     text = '{"note":"a\u2028b"}\n\n{"id":"x"}\n{"id":"cu'
 
-    def read(size: int) -> jobs.Outbox:
+    def read(size: int) -> protocol.Outbox:
         reply = _reply(f"\nn H done 0 0 0\n\nn O {size}\n{text}")
-        return jobs.protocol.parse_wait_reply(reply, "n").outbox
+        return protocol.parse_wait_reply(reply, "n").outbox
 
-    assert read(len(text)) == jobs.Outbox(('{"note":"a\u2028b"}', '{"id":"x"}', '{"id":"cu'))
-    cut = read(jobs.OUTBOX_READ_MAX + 1)
-    assert cut == jobs.Outbox(('{"note":"a\u2028b"}', '{"id":"x"}'), truncated=True)
-    assert jobs.Outbox(truncated=True)
+    assert read(len(text)) == protocol.Outbox(('{"note":"a\u2028b"}', '{"id":"x"}', '{"id":"cu'))
+    cut = read(protocol.OUTBOX_READ_MAX + 1)
+    assert cut == protocol.Outbox(('{"note":"a\u2028b"}', '{"id":"x"}'), truncated=True)
+    assert protocol.Outbox(truncated=True)
 
 
 @pytest.mark.asyncio
 async def test_the_outbox_returns_with_the_jobs_end_even_a_failed_one(shell, computer):
     spec = _charting(
         computer,
-        """echo working; printf '{"id":"a"}\\n' >> "$PTC_CHART_FILE"; """
-        """printf '{"id":"b"}\\n' >> "$PTC_CHART_FILE"; echo boom >&2; exit 1""",
+        """echo working; printf '{"id":"a"}\\n' >> "$LANGALPHA_CHART_FILE"; """
+        """printf '{"id":"b"}\\n' >> "$LANGALPHA_CHART_FILE"; echo boom >&2; exit 1""",
     )
     outcome = await jobs.run_job(shell, spec, 30)
     assert isinstance(outcome, jobs.Ended)
     assert (outcome.exit_code, outcome.output) == (1, "working\nboom\n")
-    assert outcome.outbox == jobs.Outbox(('{"id":"a"}', '{"id":"b"}'))
+    assert outcome.outbox == protocol.Outbox(('{"id":"a"}', '{"id":"b"}'))
     # A retried wait finds the job reaped and reports the same records, and
     # so does the end read the watcher makes, with the trace when asked.
     again = await jobs.continue_job(shell, _held(spec), 0)
@@ -400,16 +403,16 @@ async def test_a_job_that_wrote_nothing_carries_no_outbox(shell, computer):
     spec = _charting(computer, "echo hi")
     outcome = await jobs.run_job(shell, spec, 30)
     assert not outcome.outbox
-    assert await jobs.read_job_end(shell, spec.ref, trace=False) == (None, jobs.Outbox())
+    assert await jobs.read_job_end(shell, spec.ref, trace=False) == (None, protocol.Outbox())
 
 
 @pytest.mark.asyncio
 async def test_an_outbox_past_the_cap_is_cut_and_says_so(shell, computer):
     line = '{"id":"layer","pad":"' + "x" * 1000 + '"}'
-    count = jobs.OUTBOX_READ_MAX // (len(line) + 1) + 50
+    count = protocol.OUTBOX_READ_MAX // (len(line) + 1) + 50
     spec = _charting(
         computer,
-        f"yes {shlex.quote(line)} | head -n {count} >> \"$PTC_CHART_FILE\"; echo done",
+        f"yes {shlex.quote(line)} | head -n {count} >> \"$LANGALPHA_CHART_FILE\"; echo done",
     )
     outcome = await jobs.run_job(shell, spec, 60)
     assert outcome.output == "done\n"
@@ -508,16 +511,24 @@ _FAKE_TB = (
 )
 
 
+_EXCEPTION_FILE_NAMES = (EXCEPTION_FILE_ENV, PREVIOUS_ENV_NAMES[EXCEPTION_FILE_ENV])
+
+
 @pytest.mark.skipif(shutil.which("python3", path=_PATH) is None, reason="needs python3")
+@pytest.mark.parametrize(
+    "names",
+    [_EXCEPTION_FILE_NAMES, _EXCEPTION_FILE_NAMES[:1], _EXCEPTION_FILE_NAMES[1:]],
+    ids=["both", "the-name", "the-previous-release-name"],
+)
 @pytest.mark.asyncio
 async def test_a_code_runs_missing_import_is_read_from_its_own_exception_only(
-    shell, computer, tmp_path
+    shell, computer, tmp_path, names
 ):
     """What the code prints, and what a subprocess writes to the shared
     stderr, never names a package to install: only the interpreter's own
     unhandled exception does, which the shipped sitecustomize writes to a
-    file no subprocess inherits."""
-    from ptc_agent.core.sandbox import mcp_setup
+    file no subprocess inherits, under either name the file is given by."""
+    from harness.core.sandbox import mcp_setup
 
     site_dir = tmp_path / "site"
     site_dir.mkdir()
@@ -528,7 +539,7 @@ async def test_a_code_runs_missing_import_is_read_from_its_own_exception_only(
     child.write_text(
         "import os, sys\n"
         f"sys.stderr.write(open({str(fake)!r}).read())\n"
-        "sys.stderr.write('inherited=' + str(os.environ.get('PTC_EXCEPTION_FILE')))\n"
+        f"sys.stderr.write('inherited=' + str([os.environ.get(n) for n in {_EXCEPTION_FILE_NAMES!r}]))\n"
     )
     def run(source: str) -> jobs.JobSpec:
         script = tmp_path / f"run{len(computer.refs)}.py"
@@ -539,7 +550,7 @@ async def test_a_code_runs_missing_import_is_read_from_its_own_exception_only(
                 **spec.__dict__,
                 "env": {
                     **spec.env,
-                    "PTC_EXCEPTION_FILE": f"{spec.ref.state_dir}/{jobs.RAISED_FILE}",
+                    **{name: f"{spec.ref.state_dir}/{protocol.RAISED_FILE}" for name in names},
                 },
                 "pythonpath": str(site_dir),
             }
@@ -563,7 +574,7 @@ async def test_a_code_runs_missing_import_is_read_from_its_own_exception_only(
     assert isinstance(outcome, jobs.Ended) and outcome.exit_code == 1
     assert outcome.output.count("evilpkg") == 3
     # The subprocess did not inherit the file's name.
-    assert "inherited=None" in outcome.output
+    assert "inherited=[None, None]" in outcome.output
     # Only the name the import machinery set, found on the cause chain.
     assert outcome.raised == "realmissingpkg"
     assert mcp_setup.missing_import(outcome.raised) == "realmissingpkg"
@@ -881,7 +892,7 @@ async def test_a_file_that_cannot_be_written_launches_nothing(shell, computer, t
         await jobs.run_job(shell, spec, 5)
     assert not os.path.exists(spec.ref.state_dir)
     # Its own report, apart from a reply no script wrote; there is room here.
-    assert not isinstance(raised.value, jobs.JobReplyError)
+    assert not isinstance(raised.value, protocol.JobReplyError)
     assert raised.value.spec is spec and not raised.value.disk_full
 
 
@@ -909,7 +920,7 @@ async def test_a_retried_launch_finds_its_job_even_where_its_files_no_longer_wri
 async def test_launch_prunes_old_jobs_and_keeps_thread_logs(shell, computer):
     old = time.time() - 3600
     kept_logs, pruned = [], []
-    for i in range(jobs.protocol._PRUNE_AT_DIRS):
+    for i in range(protocol._PRUNE_AT_DIRS):
         spec = computer.spec("true", thread_id=_THREAD if i % 2 else None)
         state = Path(spec.ref.state_dir)
         state.mkdir(parents=True)
@@ -944,7 +955,7 @@ async def test_launch_prunes_a_day_old_job_that_wrote_no_end_unless_it_runs(shel
     running = computer.spec("sleep 30")
     await jobs.run_job(shell, running, 0)
     gone = []
-    for _ in range(jobs.protocol._PRUNE_AT_DIRS):
+    for _ in range(protocol._PRUNE_AT_DIRS):
         spec = computer.spec("true")
         state = Path(spec.ref.state_dir)
         state.mkdir(parents=True)
@@ -985,7 +996,7 @@ async def test_a_process_an_ended_job_left_running_keeps_its_record_for_the_stop
     await _until(left)
     old = time.time() - 3600
     os.utime(Path(spec.ref.state_dir, "reaped"), (old, old))
-    others = [computer.spec("true") for _ in range(jobs.protocol._PRUNE_AT_DIRS)]
+    others = [computer.spec("true") for _ in range(protocol._PRUNE_AT_DIRS)]
     for other in others:
         await jobs.run_job(shell, other, 30)
     assert os.path.exists(Path(spec.ref.state_dir, "pid"))
@@ -1119,3 +1130,56 @@ async def test_a_report_lock_a_killed_shell_left_is_broken(shell, computer):
     assert isinstance(outcome, jobs.Ended) and outcome.output == "done\n"
     assert time.monotonic() - began < 15
     assert not Path(spec.ref.state_dir, "rd").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_held_read_returns_as_soon_as_a_job_ends_and_stamps_no_wait(shell, computer):
+    """The watcher's held exec: back within about a second of an end, not
+    at the end of its hold, and not taken for a waiting call."""
+    long = computer.spec(f"sleep 3{secrets.randbelow(10**6):06d}")
+    short = computer.spec("sleep 1")
+    await jobs.run_job(shell, long, 0)
+    await jobs.run_job(shell, short, 0)
+    waited = Path(short.ref.state_dir, "waited").stat().st_mtime
+
+    began = time.monotonic()
+    states = await jobs.read_job_states(shell, [long.ref, short.ref], hold_s=20)
+
+    assert time.monotonic() - began < 5
+    assert states[short.ref.command_id].exit_code == 0
+    assert states[long.ref.command_id].running
+    assert Path(short.ref.state_dir, "waited").stat().st_mtime == waited
+    await jobs.end_jobs(shell, computer.layout.system_jobs, [long.ref.command_id], mark=True)
+
+
+@pytest.mark.asyncio
+async def test_a_held_read_of_jobs_that_keep_running_returns_after_its_hold(shell, computer):
+    spec = computer.spec(f"sleep 3{secrets.randbelow(10**6):06d}")
+    await jobs.run_job(shell, spec, 0)
+
+    began = time.monotonic()
+    states = await jobs.read_job_states(shell, [spec.ref], hold_s=2)
+
+    assert 1.5 <= time.monotonic() - began < 6
+    assert states[spec.ref.command_id].running
+    await jobs.end_jobs(shell, computer.layout.system_jobs, [spec.ref.command_id], mark=True)
+
+
+@pytest.mark.asyncio
+async def test_a_held_read_finds_a_job_killed_before_it_could_write_its_code(shell, computer):
+    """The per-second look sees only the records a job writes; the full
+    status every ten seconds proves the process gone."""
+    spec = computer.spec(f"sleep 3{secrets.randbelow(10**6):06d}")
+    await jobs.run_job(shell, spec, 0)
+    record = Path(spec.ref.state_dir, "pid")
+    for _ in range(100):
+        if record.exists() and record.read_text().strip():
+            break
+        await asyncio.sleep(0.05)
+    os.killpg(int(record.read_text().split()[0]), signal.SIGKILL)
+
+    began = time.monotonic()
+    state = (await jobs.read_job_states(shell, [spec.ref], hold_s=30))[spec.ref.command_id]
+
+    assert time.monotonic() - began < 15
+    assert state.vanished

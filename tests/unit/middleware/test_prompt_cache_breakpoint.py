@@ -34,7 +34,7 @@ from langchain_core.messages import HumanMessage
 
 from langchain_core.tools import tool
 
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.runtime_context import (
     ENVELOPE_CLOSE,
     ENVELOPE_OPEN,
     BaselineContextMiddleware,
@@ -48,7 +48,7 @@ SKILLS_MANIFEST = "## Available Skills\n\n- **pdf**: read and write PDFs"
 
 def _baseline_state(agent_md: str = "# My Workspace\nResearch notes") -> dict:
     """A frozen baseline as ``before_agent`` would have written it."""
-    from ptc_agent.agent.middleware.runtime_context.changes import sha256_text
+    from harness.agent.middleware.runtime_context.changes import sha256_text
 
     return {
         "runtime_baseline": {

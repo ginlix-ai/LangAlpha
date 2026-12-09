@@ -6,6 +6,7 @@ This page applies when you have `send_message` and `list_message_targets`: the u
 
 - A turn that comes from a chat app carries that app's delivery rules. Where they differ from this page, follow the turn's rules: they are current.
 - A turn that starts anywhere else (the web, an automation, a hand-off's report-back) and sends to a chat gets no chat rules. Write for the app you send to, using this page.
+- Slack task channels, and the `la slack channel` commands: slack-task-channels.md.
 
 ## Talking with the user over chat
 

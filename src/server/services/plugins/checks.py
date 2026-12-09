@@ -23,7 +23,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ptc_agent.core.mcp_sanitize import VAULT_REF_RE
+from harness.core.mcp_sanitize import VAULT_REF_RE
 from src.server.models.mcp_server import McpServerInput
 from src.server.services.mcp_config import reserved_catalog_names
 from src.server.services.mcp_dial import dial_of

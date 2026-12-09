@@ -56,7 +56,7 @@ async def thread(seed_workspace, patched_get_db_connection, monkeypatch):
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     _app_rows(monkeypatch)
     return SimpleNamespace(
@@ -74,7 +74,7 @@ async def _run(thread) -> str:
         run_id=run_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id},
+        metadata={"msg_type": "agent", "user_id": thread.user_id},
     )
     return run_id
 
@@ -172,10 +172,10 @@ async def _parked(db_conn, job_id: str) -> bool:
 async def _report(thread, db_conn, run_id: str) -> str:
     """A task report-back owed to the thread, as the task run's terminal CAS
     enqueues it. No ``task_run_id``, so it is owed without a ledger read."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     key = f"{run_id}:task:abc123:{uuid.uuid4()}:report_back"
-    await outbox.enqueue_compensation_job(
+    await notification_parking.enqueue_compensation_job(
         run_id=run_id,
         thread_id=thread.id,
         hook_type="task_report_back",
@@ -266,7 +266,7 @@ async def test_a_capped_wait_on_an_idle_thread_waits_for_its_next_turn(
 
 
 async def _hit(thread, db_conn) -> str:
-    from src.server.database.market_targets import (
+    from src.packs.finance.database.market_targets import (
         arm_target,
         fire_targets,
         idempotency_key,
@@ -331,7 +331,7 @@ async def graph(test_db_pool, thread):
     from langgraph.graph import START, StateGraph
     from langgraph.types import interrupt
 
-    from ptc_agent.agent.state import DeltaAgentState
+    from harness.agent.state import DeltaAgentState
 
     saver = AsyncPostgresSaver(test_db_pool)
 
@@ -390,9 +390,10 @@ async def _card_then_send(
     if send_took_a_step:
         await _step(graph, thread, send)
     else:
-        # A stop's teardown writes its flush on top, with no run's stamp.
+        # A stop's teardown writes its flush on top, with no run's stamp,
+        # and leaves the message channels out of it (``teardown``).
         await graph.aupdate_state(
-            {"configurable": {"thread_id": thread.id}}, {"messages": []}
+            {"configurable": {"thread_id": thread.id}}, {"structured_response": None}
         )
     await _end(thread, send, status)
     return job_id

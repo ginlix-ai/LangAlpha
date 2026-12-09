@@ -983,7 +983,7 @@ def cell_22_task_steer_vs_finish(st: Stack) -> tuple[bool, str]:
     ends delivered, resumed (a cause='resume' run reads it) or returned
     (with ``replay_facts.steering_returned``), exactly one of them.
 
-    Needs a real sandbox: a PTC turn in a running workspace launches the task.
+    Needs a real sandbox: a main-agent turn in a running workspace launches the task.
     Rep 1 steers mid-generation (the task's one model call is under way, so it
     misses it); rep 2 times the steer at rep 1's measured task duration.
     """

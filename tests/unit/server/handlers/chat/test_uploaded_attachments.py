@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from PIL import Image
 
-from ptc_agent.core.project_context import ProjectContext
+from harness.core.project_context import ProjectContext
 from src.server.handlers.chat.attachments import attach_request_files
 from src.server.models.chat import ChatRequest
 from src.server.models.chat_attachment import NATIVE_MAX_BYTES, MissingAttachment, TurnAttachments
@@ -533,7 +533,7 @@ async def test_a_relay_upload_starts_with_time_for_its_bytes_to_arrive():
 async def test_a_home_turn_in_a_cloud_stand_in_is_judged_by_the_stand_in_not_home():
     """Home is on ssh, which cannot pull a large file; the stand-in a Home turn
     runs in is on a cloud kind, which can. ``computer_takes_large`` reads the
-    row it is given, so ptc_run must hand it the workspace the turn runs in."""
+    row it is given, so agent_run must hand it the workspace the turn runs in."""
     from src.server.services import chat_attachments as svc
 
     rows = {

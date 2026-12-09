@@ -14,17 +14,17 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from langchain_core.messages import AIMessageChunk, ToolMessage
 
-from ptc_agent.agent.middleware.background_subagent import redis_stream
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent import redis_stream
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )
-from ptc_agent.agent.middleware.background_subagent.run_executor import (
+from harness.agent.middleware.background_subagent.run_executor import (
     _run_background_task,
 )
-from ptc_agent.agent.middleware.background_subagent.subagent import (
+from harness.agent.middleware.background_subagent.subagent import (
     arun_subagent_streaming,
 )
-from ptc_agent.agent.middleware.background_subagent.token_forwarder import (
+from harness.agent.middleware.background_subagent.token_forwarder import (
     _SubagentTokenForwarder,
 )
 from src.utils.stream_coalescing import HEARTBEAT_EVENT_TYPE

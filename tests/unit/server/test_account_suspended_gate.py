@@ -14,6 +14,7 @@ import pytest
 from fastapi import Depends, FastAPI, HTTPException, WebSocketException
 from fastapi.routing import APIRoute, APIWebSocketRoute
 
+from tests.unit.packs.deployment import runs
 from src.server.auth.jwt_bearer import AuthInfo, get_current_auth_info
 from src.server.dependencies.principal import ReadPrincipal, get_principal
 from src.server.services.account import ACCOUNT_SUSPENDED, Standing
@@ -123,6 +124,15 @@ NO_USER_CREDENTIAL = {
 }
 
 
+#: Of those, finance's, mounted only where finance runs.
+FINANCE_NO_USER_CREDENTIAL = {
+    ("GET", "/api/v1/sec-proxy/document"),
+    ("GET", "/api/v1/mcp/brokerages/{name}/icon"),
+    ("GET", "/api/v1/market-data/logos/{symbol}"),
+    ("GET", "/ws/v1/market-data/status"),
+}
+
+
 def _calls(dependant) -> set:
     found, stack = set(), [dependant]
     while stack:
@@ -160,6 +170,7 @@ def test_every_route_naming_a_user_passes_the_gate():
     assert opened == OPEN_TO_A_SUSPENDED_ACCOUNT
     assert ungated <= NO_USER_CREDENTIAL, "classify each new route above"
     # Every entry is a route, but the ones only some deployments mount.
+    finance_runs = runs("finance")
     assert NO_USER_CREDENTIAL - ungated <= {
         ("WS", "/ws/v1/market-data/aggregates/{market}"),
         ("GET", "/api/v1/setup/status"),
@@ -167,7 +178,7 @@ def test_every_route_naming_a_user_passes_the_gate():
         ("POST", "/api/v1/setup/keys/test"),
         ("PUT", "/api/v1/setup/sandbox"),
         ("POST", "/api/v1/setup/complete"),
-    }
+    } | (set() if finance_runs else FINANCE_NO_USER_CREDENTIAL)
 
 
 def test_the_market_data_socket_authenticates_through_the_gated_helper():
@@ -476,7 +487,7 @@ def _cost_app() -> FastAPI:
     from src.server.services.account import require_policy
 
     app = FastAPI()
-    # As the app installs it (``app/setup.py``).
+    # As the app installs it (``app/middleware.py``).
     app.add_middleware(MembershipReadScope)
 
     @app.get("/reads-nothing")

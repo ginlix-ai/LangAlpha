@@ -4,11 +4,11 @@
  * patches its fields) and a card approved in advance (`preapprovedCards.ts`,
  * which has no other source).
  */
-import type { PTCAgentProposalState } from '@/types/chat';
+import type { AnalystProposalState } from '@/types/chat';
 import { parseRunModel } from './runModel';
 
 export type DispatchResultFields = Pick<
-  PTCAgentProposalState,
+  AnalystProposalState,
   'thread_id' | 'workspace_id' | 'run_id' | 'steer_id' | 'runs_on' | 'report_back' | 'dispatch_failed' | 'dispatch_unknown'
 >;
 

@@ -21,6 +21,7 @@ RENAMED_SETTINGS: dict[str, str] = {
     "EGRESS_RELAY_LOOPBACK_URL": "SERVER_LOOPBACK_URL",
     "EGRESS_RELAY_BASE_URL": "SERVER_SANDBOX_URL",
     "PUBLIC_API_BASE_URL": "LANGALPHA_DATA_SANDBOX_URL",
+    "PTC_CONFIG_FILE": "LANGALPHA_CONFIG_FILE",
 }
 
 #: Former names whose blank was a value, not unset: a blank GINLIX_DATA_SEC_ENABLED
@@ -46,6 +47,12 @@ def _refuse_renamed(renamed: dict[str, str], blank_is_a_value: frozenset[str] = 
 
 
 _refuse_renamed(RENAMED_SETTINGS)
+
+
+def refuse_former_names(name: str) -> None:
+    """Fail on a former name of the setting *name* that is still set, for a
+    reader of *name* that runs after this module was first imported."""
+    _refuse_renamed({former: new for former, new in RENAMED_SETTINGS.items() if new == name})
 
 
 class UrlSource(NamedTuple):
@@ -240,7 +247,8 @@ AUTOMATION_WEBHOOK_SECRET: str = os.getenv("AUTOMATION_WEBHOOK_SECRET", "")
 # Base URL of a channel gateway's API, path prefix included. Set together with
 # INTERNAL_SERVICE_TOKEN, it gives the agent send_message and
 # list_message_targets, which deliver to the messaging channels connected to
-# the user's account. Unset, neither tool exists.
+# the user's account, and passes `la <app>` commands (`la slack`) on to it.
+# Unset, neither tool exists and `la <app>` is refused.
 CHANNEL_GATEWAY_URL: str = _url("CHANNEL_GATEWAY_URL").rstrip("/")
 
 # Apple Push Notification service, for the iOS app. Push is on only when the

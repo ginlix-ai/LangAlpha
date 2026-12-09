@@ -15,10 +15,11 @@ import posixpath
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers import ssh as ssh_provider
-from ptc_agent.core.sandbox.providers._ssh_bootstrap import STATE_DIR
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers import ssh as ssh_provider
+from harness.core.sandbox.providers._ssh_bootstrap import STATE_DIR
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from src.config.product import get_product
 from src.server.database.computer import get_computers_for_user
 from src.server.database.ssh_tunnels import get_user_tunnel, renew_tunnel
 from src.server.models.computer import (
@@ -27,7 +28,7 @@ from src.server.models.computer import (
     ComputerSSHPinnedTarget,
     normal_root_dir,
 )
-from src.server.services.computer_errors import ComputerRepairRefused
+from src.server.contracts.computer_errors import ComputerRepairRefused
 from src.server.services.persistence.transfer import DEFERRED_MARKER, SYNC_MARKER_NAME
 from src.server.services.spec_change import SPEC_CHANGE_IN_PROGRESS, spec_change_from_row
 from src.server.services.ssh_computers import (
@@ -301,7 +302,7 @@ async def check_new_root(
         # Every computer's own folder is in there, and its removal deletes it.
         raise ComputerRepairRefused(
             "root_dir",
-            f"{root} is inside or around {state}, where LangAlpha keeps each "
+            f"{root} is inside or around {state}, where {get_product().name} keeps each "
             "computer's own files. Choose a folder outside it.",
             status=422,
         )

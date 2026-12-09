@@ -1,0 +1,36 @@
+# The LangAlpha base: the backend and the web app with their Services, and
+# nothing that exposes them outside the cluster. Routing, the SSH tunnel
+# gateway and a throwaway database are components an overlay opts into
+# (../components). An overlay changes this base through its own
+# kustomization; see ../examples/production.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - backend.yaml
+  - web.yaml
+
+labels:
+  - pairs:
+      app.kubernetes.io/name: langalpha
+      app.kubernetes.io/part-of: langalpha
+    # Selectors are written in each resource, so an overlay that adds labels
+    # never changes a selector, which Kubernetes refuses on a live Deployment.
+    includeSelectors: false
+
+# Non-secret settings every backend process reads as environment variables.
+# An overlay changes one with a configMapGenerator of the same name and
+# behavior: merge. Secrets come from the Secret langalpha-env, which the
+# operator creates (README.md, "2. Create the namespace and the Secret").
+configMapGenerator:
+  - name: langalpha-settings
+    envs:
+      - settings.env
+  # The APP_ENV=production overlays the backend layers over the config.yaml
+  # and agent_config.yaml baked into its image. Empty here; an overlay
+  # replaces them with behavior: replace. A change rolls the pods, since the
+  # generated name carries a hash of the content.
+  - name: langalpha-config-files
+    files:
+      - config/agent_config.production.yaml
+      - config/config.production.yaml

@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useEffectEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { GripVertical, Settings, MoreVertical, X, Copy, Paperclip } from 'lucide-react';
 import type { WidgetDefinition, WidgetInstance } from '../types';
-import { getWidgetContextSnapshot, useHasWidgetContextExporter } from './contextSnapshot';
+import { getWidgetContextSnapshot, useHasWidgetContextExporter } from '@/lib/chatContext/contextSnapshot';
 import { WidgetCardSlots } from './widgetCardSlots';
 import { MARGIN_Y, ROW_HEIGHT } from './gridConstants';
 import { ContextBus } from '@/lib/contextBus';

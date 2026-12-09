@@ -14,12 +14,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from langchain_core.messages import AIMessageChunk, HumanMessage, SystemMessage
 
-from ptc_agent.agent.middleware.compaction.summary_request import (
+from harness.agent.middleware.compaction.summary_request import (
     _COMPACTION_USER_NUDGE,
     build_summary_request as _build_summary_request,
 )
-from ptc_agent.agent.middleware.compaction.utils import count_tokens_tiktoken
-from ptc_agent.core.sandbox.livefs_mount import TranscriptReach
+from harness.agent.middleware.compaction.utils import count_tokens_tiktoken
+from harness.core.sandbox.livefs_mount import TranscriptReach
 from src.llms import maybe_disable_streaming
 
 
@@ -57,8 +57,8 @@ def _config(main):
     """A config whose summary model is resolved by name. ``main`` is the
     user's main model, the fallback, which is not tried when it is the
     summary model itself."""
-    from ptc_agent.config import AgentConfig, LLMConfig
-    from ptc_agent.config.core import (
+    from harness.config import AgentConfig, LLMConfig
+    from harness.config.core import (
         DaytonaConfig,
         FilesystemConfig,
         LoggingConfig,
@@ -87,7 +87,7 @@ def _offline_token_counter(monkeypatch):
     sockets, so a cold cache (CI runners) turns counting into a network
     error. These tests assert request shape, not token math — stub the
     encoder loader at its definition site so every caller stays offline."""
-    from ptc_agent.agent.middleware.compaction import utils as compaction_utils
+    from harness.agent.middleware.compaction import utils as compaction_utils
 
     fake = SimpleNamespace(encode=lambda text, **_: [0] * (len(text) // 4 + 1))
     monkeypatch.setattr(compaction_utils, "_get_tiktoken_encoder", lambda: fake)
@@ -126,11 +126,11 @@ class TestBuildSummaryRequest:
 
     def test_runtime_rows_are_not_rendered_as_the_user(self):
         """A turn anchor is dropped; a change row is relabelled as System."""
-        from ptc_agent.agent.middleware.runtime_context.durable import (
+        from harness.agent.middleware.runtime_context.durable import (
             DurableUpdate,
             build_update_message,
         )
-        from ptc_agent.agent.middleware.runtime_context.turn import TURN_ROW_KIND
+        from harness.agent.middleware.runtime_context.turn import TURN_ROW_KIND
 
         anchor = build_update_message(
             DurableUpdate(kind=TURN_ROW_KIND, schema_version=1, text="9:18 PM EDT, Saturday")
@@ -152,7 +152,7 @@ class TestBuildSummaryRequest:
     def test_orchestrator_rows_are_not_rendered_as_the_user(self):
         """The steering trigger is dropped, so the summary never reports an
         instruction still to come; a task notice is relabelled as System."""
-        from ptc_agent.agent.transcript.classify import ORCHESTRATOR_SOURCE, STEERING_TRIGGER
+        from harness.agent.transcript.classify import ORCHESTRATOR_SOURCE, STEERING_TRIGGER
 
         def orchestrator(content: str) -> HumanMessage:
             return HumanMessage(
@@ -225,9 +225,9 @@ class TestTranscriptMarkers:
         ]
 
     def test_turns_are_numbered_over_the_full_checkpoint(self):
-        from ptc_agent.agent.middleware.compaction.utils import build_summary_message
-        from ptc_agent.agent.transcript import TranscriptTarget, Window
-        from ptc_agent.agent.transcript.pointer import SummarySpan, TranscriptTurns
+        from harness.agent.middleware.compaction.utils import build_summary_message
+        from harness.agent.transcript import TranscriptTarget, Window
+        from harness.agent.transcript.pointer import SummarySpan, TranscriptTurns
 
         raw = self._raw(5)
         target = TranscriptTarget("abcd1234-0000")
@@ -251,8 +251,8 @@ class TestTranscriptMarkers:
         assert "(turn-0007.jsonl)" in system.content
 
     def test_a_subagent_cites_its_own_runs(self):
-        from ptc_agent.agent.transcript import TranscriptTarget, Window
-        from ptc_agent.agent.transcript.pointer import TranscriptTurns
+        from harness.agent.transcript import TranscriptTarget, Window
+        from harness.agent.transcript.pointer import TranscriptTurns
 
         raw = self._raw(2)
         target = TranscriptTarget.for_agent("abcd1234-0000", "task:t1")
@@ -274,7 +274,7 @@ class TestTranscriptMarkers:
 async def test_compact_messages_calls_llm_with_system_message(monkeypatch):
     """Manual /compact path (compact_messages) must frame the prompt the same
     way so Codex OAuth works end-to-end."""
-    from ptc_agent.agent.middleware.compaction import compact as compact_module
+    from harness.agent.middleware.compaction import compact as compact_module
 
     fake_llm = _summary_model()
 
@@ -314,8 +314,8 @@ async def test_chained_compaction_anchors_and_reconstructs_safely(monkeypatch):
     reconstruct a summary immediately followed by an orphaned tool_result."""
     from langchain_core.messages import AIMessage, ToolMessage
 
-    from ptc_agent.agent.middleware.compaction import compact as compact_module
-    from ptc_agent.agent.middleware.compaction.utils import get_effective_messages
+    from harness.agent.middleware.compaction import compact as compact_module
+    from harness.agent.middleware.compaction.utils import get_effective_messages
 
     fake_llm = _summary_model()
     monkeypatch.setattr(compact_module, "create_llm", lambda model_name, **_: fake_llm)
@@ -367,7 +367,7 @@ async def test_compact_messages_summarizes_the_offload_view(monkeypatch):
     summary model cut, pointing at its transcript file."""
     from langchain_core.messages import AIMessage, ToolMessage
 
-    from ptc_agent.agent.middleware.compaction import compact as compact_module
+    from harness.agent.middleware.compaction import compact as compact_module
 
     fake_llm = _summary_model()
     monkeypatch.setattr(compact_module, "create_llm", lambda model_name, **_: fake_llm)
@@ -444,7 +444,7 @@ class TestCompactMessagesNeverStoresAnError:
 
     @pytest.mark.asyncio
     async def test_llm_failure_ends_in_a_server_summary(self, monkeypatch):
-        from ptc_agent.agent.middleware.compaction import compact as compact_module
+        from harness.agent.middleware.compaction import compact as compact_module
 
         fake_llm = _summary_model(error=RuntimeError("boom"))
         self._patch(monkeypatch, compact_module, fake_llm)
@@ -453,7 +453,7 @@ class TestCompactMessagesNeverStoresAnError:
 
     @pytest.mark.asyncio
     async def test_empty_summary_ends_in_a_server_summary(self, monkeypatch):
-        from ptc_agent.agent.middleware.compaction import compact as compact_module
+        from harness.agent.middleware.compaction import compact as compact_module
 
         fake_llm = _summary_model("")
         self._patch(monkeypatch, compact_module, fake_llm)
@@ -463,7 +463,7 @@ class TestCompactMessagesNeverStoresAnError:
     @pytest.mark.asyncio
     async def test_a_hung_call_ends_in_a_server_summary_within_the_budget(self, monkeypatch):
 
-        from ptc_agent.agent.middleware.compaction import compact as compact_module
+        from harness.agent.middleware.compaction import compact as compact_module
 
         cancelled: list[bool] = []
         fake_llm = MagicMock()
@@ -482,8 +482,8 @@ class TestCompactMessagesNeverStoresAnError:
         # a slow save leaves the summary less time, not the turn more wait.
         import asyncio
 
-        from ptc_agent.agent.middleware.compaction import compact as compact_module
-        from ptc_agent.agent.middleware.compaction.summarize import Summary
+        from harness.agent.middleware.compaction import compact as compact_module
+        from harness.agent.middleware.compaction.summarize import Summary
 
         async def _slow_save(*args, **kwargs):
             await asyncio.sleep(0.05)
@@ -511,9 +511,9 @@ class TestCompactWindowClose:
     persists a naked start, which keeps the compaction window open."""
 
     def _make_middleware(self, monkeypatch, error=None):
-        from ptc_agent.agent.middleware.compaction import compact as compact_mod
-        from ptc_agent.agent.middleware.compaction.compact import Summarizer
-        from ptc_agent.agent.middleware.compaction.middleware import (
+        from harness.agent.middleware.compaction import compact as compact_mod
+        from harness.agent.middleware.compaction.compact import Summarizer
+        from harness.agent.middleware.compaction.middleware import (
             CompactionMiddleware,
         )
 
@@ -581,7 +581,7 @@ class TestCompactWindowClose:
         """A hung summarize self-terminates on the compaction budget, so the
         window closes and the admission guard is released."""
 
-        from ptc_agent.agent.middleware.compaction import compact as compact_mod
+        from harness.agent.middleware.compaction import compact as compact_mod
 
         mw, signals = self._make_middleware(monkeypatch)
         cancelled: list[bool] = []
@@ -611,9 +611,9 @@ class TestSummaryFallback:
         ],
     )
     async def test_the_next_model_tried(self, monkeypatch, agent, expected):
-        from ptc_agent.agent.middleware.compaction import compact as compact_mod
-        from ptc_agent.agent.middleware.compaction.compact import Summarizer
-        from ptc_agent.agent.middleware.compaction.middleware import (
+        from harness.agent.middleware.compaction import compact as compact_mod
+        from harness.agent.middleware.compaction.compact import Summarizer
+        from harness.agent.middleware.compaction.middleware import (
             CompactionMiddleware,
         )
 
@@ -694,9 +694,9 @@ class TestServerSummaryAfterAnEarlierSummary:
     def test_a_turn_cut_by_the_earlier_summary_keeps_its_own_reply(self):
         from langchain_core.messages import AIMessage
 
-        from ptc_agent.agent.middleware.compaction.summarize import server_summary
-        from ptc_agent.agent.middleware.compaction.utils import build_summary_message
-        from ptc_agent.agent.transcript import Window
+        from harness.agent.middleware.compaction.summarize import server_summary
+        from harness.agent.middleware.compaction.utils import build_summary_message
+        from harness.agent.transcript import Window
 
         raw = [
             HumanMessage(content="first request", id="h1"),
@@ -722,9 +722,9 @@ class TestServerSummaryAfterAnEarlierSummary:
         turn block keeps it as well as the sender's own words."""
         from langchain_core.messages import AIMessage
 
-        from ptc_agent.agent.middleware.compaction.summarize import server_summary
-        from ptc_agent.agent.transcript import Window
-        from ptc_agent.agent.transcript.steer_text import STEERS_AT, SteerSender, steer_text
+        from harness.agent.middleware.compaction.summarize import server_summary
+        from harness.agent.transcript import Window
+        from harness.agent.transcript.steer_text import STEERS_AT, SteerSender, steer_text
 
         report = "Task-1 found revenue up 12%."
         sent = steer_text([(SteerSender("user"), ["Also chart it."])])
@@ -769,9 +769,9 @@ class TestServerSummaryAfterAnEarlierSummary:
         words no member is recorded as writing is escaped."""
         from langchain_core.messages import AIMessage
 
-        from ptc_agent.agent.middleware.compaction.summarize import server_summary
-        from ptc_agent.agent.transcript import Window
-        from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY
+        from harness.agent.middleware.compaction.summarize import server_summary
+        from harness.agent.transcript import Window
+        from harness.agent.transcript.sender import MEMBER_SENDER_KEY
 
         ana = {"user_id": "u-1", "name": "Ana (1a2b3c)"}
         bo = {"user_id": "u-2", "name": "Bo (4d5e6f)"}
@@ -809,8 +809,8 @@ class TestServerSummaryAfterAnEarlierSummary:
     def test_a_server_summary_keeps_its_tags_on_a_shared_call(self):
         from langchain_core.messages import HumanMessage
 
-        from ptc_agent.agent.middleware.compaction.utils import build_summary_message
-        from ptc_agent.agent.transcript.sender import name_senders
+        from harness.agent.middleware.compaction.utils import build_summary_message
+        from harness.agent.transcript.sender import name_senders
 
         text = "Request from <sender>Ana (1a2b3c)</sender>: analyse AAPL"
         server = build_summary_message(text, None, 3, source="server")
@@ -830,8 +830,8 @@ class TestServerSummaryPlan:
     def _summary(plan):
         from langchain_core.messages import AIMessage
 
-        from ptc_agent.agent.middleware.compaction.summarize import server_summary
-        from ptc_agent.agent.transcript import Window
+        from harness.agent.middleware.compaction.summarize import server_summary
+        from harness.agent.transcript import Window
 
         raw = [HumanMessage(content="analyse AAPL", id="h1"), AIMessage(content="done", id="a1")]
         return server_summary(raw, raw_messages=raw, turns=None, window=Window(), plan=plan).text
@@ -848,9 +848,9 @@ class TestServerSummaryPlan:
         """The plan it held may since have finished; only the current one is stated."""
         from langchain_core.messages import AIMessage
 
-        from ptc_agent.agent.middleware.compaction.summarize import server_summary
-        from ptc_agent.agent.middleware.compaction.utils import build_summary_message
-        from ptc_agent.agent.transcript import Window
+        from harness.agent.middleware.compaction.summarize import server_summary
+        from harness.agent.middleware.compaction.utils import build_summary_message
+        from harness.agent.transcript import Window
 
         earlier = build_summary_message(
             "Lead.\n\n## Turn 1\nRequest: analyse AAPL\n\n## Plan\n- [in_progress] Pull prices",
@@ -866,9 +866,9 @@ class TestServerSummaryPlan:
     def test_a_reply_ending_on_a_plan_heading_of_its_own_is_kept(self):
         from langchain_core.messages import AIMessage
 
-        from ptc_agent.agent.middleware.compaction.summarize import server_summary
-        from ptc_agent.agent.middleware.compaction.utils import build_summary_message
-        from ptc_agent.agent.transcript import Window
+        from harness.agent.middleware.compaction.summarize import server_summary
+        from harness.agent.middleware.compaction.utils import build_summary_message
+        from harness.agent.transcript import Window
 
         reply = "Last reply: Use these steps:\n\n## Plan\n1. Fetch prices\n2. Compare margins"
         earlier = build_summary_message(f"Lead.\n\n## Turn 1\nRequest: analyse AAPL\n{reply}", None, source="server")
@@ -894,8 +894,8 @@ class TestServerSummaryLead:
         ]
 
     def test_the_given_lead_opens_the_digest(self):
-        from ptc_agent.agent.middleware.compaction.summarize import PROVIDER_LEAD, server_summary
-        from ptc_agent.agent.transcript import Window
+        from harness.agent.middleware.compaction.summarize import PROVIDER_LEAD, server_summary
+        from harness.agent.transcript import Window
 
         raw = self._raw()
         default = server_summary(raw, raw_messages=raw, turns=None, window=Window()).text
@@ -909,9 +909,9 @@ class TestServerSummaryLead:
 
     def test_an_opaque_earlier_summary_is_read_like_a_server_one(self):
         """Its text is a digest too, so its lead is not repeated."""
-        from ptc_agent.agent.middleware.compaction.summarize import PROVIDER_LEAD, server_summary
-        from ptc_agent.agent.middleware.compaction.utils import build_summary_message
-        from ptc_agent.agent.transcript import Window
+        from harness.agent.middleware.compaction.summarize import PROVIDER_LEAD, server_summary
+        from harness.agent.middleware.compaction.utils import build_summary_message
+        from harness.agent.transcript import Window
 
         raw = self._raw()
         earlier = build_summary_message(
@@ -935,9 +935,9 @@ class TestServerSummaryLead:
 
     def test_a_readable_provider_summary_keeps_its_opening(self):
         """A Claude block's summary is the model's own, read from its start."""
-        from ptc_agent.agent.middleware.compaction.summarize import server_summary
-        from ptc_agent.agent.middleware.compaction.utils import build_summary_message
-        from ptc_agent.agent.transcript import Window
+        from harness.agent.middleware.compaction.summarize import server_summary
+        from harness.agent.middleware.compaction.utils import build_summary_message
+        from harness.agent.transcript import Window
 
         raw = self._raw()
         earlier = build_summary_message(
@@ -957,12 +957,12 @@ class TestServerSummaryLead:
     def test_an_opaque_summary_its_model_wrote_out_keeps_its_opening(self):
         """Handed off at a model switch, its text is the model's summary, no
         longer a digest with a lead to drop."""
-        from ptc_agent.agent.middleware.compaction.summarize import PROVIDER_LEAD, server_summary
-        from ptc_agent.agent.middleware.compaction.utils import (
+        from harness.agent.middleware.compaction.summarize import PROVIDER_LEAD, server_summary
+        from harness.agent.middleware.compaction.utils import (
             build_summary_message,
             with_summary_text,
         )
-        from ptc_agent.agent.transcript import Window
+        from harness.agent.transcript import Window
 
         raw = self._raw()
         opaque = build_summary_message(
@@ -1006,7 +1006,7 @@ class TestTrimForSummary:
         return msgs
 
     def test_one_long_turn_keeps_its_request(self):
-        from ptc_agent.agent.middleware.compaction.summary_request import trim_for_summary
+        from harness.agent.middleware.compaction.summary_request import trim_for_summary
 
         msgs = self._turn(20)
         trimmed = trim_for_summary(msgs, 500, self._count)
@@ -1020,8 +1020,8 @@ class TestTrimForSummary:
         # code-heavy history would reach the summarizer whole past its limit.
         from langchain_core.messages import AIMessage
 
-        from ptc_agent.agent.middleware.compaction.summary_request import trim_for_summary
-        from ptc_agent.agent.middleware.compaction.utils import count_tokens_tiktoken
+        from harness.agent.middleware.compaction.summary_request import trim_for_summary
+        from harness.agent.middleware.compaction.utils import count_tokens_tiktoken
 
         msgs = [HumanMessage(content="build the model", id="req")]
         for i in range(10):
@@ -1037,8 +1037,8 @@ class TestTrimForSummary:
         # model's turns were trimmed away while they still fit.
         from langchain_core.messages import AIMessage
 
-        from ptc_agent.agent.middleware.compaction.summary_request import trim_for_summary
-        from ptc_agent.agent.middleware.compaction.utils import count_tokens_tiktoken
+        from harness.agent.middleware.compaction.summary_request import trim_for_summary
+        from harness.agent.middleware.compaction.utils import count_tokens_tiktoken
 
         msgs = [HumanMessage(content="build the model", id="req")]
         for i in range(10):
@@ -1053,8 +1053,8 @@ class TestTrimForSummary:
     def test_each_members_tag_counts(self):
         # The history renders a member's tag on each of their messages; a
         # shared thread of short messages would reach the reader past its limit.
-        from ptc_agent.agent.middleware.compaction.summary_request import trim_for_summary
-        from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY, named
+        from harness.agent.middleware.compaction.summary_request import trim_for_summary
+        from harness.agent.transcript.sender import MEMBER_SENDER_KEY, named
 
         tag = {MEMBER_SENDER_KEY: {"user_id": "u-1", "name": "A Member With A Long Name (1a2b3c)"}}
         msgs = [HumanMessage(content="ok", id=f"m{i}", additional_kwargs=tag) for i in range(20)]
@@ -1067,7 +1067,7 @@ class TestTrimForSummary:
         # Anthropic keeps each call as a tool_use block beside tool_calls.
         from langchain_core.messages import AIMessage
 
-        from ptc_agent.agent.middleware.compaction.utils import count_tokens_tiktoken
+        from harness.agent.middleware.compaction.utils import count_tokens_tiktoken
 
         args = {"content": "x" * 4_000}
         call = {"name": "Write", "id": "c1", "args": args}

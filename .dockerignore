@@ -27,6 +27,8 @@ dist/
 build/
 .mypy_cache/
 docs/
+# Sample packs, which run only where config.yaml names their root.
+examples/
 # Backend tests
 tests/
 libs/chartkit/tests/

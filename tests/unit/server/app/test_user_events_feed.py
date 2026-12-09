@@ -414,7 +414,7 @@ async def test_a_members_connection_passes_on_only_the_workspaces_it_reaches(
 ):
     from contextlib import asynccontextmanager
 
-    from src.server.services import thread_lifecycle_feed as tlf
+    from src.server.ports import thread_lifecycle_feed as tlf
     from src.server.services.shared_workspaces import feed
 
     org_channel = tlf.shared_events_channel("org-n")
@@ -475,7 +475,7 @@ async def test_a_connection_opened_with_no_shared_feed_takes_one_up_when_it_can(
     import asyncio
     from contextlib import asynccontextmanager
 
-    from src.server.services import thread_lifecycle_feed as tlf
+    from src.server.ports import thread_lifecycle_feed as tlf
     from src.server.services.shared_workspaces import feed
 
     asked = 0
@@ -529,7 +529,7 @@ async def test_a_connection_follows_its_account_to_another_organization(monkeypa
     import asyncio
     from contextlib import asynccontextmanager
 
-    from src.server.services import thread_lifecycle_feed as tlf
+    from src.server.ports import thread_lifecycle_feed as tlf
     from src.server.services.shared_workspaces import feed
 
     asked = 0

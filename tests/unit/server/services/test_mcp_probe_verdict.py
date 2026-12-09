@@ -412,7 +412,7 @@ async def test_a_write_refused_under_the_lock_fans_nothing_out(writes, bump):
 async def test_a_row_that_stops_answering_fans_the_bump_out(writes, bump):
     """The regression. The no-downgrade upsert keeps the tools, the status and
     the digest of a row that listed once and now 401s, so ``last_probe`` is the
-    only thing that moved, and a warm PTC session re-resolves its grants only
+    only thing that moved, and a warm agent session re-resolves its grants only
     when the config version does. The direct tool and its ``header_mcp`` grant
     otherwise outlive the verdict that retired them."""
     writes.replaced_verdict = "ok_authed"
@@ -483,7 +483,7 @@ async def test_a_row_cannot_overwrite_the_preflights_own_protocol_version(monkey
 
     from src.server.services import mcp_probe
     from src.server.services.mcp_oauth.tokens import PROTOCOL_VERSION
-    from src.server.utils.egress_guard import PinnedTarget
+    from src.utils.egress_guard import PinnedTarget
 
     sent: list[dict] = []
 
@@ -534,7 +534,7 @@ def _answering(monkeypatch, status: int, body: bytes, content_type: str) -> None
     import httpx2
 
     from src.server.services import mcp_probe
-    from src.server.utils.egress_guard import PinnedTarget
+    from src.utils.egress_guard import PinnedTarget
 
     async def _pin(url, **kwargs):
         return PinnedTarget(

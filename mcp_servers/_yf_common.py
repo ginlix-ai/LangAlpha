@@ -131,6 +131,26 @@ def format_datetime(value) -> str:
     return str(value)
 
 
+def income_statement(stock, quarterly: bool) -> pd.DataFrame:
+    """The stock's income statement, its top line always under "Total Revenue".
+
+    Yahoo stopped publishing ``TotalRevenue`` (late 2026) and carries the same
+    figure as ``OperatingRevenue``, so a period without the one takes the other.
+    Agent code indexes the row by the name the tool docstrings promise.
+    """
+    df = stock.quarterly_income_stmt if quarterly else stock.income_stmt
+    if df is None or df.empty or "Operating Revenue" not in df.index:
+        return df
+    operating = df.loc["Operating Revenue"]
+    if "Total Revenue" in df.index:
+        filled = df.loc["Total Revenue"].fillna(operating)
+    else:
+        filled = operating
+    df = df.copy()
+    df.loc["Total Revenue"] = filled
+    return df
+
+
 def serialize_records(df: pd.DataFrame) -> list[dict]:
     """DataFrame → list of dicts with snake_case keys, preserving row order."""
     if df is None or df.empty:

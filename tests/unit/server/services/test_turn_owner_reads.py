@@ -24,13 +24,13 @@ OWNER = "user-owner"
 
 @pytest.mark.asyncio
 async def test_the_inputs_bind_the_owners_connectors_and_carry_both_accounts():
-    view = MagicMock(trading_rule=None)
+    view = MagicMock(turn_profile=None)
     manager = MagicMock()
     manager.tool_view.return_value = view
     direct = AsyncMock(return_value=MagicMock(name="direct"))
     with (
         patch("src.server.services.workspace_manager.WorkspaceManager.get_instance", return_value=manager),
-        patch("src.server.services.workspace_layout.resolve_project_context", AsyncMock(return_value=None)),
+        patch("src.server.services.thread_agent.resolve_project_context", AsyncMock(return_value=None)),
         patch("src.server.services.egress.direct_tools.direct_tools_for_turn", direct),
     ):
         inputs = await AgentInputs.read(
@@ -77,7 +77,7 @@ async def test_a_threads_resolver_reads_the_routes_owner_for_the_workspace():
 
     resolve = AsyncMock(return_value="config")
     with (
-        patch("src.server.app.setup.agent_config", MagicMock()),
+        patch("src.server.runtime.agent_config", MagicMock()),
         patch("src.server.services.llm.config.resolve_llm_config", resolve),
     ):
         await thread_resolver(

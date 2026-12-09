@@ -261,7 +261,10 @@ export const queryKeys = {
     // What the thread's next call sends ahead of its messages, part by part,
     // read when the context panel opens.
     context:     (threadId: string) => [...queryKeys.threads.all, 'context', threadId],
-    // Batched dispatch-liveness read for a turn's PTC cards: their threads,
+    // What the thread has used and what it cost, read by the composer's bar
+    // and reread as each turn settles.
+    usage:       (threadId: string) => [...queryKeys.threads.all, 'usage', threadId],
+    // Batched dispatch-liveness read for a turn's hand-off cards: their threads,
     // the hand-offs' own runs, and the steers of those steered into a run
     // already going. The base key targets every id-set variant for
     // invalidation; the concrete key is stable on the SORTED id sets so
@@ -296,11 +299,6 @@ export const queryKeys = {
     userRead:  (key: string) => [...queryKeys.memory.user(), 'read', key],
     workspace: (wsId: string) => [...queryKeys.memory.all, 'workspace', wsId],
     workspaceRead: (wsId: string, key: string) => [...queryKeys.memory.workspace(wsId), 'read', key],
-  },
-  memo: {
-    all:  ['memo'],
-    list: () => [...queryKeys.memo.all, 'list'],
-    read: (key: string) => [...queryKeys.memo.all, 'read', key],
   },
   mcp: {
     all:       ['mcp'],
@@ -354,6 +352,10 @@ export const queryKeys = {
   brokerages: {
     all:  ['brokerages'],
     list: () => [...queryKeys.brokerages.all, 'list'],
+    // A server without the pack that keeps the list: no vendors, under a key
+    // of its own, so neither answer stands in for the other when the server's
+    // packs are read again.
+    none: () => [...queryKeys.brokerages.all, 'none'],
   },
   // Skills are per-user and mutable; the mode variant is what the slash menu
   // reads, the manage variant is the full list including disabled rows. A
@@ -512,7 +514,7 @@ export const queryKeys = {
     marketBrief: () => [...queryKeys.insights.all, 'market-brief'],
   },
   // The user's watchlists themselves (id, name), for picking one. What is on
-  // the default list is read under `['watchlistData']` (hooks/membershipQueries).
+  // the default list is read under `['watchlistData']` (packs/finance/hooks/membershipQueries).
   watchlists: {
     all:   ['watchlists'],
     list:  () => [...queryKeys.watchlists.all, 'list'],

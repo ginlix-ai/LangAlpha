@@ -24,7 +24,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     FilesystemConfig,
@@ -33,18 +33,20 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import mcp_setup
-from ptc_agent.core.sandbox.livefs_mount import MountOutcome
-from ptc_agent.core.sandbox.livefs_runtime.protocol import MountError
-from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
-from ptc_agent.core.sandbox.runtime import ExecResult, RuntimeState
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import mcp_setup
+from harness.core.sandbox.livefs_mount import MountOutcome
+from harness.core.sandbox.livefs_runtime.protocol import MountError
+from harness.core.sandbox.sandbox import Sandbox
+from harness.core.sandbox.runtime import ExecResult, RuntimeState
 from src.server.database.livefs_tokens import Served, TokenRow
 from src.server.services.computer_manager import ComputerBinding, ComputerManager
 from src.server.services.livefs import mount
 from src.server.services.livefs.tokens import KIND, MintedToken
 from src.server.services.livefs.tree import POINTS
 from src.server.services.platform_secret_sweep import PlatformSecretSweeper
+from tests.unit.sandbox_call_fakes import with_call_helpers
+from tests.unit.sandbox_call_fakes import FakeSandboxCalls
 
 ROOT = "/home/workspace"
 LAYOUT = SandboxLayout.for_root(ROOT)
@@ -178,7 +180,7 @@ class _Box:
         return {"ok": True}
 
 
-class _Sandbox:
+class _Sandbox(FakeSandboxCalls):
     """One worker's object for the shared sandbox."""
 
     mounts_livefs = True
@@ -192,8 +194,8 @@ class _Sandbox:
         self._box = box
         self.runtime = SimpleNamespace(exec_as_root=self._exec)
 
-    async def _runtime_call(self, func, *args, retry_policy):
-        return await func(*args)
+    async def _runtime_call(self, func, *args, retry_policy, **kwargs):
+        return await func(*args, **kwargs)
 
     async def _exec(self, command: str, timeout: int, env: dict | None = None):
         return SimpleNamespace(stdout=json.dumps(await self._box.exec(command)), stderr="")
@@ -551,7 +553,7 @@ async def test_a_scrub_restart_is_recorded_for_every_worker(rows):
     }
     with (
         patch(
-            "ptc_agent.core.sandbox.platform_secrets.converge_sandbox_platform_secrets",
+            "harness.core.sandbox.platform_secrets.converge_sandbox_platform_secrets",
             AsyncMock(side_effect=scrub),
         ),
         patch(
@@ -707,7 +709,10 @@ async def test_a_reconnect_that_boots_the_sandbox_marks_it_with_no_mount():
         def is_host_unavailable(self, exc):
             return False
 
-    sandbox = PTCSandbox(_config(), None)
+        def is_transition_in_progress(self, exc):
+            return False
+
+    sandbox = Sandbox(_config(), None)
     sandbox.provider = _Provider()
     sandbox.livefs = object()
 
@@ -747,7 +752,7 @@ async def test_a_reconnect_to_a_running_sandbox_reads_the_mount_off_its_one_exec
         def is_transient_error(self, exc):
             return False
 
-    sandbox = PTCSandbox(_config(), None)
+    sandbox = Sandbox(_config(), None)
     sandbox.provider = _Provider()
     handle = object()
     sandbox.livefs = handle
@@ -775,15 +780,15 @@ async def test_the_supervisor_start_asks_whether_the_mount_answers(stdout, answe
             raise ConnectionError("the exec dropped")
         return ExecResult(stdout=stdout, stderr="", exit_code=0)
 
-    async def runtime_call(func, *args, retry_policy):
+    async def runtime_call(func, *args, retry_policy, **_):
         return await func(*args)
 
-    sandbox = SimpleNamespace(
+    sandbox = with_call_helpers(SimpleNamespace(
         runtime=SimpleNamespace(exec=exec_),
         _runtime_call=runtime_call,
         _work_dir=ROOT,
         mounts_livefs=True,
-    )
+    ))
 
     assert await mcp_setup._start_internal_mcp_servers(sandbox) is answered
     assert len(commands) == 1 and "test -e /mnt/livefs/." in commands[0]

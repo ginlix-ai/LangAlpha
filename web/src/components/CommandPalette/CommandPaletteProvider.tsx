@@ -10,7 +10,7 @@ import { withCopy } from '@/i18n';
 // index.html's preload listener reports) closes again rather than taking the
 // app down with it, and the next open asks for the code afresh: a lazy
 // component keeps whatever its one load gave it, so a new one is made.
-const loadPalette = withCopy(() => import('./CommandPalette'), ['marketView', 'settings', 'setup']);
+const loadPalette = withCopy(() => import('./CommandPalette'), ['settings', 'setup', ...__PACK_COPY_PALETTE__]);
 interface PaletteProps {
   open: boolean;
   onClose: () => void;
@@ -33,7 +33,8 @@ function Unavailable({ open, onClose, onUnavailable }: PaletteProps) {
 export interface PaletteStart {
   /**
    * The kind's view, as if its prefix were typed after ⌘K: Backspace in the
-   * empty field widens it to everything.
+   * empty field widens it to everything. A kind no pack in this build adds
+   * opens everything.
    */
   kind: Kind;
 }
@@ -118,7 +119,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
       focusWithoutRing(returnToRef.current);
     }
   }, []);
-  const open = useCallback((start?: PaletteStart) => setOpen(true, start ? PREFIXES[start.kind] : ''), [setOpen]);
+  const open = useCallback((start?: PaletteStart) => setOpen(true, start ? (PREFIXES.get(start.kind) ?? '') : ''), [setOpen]);
   const close = useCallback(() => setOpen(false), [setOpen]);
   const preload = useCallback(() => void loadPalette().catch(() => {}), []);
   const returnFocus = useCallback(() => returnToRef.current, []);

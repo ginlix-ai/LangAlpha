@@ -12,8 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.mcp_registry import MCPRegistry, MCPServerConnector
+from harness.config.core import MCPServerConfig
+from harness.core.mcp_registry import MCPRegistry, MCPServerConnector
 
 pytestmark = pytest.mark.asyncio
 

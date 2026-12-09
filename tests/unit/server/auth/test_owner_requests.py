@@ -59,7 +59,7 @@ def test_the_owner_fallback_answers_only_the_app(oss, monkeypatch, path):
     for headers in ({}, {"X-LangAlpha-Owner": "guess"}, {"Host": "127.0.0.1"}):
         refused = client.get(path, headers=headers)
         assert refused.status_code == 401
-        assert refused.json() == {"detail": owner_requests.REFUSAL}
+        assert refused.json() == {"detail": owner_requests.refusal()}
 
 
 @pytest.mark.parametrize("path", ["/user", "/jwt", "/info"])

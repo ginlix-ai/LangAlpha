@@ -15,14 +15,15 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
 
-from ptc_agent.core.sandbox.providers import provider_class
-from ptc_agent.core.sandbox.providers.local import NoFreeRootFolder
-from ptc_agent.core.sandbox.providers.ssh_errors import (
+from harness.core.sandbox.providers import provider_class
+from harness.core.sandbox.providers.local import NoFreeRootFolder
+from harness.core.sandbox.providers.ssh_errors import (
     SSHConnectError,
     SSHFolderMarked,
     connect_failure,
 )
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from src.config.product import get_product
 from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services import activity, browser_settings
 from src.server.services.activity import Action
@@ -44,7 +45,6 @@ from src.server.database.computer import (
     removal_held,
     rename_computer as db_rename_computer,
     set_computer_files_backup,
-    update_computer_status,
 )
 from src.server.database.computer_names import ComputerNameTaken, name_taken
 from src.server.database.home_stand_in import read_stand_in, stand_in_needed
@@ -96,11 +96,8 @@ from src.server.services.computer_disk import (
     disk_from_row,
     storage_breakdown,
 )
-from src.server.services.computer_start_failure import (
-    record_start_failure,
-    start_failure_from_row,
-)
-from src.server.services.computer_errors import (
+from src.server.services.computer_start_failure import start_failure_from_row
+from src.server.contracts.computer_errors import (
     ComputerBusyError,
     ComputerRemovalRefused,
     ComputerRepairRefused,
@@ -136,7 +133,7 @@ from src.server.services.workspace_move import (
     move_error_detail,
     move_from_row,
 )
-from src.server.services.workspace_status_pubsub import (
+from src.server.ports.workspace_status_pubsub import (
     publish_computer_status_change,
     subscribe_to_computer_status,
 )
@@ -406,28 +403,20 @@ async def _reached_computer(
 async def _report_start_failure(computer_id: str, exc: Exception) -> None:
     """A background start behind 202 must publish failure or subscribers wait until timeout.
 
-    Settle any surviving claim before publishing so clients re-reading on error
-    see the settled row; the start's own revert normally owns this cleanup. The
-    failure is on the row before the frame goes out, which carries it too: the
-    start records its own as it reverts, and a claim settled here is recorded
-    here.
+    The start hands its claim back before it raises, with its failure in the
+    same write, so the row read here is settled and the frame carries the
+    failure it records. A start that never claimed the row recorded nothing,
+    and whatever the row holds is all there is to say.
     """
     recorded = None
     try:
         row = await get_computer(computer_id)
-        if row is not None and row.get("status") == "starting":
-            settled = await update_computer_status(
-                computer_id, "stopped", expected="starting"
-            )
-            if settled is not None:
-                await record_start_failure(computer_id, exc)
-            row = await get_computer(computer_id)
         failure = start_failure_from_row(row) if row is not None else None
         if failure is not None:
             recorded = failure.model_dump(mode="json")
     except Exception:
         logger.exception(
-            "Could not settle computer %s after a failed start", computer_id
+            "Could not read computer %s after a failed start", computer_id
         )
     extra: Dict[str, Any] = {"error": sandbox_failure_http(exc).detail}
     if recorded is not None:
@@ -821,7 +810,7 @@ async def remove_computer(
     delete_files: bool = Query(
         False,
         description=(
-            "On an ssh computer, also delete LangAlpha's files from its machine: "
+            f"On an ssh computer, also delete {get_product().name}'s files from its machine: "
             "the folders of the workspaces deleted with it, its folders in the root, "
             "and the runtime in ~/.langalpha when no other computer uses it"
         ),

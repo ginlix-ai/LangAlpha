@@ -9,7 +9,7 @@ that takes the row from view has the next send say it again.
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.comment_guidance import (
+from harness.agent.middleware.comment_guidance import (
     BASE,
     CHART,
     CHART_DRAWING,
@@ -18,13 +18,13 @@ from ptc_agent.agent.middleware.comment_guidance import (
     READING,
     CommentGuidanceMiddleware,
 )
-from ptc_agent.agent.middleware.compaction.summary_request import _summarizable
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.compaction.summary_request import _summarizable
+from harness.agent.middleware.runtime_context import (
     NON_CHANGE_ROW_KINDS,
     RUNTIME_UPDATE_KEY,
     runtime_update_from_message,
 )
-from ptc_agent.agent.middleware.runtime_context.turn import COMMENT_GUIDANCE_ROW_KIND
+from harness.agent.middleware.runtime_context.turn import COMMENT_GUIDANCE_ROW_KIND
 
 
 def _send(reading: str = "chat", *parts: str, text: str = "<file-comments>…</file-comments>") -> HumanMessage:
@@ -208,7 +208,7 @@ async def test_a_call_the_harness_made_is_no_answer():
     """A steering resume jumps past the model call that would read the steer
     it came with, and a plan close-out's stand-in reads nothing either: the
     send stays unread, so the next call still gets the row."""
-    from ptc_agent.agent.middleware.plan_close_out import CLOSE_OUT_KEY
+    from harness.agent.middleware.plan_close_out import CLOSE_OUT_KEY
 
     resumed = [_steer(_shown("file", "pictures")), _resume(), ToolMessage(content="resumed", tool_call_id="r1")]
     assert _text(await _row(*resumed)) == "\n".join([BASE, READING["file"], PICTURES])

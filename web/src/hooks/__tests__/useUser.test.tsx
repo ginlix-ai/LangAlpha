@@ -6,11 +6,11 @@ import { createTestQueryClient } from '../../test/utils';
 import { queryKeys } from '../../lib/queryKeys';
 import { waitFor } from '@testing-library/react';
 
-vi.mock('../../pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   getCurrentUser: vi.fn(),
 }));
 
-import { getCurrentUser } from '../../pages/Dashboard/utils/api';
+import { getCurrentUser } from '@/api/user';
 
 const mockGetCurrentUser = getCurrentUser as Mock;
 

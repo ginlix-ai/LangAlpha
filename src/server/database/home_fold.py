@@ -17,12 +17,14 @@ moves, because an unbound row's agent never had one.
 from __future__ import annotations
 
 import logging
-import re
-from itertools import count
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any
 
 from psycopg.rows import dict_row
-from psycopg.types.json import Jsonb
 
+import src.packs as packs
 from src.server.database.conversation.threads_write import (
     lock_thread_index,
     next_thread_index_sql,
@@ -33,8 +35,9 @@ from src.server.database.user_lock import lock_user_writes
 
 logger = logging.getLogger(__name__)
 
-# Every table keyed by a workspace either moves or stays, and a test reads the
-# schema for any it finds in neither, so a new one gets a decision.
+# Every table keyed by a workspace either moves or stays, here or in the
+# ``PackFold`` of the pack that owns it, and a test reads the schema for any it
+# finds in none of them, so a new one gets a decision.
 MOVES: dict[str, str] = {
     # Before the threads, in this order: a row continues its pinned thread
     # only where both live, so it moves with the thread wherever it was stored.
@@ -73,18 +76,6 @@ MOVES: dict[str, str] = {
         UPDATE metered_vendor_calls SET workspace_id = %(home)s
         WHERE workspace_id = %(former)s
     """,
-    # A layer whose id Home's chart already has was renamed first
-    # (``_rename_colliding_layers``), so both charts' layers land in Home. Only
-    # a legacy annotation that collides, which no read shows, is left on the
-    # retired row.
-    "chart_annotations": """
-        UPDATE chart_annotations a SET workspace_id = %(home)s
-        WHERE a.workspace_id = %(former)s AND NOT EXISTS (
-            SELECT 1 FROM chart_annotations h
-            WHERE h.workspace_id = %(home)s
-              AND h.chart_id = a.chart_id AND h.annotation_id = a.annotation_id
-        )
-    """,
     # A chart's record holds comments on Home's own chart, answered by Home's
     # threads, which move above; a Drive file's record is kept in its owner's
     # Home. One Home already has a record of was merged into it first
@@ -95,11 +86,6 @@ MOVES: dict[str, str] = {
         WHERE workspace_id = %(former)s AND kind IN ('chart', 'drive')
     """,
 }
-
-#: A layer id's longest (``chartkit.schema.LAYER_ID_PATTERN``), which a
-#: renamed one keeps to.
-_LAYER_ID_MAX = 48
-_LAYER_ID = re.compile(r"^[a-z0-9-]{1,48}$")
 
 _SANDBOX = "sandbox state, and a never-bound row has no sandbox"
 
@@ -114,7 +100,6 @@ STAYS: dict[str, str] = {
     "workspace_mcp_servers": "Home's own MCP selection wins",
     "workspace_mcp_tool_schemas": "cached for the MCP selection, where Home's wins",
     "workspace_vault_secrets": "Home's own secret selection wins",
-    "order_attempts": "a record of where it ran",
     "command_runs": "a command runs on the row's computer, and a never-bound row has none",
     "workspace_moves": "a record of the row's own moves, and a never-bound row has none",
     "user_skills": "nothing offers Home as a skill's workspace, so a former Home holds none",
@@ -126,6 +111,35 @@ STAYS: dict[str, str] = {
     "drive_versions": "a record of where the save was made; its thread is found by thread_id",
     "drive_memo_events": "a record of where the mark was changed; its thread is found by thread_id",
 }
+
+
+@dataclass(frozen=True)
+class PackFold:
+    """What one pack's tables do in the fold (``ServerPart.home_fold``).
+
+    ``prepare`` runs first for each former row, on the fold's cursor and with
+    its ``params`` (``home`` and ``former``), before the server merges the
+    records the two Homes share. ``moves`` are statements run with the same
+    params after the server's own moves, one per table, and ``stays`` names
+    each of the pack's tables left on the retired row with why.
+    """
+
+    moves: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    stays: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    prepare: Callable[[Any, Mapping[str, str]], Awaitable[None]] | None = None
+
+
+def running_folds() -> tuple[PackFold, ...]:
+    """The running packs' folds, in pack order: a pack that does not run
+    moves nothing, since its tables may not exist."""
+    return tuple(make() for _, make in packs.declared("home_fold").running)
+
+
+def pack_folds() -> tuple[tuple[str, PackFold], ...]:
+    """Every pack's fold on disk, running or not, by pack name: the tables
+    the packs account for, which are in the schema either way."""
+    return tuple((name, make()) for name, make in packs.declared("home_fold").all)
+
 
 _HAS_FORMER = """
     SELECT EXISTS (
@@ -154,7 +168,9 @@ async def fold_former_homes(user_id: str, home_id: str, conn=None) -> list[str]:
                 return []
 
         folded: list[str] = []
-        moved = dict.fromkeys(MOVES, 0)
+        folds = running_folds()
+        moves = {**MOVES, **{t: sql for fold in folds for t, sql in fold.moves.items()}}
+        moved = dict.fromkeys(moves, 0)
         async with owned.transaction(), owned.cursor(row_factory=dict_row) as cur:
             await lock_user_writes(cur, user_id)
             # Home's numbering, before any row lock: a thread started in Home
@@ -178,10 +194,11 @@ async def fold_former_homes(user_id: str, home_id: str, conn=None) -> list[str]:
                 if await workspace_has_live_runs(cur, former):
                     continue
                 params = {"home": home_id, "former": former}
-                renamed = await _rename_colliding_layers(cur, params)
-                await _rename_marked_layers(cur, params, renamed)
+                for fold in folds:
+                    if fold.prepare is not None:
+                        await fold.prepare(cur, params)
                 await _merge_colliding_records(cur, params)
-                for table, statement in MOVES.items():
+                for table, statement in moves.items():
                     await cur.execute(statement, params)
                     moved[table] += cur.rowcount
                 await cur.execute(_RETIRE, params)
@@ -192,97 +209,6 @@ async def fold_former_homes(user_id: str, home_id: str, conn=None) -> list[str]:
             f"[home_fold] user={user_id} folded {folded} into {home_id} (moved {moved})"
         )
     return folded
-
-
-def renamed_layer_id(layer_id: str, taken: set[str]) -> str:
-    """``layer_id`` with the first ``-<n>`` suffix (from 2) no id in ``taken``
-    has, cut to the layer id's length cap."""
-    for n in count(2):
-        suffix = f"-{n}"
-        candidate = layer_id[: _LAYER_ID_MAX - len(suffix)] + suffix
-        if candidate not in taken:
-            return candidate
-    raise AssertionError("unreachable")
-
-
-async def _rename_colliding_layers(
-    cur, params: dict[str, str]
-) -> dict[str, dict[str, str]]:
-    """Give each of the former row's layers whose id its chart in Home
-    already has a free id of its own (``renamed_layer_id``), in its row and
-    its payload, so the fold keeps both. Layer ids are the agent's own, and
-    every chart 117 converted holds ``earlier-annotations``, so two Homes'
-    charts often share one. Returns each chart's renames, old id to new."""
-    await cur.execute(
-        """
-        SELECT a.chart_id, a.annotation_id,
-               ARRAY(
-                   SELECT o.annotation_id FROM chart_annotations o
-                   WHERE o.chart_id = a.chart_id
-                     AND o.workspace_id IN (%(home)s, %(former)s)
-               ) AS taken
-        FROM chart_annotations a
-        JOIN chart_annotations h
-          ON h.workspace_id = %(home)s
-         AND h.chart_id = a.chart_id AND h.annotation_id = a.annotation_id
-        WHERE a.workspace_id = %(former)s
-        ORDER BY a.chart_id, a.annotation_id
-        """,
-        params,
-    )
-    taken_on: dict[str, set[str]] = {}
-    renamed: dict[str, dict[str, str]] = {}
-    for row in await cur.fetchall():
-        old = row["annotation_id"]
-        if not _LAYER_ID.match(old):
-            # A legacy annotation: no read shows it, so it stays put.
-            continue
-        taken = taken_on.setdefault(row["chart_id"], set(row["taken"]))
-        new = renamed_layer_id(old, taken)
-        taken.add(new)
-        renamed.setdefault(row["chart_id"], {})[old] = new
-        await cur.execute(
-            """
-            UPDATE chart_annotations
-            SET annotation_id = %(new)s::text,
-                payload = CASE WHEN payload ? 'id'
-                               THEN jsonb_set(payload, '{id}', to_jsonb(%(new)s::text))
-                               ELSE payload END
-            WHERE workspace_id = %(former)s AND chart_id = %(chart)s AND annotation_id = %(old)s
-            """,
-            {**params, "new": new, "old": old, "chart": row["chart_id"]},
-        )
-    return renamed
-
-
-async def _rename_marked_layers(
-    cur, params: dict[str, str], renamed: dict[str, dict[str, str]]
-) -> None:
-    """Point the element marks of comments on the former row's chart records
-    at their layers' new ids (``_rename_colliding_layers``). A mark names its
-    layer by id, so once the comment reaches Home the old id would find
-    Home's own layer of that id, or nothing. Only an element mark names a
-    layer; every other mark is kept as it was, in its place."""
-    for chart_id, ids in renamed.items():
-        await cur.execute(
-            """
-            UPDATE artifact_comments c
-            SET anchor = jsonb_set(c.anchor, '{marks}', (
-                SELECT jsonb_agg(
-                    CASE WHEN m->>'type' = 'element' AND %(ids)s::jsonb ? (m->>'layer')
-                         THEN jsonb_set(m, '{layer}', %(ids)s::jsonb -> (m->>'layer'))
-                         ELSE m END
-                    ORDER BY i)
-                FROM jsonb_array_elements(c.anchor->'marks') WITH ORDINALITY AS e(m, i)
-            ))
-            FROM share_links l
-            WHERE l.artifact_id = c.artifact_id
-              AND l.workspace_id = %(former)s AND l.kind = 'chart' AND l.path = %(chart)s
-              AND c.anchor->>'kind' = 'chart'
-              AND jsonb_typeof(c.anchor->'marks') = 'array'
-            """,
-            {**params, "chart": chart_id, "ids": Jsonb(ids)},
-        )
 
 
 async def _merge_colliding_records(cur, params: dict[str, str]) -> None:

@@ -278,7 +278,7 @@ describe('useChatMessages — foreground (visibility) reconnect', () => {
 
   // Regression: a brand-new chat sends its FIRST message while the route prop is
   // still '__default__' (it only flips to the real id on the first SSE event,
-  // which for a PTC turn can be 5–30s out during sandbox spin-up). The real
+  // which can be 5–30s out while a computer starts up). The real
   // server-assigned id is latched into threadIdRef by the Content-Location
   // callback BEFORE the first byte. If the user backgrounds the tab in that
   // window and returns, recovery must reconnect to the REAL thread — not bail

@@ -115,7 +115,7 @@ export function Discover({ scope = 'plugins' }: { scope?: DiscoverScope }) {
     if (isLoading || !error) return <ListSkeleton />;
     return (
       <ListError>
-        {t('plugins:discover.loadFailed')} {formatApiErrorDetail(error)}{' '}
+        {t('plugins:discover.loadFailed')} {formatApiErrorDetail(error, t)}{' '}
         <button type="button" onClick={() => void refetch()} className="underline underline-offset-2">
           {t('common.retry')}
         </button>

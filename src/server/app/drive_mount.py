@@ -15,15 +15,15 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from typing import Any, TypeVar
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ValidationError
 
-from ptc_agent.core.sandbox.livefs_mount import CallContext
-from ptc_agent.core.sandbox.livefs_runtime.drive_protocol import (
+from harness.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_runtime.drive_protocol import (
     ACTION_PREFIX,
     FEED_WAIT_S,
     PROCESS_HEADER,
@@ -33,15 +33,16 @@ from ptc_agent.core.sandbox.livefs_runtime.drive_protocol import (
     WireEntry,
     encode_frame,
 )
-from ptc_agent.core.sandbox.livefs_runtime.protocol import CALL_HEADER, PREFIX
+from harness.core.sandbox.livefs_runtime.protocol import CALL_HEADER, PREFIX
 from src.server.app.drive_http import byte_range, etag_of, receive
 from src.server.app.mount_calls import caller, mutation
 from src.server.database.computer import get_computer
 from src.server.models.drive import UploadIn, UploadSignIn
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.database.drive import aside
 from src.server.services.drive.errors import http_status
-from src.server.services.drive import Actor, DriveBusy, DriveError, Entry, Space, memo, uploads
+from src.server.services.drive import memo, uploads
+from src.server.services.drive.service import Actor, DriveBusy, DriveError, Entry, Space
 from src.server.services.livefs import drive_notices, outcomes
 from src.server.services.livefs.tokens import DRIVE, LivefsIdentity
 from src.server.services.persistence.transfer import kind_pulls_from_store
@@ -167,11 +168,12 @@ async def _mutation(
     that made it. A refusal is reported once: the daemon never resends."""
     process = request.headers.get(PROCESS_HEADER) or ""
     process = process if _PROCESS.fullmatch(process) else None
-    shown = drive_notices.shown(identity.root_dir, space_ref, path)
+    reach = await _reach(identity, space_ref)
+    shown = drive_notices.shown(identity.root_dir, reach.folder, path)
 
     async def run(call_id: str | None, context: CallContext | None) -> tuple[dict[str, Any], Any]:
-        space = await drive.open(identity.user_id, space_ref)
-        fields, response = await change(space, _actor(identity, context, call_id, process))
+        # Raised here, so the refusal is filed for the command as any is.
+        fields, response = await change(reach.space(), _actor(identity, context, call_id, process))
         return {"path": shown, **fields}, response
 
     def refusal(exc: Exception) -> tuple[dict[str, Any], Response] | None:
@@ -195,24 +197,49 @@ async def _mutation(
     )
 
 
+@dataclass(frozen=True)
+class _Reach:
+    """The space a change names, or the refusal of it, which the change
+    raises where its refusal is filed; and the folder its paths show under
+    on the computer either way."""
+
+    found: Space | Exception
+    folder: str
+
+    def space(self) -> Space:
+        if isinstance(self.found, Exception):
+            raise self.found
+        return self.found
+
+
+async def _reach(identity: LivefsIdentity, space_ref: str) -> _Reach:
+    """A space the user no longer reaches keeps the folder the daemon still
+    shows it under where they may know it (``folder_shown``), and is named
+    by its ref otherwise."""
+    try:
+        space = await drive.open(identity.user_id, space_ref)
+    except Exception as exc:  # noqa: BLE001 - raised again by ``space``, where a change's failure is filed
+        try:
+            folder = await drive.folder_shown(identity.user_id, space_ref) or space_ref
+        except Exception:  # noqa: BLE001 - a path's wording is never worth the refusal it is for
+            folder = space_ref
+        return _Reach(exc, folder)
+    return _Reach(space, space.folder)
+
+
 # --- reads -------------------------------------------------------------------
 
 
 @router.get("/spaces")
 async def list_spaces(identity: LivefsIdentity = Depends(_caller)) -> Any:
+    """Every space the user reaches, each by its id, which a team's rename
+    leaves as it is, and shown as its folder."""
     try:
-        if not await drive.enabled(identity.user_id):
-            raise DriveError("not_found", "The Drive is off")
+        await drive.require(identity.user_id)
         found = await drive.spaces(identity.user_id)
     except DriveError as exc:
         return _error(exc)
-    return {
-        "spaces": [
-            {"ref": s.kind, "name": s.kind, "id": s.space_id}
-            for s in found
-            if s.kind == "personal"
-        ]
-    }
+    return {"spaces": [{"ref": s.space_id, "name": s.folder} for s in found]}
 
 
 @router.get("/manifest")
@@ -351,9 +378,8 @@ async def changes(
 async def notices(request: Request, identity: LivefsIdentity = Depends(_caller)) -> Any:
     """The daemon's notices about saves the server never answered
     (``drive_notices``), filed under their calls, each once."""
-    if not await drive.enabled(identity.user_id):
-        return _error(DriveError("not_found", "No such space"))
     try:
+        await drive.require(identity.user_id)
         body = json.loads(await _json_body(request))
     except DriveError as exc:
         return _error(exc)
@@ -391,7 +417,7 @@ async def write(
             )
         fields: dict[str, Any] = {"size": saved.size}
         line = await memo.unchecked(
-            saved, drive_notices.shown(identity.root_dir, space, path), actor
+            saved, drive_notices.shown(identity.root_dir, sp.folder, path), actor, folder=sp.folder
         )
         if line is not None:
             fields["report"] = line
@@ -428,8 +454,8 @@ async def move(
         moved = renamed.entry
         removed = [renamed.ended_id] if renamed.ended_id else []
         answer = {"entry": _wire(moved), "removed": removed, "cursor": await drive.cursor(sp)}
-        shown_src = drive_notices.shown(identity.root_dir, space, src)
-        shown_dst = drive_notices.shown(identity.root_dir, space, dst)
+        shown_src = drive_notices.shown(identity.root_dir, sp.folder, src)
+        shown_dst = drive_notices.shown(identity.root_dir, sp.folder, dst)
         fields: dict[str, Any] = {"from": shown_src}
         lines = []
         if not renamed.carried:
@@ -437,8 +463,12 @@ async def move(
             # memo moved there went to the trash, and a save to a memo by
             # rename is a save to it, as a write is.
             if renamed.trashed_memo is not None:
-                lines.append(aside.moved_onto_memo(shown_src, shown_dst, renamed.trashed_memo))
-            line = await memo.unchecked(moved, shown_dst, actor)
+                lines.append(
+                    aside.moved_onto_memo(
+                        shown_src, shown_dst, renamed.trashed_memo, folder=sp.folder
+                    )
+                )
+            line = await memo.unchecked(moved, shown_dst, actor, folder=sp.folder)
             if line is not None:
                 lines.append(line)
         if lines:
@@ -550,7 +580,8 @@ async def begin_upload(
     filed = call_id if context is not None else None
     process = request.headers.get(PROCESS_HEADER) or ""
     process = process if _PROCESS.fullmatch(process) else None
-    shown = drive_notices.shown(identity.root_dir, space, path)
+    reach = await _reach(identity, space)
+    shown = drive_notices.shown(identity.root_dir, reach.folder, path)
     size = None
     try:
         body = _model(UploadIn, await _json_body(request), {
@@ -559,7 +590,7 @@ async def begin_upload(
             "if_none_match": (request.headers.get("if-none-match") or "").strip() == "*",
         })
         size = body.size
-        sp = await drive.open(identity.user_id, space)
+        sp = reach.space()
         actor = _actor(identity, context, call_id, process)
         out = await uploads.begin(
             sp,
@@ -580,7 +611,7 @@ async def begin_upload(
     if out["mode"] == "held":
         # Saved here, so this files what the upload's own end would have.
         outcome: dict[str, Any] = {"op": "write", "ok": True, "path": shown, "size": size}
-        line = await memo.unchecked(out["entry"], shown, actor)
+        line = await memo.unchecked(out["entry"], shown, actor, folder=sp.folder)
         if line is not None:
             outcome["report"] = line
         await _file(identity, filed, context, outcome)

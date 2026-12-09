@@ -16,7 +16,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from src.server.services.computer_errors import ProviderNotOffered, UnknownResourceTier
+from src.server.contracts.computer_errors import ProviderNotOffered, UnknownResourceTier
 from tests.conftest import create_test_app
 
 USER = "test-user-123"
@@ -47,7 +47,7 @@ def sandbox_config():
     Daytona by default with nothing else offered; a test that offers a kind
     sets ``offered_providers`` on what this yields.
     """
-    from ptc_agent.config.core import SandboxConfig
+    from harness.config.core import SandboxConfig
 
     config = SandboxConfig()
     with patch("src.server.app.computers._sandbox_config", return_value=config):
@@ -825,7 +825,7 @@ def ssh_computers_held():
 
 def _found(**overrides):
     """What a probe of the machine in ``_SSH_CREATE`` finds."""
-    from ptc_agent.core.sandbox.providers.ssh import SSHProbe
+    from harness.core.sandbox.providers.ssh import SSHProbe
 
     fields = {
         "host_key": _HOST_KEY,
@@ -1254,8 +1254,8 @@ async def test_an_ssh_failure_answers_alike_however_it_was_wrapped(
     nor a workspace's start other than its computer's."""
     from fastapi import HTTPException
 
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-    from ptc_agent.core.sandbox.runtime import SandboxTransientError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.runtime import SandboxTransientError
     from src.server.app.computers import _computer_action_errors
     from src.server.app.workspaces import _workspace_action_errors
 
@@ -2478,7 +2478,7 @@ async def test_a_refused_remove_is_409_with_the_code_the_client_words(
 ):
     """Read before the user is asked, so an approval is never spent on a
     removal the manager would refuse."""
-    from src.server.services.computer_errors import ComputerRemovalRefused
+    from src.server.contracts.computer_errors import ComputerRemovalRefused
 
     get_row, get_manager = _removing(computer, mock_computer_manager)
     mock_computer_manager.removal_refusal = AsyncMock(return_value=code)
@@ -2503,7 +2503,7 @@ async def test_a_remove_refused_after_the_gate_is_409_too(
 ):
     """The manager reads it again, decisively, and a change in between still
     answers as a refusal."""
-    from src.server.services.computer_errors import ComputerRemovalRefused
+    from src.server.contracts.computer_errors import ComputerRemovalRefused
 
     refusal = ComputerRemovalRefused(code)
     mock_computer_manager.remove_computer_with_workspaces.side_effect = refusal
@@ -2540,7 +2540,7 @@ async def test_a_remove_reaches_the_gate_before_the_manager_removes(
 async def test_a_remove_refused_partway_names_the_workspaces_already_deleted(
     client, computer, mock_computer_manager
 ):
-    from src.server.services.computer_errors import ComputerRemovalRefused
+    from src.server.contracts.computer_errors import ComputerRemovalRefused
 
     mock_computer_manager.remove_computer_with_workspaces.side_effect = (
         ComputerRemovalRefused("has_workspaces", deleted=["ws-a"])
@@ -2843,7 +2843,7 @@ async def test_a_stale_change_does_not_block_a_new_one(
 async def test_set_spec_refuses_before_accepting_in_the_outcome_shape(
     client, computer, mock_computer_manager, raised, code
 ):
-    from src.server.services.computer_errors import (
+    from src.server.contracts.computer_errors import (
         ComputerBusyError,
         MachineBusyError,
     )
@@ -3515,31 +3515,28 @@ async def _drain_start_tasks():
 
 
 @pytest.mark.asyncio
-async def test_a_failed_lazy_start_settles_the_row_and_publishes_the_reason(
+async def test_a_failed_lazy_start_publishes_the_reason(
     client, sample_computer_dict, mock_computer_manager
 ):
     """The 202 is a promise that something will be published. A start that
     raises is the one transition the row cannot describe on its own, so the
-    failure goes out on the machine's channel with its reason, and the claim is
-    handed back first so a client re-reading on 'error' sees 'stopped'."""
+    failure goes out on the machine's channel with its reason. The start
+    hands its own claim back before it raises; the route writes nothing."""
     stopped = sample_computer_dict(computer_id=COMPUTER_ID, status="stopped")
-    starting = sample_computer_dict(computer_id=COMPUTER_ID, status="starting")
     mock_computer_manager.start_computer = AsyncMock(
         side_effect=ValueError("provider https://user:synthetic-password@private.invalid/sandbox/private-id")
     )
     publish = AsyncMock()
-    status_write = AsyncMock()
 
     with (
         patch(
             "src.server.app.computers.get_computer",
-            AsyncMock(side_effect=[stopped, starting]),
+            AsyncMock(side_effect=[stopped, stopped]),
         ),
         patch(
             "src.server.app.computers._computer_manager",
             return_value=mock_computer_manager,
         ),
-        patch("src.server.app.computers.update_computer_status", status_write),
         patch("src.server.app.computers.publish_computer_status_change", publish),
     ):
         resp = await client.post(f"/api/v1/computers/{COMPUTER_ID}/start?lazy=true")
@@ -3547,40 +3544,11 @@ async def test_a_failed_lazy_start_settles_the_row_and_publishes_the_reason(
         assert resp.json()["detail"] == "Sandbox is not reachable: please retry in a moment"
         await _drain_start_tasks()
 
-    status_write.assert_awaited_once_with(COMPUTER_ID, "stopped", expected="starting")
     publish.assert_awaited_once_with(
         COMPUTER_ID,
         "error",
         extra={"error": "Sandbox is not reachable: please retry in a moment"},
     )
-
-
-@pytest.mark.asyncio
-async def test_a_claim_already_handed_back_is_not_written_again(
-    sample_computer_dict, mock_computer_manager
-):
-    """The claim's own revert usually wins the race, and a row that has moved
-    on belongs to whoever moved it."""
-    from src.server.app import computers
-
-    stopped = sample_computer_dict(computer_id=COMPUTER_ID, status="stopped")
-    mock_computer_manager.start_computer = AsyncMock(side_effect=RuntimeError("boom"))
-    publish = AsyncMock()
-    status_write = AsyncMock()
-
-    with (
-        patch("src.server.app.computers.get_computer", AsyncMock(return_value=stopped)),
-        patch.object(
-            computers, "_computer_manager", return_value=mock_computer_manager
-        ),
-        patch.object(computers, "update_computer_status", status_write),
-        patch.object(computers, "publish_computer_status_change", publish),
-    ):
-        computers.schedule_computer_start(COMPUTER_ID)
-        await _drain_start_tasks()
-
-    status_write.assert_not_awaited()
-    publish.assert_awaited_once_with(COMPUTER_ID, "error", extra={"error": "Sandbox is not reachable: please retry in a moment"})
 
 
 @pytest.mark.asyncio
@@ -3693,13 +3661,11 @@ async def test_lazy_start_preserves_capacity_denial(client, sample_computer_dict
         patch("src.server.app.computers.get_computer", AsyncMock(return_value=stopped)),
         patch("src.server.app.computers._computer_manager", return_value=mock_computer_manager),
         patch("src.server.app.computers.publish_computer_status_change", AsyncMock()),
-        patch("src.server.app.computers.update_computer_status", AsyncMock()) as update,
     ):
         response = await client.post(f"/api/v1/computers/{COMPUTER_ID}/start?lazy=true")
         await _drain_start_tasks()
     assert response.status_code == 429
     assert response.json()["detail"] == "capacity exhausted"
-    update.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

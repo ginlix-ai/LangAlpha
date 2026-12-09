@@ -9,13 +9,13 @@ starts it as a lazy start does.
 import logging
 from typing import Any, Dict, Optional, Tuple
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.database.computer import clear_computer_start_failure, get_computer
 from src.server.database.computer_root import move_computer_root, repoint_computer_machine
 from src.server.database.workspace_folders import workspace_folders_lock
 from src.server.models.computer import ComputerSSHReconnectTarget
-from src.server.services.computer_errors import ComputerRepairRefused
+from src.server.contracts.computer_errors import ComputerRepairRefused
 from src.server.services.ssh_computer_repair import (
     check_new_root,
     check_repairable,

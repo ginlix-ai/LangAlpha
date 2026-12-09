@@ -474,7 +474,7 @@ async def test_a_raw_non_finite_number_is_a_422_not_a_500(raw, loc):
     from httpx import ASGITransport, AsyncClient
 
     from src.server.app.artifacts import router
-    from src.server.app.setup import _request_validation_handler
+    from src.server.app.errors import _request_validation_handler
     from tests.conftest import create_test_app
 
     app = create_test_app(router)
@@ -546,7 +546,7 @@ async def test_a_422_quotes_back_only_the_start_of_a_long_text():
     from httpx import ASGITransport, AsyncClient
 
     from src.server.app.artifacts import router
-    from src.server.app.setup import _request_validation_handler
+    from src.server.app.errors import _request_validation_handler
     from tests.conftest import create_test_app
 
     app = create_test_app(router)
@@ -578,7 +578,7 @@ async def test_a_body_that_is_no_json_is_a_422_not_a_500(body):
     from httpx import ASGITransport, AsyncClient
 
     from src.server.app.artifacts import router
-    from src.server.app.setup import _request_validation_handler
+    from src.server.app.errors import _request_validation_handler
     from tests.conftest import create_test_app
 
     app = create_test_app(router)

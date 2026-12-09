@@ -16,7 +16,7 @@ import httpcore
 import httpx
 import pytest
 
-from ptc_agent.core.sandbox import mcp_client_runtime as m
+from harness.core.sandbox import mcp_client_runtime as m
 
 URL = "https://data.invalid/mcp"
 MODERN = {"mode": "modern", "version": m._MODERN_VERSIONS[0], "session_id": None}

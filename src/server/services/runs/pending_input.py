@@ -25,7 +25,7 @@ from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
 
 from src.server.contracts.status import is_user_stop
-from src.server.contracts.turn_kinds import WAKE_QUERY_TYPE
+from src.server.contracts.turn_kinds import KNOWN_QUERY_TYPES, WAKE_QUERY_TYPE
 from src.server.models.chat import ChatMessage, ChatRequest, ReportSource, ShownSend
 from src.server.models.workflow import RetryRequest
 
@@ -202,6 +202,16 @@ def _message_gone() -> HTTPException:
     )
 
 
+def _type_unknown() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "not_retryable",
+            "message": "The turn was posted by something this server no longer runs.",
+        },
+    )
+
+
 _REPORT_SOURCE = TypeAdapter(ReportSource)
 
 
@@ -213,6 +223,10 @@ def _stored_turn_fields(query: Mapping[str, Any]) -> dict[str, Any]:
     its record too, since the agent's guidance for them is decided from it on
     the turn's input (``stamp_send``) and a rerun without it reads the
     comments bare."""
+    # A pack no longer here wrote the row, and its turn cannot be written
+    # again under a type this server does not know.
+    if query.get("type") is not None and query["type"] not in KNOWN_QUERY_TYPES:
+        raise _type_unknown()
     metadata = query.get("metadata") or {}
     stored = metadata.get("report_source") or None
     try:

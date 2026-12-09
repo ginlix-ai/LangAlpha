@@ -7,28 +7,30 @@ shows the user what is in force. Three readers computing the set three ways is
 how the one-path-per-tool invariant would quietly stop holding.
 
 Precedence, highest first: the user's per-tool override, the row's
-``ptc_only`` preset, the group's default, and finally ``ptc``. The answer is then
-clamped to the group's ``allowed_bindings``: one outside that set is replaced
-by the group's default and reported as ``policy``, the source meaning nothing
-on the row could move it. A group that names a single path therefore holds
-every tool on it, whatever a map or a preset says, and the same clamp works
-in either direction rather than only keeping a tool off the JSON path.
+``computer_only`` preset, the group's default, and finally ``computer``. The
+answer is then clamped to the group's ``allowed_bindings``: one outside that
+set is replaced by the group's default and reported as ``policy``, the source
+meaning nothing on the row could move it. A group that names a single path
+therefore holds every tool on it, whatever a map or a preset says, and the
+same clamp works in either direction rather than only keeping a tool off the
+JSON path.
 
-Two clamps sit past the group's. An order tool binds ``direct`` at every
-vendor and in every mode, because one order has to be one interceptable event
-rather than a line inside an ``execute_code`` that can place any number. And at
-a vendor we curate, a tool no group names stays in the sandbox: the direct set
-at a brokerage is then exactly the curated set, so a tool the vendor shipped
-after we classified them is still reachable but cannot be bound past a policy
-that has never read it.
+Two clamps sit past the group's. A governed tool (a brokerage's order, under
+finance) binds ``direct`` at every member and in every mode, because one call
+has to be one interceptable event rather than a line inside an
+``execute_code`` that can make any number. And at a member a family curates,
+a tool no group names stays in the sandbox: the direct set there is then
+exactly the curated set, so a tool the vendor shipped after it was classified
+is still reachable but cannot be bound past a policy that has never read it.
+The groups, the governed tools and the curation are the running packs'
+(``connector_families``); with none running every tool binds by the row alone.
 
-Approval is a separate axis, not a rung. It rides on the order map rather than
-on the group, keyed by mode, and one rule answers it (``order_approval_map``):
-for live orders and staged instructions the user's trading permission decides
-and the row's per-mode switch (``order_approval``) can only add a question,
-while a simulated account asks only when its own switch does. Every catalog
-read joins the stored level onto the row, and ``inputs_from_row`` resolves it,
-once, beside the switches it governs.
+Approval is a separate axis, not a rung. It rides on the governed tools
+rather than on the group, keyed by the mode each acts in, and the running
+packs' approval scheme answers it (``ApprovalScheme``): the user's standing,
+which every catalog read adds to the row, bounds the row's per-mode
+switches (``order_approval``), and ``inputs_from_row`` resolves both, once.
+With no scheme no row carries a switch, and nothing is asked.
 
 The preset has one value. A null preset is not a second setting but the
 absence of one: each group's own default applies, which is what the row does
@@ -42,26 +44,18 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
-from src.server.services.brokerage_capabilities import (
+from src.server.contracts.tool_binding_words import read_bindings, read_preset
+from src.server.services import connector_families
+from src.server.services.connector_families import (
     ALL_BINDINGS,
     BINDINGS,
     Binding,
-    CapabilityGroup,
-    OrderMode,
-    OrderTool,
-    curates,
-    denied_tools,
-    group_for_tool,
-    is_always_denied,
-    order_tool,
-    tools_for,
+    Curated,
+    GovernedAction,
+    Group,
+    Level,
 )
-from src.server.services.egress import fold_tool_name, folded_contains
-from src.server.services.trading_permission import (
-    DEFAULT_TRADING_PERMISSION,
-    TradingPermission,
-    effective_permission,
-)
+from src.server.services.egress.naming import fold_tool_name, folded_contains
 
 __all__ = [
     "ALL_BINDINGS",
@@ -72,14 +66,14 @@ __all__ = [
     "BindingSource",
     "OrderPolicy",
     "PRESETS",
-    "PRESET_PTC_ONLY",
-    "REAL_MONEY_MODES",
+    "PRESET_COMPUTER_ONLY",
     "Resolved",
     "allowed_bindings",
     "inputs_from_row",
     "merge_overrides",
     "order_approval_map",
     "order_approval_refusal",
+    "order_approval_to_store",
     "order_payload",
     "order_policy",
     "resolve_plan",
@@ -88,13 +82,19 @@ __all__ = [
     "validate_overrides",
 ]
 
-# The one row-level preset a user can pick. ``ptc_only`` sends every tool
+# The one row-level preset a user can pick. ``computer_only`` sends every tool
 # through the sandbox regardless of what a map or a group default says. It does
 # not reach past the clamp: a group that allows one path keeps it.
-PRESET_PTC_ONLY = "ptc_only"
-PRESETS: frozenset[str] = frozenset({PRESET_PTC_ONLY})
+PRESET_COMPUTER_ONLY = "computer_only"
+PRESETS: frozenset[str] = frozenset({PRESET_COMPUTER_ONLY})
 
 BindingSource = Literal["policy", "override", "preset", "group", "default"]
+
+
+def _default_level() -> Level | None:
+    """The standing of a user with no stored one, None with no scheme."""
+    scheme = connector_families.approval_scheme()
+    return scheme.level_of(None) if scheme is not None else None
 
 
 @dataclass(frozen=True)
@@ -142,26 +142,27 @@ class BindingPlan:
     #: relay (``direct`` only).
     sandbox_excluded: frozenset[str] = frozenset()
     by_tool: Mapping[str, Resolved] = field(default_factory=dict)
-    #: The trading permission the approvals in ``by_tool`` were resolved under,
-    #: so the prompt that names the level reads the answer the stamps did.
-    trading: TradingPermission = DEFAULT_TRADING_PERMISSION
+    #: The standing the approvals in ``by_tool`` were resolved under (the
+    #: user's trading permission, under finance), so the prompt that names it
+    #: reads the answer the stamps did. None with no approval scheme.
+    trading: Level | None = field(default_factory=_default_level)
 
 
 @dataclass(frozen=True)
 class BindingInputs:
     """Everything a row contributes. Defaults are what an untouched row says.
 
-    ``overrides`` is the map exactly as stored and is what gets written back.
-    ``folded_overrides`` is the view the resolver reads, keyed the way every
+    ``overrides`` is the row's map in the code's words, keyed as the row keys
+    it. ``folded_overrides`` is the view the resolver reads, keyed the way every
     consumer of a plan compares names, so the binding reported for a tool is
     the binding the split and the relay act on whatever spelling the map used.
     """
 
     overrides: Mapping[str, str] = field(default_factory=dict)
     preset: str | None = None
-    #: One answer per order mode, already resolved under ``trading`` by
-    #: ``order_approval_map``; the default is an untouched row's under the
-    #: default permission.
+    #: One answer per approval mode, already resolved under ``trading`` by
+    #: the approval scheme; the default is an untouched row's under the
+    #: default standing, and empty with no scheme.
     order_approval: Mapping[str, bool] = field(
         default_factory=lambda: order_approval_map(None)
     )
@@ -171,11 +172,11 @@ class BindingInputs:
     #: direct path cannot exist for such a row however it or its group is
     #: configured.
     relayable: bool = True
-    #: The owner's trading permission, resolved from what the catalog read
-    #: joined on. Kept beside ``order_approval``, which is already resolved
-    #: under it, so a reader that names the level cannot pair it with another
-    #: read's switches.
-    trading: TradingPermission = DEFAULT_TRADING_PERMISSION
+    #: The owner's standing, resolved from what the catalog read added.
+    #: Kept beside ``order_approval``, which is already resolved under it, so
+    #: a reader that names the level cannot pair it with another read's
+    #: switches. None with no approval scheme.
+    trading: Level | None = field(default_factory=_default_level)
     folded_overrides: Mapping[str, str] = field(
         init=False, repr=False, compare=False, default_factory=dict
     )
@@ -190,20 +191,28 @@ class BindingInputs:
 
 
 def inputs_from_row(row: Mapping[str, object] | None) -> BindingInputs:
-    """A catalog row's contribution; an absent row is an untouched one."""
+    """A catalog row's contribution; an absent row is an untouched one.
+
+    The stored words are read through ``tool_binding_words`` here, not only
+    where the catalog reads a row, because the grant rewrite selects its own
+    columns and reaches the resolver through this function alone.
+    """
     if not row:
         return BindingInputs()
-    overrides = row.get("tool_binding") or {}
-    # The one place the joined level is judged, so every reader of it, the
-    # catalog echo included, reads the answer the switches were resolved
-    # under. A row read without the join carries neither column, and asks.
-    trading = effective_permission(
-        row.get("trading_level"), row.get("trading_agreement_version")
-    )
+    overrides = row.get("tool_binding")
+    # The one place the standing the read added is judged, so every reader
+    # of it, the catalog echo included, reads the answer the switches were
+    # resolved under.
+    scheme = connector_families.approval_scheme()
+    trading = scheme.level_of(row) if scheme is not None else None
     return BindingInputs(
-        overrides=dict(overrides) if isinstance(overrides, Mapping) else {},
-        preset=row.get("binding_preset") or None,  # type: ignore[arg-type]
-        order_approval=order_approval_map(row.get("order_approval"), trading),
+        overrides=read_bindings(overrides) if isinstance(overrides, Mapping) else {},
+        preset=read_preset(row.get("binding_preset")) or None,  # type: ignore[arg-type]
+        order_approval=(
+            scheme.approval_map(row.get("order_approval"), trading)
+            if scheme is not None
+            else {}
+        ),
         trading=trading,
         # ``http`` only: the relay dials streamable HTTP, so a legacy ``sse``
         # row keeps its sandbox discovery and never earns a grant, and a tool
@@ -212,117 +221,78 @@ def inputs_from_row(row: Mapping[str, object] | None) -> BindingInputs:
     )
 
 
-#: The modes the user's trading permission speaks for. Paper spends nothing,
-#: so its switch is the connection's alone at every level.
-REAL_MONEY_MODES = tuple(m.value for m in OrderMode if m is not OrderMode.PAPER)
+#: Stands for "the default standing" where a caller passes none, so an explicit
+#: argument, None included, reaches the scheme as given.
+_DEFAULT_LEVEL: object = object()
 
 
 def order_approval_map(
-    stored: object, trading: TradingPermission = DEFAULT_TRADING_PERMISSION
+    stored: object, trading: Level | None | object = _DEFAULT_LEVEL
 ) -> dict[str, bool]:
-    """A row's per-mode approval switches as they hold under the user's level.
-
-    For live orders and staged instructions the level answers first. One that
-    asks holds both on whatever the row stored, and one that skips approval
-    leaves them off unless the row asks for this connection. So a connection's
-    switch can add a question but never take one away: only the agreement
-    behind the level does that, and a ``false`` stored before the level
-    existed no longer lets an order through unasked. Paper asks only when its
-    own switch does.
-    """
-    overrides = order_approval_overrides(stored)
-    return {
-        mode: (trading.asks and mode in REAL_MONEY_MODES)
-        or overrides.get(mode, False)
-        for mode in (m.value for m in OrderMode)
-    }
+    """A row's per-mode approval switches as they hold under ``trading``
+    (by default, an unset standing): the scheme's answer, empty with none."""
+    scheme = connector_families.approval_scheme()
+    if scheme is None:
+        return {}
+    level = scheme.level_of(None) if trading is _DEFAULT_LEVEL else trading
+    return scheme.approval_map(stored, level)  # type: ignore[arg-type]
 
 
 def order_approval_refusal(
-    changes: Mapping[str, bool], trading: TradingPermission
+    changes: Mapping[str, bool], trading: Level | None
 ) -> str | None:
-    """Why a change to a row's approval switches cannot be stored, or None.
-
-    Turning a switch on is always allowed, since it can only add a question.
-    Turning live or staged off is refused while the level asks: taking a
-    question away from real money is the trading permission's to do, behind
-    its agreement.
-    """
-    if not trading.asks:
+    """Why a change to a row's approval switches cannot be stored under
+    ``trading``, or None; the scheme's words, which reach the user as sent."""
+    scheme = connector_families.approval_scheme()
+    if scheme is None:
         return None
-    unasked = sorted(
-        mode for mode, asks in changes.items() if mode in REAL_MONEY_MODES and not asks
-    )
-    if not unasked:
-        return None
-    return (
-        f"{', '.join(unasked)} orders ask under your trading permission; "
-        "change it in Settings to let them run without asking"
-    )
-
-
-def order_approval_overrides(stored: object) -> dict[str, bool]:
-    """The modes a row answers for itself, and nothing the rule fills in.
-
-    ``stored`` is whatever the column holds: the map, nothing at all, or the
-    single boolean rows carried before the modes were split apart, which reads
-    as the answer for live orders alone. This is what a write merges onto, so a
-    mode the row never set keeps following the level rather than a value
-    nobody chose.
-    """
-    if isinstance(stored, bool):
-        return {"live": stored}
-    if not isinstance(stored, Mapping):
-        return {}
-    return {
-        mode.value: bool(stored[mode.value])
-        for mode in OrderMode
-        if stored.get(mode.value) is not None
-    }
+    return scheme.refusal(changes, trading)  # type: ignore[arg-type]
 
 
 def order_approval_to_store(
     stored: object, changes: Mapping[str, bool]
 ) -> dict[str, bool]:
-    """The map a write stores once ``changes`` land on ``stored``.
+    """The map a write stores once ``changes`` land on ``stored``; nothing
+    with no scheme, which has no switch to keep."""
+    scheme = connector_families.approval_scheme()
+    if scheme is None:
+        return {}
+    return scheme.to_store(stored, changes)
 
-    A live or staged switch is kept only while it asks. Off is what the level
-    answers anyway, and a build from before the level reads a stored ``false``
-    as never asking, so a rollback, or the old build finishing its turns during
-    a deploy, would send those orders unasked.
-    """
-    merged = {
-        **order_approval_overrides(stored),
-        **{k: bool(v) for k, v in changes.items()},
-    }
-    return {
-        mode: asks
-        for mode, asks in merged.items()
-        if asks or mode not in REAL_MONEY_MODES
-    }
+
+def _lookups(
+    vendor: str | None, tool: str
+) -> tuple[Curated, Group | None, GovernedAction | None]:
+    """The member's curation, the tool's group in it and what it governs,
+    read once per question rather than once per clause."""
+    policy = connector_families.curated(vendor)
+    key = policy.group_of_tool(tool)
+    group = policy.groups.get(key) if key is not None else None
+    return policy, group, policy.governed_action(tool)
 
 
 def _allowed(
-    vendor: str | None,
-    group: CapabilityGroup | None,
-    entry: OrderTool | None,
+    policy: Curated,
+    group: Group | None,
+    entry: GovernedAction | None,
     *,
     relayable: bool,
 ) -> frozenset[Binding]:
     """The clamp, off lookups the caller has already made.
 
-    An unrelayable row answers ``ptc`` before anything else is consulted: there
-    is no address to dial, so no policy can put a tool on the direct path.
-    Past that an order tool answers ``direct`` and nothing else, and at a
-    curated vendor a tool no group names answers ``ptc`` and nothing else.
+    An unrelayable row answers ``computer`` before anything else is consulted:
+    there is no address to dial, so no policy can put a tool on the direct
+    path. Past that a governed tool answers ``direct`` and nothing else, and at
+    a curated member a tool no group names answers ``computer`` and nothing
+    else.
     """
     if not relayable:
-        return frozenset({"ptc"})
+        return frozenset({"computer"})
     if entry is not None:
         return frozenset({"direct"})
     if group is not None:
         return group.allowed_bindings
-    return frozenset({"ptc"}) if curates(vendor) else ALL_BINDINGS
+    return frozenset({"computer"}) if policy.curates() else ALL_BINDINGS
 
 
 def allowed_bindings(
@@ -334,23 +304,21 @@ def allowed_bindings(
     ask, so a stored map, a rejected PATCH and the options the page offers
     cannot disagree about what a tool is allowed to be.
     """
-    return _allowed(
-        vendor,
-        group_for_tool(vendor, tool),
-        order_tool(vendor, tool),
-        relayable=relayable,
-    )
+    policy, group, entry = _lookups(vendor, tool)
+    return _allowed(policy, group, entry, relayable=relayable)
 
 
 def _policy(
-    entry: OrderTool | None, order_approval: Mapping[str, bool]
+    entry: GovernedAction | None, order_approval: Mapping[str, bool]
 ) -> OrderPolicy | None:
     if entry is None:
         return None
-    # Indexed: every map here came out of ``order_approval_map``, which
-    # answers for each mode.
-    mode = entry.mode.value
-    return OrderPolicy(entry.action.value, mode, order_approval[mode])
+    # ``str``: a pack's action and mode may be its own string enums, and the
+    # stamp carries their plain words. A mode the map does not answer, which
+    # only a governed tool with no scheme behind it can have, asks: the
+    # failure mode of this reading is a call that stops for the user.
+    mode = str(entry.mode)
+    return OrderPolicy(str(entry.action), mode, order_approval.get(mode, True))
 
 
 def order_policy(
@@ -362,7 +330,7 @@ def order_policy(
     is the row's to say. The one place that question is answered, so the
     resolver, the per-call re-read and the tools endpoint cannot disagree.
     """
-    return _policy(order_tool(vendor, tool), order_approval)
+    return _policy(connector_families.governed_action(vendor, tool), order_approval)
 
 
 def order_payload(policy: OrderPolicy | None) -> dict[str, str] | None:
@@ -373,23 +341,22 @@ def order_payload(policy: OrderPolicy | None) -> dict[str, str] | None:
 
 
 def _ladder(
-    group: CapabilityGroup | None, tool: str, inputs: BindingInputs
+    group: Group | None, tool: str, inputs: BindingInputs
 ) -> tuple[Binding, BindingSource]:
     override = inputs.folded_overrides.get(fold_tool_name(tool))
     if override in BINDINGS:
         return override, "override"  # type: ignore[return-value]
-    if inputs.preset == PRESET_PTC_ONLY:
-        return "ptc", "preset"
-    if group is not None and group.default_binding != "ptc":
+    if inputs.preset == PRESET_COMPUTER_ONLY:
+        return "computer", "preset"
+    if group is not None and group.default_binding != "computer":
         return group.default_binding, "group"
-    return "ptc", "default"
+    return "computer", "default"
 
 
 def resolve_tool(vendor: str | None, tool: str, inputs: BindingInputs) -> Resolved:
     """One tool's binding, where it came from, and what it does to an order."""
-    group = group_for_tool(vendor, tool)
-    entry = order_tool(vendor, tool)
-    allowed = _allowed(vendor, group, entry, relayable=inputs.relayable)
+    policy, group, entry = _lookups(vendor, tool)
+    allowed = _allowed(policy, group, entry, relayable=inputs.relayable)
     binding, source = _ladder(group, tool, inputs)
     if inputs.relayable and entry is not None:
         # Reported ``policy`` even where the ladder had already landed on
@@ -424,10 +391,11 @@ def resolve_plan(
     added later shows up with its ``default`` binding on the tools page.
     """
     granted = tuple(granted)
+    policy = connector_families.curated(vendor)
     names: set[str] = set(candidates)
-    names.update(tools_for(vendor, granted) or ())
+    names.update(policy.tools_for(granted) or ())
     names.update(inputs.overrides)
-    refused = denied_tools(vendor, granted) or frozenset()
+    refused = policy.denied_tools(granted) or frozenset()
     # Folded, because the denial carries the curated spelling while a name here
     # may be an override key or a discovered one. A raw difference would leave a
     # recased spelling of a denied tool in ``by_tool`` reporting a binding the
@@ -445,10 +413,12 @@ def resolve_plan(
     )
 
 
+# In the order a refusal names them, so its sentence does not move with how a
+# word is spelled.
 _PATH_WORDS: dict[str, str] = {
-    "ptc": "a sandbox wrapper",
-    "direct": "a direct tool call",
     "both": "both at once",
+    "direct": "a direct tool call",
+    "computer": "a sandbox wrapper",
 }
 
 
@@ -465,16 +435,17 @@ def _refusal(
     allowed = allowed_bindings(vendor, tool, relayable=relayable)
     if binding in allowed:
         return None
-    paths = " or ".join(_PATH_WORDS[b] for b in sorted(allowed))
+    paths = " or ".join(words for b, words in _PATH_WORDS.items() if b in allowed)
+    policy, group, entry = _lookups(vendor, tool)
     if (
         relayable
-        and curates(vendor)
-        and group_for_tool(vendor, tool) is None
-        and order_tool(vendor, tool) is None
+        and policy.curates()
+        and group is None
+        and entry is None
         # A tool we read and deliberately put in no group is a different
         # absence from one we never classified, and this module's whole point
         # is that the two do not collapse into one sentence.
-        and not is_always_denied(vendor, tool)
+        and not policy.is_always_denied(tool)
     ):
         # Named rather than folded into the generic line, because the fix is
         # ours and not the user's: the tool is reachable, it is simply one no
@@ -519,7 +490,7 @@ def validate_overrides(
     value the resolver contradicts is how a user comes to believe a setting is
     in force that never was. That covers a group that names one path, an order
     tool, which names ``direct`` at every vendor, and a tool no group at a
-    curated vendor classifies, which names ``ptc``.
+    curated vendor classifies, which names ``computer``.
 
     Two keys that fold to one name are refused the same way. The resolver
     reads the map folded, so a user cannot mean both entries at once, and a

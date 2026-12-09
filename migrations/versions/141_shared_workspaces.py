@@ -20,6 +20,7 @@ rows with no member list. A deleted one's holder stays as an inert row.
 """
 
 from alembic import op
+from sqlalchemy import text
 
 revision = "141"
 down_revision = "140"
@@ -78,20 +79,32 @@ def upgrade() -> None:
     """)
 
 
+#: Whether a shared workspace is still in use.
+_LIVE_SHARED_SQL = """
+    SELECT EXISTS (
+        SELECT 1 FROM shared_workspaces s
+        JOIN workspaces w ON w.workspace_id = s.workspace_id
+        WHERE w.status <> 'deleted'
+    )
+"""
+
+
+def downgrade_refusal(bind) -> str | None:
+    """Why the database cannot go below 141, or None. ``python -m
+    src.packs.migrate`` asks it before any revision of a downgrade runs, and
+    the downgrade again. The table is looked for first, since a query naming
+    a table that is gone fails as it is planned."""
+    present = bind.execute(text("SELECT to_regclass('shared_workspaces') IS NOT NULL")).scalar()
+    if present and bind.execute(text(_LIVE_SHARED_SQL)).scalar():
+        return "Cannot downgrade while shared workspaces exist; delete them first"
+    return None
+
+
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
-    op.execute("""
-        DO $$ BEGIN
-            IF to_regclass('shared_workspaces') IS NOT NULL
-               AND EXISTS (
-                   SELECT 1 FROM shared_workspaces s
-                   JOIN workspaces w ON w.workspace_id = s.workspace_id
-                   WHERE w.status <> 'deleted'
-               ) THEN
-                RAISE EXCEPTION 'Cannot downgrade while shared workspaces exist; delete them first';
-            END IF;
-        END $$;
-    """)
+    refusal = downgrade_refusal(op.get_bind())
+    if refusal:
+        raise RuntimeError(refusal)
     op.execute("ALTER TABLE conversation_threads DROP COLUMN IF EXISTS created_by")
     op.execute("DROP TABLE IF EXISTS shared_workspace_members")
     op.execute("DROP TABLE IF EXISTS shared_workspaces")

@@ -1,21 +1,20 @@
-import { CHART_SURFACE_MIN_WIDTH } from '@/pages/MarketView/components/chartSurfaceLayout';
 import { DEFAULT_PANEL_WIDTH, PREVIEW_MAX_RATIO } from './detailWidth';
-import type { PanelTarget } from './types';
-import type { FileTab } from './useFileTabs';
+import { packTabView } from './tabViews';
+import { isBaseTabKind, type TabKindName } from './types';
 
 /**
  * How wide the file panel stands for what it has in front. Each kind of tab
  * reads best at its own width, so the panel moves to the front tab's width as
  * tabs change, both ways: Status is a list beside the chat, a document wants
- * a page, and a chart or a running app wants the room. A drag sets the width
+ * a page, and a running app wants the room, as a pack's tab says it does. A drag sets the width
  * for its kind and is kept, so a narrow Status stays narrow after a chart.
  * A tool result opens at the width its own content asks for, which differs
  * call by call, so its drag lasts while the panel stays open.
  */
 export type PanelWidthKind = 'status' | 'document' | 'surface' | 'detail';
 
-/** What the panel can have in front, or be landing: a tab's kind or a target's. */
-export type PanelTabKind = FileTab['kind'] | PanelTarget['kind'];
+/** What the panel can have in front, or be landing: a tab's kind or a target's, a pack's by the kind it names. */
+export type PanelTabKind = TabKindName;
 
 /** The kinds a dragged width is kept for. */
 type KeptKind = Exclude<PanelWidthKind, 'detail'>;
@@ -28,13 +27,14 @@ const DEFAULT_WIDTH: Record<KeptKind, number> = {
 
 /**
  * A tab's kind, or a landing's, as the width it stands at. Nothing seen yet
- * reads as a document. Every kind is named, so a new one has to pick.
+ * reads as a document. Every base kind is named, so a new one has to pick; a
+ * pack's kind says, and one nothing registers reads as a document.
  */
 export function panelWidthKind(kind: PanelTabKind | null): PanelWidthKind {
+  if (kind !== null && !isBaseTabKind(kind)) return packTabView(kind)?.width ?? 'document';
   switch (kind) {
     case 'status':
       return 'status';
-    case 'chart':
     case 'preview':
     case 'browser':
       return 'surface';
@@ -47,7 +47,6 @@ export function panelWidthKind(kind: PanelTabKind | null): PanelWidthKind {
     case 'drive':
     case 'settings':
     case 'memory':
-    case 'memo':
       return 'document';
     default:
       return kind satisfies never;
@@ -88,10 +87,10 @@ export function saveKeptWidths(kept: KeptWidths): void {
 }
 
 /**
- * The width, cap and floor the panel stands at for the tab in front. A chart
- * is never narrower than its surface's floor, below which its toolbar
- * collides, and the divider stops there too. `detailWidth` is what the last
- * tool result asked for.
+ * The width, cap and floor the panel stands at for the tab in front. A pack's
+ * tab with a floor of its own (a chart's, below which its toolbar collides) is
+ * never narrower, and the divider stops there too. `detailWidth` is what the
+ * last tool result asked for.
  */
 export function panelWidthFor(
   tabKind: PanelTabKind | null,
@@ -102,6 +101,6 @@ export function panelWidthFor(
   if (kind === 'detail') return { width: detailWidth, minWidth: 0 };
   const width = kept[kind] ?? DEFAULT_WIDTH[kind];
   if (kind !== 'surface') return { width, minWidth: 0 };
-  const minWidth = tabKind === 'chart' ? CHART_SURFACE_MIN_WIDTH : 0;
+  const minWidth = packTabView(tabKind)?.minWidth ?? 0;
   return { width: Math.max(width, minWidth), maxRatio: PREVIEW_MAX_RATIO, minWidth };
 }

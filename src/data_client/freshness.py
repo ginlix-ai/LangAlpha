@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from src.data_client.instrument_clock import InstrumentClock, clock_for
 from src.data_client.normalize import bars_regular_only
-from src.utils.market_hours import interval_seconds
+from src.packs.finance.market_hours import interval_seconds
 
 
 class FreshnessLabel(StrEnum):

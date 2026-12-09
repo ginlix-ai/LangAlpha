@@ -25,9 +25,9 @@ def _firecrawl_base() -> str:
 
 
 def _sandbox():
-    from src.server.app import setup
+    from src.server import runtime
 
-    return setup.agent_config.sandbox if setup.agent_config else None
+    return runtime.agent_config.sandbox if runtime.agent_config else None
 
 
 def _daytona_base() -> str:

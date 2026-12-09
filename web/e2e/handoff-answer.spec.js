@@ -27,7 +27,7 @@ const HANDOFFS = [
 ];
 
 /** The block key the transcript gives a hand-off, which its slip carries. */
-const keyOf = (h) => `ptc-agent-${h.id}`;
+const keyOf = (h) => `analyst-${h.id}`;
 
 const interrupt = (h, turnIndex = 0) => ({
   event: 'interrupt',

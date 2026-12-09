@@ -363,6 +363,40 @@
   color: var(--base-color);
 }
 
+/* === The agent's mark (components/ui/breathing-dot.tsx) ===
+
+   An agent at work with no step running and no text typing: one dot, fading
+   down and back where it sits. The loop starts and ends at full ink, so the
+   dot is whole the moment its row fades in. Reduced motion slows it and keeps
+   its size rather than stopping it (DESIGN.md: a mark that changes in place is
+   not movement across the screen), which means outranking the global rule at
+   the top of this file. */
+@keyframes breathing-dot {
+  0%, 100% { opacity: 1; scale: 1; }
+  50%      { opacity: 0.3; scale: 0.8; }
+}
+
+@keyframes breathing-dot-in-place {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.4; }
+}
+
+.breathing-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: breathing-dot 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .breathing-dot {
+    animation-name: breathing-dot-in-place;
+    animation-duration: 5s !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+
 /* === Rolling digit (lib/rollingDigits.ts) ===
 
    One digit of a ticking label changing: the incoming digit sits in flow and

@@ -27,12 +27,12 @@ import psycopg
 import pytest
 from langgraph.store.memory import InMemoryStore
 
-from ptc_agent.agent.backends import db_json_route
-from ptc_agent.agent.backends.automations import AutomationsBackend
-from ptc_agent.agent.backends.subagents import SubagentsBackend
-from ptc_agent.agent.backends.db_json_route import Plan
-from ptc_agent.core.sandbox.livefs_mount import CallContext
-from ptc_agent.core.sandbox.livefs_runtime.protocol import INLINE_MAX_BYTES
+from src.server.agent_files import db_json_route
+from src.server.agent_files.automations import AutomationsBackend
+from src.server.agent_files.subagents import SubagentsBackend
+from src.server.agent_files.db_json_route import Plan
+from harness.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_runtime.protocol import INLINE_MAX_BYTES
 from src.server.database import workspace as workspace_db
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.database.thread_transcripts import ListedFile, StoredFile
@@ -274,7 +274,7 @@ async def test_the_root_holds_user_workflows_workspaces_and_computer(tree):
 @pytest.mark.asyncio
 async def test_user_holds_the_automations_folder_which_takes_new_files(tree, automations):
     entries = (await tree.list("user")).entries
-    assert [e["name"] for e in entries] == ["memory", "memo", "profile", "automations", "agents"]
+    assert [e["name"] for e in entries] == ["memory", "profile", "automations", "agents"]
 
     listing = await tree.list("user/automations")
     assert [(e["name"], e["writable"]) for e in listing.entries] == [
@@ -348,7 +348,6 @@ async def test_new_files_are_accepted_only_where_the_file_tools_write(tree, hist
         "",
         "user",
         "user/memory",
-        "user/memo",
         "user/automations",
         "workflows",
         "workspaces",
@@ -465,15 +464,14 @@ async def test_every_file_lists_the_size_version_and_content_its_read_returns(
     """The daemon keeps a file's bytes by (path, version) and skips the read
     when a listing names a version it holds, and takes a listed file's
     content in place of a read, so each route has to agree with its read."""
-    from ptc_agent.agent.backends.user_data import UserDataBackend
-    from ptc_agent.agent.backends.workflows import build_workflow_value
+    from src.server.agent_files.user_data import UserDataBackend
+    from harness.agent.backends.workflows import build_workflow_value
     from src.server.services.livefs import cache as livefs_cache
 
     big = "é" * (INLINE_MAX_BYTES // 2 + 1)
     store.put((USER, "memory"), "notes.md", {"content": "résumé 市场"})
     store.put((USER, "memory"), "big.md", {"content": big})
     store.put((USER, "workspaces", HERE, "memory"), "plan.md", {"content": "计划"})
-    store.put((USER, "memos"), "brief.md", {"content": "kept ✓"})
     store.put((USER, "workflows"), "daily.js", build_workflow_value("run('✓')", None))
 
     def profile(filename: str) -> SimpleNamespace:
@@ -482,8 +480,11 @@ async def test_every_file_lists_the_size_version_and_content_its_read_returns(
             render=lambda rows: (f'{{"file": "{rows}", "note": "价格"}}\n', f"rows:{rows}"),
         )
 
-    for filename in list(UserDataBackend.files):
-        monkeypatch.setitem(UserDataBackend.files, filename, profile(filename))
+    # The route reads the running packs' table on use, so the test swaps
+    # the whole table rather than its entries.
+    monkeypatch.setattr(
+        UserDataBackend, "files", {filename: profile(filename) for filename in UserDataBackend.files}
+    )
     monkeypatch.setattr(SubagentsBackend, "rendered", classmethod(AsyncMock(return_value={})))
     sizes = _SizeCache()
     monkeypatch.setattr(
@@ -504,7 +505,6 @@ async def test_every_file_lists_the_size_version_and_content_its_read_returns(
         assert set(listed) == {
             "user/memory/notes.md",
             "user/memory/big.md",
-            "user/memo/brief.md",
             *(f"user/profile/{name}" for name in (*UserDataBackend.data_files, "README.md")),
             "user/automations/README.md",
             AUTOMATIONS,
@@ -629,21 +629,6 @@ async def test_past_threads_refuse_every_change_as_read_only(tree, history):
 
 
 @pytest.mark.asyncio
-async def test_memos_refuse_changes_as_read_only(tree, store):
-    store.put((USER, "memos"), "brief.md", {"content": "kept"})
-    _, version, _ = await tree.read("user/memo/brief.md")
-    for attempt in (
-        lambda: tree.write(
-            "user/memo/brief.md", b"changed", if_match=version, if_none_match=None
-        ),
-        lambda: tree.delete("user/memo/brief.md"),
-    ):
-        refused = await _refusal(attempt)
-        assert (refused.status, refused.code) == (403, "read_only")
-    assert (await tree.read("user/memo/brief.md"))[0] == "kept"
-
-
-@pytest.mark.asyncio
 async def test_dot_segments_are_refused_before_any_route_is_reached(tree, history):
     for path in (
         f"user/memory/../../workspaces/{STRANGER}/memory/x.md",
@@ -686,14 +671,14 @@ SHIPPED = "shipped\n"
 def racing(tree, monkeypatch):
     """The mount over a yielding store holding a memory file and a saved
     workflow, beside a shipped workflow no save has forked yet."""
-    from ptc_agent.agent.backends.workflows import build_workflow_value
+    from harness.agent.backends.workflows import build_workflow_value
 
     monkeypatch.setattr(
         "src.config.settings.get_workflow_orchestration_config",
         lambda: SimpleNamespace(enabled=True, max_script_bytes=64 * 1024),
     )
     monkeypatch.setattr(
-        "ptc_agent.agent.filesystem_routes.get_prebuilt_workflows",
+        "harness.agent.filesystem_routes.get_prebuilt_workflows",
         lambda: SimpleNamespace(files=lambda: {"shipped.js": SHIPPED}),
     )
     store = _YieldingStore()
@@ -860,8 +845,8 @@ async def test_the_channels_route_stays_off_the_mount_even_when_built(
 ):
     """Were the mount's composite ever built with the channels route, the
     tree still never serves it."""
-    from ptc_agent.agent import filesystem_routes
-    from ptc_agent.agent.backends.channels import ChannelsBackend
+    from harness.agent import filesystem_routes
+    from src.server.agent_files.channels import ChannelsBackend
     from src.server.services.livefs import tree as tree_module
 
     def with_channels(**kwargs):

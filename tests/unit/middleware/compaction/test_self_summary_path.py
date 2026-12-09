@@ -18,20 +18,21 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, Sys
 from langchain_core.runnables.config import var_child_runnable_config
 from langgraph.constants import TAG_NOSTREAM
 
-from ptc_agent.agent.middleware import model_resilience
-from ptc_agent.agent.middleware.compaction import compact as compact_module
-from ptc_agent.agent.middleware.compaction import middleware as mw_module
-from ptc_agent.agent.middleware.compaction.compact import Summarizer
-from ptc_agent.agent.middleware.compaction.measure import Estimate
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.summary_request import (
+from harness.agent.middleware import model_resilience
+from harness.agent.middleware.compaction import compact as compact_module
+from harness.agent.middleware.compaction import middleware as mw_module
+from harness.agent.middleware.compaction.compact import Summarizer
+from harness.agent.middleware.compaction.measure import Estimate
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.summary_request import (
     finished_summary,
     keeps_turns,
+    reply_stop,
     _NO_TAIL_NOTES,
     _NO_TAIL_STATE,
     summary_prompt,
 )
-from ptc_agent.agent.middleware.compaction.utils import parse_summary_message, summary_source
+from harness.agent.middleware.compaction.utils import parse_summary_message, summary_source
 from src.llms import cache_markers
 from src.llms.provider_compaction import COMPACTION_BETA
 
@@ -238,6 +239,10 @@ class TestLeavesItToTheSummarizer:
         assert run.asked == []
 
 
+# A summary body as long as one of a context big enough to compact.
+_W = "the work stood where the last tool result left it. " * 25
+
+
 class TestFinishedSummary:
     @pytest.mark.parametrize(
         "text, expected",
@@ -250,10 +255,78 @@ class TestFinishedSummary:
             ("Here it is.\n<summary>\nbody\n</summary>\nLet me know.", "body"),
             ("<summary>\nbody\nlast line.</summary>", "body\nlast line."),
             ("<summary>\nit quoted `</summary>` and was cut mid-wo", None),
+            ("Here it is.\n<summary>\nbody\n</session_summary>", "body"),
+            ("<summary>\n```echo ok```\nCompleted.\n</summary>", "```echo ok```\nCompleted."),
+            (
+                "<summary>\n<work_summary>\nDone.\n</work_summary>\n</summary>",
+                "<work_summary>\nDone.\n</work_summary>",
+            ),
+            # A tag quoted mid-line is the summary's text, not its wrapper.
+            ("It wrote a `<session_summary>` tag.\nbody\n</summary>", "It wrote a `<session_summary>` tag.\nbody"),
         ],
     )
     def test_closing_line(self, text, expected):
         assert finished_summary(text) == expected
+
+    @pytest.mark.parametrize(
+        "text, stop, expected",
+        [
+            # Shapes models have written, each a finished summary.
+            (f"## Overview\n\n{_W}\n\n1. next step.", "end_turn", f"## Overview\n\n{_W}\n\n1. next step."),
+            (f"## 简报\n\n{_W}\n不要重新启用已撤回的旧执行清单。", "completed", f"## 简报\n\n{_W}\n不要重新启用已撤回的旧执行清单。"),
+            (f"{_W}\n9. **A $376m gap, unexplained.**", "end_turn", f"{_W}\n9. **A $376m gap, unexplained.**"),
+            ("<session_summary>\nbody\n</session_summary>", "stop", "body"),
+            ("<summary>\nbody\n`</summary>`", None, "body"),
+            (f"<summary>\n{_W} body ends here.", "stop", f"{_W} body ends here."),
+            (f"Here it is.\n<summary>\n{_W} body ends here.", "stop", f"{_W} body ends here."),
+            # Cut off, whatever the provider says.
+            (f"## Overview\n\n{_W} the work stood at the mid-wo", "end_turn", None),
+            (f"## Overview\n\n{_W}", None, None),
+            (f"## Overview\n\n{_W}", "max_tokens", None),
+            (f"## Overview\n\n{_W}", "length", None),
+            (f"## Overview\n\n{_W}", "incomplete", None),
+            # The model carrying on with the task rather than summarizing it.
+            ("I'll now finish the report.", "end_turn", None),
+            # Neither a section's closing nor a fenced example closes the summary.
+            (
+                "<summary>\n<work_summary>\nDone.\n</work_summary>\n<next_steps>\nDo not deploy until revi",
+                "length",
+                None,
+            ),
+            (f"<session_summary>\n{_W}\n```xml\n</session_summary>\n```\nand then it was cut of", "length", None),
+            ("<summary>\nbody\n```xml\n~~~\n</session_summary>\n```\ntruncated", "length", None),
+            ("<summary>\n<summary>\nCompleted the migration.\n</summary>\nDo not deploy until revi", "length", None),
+            # A section after an overview is the summary's text, never its
+            # wrapper: the whole reply is kept, or, closed on a tag, it is
+            # left to the summarizer.
+            (f"## Overview\n{_W}\n<work_summary>\nDone.\n</work_summary>", "end_turn", None),
+            (
+                f"## Overview\n{_W}\n<work_summary>\nDone.\n</work_summary>\n<remaining_summary>\n{_W}",
+                "stop",
+                f"## Overview\n{_W}\n<work_summary>\nDone.\n</work_summary>\n<remaining_summary>\n{_W}".strip(),
+            ),
+            # A line beside a section tag the model named reads as a
+            # preamble or sign-off, so the tags prove nothing.
+            ("Do not deploy without approval.\n<work_summary>\nCompleted migration.\n</work_summary>", None, None),
+            ("<work_summary>\nCompleted migration.\n</work_summary>\nDo not deploy.", None, None),
+            # No wrapper: a section is the summary's text, and its closing
+            # does not end the reply.
+            ("Overview\n<work_summary>\nCollected prices.\n</work_summary>\n## Remaining work\nDo not place ord", "length", None),
+            (
+                "Overview\n<work_summary>\nDone.\n</work_summary>\n## Remaining\nNo orders.\n</summary>",
+                None,
+                "Overview\n<work_summary>\nDone.\n</work_summary>\n## Remaining\nNo orders.",
+            ),
+        ],
+    )
+    def test_without_the_closing_line(self, text, stop, expected):
+        assert finished_summary(text, stop) == expected
+
+    def test_the_stop_is_read_from_whichever_key_the_provider_uses(self):
+        assert reply_stop({"stop_reason": "end_turn"}) == "end_turn"
+        assert reply_stop({"stop_reason": None, "finish_reason": "stop"}) == "stop"
+        assert reply_stop({"status": "completed", "model_name": "gpt"}) == "completed"
+        assert reply_stop(None) is None
 
 
 class TestWhatStaysAfterTheSummary:

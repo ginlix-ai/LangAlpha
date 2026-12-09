@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.background_subagent import run_executor, tail_drain
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent import run_executor, tail_drain
+from harness.agent.middleware.background_subagent.registry import (
     TIME_LIMIT_CANCEL,
     BackgroundTaskRegistry,
 )
@@ -405,7 +405,7 @@ async def test_a_task_left_for_the_drain_stays_registered_while_a_straggler_writ
 
 @pytest.mark.asyncio
 async def test_a_straggler_outliving_its_handler_holds_the_fence_and_the_bill():
-    from src.tools.decorators import get_tool_tracker
+    from src.utils.tracking.tool_usage import get_tool_tracker
 
     registry = BackgroundTaskRegistry()
     task = await _register(registry, None)

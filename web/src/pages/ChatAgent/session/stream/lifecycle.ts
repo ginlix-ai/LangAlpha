@@ -1089,7 +1089,7 @@ export const cleanupAfterStreamEnd = (rt: RecoveryRuntime, deps: RecoveryDeps) =
   // report-back may already be queued.
   deps.reportBackWatch.onStreamEnd();
 
-  // Tail mode on a PTC thread: the main turn ended with subagent streams
+  // Tail mode on a thread: the main turn ended with subagent streams
   // still open. Each subagent that finishes unseen posts a notification
   // turn into THIS thread (task report-back); arm the watch NOW so its
   // dispatch wake attaches live. No poke: pendingness materializes only

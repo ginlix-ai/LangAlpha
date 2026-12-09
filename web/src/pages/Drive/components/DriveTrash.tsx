@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import { ConfirmStrip, HeaderButton, ListError } from '@/components/mcp/McpPrimitives';
-import { useDriveTrash } from '@/hooks/useDrive';
+import { useDriveSpaces, useDriveTrash } from '@/hooks/useDrive';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { formatBytes, formatTimestamp, relativeTime } from '@/lib/format';
@@ -10,6 +10,8 @@ import { EmptyState } from '@/pages/Plugins/components/EmptyState';
 import type { DriveTrashItem } from '@/types/drive';
 import { useDriveContext } from '../driveContext';
 import { parentOf } from '../drivePaths';
+import { allowanceContext } from '../driveUsage';
+import { whoLabel } from '../who';
 import { loadFailedLine } from '../driveRefusal';
 import { EntryGlyph } from './EntryGlyph';
 import { EntryName } from './EntryName';
@@ -41,12 +43,15 @@ function TrashRow({ item, trashDays, onRestored }: {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
-  const { actions } = useDriveContext();
+  const { actions, here } = useDriveContext();
   const [confirming, setConfirming] = useState(false);
+  // In a space others share, who deleted it; a personal space's trash is all its owner's.
+  const by = here.shared && item.deleter ? whoLabel(t, { kind: 'person', ...item.deleter }) : null;
   const busy = actions.pending.restore === item.trash_id || actions.pending.purge === item.trash_id;
   const { entry } = item;
   const daysLeft = Math.max(0, Math.ceil((Date.parse(item.deleted_at) + trashDays * DAY_MS - now) / DAY_MS));
-  const from = parentOf(entry.path);
+  // Where it was, named as the crumbs name it: the root is the space's.
+  const from = parentOf(entry.path) || here.title;
 
   const restore = async () => {
     const top = await actions.restoreFromTrash(item);
@@ -65,10 +70,12 @@ function TrashRow({ item, trashDays, onRestored }: {
           <EntryName name={entry.name} folder={entry.kind === 'folder'} className="drive-row-name" />
           <span className="drive-row-sub">
             {[
-              from ? t('drive:trash.from', { folder: from }) : t('drive:trash.fromRoot'),
+              t('drive:trash.from', { folder: from }),
               groupNote(item, t),
               <span key="when" title={formatTimestamp(item.deleted_at, locale)}>
-                {t('drive:trash.deleted', { when: relativeTime(item.deleted_at, locale, now) })}
+                {by
+                  ? t('drive:trash.deletedBy', { when: relativeTime(item.deleted_at, locale, now), who: by })
+                  : t('drive:trash.deleted', { when: relativeTime(item.deleted_at, locale, now) })}
               </span>,
               daysLeft <= 1 ? t('drive:trash.removedSoon') : t('drive:trash.removedIn', { count: daysLeft }),
             ].filter(Boolean).map((part, i) => (
@@ -80,9 +87,11 @@ function TrashRow({ item, trashDays, onRestored }: {
           <HeaderButton icon={RotateCcw} onClick={() => void restore()} disabled={busy}>
             {t('drive:actions.restore')}
           </HeaderButton>
-          <HeaderButton variant="ghost" onClick={() => setConfirming(true)} disabled={busy} aria-label={t('drive:trash.purgeOne', { name: entry.name })}>
-            {t('drive:trash.purge')}
-          </HeaderButton>
+          {here.manages && (
+            <HeaderButton variant="ghost" onClick={() => setConfirming(true)} disabled={busy} aria-label={t('drive:trash.purgeOne', { name: entry.name })}>
+              {t('drive:trash.purge')}
+            </HeaderButton>
+          )}
         </div>
       </div>
       {confirming && (
@@ -109,9 +118,10 @@ export function DriveTrash({ trashDays, trashBytes, onRestored }: {
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const { space, actions, go } = useDriveContext();
+  const { here, actions, go } = useDriveContext();
   const [limit, setLimit] = useState(TRASH_PAGE);
-  const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = useDriveTrash(space, limit);
+  const spaces = useDriveSpaces();
+  const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = useDriveTrash(here.ref, limit);
   const items = data?.items;
   const [confirmEmpty, setConfirmEmpty] = useState(false);
 
@@ -122,8 +132,11 @@ export function DriveTrash({ trashDays, trashBytes, onRestored }: {
   };
 
   let body: React.ReactNode;
-  if (error) body = <ListError onRetry={() => void refetch()}>{loadFailedLine(error, t)}</ListError>;
-  else if (isLoading) body = <RowsSkeleton rows={4} compact />;
+  // The trash is read once the spaces name the one in view; until then it is
+  // loading, not empty, and a failed spaces read is this view's failure too.
+  if (spaces.error) body = <ListError onRetry={() => void spaces.refetch()}>{loadFailedLine(spaces.error, t)}</ListError>;
+  else if (error) body = <ListError onRetry={() => void refetch()}>{loadFailedLine(error, t)}</ListError>;
+  else if (spaces.isPending || isLoading) body = <RowsSkeleton rows={4} compact />;
   else if (!items?.length) body = <EmptyState message={t('drive:trash.none', { count: trashDays })} />;
   else {
     body = (
@@ -155,18 +168,29 @@ export function DriveTrash({ trashDays, trashBytes, onRestored }: {
   return (
     <PaneFrame
       className="drive-trash"
-      title={t('drive:trash.title')}
+      title={here.several ? t('drive:spaces.trashOf', { space: here.title }) : t('drive:trash.title')}
       back={{ label: t('drive:backToDrive'), onClick: () => go({}) }}
-      actions={!!items?.length && (
+      actions={here.manages && !!items?.length && (
         <HeaderButton icon={Trash2} onClick={() => setConfirmEmpty(true)}>{t('drive:trash.empty')}</HeaderButton>
       )}
       below={(
         <>
           <p className="drive-subtitle">
             {trashBytes !== null && !!items?.length
-              ? t('drive:trash.descriptionHolding', { count: trashDays, size: formatBytes(trashBytes, locale) })
+              // A team's or the organization's trash is held to what the organization shares, not the person's own.
+              ? t('drive:trash.descriptionHolding', {
+                  count: trashDays,
+                  size: formatBytes(trashBytes, locale),
+                  org: here.orgName,
+                  context: allowanceContext(here.sharesAllowance),
+                })
               : t('drive:trash.description', { count: trashDays })}
           </p>
+          {!here.manages && here.space && (
+            <p className="drive-subtitle">
+              {t(here.space.kind === 'team' ? 'drive:trash.adminsOnly' : 'drive:trash.expiresOnly')}
+            </p>
+          )}
           {confirmEmpty && (
             <ConfirmStrip
               message={data?.more ? t('drive:trash.emptyConfirmAll') : t('drive:trash.emptyConfirm', { count: items?.length ?? 0 })}

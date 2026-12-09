@@ -17,14 +17,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.backends.sandbox import SandboxBackend
-from ptc_agent.agent.filesystem_routes import IdentityGates, build_filesystem_backend
-from ptc_agent.agent.transcript import Window
-from ptc_agent.agent.transcript.pointer import aexport_transcript, shell_reads_transcripts
-from ptc_agent.agent.transcript.store import TranscriptTarget
-from ptc_agent.core.sandbox.livefs_mount import TranscriptReach
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.path_fold import resolve_agent_path, virtual_agent_path
+from harness.agent.backends.sandbox import SandboxBackend
+from harness.agent.filesystem_routes import IdentityGates, build_filesystem_backend
+from harness.agent.transcript import Window
+from harness.agent.transcript.pointer import aexport_transcript, shell_reads_transcripts
+from harness.agent.transcript.store import TranscriptTarget
+from harness.core.sandbox.livefs_mount import TranscriptReach
+from harness.core.paths import SandboxLayout
+from harness.core.path_fold import resolve_agent_path, virtual_agent_path
 from src.server.database import thread_transcripts as db
 from src.server.database.conversation import thread_reach
 from src.server.database.shared_workspaces import HOLDER_PREFIX
@@ -74,7 +74,7 @@ def _sandbox() -> MagicMock:
 def _files(thread_id: str, sender: str):
     composite, _ = build_filesystem_backend(
         backend=_sandbox(),
-        gates=IdentityGates(*([False] * 7)),
+        gates=IdentityGates(*([False] * 6)),
         store=None,
         user_id=HOLDER,
         workspace_id=WS,
@@ -227,14 +227,14 @@ async def test_a_turn_asks_for_the_route_only_in_a_shared_workspace(monkeypatch,
     thread_route = AsyncMock(return_value=MagicMock(name="history"))
     monkeypatch.setattr(history_files, "private_thread_history", thread_route)
     manager = MagicMock()
-    manager.tool_view.return_value = MagicMock(trading_rule=None)
+    manager.tool_view.return_value = MagicMock(turn_profile=None)
     with (
         patch(
             "src.server.services.workspace_manager.WorkspaceManager.get_instance",
             return_value=manager,
         ),
         patch(
-            "src.server.services.workspace_layout.resolve_project_context",
+            "src.server.services.thread_agent.resolve_project_context",
             AsyncMock(return_value=None),
         ),
         patch("src.server.services.egress.direct_tools.direct_tools_for_turn", AsyncMock()),

@@ -164,7 +164,111 @@ function targetOf(label: LaStepLabel, operands: Map<string, string>, values: Par
   return { type: 'workspace', ref: workspaceRef(raw) };
 }
 
-/** A tool call's `la` step: only a Bash call whose `command` is one. */
+/** The messaging apps with an `la <app>` command, as the CLI's `APPS` lists them. */
+export const LA_APPS: readonly string[] = ['slack', 'feishu'];
+
+/** An `la <app>` command: the app, and the words that name what it runs. */
+export interface AppCommand {
+  app: string;
+  /** The leading words after `la <app>`, up to the first option: `channel open`. */
+  words: string[];
+}
+
+const APP_SPECS = LA_APPS.map((app) => ({ words: [app] }));
+
+/** `command` split at its first shell operator outside quotes: the plain
+ *  invocation it starts with, and the rest, from that operator on. */
+function splitAtOperator(command: string): [string, string] {
+  let quote: string | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    if (quote) {
+      if (c === quote) quote = null;
+      else if (c === '\\' && quote === '"') i++;
+    } else if (c === '\\') {
+      i++;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+    } else if ('|&;<>()\n\r'.includes(c)) {
+      return [command.slice(0, i), command.slice(i)];
+    }
+  }
+  return [command, ''];
+}
+
+/** Whether `rest` is one plain word and nothing else. */
+function oneWord(rest: string): boolean {
+  const words = shellWords(rest.trim());
+  return words?.length === 1 && words[0] !== '';
+}
+
+/** Whether `rest`, from just after `<<`, is one heredoc and nothing after it:
+ *  a delimiter alone on its line, a body that expands nothing, and its
+ *  closing line last. */
+function heredocOnly(rest: string): boolean {
+  const strip = rest.startsWith('-');
+  const text = strip ? rest.slice(1) : rest;
+  const newline = text.indexOf('\n');
+  if (newline === -1) return false;
+  const opener = text.slice(0, newline);
+  if (!oneWord(opener)) return false;
+  const delimiter = shellWords(opener.trim())![0]!;
+  const lines = text.slice(newline + 1).split('\n');
+  const close = lines.findIndex((line) => (strip ? line.replace(/^\t+/, '') : line) === delimiter);
+  if (close === -1 || lines.slice(close + 1).join('\n').trim() !== '') return false;
+  // An unquoted delimiter expands its body, so a `$(…)` in it would run.
+  const quoted = /['"\\]/.test(opener);
+  return quoted || !/[$`]/.test(lines.slice(0, close).join('\n'));
+}
+
+/** Whether `rest`, what follows the invocation, only feeds its stdin: one
+ *  heredoc, here-string or `< file`, and nothing after it. */
+function feedsStdinOnly(rest: string): boolean {
+  if (rest === '') return true;
+  if (rest.startsWith('<<<')) return oneWord(rest.slice(3));
+  if (rest.startsWith('<<')) return heredocOnly(rest.slice(2));
+  if (rest.startsWith('<') && !/^<[&>(]/.test(rest)) return oneWord(rest.slice(1));
+  return false;
+}
+
+/**
+ * The `la <app>` command a Bash command runs, or null. Its words are the
+ * app's own, read by the server and not by the CLI's grammar, so this takes
+ * only the app and the words that lead it. The command must be that one
+ * invocation, with at most a heredoc, here-string or file feeding its stdin:
+ * anything else after it (a pipe, `;`, `&&`, another line) is more than the
+ * app's command. One asking for help, or naming no words, runs nothing.
+ */
+export function parseAppCommand(command: string): AppCommand | null {
+  const [head, tail] = splitAtOperator(command.trim());
+  if (!feedsStdinOnly(tail)) return null;
+  const words = shellWords(head);
+  if (!words || words.length === 0 || !PROGRAM.test(words[0]!)) return null;
+  // Global options may come before the app, as the CLI reads them. Help, the
+  // version or an option the CLI refuses there ends the call before the app.
+  const after = select(APP_SPECS, LA_GLOBAL_FLAGS, words.slice(1)).words;
+  const app = after[0];
+  if (!app || !LA_APPS.includes(app)) return null;
+  let globals: Parsed;
+  try {
+    globals = parse(words.slice(1, words.length - after.length), LA_GLOBAL_FLAGS);
+  } catch {
+    return null;
+  }
+  if (globals.values.has('help') || globals.values.has('version')) return null;
+  const rest = after.slice(1);
+  if (rest.includes('--help') || rest.includes('-h')) return null;
+  const end = rest.findIndex((w) => w.startsWith('-'));
+  const leading = end === -1 ? rest : rest.slice(0, end);
+  return leading.length ? { app, words: leading } : null;
+}
+
+/** A tool call's `la <app>` command: only a Bash call whose `command` is one. */
+export function appCommandOf(toolName: string | undefined, args: Readonly<Record<string, unknown>> | null | undefined): AppCommand | null {
+  if (toolName !== 'Bash' || typeof args?.command !== 'string') return null;
+  return parseAppCommand(args.command);
+}
+
 /**
  * Whether a Bash call's result is a command that failed. Bash's result always
  * carries an artifact, so the stream never marks one failed; its `ERROR:`
@@ -174,6 +278,7 @@ export function bashFailed(content: unknown): boolean {
   return typeof content === 'string' && /^error:/i.test(content.trimStart());
 }
 
+/** A tool call's `la` step: only a Bash call whose `command` is one. */
 export function laStepOf(toolName: string | undefined, args: Readonly<Record<string, unknown>> | null | undefined): LaStep | null {
   if (toolName !== 'Bash' || typeof args?.command !== 'string') return null;
   return parseLaCommand(args.command);

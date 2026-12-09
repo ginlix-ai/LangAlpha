@@ -15,22 +15,24 @@ import asyncio
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import anyio
 import pytest
 
-from ptc_agent.agent.middleware.skills.lock import (
+from harness.agent.middleware.skills.lock import (
     MANAGED_SOURCE_TYPE,
     is_shared_tier,
 )
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import skill_sync
-from ptc_agent.core.sandbox.retry import async_retry_with_backoff
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
-from ptc_agent.core.sandbox.tree_upload import TreeUploadError
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import skill_sync
+from harness.core.sandbox.retry import async_retry_with_backoff
+from harness.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.tree_upload import TreeUploadError
 from tests.unit.restored_overlay import archive, python3_on_path
+from tests.unit.sandbox_call_fakes import FakeSandboxCalls
 
 ROOT = "/home/workspace"
 
@@ -64,7 +66,7 @@ class _ShellRuntime:
         )
 
 
-class _FakeSandbox:
+class _FakeSandbox(FakeSandboxCalls):
     def __init__(self, working_dir: str) -> None:
         self.working_dir = working_dir
         self._work_dir = working_dir
@@ -699,6 +701,10 @@ class TestScriptTransport:
         assert _payloads_kept_out_of_argv(tiers.sandbox.runtime.commands)
         assert not list(Path(tiers.sandbox.layout.internal).glob(".skill-sync-*"))
 
+    @pytest.mark.skipif(
+        sys.platform == "darwin",
+        reason="its paths run past macOS's 1024-byte PATH_MAX; a sandbox is Linux",
+    )
     def test_many_long_staging_paths_use_an_archive(self, tmp_path):
         sandbox = _FakeSandbox(str(tmp_path / "root with 'quotes'"))
         deep = "/".join(["a" * 70] * 30)

@@ -18,8 +18,8 @@ function reply(id: string, ...handoffs: Loose[]): { message: Loose } {
       id,
       role: 'assistant',
       timestamp: AT,
-      contentSegments: handoffs.map((_, i) => ({ type: 'ptc_agent', proposalId: `${id}-p${i}`, order: i })),
-      ptcAgentProposals: Object.fromEntries(handoffs.map((h, i) => [`${id}-p${i}`, { status: 'approved', question: 'Q', ...h }])),
+      contentSegments: handoffs.map((_, i) => ({ type: 'delegate_to_analyst', proposalId: `${id}-p${i}`, order: i })),
+      analystProposals: Object.fromEntries(handoffs.map((h, i) => [`${id}-p${i}`, { status: 'approved', question: 'Q', ...h }])),
     },
   };
 }

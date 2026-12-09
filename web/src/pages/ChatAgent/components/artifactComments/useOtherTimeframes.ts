@@ -1,8 +1,7 @@
 import { useQueries } from '@tanstack/react-query';
 import { artifactCommentsQuery, readFailed, useSymbolCharts } from '@/hooks/useArtifact';
-import { INTERVAL_LABEL } from '@/lib/bars/chartConstants';
-import { TIMEFRAMES, chartParts } from '@/lib/bars/chartId';
 import type { Artifact, ArtifactComment, ArtifactTarget } from '@/types/api';
+import { commentTargetKind } from './commentTargets';
 
 /** A comment on another timeframe of the chart on screen, with where it is. */
 export interface OtherTimeframeComment {
@@ -34,30 +33,22 @@ export interface OtherTimeframes {
 const NO_RECORDS: Artifact[] = [];
 const NO_COMMENTS: OtherTimeframeComment[] = [];
 
-/** A timeframe as the chart's toolbar says it. */
-export function timeframeLabel(timeframe: string): string {
-  return INTERVAL_LABEL[timeframe] ?? timeframe;
-}
-
-function timeframeOrder(path: string): number {
-  const timeframe = chartParts(path)?.timeframe;
-  return timeframe ? TIMEFRAMES.indexOf(timeframe) : TIMEFRAMES.length;
-}
-
 /**
  * The records of a chart's ticker at its other timeframes, each a record of
  * its own (`SYMBOL:timeframe`), shortest timeframe first, each with its own
- * counts. None off a chart, or with `enabled` false.
+ * counts: the siblings its kind names. None off a kind with siblings, or
+ * with `enabled` false.
  */
 export function useOtherTimeframeRecords(
   workspaceId: string,
   target: ArtifactTarget,
   enabled: boolean,
 ): OtherTimeframeRecords {
-  const symbol = enabled && target.kind === 'chart' ? (chartParts(target.path)?.symbol ?? null) : null;
+  const siblings = commentTargetKind(target.kind)?.siblings;
+  const symbol = enabled && siblings ? siblings.group(target.path) : null;
   const charts = useSymbolCharts(workspaceId, symbol, { enabled: symbol !== null });
-  const records = symbol && charts.data
-    ? charts.data.filter((c) => c.path !== target.path).sort((a, b) => timeframeOrder(a.path) - timeframeOrder(b.path))
+  const records = symbol && siblings && charts.data
+    ? charts.data.filter((c) => c.path !== target.path).sort((a, b) => siblings.order(a.path) - siblings.order(b.path))
     : NO_RECORDS;
   return {
     records,
@@ -80,13 +71,13 @@ export function useOtherTimeframes(
   const reads = useQueries({
     queries: records.map((c) => ({ ...artifactCommentsQuery(c.artifact_id), enabled: listed })),
   });
+  const siblings = commentTargetKind(target.kind)?.siblings;
   const comments = records.flatMap((record, i) => {
-    const timeframe = timeframeLabel(chartParts(record.path)?.timeframe ?? record.path);
+    const timeframe = siblings?.label(record.path) ?? record.path;
     return (reads[i]?.data ?? []).map((comment) => ({ comment, path: record.path, timeframe }));
   });
-  const here = target.kind === 'chart' ? chartParts(target.path) : null;
   return {
-    here: here ? timeframeLabel(here.timeframe) : null,
+    here: siblings && siblings.group(target.path) !== null ? siblings.label(target.path) : null,
     unreadIds: records.filter((r) => r.unread > 0).map((r) => r.artifact_id),
     comments: comments.length > 0 ? comments : NO_COMMENTS,
     failed: failed || reads.some(readFailed),

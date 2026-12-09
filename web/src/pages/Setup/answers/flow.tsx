@@ -1,7 +1,7 @@
 /**
  * Moving through the answer-driven setup: finishing a step (the record says
- * so, then the next step; after the last, the step hands over to /welcome
- * itself), the way back, and the
+ * so, then the next step; after the last, the step hands over to the welcome
+ * flow, or the opening page without one, itself), the way back, and the
  * way back to the questions. The first step a surface opens claims setup
  * for it while no surface has.
  */
@@ -13,6 +13,8 @@ import { authSessionCheck } from '@/lib/authResets';
 import { isDesktopShell, openConsolePage } from '@/lib/desktop';
 import { FROM_SETUP, WELCOME_PATH } from '@/pages/Onboarding/welcome/paths';
 import { useOnboardingProgress } from '@/hooks/useOnboardingProgress';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { afterSetupPathFor } from './afterSetup';
 import { SETUP_STEP_PATHS, followingSetupStep, previousSetupStep, stepRecord, type SetupStep } from './setupSteps';
 import { useSetupFacts } from './useSetupFacts';
 
@@ -22,6 +24,7 @@ export function useAnswerFlow(step: SetupStep) {
   const navigate = useNavigate();
   const { update, isUpdating } = useOnboardingProgress();
   const [failed, setFailed] = useState(false);
+  const afterSetup = afterSetupPathFor(useServerPacks());
 
   // Unclaimed setup (`setup_on` null) is this surface's once one of its steps
   // opens, so the shell of each surface knows whose it is from then on. A
@@ -69,8 +72,10 @@ export function useAnswerFlow(step: SetupStep) {
     finishing: isUpdating,
     finishFailed: failed,
     back: backPath ? () => navigate(backPath) : null,
-    /** Into /welcome once setup is finished, which opens writing its first line. */
-    toWelcome: () => navigate(WELCOME_PATH, { replace: true, state: FROM_SETUP }),
+    /** Into the welcome flow once setup is finished, which opens writing its
+     *  first line; to the opening page in a build without one. */
+    toWelcome: () =>
+      navigate(afterSetup, { replace: true, state: afterSetup === WELCOME_PATH ? FROM_SETUP : undefined }),
   };
 }
 

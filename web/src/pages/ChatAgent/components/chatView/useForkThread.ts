@@ -78,7 +78,7 @@ export function useForkThread({ threadId, workspaceId, open }: {
     // Here rather than on the call, so a refusal is shown even once the view
     // that asked is gone.
     onError: (err) => {
-      toast({ variant: 'destructive', title: apiErrorDetailMessage(err) ?? t('chat.forkFailed') });
+      toast({ variant: 'destructive', title: apiErrorDetailMessage(err, t) ?? t('chat.forkFailed') });
     },
   });
 

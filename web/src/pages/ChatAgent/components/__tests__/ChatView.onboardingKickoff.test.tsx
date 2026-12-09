@@ -69,8 +69,8 @@ import { WORKSPACE_ID, assistant, chatInput, chatState, resetChatState, userMsg 
 import ChatView from '../ChatView';
 import type { ReadyAttachment } from '@/components/ui/chat-input.types';
 import { queryKeys } from '@/lib/queryKeys';
-import { BRIEF_PREAMBLE, kickoffSend, type OnboardingKickoff } from '@/pages/Onboarding/welcome/kickoff';
-import { screenshotAttachment } from '@/pages/Onboarding/welcome/screenshots';
+import { BRIEF_PREAMBLE, kickoffSend, type OnboardingKickoff } from '@/packs/finance/welcome/kickoff';
+import { screenshotAttachment } from '@/packs/finance/welcome/screenshots';
 
 const EMPTY_CHAT = 'Start a conversation by typing a message below';
 const TITLE = 'onboarding.kickoff.threadTitle';

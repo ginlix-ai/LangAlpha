@@ -11,10 +11,8 @@ the same words.
 
 from __future__ import annotations
 
-from copy import deepcopy
-
 # vendor -> tool -> parameter -> text appended to that parameter's description
-_PARAM_OVERLAYS: dict[str, dict[str, dict[str, str]]] = {
+PARAM_OVERLAYS: dict[str, dict[str, dict[str, str]]] = {
     "moomoo": {
         "sim_trade_input_order": {
             "order_side": "Side enum: 1=BUY, 2=SELL, 3=SELL_SHORT, 4=BUY_BACK.",
@@ -32,25 +30,7 @@ def overlay_tool_schemas(vendor: str | None, tools: list[dict]) -> list[dict]:
     Copies only what it changes; a vendor with no overlay gets its list back
     untouched.
     """
-    per_tool = _PARAM_OVERLAYS.get(vendor or "")
-    if not per_tool:
-        return tools
-    out: list[dict] = []
-    for tool in tools:
-        params = per_tool.get(tool.get("name", ""))
-        props = (tool.get("input_schema") or {}).get("properties") or {}
-        if not params or not props:
-            out.append(tool)
-            continue
-        patched = deepcopy(tool)
-        for param, text in params.items():
-            prop = patched["input_schema"]["properties"].get(param)
-            # The vendor writes this schema, and JSON Schema lets a property
-            # be a bare boolean. There is nothing to append a description to
-            # then, and raising here would cost the server its whole tool set.
-            if not isinstance(prop, dict):
-                continue
-            existing = (prop.get("description") or "").rstrip()
-            prop["description"] = f"{existing} {text}".strip() if existing else text
-        out.append(patched)
-    return out
+    # Imported here: the capability map reads the table above when it loads.
+    from src.server.services.brokerage_capabilities import curated
+
+    return curated(vendor).overlay_tool_schemas(tools)

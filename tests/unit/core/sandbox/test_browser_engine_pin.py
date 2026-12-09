@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.core.sandbox.browser_runtime import (
+from harness.core.sandbox.browser_runtime import (
     care,
     daemon,
     engine,
@@ -25,11 +25,13 @@ from ptc_agent.core.sandbox.browser_runtime import (
     proxy,
     quality,
     relay,
+    screen,
     system,
+    window,
     wrapper,
 )
-from ptc_agent.core.sandbox.browser_runtime.host import Host
-from ptc_agent.core.sandbox.browser_runtime.launch import Launch
+from harness.core.sandbox.browser_runtime.host import Host
+from harness.core.sandbox.browser_runtime.launch import Launch
 
 _OUR_PROXY = f"--proxy-server=http://127.0.0.1:{protocol.PROXY_PORT}"
 
@@ -72,6 +74,14 @@ def _managed_policy(tmp_path_factory, monkeypatch):
     policy = tmp_path_factory.mktemp("policy") / "langalpha.json"
     policy.write_text("{}")
     monkeypatch.setattr(host, "CHROME_POLICY_FILE", str(policy))
+
+
+@pytest.fixture(autouse=True)
+def _no_screen(monkeypatch):
+    """No virtual screen, whatever the machine running the tests has installed:
+    a browser on one is kept up by a held page's renewals, a step these count."""
+    monkeypatch.setattr(window.shutil, "which", lambda name: None)
+    monkeypatch.setattr(screen, "which", lambda name: None)
 
 
 @pytest.fixture

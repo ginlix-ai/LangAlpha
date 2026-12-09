@@ -13,7 +13,7 @@ import logging
 import random
 import time
 
-from src.server.services.report_back.handoff.keys import thread_wake_key
+from src.server.contracts.handoff_keys import thread_wake_key
 from src.server.services.report_back.handoff.wake_listener import (
     ThreadWakeListener,
     WakeSubscription,
@@ -65,8 +65,8 @@ async def publish_wake(
 
     Single home for the wire payload shape: a normal wake carries
     ``{thread_id, run_id}``; an error wake carries ``{error}``; a HITL pause
-    on a dispatched PTC carries ``{needs_input: <ptc thread id>}`` (run_id-less,
-    so the client treats it as a /status-refresh nudge); a consumption clear
+    on a dispatched analyst carries ``{needs_input: <analyst thread id>}``
+    (run_id-less, so the client treats it as a /status-refresh nudge); a consumption clear
     carries ``{thread_id, cleared: true}`` (the watcher reconciles and drops
     its pending chip without waiting for the status backstop). Swallows
     publish failures — a dropped nudge degrades to the client's close-driven
@@ -98,7 +98,7 @@ async def watch_wakes(cache, thread_id: str, *, snapshot_reader):
 
     Owns the ``WAKE_EVENT`` frame format, keepalives, and the max-duration
     auto-close so the ``/watch`` route stays a thin auth wrapper. Forwards
-    EVERY wake, not just the first: N concurrent PTCs' report-backs arrive as
+    EVERY wake, not just the first: N concurrent analysts' report-backs arrive as
     separate runs and must all be delivered on the one connection.
 
     The Redis subscription itself belongs to the per-worker

@@ -16,7 +16,7 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from src.config.features import FEATURES, FeatureGate
+from src.config.features import FeatureGate, feature_catalog
 from src.config.models import PolicyLayer
 from src.server.dependencies import usage_limits
 from src.server.services import membership
@@ -234,7 +234,7 @@ def _required(cls) -> list[str]:
 def _requires_teams(key: str) -> bool:
     """``teams`` itself, or a feature that requires it directly or through
     another: an organization can grant each of them."""
-    return key == "teams" or any(_requires_teams(p) for p in FEATURES[key].requires)
+    return key == "teams" or any(_requires_teams(p) for p in feature_catalog()[key].requires)
 
 
 def _readable_now() -> dict:
@@ -250,7 +250,7 @@ def _readable_now() -> dict:
         "connector_auths": sorted(_CONNECTOR_AUTHS),
         "team": sorted(_TEAM_KEYS),
         "team_roles": sorted(_TEAM_ROLES),
-        "features": sorted(key for key in FEATURES if _requires_teams(key)),
+        "features": sorted(key for key in feature_catalog() if _requires_teams(key)),
     }
 
 
@@ -258,7 +258,7 @@ def test_every_organization_feature_is_granted_by_the_organization():
     """A feature an organization can be granted sits on the grant gate, so
     the organization's ``true`` turns it on and its absence leaves it off."""
     for key in READABLE[ACCOUNT_CONTRACT]["features"]:
-        assert FEATURES[key].gate is FeatureGate.GRANT, key
+        assert feature_catalog()[key].gate is FeatureGate.GRANT, key
 
 
 def test_what_is_read_moves_the_contract_version():

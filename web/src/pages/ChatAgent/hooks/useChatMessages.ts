@@ -31,7 +31,7 @@ import { useChatFeedback } from './useChatFeedback';
 import { toast } from '@/components/ui/use-toast';
 import { buildRateLimitError, type StructuredError } from '@/utils/rateLimitError';
 import { holdsDraft, readTurnRefusal } from '@/lib/turnRefusal';
-import { readTurnFailure, type TurnFailure } from '../session/turnFailure';
+import { packTurnRefusal, readTurnFailure, type TurnFailure } from '../session/turnFailure';
 import { rereadRules } from '@/lib/ruleRefusal';
 import { standingOf } from '@/lib/accountRules';
 import type { User } from '@/types/api';
@@ -500,10 +500,10 @@ export function useChatMessages(
   // so a live re-raise after a history load dedupes against replayed cards too.
   const renderedInterruptIdsRef = useRef(new Set<string>());
 
-  // Track approved PTC agent proposals waiting for thread_id backfill from tool_call_result.
-  // Set by handleApprovePTCAgent, consumed by tool_call_result handler in the stream processor.
+  // Track approved hand-off proposals waiting for thread_id backfill from tool_call_result.
+  // Set by handleApproveAnalyst, consumed by tool_call_result handler in the stream processor.
   // Maps tool_call_id → proposalId for exact matching (safe under concurrent dispatches).
-  const pendingPTCBackfillRef = useRef<Map<string, string>>(new Map());
+  const pendingAnalystBackfillRef = useRef<Map<string, string>>(new Map());
 
   // Track the last received SSE event ID for reconnection
   const lastEventIdRef = useRef<number | string | null>(null);
@@ -544,6 +544,9 @@ export function useChatMessages(
     currentReasoningIdRef.current = null;
     currentToolCallIdRef.current = null;
     currentRunIdRef.current = runId;
+    // A new run says again where it runs; a resume after an interrupt, which
+    // skips the stream-end cleanup, must not show the last run's computer.
+    setTurnStatus({ homeStandIn: undefined });
   };
   // Highest turn_index this view has RENDERED, compared against
   // /status.latest_turn_index by the reactivation staleness check (a run that
@@ -809,7 +812,7 @@ export function useChatMessages(
     steeringAtOrderRef,
     lastEventIdRef,
     renderedInterruptIdsRef,
-    pendingPTCBackfillRef,
+    pendingAnalystBackfillRef,
     historyLoadingRef,
     historyLoadedKeyRef,
     historyHasUnresolvedInterruptRef,
@@ -864,7 +867,7 @@ export function useChatMessages(
       // keeps the prop at '__default__' until the first SSE event updates the
       // route, but Content-Location already latched the real thread into
       // threadIdRef. Keying off the prop would skip recovery for the entire
-      // first-answer window (e.g. a PTC sandbox spin-up), which is the most
+      // first-answer window (e.g. a computer starting up), which is the most
       // common "ask, switch apps, come back" moment.
       const tid = threadIdRef.current;
       if (!tid || tid === '__default__') return;                    // no addressable run
@@ -964,8 +967,9 @@ export function useChatMessages(
         dropParked();
         setIsCompacting(false);
         // A send held on the thread we're leaving is no wait of B's, nor
-        // is its CLI wait. A workspace starting is still the workspace's.
-        setTurnStatus({ turnHeld: null, cliQueue: null });
+        // is its CLI wait or where its turn ran. A workspace starting is
+        // still the workspace's.
+        setTurnStatus({ turnHeld: null, cliQueue: null, homeStandIn: undefined });
         // Reset refs
         contentOrderCounterRef.current = 0;
         currentReasoningIdRef.current = null;
@@ -1201,7 +1205,7 @@ export function useChatMessages(
     noteLiveRun({ latestRunIdRef, latestRunEpochRef }, runId);
     const transcript = liveMessages.get();
     const at = transcript.findIndex((m) => m.id === assistantMessageId);
-    void streamFromCheckpoint(retryRequest(runId, request.additionalContext, { keepFullContext: request.keepFullContext, chartViews: request.chartViews }), at === -1 ? transcript.length : at, transcript, modelOptions, spent > 0 ? { rerun: { spent } } : {});
+    void streamFromCheckpoint(retryRequest(runId, request.additionalContext, { keepFullContext: request.keepFullContext, packContext: request.packContext }), at === -1 ? transcript.length : at, transcript, modelOptions, spent > 0 ? { rerun: { spent } } : {});
     return true;
   };
 
@@ -1324,15 +1328,15 @@ export function useChatMessages(
     reloadSeenRef.current = reloadTrigger;
     // A reconnect stream is live on a DIFFERENT thread than the one we're now
     // loading, e.g. a report-back is streaming on the Chief of Staff thread and
-    // the user clicked the dispatch card to jump into the running PTC thread.
-    // Without this, the isStreamingRef guard below would skip the PTC load and
+    // the user clicked the dispatch card to jump into the running analyst thread.
+    // Without this, the isStreamingRef guard below would skip the analyst load and
     // it would appear blank (the report-back stream "holds" the global
     // streaming flag). Supersede that stream: abort it (it continues server-side and replays on
     // return) so THIS thread can load and reconnect. The aborted stream's finally
     // is a no-op now (its `stillActive` check fails — see reconnectToStream).
     //
     // We do NOT stop the report-back watch here. Superseding the visible
-    // reader (so the PTC thread can take the slot) must not erase the independent
+    // reader (so the analyst thread can take the slot) must not erase the independent
     // pending report-back: the keyed watch persists, holds its run ids, and
     // renders again when the user returns to the Chief of Staff thread.
     const supersedeOtherThreadStream =
@@ -1689,7 +1693,7 @@ export function useChatMessages(
 
     // Cleanup: Cancel loading if workspace or thread changes or component unmounts.
     // The report-back watch is deliberately NOT torn down here — it is keyed to its
-    // dispatching thread and must survive navigation into the dispatched PTC thread (a
+    // dispatching thread and must survive navigation into the dispatched analyst thread (a
     // dedicated unmount-only effect stops it when the component truly goes away).
     return () => {
       cancelled = true;
@@ -1730,7 +1734,7 @@ export function useChatMessages(
   }, [workspaceId, threadId, reloadTrigger]);
 
   // The report-back watch survives thread navigation (so a report-back and a
-  // live PTC stream coexist); useReportBackWatch owns its own unmount-time
+  // live analyst stream coexist); useReportBackWatch owns its own unmount-time
   // teardown, so the thread-load effect above deliberately doesn't touch it.
 
   // Leaving ChatAgent entirely gives up the session the same way navigating
@@ -1932,7 +1936,7 @@ export function useChatMessages(
     // turn's task runs, and their terminal frames flip the cards to their
     // real outcome (cancelled) instead of a client-side guess. Leave the
     // report-back watch running: this Chief of Staff thread cancel does not stop the
-    // background PTC analyses on their own threads, so their summaries should
+    // background analysts' runs on their own threads, so their summaries should
     // still surface live. The aborted reader's finally clears isStreamingRef, so
     // the watch's next reconcile can attach the next head run or drain.
 
@@ -2097,7 +2101,7 @@ export function useChatMessages(
     modelOptions: SendOptions = {},
     resend: Resend = {},
   ) => {
-    const { widgetSnapshots, artifactComments, chartViews } = modelOptions;
+    const { widgetSnapshots, artifactComments, packContext } = modelOptions;
     const commentSend = commentSendOf(artifactComments);
     // The refused-steer queue the steer belongs to, for a refusal to rejoin
     // it only if no thread switch has ended it since.
@@ -2167,7 +2171,7 @@ export function useChatMessages(
         requestKey,
         steerOnly: true,
         artifactComments: commentSend,
-        chartViews,
+        packContext,
       });
       const frame = answered.refusal;
       if (frame) {
@@ -2418,7 +2422,7 @@ export function useChatMessages(
     heldRetriesRef.current.set(bubbleId, { bubbleId, request: retryRequest(null, additionalContext), cut: null });
   };
 
-  const handleSendMessage = async (message: string, additionalContext: Record<string, unknown>[] | null = null, attachmentMeta: AttachmentMeta[] | null = null, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, sharedWithWorkspace, hiddenOpener = false, threadTitle, artifactComments, draft, keepFullContext = false, chartViews, onTaken }: SendOptions = {}, resend: Resend = {}) => {
+  const handleSendMessage = async (message: string, additionalContext: Record<string, unknown>[] | null = null, attachmentMeta: AttachmentMeta[] | null = null, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, sharedWithWorkspace, hiddenOpener = false, threadTitle, artifactComments, draft, keepFullContext = false, packContext, onTaken }: SendOptions = {}, resend: Resend = {}) => {
     // A new chat's placeholder is no thread a send can be found in.
     const tookIn = (tid: string | null | undefined) => {
       if (tid && tid !== '__default__') onTaken?.(tid);
@@ -2475,7 +2479,7 @@ export function useChatMessages(
         additionalContext,
         attachmentMeta,
         // The draft rides along, for a stop to give back as the composer held it.
-        modelOptions: { model, reasoningEffort, fastMode, widgetSnapshots, artifactComments, keepFullContext, chartViews, draft },
+        modelOptions: { model, reasoningEffort, fastMode, widgetSnapshots, artifactComments, keepFullContext, packContext, draft },
         messageId: queuedMessage.id as string,
         requestKey,
       };
@@ -2490,7 +2494,7 @@ export function useChatMessages(
 
     // The resend of a refused steer is the queue's own; anything else waits behind it.
     if (resend.requestKey === undefined && notRunningSendsRef.current.length > 0) {
-      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, chartViews, draft }, { shown: resend.shown });
+      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft }, { shown: resend.shown });
       tookIn(threadId);
       return;
     }
@@ -2500,7 +2504,7 @@ export function useChatMessages(
     // the next turn, as a refused steer does, behind any sent before it; a
     // stop gives its files back to the composer with its text.
     if (isLoading && namesStagedFiles(additionalContext)) {
-      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, chartViews, draft }, resend);
+      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft }, resend);
       tookIn(threadId);
       return;
     }
@@ -2508,7 +2512,7 @@ export function useChatMessages(
     // If agent is already streaming, send as steering message
     if (isLoading) {
       // The steer takes its request before its first wait.
-      const steered = handleSendSteering(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, chartViews }, resend);
+      const steered = handleSendSteering(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext }, resend);
       tookIn(threadId);
       return steered;
     }
@@ -2639,7 +2643,7 @@ export function useChatMessages(
       userId: userMessage?.id ?? null,
       assistantId: assistantMessageId,
       turnIndex,
-      request: { ...sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, chartViews }), requestKey },
+      request: { ...sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext }), requestKey },
       watermarkBefore,
     });
     if (hiddenOpener) holdHiddenOpenerRetry(assistantMessageId, additionalContext);
@@ -2690,7 +2694,7 @@ export function useChatMessages(
         requestKey,
         threadSettings: { subagentsAllowed },
         artifactComments: commentSend,
-        chartViews,
+        packContext,
       });
 
       // The user hit stop: stopWorkflow already finalized the message and ran
@@ -2711,7 +2715,7 @@ export function useChatMessages(
       // Checked before the disconnect: the server drops the connection right
       // after a retry notice, and the run it names is already over, so there
       // is nothing to reconnect to. A scheduled resend owns finalization.
-      if (refs.retryNotice && settleRetry(refs.retryNotice, currentMessageRef.current || assistantMessageId, 0, { model, reasoningEffort, fastMode }, sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, chartViews }), requestKey, null, admission.unstarted())) {
+      if (refs.retryNotice && settleRetry(refs.retryNotice, currentMessageRef.current || assistantMessageId, 0, { model, reasoningEffort, fastMode }, sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext }), requestKey, null, admission.unstarted())) {
         wasDisconnected = true;
         ended = 'handedOff';
         return;
@@ -2759,7 +2763,7 @@ export function useChatMessages(
           // accepted (its response was lost) — adopt that run instead of
           // erroring; the reconnect owns finalization from here.
           if (
-            retryFailedDuplicate(err, assistantMessageId, sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, chartViews }), { model, reasoningEffort, fastMode }, requestKey)
+            retryFailedDuplicate(err, assistantMessageId, sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext }), { model, reasoningEffort, fastMode }, requestKey)
             || adoptDuplicateRun(err, assistantMessageId, requestKey)
           ) {
             wasDisconnected = true;
@@ -3068,9 +3072,12 @@ export function useChatMessages(
       // to reach it, and it authors the copy the banner renders, except a
       // subscription's token refresh, which `meetRefusal` words. Stacking a
       // generic red bubble under that reads as a second, unrelated fault, so
-      // the turn settles empty and MessageList hides it.
+      // the turn settles empty and MessageList hides it. A pack's own refusal
+      // is its own, whatever the status, and `meetRefusal` words it.
       const errObj = err as Record<string, unknown>;
-      if (errObj.status === 429 || (errObj.status === 503 && (errObj.errorInfo as { type?: unknown } | undefined)?.type !== 'oauth_refresh_unavailable')) {
+      const quotaAnswer = errObj.status === 429
+        || (errObj.status === 503 && (errObj.errorInfo as { type?: unknown } | undefined)?.type !== 'oauth_refresh_unavailable');
+      if (quotaAnswer && packTurnRefusal(err, t) === null) {
         // Only a 429 carries `rateLimitInfo`; the transport routes every other
         // structured detail into `errorInfo`. Reading just the first left a 503
         // with an empty object, which loses the outage copy and — because the
@@ -3118,7 +3125,7 @@ export function useChatMessages(
     setMessages,
     resumeWithHitlResponse,
     answerBoard,
-    pendingPTCBackfillRef,
+    pendingAnalystBackfillRef,
     armReportBackWatch,
     threadIdRef,
   });
@@ -3457,7 +3464,7 @@ export function useChatMessages(
             retryOf.runId ?? latestRunIdRef.current,
             request.additionalContext,
             request.keepFullContext,
-            request.chartViews,
+            request.packContext,
           )
         : await sendChatMessageStream(message || '', workspaceId, threadId, {
             onEvent: processEvent,
@@ -3478,7 +3485,7 @@ export function useChatMessages(
             keepFullContext: request.keepFullContext,
             threadSettings: { subagentsAllowed: request.subagentsAllowed },
             artifactComments: request.artifactComments,
-            chartViews: request.chartViews,
+            packContext: request.packContext,
           });
 
       // User hit stop: stopWorkflow already finalized + tore down. Exception: a
@@ -3831,7 +3838,7 @@ export function useChatMessages(
     await streamFromCheckpoint({ ...request, keepFullContext }, truncateIndex, transcript, modelOptions, { rerun: { spent: 0 }, cut: held && request === held.request ? held.cut : null });
   }, [liveMessages, streamFromCheckpoint]);
 
-  // A PTC run's sandbox acquisition settles every folder on its computer, which
+  // A run's computer acquisition settles every folder on its computer, which
   // rewrites the dir_name and previous_dir_names that agent paths fold
   // against, siblings' too: a folder one lands on stops being another's former
   // folder. Cached rows would keep the old folders for minutes.

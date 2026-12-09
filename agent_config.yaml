@@ -209,8 +209,8 @@ storage:
 
 logging:
   # Logging configuration
-  level: 'INFO' # DEBUG, INFO, WARNING, ERROR, CRITICAL
-  file: 'logs/ptc.log'
+  level: "INFO" # DEBUG, INFO, WARNING, ERROR, CRITICAL
+  file: "logs/agent.log"
 
 agent:
   background_auto_wait: false

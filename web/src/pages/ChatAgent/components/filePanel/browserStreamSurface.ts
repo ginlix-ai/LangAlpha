@@ -1,9 +1,14 @@
+import { watchStreamSilence, type StreamSilenceWatch } from '@/lib/streamSilence';
 import type { BrowserFit, BrowserFitAnswer } from '../../utils/api/sandbox';
 import {
   encodeInput,
+  KEYFRAME_REQUEST,
   readStreamMessage,
+  readVideoChunk,
   STREAM_FPS,
   streamSocketUrl,
+  VIDEO_BEAT_MS,
+  videoSocketUrl,
   type BrowserInput,
   type FrameEvent,
   type Modifiers,
@@ -11,12 +16,14 @@ import {
 } from './browserProtocol';
 import type { BrowserServer, BrowserViewState, FrameGeometry } from './browserStream';
 import type { PageSurface, RunningAnswer, SurfaceOwner } from './browserSurface';
+import { VideoFeed, videoSupport } from './browserVideo';
 
 const NO_MODIFIERS: Modifiers = { alt: false, ctrl: false, meta: false, shift: false };
 
 /** How long a stream that opened has to say what page it is on. One that stays
  *  silent is a daemon whose Chrome is gone, so it is dropped and dialed again, and
- *  the server, asked once those run out, says the browser is closed. */
+ *  the server, asked once those run out, says the browser is closed. A video
+ *  stream has as long to draw a picture, or the frames show the page instead. */
 const FIRST_MESSAGE_MS = 15000;
 /** How long the view's size settles before the page follows it. */
 const REFIT_MS = 250;
@@ -54,11 +61,20 @@ interface FitAsk {
   due?: 'retry' | 'held';
 }
 
+/** What a stream that closed before it came up says was refused: the
+ *  loopback, or video, whose stream the frames then show for the watch. */
+interface Fallback {
+  url: string;
+  refuses: 'local' | 'video';
+}
+
 /**
- * The page as JPEG frames on a socket, painted onto a canvas, with the person's
- * input sent back on it. One socket at a time; when it ends for good the
- * session decides what next, since only the server can say whether the browser
- * is still there.
+ * The page as H.264 video or JPEG frames on a socket, painted onto a canvas,
+ * with the person's input sent back on it. Video where the answer offers it and
+ * this page decodes it, a fraction of the frames' bytes; the frames wherever
+ * video fails. Everything past the picture is one stream's, whichever it is.
+ * One socket at a time; when it ends for good the session decides what next,
+ * since only the server can say whether the browser is still there.
  */
 export class StreamSurface implements PageSurface {
   readonly seesInput = true;
@@ -66,10 +82,22 @@ export class StreamSurface implements PageSurface {
   private socket: WebSocket | null = null;
   /** The loopback never came up this watch, so its streams go through the server. */
   private localRefused = false;
+  /** Video failed this watch, so the frames show the page. */
+  private videoRefused = false;
+  /** The video the answer being shown offers, for streams to its address. */
+  private offer: { url: string; video: string } | null = null;
+  /** A video stream of this answer came up, so one that drops later is the
+   *  stream's, and is redialed as video. */
+  private videoCameUp = false;
+  /** The current socket's decoder, while it is a video stream. */
+  private feed: VideoFeed | null = null;
+  /** A dial waiting to learn whether this page decodes video, so it never
+   *  opens both streams. */
+  private pendingDial: object | null = null;
   /** Where the socket being dialed goes if it closes before its stream comes
-   *  up: the server's address behind a loopback one. Null once the stream is
-   *  up, and for a redial, which closes as any other. */
-  private fallback: string | null = null;
+   *  up: the server's address behind a loopback one, the frames behind video.
+   *  Null once the stream is up, and for a redial, which closes as any other. */
+  private fallback: Fallback | null = null;
   /** The stream on the computer's loopback this watch was last told of. */
   private localUrl: string | null = null;
   /** The area the frame is shown in, in page pixels, whose shape the page
@@ -95,6 +123,13 @@ export class StreamSurface implements PageSurface {
   private painted: WebSocket | null = null;
   /** Ends a stream that opened and never spoke. */
   private silence: ReturnType<typeof setTimeout> | null = null;
+  /** Ends a video stream gone silent after it came up: a link that died with no
+   *  close, which would leave its last picture standing as live. */
+  private liveness: StreamSilenceWatch | null = null;
+  /** Frames the current socket sent, and the latest of them drawn, so a frame
+   *  that finishes loading after a newer one is not drawn over it. */
+  private framesIn = 0;
+  private framesDrawn = 0;
 
   constructor(private readonly owner: StreamOwner) {}
 
@@ -120,12 +155,15 @@ export class StreamSurface implements PageSurface {
 
   /** Whether a socket is dialed or open. */
   get dialed(): boolean {
-    return this.socket !== null;
+    return this.socket !== null || this.pendingDial !== null;
   }
 
-  /** A new watch tries the loopback afresh. */
+  /** A new watch tries the loopback and video afresh. Whether this page
+   *  decodes video is asked now, to be known by the time an answer is. */
   watched(): void {
     this.localRefused = false;
+    this.videoRefused = false;
+    void videoSupport();
   }
 
   /** The watch ended: nothing is asked of the page for it any more. */
@@ -139,12 +177,16 @@ export class StreamSurface implements PageSurface {
   show(server: BrowserServer, answer: RunningAnswer): void {
     const local = server.local && !this.localRefused ? answer.local_url : null;
     this.localUrl = local ?? null;
-    this.fallback = local ? answer.url : null;
+    this.offer = answer.video_url ? { url: answer.url, video: answer.video_url } : null;
+    this.videoCameUp = false;
+    this.fallback = local ? { url: answer.url, refuses: 'local' } : null;
     this.connect(local ?? answer.url);
   }
 
   stop(): void {
     this.endSilence();
+    this.pendingDial = null;
+    this.endFeed();
     const socket = this.socket;
     this.socket = null;
     this.fallback = null;
@@ -202,32 +244,103 @@ export class StreamSurface implements PageSurface {
     this.sendAll(this.keyUps());
   };
 
-  /** Dials `url`, as the session's reconnection does, or a look's answer. */
+  /** Dials `url`, as the session's reconnection does, or a look's answer: as
+   *  video where that answer offers it and this page decodes it. */
   connect(url: string): void {
     this.owner.dialing();
-    const socket = new WebSocket(streamSocketUrl(url, this.maxFps(url)));
+    const video = !this.videoRefused && this.offer?.url === url ? this.offer.video : null;
+    const decodes = video === null ? false : videoSupport();
+    if (typeof decodes === 'boolean') {
+      this.open(url, decodes ? video : null);
+      return;
+    }
+    const dial = {};
+    this.pendingDial = dial;
+    void decodes.then((yes) => {
+      if (this.pendingDial === dial) this.open(url, yes ? video : null);
+    });
+  }
+
+  /** Opens the stream behind `url`, as video at `video` when given. The
+   *  session only ever hears of `url`, which its redial dials again. */
+  private open(url: string, video: string | null): void {
+    this.pendingDial = null;
+    this.endFeed();
+    const socket = new WebSocket(video ? videoSocketUrl(video) : streamSocketUrl(url, this.maxFps(url)));
     this.socket = socket;
     this.tab = null;
+    this.framesIn = 0;
+    this.framesDrawn = 0;
+    if (video) {
+      socket.binaryType = 'arraybuffer';
+      this.feed = this.feedFor(socket, url);
+      this.liveness = watchStreamSilence(VIDEO_BEAT_MS, () => {
+        if (socket !== this.socket) return;
+        this.stop();
+        this.owner.closed(1006, url);
+      });
+      if (!this.videoCameUp) this.fallback = { url, refuses: 'video' };
+    }
     this.endSilence();
     this.silence = setTimeout(() => {
       this.silence = null;
-      if (socket === this.socket) socket.close();
+      if (socket !== this.socket) return;
+      // Video that names its page and never draws it would hold the last
+      // picture for good, and dialing it again finds the same bridge.
+      if (video) this.refuseVideo(url);
+      else socket.close();
     }, FIRST_MESSAGE_MS);
-    socket.onmessage = (event) => { if (socket === this.socket) this.receive(event.data); };
+    socket.onmessage = (event) => {
+      if (socket !== this.socket) return;
+      this.liveness?.heard();
+      this.receive(event.data, url);
+    };
     socket.onclose = (event) => {
       if (socket !== this.socket) return;
       const fallback = this.fallback;
       this.fallback = null;
       this.socket = null;
-      // The loopback refused, or took too long to say anything: the same stream
-      // through the server, at once and for the rest of this watch.
+      this.endFeed();
+      // The loopback or video refused, or took too long to say anything: the
+      // frames through the server, at once and for the rest of this watch.
       if (fallback !== null) {
-        this.localRefused = true;
-        this.connect(fallback);
+        if (fallback.refuses === 'local') this.localRefused = true;
+        else this.videoRefused = true;
+        this.connect(fallback.url);
         return;
       }
       this.owner.closed(event.code, url);
     };
+  }
+
+  /** The decoder for video `socket`, whose callbacks act only while it is the
+   *  current socket: a frame decoded for an older one is only closed. */
+  private feedFor(socket: WebSocket, url: string): VideoFeed {
+    return new VideoFeed({
+      frame: (frame, pageWidth) => {
+        if (socket !== this.socket) return;
+        const { displayWidth: width, displayHeight: height } = frame;
+        this.drew(socket, this.paint(frame, width, height, pageWidth ?? width));
+      },
+      askKeyframe: () => {
+        if (socket === this.socket && socket.readyState === WebSocket.OPEN) socket.send(KEYFRAME_REQUEST);
+      },
+      failed: () => { if (socket === this.socket) this.refuseVideo(url); },
+    });
+  }
+
+  /** Video cannot show this page: the frames show it for the rest of the watch. */
+  private refuseVideo(url: string): void {
+    this.videoRefused = true;
+    this.stop();
+    this.connect(url);
+  }
+
+  private endFeed(): void {
+    this.feed?.close();
+    this.feed = null;
+    this.liveness?.stop();
+    this.liveness = null;
   }
 
   /** Notes what *input* leaves down; whether it let go of a press the page has. */
@@ -339,13 +452,23 @@ export class StreamSurface implements PageSurface {
     return url === this.localUrl ? STREAM_FPS.local : STREAM_FPS.remote;
   }
 
-  private receive(raw: unknown): void {
+  private receive(raw: unknown, url: string): void {
     if (this.unsentUps.length > 0) {
       const ups = this.unsentUps;
       this.unsentUps = [];
       this.sendAll(ups);
     }
+    if (raw instanceof ArrayBuffer) {
+      const chunk = readVideoChunk(raw);
+      if (chunk) this.feed?.decode(chunk);
+      return;
+    }
     const event = readStreamMessage(raw);
+    if (event?.kind === 'video') this.feed?.configure(event);
+    if (event?.kind === 'unavailable' && this.feed) {
+      this.refuseVideo(url);
+      return;
+    }
     if (event?.kind === 'page') {
       // The engine sizes each tab apart, so one the agent switched to or opened
       // shows at its own size until it is asked.
@@ -367,35 +490,56 @@ export class StreamSurface implements PageSurface {
   }
 
   /** The stream is up once it names its page or a frame decodes: a frame that
-   *  does not decode leaves the first-message deadline running. */
-  private up(patch: Partial<BrowserViewState>): void {
+   *  does not decode leaves the first-message deadline running. A video socket
+   *  is up only once a picture decodes on it, every socket of the watch alike,
+   *  since the bridge names the page before it has a tab it can read, and may
+   *  never have one; until then its deadline, and the frames behind it, stand,
+   *  and what it says of the page is kept without calling the view live. */
+  private up(patch: Partial<BrowserViewState>, pictured = false): void {
+    if (this.feed && !pictured) {
+      this.owner.update(patch);
+      return;
+    }
     this.endSilence();
     this.fallback = null;
+    if (this.feed) this.videoCameUp = true;
     this.owner.up(patch);
   }
 
   /** A frame decodes after its socket may have closed, so it paints, and is
-   * acknowledged, only on the connection it came on. */
+   * acknowledged, only on the connection it came on. Several load at once,
+   * since the bridge sends a few ahead of the acks, and may finish in any
+   * order: one older than the frame on screen is only acknowledged. */
   private paintFrame(frame: FrameEvent, socket: WebSocket): void {
     const ack = () => {
       if (frame.ack !== null && socket.readyState === WebSocket.OPEN) socket.send(frame.ack);
     };
+    this.framesIn += 1;
+    const order = this.framesIn;
     const image = new Image();
     image.onload = () => {
       if (this.socket !== socket) return;
-      this.painted = socket;
-      const geometry = this.paint(image, frame.pageWidth ?? image.naturalWidth);
-      this.up({ frame: geometry });
-      this.fit();
+      if (order > this.framesDrawn) {
+        this.framesDrawn = order;
+        const { naturalWidth: width, naturalHeight: height } = image;
+        this.drew(socket, this.paint(image, width, height, frame.pageWidth ?? width));
+      }
       ack();
     };
     image.onerror = ack;
     image.src = `data:image/jpeg;base64,${frame.jpegBase64}`;
   }
 
-  /** Draws the frame and returns its geometry, the same object while it is unchanged. */
-  private paint(image: HTMLImageElement, pageWidth: number): FrameGeometry {
-    const { naturalWidth: width, naturalHeight: height } = image;
+  /** `socket`'s picture is on screen: pointing at it lands where the person
+   *  sees, and the stream is up. */
+  private drew(socket: WebSocket, geometry: FrameGeometry): void {
+    this.painted = socket;
+    this.up({ frame: geometry }, true);
+    this.fit();
+  }
+
+  /** Draws a picture and returns its geometry, the same object while it is unchanged. */
+  private paint(source: CanvasImageSource, width: number, height: number, pageWidth: number): FrameGeometry {
     const shown = this.owner.getSnapshot().frame;
     const geometry = shown?.width === width && shown.height === height && shown.pageWidth === pageWidth
       ? shown
@@ -404,7 +548,7 @@ export class StreamSurface implements PageSurface {
     if (canvas) {
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
-      canvas.getContext('2d')?.drawImage(image, 0, 0);
+      canvas.getContext('2d')?.drawImage(source, 0, 0);
     }
     return geometry;
   }

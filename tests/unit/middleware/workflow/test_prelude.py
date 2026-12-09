@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.workflow.engine import (
+from harness.agent.middleware.background_subagent.workflow.engine import (
     WorkflowHostError,
     WorkflowLimits,
     WorkflowUsageError,

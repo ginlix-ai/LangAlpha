@@ -1,8 +1,9 @@
 import { useRef, type ReactNode, type Ref, type RefObject } from 'react';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { useThreadStatus, type ThreadStatus } from './threadStatus';
 import { LiquidRow, TrayLiquid } from './trayLiquid';
 import { MOVE_ORDER, TRAY_DENSITIES, type MeasuredId, type TrayLayout } from './trayDensity';
-import { chipFace, openStatusFace, useFaceContext, type ChipFace, type FaceContext } from './trayFaces';
+import { chipFace, drawsChip, openStatusFace, useFaceContext, type ChipFace, type FaceContext } from './trayFaces';
 import { OpenStatusButton, TrayChip } from './trayChips';
 import type { LiquidPhase, TrayFoldPhase } from './useTrayFold';
 import { trayEntries, type TrayContents, type TrayEntry } from './useTrayContents';
@@ -115,7 +116,9 @@ function ShownLine({ status, contents, layout, probeRef, draw }: {
   draw: (parts: LineParts) => ReactNode;
 }) {
   const ctx = useFaceContext();
-  const entries = trayEntries(contents);
+  const offered = useServerPacks();
+  // An entry no pack offered draws is left out, as if the tray held none.
+  const entries = trayEntries(contents).filter(({ id }) => drawsChip(id, offered));
   const row = entries.filter(({ id }) => !layout.moved.includes(id));
   return draw({
     layout,

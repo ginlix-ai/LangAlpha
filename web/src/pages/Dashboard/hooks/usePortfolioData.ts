@@ -6,7 +6,7 @@ import {
   deletePortfolioHolding,
   updatePortfolioHolding,
 } from '../utils/api';
-import { portfolioHoldingsQuery } from '@/hooks/membershipQueries';
+import { portfolioHoldingsQuery } from '@/packs/finance/hooks/membershipQueries';
 import { useQuotes, snapshotToStockPrice } from '@/lib/quotes';
 import { quotePlaces } from '@/lib/bars/currencyDisplay';
 import type { PortfolioHoldingPayload, PortfolioHoldingUpdatePayload } from '../utils/portfolio';

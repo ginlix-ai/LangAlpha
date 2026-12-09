@@ -77,6 +77,11 @@ export const CHIP_ORDER = ['plan', 'watch', 'wakeups', 'commands', 'tasks', 'ana
 
 export type TrayChipId = (typeof CHIP_ORDER)[number];
 
+/** The chips whose entry the tray holds and a pack draws (`ChatViewPart.chips`):
+ *  the market watch, which the session reads off the stream. A row with no
+ *  pack to draw one leaves it out. */
+export type PackChipId = Extract<TrayChipId, 'watch'>;
+
 // Every field of `TrayContents` has its place in the order, and nothing else does.
 type Unordered = Exclude<keyof TrayContents, TrayChipId> | Exclude<TrayChipId, keyof TrayContents>;
 const _ordered: [Unordered] extends [never] ? true : Unordered = true;

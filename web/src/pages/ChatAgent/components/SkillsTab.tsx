@@ -82,7 +82,7 @@ export function SkillsTab({ workspaceId }: { workspaceId: string }) {
       toast({
         variant: 'destructive',
         title: t('plugins:skills.toggleFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     } finally {
       setTogglingName(null);
@@ -99,7 +99,7 @@ export function SkillsTab({ workspaceId }: { workspaceId: string }) {
       toast({
         variant: 'destructive',
         title: t('plugins:skills.deleteFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     }
   }

@@ -12,9 +12,10 @@ import type {
   CommentSend,
   ShownArtifactComment,
 } from '@/types/api';
-import { chartTitle, kindOf } from '@/lib/artifactTarget';
+import { kindOf } from '@/lib/artifactTarget';
 import { oneLine } from './commentModel';
 import { anchorLabel } from './anchorKinds';
+import { commentTargetKind } from './commentTargets';
 import { basename } from '../../utils/fileRefResolver';
 
 // The server's clip lengths, so the bubble a send draws before the server
@@ -35,9 +36,10 @@ export function fileNameOf(path: string): string {
   return basename(path) || path;
 }
 
-/** What a comment's file is called: the document's title when it had one, else its name; a chart by its symbol and timeframe. */
+/** What a comment's file is called: the document's title when it had one, else its name; a pack's kind of target as the pack names it (a chart by its symbol and timeframe). */
 export function commentFileTitle(comment: Pick<ShownArtifactComment, 'title' | 'path' | 'kind'>): string {
-  if (comment.kind === 'chart') return chartTitle(comment.path);
+  const target = commentTargetKind(comment.kind);
+  if (target) return target.title(comment.path);
   return comment.title?.trim() || fileNameOf(comment.path);
 }
 

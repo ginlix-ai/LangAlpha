@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from data_client.edgar_access import edgar_identity
+from data_client.edgar_access import EdgarIdentityMissing, edgar_headers
 from data_client.ttl_cache import TtlCache
 
 logger = logging.getLogger(__name__)
@@ -57,7 +57,11 @@ async def _share_classes(symbol: str) -> int | None:
     global _classes
     if _classes is None or time.monotonic() - _classes[0] > 24 * _TTL_S:
         try:
-            async with httpx.AsyncClient(timeout=30, headers={"User-Agent": edgar_identity()}) as http:
+            headers = edgar_headers()
+        except EdgarIdentityMissing:
+            return None
+        try:
+            async with httpx.AsyncClient(timeout=30, headers=headers) as http:
                 resp = await http.get(_SEC_TICKERS)
                 resp.raise_for_status()
                 entries = resp.json().values()

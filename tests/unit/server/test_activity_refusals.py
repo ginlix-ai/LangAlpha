@@ -9,11 +9,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.server.app.setup import RequestIDMiddleware, _policy_denied_handler
+from src.server.app.errors import _policy_denied_handler
+from src.server.app.middleware import RequestIDMiddleware
 from src.server.database import activity_events
 from src.server.services import activity
 from src.server.services.account_contract import Account, Org
-from src.server.services.egress import RelayError, RelayRejection
+from src.server.services.egress.errors import RelayError, RelayRejection
 from src.server.services.policy import (
     PUBLIC_LINKS,
     TRADING,
@@ -26,6 +27,8 @@ from tests.unit.server.test_policy_trading import NO_TRADING, _live_order
 from tests.unit.server.services.test_egress_order_gate import _prepare
 
 ACME = Account(org=Org(id="org-1", name="Acme"))
+#: The trading rule governs brokerages' live orders, which only finance serves.
+finance = pytest.mark.pack("finance")
 WS = "90000000-0000-4000-8000-000000000001"
 THREAD = "70000000-0000-4000-8000-000000000001"
 
@@ -181,6 +184,7 @@ async def test_a_turns_refusal_is_recorded_once_though_it_reaches_the_handler_to
     assert (row["actor_id"], row["workspace_id"], row["thread_id"]) == ("u1", WS, THREAD)
 
 
+@finance
 @pytest.mark.asyncio
 async def test_the_relays_refusal_of_a_live_order_is_recorded(insert, in_org):
     with standing_under(NO_TRADING), pytest.raises(RelayRejection) as refused:
@@ -234,6 +238,7 @@ async def test_a_direct_call_to_a_withheld_own_server_is_recorded(insert, in_org
     assert (row["auth"], row["client_id"]) == ("agent", None)
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_direct_live_order_the_trading_rule_withholds_is_recorded(
     insert, in_org, monkeypatch
@@ -261,7 +266,7 @@ async def test_a_computer_the_policy_keeps_work_off_is_recorded_when_reached(ins
         _manager,
         _reach_with_row,
     )
-    from ptc_agent.agent.tools.computer_reach import ComputerUnreachable
+    from harness.agent.tools.computer_reach import ComputerUnreachable
 
     manager = _manager()
     manager.reach_computer = AsyncMock(
@@ -286,7 +291,7 @@ async def test_an_insight_runs_refusal_is_recorded(insert, in_org):
 
     refusal = policy_denied("models.allowed", "No.", "organization", model="m")
     with (
-        patch("src.server.app.setup.agent_config", MagicMock()),
+        patch("src.server.runtime.agent_config", MagicMock()),
         patch(
             "src.server.services.llm.config.resolve_llm_config",
             AsyncMock(side_effect=refusal),
@@ -318,6 +323,26 @@ async def test_a_sign_in_saves_refusal_is_recorded_as_it_becomes_the_callbacks(
 # --- a refusal the agent repeats is one row a window -------------------------
 
 
+@pytest.mark.asyncio
+async def test_a_relay_refusal_of_an_own_server_retried_in_a_loop_is_one_row(insert, in_org, redis):
+    from tests.unit.server.test_policy_user_connectors_gates import NO_OWN, _own_grant, relay_frame
+
+    with standing_under(NO_OWN):
+        for _ in range(5):
+            with pytest.raises(RelayRejection):
+                await relay_frame(_own_grant())
+    (row,) = await _refusal_rows(insert)
+    assert row["detail"]["via"] == "relay"
+    (ttl,) = redis.keys.values()
+    assert ttl == activity._ONCE_WINDOW_S * 1000
+    # The window over, the next refusal is recorded again.
+    redis.keys.clear()
+    with standing_under(NO_OWN), pytest.raises(RelayRejection):
+        await relay_frame(_own_grant())
+    assert len(await _refusal_rows(insert)) == 2
+
+
+@finance
 @pytest.mark.asyncio
 async def test_a_relay_refusal_retried_in_a_loop_is_one_row(insert, in_org, redis):
     with standing_under(NO_TRADING):

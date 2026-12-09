@@ -1,0 +1,20 @@
+{
+  "brokerages": {
+    "manageTradingPermission": "Change in Settings",
+    "manageTradingPermissionLabel": "Manage trading permission"
+  },
+  "detail": {
+    "orderApprovalLive": "Ask before every live order",
+    "orderApprovalLiveDesc": "Your trading permission lets live orders go out without your approval. Turn this on to keep asking for this brokerage.",
+    "orderApprovalPaper": "Ask before every paper order",
+    "orderApprovalPaperDesc": "Paper orders spend nothing, so they run without stopping. Turn this on to confirm each one anyway.",
+    "orderApprovalStaged": "Ask before staging an order at the broker",
+    "orderApprovalStagedDesc": "Your trading permission lets staged instructions go out without your approval. Turn this on to keep asking for this brokerage.",
+    "orderApprovalLiveLockedDesc": "Always on under your trading permission. To let live orders go out without your approval, <setting>change your trading permission</setting>.",
+    "orderApprovalStagedLockedDesc": "Always on under your trading permission. To let staged instructions go out without your approval, <setting>change your trading permission</setting>.",
+    "orderModeLive": "live",
+    "orderModePaper": "paper",
+    "orderModeStaged": "staged",
+    "orderModeTitle": "The kind of order this tool acts on"
+  }
+}

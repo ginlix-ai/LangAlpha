@@ -8,15 +8,13 @@ import { opensShareLinksInPanel } from '@/lib/shareLinkOpen';
 import type { ComputerFolders } from '../../utils/agentPaths';
 import { collectRecentWritePaths, collectWriteLog } from '../../utils/fileRefResolver';
 import { useStableHandler } from '@/hooks/useStableHandler';
-import { isValidUuid } from '../../utils/uuid';
+import { commentTargetKind } from '../artifactComments/commentTargets';
 import { clampPanelWidth as clampPanelWidthUtil } from '@/lib/panelUtils';
-import { buildMarketViewUrl } from '@/pages/MarketView/utils/marketRoute';
-import type { FileTab } from '../filePanel/useFileTabs';
 import type { Computer } from '@/types/api';
 import type { LinkActions } from '../../contexts/LinkActionsContext';
-import type { ChartTabSpec, UnsequencedTarget } from '../filePanel/types';
+import { targetKindName, type PackTarget, type TabKindName, type UnsequencedTarget } from '../filePanel/types';
+import { packTabView } from '../filePanel/tabViews';
 import type { PreviewData } from '../../hooks/utils/types';
-import { chartParts } from '@/lib/bars/chartId';
 import { readArtifactCommentReply, type ArtifactCommentRef } from '../artifactComments/artifactCommentReply';
 import { useDriveCommentOpener } from '../artifactComments/driveCommentOpener';
 import { NO_TRANSCRIPTS, useToolCallLookup, type TranscriptMessage } from './toolCallLookup';
@@ -28,6 +26,7 @@ import { driveRouteLocation } from '../../utils/agentArtifactRouting';
 import type { DriveLocation } from '@/lib/driveLinks';
 import { useFileDeepLink } from './useFileDeepLink';
 import { useChatBrowser } from './useChatBrowser';
+import { showsLiveInStatus } from '../toolDisplayConfig';
 
 export { nextPanelOverride } from './usePanelLinks';
 
@@ -64,7 +63,7 @@ export function useRightPanel({
   /** The workspace's folder, those a rename moved it out of, which older
    *  turns' paths still name, and the other workspaces on its computer. */
   folders?: ComputerFolders | null;
-  /** The conversation a MarketView page opened from here resumes. */
+  /** The conversation a page opened from here (a chart's market page) resumes. */
   threadId?: string | null;
   isActive: boolean;
   containerRef: React.RefObject<HTMLDivElement | null>;
@@ -86,7 +85,6 @@ export function useRightPanel({
     askCount,
     handleTargetHandled,
     handleTargetMemoryHandled,
-    handleTargetMemoHandled,
     handleFilesLeaveGuardChange,
     leaveFiles,
   } = usePanelAsks();
@@ -119,8 +117,8 @@ export function useRightPanel({
   const handleTogglePanelExpanded = useCallback(() => setExpanded((v) => !v), []);
 
   // What the file panel has in front, reported by the panel as it changes.
-  const [activeTabKind, setActiveTabKind] = useState<FileTab['kind'] | null>(null);
-  const handleActiveTabKindChange = useCallback((kind: FileTab['kind'] | null) => setActiveTabKind(kind), []);
+  const [activeTabKind, setActiveTabKind] = useState<TabKindName | null>(null);
+  const handleActiveTabKindChange = useCallback((kind: TabKindName | null) => setActiveTabKind(kind), []);
   // Mobile-sheet-only preview state. On desktop a running app is a tab in the
   // file panel, which mints and refreshes its own URL; the bottom sheet has no
   // tab strip, shows one app at a time, and keeps this Map keyed by port in a
@@ -187,7 +185,7 @@ export function useRightPanel({
   // panel's report, which arrives after paint, and comparing against it
   // would put back the old tab's width meanwhile. A close reports no tab and
   // changes nothing, so the strip it reopens on finds its kind still seen.
-  const [frontSeen, setFrontSeen] = useState<FileTab['kind'] | null>(null);
+  const [frontSeen, setFrontSeen] = useState<TabKindName | null>(null);
   if (activeTabKind && activeTabKind !== frontSeen) {
     setFrontSeen(activeTabKind);
     setWidthKind(activeTabKind);
@@ -363,10 +361,11 @@ export function useRightPanel({
    */
   const landInFilePanel = useCallback((target: UnsequencedTarget) => {
     askPanel(target);
-    if (panelWidthKind(target.kind) === 'detail') {
+    const kind = targetKindName(target);
+    if (panelWidthKind(kind) === 'detail') {
       setDetailWidth(target.kind === 'tool' ? toolWidth(target.toolCallId) : DEFAULT_PANEL_WIDTH);
     }
-    setWidthKind(target.kind);
+    setWidthKind(kind);
     setRightPanelType('file');
     pushPanelHistory();
   }, [askPanel, pushPanelHistory, toolWidth]);
@@ -625,36 +624,32 @@ export function useRightPanel({
     handleOpenPreview(data);
   }, [isMobile, rightPanelType, previewData, detailToolCallId, landInFilePanel, handleOpenPreview]);
 
-  /** The full MarketView page on one symbol, with a way back to this chat,
-   *  and on one of the chart's comments when given. */
-  const handleOpenInMarketView = useCallback((spec: ChartTabSpec, commentId?: string) => {
-    // A thread lives in one workspace, so a sibling's chart opens on no thread.
-    const here = !spec.workspaceId || spec.workspaceId === workspaceId;
-    navigate(buildMarketViewUrl({
-      symbol: spec.symbol,
-      timeframe: spec.timeframe,
-      workspaceId: spec.workspaceId ?? workspaceId,
-      threadId: here && threadId && threadId !== '__default__' ? threadId : null,
+  /** The page that shows a pack tab's view whole, with a way back to this
+   *  chat, and on one of its comments when given; nothing for a kind with none. */
+  const handleOpenPage = useCallback((target: PackTarget, commentId?: string) => {
+    const url = packTabView(target.packKind)?.page?.(target.ask, {
+      workspaceId,
+      threadId: threadId && threadId !== '__default__' ? threadId : null,
       returnTo: location.pathname + location.search,
       commentId,
-    }));
+    });
+    if (url) navigate(url);
   }, [workspaceId, threadId, location.pathname, location.search, navigate]);
 
   /**
-   * Show a live chart. On desktop it lands as a tab in the file panel beside
-   * the files about the same company, sized like a preview so the toolbar has
-   * room. Mobile has no tab strip and goes to the MarketView page itself.
+   * Show a pack's tab (a live chart). On desktop it lands as a tab in the file
+   * panel beside the files it is about. Mobile has no tab strip and goes to
+   * the kind's own page instead. A kind this build does not carry opens nothing.
    */
-  const handleOpenChart = useCallback((ask: ChartTabSpec) => {
-    // The workspace comes off an agent artifact; one that is not an id would
-    // stick to the tab and be asked for on every open, so the panel's is used.
-    const spec = ask.workspaceId && !isValidUuid(ask.workspaceId) ? { ...ask, workspaceId: undefined } : ask;
+  const handleOpenPackTab = useCallback((target: PackTarget) => {
+    const view = packTabView(target.packKind);
+    if (!view) return;
     if (isMobile) {
-      handleOpenInMarketView(spec);
+      handleOpenPage(target);
       return;
     }
-    landInFilePanel({ kind: 'chart', ...spec });
-  }, [isMobile, handleOpenInMarketView, landInFilePanel]);
+    landInFilePanel(target);
+  }, [isMobile, handleOpenPage, landInFilePanel]);
 
   // A Drive file's comment opens where a Drive link does: in the panel's Drive tab, kept.
   const placeDriveComment = useCallback(
@@ -662,11 +657,12 @@ export function useRightPanel({
     [openInPanel],
   );
   const openDriveComment = useDriveCommentOpener(placeDriveComment);
-  /** Opens a file beside the chat on one of its comments, a chart's tab on
-   *  one of its, or the panel's Drive tab on a Drive file's. A workspace file's path
-   *  is its own in its workspace, so it is not read against an open file. A
-   *  phone has no tab strip: a chart opens on the market page, at the symbol
-   *  and timeframe the comment is on. */
+  /** Opens a file beside the chat on one of its comments, a pack's kind of
+   *  target on one of its in the tab the pack names (a chart's), or the
+   *  panel's Drive tab on a Drive file's. A workspace file's path is its own
+   *  in its workspace, so it is not read against an open file. A phone has no
+   *  tab strip: a pack's target opens on its kind's page (a chart on the
+   *  market page, at the symbol and timeframe the comment is on). */
   const handleOpenArtifactComment = useCallback((ref: ArtifactCommentRef) => {
     if (ref.kind === 'drive') {
       openDriveComment(ref);
@@ -675,17 +671,18 @@ export function useRightPanel({
     const { workspaceId: fileWorkspaceId, kind, path, commentId } = ref;
     if (!path) return;
     const sibling = fileWorkspaceId && fileWorkspaceId !== workspaceId ? fileWorkspaceId : undefined;
-    if (kind === 'chart') {
-      const chart = chartParts(path);
-      if (!chart) return;
-      // Its owner always: a tab with none draws the panel's workspace, which may be a sibling's.
-      const spec = { symbol: chart.symbol, timeframe: chart.timeframe, workspaceId: fileWorkspaceId };
-      if (isMobile) handleOpenInMarketView(spec, commentId);
-      else landInFilePanel({ kind: 'chart', ...spec, comment: commentId });
+    if (kind !== 'file') {
+      const target = commentTargetKind(kind);
+      if (!target) return;
+      const place = { path, workspaceId: fileWorkspaceId };
+      const tab = isMobile ? target.opens(place) : target.opens(place, commentId);
+      if (!tab || !packTabView(tab.packKind)) return;
+      if (isMobile) handleOpenPage(tab, commentId);
+      else landInFilePanel(tab);
       return;
     }
     handleOpenFileFromChat(path, sibling, undefined, { rooted: true, pin: true, comment: commentId });
-  }, [workspaceId, handleOpenFileFromChat, isMobile, handleOpenInMarketView, landInFilePanel, openDriveComment]);
+  }, [workspaceId, handleOpenFileFromChat, isMobile, handleOpenPage, landInFilePanel, openDriveComment]);
 
   /**
    * Show a tool call's result. On desktop it lands as a tab in the file panel
@@ -728,11 +725,11 @@ export function useRightPanel({
       handleOpenPreview({ url: '', port, title, command, path, loading: true, reloadToken: token });
       return;
     }
-    // A watch the agent started already has its tab, which shows the prices
-    // live; the call's own record would be a second, frozen view of the same
-    // watch. A stop, or a watch since ended, has only the record to show.
-    const watchCall = (toolCallProcess.toolName ?? toolCallProcess.toolCall?.name) === 'watch_market' && toolCallProcess.toolCall?.args?.action !== 'unwatch';
-    if (watchCall && watching) {
+    // A call whose record is a frozen view of what the Status tab shows live
+    // opens the tab while the thread still watches; once the watch has ended
+    // the record is all there is to show.
+    const liveCall = showsLiveInStatus(toolCallProcess.toolName ?? toolCallProcess.toolCall?.name, toolCallProcess.toolCall?.args);
+    if (liveCall && watching) {
       landInFilePanel({ kind: 'status' });
       return;
     }
@@ -816,7 +813,6 @@ export function useRightPanel({
     panelTarget,
     handleTargetHandled,
     handleTargetMemoryHandled,
-    handleTargetMemoHandled,
     rightPanelType,
     setRightPanelType,
     rightPanelWidth,
@@ -845,8 +841,8 @@ export function useRightPanel({
     linkActions,
     handleOpenArtifactComment,
     handleOpenShareLink,
-    handleOpenChart,
-    handleOpenInMarketView,
+    handleOpenPackTab,
+    handleOpenPage,
     detailToolCall,
     transcript,
     getRecentWritePaths,

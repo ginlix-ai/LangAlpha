@@ -30,7 +30,7 @@ Usage:
 
 Auth: X-Service-Token from INTERNAL_SERVICE_TOKEN (repo .env or environment),
 user id via --user or E2E_USER_ID. The workspace defaults to the user's most
-recently updated non-archived workspace (PTC turns need one).
+recently updated non-archived workspace (agent turns need one).
 """
 
 from __future__ import annotations

@@ -19,12 +19,12 @@ import structlog
 from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.agent.claude_code.cli_install import CliMissing, CliUnsupported
-from ptc_agent.agent.claude_code.machine_token import MachineState
-from ptc_agent.agent.claude_code.ssh_launcher import START_TIMEOUT_S, SSHLauncher
-from ptc_agent.core.sandbox.providers._ssh_transport import Machine
-from ptc_agent.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.agent.claude_code.cli_install import CliMissing, CliUnsupported
+from harness.agent.claude_code.machine_token import MachineState
+from harness.agent.claude_code.ssh_launcher import START_TIMEOUT_S, SSHLauncher
+from harness.core.sandbox.providers._ssh_transport import Machine
+from harness.core.sandbox.providers.ssh import musl_unsupported
+from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.app import claude_code_computers as route
 from src.server.services import claude_oauth
 from src.server.services.claude_code import checks, flow, machine as machines
@@ -35,7 +35,7 @@ from tests.conftest import create_test_app
 from tests.unit.server.services.claude_code.fakes import Cache, serving
 
 MACHINES = "src.server.services.claude_code.machine"
-TOKENS = "ptc_agent.agent.claude_code.machine_token"
+TOKENS = "harness.agent.claude_code.machine_token"
 USER = "test-user-123"
 CID = "11111111-1111-1111-1111-111111111111"
 BASE = f"/api/v1/claude-code/computers/{CID}"
@@ -190,8 +190,8 @@ def world():
         patch(f"{TOKENS}.discard_staged_token", new=m.discard),
         patch(f"{TOKENS}.remove_machine_token", new=m.remove),
         patch(f"{TOKENS}.machine_state", new=m.state),
-        patch("ptc_agent.agent.claude_code.cli_install.ensure_cli", new=m.install),
-        patch("ptc_agent.agent.claude_code.runtime.token_works", new=m.works),
+        patch("harness.agent.claude_code.cli_install.ensure_cli", new=m.install),
+        patch("harness.agent.claude_code.runtime.token_works", new=m.works),
     ]
     with ExitStack() as stack:
         for p in patches:
@@ -338,7 +338,7 @@ async def test_a_status_checks_hold_outlives_its_work_which_is_stopped_at_its_bu
         await asyncio.sleep(60)
 
     monkeypatch.setattr(machines, "STATUS_CHECK_S", 0.05)
-    with patch("ptc_agent.agent.claude_code.runtime.token_works", new=slow):
+    with patch("harness.agent.claude_code.runtime.token_works", new=slow):
         assert await _read(client) == _entry("checking")
     assert held == [{change_lock(CID): (0.05 + checks.MARGIN_S) * 1000}]
     assert _kept(world.cache) is None and not world.cache.locks
@@ -431,7 +431,7 @@ async def test_a_turns_refusal_while_a_status_check_runs_is_not_overwritten_by_t
         await machines.ComputerToken(USER, CID).file_refused()
         return True
 
-    with patch("ptc_agent.agent.claude_code.runtime.token_works", new=refused_meanwhile):
+    with patch("harness.agent.claude_code.runtime.token_works", new=refused_meanwhile):
         assert await _read(client) == _entry("checking")
     assert _kept(world.cache).file == "refused"
     assert await _read(client) == _entry("rejected", "machine")
@@ -497,7 +497,7 @@ async def test_a_save_cancelled_mid_check_removes_only_its_staged_token(world):
         await asyncio.sleep(60)
 
     home = await machines.MachineHome.of(USER, CID)
-    with patch("ptc_agent.agent.claude_code.runtime.token_works", new=hangs):
+    with patch("harness.agent.claude_code.runtime.token_works", new=hangs):
         save = asyncio.create_task(flow.paste(home, "sk-ant-oat01-pasted", OAuthRefusal(400, "token_rejected", "no")))
         await checking.wait()
         save.cancel()
@@ -513,7 +513,7 @@ async def test_a_computer_removed_mid_check_never_gets_its_token_back(client, wo
         world.computer = None
         return True
 
-    with patch("ptc_agent.agent.claude_code.runtime.token_works", new=removed_meanwhile):
+    with patch("harness.agent.claude_code.runtime.token_works", new=removed_meanwhile):
         response = await client.put(f"{BASE}/token", json={"token": "sk-ant-oat01-pasted"})
     assert await _error(response) == (404, "computer_not_found")
     assert world.machine.calls[-1] == "discard" and "promote" not in world.machine.calls
@@ -547,7 +547,7 @@ async def test_the_cli_is_placed_before_the_computers_hold_is_taken(client, worl
         held_while_installing.append(dict(world.cache.locks))
         return await install(link, root, **kw)
 
-    with patch("ptc_agent.agent.claude_code.cli_install.ensure_cli", new=watching):
+    with patch("harness.agent.claude_code.cli_install.ensure_cli", new=watching):
         response = await client.put(f"{BASE}/token", json={"token": "sk-ant-oat01-pasted"})
     assert response.status_code == 200, response.text
     assert held_while_installing == [{}]
@@ -568,14 +568,14 @@ async def test_a_cli_that_cannot_be_placed_leaves_the_sign_in_unspent(client, wo
 @pytest.mark.parametrize("path", ["paste", "sign-in"])
 async def test_a_machine_on_musl_is_told_so_before_anything_is_spent(client, world, path):
     _flow(world.cache)
-    world.machine.fail["install"] = CliUnsupported(MUSL_UNSUPPORTED)
+    world.machine.fail["install"] = CliUnsupported(musl_unsupported())
     with patch.object(claude_oauth, "mint_setup_token", AsyncMock(return_value=MINTED)) as mint:
         if path == "paste":
             response = await client.put(f"{BASE}/token", json={"token": "sk-ant-oat01-pasted"})
         else:
             response = await client.post(f"{BASE}/sign-in/code", json={"code": "code#state-1"})
     assert response.status_code == 400
-    assert response.json()["error"] == {"code": "computer_unsupported", "message": MUSL_UNSUPPORTED, "retryable": False}
+    assert response.json()["error"] == {"code": "computer_unsupported", "message": musl_unsupported(), "retryable": False}
     mint.assert_not_awaited()
     assert world.machine.calls == ["facts", "install"]
 
@@ -615,7 +615,7 @@ async def test_a_machine_found_on_musl_as_it_is_readied_reads_so_from_then_on(cl
         else:
             response = await client.post(f"{BASE}/sign-in/code", json={"code": "code#state-1"})
     assert response.status_code == 400
-    assert response.json()["error"] == {"code": "computer_unsupported", "message": MUSL_UNSUPPORTED, "retryable": False}
+    assert response.json()["error"] == {"code": "computer_unsupported", "message": musl_unsupported(), "retryable": False}
     mint.assert_not_awaited()
     assert world.machine.calls == ["facts"]
     assert await _read(client) == _entry("computer_unsupported", "machine" if token else None), "Settings says so from then on"
@@ -650,10 +650,14 @@ async def test_a_machine_with_an_organizations_policy_installed_is_told_so_befor
         else:
             response = await client.post(f"{BASE}/sign-in/code", json={"code": "code#state-1"})
     assert response.status_code == 400
-    assert response.json()["error"] == {"code": "policy_blocked", "message": machines.POLICY_BLOCKED, "retryable": False}
-    assert machines.POLICY_BLOCKED == (
-        "Your organization's Claude Code policy is installed on this computer, so LangAlpha can't run Claude Code here."
-    )
+    assert response.json()["error"] == {
+        "code": "policy_blocked",
+        "message": (
+            "Your organization's Claude Code policy is installed on this computer, so LangAlpha can't run Claude Code "
+            "here."
+        ),
+        "retryable": False,
+    }
     mint.assert_not_awaited()
     assert world.machine.calls == ["facts"], "the CLI never installed"
     assert await _read(client) == _entry("policy_blocked"), "and the computer reads so from then on"
@@ -731,7 +735,7 @@ async def test_a_save_whose_hold_lapsed_mid_check_keeps_no_answer(client, world)
         world.cache.locks[change_lock(CID)] = "a-later-change"
         return True
 
-    with patch("ptc_agent.agent.claude_code.runtime.token_works", new=lapses):
+    with patch("harness.agent.claude_code.runtime.token_works", new=lapses):
         response = await client.put(f"{BASE}/token", json={"token": "sk-ant-oat01-pasted"})
     assert await _error(response) == (409, "check_in_progress")
     assert _kept(world.cache) is None

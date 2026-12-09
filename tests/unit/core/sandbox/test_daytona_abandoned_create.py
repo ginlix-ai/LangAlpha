@@ -19,9 +19,9 @@ from daytona.common.errors import (
     DaytonaTimeoutError,
 )
 
-from ptc_agent.config.core import DaytonaConfig
-from ptc_agent.core.sandbox import abandoned
-from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+from harness.config.core import DaytonaConfig
+from harness.core.sandbox import abandoned
+from harness.core.sandbox.providers.daytona import DaytonaProvider
 
 
 def _provider(client) -> DaytonaProvider:
@@ -88,7 +88,7 @@ async def test_a_timed_out_create_deletes_the_sandbox_its_name_finds(reports):
     with pytest.raises(DaytonaTimeoutError):
         await provider._create_named(params)
 
-    client.get.assert_awaited_once_with(params.name)
+    client.get.assert_awaited_once_with(params.name, request_timeout=30)
     client.delete.assert_awaited_once_with(found)
     assert reports == []
 

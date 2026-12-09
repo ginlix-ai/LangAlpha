@@ -6,8 +6,8 @@ import { useThreadRunStates } from '@/lib/threadLifecycle/store';
 import {
   mapLifecycleStatus,
   mapLivenessStatus,
-  type PTCDispatchStatus,
-} from '../../hooks/usePTCDispatchStatus';
+  type AnalystDispatchStatus,
+} from '../../hooks/useAnalystDispatchStatus';
 import { getHandoffLiveness, type DispatchLiveness } from '../../utils/api';
 import { staysOnRoster, type AnalystCandidate } from './delegatedWork';
 
@@ -18,7 +18,7 @@ export interface RosterAnalyst {
   title: string | null;
   /** Null while nothing says how its thread stands: before the first read,
    *  or for a thread the read no longer finds. */
-  status: PTCDispatchStatus | null;
+  status: AnalystDispatchStatus | null;
   /** Start of its live run (epoch ms), which the row times it from. */
   startedAt?: number;
   /** Working, or still owing this thread its report while not waiting on the user. */

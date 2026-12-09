@@ -7,7 +7,6 @@ import { motion } from '@/lib/framer';
 import { TWEEN } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { Loader } from '@/components/ui/loader';
-import type { MemoEntry } from '../../utils/api';
 import type { ContextPayload } from '@/components/ui/chat-input.types';
 import type { ContextMenuData } from './types';
 import { SORT_OPTIONS } from './fileMeta';
@@ -43,8 +42,6 @@ export interface TreeColumnProps {
   onFileDoubleClick: (path: string) => void;
   onOpenFromKeyboard: (path: string, modifiers: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => void;
   onEscape: () => void;
-  memoedMap: Map<string, MemoEntry>;
-  memoedTitle: string;
   onAddContext: ((ctx: ContextPayload) => void) | null;
   setContextMenu: (menu: ContextMenuData | null) => void;
   activeContextPath: string | null;
@@ -443,8 +440,6 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
                 readOnly={props.readOnly}
                 backedUpSet={backup.backedUpSet}
                 modifiedSet={backup.modifiedSet}
-                memoedMap={props.memoedMap}
-                memoedTitle={props.memoedTitle}
                 openPaths={props.openPaths}
                 activePath={props.activePath}
                 onAddContext={props.onAddContext}

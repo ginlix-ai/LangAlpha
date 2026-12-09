@@ -4,9 +4,13 @@ import path from 'path'
 import { criticalPathGroups } from './scripts/chunking.ts'
 import { copyNamespaces } from './scripts/vite-plugins/copyNamespaces.ts'
 import { framePolicy } from './scripts/vite-plugins/framePolicy.ts'
+import { packNamespaceDirs, packs, selectedPacks } from './scripts/vite-plugins/packs.ts'
+import { packRoots } from './scripts/vite-plugins/packRoots.ts'
 import { accountPortalOrigin } from './src/lib/framePolicy.ts'
 import { authPreconnect } from './scripts/vite-plugins/authPreconnect.ts'
+import { brand } from './scripts/vite-plugins/brand.ts'
 import { localePreload } from './scripts/locale-preload.ts'
+import { moduleMap } from './scripts/vite-plugins/moduleMap.ts'
 import { monacoVersionDefine } from './scripts/monaco-version.ts'
 import { pdfjsData } from './scripts/vite-plugins/pdfjsData.ts'
 import { sentrySourcemaps } from './scripts/vite-plugins/sentrySourcemaps.ts'
@@ -25,6 +29,13 @@ export default defineConfig(({ command, mode }) => {
   const hmrClientPort = Number(env.VITE_HMR_CLIENT_PORT)
   const portalOrigin = accountPortalOrigin(env.VITE_HOST_MODE, env.VITE_PLATFORM_URL)
   const hasHmrClientPort = Number.isFinite(hmrClientPort) && hmrClientPort > 0
+  // The packs this build carries: VITE_PACKS as a comma list, finance when
+  // unset, none when set empty.
+  const packNames = selectedPacks(env.VITE_PACKS)
+  // Where they are found: VITE_PACK_ROOTS as a comma list of folders under
+  // web/, src/packs when unset.
+  const roots = packRoots(env.VITE_PACK_ROOTS)
+  const src = path.resolve(import.meta.dirname, 'src')
   // Extra Host headers the dev server accepts, for tunnels (ngrok, Cloudflare)
   // that front it under their own hostname. Comma-separated — kept in .env so a
   // tunnel host never needs a local edit to this file.
@@ -37,12 +48,16 @@ export default defineConfig(({ command, mode }) => {
     base: env.VITE_CDN_BASE || '/',
     define: monacoVersionDefine(import.meta.dirname),
     plugins: [
+      packs(src, packNames, roots),
+      // The product's title and art: VITE_BRAND_ASSETS names a folder of logos,
+      // the app's own where it names none.
+      brand(env.VITE_BRAND_ASSETS, env.VITE_BRAND_NAME, import.meta.dirname),
       ...reactPlugins(),
       versionManifest(),
       skipEntryPreload(),
       pdfjsData(import.meta.dirname),
       localePreload(path.resolve(import.meta.dirname, 'src/locales')),
-      copyNamespaces(path.resolve(import.meta.dirname, 'src/locales')),
+      copyNamespaces([path.join(src, 'locales'), ...packNamespaceDirs(src, packNames, roots)]),
       // Read from the same variable the API client is built with, so the policy
       // names the origin the app's API frames really load from.
       // The account portal's pages open framed in Settings, so an absolute
@@ -52,6 +67,7 @@ export default defineConfig(({ command, mode }) => {
       // Read with the SENTRY_ prefix, which never reaches the client the way
       // VITE_ does: the token stays in the build.
       ...sentrySourcemaps(loadEnv(mode, process.cwd(), ['SENTRY_', 'VITE_SENTRY_']), command),
+      moduleMap(process.env.MODULE_MAP, import.meta.dirname),
     ],
     resolve: {
       // `@/` and the tests' `@e2e/` come from the tsconfig projects' `paths`,

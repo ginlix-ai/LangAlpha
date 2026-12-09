@@ -418,6 +418,11 @@ def calculate_cost_from_per_call_records(
             "run_id": record.get("run_id"),
             "parent_run_id": record.get("parent_run_id"),
         }
+        # Counted apart from the breakdown, which an unpriced model leaves
+        # empty, so its cache writes still read as writes and not fresh input.
+        cache_write_tokens = usage.get('cache_5m_tokens', 0) + usage.get('cache_1h_tokens', 0)
+        if cache_write_tokens:
+            call_cost_record["cache_write_tokens"] = cache_write_tokens
         if window:
             # Only for models priced by the hour, so the row does not carry a
             # window and a second stamp on every call of every other model.

@@ -5,31 +5,30 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import FastAPI, HTTPException
-from httpx import ASGITransport, AsyncClient
+from fastapi import HTTPException
 from langgraph.store.memory import InMemoryStore
 
-from ptc_agent.agent.backends.langgraph_store import StoreBackend
-from ptc_agent.agent.backends.workflows import (
+from harness.agent.backends.langgraph_store import StoreBackend
+from harness.agent.backends.workflows import (
     WorkflowsBackend,
     prebuilt_workflow_backend,
     workflow_namespace,
 )
-from ptc_agent.agent.middleware.background_subagent.workflow.prebuilt import (
+from harness.agent.middleware.background_subagent.workflow.prebuilt import (
     PrebuiltWorkflowRegistry,
 )
 import src.config.settings as settings_mod
 from src.config.models import WorkflowOrchestrationConfig
-from src.server.app import setup as setup_mod
+from src.server import runtime
 from src.server.app import workflows as workflows_mod
 from src.server.app.workflows import (
     WorkflowWriteRequest,
     delete_workflow,
     get_workflow,
-    include_workflow_router,
     list_workflows,
     put_workflow,
 )
+from src.server.builtin import workflows as builtin_workflows
 
 USER_ID = "user-1"
 NAMESPACE = workflow_namespace(USER_ID)
@@ -50,7 +49,7 @@ def _script(name: str, description: str = "description") -> str:
 @pytest.fixture
 def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> InMemoryStore:
     value = InMemoryStore()
-    monkeypatch.setattr(setup_mod, "store", value, raising=False)
+    monkeypatch.setattr(runtime, "store", value, raising=False)
     for name in (BUILTIN_SHADOWED, BUILTIN_ONLY):
         directory = tmp_path / "workflows" / name
         directory.mkdir(parents=True)
@@ -265,33 +264,20 @@ async def test_delete_user_and_reject_builtin_only(store: InMemoryStore) -> None
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-@pytest.mark.asyncio
-async def test_router_is_registered_only_when_enabled(
+def test_the_workflows_part_serves_its_routes_only_when_enabled(
     monkeypatch: pytest.MonkeyPatch, enabled: bool
 ) -> None:
-    """Both arms, because a bare ``FastAPI()`` 404s on every path — the disabled
-    case alone passes just as well with ``include_workflow_router`` deleted.
-
-    Only mounted-or-not is asserted. Which rejection a mounted route answers with
-    depends on process-wide auth and store state this test does not own, so
-    pinning the specific code makes the test pass or fail on what ran before it.
-    """
+    """The boot includes whatever routers the part returns, so the part is
+    where the orchestration setting decides it."""
     monkeypatch.setattr(
-        workflows_mod,
+        settings_mod,
         "get_workflow_orchestration_config",
         lambda: SimpleNamespace(enabled=enabled),
     )
-    app = FastAPI()
-    include_workflow_router(app)
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        response = await client.get("/api/v1/workflows/")
-    if enabled:
-        assert response.status_code != 404
-    else:
-        assert response.status_code == 404
+    routers = builtin_workflows.PACK.server.http().routers
+
+    assert routers == ((workflows_mod.router,) if enabled else ())
 
 
 @pytest.mark.asyncio

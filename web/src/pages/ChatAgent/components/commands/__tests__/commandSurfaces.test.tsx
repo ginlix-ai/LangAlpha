@@ -224,13 +224,13 @@ describe('ReportRow: a background command\'s', () => {
         },
       },
     ];
-    const onOpenChart = vi.fn();
+    const onOpenPackTab = vi.fn();
     const { container } = withCommands(
       <WorkspaceProvider workspaceId="ws-1" downloadFile={null}>
         <MessageList messages={messages} />
       </WorkspaceProvider>,
       undefined,
-      { onOpenChart },
+      { onOpenPackTab },
     );
     const row = container.querySelector<HTMLElement>('[data-message-id="history-user-2"]')!;
     said('Run 10-year backtest finished');
@@ -244,7 +244,8 @@ describe('ReportRow: a background command\'s', () => {
     expect(within(row).queryByRole('region', { name: /^MSFT .* layers$/ })).toBeNull();
     expect(screen.getByRole('region', { name: /^MSFT .* layers$/ })).toHaveTextContent('MSFT trend');
     fireEvent.click(within(nvda).getByRole('button', { name: /Open chart with these layers/ }));
-    expect(onOpenChart).toHaveBeenCalledWith({ symbol: 'NVDA', timeframe: '1day', workspaceId: 'ws-1' });
+    // 'ws-1' is no workspace id, so the tab draws the panel's.
+    expect(onOpenPackTab).toHaveBeenCalledWith({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA', timeframe: '1day' } });
   });
 
   it('is drawn by the transcript as a line on the agent\'s side, with no bubble', () => {

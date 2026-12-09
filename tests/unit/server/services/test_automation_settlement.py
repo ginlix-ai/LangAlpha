@@ -153,21 +153,21 @@ def _settlement(row):
     async def connection(conn=None):
         yield conn or _CONN
 
-    fx.outbox = MagicMock(
-        enqueue_compensation_job=AsyncMock(), merge_job_payload=AsyncMock(side_effect=merge)
-    )
+    fx.outbox = MagicMock(merge_job_payload=AsyncMock(side_effect=merge))
+    fx.parking = MagicMock(enqueue_compensation_job=AsyncMock())
     with (
         patch(f"{_MOD}.auto_db", new=fx.db),
         patch(f"{_MOD}.exec_db", new=fx.db),
         patch(f"{_MOD}.outbox_db", new=fx.outbox),
+        patch(f"{_MOD}.parking_db", new=fx.parking),
         patch(f"{_MOD}.get_db_connection", new=connection),
         patch(f"{_MOD}.WebhookClient", return_value=MagicMock(fire_event=fx.fire)),
         patch(f"{_MOD}.automation_delivery.finish_run", new=fx.finish),
         patch(f"{_MOD}.publish_automation_wait", new=fx.announce),
         patch(f"{_MOD}.safe_add", new=fx.metric),
         patch(
-            "src.server.services.hook_outbox.HookOutboxDrainer.get_instance",
-            return_value=MagicMock(nudge=fx.nudge),
+            "src.server.ports.outbox.nudge",
+            new=fx.nudge,
         ),
     ):
         yield fx
@@ -178,7 +178,7 @@ def _finish_job(fx, attempts=1):
     its payload through JSON, as the table keeps it, with what earlier
     attempts merged into it."""
     if "job-9" not in fx.jobs:
-        written = fx.outbox.enqueue_compensation_job.await_args.kwargs
+        written = fx.parking.enqueue_compensation_job.await_args.kwargs
         fx.jobs["job-9"] = {
             "hook_outbox_id": "job-9",
             "run_id": written["run_id"],
@@ -305,7 +305,7 @@ async def test_a_held_run_skipped_in_its_wait_ends_nowhere():
         assert await settle(_automation(), _EID, Outcome.SKIPPED, delivery=_HELD)
 
     fx.finish.assert_not_awaited()
-    fx.outbox.enqueue_compensation_job.assert_not_awaited()
+    fx.parking.enqueue_compensation_job.assert_not_awaited()
     fx.fire.assert_not_awaited()
     fx.db.record_delivery.assert_not_awaited()
 
@@ -646,7 +646,7 @@ async def test_a_held_run_on_the_ledger_leaves_every_ask_to_an_outbox_job():
 
     with _settlement(_row()) as fx:
         fx.db.settle_execution.side_effect = settle_execution
-        fx.outbox.enqueue_compensation_job.side_effect = lambda **_: order.append("job")
+        fx.parking.enqueue_compensation_job.side_effect = lambda **_: order.append("job")
         fx.nudge.side_effect = lambda: order.append("nudge")
         fx.finish.side_effect = AssertionError("the settle asked the messaging service")
         assert await settle(
@@ -656,7 +656,7 @@ async def test_a_held_run_on_the_ledger_leaves_every_ask_to_an_outbox_job():
 
     fx.finish.assert_not_awaited()
     assert order == ["job", "commit", "nudge"]
-    written = fx.outbox.enqueue_compensation_job.await_args.kwargs
+    written = fx.parking.enqueue_compensation_job.await_args.kwargs
     assert written["conn"] is _CONN
     assert written["run_id"] == _RUN
     assert written["thread_id"] == _THREAD
@@ -727,7 +727,7 @@ async def test_the_jobs_first_ask_keeps_its_record_until_an_answer_says_more():
     answer is recorded, and the job carries that it was, so a later attempt
     on any worker replaces it only with what says more. Raising is how the
     drainer is told to run it again after its backoff."""
-    from src.server.services.hook_outbox import MAX_ATTEMPTS
+    from src.server.ports.outbox import MAX_ATTEMPTS
 
     with _settlement(_row()) as fx, _asking(_UNREACHABLE, _UNAVAILABLE) as ask:
         assert await settle(_automation(), _EID, Outcome.FAILED, delivery=_HELD, error="boom")
@@ -810,7 +810,7 @@ async def test_a_finish_whose_job_cannot_be_written_is_asked_here():
     """Asked from the settle's tail and again beside it, as a firing that
     never reached the ledger is."""
     with _settlement(_row()) as fx, _asking(_UNREACHABLE, _FINISHED) as ask:
-        fx.outbox.enqueue_compensation_job.side_effect = RuntimeError("db down")
+        fx.parking.enqueue_compensation_job.side_effect = RuntimeError("db down")
         assert await settle(_automation(), _EID, Outcome.COMPLETED, delivery=_HELD)
         await drain_tails()
 
@@ -825,17 +825,17 @@ async def test_a_drainer_that_cannot_be_woken_leaves_the_job_to_its_poll():
         fx.nudge.side_effect = RuntimeError("no drainer")
         assert await settle(_automation(), _EID, Outcome.COMPLETED, delivery=_HELD)
 
-    fx.outbox.enqueue_compensation_job.assert_awaited_once()
+    fx.parking.enqueue_compensation_job.assert_awaited_once()
     fx.finish.assert_not_awaited()
     fx.metric.assert_called_once()
 
 
 def test_the_finish_job_is_bound_beside_the_settle_job():
-    from src.server.services import hook_outbox
+    from src.server.ports import outbox as outbox_port
 
     settlement_mod.register_outbox_executors()
-    assert hook_outbox._EXECUTORS["automation_settle"] is settlement_mod._settle_finished_run
-    assert hook_outbox._EXECUTORS["automation_finish"] is settlement_mod._finish_held_run
+    assert outbox_port._EXECUTORS["automation_settle"] is settlement_mod._settle_finished_run
+    assert outbox_port._EXECUTORS["automation_finish"] is settlement_mod._finish_held_run
 
 
 @pytest.mark.asyncio
@@ -1251,7 +1251,7 @@ async def test_a_held_runs_failed_answer_read_is_tried_again_before_it_settles()
         with pytest.raises(RuntimeError, match="checkpoint read failed"):
             await _settle_finished_run(_finalize_job())
         fx.db.settle_execution.assert_not_awaited()
-        fx.outbox.enqueue_compensation_job.assert_not_awaited()
+        fx.parking.enqueue_compensation_job.assert_not_awaited()
 
         await _settle_finished_run({**_finalize_job(), "attempts": 2})
         await settlement_mod._finish_held_run(_finish_job(fx))
@@ -1263,7 +1263,7 @@ async def test_a_held_runs_failed_answer_read_is_tried_again_before_it_settles()
 @pytest.mark.asyncio
 async def test_a_held_runs_answer_unreadable_to_the_last_attempt_settles_without_it():
     """Rather than leave the firing running for the sweep to read again."""
-    from src.server.services.hook_outbox import MAX_ATTEMPTS
+    from src.server.ports.outbox import MAX_ATTEMPTS
 
     run = _ended("completed", **automation_delivery.run_metadata(_HELD))
     with _finished(run, _automation("cron")) as fx:

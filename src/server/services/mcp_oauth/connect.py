@@ -49,6 +49,7 @@ from mcp.shared.auth import (
 )
 
 from src.config.env import MCP_CLIENT_METADATA_URL
+from src.config.product import get_product
 from src.server.database.egress_grants import apply_consent_to_active_grants
 from src.server.database.mcp_config_version import bump_user_workspaces_mcp_version
 from src.server.database.mcp_descriptions import drop_descriptions
@@ -57,18 +58,11 @@ from src.server.database.mcp_servers import (
     get_catalog_server,
     list_catalog_servers,
 )
-from src.server.database.order_attempts import refuse_attempts_on_connection_change
 from src.server.database.pool import get_db_connection
 from src.server.database.workspace import get_running_workspace_ids_for_user
 from src.server.database.org_keys import org_connector_id
-from src.server.services.brokerage_capabilities import (
-    LIVE_ORDER_GROUPS,
-    group_keys_for,
-    required_groups,
-    vendor_for_url,
-)
-from src.server.services import mcp_saves
-from src.server.services.brokerages import Brokerage, brokerage_for_url
+from src.server.services import connector_families, mcp_saves, pending_work
+from src.server.services.connector_families import Preset
 from src.server.services.mcp_apply import schedule_proactive_apply
 from src.server.services.mcp_config import same_consented_url
 from src.server.services.mcp_descriptions.jobs import own_description_scope
@@ -110,8 +104,6 @@ logger = logging.getLogger(__name__)
 STATE_TTL_SECONDS = 600
 _STATE_KEY_PREFIX = "mcp:oauth:state:"
 _INFLIGHT_KEY_PREFIX = "mcp:oauth:inflight:"
-
-CLIENT_NAME = "LangAlpha"
 
 # The MCP endpoint probe advertises a protocol version so servers answer with
 # era-appropriate WWW-Authenticate hints.
@@ -737,7 +729,7 @@ def _inflight_scope(server_name: str, server_url: str | None) -> str:
     growing a prefix of its own -- an in-flight connect keeps working across the
     deploy that introduces this.
     """
-    vendor = brokerage_for_url(server_url)
+    vendor = connector_families.preset_for_url(server_url)
     if vendor and vendor.exclusive_connection:
         return f"vendor:{vendor.name}"
     return server_name
@@ -830,7 +822,7 @@ async def _is_superseded(user_id: str, scope: str, state: str) -> bool:
 
 
 async def _drop_what_the_vendor_displaced(
-    user_id: str, server_name: str, vendor: Brokerage
+    user_id: str, server_name: str, vendor: Preset
 ) -> None:
     """Put this user's other rows at ``vendor`` where the vendor already put them.
 
@@ -852,7 +844,8 @@ async def _drop_what_the_vendor_displaced(
 
     for row in await list_catalog_servers(user_id):
         name = row.get("name")
-        if name == server_name or brokerage_for_url(row.get("url")) is not vendor:
+        at = connector_families.member_for_url(row.get("url"))
+        if name == server_name or at != vendor.name:
             continue
         connection = await get_connection(user_id, name)
         if connection is None or connection.status == ConnectionStatus.REVOKED:
@@ -861,6 +854,25 @@ async def _drop_what_the_vendor_displaced(
         logger.info(
             "[mcp_oauth] disconnected user=%s server=%s: %s displaced it at %s",
             user_id, name, server_name, vendor.name,
+        )
+
+
+async def _require_rule_for_gated_groups(
+    user_id: str, server_url: str | None, consented: Sequence[str]
+) -> None:
+    """Refuse a grant of a group under its family's policy rule
+    (``Group.rule_gated``) where the user's policy withholds that rule."""
+    member = connector_families.member_for_url(server_url)
+    family = connector_families.family_of(member) if member is not None else None
+    if family is None or not family.policy_rule:
+        return
+    policy = connector_families.curated(member)
+    gated = [key for key in consented if (g := policy.groups.get(key)) and g.rule_gated]
+    if gated:
+        from src.server.services.account import require_policy
+
+        (await require_policy(user_id)).require(
+            family.policy_rule, f"Granting {policy.group_words(gated[0])}"
         )
 
 
@@ -892,8 +904,8 @@ def _consented_capabilities(
     it stopped beats one that silently connects to a broker that then does
     nothing.
     """
-    vendor = vendor_for_url(server_url)
-    available = group_keys_for(vendor)
+    policy = connector_families.curated(connector_families.member_for_url(server_url))
+    available = policy.group_keys()
     if not available:
         return None
     if requested is None:
@@ -907,23 +919,15 @@ def _consented_capabilities(
     # the user switched off, and dropping the dependent one would store less
     # than they asked for without telling them.
     for key in chosen:
-        missing = [req for req in required_groups(vendor, key) if req not in wanted]
+        missing = [req for req in policy.required_groups(key) if req not in wanted]
         if missing:
-            needed = " and ".join(_group_words(req) for req in missing)
+            # Plain words rather than keys: the page shows the message as sent.
+            needed = " and ".join(policy.group_words(req) for req in missing)
             raise McpOAuthError(
-                f"{_group_words(key).capitalize()} can't be granted without "
-                f"{needed}. Turn on {needed}, or turn off {_group_words(key)}."
+                f"{policy.group_words(key).capitalize()} can't be granted without "
+                f"{needed}. Turn on {needed}, or turn off {policy.group_words(key)}."
             )
     return chosen
-
-
-# What a refusal calls a group. The page shows the message as sent and the
-# labels are the client's, so these are plain words rather than the keys.
-_GROUP_WORDS = {"account": "account and positions", "trading": "live orders"}
-
-
-def _group_words(key: str) -> str:
-    return _GROUP_WORDS.get(key, key.replace("_", " "))
 
 
 async def start_connect(
@@ -1021,11 +1025,8 @@ async def start_sign_in(
     # one more per retry. Nothing below depends on the answer, so there is no
     # reason for it to wait.
     consented = _consented_capabilities(server_url, granted_capabilities)
-    if consented and LIVE_ORDER_GROUPS.intersection(consented):
-        from src.server.services.policy import TRADING
-        from src.server.services.account import require_policy
-
-        (await require_policy(user_id)).require(TRADING, "Granting live orders")
+    if consented:
+        await _require_rule_for_gated_groups(user_id, server_url, consented)
 
     # One value, used for the authorize URL, the registration metadata and the
     # state record alike — an AS is entitled to compare all three, and the token
@@ -1047,7 +1048,7 @@ async def start_sign_in(
         grant_types = ["authorization_code", "refresh_token"]
         scope = get_client_metadata_scopes(www_scope, prm, as_metadata, grant_types)
         client_metadata = OAuthClientMetadata(
-            client_name=CLIENT_NAME,
+            client_name=get_product().name,
             redirect_uris=[redirect_uri],  # type: ignore[list-item]
             grant_types=grant_types,
             response_types=["code"],
@@ -1073,7 +1074,7 @@ async def start_sign_in(
     # The authorize URL is opened by the user's browser, not by us — but it
     # must still be a public HTTPS endpoint, or the flow becomes an open
     # redirector into private address space.
-    from src.server.utils.egress_guard import pin_public_url
+    from src.utils.egress_guard import pin_public_url
 
     authorize_endpoint = str(as_metadata.authorization_endpoint)
     try:
@@ -1302,21 +1303,21 @@ def _record_sign_in(record: ConnectState, server_name: str, *, org: bool) -> Non
     from src.server.services import activity
     from src.server.services.activity import Action
 
-    vendor = brokerage_for_url(record.server_url)
+    vendor = connector_families.member_for_url(record.server_url)
     activity.record(
         record.user_id, Action.CONNECTOR_SIGNED_IN,
         resource=("org_connector" if org else "mcp_server", server_name),
         detail={
             "name": server_name,
             "host": urlsplit(record.server_url).hostname,
-            "brokerage": vendor.name if vendor else None,
+            "brokerage": vendor,
         },
     )
     if vendor and record.granted_capabilities:
         activity.record(
             record.user_id, Action.BROKERAGE_CONSENT_GRANTED,
             resource=("mcp_server", server_name),
-            detail={"brokerage": vendor.name, "groups": sorted(record.granted_capabilities)},
+            detail={"brokerage": vendor, "groups": sorted(record.granted_capabilities)},
         )
 
 
@@ -1424,8 +1425,8 @@ async def complete_callback(
         # have corrected does not exist yet. So it fails the way ConnectState
         # says an older-shaped record must, like an expired one, and the retry
         # goes through a phase 1 that asks the question.
-        if record.granted_capabilities is None and group_keys_for(
-            vendor_for_url(record.server_url)
+        if record.granted_capabilities is None and connector_families.group_keys_for(
+            connector_families.member_for_url(record.server_url)
         ):
             return _fail(CallbackError.INVALID_STATE)
 
@@ -1554,8 +1555,8 @@ async def complete_callback(
                     conn=db,
                 )
                 await apply_consent_to_active_grants(connection_id, conn=db)
-                # The exchange may have signed in another brokerage login.
-                await refuse_attempts_on_connection_change(
+                # The exchange may have signed in another account.
+                await pending_work.connection_changed(
                     record.user_id, server_name, conn=db
                 )
                 # So might the description: the one written for the account
@@ -1601,7 +1602,7 @@ async def complete_callback(
         # redirect over a sibling we could not tidy would report a connect that
         # worked as an error. The row is left overstating itself, which is where
         # it already was.
-        vendor = brokerage_for_url(record.server_url)
+        vendor = connector_families.preset_for_url(record.server_url)
         if vendor and vendor.exclusive_connection:
             try:
                 await _drop_what_the_vendor_displaced(

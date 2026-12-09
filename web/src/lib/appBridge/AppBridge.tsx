@@ -4,23 +4,24 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useLocale } from '@/hooks/useLocale';
-import { buildMarketViewUrl } from '@/pages/MarketView/utils/marketRoute';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { messageOrigin } from '@/pages/ChatAgent/components/viewers/frameHost';
 import { ConsentBar } from './ConsentBar';
 import { kitStrings, readTheme } from './hostContext';
-import { BadRequest, methodEntry, type QuoteArgs } from './methods';
+import { BadRequest } from './entries';
+import { methodEntry } from './methods';
 import {
   ASK_FIRST,
+  offeredScopes,
   PROTOCOL_VERSION,
   parseAppMessage,
   type AppMessage,
   type ErrorCode,
   type OpenTarget,
   type PageMessage,
-  type Quote,
   type Scope,
 } from './protocol';
-import { StreamPump } from './StreamPump';
+import { StreamPump, type HeldStream } from './StreamPump';
 import { useAppScopes } from './useAppScopes';
 
 // A token bucket per frame: a dashboard's first paint asks for a burst, and a
@@ -53,7 +54,7 @@ function originOf(src: string): string | null {
 }
 
 /**
- * How many quote streams one document may hold at once. The kit shares one
+ * How many streams one document may hold at once. The kit shares one
  * between the tiles it opens together, so a page holds a handful; without a
  * bound, one that never ends its streams grows the fan-out by the second.
  */
@@ -146,6 +147,8 @@ function Bridge({
   const queryClient = useQueryClient();
   const { theme } = useTheme();
   const { granted, grant } = useAppScopes(grantKey);
+  // What a pack the server does not run gives a page (its scopes, its methods) is not offered.
+  const offered = useServerPacks();
   // An app on an origin known only at runtime sits in a frame host, which
   // relays the app's own origin only and speaks for it with the page's.
   const origin = originOf(src) ? messageOrigin(src, sandbox) : null;
@@ -167,7 +170,7 @@ function Bridge({
   // loaded here depends on how many there have been.
   const loads = useRef(loaded ? 1 : 0);
   const [dismissedHere, setDismissedHere] = useState(false);
-  const [subs, setSubs] = useState<ReadonlyMap<string, QuoteArgs>>(() => new Map());
+  const [subs, setSubs] = useState<ReadonlyMap<string, HeldStream>>(() => new Map());
   // The ids held, known before the render that shows them: two streams asked
   // for in one task both count.
   const held = useRef(new Set<string>());
@@ -239,7 +242,7 @@ function Bridge({
       leave();
       return;
     }
-    begin({ win: source, id: msg.doc, asked: msg.scopes, sent: { grant: '', theme: '', locale: '' } });
+    begin({ win: source, id: msg.doc, asked: offeredScopes(msg.scopes, offered), sent: { grant: '', theme: '', locale: '' } });
   };
 
   const open = (target: OpenTarget) => {
@@ -250,7 +253,7 @@ function Bridge({
     } else if ('workspace' in target) {
       navigate(`/chat/${encodeURIComponent(target.workspace)}`);
     } else {
-      navigate(buildMarketViewUrl({ symbol: target.symbol.toUpperCase() }));
+      navigate(target.to);
     }
   };
 
@@ -279,7 +282,7 @@ function Bridge({
   const call = async (msg: Call, mine: Session) => {
     const { id } = msg;
     const live = () => session.current === mine;
-    const entry = methodEntry(msg.method);
+    const entry = methodEntry(msg.method, offered);
     if (!entry) return fail(id, 'bad_request', `Unknown method ${msg.method}`);
     const refused = () => fail(id, 'scope', `This app has no access to ${entry.scope}.`);
     // Asked again at the answer: a scope taken back while the read was under
@@ -302,13 +305,13 @@ function Bridge({
       if (msg.type === 'req') throw new BadRequest(`${msg.method} is a subscription.`);
       try {
         // Held at once, so an unsub can land before the answer; the answer is
-        // the quotes as they stand, and the rows follow as they change.
+        // what the stream holds as it starts, and its events follow.
         const args = entry.parse(msg.params);
         if (!held.current.has(id) && held.current.size >= MAX_STREAMS) {
           return fail(id, 'rate', 'Too many live streams; end one first.');
         }
         held.current.add(id);
-        setSubs((prev) => new Map(prev).set(id, args));
+        setSubs((prev) => new Map(prev).set(id, { method: msg.method, args }));
         answer(await entry.first(args, queryClient));
       } catch (e) {
         // The kit drops a refused stream, so nothing is streamed for it. A new
@@ -327,7 +330,7 @@ function Bridge({
     // keeps the window but not the origin, and nothing but the app's own
     // origin speaks for it (a frame host relays only that one).
     if (phase.current !== 'open' || event.source !== frameRef.current?.contentWindow || event.origin !== origin) return;
-    const msg = parseAppMessage(event.data);
+    const msg = parseAppMessage(event.data, offered);
     if (!msg) return;
     if (msg.type === 'hello') return hello(msg, event.source);
     // Nothing is answered outside a session; a kit names its document on
@@ -376,7 +379,7 @@ function Bridge({
     return () => window.removeEventListener('message', handle);
   }, [origin]);
 
-  const onQuote = useCallback((id: string, quote: Quote) => post({ type: 'evt', id, data: quote }), [post]);
+  const onEvent = useCallback((id: string, data: unknown) => post({ type: 'evt', id, data }), [post]);
 
   // What changed since the session was last told: a grant, the theme, the language.
   const sync = useEffectEvent(() => {
@@ -399,6 +402,24 @@ function Bridge({
   });
   useEffect(() => { sync(); }, [granted, theme, locale]);
 
+  // A pack the server stops running takes back what it gave the page: its
+  // scopes leave what the session asked for (the next grant says so) and its
+  // streams end.
+  const narrow = useEffectEvent(() => {
+    const s = session.current;
+    if (s) {
+      const kept = offeredScopes(s.asked, offered);
+      if (kept.length !== s.asked.length) {
+        s.asked = kept;
+        setAsked(kept);
+        sync();
+      }
+    }
+    const gone = [...subs].filter(([, { method }]) => !methodEntry(method, offered)).map(([id]) => id);
+    for (const id of gone) unsub(id);
+  });
+  useEffect(() => { narrow(); }, [offered]);
+
   const reportAsked = useEffectEvent(() => onAsked?.(asked));
   useEffect(() => {
     if (active) reportAsked();
@@ -410,7 +431,7 @@ function Bridge({
 
   return (
     <>
-      {subs.size > 0 && <StreamPump subs={subs} onQuote={onQuote} />}
+      {subs.size > 0 && <StreamPump subs={subs} offered={offered} onEvent={onEvent} />}
       {showBar && (
         <ConsentBar
           subject={subject}

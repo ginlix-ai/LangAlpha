@@ -102,7 +102,7 @@
       },
       {
         "name": "get_financial_ratios",
-        "description": "Fetch raw historical key metrics and financial ratios.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, count, data, source, data_type, period, fallback_from?}.\n    data is {key_metrics, ratios}: period records, newest first.\n    key_metrics fields: marketCap, enterpriseValue, evToEBITDA,\n    freeCashFlowYield. ratios fields: netProfitMargin, returnOnEquity,\n    currentRatio, debtToEquityRatio, priceToEarningsRatio. source \"tushare\"\n    rows lack both lists' price-based fields; market cap and EV are in\n    get_historical_valuation. date is \"YYYY-MM-DD\". A quarter row's\n    flow-based fields cover that quarter alone; its P/E fields annualize\n    the quarter's EPS (x4). fallback_from: source that failed before FMP\n    answered. On error: {error: <code>, detail, symbol}.\n",
+        "description": "Fetch raw historical key metrics and financial ratios.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, count, data, source, data_type, period, fallback_from?}.\n    data is {key_metrics, ratios}: period records, newest first.\n    key_metrics fields: marketCap, enterpriseValue, evToEBITDA, evToSales,\n    freeCashFlowYield. ratios fields: netProfitMargin, returnOnEquity,\n    currentRatio, debtToEquityRatio, priceToEarningsRatio. source \"tushare\"\n    rows lack both lists' price-based fields. date is \"YYYY-MM-DD\". A\n    quarter row's flow-based fields cover that quarter alone; its P/E\n    fields annualize the quarter's EPS (x4). fallback_from: source that\n    failed before FMP answered. On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -281,98 +281,6 @@
             }
           },
           "title": "GetGrowthMetricsOut",
-          "type": "object"
-        }
-      },
-      {
-        "name": "get_historical_valuation",
-        "description": "Fetch DCF fair value and enterprise value history.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, currency, count, data, source, data_type, period}. data\n    is {current_dcf, historical_dcf, enterprise_value}, each a list; count\n    is the total. current_dcf fields: symbol, date, dcf, stockPrice, per\n    share in `currency` (absent when the venue is unknown). historical_dcf\n    is always []. enterprise_value fields, newest first: date,\n    reportedCurrency, stockPrice, marketCapitalization, enterpriseValue,\n    priced in reportedCurrency (the filings' currency, which can differ\n    from `currency`; null when unknown). Field names are FMP-native\n    camelCase; date is \"YYYY-MM-DD\".\n    On error: {error: <code>, detail, symbol}.\n",
-        "inputSchema": {
-          "properties": {
-            "symbol": {
-              "title": "Symbol",
-              "type": "string"
-            },
-            "period": {
-              "default": "annual",
-              "enum": [
-                "annual",
-                "quarter"
-              ],
-              "title": "Period",
-              "type": "string"
-            },
-            "limit": {
-              "default": 10,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          "required": [
-            "symbol"
-          ],
-          "title": "get_historical_valuationArguments",
-          "type": "object"
-        },
-        "outputSchema": {
-          "additionalProperties": true,
-          "anyOf": [
-            {
-              "required": [
-                "count",
-                "data",
-                "source"
-              ]
-            },
-            {
-              "required": [
-                "error",
-                "detail"
-              ]
-            }
-          ],
-          "properties": {
-            "symbol": {
-              "description": "Echoed ticker or identifier.",
-              "type": "string"
-            },
-            "count": {
-              "description": "Number of records in data.",
-              "type": "integer"
-            },
-            "data": {
-              "additionalProperties": {
-                "items": {
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              "type": "object"
-            },
-            "source": {
-              "description": "Upstream data source.",
-              "type": "string"
-            },
-            "currency": {
-              "description": "ISO 4217 currency of current_dcf's dcf and stockPrice; omitted when the listing's venue is unknown.",
-              "type": "string"
-            },
-            "data_type": {
-              "type": "string"
-            },
-            "period": {
-              "type": "string"
-            },
-            "error": {
-              "description": "Machine-readable error code (error responses only).",
-              "type": "string"
-            },
-            "detail": {
-              "description": "Human-readable error detail (error responses only).",
-              "type": "string"
-            }
-          },
-          "title": "GetHistoricalValuationOut",
           "type": "object"
         }
       },

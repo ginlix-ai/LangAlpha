@@ -11,9 +11,10 @@ from __future__ import annotations
 import logging
 
 from src.server.services.report_back.handoff import executor, pointer, reserve, status, wake
-from src.server.services.report_back.handoff.keys import (
+from src.server.contracts.handoff_keys import (
     ORIGIN_THREAD_FIELD,
-    ptc_origin_key,
+    analyst_thread_of,
+    origin_key,
 )
 
 # Same hard-coded logger name request_prep uses — existing log routing keys off it.
@@ -50,18 +51,18 @@ def watch_wakes(cache, thread_id: str):
 # ---------------------------------------------------------------------------
 
 
-def _require_ptc_thread_id(job: dict) -> str:
-    ptc_thread_id = (job.get("payload") or {}).get("ptc_thread_id")
-    if not ptc_thread_id:
+def _require_analyst_thread_id(job: dict) -> str:
+    analyst_thread_id = analyst_thread_of(job.get("payload") or {})
+    if not analyst_thread_id:
         raise ValueError(
-            f"{job.get('hook_type')} job {job.get('hook_outbox_id')} missing "
-            f"payload.ptc_thread_id"
+            f"{job.get('hook_type')} job {job.get('hook_outbox_id')} names no "
+            f"analyst thread"
         )
-    return ptc_thread_id
+    return analyst_thread_id
 
 
 async def _exec_handoff_report_back(job: dict) -> None:
-    _require_ptc_thread_id(job)
+    _require_analyst_thread_id(job)
     await executor.execute_report_back(job)
 
 
@@ -69,36 +70,36 @@ async def _exec_needs_input_wake(job: dict) -> None:
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
-    ptc_thread_id = _require_ptc_thread_id(job)
+    analyst_thread_id = _require_analyst_thread_id(job)
     # Strict read: raises on ANY unavailable state — transport blip, failed
     # startup connect (enabled flipped off at runtime), or config-off — so
     # the drainer nacks instead of acking a dropped wake. No config-off
     # carve-out: without Redis the chat preflight 503s every turn, so no
     # legitimate deployment produces these jobs Redis-less.
-    origin = await cache.get_strict(ptc_origin_key(ptc_thread_id))
+    origin = await cache.get_strict(origin_key(analyst_thread_id))
     if not isinstance(origin, dict) or not origin.get(ORIGIN_THREAD_FIELD):
         return  # ordinary run — nobody is watching
     await wake.publish_wake(
-        cache, origin[ORIGIN_THREAD_FIELD], needs_input=ptc_thread_id
+        cache, origin[ORIGIN_THREAD_FIELD], needs_input=analyst_thread_id
     )
 
 
 async def _exec_watch_clear(job: dict) -> None:
     from src.server.database.runs import outbox as outbox_db
-    from src.server.services.hook_outbox import MAX_ATTEMPTS
+    from src.server.ports.outbox import MAX_ATTEMPTS
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
     payload = job.get("payload") or {}
-    ptc_thread_id = _require_ptc_thread_id(job)
+    analyst_thread_id = _require_analyst_thread_id(job)
     # Strict read: raises on ANY unavailable state (see _exec_needs_input_wake)
     # so the drainer nacks instead of acking a dropped clear.
-    origin = await cache.get_strict(ptc_origin_key(ptc_thread_id))
+    origin = await cache.get_strict(origin_key(analyst_thread_id))
     if not origin:
         return  # ordinary run, or already cleared — idempotent
     dispatcher_tid = origin.get(ORIGIN_THREAD_FIELD)
     # Claimed under a stale ordering key (pre-deploy row that finalized
-    # unstamped, keyed on its own PTC thread): requeue onto the dispatching
+    # unstamped, keyed on the analyst's own thread): requeue onto the dispatching
     # thread's chain instead of executing here. Off-chain, this teardown — and the
     # orphan resolver it can escalate to — runs CONCURRENTLY with the
     # chain's report_back admission; a resolver settling the pair between
@@ -115,7 +116,7 @@ async def _exec_watch_clear(job: dict) -> None:
         )
         logger.info(
             f"[HookOutbox] requeued watch_clear {job['hook_outbox_id']} for "
-            f"{ptc_thread_id} onto the chain of {dispatcher_tid} "
+            f"{analyst_thread_id} onto the chain of {dispatcher_tid} "
             f"(stale key {job.get('ordering_key')!r}, status={requeued})"
         )
         return
@@ -130,7 +131,7 @@ async def _exec_watch_clear(job: dict) -> None:
             return  # reclaimed: the live owner performs the clear
         result = await pointer.clear_handoff_report_back(
             cache,
-            ptc_thread_id,
+            analyst_thread_id,
             dispatcher_tid,
             user_id=payload.get("user_id") or origin.get("user_id"),
             expected_gen=payload.get("dispatch_gen"),
@@ -154,7 +155,7 @@ async def _exec_watch_clear(job: dict) -> None:
             # is refused. A dropped nudge then degrades to a status poll.
             settled, _ = await reserve.resolve_orphaned_watch(
                 cache,
-                ptc_thread_id,
+                analyst_thread_id,
                 dispatcher_tid,
                 payload.get("user_id") or origin.get("user_id"),
                 fencer_gen=result.fencer_gen,
@@ -182,7 +183,7 @@ def register_outbox_executors() -> None:
     Called from app setup BEFORE the drainer starts — an unregistered type's
     jobs nack toward dead.
     """
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor("report_back", _exec_handoff_report_back)
     register_hook_executor("needs_input_wake", _exec_needs_input_wake)

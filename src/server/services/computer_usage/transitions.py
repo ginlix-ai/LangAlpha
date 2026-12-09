@@ -44,19 +44,19 @@ PAUSING_KINDS = ("e2b",)
 
 
 def metered_kinds() -> tuple[str, ...]:
-    from ptc_agent.core.sandbox.providers import METERED_KINDS
+    from harness.core.sandbox.providers import METERED_KINDS
 
     return METERED_KINDS
 
 
 def metric_kinds() -> tuple[str, ...]:
-    from ptc_agent.core.sandbox.providers import METRIC_KINDS
+    from harness.core.sandbox.providers import METRIC_KINDS
 
     return METRIC_KINDS
 
 
 def allocation_kinds() -> tuple[str, ...]:
-    from ptc_agent.core.sandbox.providers import ALLOCATION_KINDS
+    from harness.core.sandbox.providers import ALLOCATION_KINDS
 
     return ALLOCATION_KINDS
 
@@ -72,7 +72,7 @@ def resolve_spec(
     the computer's own provider overrides; (None, None, None) without one,
     or for a tier no longer configured.
     """
-    from ptc_agent.core.sandbox.providers._tiers import resolve_tier
+    from harness.core.sandbox.providers._tiers import resolve_tier
     from src.server.services.computer_manager import ComputerManager
 
     manager = ComputerManager.current()

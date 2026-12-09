@@ -4,7 +4,7 @@ import pytest
 from langchain.agents.middleware.types import ModelResponse
 from langchain_core.messages import AIMessage
 
-from ptc_agent.agent.middleware.model_resilience import (
+from harness.agent.middleware.model_resilience import (
     FALLBACK_KEY,
     RESILIENCE_TRACE_ATTR,
     ModelResilienceMiddleware,
@@ -177,7 +177,7 @@ class TestRetryBehavior:
     @pytest.mark.asyncio
     async def test_a_fallback_attempt_is_marked_for_the_middleware_inside(self, events):
         """What the primary's reasoning is bound to stays put while a fallback answers."""
-        from ptc_agent.agent.middleware.model_resilience import answering_as_fallback
+        from harness.agent.middleware.model_resilience import answering_as_fallback
 
         client = _FakeModel("primary-model")
         mw = _make_middleware(client, fallbacks=[("fallback-a", _FakeModel("fallback-a"))])
@@ -695,7 +695,7 @@ class TestFallbackChain:
     def _built(compaction_enabled: bool, client, fallback):
         from types import SimpleNamespace
 
-        from ptc_agent.agent.turn import TurnModel, build_model_resilience_middleware
+        from harness.agent.turn import TurnModel, build_model_resilience_middleware
 
         cfg = SimpleNamespace(
             fallback_llm_clients=[fallback],
@@ -903,7 +903,7 @@ class TestAsSent:
 
     @pytest.mark.asyncio
     async def test_only_the_primary_is_tried(self, events):
-        from ptc_agent.agent.middleware.model_resilience import as_sent
+        from harness.agent.middleware.model_resilience import as_sent
 
         client = _FakeModel("primary-model")
         mw = _make_middleware(client, fallbacks=[("fallback-a", _FakeModel("fallback-a"))])
@@ -923,7 +923,7 @@ class TestAsSent:
 
     @pytest.mark.asyncio
     async def test_a_transient_error_is_still_retried(self, events):
-        from ptc_agent.agent.middleware.model_resilience import as_sent
+        from harness.agent.middleware.model_resilience import as_sent
 
         client = _FakeModel("primary-model")
         mw = _make_middleware(client, fallbacks=[("fallback-a", _FakeModel("fallback-a"))])
@@ -944,7 +944,7 @@ class TestAsSent:
     async def test_a_400_is_not_sent_again_without_reasoning(self, events):
         from langchain_core.messages import AIMessage, HumanMessage
 
-        from ptc_agent.agent.middleware.model_resilience import as_sent
+        from harness.agent.middleware.model_resilience import as_sent
 
         client = _FakeModel("primary-model", thinking={"type": "enabled"})
         mw = _make_middleware(client)
@@ -965,7 +965,7 @@ class TestAsSent:
         assert events == []
 
     def test_the_fallbacks_are_back_after_the_block(self):
-        from ptc_agent.agent.middleware.model_resilience import as_sent
+        from harness.agent.middleware.model_resilience import as_sent
 
         client = _FakeModel("primary-model")
         mw = _make_middleware(client, fallbacks=[("fallback-a", _FakeModel("fallback-a"))])
@@ -1543,7 +1543,7 @@ class TestDroppedThinkingReport:
 
         stamps = []
         monkeypatch.setattr(
-            "ptc_agent.agent.middleware.model_resilience.stamp_run",
+            "harness.agent.middleware.model_resilience.stamp_run",
             lambda **fields: stamps.append(fields),
         )
         client = _FakeModel("primary-model")
@@ -1573,7 +1573,7 @@ class TestDroppedThinkingReport:
 
         stamps = []
         monkeypatch.setattr(
-            "ptc_agent.agent.middleware.model_resilience.stamp_run",
+            "harness.agent.middleware.model_resilience.stamp_run",
             lambda **fields: stamps.append(fields),
         )
         client = _FakeModel("primary-model")

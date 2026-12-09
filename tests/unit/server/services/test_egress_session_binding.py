@@ -28,8 +28,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.session import EgressBinding
+from harness.config.core import MCPServerConfig
+from harness.core.session import EgressBinding
 from src.server.database.egress_grants import (
     GRANT_KIND_OAUTH_MCP,
     GrantRef,

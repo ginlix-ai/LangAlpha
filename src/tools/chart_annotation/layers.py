@@ -45,8 +45,8 @@ from chartkit.schema import (
     VLineDrawing,
     parse_layer,
 )
-from ptc_agent.core.sandbox.jobs.protocol import OUTBOX_READ_MAX, Outbox
-from src.server.database.chart_annotation import add_layers
+from harness.core.sandbox.jobs.protocol import OUTBOX_READ_MAX, Outbox
+from src.packs.finance.database.chart_annotation import add_layers
 from src.server.models.chart_layer import (
     ChartRef,
     CommandOutbox,

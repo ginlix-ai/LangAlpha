@@ -125,7 +125,7 @@ async function advance(ms: number) {
 
 async function mountAndSend(
   additionalContext: Record<string, unknown>[] | null = null,
-  options: { subagentsAllowed?: boolean; chartViews?: ChartView[] } = {},
+  options: { subagentsAllowed?: boolean; packContext?: { chart_views: ChartView[] } } = {},
 ) {
   const rendered = renderHookWithProviders(() => useChatMessages(WS, TID));
   await waitFor(() => expect(mockReplay).toHaveBeenCalled());
@@ -326,7 +326,7 @@ describe('useChatMessages: a turn the server ends with `retry`', () => {
       ? sse('run-1', [STARTING, retryFrame(1, 'resend')], { drop: true })
       : sse('run-2', [metadataFrame('run-2'), ANSWER], { drop: false });
 
-    await mountAndSend(CONTEXT, { chartViews: VIEWS });
+    await mountAndSend(CONTEXT, { packContext: { chart_views: VIEWS } });
     await advance(1000);
 
     const [first, again] = sendPosts();
@@ -339,7 +339,7 @@ describe('useChatMessages: a turn the server ends with `retry`', () => {
     onSend = () => sse('run-1', [STARTING, retryFrame(1)], { drop: true });
     onRetry = () => sse('run-2', [metadataFrame('run-2'), ANSWER], { drop: false });
 
-    await mountAndSend(null, { chartViews: VIEWS });
+    await mountAndSend(null, { packContext: { chart_views: VIEWS } });
     await advance(1000);
 
     expect(sendPosts()[0].body.additional_context).toBeUndefined();

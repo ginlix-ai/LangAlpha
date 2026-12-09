@@ -29,6 +29,7 @@ from typing import Any
 
 from src.server.database.blob_keys import BlobError, upload_key
 from src.server.database.drive import reads
+from src.server.database.drive import spaces as space_rows
 from src.server.database.drive import uploads as rows
 from src.server.database.drive.keys import normalize, path_key
 from src.server.database.drive.writes import ContentGone, ContentRef
@@ -38,7 +39,7 @@ from src.server.database.workspace_file_blobs import (
     release_blob,
     store_blob_by_copy,
 )
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.services.background_starts import schedule_start
 from src.server.models.drive import UploadIn
 from src.server.services.drive import content_bytes as _bytes
@@ -188,16 +189,16 @@ async def _open_row(space: drive.Space, upload_id: str) -> dict[str, Any]:
 
 
 async def _held(space: drive.Space, sha: str, size: int) -> tuple[bool, str | None] | None:
-    """Whether the person already holds ``sha`` at ``size``: ``(is_text,
-    blob owner)`` when they do, the owner None for bytes the space holds."""
+    """Whether the space, or the store under its ``bytes_owner``, already
+    holds ``sha`` at ``size``: ``(is_text, blob owner)`` when it does, the
+    owner None for bytes the space holds."""
     found = await reads.content_by_sha(space.space_id, sha)
     if found is not None:
         return (found.is_text, None) if found.size == size else None
     if not is_storage_enabled() or size <= drive.TEXT_MAX_BYTES:
         # A small blob might be text, which only its bytes can tell.
         return None
-    owner = space.user_id
-    assert owner is not None
+    owner = space.bytes_owner
     if not await _bytes.registered(owner, sha):
         return None
     return (False, owner) if await blob_size(owner, sha) == size else None
@@ -293,8 +294,7 @@ async def begin(
         if found is not None:
             return {**await status(found), "resumed": True}
 
-    owner = space.user_id
-    assert owner is not None
+    owner = space.bytes_owner
     upload_id = str(uuid.uuid4())
     try:
         key = upload_key(owner, upload_id)
@@ -706,8 +706,8 @@ async def _finish(row: dict[str, Any]) -> None:
             if row["sha256"] is not None and row["sha256"] != sha:
                 await _fail(row, "mismatch", "The file that arrived is not the one begun")
                 return
-            space = await reads.get_space(row["space_id"])
-            if space is None or space.user_id is None:
+            space = await space_rows.get_space(row["space_id"])
+            if space is None:
                 await _fail(row, "not_found", "No such space")
                 return
             await _record(lease, space, sha, copied)
@@ -739,8 +739,7 @@ async def _record(
     """Record the version; ``copied`` gains the registration this made, for
     the caller to take back if the version is not recorded."""
     row = lease.row
-    owner = space.user_id
-    assert owner is not None
+    owner = space.bytes_owner
     ref = ContentRef(sha, row["size"], False, row["content_type"])
     actor = drive.Actor(**rows.actor_of(row))
 
@@ -788,7 +787,7 @@ async def _record(
     if ended is not None:
         outcome: dict[str, Any] = {"ok": True, "size": row["size"]}
         shown = (rows.report_of(ended) or {}).get("path")
-        line = await memo.unchecked(entry, shown, actor)
+        line = await memo.unchecked(entry, shown, actor, folder=space.folder)
         if line is not None:
             outcome["report"] = line
         await _report(ended, outcome)

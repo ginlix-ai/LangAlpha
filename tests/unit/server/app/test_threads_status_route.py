@@ -60,7 +60,7 @@ async def test_status_full_path_threads_is_shared(threads_client):
         patch("src.server.database.conversation.get_thread_auth_meta", meta),
         patch("src.server.services.thread_status.read_thread_runtime_status", full),
         patch(
-            "src.server.database.runs.outbox.list_pending_steers",
+            "src.server.database.runs.steers.list_pending_steers",
             pending,
             create=True,
         ),

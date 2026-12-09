@@ -107,10 +107,18 @@ page's own borders in either.
 
 - **Live work** renders an amber liveness glyph beside text that says what is
   running, never a spinning lucide icon. The ascii `Loader`
-  (`web/src/components/ui/loader.tsx`) marks running rows, chips and cards; the
-  `FigureEightLoading` orbit sits under a reply while its text is still, the
-  agent at work with nothing yet to type. Reduced motion slows both rather than
-  stopping them: a glyph that changes is not movement across the screen.
+  (`web/src/components/ui/loader.tsx`) marks running rows, chips and cards.
+- **A turn shows one live mark at a time.** While a step runs, its row or the
+  status line carries the glyph; while the answer types, the text is the sign.
+  When neither has shown for a moment, a breathing dot
+  (`web/src/components/ui/breathing-dot.tsx`) fades in under the reply, on the
+  steps' icon column: the agent at work with nothing yet to show for it. It
+  fades in place and never travels. Reduced motion slows the glyph and the dot
+  rather than stopping them: a mark that changes in place is not movement
+  across the screen. When the end of the turn is out of the reader's sight,
+  below the view or under the composer, the jump-to-latest arrow carries the
+  dot instead, so a view left above a reply still arriving does not read as a
+  finished one.
 - **A running label shimmers**, and it is the one looping text treatment:
   `TextShimmer` sweeps the title of a running tool call, the reasoning row's
   label while it streams, the reader's own message while it is still being
@@ -235,9 +243,15 @@ critical, so nothing overshoots. Tailwind's bare `transition` and
   `styles/__tests__/motionTokens.test.ts` for CSS. A value no token names on
   purpose, such as a loop's period, takes an exemption with its reason.
 
-**Pin your message, then follow.** On send the reader's message holds near the
-top of the transcript and the reply fills the room under it; once the reply
-outgrows that room the view glides after its tail
+**Pin your message, then stay put.** On send the reader's message holds near
+the top of the transcript and the reply fills the room under it. Once the
+reply outgrows that room the view stays where it is, since a reply arrives
+faster than anyone reads it and following would move the line being read, and
+the jump-to-latest arrow is offered instead. A reader who takes the jump, or
+who chose to follow the reply in Settings, is carried from there: the view
+glides after the reply's tail. One setting holds the three ways a view can
+go, staying put, following, and following then returning to the start of the
+finished reply
 (`web/src/pages/ChatAgent/components/chatView/useChatScroll.ts`).
 
 ## Illustrations

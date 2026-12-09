@@ -9,7 +9,7 @@ scope (the shared user tier, or one workspace's own rows) because GC removes
 siblings: without the namespace, turns alternating between two workspaces
 would tear down each other's views every sync. Concurrent workers racing to
 build the same view converge via ``os.replace`` (the pattern
-assets.py/ptc_sandbox.py already use).
+assets.py/sandbox.py already use).
 
 ``load_user_skill_bundle`` is the single entry point every caller uses: one
 indexed query + one (Redis-cached) prefs read + the fast-path stat, plus two
@@ -38,7 +38,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from ptc_agent.config.plugins import skills_needing_own_data
+from harness.config.plugins import skills_needing_own_data
 from src.server.database.account_disables import list_account_disables
 from src.server.database.home_workspace import acting_for
 from src.server.database.shared_workspaces import is_holder
@@ -417,18 +417,21 @@ async def load_user_skill_bundle(
     )
 
 
-def shared_computer_withheld(owner_id: str | None) -> frozenset[str]:
-    """Skills a shared workspace's computer does not carry, since no turn
-    there may use the data they work on (``skills_needing_own_data``) or the
-    built-in servers they teach (``holder_withheld_skills``); a person's
-    computer carries every one. The one place the rule is decided: a turn
-    reads it off its config (``withheld_skills``), the computer's sync from
-    its owner here."""
-    if not is_holder(owner_id):
+async def computer_withheld_skills(owner_id: str | None) -> frozenset[str]:
+    """Skills a computer is not given: on a shared workspace's, those whose
+    work is the sender's own data (``skills_needing_own_data``), which no
+    turn there may use; on anyone's, those shipped beside a built-in server
+    its owner goes without (``mcp_audience.withheld_skills``). The one place
+    the rule is decided: a turn reads it off its config (``withheld_skills``),
+    the computer's sync from its owner here."""
+    if not owner_id:
         return frozenset()
-    from src.server.services.shared_workspaces.holder import holder_withheld_skills
+    from src.server.services.mcp_audience import withheld_skills
 
-    return skills_needing_own_data() | holder_withheld_skills()
+    taught = await withheld_skills(owner_id)
+    if not is_holder(owner_id):
+        return taught
+    return skills_needing_own_data() | taught
 
 
 def skills_delivery_signature(
@@ -461,7 +464,7 @@ async def sandbox_skill_sync_params(
     # Account-level disables only. A workspace's own disables are applied to
     # its link view by the reconciler; pruning them from the shared directory
     # would take the skill from every sibling workspace on the computer.
-    disabled = bundle.account_disabled_builtins | shared_computer_withheld(user_id)
+    disabled = bundle.account_disabled_builtins | await computer_withheld_skills(user_id)
     if disabled:
         params["disabled_skills"] = disabled
     if bundle.dir:

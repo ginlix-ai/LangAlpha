@@ -36,7 +36,8 @@ export type SaveStatus = 'idle' | 'saving' | 'retrying';
 
 export interface EditSession {
   mode: 'editing';
-  /** The file the session is for. */
+  /** The file the session is for: its space and its path there, which another space has a file of its own at. */
+  space: string;
   path: string;
   /** The entry the session opened on, whose draft it is wherever that entry goes; null where it was not known. */
   entryId: string | null;
@@ -64,7 +65,7 @@ export type EditState = { mode: 'viewing' } | EditSession;
 
 export type EditAction =
   /** `note`: a kept draft's, coming back with it. */
-  | { type: 'open'; path: string; entryId: string | null; sitting: string; modelPath: string; base: Content; note?: string }
+  | { type: 'open'; space: string; path: string; entryId: string | null; sitting: string; modelPath: string; base: Content; note?: string }
   | { type: 'change'; draft: string }
   | { type: 'note'; note: string }
   | { type: 'saving'; req: SaveRequest }
@@ -94,6 +95,7 @@ export function editReducer(state: EditState, action: EditAction): EditState {
   if (action.type === 'open') {
     return {
       mode: 'editing',
+      space: action.space,
       path: action.path,
       entryId: action.entryId,
       sitting: action.sitting,

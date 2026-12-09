@@ -8,7 +8,7 @@ vi.mock('react-i18next', () => ({
 
 type Exporter = { full: () => { text: string; data: { items: { publishedAt?: string }[] } } };
 let exporter: Exporter | undefined;
-vi.mock('@/pages/Dashboard/widgets/framework/contextSnapshot', () => ({
+vi.mock('@/lib/chatContext/contextSnapshot', () => ({
   useWidgetContextExport: (_id: string, exp: Exporter) => {
     exporter = exp;
   },

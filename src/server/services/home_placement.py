@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, Optional, Tuple
 
-from ptc_agent.agent.middleware.runtime_context import HomeAway
+from harness.agent.middleware.runtime_context import HomeAway
 from src.server.database.computer import get_computer_for_workspace, get_home_computer
 from src.server.database.home_stand_in import (
     place_home_stand_in,
@@ -126,6 +126,8 @@ class HomeTurnStart:
 
     #: The thread's workspace, which the stream names.
     workspace_id: str
+    #: A Home turn, whose stream always says where it runs.
+    home: bool = False
     #: Set while the turn runs in Home's stand-in.
     away: Optional[HomeAway] = None
     #: On a Home turn back on Home's own computer, what came back from the
@@ -146,14 +148,20 @@ class HomeTurnStart:
         home_on_its_own = home and route.away is None
         return cls(
             workspace_id=route.workspace_id,
+            home=home,
             away=route.away,
             back=await home_back_notice(user_id) if home_on_its_own and user_id else None,
             retry=retry and home,
         )
 
     def query_metadata(self) -> Dict[str, Any]:
-        """Read back with the turn, so a reload still says where it ran."""
-        return {"home_fallback": self.away.as_metadata()} if self.away else {}
+        """Read back with the turn, so a reload still says where it ran: a
+        Home turn on Home's own computer stores a null, which a reconnect
+        repeats, rather than leave the client to guess from where Home's
+        machine is now."""
+        if self.away:
+            return {"home_fallback": self.away.as_metadata()}
+        return {"home_fallback": None} if self.home else {}
 
     def run_metadata(self) -> Dict[str, Any]:
         """Where it runs, for the idle sweep to count it there."""
@@ -169,10 +177,12 @@ class HomeTurnStart:
         return {**self.away.as_metadata(), **self.stamped} if self.away else None
 
     def frame(self) -> Optional[str]:
-        """The stream's word on where the turn runs, said before the computer
-        it runs on starts. Id 0: it comes before any cursor counts. A retry
-        back on Home says so too, clearing what its first attempt showed."""
-        if self.away is None and not self.retry:
+        """The stream's word on where a Home turn runs, said before the
+        computer it runs on starts: the stand-in, or null for Home's own, so
+        a client never has to guess from where Home's machine is now. Id 0:
+        it comes before any cursor counts. A retry back on Home's own clears
+        what its first attempt showed."""
+        if self.away is None and not self.home:
             return None
         data = {"home_fallback": self._placement(), "workspace_id": self.workspace_id}
         return f"id: 0\nevent: turn_placement\ndata: {json.dumps(data)}\n\n"

@@ -12,7 +12,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.config.core import SSHConfig
+from harness.config.core import SSHConfig
 from src.server.app import computers_ssh
 from tests.conftest import create_test_app
 
@@ -131,7 +131,7 @@ async def test_a_pairing_is_bound_only_to_the_callers_own_ssh_computer(
 async def test_reaching_a_computers_machine_again_by_hand_is_not_another_computer(
     client, sample_computer_dict
 ):
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 
     computer = sample_computer_dict(computer_id=_COMPUTER_ID, kind="ssh", status="stopped")
     counted = AsyncMock(return_value=3)

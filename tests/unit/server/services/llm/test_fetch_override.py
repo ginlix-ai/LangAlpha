@@ -5,7 +5,7 @@ resolved config hands its fetch model and client to WebFetch.
 
 from unittest.mock import MagicMock, patch
 
-from ptc_agent.config import LLMConfig
+from harness.config import LLMConfig
 
 CONFIG = "src.server.services.llm.config"
 

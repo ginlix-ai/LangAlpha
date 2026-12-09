@@ -13,7 +13,7 @@ import uuid
 import pytest
 import pytest_asyncio
 
-from src.server.database import chart_annotation as store
+from src.packs.finance.database import chart_annotation as store
 from src.server.models.chart_layer import ChartRef
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]

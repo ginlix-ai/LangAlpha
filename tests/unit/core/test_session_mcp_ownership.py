@@ -10,11 +10,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.mcp_registry import (
+from harness.core.mcp_registry import (
     MCPRegistry,
     set_global_registry,
 )
-from ptc_agent.core.session import Session
+from harness.core.session import Session
 
 
 def _make_frozen_registry() -> MCPRegistry:
@@ -44,7 +44,7 @@ async def test_initialize_borrows_global_when_installed():
 
     session = Session("conv-1", MagicMock())
 
-    with patch("ptc_agent.core.session.PTCSandbox", return_value=sandbox):
+    with patch("harness.core.session.Sandbox", return_value=sandbox):
         await session.initialize()
 
     assert session.mcp_registry is global_registry
@@ -62,8 +62,8 @@ async def test_initialize_creates_own_registry_when_no_global():
 
     session = Session("conv-2", MagicMock())
 
-    with patch("ptc_agent.core.session.PTCSandbox", return_value=sandbox), \
-         patch("ptc_agent.core.session.MCPRegistry", return_value=fake_registry):
+    with patch("harness.core.session.Sandbox", return_value=sandbox), \
+         patch("harness.core.session.MCPRegistry", return_value=fake_registry):
         await session.initialize()
 
     assert session.mcp_registry is fake_registry
@@ -81,7 +81,7 @@ async def test_cleanup_skips_disconnect_for_borrowed_global():
 
     session = Session("conv-3", MagicMock())
 
-    with patch("ptc_agent.core.session.PTCSandbox", return_value=sandbox):
+    with patch("harness.core.session.Sandbox", return_value=sandbox):
         await session.initialize()
         await session.cleanup()
 
@@ -98,8 +98,8 @@ async def test_cleanup_disconnects_owned_registry():
 
     session = Session("conv-4", MagicMock())
 
-    with patch("ptc_agent.core.session.PTCSandbox", return_value=sandbox), \
-         patch("ptc_agent.core.session.MCPRegistry", return_value=fake_registry):
+    with patch("harness.core.session.Sandbox", return_value=sandbox), \
+         patch("harness.core.session.MCPRegistry", return_value=fake_registry):
         await session.initialize()
         await session.cleanup()
 

@@ -91,7 +91,7 @@ def db(cursor):
         patch("src.server.database.computer.get_db_connection", new=_fake),
         patch("src.server.database.computer_names.get_db_connection", new=_fake),
         patch(
-            "src.server.services.workspace_status_pubsub.publish_status_change",
+            "src.server.ports.workspace_status_pubsub.publish_status_change",
             new=AsyncMock(),
         ) as publish,
     ):
@@ -400,10 +400,13 @@ class TestReads:
         assert _params(cursor) == (COMPUTER_ID,)
 
     @pytest.mark.asyncio
-    async def test_start_heartbeat_only_touches_a_starting_row(self, db, cursor):
+    async def test_start_heartbeat_renews_only_its_own_claim(self, db, cursor):
         cursor.rowcount = 1
-        assert await C.touch_computer_starting(COMPUTER_ID)
-        assert "status = 'starting'" in _sql(cursor)
+        assert await C.touch_computer_starting(COMPUTER_ID, start_claim="claim-a")
+        assert "status = 'starting' AND start_claim_id = %(start_claim)s::uuid" in _sql(
+            cursor
+        )
+        assert _params(cursor)["start_claim"] == "claim-a"
 
 
 class TestCreate:
@@ -774,15 +777,30 @@ class TestStartFailure:
         assert "start_failure = NULL" in _sql(cursor)
 
     @pytest.mark.asyncio
-    async def test_a_failure_is_never_written_over_a_running_row(self, db, cursor):
-        """A start that won on another worker has already cleared it."""
-        cursor.rowcount = 1
-        failure = {"code": "root_dir", "message": "m", "owner": None, "remedy": "reinstall"}
+    async def test_a_failure_lands_only_with_its_starts_release(self, db, cursor):
+        """In the write that hands the claim back, so a start the reaper took
+        over cannot leave its failure on the next start's row."""
+        failure = {"code": "root_dir", "message": "m", "owner": None}
 
-        assert await C.record_computer_start_failure(COMPUTER_ID, failure) is True
+        await C.update_computer_status(
+            COMPUTER_ID, "stopped", start_claim="claim-a", start_failure=failure
+        )
 
         sql = _sql(cursor)
-        assert "status <> 'running'" in sql and "status <> 'deleted'" in sql
+        assert "c.status = 'starting' AND c.start_claim_id = %(start_claim)s::uuid" in sql
         # Stamped on the database clock, whichever worker failed.
-        assert "jsonb_build_object('at', NOW())" in sql
-        assert "updated_at" not in sql
+        assert "start_failure = %(failure)s::jsonb || jsonb_build_object('at', NOW())" in sql
+        assert _params(cursor)["failure"].obj == failure
+
+    @pytest.mark.asyncio
+    async def test_a_claim_is_the_expectation_and_running_records_no_failure(
+        self, db, cursor
+    ):
+        with pytest.raises(ValueError):
+            await C.update_computer_status(
+                COMPUTER_ID, "stopped", expected="starting", start_claim="claim-a"
+            )
+        with pytest.raises(ValueError):
+            await C.update_computer_status(
+                COMPUTER_ID, "running", start_claim="claim-a", start_failure={"code": "x"}
+            )

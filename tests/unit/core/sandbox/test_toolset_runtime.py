@@ -12,14 +12,16 @@ import importlib.util
 import json
 import os
 import subprocess
+import stat
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
 
-from ptc_agent.core.sandbox._shared import _internal_package_uploads
-from ptc_agent.core.sandbox.browser_runtime import install, protocol
-from ptc_agent.core.sandbox.toolset_runtime import cli, converge, units
+from harness.core.sandbox._shared import _internal_package_uploads
+from harness.core.sandbox.browser_runtime import install, protocol
+from harness.core.sandbox.toolset_runtime import cli, converge, units
 
 _ROOT = Path(__file__).resolve().parents[4]
 _PACKAGE = Path(units.__file__).parent
@@ -86,6 +88,35 @@ class Box:
         }
         unit["version"] = units.content_version(unit)
         return unit
+
+    def wheel(self, version: str, members: dict[str, bytes] | None = None) -> dict:
+        """A wheel of the package ``toypkg``, served from a file:// URL and
+        exposed in a site-packages folder of the box's own."""
+        members = members if members is not None else {
+            "toypkg/__init__.py": f"VERSION = {version!r}\n".encode(),
+            f"toypkg-{version}.dist-info/METADATA": f"Name: toypkg\nVersion: {version}\n".encode(),
+        }
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for name, body in members.items():
+                archive.writestr(name, body)
+        body = buffer.getvalue()
+        path = self.releases / version / f"toypkg-{version}-py3-none-any.whl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+        self.site_packages.mkdir(parents=True, exist_ok=True)
+        return {
+            "name": "toypkg",
+            "version": version,
+            "kind": "wheel",
+            "platforms": {PLATFORM: {"url": path.as_uri(), "sha256": hashlib.sha256(body).hexdigest()}},
+            "file": "toypkg.pth",
+            "expose": [str(self.site_packages / "langalpha-toypkg.pth")],
+        }
+
+    @property
+    def site_packages(self) -> Path:
+        return self.base / "usr" / "lib" / "python3" / "dist-packages"
 
     def write(self, *unit_list: dict, revision: int = 1) -> units.Table:
         self.table.write_text(json.dumps({"schema": 1, "revision": revision, "units": list(unit_list)}))
@@ -557,16 +588,46 @@ def test_a_second_name_left_over_is_never_put_back_over_a_working_link(box, monk
     assert os.readlink(name) == "/new/one"
 
 
-@pytest.mark.parametrize(("revisions", "reason"), [((), "no-target"), (("1200", "1300"), "several-targets")])
-def test_a_link_that_does_not_match_exactly_one_path_fails(box, revisions, reason):
+def test_a_link_that_matches_nothing_fails(box):
     (box.base / "ms-playwright").mkdir()
-    table = box.write(box.chrome(revisions))
+    table = box.write(box.chrome(()))
 
     _, answer = box.converge()
 
-    assert answer["units"] == {"chrome-for-testing": f"failed:{reason}"}
+    assert answer["units"] == {"chrome-for-testing": "failed:no-target"}
     assert not os.path.lexists(table.units[0]["expose"][0])
     assert box.versions("chrome-for-testing") == set()
+
+
+def test_a_link_that_matches_several_revisions_takes_the_newest(box):
+    """Images built while the npm and Python Playwright pins differed carry
+    two Chromium revisions; each used to fail the unit on every converge. The
+    revision is compared as a number, so 999 is older than 1200."""
+    unit = box.chrome(("999", "1300", "1200"))
+    # An older revision of the other folder spelling, as Playwright laid out
+    # Chromium before Chrome for Testing.
+    older = box.base / "ms-playwright" / "chromium-1100" / "chrome-linux" / "chrome"
+    older.parent.mkdir(parents=True)
+    older.write_text("1100")
+    box.write(unit)
+
+    code, answer = box.converge("--strict")
+
+    assert (code, answer["units"]) == (0, {"chrome-for-testing": "installed"})
+    assert Path(unit["expose"][0]).read_text() == "1300"
+    assert box.converge()[1]["units"] == {"chrome-for-testing": "current"}
+
+
+def test_a_link_an_image_made_to_the_newest_revision_is_adopted(box):
+    unit = box.chrome(("1200", "1300"))
+    newest = box.base / "ms-playwright" / "chromium-1300" / "chrome-linux64" / "chrome"
+    link = Path(unit["expose"][0])
+    link.parent.mkdir(parents=True)
+    link.symlink_to(newest)
+    box.write(unit)
+
+    assert box.converge()[1]["units"] == {"chrome-for-testing": "adopted"}
+    assert os.readlink(link) == str(newest)
 
 
 def test_a_regular_file_an_old_image_left_is_replaced_by_the_link(box):
@@ -1313,7 +1374,7 @@ def test_the_set_version_follows_the_revision_the_order_and_every_unit_but_not_k
 #: Every table that has shipped, by revision. A change to the table takes a
 #: new revision and a new line here; an existing line never changes, since a
 #: machine that took a revision refuses any table numbered below it.
-_SHIPPED = {1: "7980d11cd0ddf85c"}
+_SHIPPED = {1: "7980d11cd0ddf85c", 2: "3963570cfb817ca4", 3: "d8756f9486586c71"}
 
 
 def test_every_change_to_the_shipped_table_raises_its_revision():
@@ -1324,13 +1385,30 @@ def test_every_change_to_the_shipped_table_raises_its_revision():
 
 
 def test_the_guard_installs_before_what_it_guards():
-    assert [unit["name"] for unit in units.load().units] ==["chrome-policy", "chrome-for-testing", "agent-browser"]
+    assert [unit["name"] for unit in units.load().units] == [
+        "chrome-policy",
+        "chrome-for-testing",
+        "agent-browser",
+        "pyav",
+    ]
+
+
+def test_the_shipped_pyav_is_a_wheel_for_every_image_python():
+    """Every cloud image is Ubuntu 24.04, whose Python is 3.12: the wheel is
+    pinned for it and goes where that Python reads ``.pth`` files."""
+    (pyav,) = (u for u in units.load().units if u["name"] == "pyav")
+
+    assert pyav["kind"] == "wheel"
+    assert pyav["expose"] == ["/usr/local/lib/python3.12/dist-packages/langalpha-pyav.pth"]
+    assert set(pyav["platforms"]) == {"linux-x64", "linux-arm64"}
+    for release in pyav["platforms"].values():
+        assert f"av-{pyav['version']}-cp312-abi3-manylinux" in release["url"]
 
 
 def test_the_shipped_table_is_the_engine_and_policy_the_browser_uses():
     shipped = {unit["name"]: unit for unit in units.load().units}
 
-    assert set(shipped) == {"agent-browser", "chrome-for-testing", "chrome-policy"}
+    assert set(shipped) == {"agent-browser", "chrome-for-testing", "chrome-policy", "pyav"}
     engine = shipped["agent-browser"]
     for name, release in engine["platforms"].items():
         assert protocol.engine_release(name) == protocol.EngineRelease(
@@ -1362,7 +1440,7 @@ def test_the_runtime_ships_beside_the_browsers():
 
 
 def test_the_browser_looks_for_the_policy_where_the_table_puts_it():
-    from ptc_agent.core.sandbox.browser_runtime import protocol
+    from harness.core.sandbox.browser_runtime import protocol
 
     (policy,) = (u for u in units.load().units if u["name"] == "chrome-policy")
     assert policy["expose"] == [protocol.CHROME_POLICY_FILE]
@@ -1400,3 +1478,247 @@ def test_the_table_carries_the_policy_the_browser_runtime_derives():
     spec.loader.exec_module(gen)
     shipped = gen.TABLE.read_text()
     assert gen.pinned(shipped) == shipped
+
+
+def _import_toypkg(box: Box) -> str:
+    """Where a Python reading the box's site-packages folder imports
+    ``toypkg`` from, as an image's Python reads its own at start."""
+    code = f"import site; site.addsitedir({str(box.site_packages)!r}); import toypkg; print(toypkg.__file__)"
+    return subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_a_wheel_unpacks_into_its_version_and_comes_first_on_the_path(box):
+    wheel = box.wheel("1.0.0")
+    box.write(wheel)
+    # A copy the image installed, which the pinned release must win over.
+    (box.site_packages / "toypkg").mkdir()
+    (box.site_packages / "toypkg" / "__init__.py").write_text("VERSION = 'image'\n")
+
+    code, answer = box.converge()
+
+    assert code == 0
+    assert answer["units"] == {"toypkg": "installed"}
+    site = box.folder("toypkg", "1.0.0") / units.WHEEL_SITE
+    # The version's folder, not current, so a running process keeps its release.
+    assert Path(wheel["expose"][0]).read_text().startswith(f"import fcntl, os, sys; sys.path.insert(0, {str(site)!r}); ")
+    assert _import_toypkg(box) == str(site / "toypkg" / "__init__.py")
+    assert (site / converge._WHEEL_MARK).read_text() == wheel["platforms"][PLATFORM]["sha256"]
+    assert list((site / "toypkg" / "__pycache__").glob("__init__.*.pyc"))
+    assert stat.S_IMODE(os.stat(site / "toypkg" / "__init__.py").st_mode) == 0o644
+    assert not (box.folder("toypkg", "1.0.0") / ".wheel").exists()
+    assert box.converge()[1]["units"] == {"toypkg": "current"}
+
+
+def test_a_wheel_bump_keeps_the_release_a_running_process_started_on(box):
+    box.write(box.wheel("1.0.0"))
+    box.converge()
+    started_on = box.folder("toypkg", "1.0.0") / units.WHEEL_SITE
+    box.write(box.wheel("2.0.0"), revision=2)
+
+    _, answer = box.converge()
+
+    assert answer["units"] == {"toypkg": "installed"}
+    assert _import_toypkg(box) == str(box.folder("toypkg", "2.0.0") / units.WHEEL_SITE / "toypkg" / "__init__.py")
+    assert (started_on / "toypkg" / "__init__.py").read_text() == "VERSION = '1.0.0'\n"
+
+
+@contextlib.contextmanager
+def _python_started_on(box: Box):
+    """A live Python that read the box's ``.pth`` files at start and imported
+    nothing from the wheel."""
+    code = f"import site, sys; site.addsitedir({str(box.site_packages)!r}); print('ready', flush=True); sys.stdin.read()"
+    process = subprocess.Popen(
+        [sys.executable, "-I", "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert process.stdout.readline().strip() == "ready"
+        yield process
+    finally:
+        process.communicate("")
+
+
+def test_a_python_started_on_a_release_holds_it_until_it_ends(box):
+    box.write(box.wheel("1.0.0"))
+    box.converge()
+    release = str(box.folder("toypkg", "1.0.0"))
+
+    with _python_started_on(box):
+        assert converge._wheel_held(release)
+
+    assert not converge._wheel_held(release)
+
+
+def test_a_release_a_live_python_started_on_outlasts_two_bumps_unimported(box):
+    """A process that has not imported the wheel maps nothing of it, yet its
+    ``sys.path`` names the release: the lock its ``.pth`` holds keeps it, so a
+    later import never finds it gone."""
+    box.write(box.wheel("1.0.0"))
+    box.converge()
+    with _python_started_on(box):
+        box.write(box.wheel("2.0.0"), revision=2)
+        box.converge()
+        box.write(box.wheel("3.0.0"), revision=3)
+        box.converge()
+        assert box.versions("toypkg") == {"current", "1.0.0", "2.0.0", "3.0.0"}
+
+    # Once it ends, the next install drops the release with the other old ones.
+    box.write(box.wheel("4.0.0"), revision=4)
+    box.converge()
+
+    assert box.versions("toypkg") == {"current", "3.0.0", "4.0.0"}
+
+
+def test_a_wheel_folder_renamed_in_without_its_mark_is_unpacked_again(box):
+    wheel = box.wheel("1.0.0")
+    box.write(wheel)
+    box.converge()
+    site = box.folder("toypkg", "1.0.0") / units.WHEEL_SITE
+    # A crash after the folder was renamed in and before the record was kept,
+    # with the files under it cut short.
+    (site / converge._WHEEL_MARK).unlink()
+    (site / "toypkg" / "__init__.py").write_text("")
+    (box.root / "state.json").unlink()
+
+    _, answer = box.converge()
+
+    assert answer["units"] == {"toypkg": "installed"}
+    site = box.folder("toypkg", "1.0.0") / units.WHEEL_SITE
+    assert (site / "toypkg" / "__init__.py").read_text() == "VERSION = '1.0.0'\n"
+    assert (site / converge._WHEEL_MARK).read_text() == wheel["platforms"][PLATFORM]["sha256"]
+
+
+def test_a_wheel_for_a_python_the_machine_lacks_fails_before_anything_is_made(box):
+    box.write(box.wheel("1.0.0"))
+    box.site_packages.rmdir()
+
+    code, answer = box.converge("--strict")
+
+    assert code != 0
+    assert answer["units"] == {"toypkg": "failed:python"}
+    assert not (box.root / "toypkg").exists()
+
+
+@pytest.mark.parametrize(
+    "name", ["../escape.py", "/escape.py", "toypkg\\escape.py", "toypkg/../../escape.py", "./x.py"]
+)
+def test_a_wheel_member_outside_its_folder_fails_the_unit(box, name):
+    box.write(box.wheel("1.0.0", {"toypkg/__init__.py": b"", name: b"x"}))
+
+    _, answer = box.converge()
+
+    assert answer["units"] == {"toypkg": "failed:wheel"}
+    assert not (box.base / "escape.py").exists()
+    assert not (box.root / "escape.py").exists()
+    assert box.versions("toypkg") == set()
+
+
+def test_a_wheel_s_library_under_its_data_folder_is_spread_into_site(box):
+    box.write(
+        box.wheel(
+            "1.0.0",
+            {
+                "toypkg-1.0.0.data/": b"",
+                "toypkg-1.0.0.data/platlib/toypkg/__init__.py": b"VERSION = '1.0.0'\n",
+                "toypkg-1.0.0.dist-info/METADATA": b"Name: toypkg\n",
+            },
+        )
+    )
+
+    _, answer = box.converge()
+
+    assert answer["units"] == {"toypkg": "installed"}
+    assert _import_toypkg(box) == str(box.folder("toypkg", "1.0.0") / units.WHEEL_SITE / "toypkg" / "__init__.py")
+
+
+def test_a_wheel_that_installs_outside_site_packages_fails_the_unit(box):
+    box.write(box.wheel("1.0.0", {"toypkg/__init__.py": b"", "toypkg-1.0.0.data/scripts/toy": b"#!/bin/sh\n"}))
+
+    _, answer = box.converge()
+
+    assert answer["units"] == {"toypkg": "failed:wheel"}
+    assert box.versions("toypkg") == set()
+
+
+def test_a_wheel_member_that_is_a_link_fails_the_unit(box):
+    wheel = box.wheel("1.0.0")
+    path = Path(wheel["platforms"][PLATFORM]["url"].removeprefix("file://"))
+    with zipfile.ZipFile(path, "a") as archive:
+        link = zipfile.ZipInfo("toypkg/passwd")
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        archive.writestr(link, "/etc/passwd")
+    wheel["platforms"][PLATFORM]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    box.write(wheel)
+
+    _, answer = box.converge()
+
+    assert answer["units"] == {"toypkg": "failed:wheel"}
+    assert box.versions("toypkg") == set()
+
+
+def test_a_wheel_whose_stream_cannot_be_decoded_fails_the_unit_not_the_run(box):
+    """zipfile raises zlib.error past OSError for a deflate stream it cannot
+    read; the release is pinned, so only the machine's disk could do this."""
+    wheel = box.wheel("1.0.0")
+    path = Path(wheel["platforms"][PLATFORM]["url"].removeprefix("file://"))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("toypkg/__init__.py", b"VERSION = '1.0.0'\n" * 64)
+    body = bytearray(buffer.getvalue())
+    start = 30 + len("toypkg/__init__.py")
+    body[start : start + 8] = b"\xff" * 8
+    path.write_bytes(bytes(body))
+    wheel["platforms"][PLATFORM]["sha256"] = hashlib.sha256(bytes(body)).hexdigest()
+    box.write(wheel, box.policy())
+
+    code, answer = box.converge()
+
+    assert code == 0
+    assert answer["units"] == {"toypkg": "failed:wheel", "chrome-policy": "installed"}
+
+
+def test_a_wheel_that_unpacks_past_the_cap_fails_the_unit(box, monkeypatch):
+    monkeypatch.setattr(converge, "_MAX_UNPACKED", 8)
+    box.write(box.wheel("1.0.0", {"toypkg/__init__.py": b"x" * 9}))
+
+    _, answer = box.converge()
+
+    assert answer["units"] == {"toypkg": "failed:size"}
+    assert box.versions("toypkg") == set()
+
+
+def test_a_folder_whose_libraries_a_process_maps_is_one_it_runs_from(box, monkeypatch):
+    unit_dir = os.path.realpath(box.base) + "/toolset/pyav"
+    maps = {
+        "/proc/7/maps": f"7f00-7f10 r-xp 0 08:01 9 {unit_dir}/19.0.2@aaa/site/av/libav.so\n".encode(),
+        # A file whose name is not UTF-8, mapped by another process.
+        "/proc/8/maps": b"7f00-7f10 r-xp 0 08:01 9 /tmp/\xff.so\n",
+    }
+    real_open = open
+
+    def maps_file(path, *args, **kwargs):
+        # A real file, so the decoding the runtime asks for is the one used.
+        fake = box.base / path.strip("/").replace("/", "-")
+        fake.write_bytes(maps[path])
+        return real_open(fake, *args, **kwargs)
+
+    monkeypatch.setattr(converge.os, "listdir", lambda path: ["7", "8", "self"] if path == "/proc" else [])
+    monkeypatch.setattr(converge, "_readlink", lambda path: "/usr/bin/python3.12")
+    monkeypatch.setattr(converge, "open", maps_file, raising=False)
+
+    assert converge._running_from(unit_dir) == {"19.0.2@aaa"}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda u: u.update(file="toypkg.py"), "its .pth file"),
+        (lambda u: u.update(expose=["/usr/lib/python3/dist-packages/toypkg"]), "as .pth files"),
+        (lambda u: u.update(platforms={}), "platforms"),
+        (lambda u: u.update(mode="0644"), "unknown mode"),
+    ],
+)
+def test_a_wheel_unit_that_cannot_be_used_is_refused(box, change, message):
+    wheel = box.wheel("1.0.0")
+    change(wheel)
+    with pytest.raises(units.UnitsError, match=message):
+        units.validate({"schema": 1, "revision": 1, "units": [wheel]})

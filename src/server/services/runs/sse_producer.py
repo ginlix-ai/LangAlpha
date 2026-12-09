@@ -16,17 +16,18 @@ import json_repair
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, ToolMessage
 from langgraph.types import Overwrite
 
-from ptc_agent.agent.middleware.image_capture import (
+from harness.agent.middleware.image_capture import (
     collect_sandbox_paths,
     recorded_images,
 )
 
-from ptc_agent.agent.middleware.runtime_context.turn import (
+from harness.agent.middleware.runtime_context.turn import (
     TURN_DEADLINE_KEY,
     TURN_TIME_LIMIT_KEY,
 )
+from harness.agent.middleware.wakeups import QuietMark, quiet_result
 
-from src.server.utils.content_normalizer import (
+from src.llms.content_normalizer import (
     normalize_text_content,
     is_thinking_status_signal,
 )
@@ -42,8 +43,6 @@ from src.server.services.runs.stream_errors import (
     error_event_data,
     unreachable_failure,
 )
-from src.tools.wakeups.models import WakeupArtifact
-from src.tools.wakeups.quiet import quiet_result
 from src.server.utils.text_phase import TextPhaseTracker
 from src.utils.concurrency import aclose_within
 from src.utils.stream_coalescing import (
@@ -59,9 +58,7 @@ from src.config.settings import (
 )
 from opentelemetry.trace import Status, StatusCode
 from src.observability.tracing import tracer as _otel_tracer
-from src.server.utils.error_sanitization import (
-    sanitize_error_text as _sanitize_error_text,
-)
+from src.utils.error_text import sanitize_error_text as _sanitize_error_text
 
 logger = logging.getLogger(__name__)
 
@@ -101,9 +98,9 @@ def resolve_token_threshold(agent_config=None) -> int:
     """
     cfg = agent_config
     if cfg is None:
-        from src.server.app import setup
+        from src.server import runtime
 
-        cfg = setup.agent_config
+        cfg = runtime.agent_config
     if cfg is None:
         return DEFAULT_TOKEN_THRESHOLD
     return cfg.compaction.token_threshold
@@ -259,7 +256,7 @@ class RunSSEProducer:
         self.announced = dict(announced or {})
         # How a wake turn ended quietly, for the finalize to record; reset
         # if the main agent speaks again after it.
-        self.quiet: Optional[WakeupArtifact] = None
+        self.quiet: Optional[QuietMark] = None
         self.turn_index = turn_index
         self.token_callback = token_callback
         self.tool_tracker = tool_tracker
@@ -452,7 +449,7 @@ class RunSSEProducer:
         # Set tool tracking ContextVar
         # This must be done BEFORE graph.astream() so nodes inherit the ContextVar
         if self.tool_tracker:
-            from src.tools.decorators import _tool_usage_context
+            from src.utils.tracking.tool_usage import _tool_usage_context
             _tool_usage_context.set(self.tool_tracker)
             logger.debug(f"[RunSSEProducer] Tool usage tracking ContextVar set for thread_id={self.thread_id}")
 
@@ -1017,9 +1014,9 @@ class RunSSEProducer:
         try:
             checkpointer = getattr(graph, "checkpointer", None)
             if checkpointer is None:
-                from src.server.app import setup
+                from src.server import runtime
 
-                checkpointer = setup.checkpointer
+                checkpointer = runtime.checkpointer
             if checkpointer is None:
                 return False
 
@@ -1867,7 +1864,7 @@ class RunSSEProducer:
             return self._tool_usage_result
 
         # Try to read from ContextVar (may fail if called from different async context)
-        from src.tools.decorators import get_tool_tracker
+        from src.utils.tracking.tool_usage import get_tool_tracker
         tracker = get_tool_tracker()
         tool_usage = tracker.get_summary() if tracker else None
 

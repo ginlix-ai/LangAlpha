@@ -17,11 +17,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import wsfiles_transfer_runtime as rt
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import wsfiles_transfer_runtime as rt
 from src.server.services.persistence import backup, blobs, resolve, restore
 from src.server.services.persistence.resolve import resolve_file_bytes
-from src.server.services.persistence.transfer import PACK_CUTOFF, PACK_MAX_BYTES, ScanEntry, ScanResult
+from src.server.services.persistence.transfer import PACK_CUTOFF, PACK_MAX_BYTES, SYNC_MARKER_NAME, ScanEntry, ScanResult
 from src.server.database.workspace_file import micros_to_datetime
 from tests.unit.server.services._no_db import NoDbConn
 
@@ -82,7 +82,11 @@ def _sandbox(provider="daytona"):
     sb = MagicMock()
     sb.working_dir = ROOT
     sb.config.sandbox.provider = provider
-    sb.adownload_file_bytes = AsyncMock(return_value=A + B)
+    # Every read hands back the bytes but the sync marker's, which is absent:
+    # the folder is unrestored, as a restore finds it.
+    sb.adownload_file_bytes = AsyncMock(
+        side_effect=lambda path: None if path.endswith(SYNC_MARKER_NAME) else A + B
+    )
     return sb
 
 
@@ -364,6 +368,28 @@ async def test_a_run_cancelled_mid_push_removes_its_chunks(db):
         with pytest.raises(asyncio.CancelledError):
             await backup.sync_to_db(WS, sb, layout=LAYOUT)
     unlink.assert_awaited_once_with(sb, [f"_internal/packs/chunk-{CHUNK}"], layout=MACHINE_LAYOUT)
+
+
+@pytest.mark.asyncio
+async def test_a_cut_runs_cleanup_is_not_waited_on_past_a_short_bound(db):
+    """A sandbox that does not answer the unlink would hold a cut backup, and
+    the stop behind it, past its own deadline: the cleanup is let go after a
+    short wait and the cut goes on, the pack's age sweep taking the chunks."""
+    def push(sandbox, items, *, layout=None):
+        if any(i["sha256"] == CHUNK for i in items):
+            raise asyncio.CancelledError
+        return {i["sha256"]: {"status": "ok"} for i in items}
+
+    async def unanswered(*_args, **_kwargs):
+        await asyncio.Event().wait()
+
+    db["push"].side_effect = push
+    with (
+        patch.object(blobs, "_CHUNK_UNLINK_WAIT_S", 0.1),
+        patch.object(blobs, "unlink_direct", new=AsyncMock(side_effect=unanswered)),
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(backup.sync_to_db(WS, _sandbox(), layout=LAYOUT), 5)
 
 
 def test_runs_pack_into_the_chunks_one_pass_over_the_whole_set_writes(tmp_path):

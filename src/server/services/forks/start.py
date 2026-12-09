@@ -15,7 +15,7 @@ import dataclasses
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional
 
-from ptc_agent.agent.transcript import BorrowedFiles, Window, transcript_subdir
+from harness.agent.transcript import BorrowedFiles, Window, transcript_subdir
 from src.server.services.forks.model import BorrowedSegment, ForkLineage
 from src.server.services.forks.segments import segment_states
 

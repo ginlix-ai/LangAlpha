@@ -209,11 +209,11 @@ async def get_server_tools(name: str, user_id: CurrentUserId) -> dict:
     useful for deciding whether to turn it back on, and the panel badges the
     suppression beside them. Delivery is decided in one place,
     ``list_enabled_user_servers``, and a catalog reader is not it."""
-    from src.server.services.brokerage_capabilities import (
+    from src.server.services.connector_families import (
+        approval_modes,
         group_of_tool,
         is_always_denied,
-        order_modes,
-        vendor_for_url,
+        member_for_url,
     )
     from src.server.services.mcp_config import user_row_to_server_config
     from src.server.services.mcp_discovery import ToolSnapshotIndex
@@ -237,12 +237,13 @@ async def get_server_tools(name: str, user_id: CurrentUserId) -> dict:
     # The vendor is the row's address, not its name: the name is the user's to
     # choose, and joining on it drew somebody's own row wearing a broker's
     # curation (or missed the curation of a row that had been repointed).
-    _vendor = vendor_for_url(row.get("url"))
+    _vendor = member_for_url(row.get("url"))
     return {
         "server_name": name,
-        # Which order modes this brokerage has at all, so the page can offer
-        # one approval switch per mode without keeping its own vendor table.
-        "order_modes": [m.value for m in order_modes(_vendor)],
+        # Which modes this server's governed tools act in at all, so the page
+        # can offer one approval switch per mode without keeping its own
+        # vendor table.
+        "order_modes": list(approval_modes(_vendor)),
         "tools": [
             {
                 "name": t.get("name", ""),
@@ -372,13 +373,14 @@ def _binding_fields(vendor: str | None, tool: str, inputs) -> dict:
     from, and what the call does to an order, so the page offers exactly the
     options the write path accepts rather than keeping its own copy of the
     policy."""
+    from src.server.contracts.tool_binding_words import carried_binding
     from src.server.services.tool_binding import order_payload, resolve_tool
 
     resolved = resolve_tool(vendor, tool, inputs)
     return {
-        "binding": resolved.binding,
+        "binding": carried_binding(resolved.binding),
         "binding_source": resolved.source,
-        "allowed": sorted(resolved.allowed),
+        "allowed": sorted(carried_binding(b) for b in resolved.allowed),
         "approval": resolved.approval,
         "order": order_payload(resolved.order),
     }
@@ -401,19 +403,24 @@ async def set_binding(
     here, inside the lock that already serializes writers, is what keeps two
     tabs editing different tools of one row from overwriting each other.
     """
+    from src.server.contracts.tool_binding_words import (
+        carried_bindings,
+        carried_preset,
+    )
     from src.server.database.egress_grants import (
         apply_binding_to_active_header_grants,
         apply_consent_to_active_grants,
         lock_user_egress_state,
     )
-    from src.server.database.order_attempts import refuse_unasked_attempts
-    from src.server.services.brokerage_capabilities import vendor_for_url
+    from src.server.services import pending_work
+    from src.server.services.connector_families import (
+        approval_scheme,
+        member_for_url,
+        refuse_unserved,
+    )
     from src.server.services.mcp_discovery import MAX_TOOLS_PER_SERVER
     from src.server.services.tool_binding import (
-        inputs_from_row,
         merge_overrides,
-        order_approval_refusal,
-        order_approval_to_store,
         strip_disallowed_overrides,
         validate_overrides,
     )
@@ -421,8 +428,12 @@ async def set_binding(
     updates: dict = {}
     delta = body.tool_binding_set is not None or body.tool_binding_unset is not None
     if "binding_preset" in body.model_fields_set:
-        updates["binding_preset"] = body.binding_preset
-    if not delta and not updates and body.order_approval is None:
+        updates["binding_preset"] = carried_preset(body.binding_preset)
+    # With no approval scheme running no call asks, so there is no switch to
+    # store and the field changes nothing.
+    scheme = approval_scheme()
+    approval = body.order_approval if scheme is not None else None
+    if not delta and not updates and approval is None:
         raise HTTPException(status_code=422, detail="nothing to change")
 
     # Only a servable connection's address says which vendor's rules apply: a
@@ -440,29 +451,30 @@ async def set_binding(
         row = await get_catalog_server(user_id, name, conn=db)
         if not row:
             raise HTTPException(status_code=404, detail="MCP server not found")
+        refuse_unserved(row.get("url"))
         stored = row.get("tool_binding") or {}
         # Merged under the same lock as the map, and for the same reason: the
         # body names the modes it changes, so a page flipping live cannot put
         # another tab's paper answer back to what this worker last read. Only
         # the modes someone set are stored, and live or staged only while they
         # ask, so the rest follow the level.
-        if body.order_approval is not None:
-            refusal = order_approval_refusal(
-                body.order_approval, inputs_from_row(row).trading
-            )
+        if scheme is not None and approval is not None:
+            refusal = scheme.refusal(approval, scheme.level_of(row))
             if refusal:
                 raise HTTPException(status_code=422, detail=refusal)
-            updates["order_approval"] = order_approval_to_store(
-                row.get("order_approval"), body.order_approval
+            updates["order_approval"] = scheme.to_store(
+                row.get("order_approval"), approval
             )
-            if turned_on := [mode for mode, asks in body.order_approval.items() if asks]:
-                await refuse_unasked_attempts(user_id, turned_on, server=name, conn=db)
+            if turned_on := [mode for mode, asks in approval.items() if asks]:
+                await pending_work.approval_turned_on(
+                    user_id, turned_on, server=name, conn=db
+                )
         # The relay dials streamable HTTP, so only an ``http`` row has an
         # address it can reach: a legacy ``sse`` row keeps its sandbox
         # discovery and never earns a grant, so no tool on it can take the
         # direct path however the request or its group is worded.
         relayable = row.get("transport") == "http"
-        vendor = vendor_for_url(
+        vendor = member_for_url(
             connection.server_url
             if connection is not None and connection.status in SERVABLE
             else row.get("url")
@@ -502,7 +514,7 @@ async def set_binding(
                 ),
             )
         if delta or healed != stored:
-            updates["tool_binding"] = healed
+            updates["tool_binding"] = carried_bindings(healed)
 
         updated = await update_catalog_server(user_id, name, updates=updates, conn=db)
         if updated is None:

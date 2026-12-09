@@ -207,6 +207,40 @@ def test_url_policy_accepts_bare_dollar_path_segments(url):
     validate_remote_url(url)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://localhost./mcp",
+        "https://localhost\u3002/mcp",
+        "https://LOCALHOST\uff0e/mcp",
+        "https://foo\u3002internal/mcp",
+        "https://foo.local./mcp",
+        "https://svc\uff61localhost/mcp",
+        "https://\uff11\uff12\uff17.0.0.1/mcp",  # fullwidth digits, 127.0.0.1
+        "https://\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54/mcp",
+        "https://api..example.com/mcp",  # empty label
+        "https://" + "a" * 64 + ".example.com/mcp",  # label over 63
+        "https://stra\u00dfe.example/mcp",  # IDNA 2003 and 2008 differ
+    ],
+)
+def test_url_policy_checks_the_host_a_resolver_looks_up(url):
+    with pytest.raises(ValueError):
+        validate_remote_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api.example.com./mcp",  # trailing dot on a public host
+        "https://b\u00fccher.example/mcp",  # Unicode IDN
+        "https://xn--bcher-kva.example/mcp",
+        "https://xn--strae-oqa.example/mcp",  # the IDNA 2008 form, written out
+    ],
+)
+def test_url_policy_keeps_legitimate_spellings_as_written(url):
+    assert validate_remote_url(url) == url
+
+
 def test_metadata_ip_rejected_via_model():
     with pytest.raises(ValidationError):
         McpServerInput(**_http(url="https://169.254.169.254/latest/meta-data"))
@@ -481,6 +515,20 @@ def test_catalog_row_response_echoes_stdio_env():
     assert resp.env == {"API_TOKEN": "${vault:API_KEY}", "REGION": "us-east-1"}
     assert resp.env_refs == ["API_KEY"]
     assert resp.headers == {} and resp.header_refs == []
+
+
+def test_catalog_row_response_carries_the_bindings_as_rows_spell_them():
+    """The web tab of the previous release reads only ``ptc`` and
+    ``ptc_only``; the row as the catalog read hands it over speaks the code's
+    words."""
+    resp = catalog_row_to_response(
+        _catalog_row(
+            tool_binding={"a": "computer", "b": "direct", "c": "both"},
+            binding_preset="computer_only",
+        )
+    )
+    assert resp.tool_binding == {"a": "ptc", "b": "direct", "c": "both"}
+    assert resp.binding_preset == "ptc_only"
 
 
 def test_catalog_row_response_tolerates_null_maps():

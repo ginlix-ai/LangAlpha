@@ -21,7 +21,7 @@ async def persist_subagent_usage(
     is_byok: bool = False,
 ) -> None:
     """Persist each subagent's token usage as a separate row with msg_type='task'."""
-    from ptc_agent.agent.middleware.background_subagent.registry import take_task_usage
+    from harness.agent.middleware.background_subagent.registry import take_task_usage
     from src.server.services.background_registry_store import BackgroundRegistryStore
 
     # Snapshot-and-clear usage under the registry lock, gated on still

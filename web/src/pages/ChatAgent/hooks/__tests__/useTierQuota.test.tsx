@@ -19,10 +19,10 @@ vi.mock('../../utils/api', async (importOriginal) => ({
   getWorkspaceQuota: vi.fn(async () => ({ performance: null, max: null, xlarge: null, always_on: null })),
 }));
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({ getCurrentUser: vi.fn(async () => ({})) }));
+vi.mock('@/api/user', () => ({ getCurrentUser: vi.fn(async () => ({})) }));
 
 import { getWorkspaceQuota } from '../../utils/api';
-import { getCurrentUser } from '@/pages/Dashboard/utils/api';
+import { getCurrentUser } from '@/api/user';
 import { readPlanAfterChange, useTierQuota } from '../useTierQuota';
 
 describe('useTierQuota, back from the plan page', () => {

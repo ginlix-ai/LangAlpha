@@ -1,5 +1,5 @@
 import type { ReadyAttachment } from '@/components/ui/chat-input.types';
-import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 
 /** An image by its MIME type, the server's `image` tag, or its name, for a file the browser could not type. */
 export function isImageFile({ type = '', name = '' }: { type?: string; name?: string }): boolean {

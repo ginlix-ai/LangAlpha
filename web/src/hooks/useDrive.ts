@@ -37,9 +37,17 @@ import type { DriveClearShown, DriveEntry, DriveMemoQuery, DriveRecordItem, Driv
 /** How often the page asks what changed while it is in view. */
 export const CHANGES_POLL_MS = 5_000;
 
+/** The ref the person's own space is addressed by, which every person has. */
+export const PERSONAL_SPACE = 'personal';
+
 /** The ref a space is addressed by: `personal` for the person's own, else its id. */
 export function spaceRef(space: Pick<DriveSpace, 'id' | 'kind'>): string {
-  return space.kind === 'personal' ? 'personal' : space.id;
+  return space.kind === 'personal' ? PERSONAL_SPACE : space.id;
+}
+
+/** How a link names a space: the personal one by leaving it out, any other by its id. */
+export function spaceLink(space: Pick<DriveSpace, 'id' | 'kind'>): string | null {
+  return space.kind === 'personal' ? null : space.id;
 }
 
 export function useDriveSpaces() {
@@ -123,6 +131,9 @@ export function useDriveVersions(space: string | null, entryId: string | null, e
   });
 }
 
+/** Where a space's keys carry the space. */
+const spaceAt = queryKeys.drive.space('').length - 1;
+
 /** Every memo in the space, a page at a time, in the order and with the filters asked for. */
 export function useDriveMemos(space: string | null, query: DriveMemoQuery) {
   return useInfiniteQuery({
@@ -132,7 +143,10 @@ export function useDriveMemos(space: string | null, query: DriveMemoQuery) {
     getNextPageParam: (page) => page.next,
     enabled: !!space,
     staleTime: 15_000,
-    placeholderData: keepPreviousData,
+    // The last pages stay up while a filter or the order changes, never from
+    // another space: its memos under this one's title would open this one's
+    // file at their path.
+    placeholderData: (last, lastQuery) => (lastQuery?.queryKey[spaceAt] === space ? last : undefined),
   });
 }
 
@@ -302,72 +316,98 @@ export function invalidateDriveSpace(queryClient: QueryClient, space: string, go
   void queryClient.invalidateQueries({ queryKey: queryKeys.drive.spaces() });
 }
 
+/**
+ * A change to the space in view. The request names its space in what it is
+ * sent with, and both the call and what follows it read that: a request
+ * runs (after a pause offline) and settles as the hook's latest render wrote
+ * it, which by then may be for another space, where the same path is
+ * another file.
+ */
+function useSpaceMutation<V, R>(
+  space: string | null,
+  run: (space: string, vars: V) => Promise<R>,
+  then: {
+    landed?: (space: string, vars: V, data: R) => void;
+    settled?: (space: string, vars: V, failed: boolean) => void;
+  },
+) {
+  const m = useMutation({
+    mutationFn: ({ at, vars }: { at: string; vars: V }) => run(at, vars),
+    onSuccess: (data, { at, vars }) => then.landed?.(at, vars, data),
+    onSettled: (_data, err, { at, vars }) => then.settled?.(at, vars, !!err),
+  });
+  return {
+    mutateAsync: (vars: V) => m.mutateAsync({ at: space!, vars }),
+    isPending: m.isPending,
+    variables: m.variables?.vars,
+  };
+}
+
 export function useDriveMutations(space: string | null) {
   const queryClient = useQueryClient();
-  const settle = () => {
-    if (space) invalidateDriveSpace(queryClient, space);
-  };
+  const settle = (at: string) => invalidateDriveSpace(queryClient, at);
   /** Settles a change that took the entry at `path` away; refused, nothing went. */
-  const settleGone = (path: string, failed: boolean) => {
-    if (space) invalidateDriveSpace(queryClient, space, failed ? undefined : path);
-  };
-  const mkdir = useMutation({
-    mutationFn: (path: string) => makeFolder(space!, path),
-    onSettled: settle,
-  });
-  const move = useMutation({
-    mutationFn: ({ from, to }: { from: string; to: string }) => moveEntry(space!, from, to),
-    onSettled: (_moved, err, { from }) => settleGone(from, !!err),
-  });
+  const settleGone = (at: string, path: string, failed: boolean) => invalidateDriveSpace(queryClient, at, failed ? undefined : path);
   // A file going to the trash, coming back or purged takes its comments out
   // of every chat's queue and the list markers, or puts them back.
-  const settleTrash = () => {
-    settle();
+  const settleTrash = (at: string) => {
+    settle(at);
     refreshDriveComments(queryClient);
   };
-  const trash = useMutation({
-    mutationFn: (path: string) => trashEntry(space!, path),
-    onSettled: (_id, err, path) => {
-      settleGone(path, !!err);
+  const mkdir = useSpaceMutation(space, makeFolder, { settled: settle });
+  const move = useSpaceMutation(
+    space,
+    (at, { from, to }: { from: string; to: string }) => moveEntry(at, from, to),
+    { settled: (at, { from }, failed) => settleGone(at, from, failed) },
+  );
+  const trash = useSpaceMutation(space, trashEntry, {
+    settled: (at, path, failed) => {
+      settleGone(at, path, failed);
       refreshDriveComments(queryClient);
     },
   });
-  const restore = useMutation({
-    mutationFn: (trashId: string) => restoreTrash(space!, trashId),
-    onSettled: settleTrash,
-  });
-  const purge = useMutation({
-    mutationFn: (trashId?: string) => purgeTrash(space!, trashId),
-    onSettled: settleTrash,
-  });
-  const restoreTo = useMutation({
-    mutationFn: ({ entryId, seq }: { entryId: string; seq: number }) => restoreVersion(space!, entryId, seq),
-    onSettled: settle,
-  });
-  const memo = useMutation({
-    mutationFn: ({ entryId, change }: { entryId: string; change: MemoChange }) => setMemo(space!, entryId, change),
-    onSettled: settle,
-  });
-  const undo = useMutation({
-    mutationFn: ({ entryId, ifMatch }: { entryId: string; ifMatch: string | null }) => undoSave(space!, entryId, ifMatch),
-    onSettled: settle,
-  });
+  // `from` is the space the item was deleted in, for an Undo pressed after
+  // the person moved on: the id means nothing in the space then in view.
+  const restore = useSpaceMutation(
+    space,
+    (at, { trashId, from }: { trashId: string; from?: string }) => restoreTrash(from ?? at, trashId),
+    { settled: (at, { from }) => settleTrash(from ?? at) },
+  );
+  const purge = useSpaceMutation(space, (at, trashId?: string) => purgeTrash(at, trashId), { settled: settleTrash });
+  const restoreTo = useSpaceMutation(
+    space,
+    (at, { entryId, seq }: { entryId: string; seq: number }) => restoreVersion(at, entryId, seq),
+    { settled: settle },
+  );
+  const memo = useSpaceMutation(
+    space,
+    (at, { entryId, change }: { entryId: string; change: MemoChange }) => setMemo(at, entryId, change),
+    { settled: settle },
+  );
+  const undo = useSpaceMutation(
+    space,
+    (at, { entryId, ifMatch }: { entryId: string; ifMatch: string | null }) => undoSave(at, entryId, ifMatch),
+    { settled: settle },
+  );
   // Moves the entry's change cursor and leaves a `clear` event in its record.
   // The versions it took may be named by the entry's attribution, so that
   // and the text read out of them go too.
-  const clear = useMutation({
-    mutationFn: ({ entryId, shown }: { entryId: string; shown: DriveClearShown }) => clearHistory(space!, entryId, shown),
-    onSuccess: (_cleared, { entryId }) => {
-      if (!space) return;
-      void queryClient.resetQueries({ queryKey: queryKeys.drive.attributionOf(space, entryId) });
-      void queryClient.resetQueries({ queryKey: queryKeys.drive.versionTextOf(space, entryId) });
+  const clear = useSpaceMutation(
+    space,
+    (at, { entryId, shown }: { entryId: string; shown: DriveClearShown }) => clearHistory(at, entryId, shown),
+    {
+      landed: (at, { entryId }) => {
+        void queryClient.resetQueries({ queryKey: queryKeys.drive.attributionOf(at, entryId) });
+        void queryClient.resetQueries({ queryKey: queryKeys.drive.versionTextOf(at, entryId) });
+      },
+      settled: settle,
     },
-    onSettled: settle,
-  });
-  const explain = useMutation({
-    mutationFn: ({ entryId, seq, note }: { entryId: string; seq: number; note: string }) => explainVersion(space!, entryId, seq, note),
-    onSettled: settle,
-  });
+  );
+  const explain = useSpaceMutation(
+    space,
+    (at, { entryId, seq, note }: { entryId: string; seq: number; note: string }) => explainVersion(at, entryId, seq, note),
+    { settled: settle },
+  );
   return { mkdir, move, trash, restore, purge, restoreTo, setMemo: memo, undo, clear, explain };
 }
 
@@ -391,21 +431,24 @@ export interface SaveVars {
  */
 export function useSaveDriveFile(space: string) {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ path, text, ifMatch, sitting, note, onBusy }: SaveVars) =>
-      saveFile(space, path, new Blob([text]), { ifMatch, sitting, note, onBusy }),
-    onSuccess: (saved, { path, entry, text }) => {
-      const prior = queryClient.getQueryData<FileBody>(driveBodyKey(space, entry, entry.sha256 ?? ''));
-      if (prior && saved.sha256) {
-        queryClient.setQueryData<FileBody>(
-          driveBodyKey(space, saved, saved.sha256),
-          { ...prior, content: text, version: saved.sha256 },
-        );
-      }
-      queryClient.setQueryData(queryKeys.drive.entry(space, path), saved);
-      invalidateDriveSpace(queryClient, space);
+  return useSpaceMutation(
+    space,
+    (at, { path, text, ifMatch, sitting, note, onBusy }: SaveVars) =>
+      saveFile(at, path, new Blob([text]), { ifMatch, sitting, note, onBusy }),
+    {
+      landed: (at, { path, entry, text }, saved) => {
+        const prior = queryClient.getQueryData<FileBody>(driveBodyKey(at, entry, entry.sha256 ?? ''));
+        if (prior && saved.sha256) {
+          queryClient.setQueryData<FileBody>(
+            driveBodyKey(at, saved, saved.sha256),
+            { ...prior, content: text, version: saved.sha256 },
+          );
+        }
+        queryClient.setQueryData(queryKeys.drive.entry(at, path), saved);
+        invalidateDriveSpace(queryClient, at);
+      },
     },
-  });
+  );
 }
 
 /** One answer from the change feed, kept as the query's data so its cursor is where the next ask starts. */

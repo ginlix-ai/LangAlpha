@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import * as z from 'zod/mini';
 import { toast } from '@/components/ui/use-toast';
 import { usePreferenceKey } from '@/hooks/usePreferenceKey';
-import { SCOPES, type Scope } from './protocol';
+import { isScope, type Scope } from './protocol';
 
 /** Ask-first scopes the user allowed, by grant key (`appGrantKey`). */
 const KEY = 'app_scopes';
@@ -21,8 +21,6 @@ const readGrants = (raw: unknown): Record<string, string[]> => {
   const parsed = GrantsSchema.safeParse(raw);
   return parsed.success ? parsed.data : {};
 };
-
-const isScope = (s: string): s is Scope => (SCOPES as readonly string[]).includes(s);
 
 /**
  * The key an app's grants are kept under: its `/a/` code, and the digest of
@@ -64,6 +62,6 @@ export function useAppScopes(grantKey: string | null): {
   return {
     granted,
     grant: (scopes) => change((held) => [...new Set([...held, ...scopes])]),
-    revoke: (scopes) => change((held) => held.filter((s) => !(scopes as string[]).includes(s))),
+    revoke: (scopes) => change((held) => held.filter((s) => !scopes.includes(s))),
   };
 }

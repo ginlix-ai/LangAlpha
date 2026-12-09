@@ -44,7 +44,8 @@ from typing import Any, Final
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ValidationError
 
-from ptc_agent.core.sandbox.providers import MACHINE_KINDS
+from harness.core.sandbox.providers import MACHINE_KINDS
+from src.config.product import get_product
 from src.config.settings import (
     get_cli_approval_hold_seconds,
     get_cli_approval_max_pending,
@@ -97,6 +98,8 @@ from src.server.services.automations.lifecycle import (
     check_delivery,
     check_model,
     resume_refusal,
+    trigger_edit_refusal,
+    trigger_refusal,
 )
 from src.server.services.turn_runtime import ensure_home, named_workspace_id
 from src.tools.secretary.approvals import AUTO_APPROVE_WORKSPACE_CREATION, standing_approval
@@ -303,7 +306,7 @@ def _pending(approval: store.Approval) -> HTTPException:
     return _refusal(
         403,
         "approval_pending",
-        "Waiting for the user to approve this in the LangAlpha app",
+        f"Waiting for the user to approve this in the {get_product().name} app",
         approval_id=approval.approval_id,
         expires_at=approval.expires_at.isoformat(),
     )
@@ -757,6 +760,12 @@ async def automation_runs(
         if kind == "trigger" and stored.get("status") not in TRIGGERABLE:
             return None
         if kind == "resume" and resume_refusal(stored) is not None:
+            return None
+        if isinstance(body, AutomationCreate) and trigger_refusal(body.trigger_type):
+            return None
+        if isinstance(body, AutomationUpdate) and trigger_edit_refusal(
+            stored.get("trigger_type"), fields
+        ):
             return None
         # A model the route would refuse, checked as it checks one: only a new name.
         model = body.llm_model if body is not None else None

@@ -70,4 +70,4 @@ class SetupKeepaliveResponse(StreamingResponse):
 
 def _log_failure(task: asyncio.Task) -> None:
     if not task.cancelled() and task.exception() is not None:
-        logger.debug("[PTC_CHAT] Setup keepalive stopped", exc_info=task.exception())
+        logger.debug("[AGENT_CHAT] Setup keepalive stopped", exc_info=task.exception())

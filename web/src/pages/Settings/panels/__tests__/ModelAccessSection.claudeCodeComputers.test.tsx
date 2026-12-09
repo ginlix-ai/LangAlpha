@@ -75,7 +75,7 @@ function render({ flag = true, computers = [MAC, BOX], account = status({}), rou
   (getClaudeCodeStatus as Mock).mockResolvedValue(account);
   (getClaudeCodeComputers as Mock).mockResolvedValue({ computers });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
-  queryClient.setQueryData(queryKeys.features.list(), [{ key: 'claude_code_runtime', enabled: flag, gate: 'opt_in' }]);
+  queryClient.setQueryData(queryKeys.features.list(), { features: [{ key: 'claude_code_runtime', enabled: flag, gate: 'opt_in' }] });
   for (const [id, computerId] of Object.entries(workspaces)) queryClient.setQueryData(queryKeys.workspaces.detail(id), workspace(id, computerId));
   return renderWithProviders(<ModelAccessSection />, { queryClient, route });
 }

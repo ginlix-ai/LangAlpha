@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.retry import RetryPolicy, async_retry_with_backoff
-from ptc_agent.core.sandbox.runtime import ExecResult, SandboxTransientError
+from harness.core.sandbox.retry import RetryPolicy, async_retry_with_backoff
+from harness.core.sandbox.runtime import ExecResult, SandboxTransientError
 
 from .memory_provider import MemoryProvider
 
@@ -167,15 +167,15 @@ class TestRetryWithRealOperations:
 
 
 class TestRuntimeCallIntegration:
-    """Test _runtime_call through PTCSandbox with real operations."""
+    """Test _runtime_call through Sandbox with real operations."""
 
     async def test_runtime_call_safe_exec(
         self, sandbox_base_dir, core_config, _patch_create_provider
     ):
         """_runtime_call with SAFE policy retries on transient errors."""
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
-        sb = PTCSandbox(core_config)
+        sb = Sandbox(core_config)
         await sb.setup_sandbox_workspace()
 
         try:
@@ -192,9 +192,9 @@ class TestRuntimeCallIntegration:
         self, sandbox_base_dir, core_config, _patch_create_provider
     ):
         """_runtime_call with UNSAFE policy for a command."""
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
-        sb = PTCSandbox(core_config)
+        sb = Sandbox(core_config)
         await sb.setup_sandbox_workspace()
 
         try:

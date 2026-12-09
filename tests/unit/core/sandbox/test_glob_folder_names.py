@@ -7,7 +7,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.core.sandbox.files import aglob_files
+from harness.core.sandbox.files import aglob_files
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 
 class _LocalRuntime:
@@ -25,7 +26,7 @@ def _sandbox() -> SimpleNamespace:
     async def _call(fn, *args, retry_policy=None, **kwargs):
         return await fn(*args, **kwargs)
 
-    return SimpleNamespace(
+    return with_call_helpers(SimpleNamespace(
         _wait_ready=AsyncMock(),
         config=SimpleNamespace(
             filesystem=SimpleNamespace(enable_path_validation=False)
@@ -33,7 +34,7 @@ def _sandbox() -> SimpleNamespace:
         _normalize_search_path=lambda path: path,
         runtime=_LocalRuntime(),
         _runtime_call=_call,
-    )
+    ))
 
 
 @pytest.mark.asyncio
@@ -83,7 +84,7 @@ async def test_history_is_hidden_until_the_path_or_pattern_names_it(tmp_path):
 async def test_a_wildcard_never_walks_into_the_file_mount(tmp_path, monkeypatch):
     """Every stat below the mount is a server request, so only a pattern or
     path that names a mounted folder reads it."""
-    from ptc_agent.core.sandbox import files
+    from harness.core.sandbox import files
 
     mount = tmp_path / "mnt"
     (mount / "memory").mkdir(parents=True)
@@ -116,7 +117,7 @@ async def test_a_link_reaching_the_mount_another_way_is_still_the_mount(
 ):
     """A link to a link into the mount, or straight to the generation the
     mount link points at, costs the same requests as a link into the mount."""
-    from ptc_agent.core.sandbox import files
+    from harness.core.sandbox import files
 
     generation = tmp_path / ".mnt" / "1"
     (generation / "memory").mkdir(parents=True)

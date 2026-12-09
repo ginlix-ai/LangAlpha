@@ -714,7 +714,7 @@ class TestDiscardEnvelopeScreenshotScenario:
 
 
 def _freeze(monkeypatch, now: datetime) -> None:
-    for module in ("src.utils.market_hours", "src.data_client.instrument_clock"):
+    for module in ("src.packs.finance.market_hours", "src.data_client.instrument_clock"):
         monkeypatch.setattr(f"{module}.datetime", _FrozenDatetime(now))
 
 

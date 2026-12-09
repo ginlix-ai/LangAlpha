@@ -66,11 +66,12 @@ export type DriveUploadStatus =
 /**
  * Starts an upload of `size` bytes to `path`. No hash goes with it: reading
  * several GB to hash them in a page is slow, and the server hashes what it
- * stores either way.
+ * stores either way. With `if_none_match` the path must be free, at the
+ * begin and again when the upload completes (`exists` otherwise).
  */
 export async function beginDriveUpload(
   space: string,
-  body: { path: string; size: number; content_type?: string },
+  body: { path: string; size: number; content_type?: string; if_none_match?: boolean },
 ): Promise<DriveUploadBegin> {
   const { data } = await api.post<DriveUploadBegin>(uploads(space), body);
   return data;

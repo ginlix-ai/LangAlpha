@@ -210,7 +210,7 @@ make up       # Postgres, Redis, backend and web app
 | --- | --- |
 | `FMP_API_KEY` | ファンダメンタルズ、財務諸表、マクロ、アナリストデータ（[無料枠あり](https://site.financialmodelingprep.com/)） |
 | `DAYTONA_API_KEY` | [Daytona](https://www.daytona.io/) のクラウド sandbox。設定しない場合、sandbox はローカルの Docker で動く |
-| `R2_*`、`S3_*` または `OSS_*` と `storage.provider` | Cloudflare R2、AWS S3、Alibaba OSS、MinIO のオブジェクトストレージ。workspace のファイルスナップショット、memo、添付ファイル、skill のアーカイブ、大きなトランスクリプト、チャットウィジェットのデータを保持し、署名付きリンクでダウンロードを提供する。バケットがない場合、これらのデータは Postgres に保存され、チャート画像のキャプチャは無効になる |
+| `R2_*`、`S3_*` または `OSS_*` と `storage.provider` | Cloudflare R2、AWS S3、Alibaba OSS、MinIO のオブジェクトストレージ。workspace のファイルスナップショット、Drive のファイル、添付ファイル、skill のアーカイブ、大きなトランスクリプト、チャットウィジェットのデータを保持し、署名付きリンクでダウンロードを提供する。バケットがない場合、これらのデータは Postgres に保存され、チャート画像のキャプチャは無効になる |
 | `TAVILY_API_KEY`、`SERPER_API_KEY`、`EXA_API_KEY`、`PARALLEL_API_KEY`、`BOCHA_API_KEY`、`DEEPSEEK_API_KEY` | Web 検索。使うエンジンは `agent_config.yaml` の `search_api`（デフォルトは `tavily`）か、ユーザーごとに Settings で選ぶ |
 | `FIRECRAWL_API_KEY` | 強化された Web 取得とサイトのクロール。組み込みのクローラーは key 不要 |
 | `X_BEARER_TOKEN` | X の投稿検索とスレッドの参照。Plugins ページで vault secret として追加する |
@@ -240,7 +240,7 @@ make up       # Postgres, Redis, backend and web app
 | Profile | ポートフォリオ、ウォッチリスト、好みの設定。agent が読み書きする JSON ファイルとして保持する |
 | Automations | automation 1 つにつき 1 つの JSON ファイル。agent はファイルを書くことで automation を作成、編集、一時停止する。サーバーは保存のたびに内容を検証してから反映し、拒否した保存は tool result で報告する |
 | Workflows | 保存済みの workflow スクリプト。agent は名前で実行したり、編集や追加をしたりできる |
-| Memos | アップロードした PDF やノート。テキストを抽出してインデックス化し、agent が引用できるようにする。agent からは読み取り専用 |
+| Drive | あなた自身のファイル。どの workspace からでも、あなたと agent の両方が読み書きできる。memo としてマークしたファイルは、誰がなぜ変更したかとともに、すべてのバージョンを保持する |
 | Transcripts | 過去のすべての thread。検索できるので、agent は先週自分が何をしたかを調べられる。読み取り専用 |
 
 ### Programmatic Tool Calling
@@ -281,7 +281,7 @@ provider は市場ごとにフォールバックします。米国データに�
 | あなたの接続 | OAuth またはヘッダー認証による証券口座とリモート MCP server、Agent Plugins |
 | メッセージ | LangAlpha.ai では、接続済みのチャネルで、ファイルを添付してあなたにメッセージを送る |
 
-**データ来歴**レイヤーは、agent が触れたすべてのソースを、モデルの context の外で記録します。対象は、市場データと MCP の呼び出し（モデルがツールを直接呼んだ場合も、sandbox 内で agent の Python や Bash が呼んだ場合も含む）、Web 検索と取得したページ、SEC 開示資料、そして agent が読んだファイル、memo、memory です。各レコードには provider、マスク済みの引数、タイムスタンプ、結果のフィンガープリントが含まれ、結果そのものも 64 KB まで保存され、呼び出しを行った turn と agent（main agent か subagent か）に紐づけられます。Sources パネルは turn ごとにこれらを一覧表示し、API も同じレコードを返すので、回答をその根拠と突き合わせて確かめられます。
+**データ来歴**レイヤーは、agent が触れたすべてのソースを、モデルの context の外で記録します。対象は、市場データと MCP の呼び出し（モデルがツールを直接呼んだ場合も、sandbox 内で agent の Python や Bash が呼んだ場合も含む）、Web 検索と取得したページ、SEC 開示資料、そして agent が読んだファイルと memory です。各レコードには provider、マスク済みの引数、タイムスタンプ、結果のフィンガープリントが含まれ、結果そのものも 64 KB まで保存され、呼び出しを行った turn と agent（main agent か subagent か）に紐づけられます。Sources パネルは turn ごとにこれらを一覧表示し、API も同じレコードを返すので、回答をその根拠と突き合わせて確かめられます。
 
 ### Subagent と Agent チーム
 
@@ -308,7 +308,7 @@ main agent は、それぞれ独自の context window を持つ **subagent** に
 </p>
 
 - **System prompt。** 1 つのテンプレートを、使用中のモデルの guidance レベルに合わせてレンダリングします。
-- **Thread baseline。** turn の開始時に 1 回だけ読み込み、その後は固定します。内容は workspace、あなたのプロフィール、MCP server の一覧、skill のマニフェスト、`agent.md`、2 階層の memory、memo のインデックスです。後でいずれかが変わると、agent には何が変わったかを伝える短い行が届き、baseline はバイト単位で同一のまま保たれます。baseline は compaction の後か、行が 20 件たまった時点で再構築されます。
+- **Thread baseline。** turn の開始時に 1 回だけ読み込み、その後は固定します。内容は workspace、あなたのプロフィール、MCP server の一覧、skill のマニフェスト、`agent.md`、2 階層の memory です。後でいずれかが変わると、agent には何が変わったかを伝える短い行が届き、baseline はバイト単位で同一のまま保たれます。baseline は compaction の後か、行が 20 件たまった時点で再構築されます。
 - **Runtime 行。** 各 turn は、時刻、市場セッション（変わった場合）、前回の turn からの経過時間を伝える行で始まり、それぞれの provider が想定する形で送られます。
 - **Steering。** agent の作業中に送ったメッセージは、main agent でも subagent でも、次のモデル呼び出しの前に届きます。
 - **Compaction。** まず古いツールの引数を切り詰め、元のデータはファイルとして残します。モデルの上限に近づくと、古い turn は要約にまとめられ、完全なトランスクリプトが保存され、要約にはその読み先が書かれます。

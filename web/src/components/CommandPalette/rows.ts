@@ -1,6 +1,5 @@
 import {
   Archive,
-  ChartCandlestick,
   Copy,
   ExternalLink,
   FileText,
@@ -10,7 +9,6 @@ import {
   PencilLine,
   Pin,
   PinOff,
-  Search,
   Sparkles,
 } from 'lucide-react';
 import type { MatchRange, SearchFileHit, SearchThreadHit, SearchTurnHit } from '@/api/search';
@@ -18,7 +16,6 @@ import type { SlashCommand } from '@/components/ui/chat-input.types';
 import { fileGlyph } from '@/pages/ChatAgent/components/filePanel/fileMeta';
 import { sentMessageWords, threadName } from '@/pages/ChatAgent/components/messageList/sentMessage';
 import type { Thread } from '@/types/api';
-import { buildMarketViewUrl } from '@/pages/MarketView/utils/marketRoute';
 import type { PaletteAction, PaletteItem, Place } from './types';
 
 type T = (key: string, options?: Record<string, unknown>) => string;
@@ -54,7 +51,8 @@ export interface Verbs extends Names {
   /** A new thread in the workspace (where new work goes when unset), its composer holding a draft. */
   newThread: (workspaceId: string | undefined, draft?: { message?: string; commands?: SlashCommand[] }) => void;
   openFile: (workspaceId: string, path: string) => void;
-  openChart: (symbol: string) => void;
+  /** An app path, as a link to it would open it. */
+  go: (path: string) => void;
   copy: (text: string) => void;
   /** Opens an app path in a new tab, a page tab with tabs on; null where none can open (useOpenInNewTab). */
   openInNewTab: ((path: string) => void) | null;
@@ -254,34 +252,6 @@ export function fileRow(hit: SearchFileHit, v: Verbs): PaletteItem {
       runs('open', v.t('palette.do.open'), FileText, () => v.openFile(workspaceId, path)),
       ...inNewTab(fileHref(workspaceId, path), v),
       runs('copy-path', v.t('palette.do.copyPath'), Copy, () => v.copy(path)),
-    ],
-  };
-}
-
-/** `name` may be empty: the row then shows the name its quote carries. In the ticker's own view it offers no way back into it. */
-export function tickerRow(symbol: string, name: string, meta: string | undefined, v: Verbs, { inView = false } = {}): PaletteItem {
-  const mentioning: PaletteAction = {
-    id: 'mentioning',
-    label: v.t('palette.do.threadsMentioning', { symbol }),
-    icon: Search,
-    effect: 'open',
-    view: { kind: 'ticker', symbol, via: 'drill' },
-  };
-  return {
-    id: `ticker:${symbol}`,
-    icon: ChartCandlestick,
-    symbol,
-    title: name,
-    meta,
-    preview: { kind: 'ticker', symbol },
-    actions: [
-      runs('chart', v.t('palette.do.openChart'), ChartCandlestick, () => v.openChart(symbol)),
-      ...inNewTab(buildMarketViewUrl({ symbol }), v),
-      ...(v.newWork.canStartThread
-        ? [runs('new-thread', v.t('palette.do.newThreadAbout', { symbol }), Sparkles, () => v.newThread(undefined, { message: `${symbol} ` }), true)]
-        : []),
-      ...(inView ? [] : [mentioning]),
-      runs('copy-symbol', v.t('palette.do.copySymbol'), Copy, () => v.copy(symbol)),
     ],
   };
 }

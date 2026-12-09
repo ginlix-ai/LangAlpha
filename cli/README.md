@@ -132,6 +132,7 @@ langalpha drive checkin <path> [<reason...>] [--space SPACE]
 langalpha drive trash [--space SPACE]
 langalpha drive trash restore <trash_id> [--space SPACE]
 langalpha drive usage [--space SPACE]
+langalpha drive spaces
 langalpha skills save <name> [-w WS]
 langalpha models list
 ```
@@ -162,11 +163,18 @@ quiet. `checkout <path> --continue` carries on with the conversation's earlier c
 `checkin <path> ['<reason>']` ends the change and can reword its reason for all its versions,
 for a finished change that deserves a more exact reason than it started with. A save without a check-out is refused (exit 5)
 with the commands to run. `record` shows a change's versions as one entry. The reason is
-cut to 500 characters. Every `drive` command also takes a path as the agent's computer
-shows it, `.agents/drive/<space>/<path>` or a path from `/`, `~/`, `./` or `../` that reaches it, as the Drive path it stands for. `history clear` deletes a file's
+cut to 500 characters. Every `drive` command works in the personal space unless `--space` names another: a space's
+folder name (`personal`, `org` or `team-<slug>`, the folders under `.agents/drive/`) or its id.
+`drive spaces` lists the spaces you reach with each one's folder, name, kind, bytes used and
+room left (`--json` prints every field of each); a team or organization space shares one allowance
+with the organization's other spaces. A change made by someone else shows their name, and their agent
+as `agent <name> of <person>`; your own read `person` and `agent <name>`. Every `drive` command also takes a path as the agent's computer
+shows it, `.agents/drive/<space>/<path>` or a path from `/`, `~/`, `./` or `../` that reaches it, as the Drive path it stands for. A command acts in one space: paths that name two spaces, or a path in another
+space than `--space`, are refused (exit 2). `history clear` deletes a file's
 earlier versions for good and prints the room it freed (`--before N` keeps version N
 and later). `usage` shows the space the Drive counts, live files and their earlier
-versions, against its allowance, and the trash apart: the trash does not count, and
+versions, against its allowance (for a team or organization space, this space's bytes and the
+organization's spaces together against its allowance), and the trash apart: the trash does not count, and
 when it grows past the allowance its oldest items go before their 14 days.
 
 `WS` is a workspace id, its exact name, or `home`. A turn streams the

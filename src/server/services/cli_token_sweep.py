@@ -4,9 +4,10 @@ The acquire that runs a turn writes the token, but a command can outlive the
 turn: a background job, a long turn, an always-on computer. Each pass writes
 a fresh one into every running computer whose token runs low and that the
 idle reaper would keep running, by the market-data sweep's rule, since a
-write counts as activity at the provider and would hold off its stop.
-Unlike that sweep it runs on every deployment, the token needing no
-platform. Every worker sweeps; a claim on each row in Postgres, and the
+write counts as activity at the provider and would hold off its stop. A
+machine of the user's own it cannot reach is passed over by that sweep's
+rules too. Unlike that sweep it runs on every deployment, the token needing
+no platform. Every worker sweeps; a claim on each row in Postgres, and the
 mint's compare on it, have one of them write each.
 """
 
@@ -92,6 +93,7 @@ class CliTokenSweeper:
         """One bounded pass; returns how many sandboxes took a fresh token."""
         from src.server.database import computer_cli_tokens as db
         from src.server.services import cli_tokens
+        from src.server.services.data_token_sweep import report_sweep_failure
 
         await self._prune_calls()
         written = 0
@@ -109,10 +111,9 @@ class CliTokenSweeper:
                     if await self._sweep_one(row):
                         written += 1
                 except Exception as e:
-                    logger.warning(
-                        "[CliTokenSweeper] computer %s not swept (%s)",
-                        row["computer_id"],
-                        type(e).__name__,
+                    await report_sweep_failure(
+                        "CliTokenSweeper", row, e,
+                        hold_off=db.hold_off, retry_after=RETRY_AFTER,
                     )
             if len(rows) < SWEEP_BATCH_LIMIT:
                 break
@@ -133,7 +134,7 @@ class CliTokenSweeper:
             logger.warning("[CliTokenSweeper] CLI call record not pruned", exc_info=True)
 
     async def _sweep_one(self, row: dict[str, Any]) -> bool:
-        from ptc_agent.core.paths import SandboxLayout
+        from harness.core.paths import SandboxLayout
         from src.server.services import cli_tokens
         from src.server.services.data_token_sweep import (
             keeps_running,

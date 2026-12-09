@@ -21,7 +21,10 @@
  * would be worse than a lib→pages import.
  */
 import type { QueryClient } from '@tanstack/react-query';
+import shellParts from 'virtual:packs/shell';
 import { markThreadArchived } from '@/lib/deletedThreads';
+import { mergeNamespaced } from '@/packs/merge';
+import { reportCaughtError } from '@/lib/sentry';
 import { isCacheOnlyMeta, queryKeys } from '@/lib/queryKeys';
 import { PING_STREAM_BEAT_MS } from '@/lib/streamSilence';
 import { kindOf } from '@/lib/artifactKind';
@@ -60,6 +63,41 @@ import {
   seedFromListRows,
   type SnapshotFrame,
 } from './store';
+
+/**
+ * The packs' own feed events, `<pack>.<name>`, from the build's packs: only a
+ * server that runs a pack publishes its events, so the table needs no filter
+ * by the packs the server offers.
+ */
+const PACK_FEED_EVENTS = mergeNamespaced(
+  'feedEvents',
+  shellParts.map(({ pack, part }) => ({ pack, entries: part.feedEvents })),
+);
+const failedPackEvents = new Set<string>();
+
+/** Reported once per type: a handler that fails fails on every event. */
+function reportPackFeedFailure(type: string, err: unknown): void {
+  if (failedPackEvents.has(type)) return;
+  failedPackEvents.add(type);
+  console.error(`[threadLifecycleFeed] the handler for "${type}" failed`, err);
+  reportCaughtError(err, { pack: type.slice(0, type.indexOf('.')), pack_feed_event: type });
+}
+
+/**
+ * A pack's handler for its own event. One that throws, or returns a promise
+ * that rejects, is reported and the feed reads on.
+ */
+function runPackFeedEvent(type: string, raw: Record<string, unknown>): void {
+  const handler = Object.hasOwn(PACK_FEED_EVENTS, type) ? PACK_FEED_EVENTS[type] : undefined;
+  const queryClient = handler && getLifecycleQueryClient();
+  if (!handler || !queryClient) return;
+  try {
+    const returned = handler(raw, { queryClient });
+    if (returned instanceof Promise) returned.catch((err: unknown) => reportPackFeedFailure(type, err));
+  } catch (err) {
+    reportPackFeedFailure(type, err);
+  }
+}
 
 const FEED_URL = '/api/v1/users/me/thread-events';
 const HEALTHY_CONNECTION_MS = 30_000;
@@ -478,7 +516,9 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       return;
     }
     default:
-      return; // forward-compatible: unknown types are ignored
+      // A pack's own event, or one no handler knows, which is ignored.
+      if (typeof evt.type === 'string') runPackFeedEvent(evt.type, raw);
+      return;
   }
 }
 

@@ -20,9 +20,6 @@ from psycopg.rows import dict_row
 from src.server.database.pool import get_db_connection
 from src.server.database.sql_fences import advisory_key
 
-# A hold whose call never settled it (the worker died mid-call) is charged at
-# its estimate once it is this old: a relayed call ends within a minute.
-_STALE_HOLD = "interval '5 minutes'"
 
 # How much earlier than the balance read a charge still counts against it.
 # ``collected_at`` is stamped by the charging transaction's last statement,
@@ -251,20 +248,23 @@ async def settle(
 
 
 # What the turn-start sweep takes: everything not yet charged except a hold
-# still in flight.
-_OWED = f"""
+# still in flight. A hold whose call never settled it (the worker died
+# mid-call) is charged at its estimate once it is older than the caller's
+# ``stale_after_s``, which the relay sizes to outlast every call
+# (``metering.STALE_HOLD_S``).
+_OWED = """
     m.user_id = %s AND m.collected_at IS NULL
-    AND (m.status <> 'held' OR m.created_at < NOW() - {_STALE_HOLD})
+    AND (m.status <> 'held' OR m.created_at < NOW() - make_interval(secs => %s))
 """
 
 
-async def has_owed(user_id: str) -> bool:
+async def has_owed(user_id: str, *, stale_after_s: float) -> bool:
     """Whether ``user_id`` has anything for :func:`take_owed` to take: one
     indexed probe, so a turn with nothing owed pays only this."""
     async with get_db_connection() as conn:
         cur = await conn.execute(
             f"SELECT EXISTS (SELECT 1 FROM metered_vendor_calls m WHERE {_OWED})",
-            (user_id,),
+            (user_id, stale_after_s),
         )
         row = await cur.fetchone()
         return bool(row and row[0])
@@ -308,7 +308,9 @@ async def _net_stale_jobs(cur, user_id: str, owed: list[dict[str, Any]]) -> None
             charged += cost
 
 
-async def take_owed(conn: AsyncConnection, user_id: str) -> list[dict[str, Any]]:
+async def take_owed(
+    conn: AsyncConnection, user_id: str, *, stale_after_s: float
+) -> list[dict[str, Any]]:
     """Take what ``user_id`` spent that no settle charged: calls with no
     thread known or whose thread is gone, and holds gone stale, at their
     estimate. On the caller's connection, so the charge it writes commits
@@ -333,7 +335,7 @@ async def take_owed(conn: AsyncConnection, user_id: str) -> list[dict[str, Any]]
             ORDER BY m.id
             FOR UPDATE
             """,
-            (user_id,),
+            (user_id, stale_after_s),
         )
         owed = list(await cur.fetchall())
         if not owed:
@@ -371,5 +373,28 @@ async def calls_of(user_id: str, call_id: str) -> list[dict[str, Any]]:
                 FROM metered_vendor_calls WHERE call_id = %s AND user_id = %s ORDER BY id
                 """,
                 (call_id, user_id),
+            )
+            return list(await cur.fetchall())
+
+
+async def job_counts_of_thread(thread_id: str, user_id: str) -> list[dict[str, Any]]:
+    """The paid calls ``user_id`` made for ``thread_id`` by vendor and tool,
+    held ones left out. A crawl's polls share its job, so a job counts once,
+    as the tool that started it."""
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT vendor, tool, COUNT(*)::int AS count
+                FROM (
+                    SELECT vendor, (ARRAY_AGG(tool ORDER BY id))[1] AS tool
+                    FROM metered_vendor_calls
+                    WHERE thread_id = %s AND user_id = %s AND status <> 'held'
+                    GROUP BY vendor, COALESCE(job_ref, id::text)
+                ) jobs
+                GROUP BY vendor, tool
+                ORDER BY count DESC, tool
+                """,
+                (thread_id, user_id),
             )
             return list(await cur.fetchall())

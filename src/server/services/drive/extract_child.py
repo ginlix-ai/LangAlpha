@@ -20,7 +20,8 @@ from __future__ import annotations
 import io
 import sys
 import zipfile
-from typing import Literal
+from collections.abc import Iterable, Iterator
+from typing import Any, Literal
 from xml.etree import ElementTree
 from xml.parsers import expat
 
@@ -156,27 +157,64 @@ def docx_text(data: bytes, cap: int | None = None) -> tuple[str, bool]:
 #: missed the text layer, so the other reader is tried.
 MIN_CHARS = 50
 
+#: Past this many pages a PDF is not read: a long filing held as parsed
+#: pages crosses a gigabyte in pdfplumber.
+PDF_MAX_PAGES = 500
 
-def pdf_text(data: bytes) -> str:
-    """pdfplumber, then pypdf, with the memo store's own page readers.
-    ``TooLarge`` past their page cap; an error only when both fail. Their
-    names are private to that module, which stays as it is until the memo
-    store moves into the Drive and whose own tests patch them by name."""
-    from ptc_agent.agent.memo.pdf import (
-        MemoPdfTooManyPagesError,
-        _pdfplumber_extract,
-        _pypdf_extract,
-    )
+def _paged(count: int, texts: Iterable[str], cap: int) -> str:
+    """A PDF's text from each page's own, under ``--- Page n ---`` marks,
+    pages without text left out. It ends at the page that takes it past
+    ``cap`` bytes, so pages that emit megabytes each (embedded fonts,
+    repeated streams) are not all read."""
+    if count > PDF_MAX_PAGES:
+        raise TooLarge(
+            f"PDF has {count} pages; "
+            f"max is {PDF_MAX_PAGES}. Split the document or summarize first."
+        )
+    pages: list[str] = []
+    size = 0
+    for n, text in enumerate(texts, 1):
+        if not text.strip():
+            continue
+        pages.append(f"--- Page {n} ---\n\n{text}")
+        # A broken font map leaves lone surrogates, which ``capped`` replaces.
+        size += len(text.encode("utf-8", "replace"))
+        if size > cap:
+            break
+    return "\n\n".join(pages)
 
+
+def _pdfplumber_extract(content: bytes, cap: int) -> str:
+    import pdfplumber
+
+    def texts(pdf: Any) -> Iterator[str]:
+        for page in pdf.pages:
+            text = page.extract_text() or ""
+            # A parsed page is held until closed, and a long PDF has hundreds.
+            page.close()
+            yield text
+
+    with pdfplumber.open(io.BytesIO(content)) as pdf:
+        return _paged(len(pdf.pages), texts(pdf), cap)
+
+
+def _pypdf_extract(content: bytes, cap: int) -> str:
+    import pypdf
+
+    pages = pypdf.PdfReader(io.BytesIO(content)).pages
+    return _paged(len(pages), (page.extract_text() or "" for page in pages), cap)
+
+
+def pdf_text(data: bytes, cap: int) -> str:
+    """pdfplumber, then pypdf, each imported only when a PDF is read.
+    ``TooLarge`` past their page cap; an error only when both fail."""
     best = None
     errors: list[Exception] = []
     for read in (_pdfplumber_extract, _pypdf_extract):
         try:
-            text = read(data)
-        except MemoryError:
+            text = read(data, cap)
+        except (MemoryError, TooLarge):
             raise
-        except MemoPdfTooManyPagesError as e:
-            raise TooLarge(str(e)) from e
         except Exception as e:  # noqa: BLE001 - the other reader may manage
             errors.append(e)
             continue
@@ -217,7 +255,7 @@ def read_out(kind: str, data: bytes, cap: int) -> tuple[str, bytes, bool]:
         if kind == "docx":
             text, truncated = docx_text(data, cap)
         else:
-            text, truncated = pdf_text(data), False
+            text, truncated = pdf_text(data, cap), False
     except (MemoryError, TooLarge):
         return TOO_LARGE, b"", False
     except Exception:  # noqa: BLE001 - an unreadable file is an answer

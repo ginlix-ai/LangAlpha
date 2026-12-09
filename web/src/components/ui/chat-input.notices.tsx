@@ -30,14 +30,28 @@ interface NoticeBase {
  * once it closes, answered or not, so it must say what each way out does.
  */
 export type ComposerNotice =
-  | (NoticeBase & { tone: 'warning'; onDismiss?: never; onExpire?: never })
+  | (NoticeBase & {
+    tone: 'warning';
+    onDismiss?: never;
+    onExpire?: never;
+    /** The way to stop seeing it while its condition holds, for a warning the
+     *  user can carry on past; the notice says how long it stays hidden. */
+    hide?: NoticeWayOut;
+  })
   | (NoticeBase & {
     tone: 'offer';
     /** Answered: Not now, or Escape. */
     onDismiss: () => void;
     /** Let go: its time ran out, or it closed any other way. */
     onExpire: () => void;
+    hide?: never;
   });
+
+/** The quiet button that lets a notice go. */
+export interface NoticeWayOut {
+  label: string;
+  run: () => void;
+}
 
 /** What a thread host says on its composer's controls (`useComposerNotices`). */
 export interface ComposerNotices {
@@ -55,18 +69,21 @@ interface NoticeFrame {
   /** One line with the action at its end, as a row of the picker it heads;
    *  otherwise the actions go under the sentence, as in a popover. */
   row?: boolean;
-  /** Present where the frame offers the way out (the popover, not the picker). */
-  notNow?: () => void;
+  /** A warning's own hide in any frame; otherwise Not now in the popover,
+   *  and none in the picker, which a warning heads for as long as it holds. */
+  wayOut?: NoticeWayOut;
   /** Shuts whatever the notice is drawn in, for an action that settles it. */
   close?: () => void;
 }
 
 const NoticeFrameContext = createContext<NoticeFrame>({ tone: 'offer', text: '' });
 
-/** A notice's sentence, with its actions under it, Not now first where the frame has one. */
+/** In the picker's header the search sits close below. */
+const ROW_BUTTON = '-my-0.5 px-1.5 py-0.5 [--tap-target-h:2rem]';
+
+/** A notice's sentence, with its actions under it, the way out first where the frame has one. */
 export function NoticeBody({ children }: { children?: ReactNode }) {
-  const { t } = useTranslation();
-  const { tone, text, notNow, row } = use(NoticeFrameContext);
+  const { tone, text, wayOut, row } = use(NoticeFrameContext);
   const Icon = tone === 'warning' ? AlertTriangle : Info;
   return (
     <div className={row ? 'flex items-start gap-3' : 'flex flex-col gap-2.5'}>
@@ -77,15 +94,18 @@ export function NoticeBody({ children }: { children?: ReactNode }) {
         />
         <span className="min-w-0 text-pretty">{text}</span>
       </p>
-      {(children || notNow) && (
+      {(children || wayOut) && (
         <div className={cn('flex flex-wrap items-center justify-end gap-1.5', row && 'ml-auto flex-none')}>
-          {notNow && (
+          {wayOut && (
             <button
               type="button"
-              onClick={notNow}
-              className="tap-target [--tap-target-w:100%] rounded-md px-2 py-1 text-xs font-medium text-(--color-text-tertiary) hover:bg-(--color-bg-hover) hover:text-(--color-text-secondary)"
+              onClick={wayOut.run}
+              className={cn(
+                'tap-target [--tap-target-w:100%] whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium text-(--color-text-tertiary) hover:bg-(--color-bg-hover) hover:text-(--color-text-secondary)',
+                row && ROW_BUTTON,
+              )}
             >
-              {t('chat.composerNotice.notNow')}
+              {wayOut.label}
             </button>
           )}
           {children}
@@ -118,10 +138,8 @@ export function NoticeAction({ onClick, disabled = false, autoFocus = false, clo
       // in a popover, the one filled button.
       className={cn(
         'press tap-target [--tap-target-w:100%] whitespace-nowrap rounded-md text-xs font-medium disabled:opacity-50',
-        // In the picker's header the search sits close below.
-        row && '[--tap-target-h:2rem]',
         row
-          ? '-my-0.5 px-1.5 py-0.5 text-(--color-text-primary) underline decoration-(--color-border-default) underline-offset-2 hover:bg-(--color-bg-hover) hover:decoration-current'
+          ? cn(ROW_BUTTON, 'text-(--color-text-primary) underline decoration-(--color-border-default) underline-offset-2 hover:bg-(--color-bg-hover) hover:decoration-current')
           : 'bg-(--color-btn-primary-bg) px-2.5 py-1 text-(--color-btn-primary-text) hover:opacity-90',
       )}
     >
@@ -131,9 +149,17 @@ export function NoticeAction({ onClick, disabled = false, autoFocus = false, clo
 }
 
 /** A warning at the top of the model picker, so it stays in reach once its popover has closed. */
-export function NoticeHeader({ notice, onClose }: { notice: ComposerNotice; onClose: () => void }) {
-  const { tone, text } = notice;
-  const frame = useMemo<NoticeFrame>(() => ({ tone, text, close: onClose, row: true }), [tone, text, onClose]);
+export function NoticeHeader({ notice, onClose, onHide }: {
+  notice: ComposerNotice;
+  onClose: () => void;
+  /** Runs after the warning's hide, for the host to place focus. */
+  onHide?: () => void;
+}) {
+  const { tone, text, hide } = notice;
+  const frame = useMemo<NoticeFrame>(() => ({
+    tone, text, close: onClose, row: true,
+    wayOut: hide && { label: hide.label, run: () => { hide.run(); onHide?.(); } },
+  }), [tone, text, onClose, hide, onHide]);
   // Untinted: the pill under the picker already carries the warning's color,
   // and a tinted block here read as a banner pasted over the list.
   return (
@@ -206,6 +232,7 @@ export function NoticePopover({ notice, anchorRef, blocked = false, align = 'end
   align?: 'start' | 'end';
   side?: 'top' | 'bottom';
 }) {
+  const { t } = useTranslation();
   // What it showed last, so it can shrink away still showing it once the
   // notice is gone.
   const [shown, setShown] = useState(notice);
@@ -327,8 +354,18 @@ export function NoticePopover({ notice, anchorRef, blocked = false, align = 'end
     return () => clearTimeout(timer);
   }, [expires, pointerOn, focusOn]);
 
+  // Shut on a hide as well, since a store that refuses the write leaves the
+  // warning up.
+  const hide = shown?.hide;
   const frame: NoticeFrame | null = shown
-    ? { tone: shown.tone, text: shown.text, notNow: () => close('dismiss'), close: () => close('expire') }
+    ? {
+      tone: shown.tone,
+      text: shown.text,
+      wayOut: hide
+        ? { label: hide.label, run: () => { close('dismiss'); hide.run(); } }
+        : { label: t('chat.composerNotice.notNow'), run: () => close('dismiss') },
+      close: () => close('expire'),
+    }
     : null;
 
   return (

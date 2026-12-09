@@ -1,0 +1,80 @@
+{
+  "tradingPermission": {
+    "desc": "决定 Agent 如何处理你已连接券商的订单，模拟订单不受影响。你在对话中的要求可以进一步收紧这里的范围，但只有这项设置能让订单不经你批准就发出。",
+    "noTrading": "不交易",
+    "noTradingDesc": "Agent 不会主动发起交易。如果你明确让它下某笔订单，它仍会先等你批准。",
+    "approveEach": "逐笔批准",
+    "approveEachDesc": "每笔实盘订单和预设订单在发出前都会等你批准。",
+    "planFirst": "先定计划，再免批准交易",
+    "planFirstDesc": "Agent 先和你商定交易计划，之后可在计划范围内直接下单，不必逐笔等你批准。适合你不在时让它继续工作。",
+    "autonomous": "完全自主",
+    "autonomousDesc": "Agent 会围绕你交代的目标自行判断下单，可能执行你不知情或未事先批准的交易。",
+    "defaultTag": "默认",
+    "agreedOn": "已于 {{date}} 同意",
+    "saveFailed": "交易权限修改失败",
+    "loadFailed": "交易权限加载失败。",
+    "agreement": {
+      "title": "允许订单无需你批准即可发出？",
+      "planFirst": "你已连接券商的实盘订单和预设订单将不再等你批准。系统会要求 Agent 在交易前先和你商定计划，但并没有机制强制它这样做。",
+      "autonomous": "Agent 可围绕你交代的目标按自己的判断进行交易，直到你另有吩咐为止。它可能执行你不知情或未事先批准的交易。",
+      "common": "订单是真实的，可能造成亏损。Agent 可能误读数据、误解指令，或依据过时的信息行事。通过你的账户发出的每一笔订单都由你负责，包括发出前你没有看到的订单。你可以随时在设置中改回逐笔批准，所有订单都会记录在<orders>订单页</orders>。",
+      "checkbox": "我明白 Agent 下的订单由我承担责任。",
+      "agree": "同意并开启",
+      "changed": "此页面加载后，协议内容已更新，请重新加载以查看最新版本。",
+      "reload": "重新加载"
+    },
+    "title": "交易权限"
+  },
+  "preferencesDesc": "也可以在任意对话中让 Agent 修改这些设置。",
+  "riskTolerance": "风险偏好",
+  "investmentStyle": "投资风格",
+  "resetPreferences": "重置偏好",
+  "resetConfirmMsg": "这将清除您的风险偏好、投资风格、Agent 设置和仪表盘布局。您的模型、模型设置和 API 密钥保持不变。您可以随时在设置中或通过 Agent 重新设置。确定吗？",
+  "resetting": "重置中...",
+  "completeProfile": "设置投资画像",
+  "completeProfileDesc": "回答几个问题，让 Agent 更了解你的投资习惯，提供更适合你的研究。",
+  "failedToResetPreferences": "重置偏好设置失败",
+  "section": {
+    "preferences": "投资画像",
+    "trading": "交易"
+  },
+  "definition": {
+    "preferences": "你告诉 Agent 的投资方式，让它的研究更贴合你。",
+    "trading": "Agent 在你的券商账户中下单的权限范围。"
+  },
+  "investingAnswers": "你的回答",
+  "resetPreferencesDesc": "清除你的投资回答和 Agent 设置。模型和 API 密钥保持不变。",
+  "desktop": {
+    "menubarItems": "菜单栏显示",
+    "menubarItemsDesc": "显示在图标旁边。拖动可调整顺序。",
+    "menubarItemsDescTooltip": "显示在托盘图标的提示中。拖动可调整顺序。",
+    "menubarItemsDescMenu": "显示在托盘菜单顶部。拖动可调整顺序。",
+    "itemPortfolio": "持仓",
+    "addSymbol": "添加代码",
+    "addPortfolio": "添加持仓",
+    "addTile": "添加",
+    "itemsFull": "最多 {{count}} 个",
+    "removeItem": "移除 {{name}}",
+    "menubarShow": "显示",
+    "menubarShowDesc": "每一项显示的内容。",
+    "menubarShowChange": "涨跌幅",
+    "menubarShowPrice": "价格",
+    "menubarShowBoth": "两者",
+    "menubarExtended": "盘前盘后",
+    "menubarExtendedDesc": "有盘前或盘后变动时显示。",
+    "panelTiles": "行情卡片",
+    "panelTilesDesc": "最多 4 个：指数、ETF、加密货币或股票均可。",
+    "panelWatchlist": "自选列表",
+    "panelWatchlistDesc": "显示哪个列表，以及显示几行。",
+    "watchlistWhich": "选择自选列表",
+    "watchlistDefault": "默认",
+    "watchlistDefaultNamed": "{{name}}（默认）",
+    "watchlistRowsLabel": "行数",
+    "watchlistRows_other": "{{count}} 行",
+    "section": {
+      "market": "市场",
+      "portfolio": "持仓",
+      "watchlist": "自选"
+    }
+  }
+}

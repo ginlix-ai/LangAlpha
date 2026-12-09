@@ -20,6 +20,11 @@ _TOOLS = "mcp_servers._ownership_tools"
 _DIRECT = "mcp_servers._ownership_direct"
 
 
+@pytest.fixture(autouse=True)
+def _edgar_identity(monkeypatch):
+    monkeypatch.setenv("EDGAR_IDENTITY", "Jane Doe jane@doe-research.dev")
+
+
 # -- periods ------------------------------------------------------------------
 
 
@@ -406,6 +411,23 @@ async def test_without_langalpha_data_or_the_engine_edgar_tools_are_client_unava
                 "manager holdings are not available in this deployment, so a retry will not help")
         got = await get_proposed_insider_sales("AUGO")
         assert (got["error"], got["symbol"]) == ("client_unavailable", "AUGO")
+
+
+@pytest.mark.asyncio
+async def test_without_langalpha_data_or_an_edgar_identity_edgar_tools_are_client_unavailable(monkeypatch):
+    from mcp_servers._ownership_tools import get_manager_holdings, get_proposed_insider_sales
+
+    monkeypatch.delenv("EDGAR_IDENTITY")
+    read = AsyncMock(side_effect=AssertionError("no EDGAR read without EDGAR_IDENTITY"))
+    with _no_ginlix(), patch(f"{_DIRECT}.engine_available", return_value=True), \
+            patch(f"{_DIRECT}.edgar_13f.manager_portfolio", read), patch(f"{_DIRECT}.edgar_form144.notices", read):
+        got = await get_manager_holdings("1067983")
+        assert (got["error"], got["detail"]) == (
+            "client_unavailable", "manager holdings are not available in this deployment, so a retry will not help")
+        got = await get_proposed_insider_sales("AUGO")
+        assert (got["error"], got["detail"]) == (
+            "client_unavailable", "proposed insider sales are not available in this deployment, so a retry will not help")
+    read.assert_not_awaited()
 
 
 @pytest.mark.asyncio

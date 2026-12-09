@@ -42,7 +42,7 @@ def test_a_wake_turns_query_replays_as_a_wakeup_with_its_notices():
             "type": "wakeup",
             "turn_index": 3,
             "content": "<wakeup>\nCheck 7 of 24.\n</wakeup>",
-            "metadata": {"msg_type": "ptc", "wakeup": _NOTICES},
+            "metadata": {"msg_type": "agent", "wakeup": _NOTICES},
         },
     )
 

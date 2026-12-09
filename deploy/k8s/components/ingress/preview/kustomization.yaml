@@ -1,0 +1,13 @@
+# The preview host: a wildcard host routed to the backend, which serves what a
+# browser cannot open directly (a private sandbox's ports, the browser view)
+# and the pages the agent publishes, each on a subdomain of its own. SSH
+# computers need it: the backend refuses to start with sandbox.offered_providers
+# including "ssh" and no PREVIEW_PROXY_BASE_URL. Set that to the base (for
+# https://preview.example.net, hosts are *.preview.example.net), on another
+# registrable domain than the app's, which the backend also checks. Needs a
+# wildcard DNS record and a wildcard certificate.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - preview.yaml

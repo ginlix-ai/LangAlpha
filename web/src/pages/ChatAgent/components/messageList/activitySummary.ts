@@ -17,12 +17,11 @@ export type { ActivityItem, LiveState } from './activityTypes';
  * collapse read+write into a single fragment whose verb flips on any write
  * (each is conceptually one surface: the user's memory, profile data,
  * automations). `fileRead`/
- * `fileEdit` and `memo`/`memoWrite` stay separate: distinct file/memo paths
- * shouldn't collide under one label, and any memo modification is surfaced
- * distinctly so a future regression letting the agent mutate a memo is visible.
+ * `fileEdit` and `memo` stay separate: distinct file/memo paths shouldn't
+ * collide under one label.
  */
 export type SummarySlot =
-  | 'skill' | 'memory' | 'memo' | 'memoWrite' | 'profile' | 'automations' | 'code'
+  | 'skill' | 'memory' | 'memo' | 'profile' | 'automations' | 'code'
   | 'web' | 'search' | 'fileRead' | 'fileEdit' | 'reasoning' | 'generic';
 
 export interface SummaryFragment {
@@ -34,7 +33,7 @@ export interface SummaryFragment {
 }
 
 const SLOT_ORDER: SummarySlot[] = [
-  'skill', 'memory', 'memo', 'memoWrite', 'profile', 'automations', 'code',
+  'skill', 'memory', 'memo', 'profile', 'automations', 'code',
   'web', 'search', 'fileRead', 'fileEdit', 'reasoning', 'generic',
 ];
 
@@ -115,7 +114,6 @@ function fragmentLabel(f: SummaryFragment, t: TFn): string {
   if (f.slot === 'fileRead') return t('toolArtifact:categoryCount.fileRead', { count: f.count });
   if (f.slot === 'fileEdit') return t('toolArtifact:categoryCount.fileEdit', { count: f.count });
   if (f.slot === 'memo') return t('toolArtifact:categoryCount.memo', { count: f.count });
-  if (f.slot === 'memoWrite') return t('toolArtifact:categoryCount.memoWrite', { count: f.count });
   if (f.slot === 'code') return t('toolArtifact:categoryCount.code', { count: f.count });
   if (f.slot === 'web') return t('toolArtifact:categoryCount.web', { count: f.count });
   if (f.slot === 'search') return t('toolArtifact:categoryCount.search', { count: f.count });
@@ -144,13 +142,12 @@ export function summarizeCompletedItems(
 
   const reasoning = fragments.find((f) => f.slot === 'reasoning');
   if (fragments.length > 0 && fragments.some((f) => f.slot !== 'reasoning' && f.slot !== 'generic')) {
-    // High-signal fragments (memory writes, memo writes) get priority: they are
+    // High-signal fragments (memory writes) get priority: they are
     // information the user specifically needs and shouldn't drop into the
     // "and more …" tail when 4+ categories are present. Hoisted to the front of
     // the visible slice, preserving the relative order of everything else.
     const isPriority = (f: SummaryFragment) =>
-      f.slot === 'memoWrite'
-      || (f.slot === 'memory' && f.modified === true)
+      (f.slot === 'memory' && f.modified === true)
       || (f.slot === 'profile' && f.modified === true)
       || (f.slot === 'automations' && f.modified === true);
     const ordered = [...fragments.filter(isPriority), ...fragments.filter((f) => !isPriority(f))];

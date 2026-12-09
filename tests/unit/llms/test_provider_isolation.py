@@ -61,31 +61,32 @@ from PIL import Image
 
 import src.llms.llm as llm_module
 from src.llms.claude_code import ClaudeCodeTarget
-from ptc_agent.agent.main_state import MainAgentState
-from ptc_agent.agent.middleware.compaction import middleware as compaction_module
-from ptc_agent.agent.middleware.compaction import utils as compaction_utils
-from ptc_agent.agent.middleware.compaction.compact import Summarizer
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.notes import NotesOffMiddleware
-from ptc_agent.agent.middleware.file_operations.multimodal_strip import MultimodalStripMiddleware
-from ptc_agent.agent.middleware.market_watch import MarketWatchMiddleware
-from ptc_agent.agent.middleware.model_resilience import ModelResilienceMiddleware
-from ptc_agent.agent.middleware.system_prompt_caching import SystemPromptCacheMiddleware
-from ptc_agent.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
-from ptc_agent.agent.middleware.runtime_context.baseline import BaselineContextMiddleware
-from ptc_agent.agent.middleware.runtime_context.frozen_prompt import (
+from harness.agent.main_state import MainAgentState
+from harness.agent.middleware.compaction import middleware as compaction_module
+from harness.agent.middleware.compaction import utils as compaction_utils
+from harness.agent.middleware.compaction.compact import Summarizer
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.notes import NotesOffMiddleware
+from harness.agent.middleware.file_operations.multimodal_strip import MultimodalStripMiddleware
+from src.packs.finance.market_watch import MarketWatchMiddleware
+from tests.unit.packs.deployment import runs
+from harness.agent.middleware.model_resilience import ModelResilienceMiddleware
+from harness.agent.middleware.system_prompt_caching import SystemPromptCacheMiddleware
+from harness.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
+from harness.agent.middleware.runtime_context.baseline import BaselineContextMiddleware
+from harness.agent.middleware.runtime_context.frozen_prompt import (
     FrozenPromptMiddleware,
     SystemPinMiddleware,
 )
-from ptc_agent.agent.middleware.runtime_context.tail import RowCarrierMiddleware
-from ptc_agent.agent.middleware.runtime_context.turn import TurnContextMiddleware
-from ptc_agent.agent.middleware.skills import SkillsMiddleware
-from ptc_agent.agent.middleware.thinking_binding import binds_reasoning
-from ptc_agent.agent.middleware.skills.registry import SkillDefinition
-from ptc_agent.agent.middleware.tool.argument_parsing import ToolArgumentParsingMiddleware
-from ptc_agent.agent.middleware.tool.empty_call_retry import EmptyToolCallRetryMiddleware
-from ptc_agent.agent.middleware.tool_surface import ToolSurfaceMiddleware
-from ptc_agent.agent.prompts import resolve_prompt_guidance
+from harness.agent.middleware.runtime_context.tail import RowCarrierMiddleware
+from harness.agent.middleware.runtime_context.turn import TurnContextMiddleware
+from harness.agent.middleware.skills import SkillsMiddleware
+from harness.agent.middleware.thinking_binding import binds_reasoning
+from harness.agent.middleware.skills.registry import SkillDefinition
+from harness.agent.middleware.tool.argument_parsing import ToolArgumentParsingMiddleware
+from harness.agent.middleware.tool.empty_call_retry import EmptyToolCallRetryMiddleware
+from harness.agent.middleware.tool_surface import ToolSurfaceMiddleware
+from harness.agent.prompts import resolve_prompt_guidance
 from src.llms.endpoints import is_official_anthropic_endpoint
 from src.llms.input_transformations import INPUT_TRANSFORMATIONS
 from src.llms.llm import create_llm, create_llm_from_custom
@@ -448,9 +449,10 @@ def _session() -> MagicMock:
     return session
 
 
-def _stack(target: str, model: Any, system: str) -> list:
+def _stack(target: str, model: Any, system: str, *, market_watch: bool = True) -> list:
     """The main agent's middleware in the order agent.py gives it, for the
-    part buildable without a sandbox."""
+    part buildable without a sandbox. ``market_watch`` is finance's; the
+    stamp tests run it in every session for the stamps it writes."""
     summarizer = Summarizer(GenericFakeChatModel(messages=iter([AIMessage("<summary>\nFallback.\n</summary>")] * 5)), limit=100_000)
     return [
         FrozenPromptMiddleware(files_mounted=True, render=lambda _mounted: system),
@@ -471,19 +473,25 @@ def _stack(target: str, model: Any, system: str) -> list:
             model_name=target,
         ),
         NotesOffMiddleware(),
-        MarketWatchMiddleware(min_interval_seconds=0, guidance=resolve_prompt_guidance(target)),
+        *(
+            [MarketWatchMiddleware(min_interval_seconds=0, guidance=resolve_prompt_guidance(target))]
+            if market_watch
+            else []
+        ),
         RowCarrierMiddleware(),
         SystemPinMiddleware(),
         ReasoningCompatibilityMiddleware(),
     ]
 
 
-def _agent(target: str, model: Any, system: str, data_tool, saver: InMemorySaver):
+def _agent(
+    target: str, model: Any, system: str, data_tool, saver: InMemorySaver, *, market_watch: bool = True
+):
     return create_agent(
         model=model,
         tools=[read_file, data_tool, draw_chart, chart_image],
         system_prompt=system,
-        middleware=_stack(target, model, system),
+        middleware=_stack(target, model, system, market_watch=market_watch),
         checkpointer=saver,
         state_schema=MainAgentState,
     )
@@ -491,10 +499,11 @@ def _agent(target: str, model: Any, system: str, data_tool, saver: InMemorySaver
 
 def test_the_stack_keeps_the_main_agents_order():
     """The recorded render holds for the main agent only while ``_stack``
-    keeps the order PTCAgent builds, scratchpad off and market watch on."""
-    from ptc_agent.agent.agent import PTCAgent
-    from ptc_agent.config.agent import AgentConfig, LLMConfig
-    from ptc_agent.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
+    keeps the order AgentBuilder builds, scratchpad off and market watch on
+    where finance runs."""
+    from harness.agent.agent import AgentBuilder
+    from harness.config.agent import AgentConfig, LLMConfig
+    from harness.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
 
     llm = GenericFakeChatModel(messages=iter([]))
     config = AgentConfig(
@@ -514,18 +523,18 @@ def test_the_stack_keeps_the_main_agents_order():
 
     with (
         patch.object(AgentConfig, "get_llm_client", return_value=llm),
-        patch("ptc_agent.agent.middleware.compaction.compact.create_llm", return_value=llm),
-        patch("ptc_agent.agent.agent.create_agent", side_effect=capture),
+        patch("harness.agent.middleware.compaction.compact.create_llm", return_value=llm),
+        patch("harness.agent.agent.create_agent", side_effect=capture),
     ):
-        PTCAgent(config).create_agent(llm=llm, thread_id="t-1", sandbox=MagicMock(), mcp_registry=MagicMock())
+        AgentBuilder(config).build(llm=llm, thread_id="t-1", sandbox=MagicMock(), mcp_registry=MagicMock())
 
-    ours = [type(m) for m in _stack("claude-sonnet-5-5", llm, "prompt")]
+    ours = [type(m) for m in _stack("claude-sonnet-5-5", llm, "prompt", market_watch=runs("finance"))]
     assert [type(m) for m in built[0] if type(m) in ours] == ours
 
 
 @contextlib.contextmanager
 def _market():
-    module = "ptc_agent.agent.middleware.market_watch"
+    module = "src.packs.finance.market_watch"
     prices = iter(range(200, 400))
 
     def snapshots(*_args, **_kwargs):
@@ -543,7 +552,7 @@ def _market():
                                   side_effect=lambda *_a, **_k: ("REGULAR_HOURS", NOW)))
         stack.enter_context(patch("src.tools.market_data.quote_format.venue_phase",
                                   return_value=MarketPhase.REGULAR))
-        stack.enter_context(patch("src.server.database.provenance_bodies.store_result_body", AsyncMock()))
+        stack.enter_context(patch("src.server.database.provenance_bodies.store_result_bodies", AsyncMock()))
         yield
 
 
@@ -655,18 +664,21 @@ async def test_no_claude_only_field_reaches_another_model(monkeypatch, target):
 # -- the recorded render -------------------------------------------------------
 
 RENDER_TARGETS = ["claude-sonnet-5-5", "deepseek-flash"]
+# One render per deployment: finance adds its market calendar, its identity
+# lines and its market watch to the main agent's.
 _GOLDEN = Path(__file__).parent / "golden" / "thread_render.json"
+_GOLDEN_BASE = Path(__file__).parent / "golden" / "thread_render.base.json"
 _IMAGE_DATA = re.compile(r"(?:data:image/[a-z]+;base64,)?iVBORw0KGgo[A-Za-z0-9+/=]+")
 
 
-async def _run_thread(monkeypatch, target: str) -> tuple[_Network, dict]:
+async def _run_thread(monkeypatch, target: str, *, market_watch: bool = True) -> tuple[_Network, dict]:
     network = _Network(SCRIPT).install(monkeypatch)
     monkeypatch.setattr(compaction_module, "get_stream_writer", lambda: (lambda _payload: None))
     config = {"configurable": {"thread_id": f"t-render-{target}", "user_id": "u-1"}}
     saver = InMemorySaver()
     with _market():
         for system, data_tool, content in TURNS:
-            agent = _agent(target, _build(target), system, data_tool, saver)
+            agent = _agent(target, _build(target), system, data_tool, saver, market_watch=market_watch)
             await agent.ainvoke({"messages": [HumanMessage(content=content)]}, config, durability="sync")
     return network, (await agent.aget_state(config)).values
 
@@ -693,13 +705,15 @@ def _rendered(network: _Network) -> list[dict]:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("target", RENDER_TARGETS)
 async def test_a_thread_renders_as_recorded(monkeypatch, target):
-    network, _ = await _run_thread(monkeypatch, target)
+    finance = runs("finance")
+    golden = _GOLDEN if finance else _GOLDEN_BASE
+    network, _ = await _run_thread(monkeypatch, target, market_watch=finance)
     rendered = _rendered(network)
 
-    recorded = json.loads(_GOLDEN.read_text()) if _GOLDEN.exists() else {}
+    recorded = json.loads(golden.read_text()) if golden.exists() else {}
     if os.environ.get("LANGALPHA_RECORD_RENDER"):
-        _GOLDEN.parent.mkdir(exist_ok=True)
-        _GOLDEN.write_text(json.dumps({**recorded, target: rendered}, indent=1, sort_keys=True) + "\n")
+        golden.parent.mkdir(exist_ok=True)
+        golden.write_text(json.dumps({**recorded, target: rendered}, indent=1, sort_keys=True) + "\n")
         return
     assert target in recorded, "no recorded render; run with LANGALPHA_RECORD_RENDER=1"
     for i, (now, then) in enumerate(zip(rendered, recorded[target], strict=False)):
@@ -843,7 +857,7 @@ async def test_a_deploy_reaches_an_openai_thread_at_once(monkeypatch, target):
     """A reworded prompt whose sources changed, a deploy, goes out at the
     next call: OpenAI drops the reasoning it unbinds rather than refuse it, so
     the thread pays that once instead of waiting for a summary."""
-    from ptc_agent.agent.prompts import release
+    from harness.agent.prompts import release
 
     builds = iter(["build-a", "build-b", "build-b"])
     digest = {"now": "build-a"}

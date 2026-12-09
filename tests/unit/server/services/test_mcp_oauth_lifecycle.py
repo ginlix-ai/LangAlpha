@@ -51,7 +51,8 @@ from src.server.services.mcp_oauth.lifecycle import (
     ensure_fresh_access_token,
 )
 from src.server.services.writer_guard import advisory_key
-from src.server.utils.egress_guard import EgressBlockedError, PinnedTarget
+from src.utils.egress_guard import EgressBlockedError, PinnedTarget
+from tests.unit.packs.deployment import runs
 
 CONNECTION_ID = "11111111-2222-3333-4444-555555555555"
 USER_ID = "user-lifecycle-1"
@@ -59,6 +60,8 @@ SERVER_NAME = "demo notes"
 SERVER_URL = "https://mcp.demo.test/mcp"
 ISSUER = "https://auth.demo.test"
 LOCK_KEY = advisory_key("mcp_oauth_refresh", CONNECTION_ID)
+#: The orders a disconnect refuses are finance's.
+finance = pytest.mark.pack("finance")
 
 
 def _row(
@@ -659,7 +662,7 @@ class TestWinner:
             refused.append(args)
 
         monkeypatch.setattr(
-            "src.server.database.order_attempts.refuse_attempts_on_connection_change",
+            "src.packs.finance.database.order_attempts.refuse_attempts_on_connection_change",
             _refuse,
         )
         store.row = _row(expires_in=120, generation=3)
@@ -2301,7 +2304,7 @@ def disconnect_db(monkeypatch) -> FakeDisconnectDb:
         lifecycle, "revoke_grants_for_connection", fake.write("revoke_grants")
     )
     monkeypatch.setattr(
-        "src.server.database.order_attempts.refuse_attempts_on_connection_change",
+        "src.packs.finance.database.order_attempts.refuse_attempts_on_connection_change",
         fake.write("refuse_open_orders"),
     )
     monkeypatch.setattr(
@@ -2351,6 +2354,26 @@ class TestDisconnectAtomicity:
 
         # Same connection, transaction open, for each — the purge carries the
         # fan-out bump, so nothing is left to commit on its own afterwards.
+        # With finance, its refusal of the open orders rides it too.
+        orders = [("refuse_open_orders", True, 1)] if runs("finance") else []
+        assert disconnect_db.trace == [
+            ("mark_status", True, 1),
+            ("revoke_grants", True, 1),
+            *orders,
+            ("purge_both_tiers", True, 1),
+        ]
+
+    @finance
+    async def test_the_open_orders_are_refused_in_that_transaction(
+        self, disconnect_db, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "src.server.database.mcp_oauth.get_connection",
+            _connected(_project(_row(), Secrets.NONE)),
+        )
+
+        assert await lifecycle.disconnect_server(USER_ID, SERVER_NAME) is True
+
         assert disconnect_db.trace == [
             ("mark_status", True, 1),
             ("revoke_grants", True, 1),

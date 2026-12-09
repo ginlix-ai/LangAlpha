@@ -23,8 +23,8 @@ from src.server.database.home_workspace import (
 from src.server.services.shared_workspaces.access import workspace_access
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.agent import AgentRole
-    from ptc_agent.agent.middleware.runtime_context import HomeAway
+    from harness.agent.agent import AgentRole
+    from harness.agent.middleware.runtime_context import HomeAway
 
 
 @dataclass(frozen=True, slots=True)

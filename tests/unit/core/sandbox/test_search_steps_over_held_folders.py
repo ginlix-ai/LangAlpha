@@ -11,9 +11,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.core.paths import CLAUDE_CODE_TOKEN_DIR
-from ptc_agent.core.project_context import MachinePaths, ProjectContext, project_bound
-from ptc_agent.core.sandbox.files import aglob_files, agrep_content
+from harness.core.paths import CLAUDE_CODE_TOKEN_DIR
+from harness.core.project_context import MachinePaths, ProjectContext, project_bound
+from harness.core.sandbox.files import aglob_files, agrep_content
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 CID = "0b9e6a7c-3f0e-4c47-9a53-2f4b1d1c8e21"
 SECRET = "sk-ant-oat01-not-a-real-token"
@@ -36,14 +37,14 @@ def _sandbox(home: Path, folder: Path) -> SimpleNamespace:
     def _normalize_search_path(path: str) -> str:
         return str(folder) if path == "." else path
 
-    return SimpleNamespace(
+    return with_call_helpers(SimpleNamespace(
         _wait_ready=AsyncMock(),
         config=SimpleNamespace(filesystem=SimpleNamespace(enable_path_validation=False)),
         _work_dir=str(home),
         _normalize_search_path=_normalize_search_path,
         runtime=_LocalRuntime(home),
         _runtime_call=_call,
-    )
+    ))
 
 
 def _home(base: Path, config: str) -> tuple[Path, Path]:

@@ -41,8 +41,8 @@ let catalogServers: CatalogServer[] = [];
 
 // Mocked at the module, not the barrel: the broker check imports these clients
 // itself, when its queries run.
-vi.mock('@/pages/ChatAgent/utils/api/brokerages', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/pages/ChatAgent/utils/api/brokerages')>()),
+vi.mock('@/packs/finance/plugins/brokerageApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/packs/finance/plugins/brokerageApi')>()),
   getBrokerages: vi.fn(async () => [MOOMOO]),
 }));
 
