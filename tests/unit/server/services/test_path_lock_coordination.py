@@ -1,6 +1,8 @@
 """The Redis lease behind sandbox path writes: taken when it can be, never a wall."""
 
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -171,3 +173,136 @@ async def test_unreadable_stop_heartbeat_is_unknown_not_live():
     cache = _StopCache()
     cache.client.exists = None
     assert await coord.computer_stop_heartbeat_present("comp-1", cache=cache) is None
+
+
+class _KeyedClient:
+    """A key store that honors NX and the token checks of renew and release."""
+
+    def __init__(self):
+        self.store: dict[str, str] = {}
+        self.set_calls = []
+
+    async def set(self, key, value, *, ex, nx=False):
+        self.set_calls.append((key, nx))
+        if nx and key in self.store:
+            return None
+        self.store[key] = value
+        return True
+
+    async def eval(self, script, _numkeys, key, token, *_args):
+        if self.store.get(key) != token:
+            return 0
+        if script == coord._RELEASE_STOP_HEARTBEAT:
+            del self.store[key]
+        return 1
+
+
+@pytest.mark.asyncio
+async def test_an_exclusive_heartbeat_defers_to_the_live_holder(monkeypatch):
+    """A correction has no claim of its own, so it never takes the key from a
+    live stopper, and leaving does not delete or renew that stopper's key."""
+    monkeypatch.setattr(coord, "STOP_HEARTBEAT_REFRESH_S", 0.01)
+    cache = SimpleNamespace(client=_KeyedClient())
+    key = coord.computer_stop_heartbeat_key("comp-1")
+    async with coord.computer_stop_heartbeat(
+        "comp-1", max_hold_s=60, cache=cache
+    ) as stopper:
+        holder = cache.client.store[key]
+        renew = AsyncMock(wraps=cache.client.eval)
+        async with coord.computer_stop_heartbeat(
+            "comp-1", max_hold_s=60, exclusive=True, cache=cache
+        ) as corrector:
+            cache.client.eval = renew
+            await asyncio.sleep(0.05)
+        assert stopper is True
+        assert corrector is False
+        assert cache.client.store[key] == holder
+        assert all(call.args[3] == holder for call in renew.await_args_list)
+    assert key not in cache.client.store
+    assert cache.client.set_calls == [(key, False), (key, True)]
+
+
+@pytest.mark.asyncio
+async def test_an_exclusive_heartbeat_holds_a_free_key_and_releases_it():
+    cache = SimpleNamespace(client=_KeyedClient())
+    key = coord.computer_stop_heartbeat_key("comp-1")
+    async with coord.computer_stop_heartbeat(
+        "comp-1", max_hold_s=60, exclusive=True, cache=cache
+    ) as held:
+        assert held is True
+        assert key in cache.client.store
+    assert key not in cache.client.store
+
+
+@pytest.mark.asyncio
+async def test_a_heartbeat_redis_cannot_create_is_unknown():
+    client = _KeyedClient()
+    client.set = AsyncMock(side_effect=ConnectionError("down"))
+    async with coord.computer_stop_heartbeat(
+        "comp-1", max_hold_s=60, exclusive=True, cache=SimpleNamespace(client=client)
+    ) as held:
+        assert held is None
+
+
+class _RecoveringClient(_KeyedClient):
+    """Redis that cannot answer the first ``down`` writes, then can."""
+
+    def __init__(self, down: int):
+        super().__init__()
+        self.down = down
+
+    async def set(self, key, value, *, ex, nx=False):
+        if self.down:
+            self.down -= 1
+            raise ConnectionError("down")
+        return await super().set(key, value, ex=ex, nx=nx)
+
+
+@pytest.mark.asyncio
+async def test_a_stop_whose_first_write_redis_missed_takes_the_key_once_it_can(
+    monkeypatch,
+):
+    """Its backup goes on without a heartbeat; once Redis is back, a
+    correction must find the stop's key, not an empty one."""
+    monkeypatch.setattr(coord, "STOP_HEARTBEAT_REFRESH_S", 0.01)
+    client = _RecoveringClient(down=2)
+    key = coord.computer_stop_heartbeat_key("comp-1")
+    async with coord.computer_stop_heartbeat(
+        "comp-1", max_hold_s=60, cache=SimpleNamespace(client=client)
+    ) as held:
+        assert held is None
+        await asyncio.sleep(0.1)
+        assert key in client.store
+        assert client.set_calls[0] == (key, True)
+    assert key not in client.store
+
+
+@pytest.mark.asyncio
+async def test_a_stop_that_finds_its_key_taken_meanwhile_leaves_it(monkeypatch):
+    """A correction may have taken the free key first; the stop never steals
+    it, so two never work on the row at once."""
+    monkeypatch.setattr(coord, "STOP_HEARTBEAT_REFRESH_S", 0.01)
+    client = _RecoveringClient(down=1)
+    key = coord.computer_stop_heartbeat_key("comp-1")
+    async with coord.computer_stop_heartbeat(
+        "comp-1", max_hold_s=60, cache=SimpleNamespace(client=client)
+    ):
+        client.store[key] = "corrector"
+        await asyncio.sleep(0.05)
+        assert client.store[key] == "corrector"
+    assert client.store[key] == "corrector"
+
+
+@pytest.mark.asyncio
+async def test_a_correction_redis_missed_does_not_keep_trying(monkeypatch):
+    """A correction stands back on the claim's age when Redis cannot answer,
+    so it must not take the key later and hold the row."""
+    monkeypatch.setattr(coord, "STOP_HEARTBEAT_REFRESH_S", 0.01)
+    client = _RecoveringClient(down=1)
+    key = coord.computer_stop_heartbeat_key("comp-1")
+    async with coord.computer_stop_heartbeat(
+        "comp-1", max_hold_s=60, exclusive=True, cache=SimpleNamespace(client=client)
+    ) as held:
+        assert held is None
+        await asyncio.sleep(0.05)
+        assert key not in client.store

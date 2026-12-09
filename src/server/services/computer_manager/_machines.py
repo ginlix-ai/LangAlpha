@@ -786,21 +786,63 @@ class MachineLifecycleMixin:
             )
         return claimed
 
-    async def _settle_machine_stop(self, computer_id: str, status: str) -> None:
-        """CAS from 'stopping' so a teardown's tail cannot stomp a peer's transition."""
+    async def _settle_machine_stop(
+        self,
+        computer_id: str,
+        status: str,
+        *,
+        observed: datetime | None = None,
+    ) -> bool:
+        """CAS from 'stopping' so a teardown's tail cannot stomp a peer's transition.
+
+        observed is the ``updated_at`` of the stopping row a correction probed.
+        Every stop claim rewrites it, so a newer stop on the same sandbox fails
+        the fence, before anything is revoked, instead of being settled."""
+        fence: dict[str, Any] = {}
         if status == ComputerStatus.STOPPED:
+            if observed is not None:
+                observed = await self._hold_observed_stop(computer_id, observed)
+                if observed is None:
+                    return False
             # While the row still reads 'stopping', so no start can have minted
             # a token this would end.
             await self._revoke_computer_tokens(computer_id)
             await self._revoke_livefs(computer_id)
+        if observed is not None:
+            fence["updated_before"] = observed
         if (
-            await update_computer_status(computer_id, status, expected="stopping")
+            await update_computer_status(
+                computer_id, status, expected="stopping", **fence
+            )
             is None
         ):
             logger.info(
                 f"Computer {computer_id} was moved out of 'stopping' by another "
                 f"worker; leaving it rather than writing {status!r}"
             )
+            return False
+        return True
+
+    async def _hold_observed_stop(
+        self, computer_id: str, observed: datetime
+    ) -> datetime | None:
+        """Restamp the stopping row only while it is still the stop observed.
+
+        Returns the new stamp, so what must run while the row reads 'stopping'
+        runs on a stop no newer one can be, and the settle fences on it."""
+        held = await update_computer_status(
+            computer_id,
+            ComputerStatus.STOPPING,
+            expected=ComputerStatus.STOPPING,
+            updated_before=observed,
+        )
+        if held is None:
+            logger.info(
+                "Computer %s moved on from the stop being corrected; leaving it",
+                computer_id,
+            )
+            return None
+        return held["updated_at"]
 
     async def _retain_machine_stop_claim(self, computer_id: str) -> bool:
         """Fence provider stop against a row another worker has recovered."""

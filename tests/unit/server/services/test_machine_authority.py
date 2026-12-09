@@ -855,16 +855,125 @@ class TestStartHeartbeatSpansTheRestart(_Base):
         assert isinstance(manager._release_start.await_args.kwargs["failure"], TimeoutError)
 
 
+def _correction_heartbeat(held):
+    """The exclusive stop heartbeat a correction takes, answering ``held``."""
+    entered: list[dict] = []
+
+    @asynccontextmanager
+    async def _heartbeat(computer_id, **kwargs):
+        entered.append({"computer_id": computer_id, **kwargs})
+        yield held
+
+    return patch(f"{_LIFECYCLE}.computer_stop_heartbeat", _heartbeat), entered
+
+
 class TestStopOwnershipFence(_Base):
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "held,age_s,reconciles",
+        [
+            (False, "past", False),
+            (True, "past", True),
+            (True, 10, True),
+            (None, "past", True),
+            (None, 10, False),
+            (None, 600, False),
+        ],
+        ids=[
+            "held-elsewhere",
+            "acquired",
+            "acquired-recent",
+            "redis-down",
+            "redis-down-recent",
+            "redis-down-mid-backup",
+        ],
+    )
+    async def test_a_correction_holds_the_row_as_its_live_stopper(
+        self, held, age_s, reconciles
+    ):
+        """A peer that saw no heartbeat may already be correcting: past its
+        hold it revokes every token keyed by the computer, so a second
+        correction beside it would revoke what a newer start minted. Whoever
+        holds the heartbeat corrects; Redis down leaves it to the stamp fence
+        and the claim's age, since the read that saw no heartbeat may have come
+        just before a real stopper set its own."""
+        from datetime import timedelta
+
+        from src.server.services.computer_manager import _lifecycle
+
+        if age_s == "past":
+            age_s = _lifecycle._STOPPING_CLAIM_LIVE_S + 1
+        manager = self._manager()
+        manager._reconcile_provider_stop = AsyncMock()
+        computer = _computer(shadowed=[], status="stopping")
+        computer["updated_at"] = datetime.now(timezone.utc) - timedelta(seconds=age_s)
+        heartbeat, entered = _correction_heartbeat(held)
+        with (
+            heartbeat,
+            patch(
+                f"{_LIFECYCLE}.computer_stop_heartbeat_present",
+                AsyncMock(return_value=False),
+            ),
+            patch(f"{_LIFECYCLE}.get_computer", AsyncMock(return_value=computer)),
+        ):
+            await manager._correct_stuck_stopping(_binding("ws-1"))
+
+        assert entered == [
+            {"computer_id": COMPUTER_ID, "max_hold_s": ANY, "exclusive": True}
+        ]
+        if reconciles:
+            manager._reconcile_provider_stop.assert_awaited_once()
+        else:
+            manager._reconcile_provider_stop.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_correction_ends_inside_its_heartbeats_hold(self):
+        """Past the hold the heartbeat lapses and a peer may correct and a
+        start mint tokens, so a correction still running then must already
+        have been stopped rather than go on to revoke them."""
+        from datetime import timedelta
+
+        manager = self._manager()
+        reached: list[str] = []
+
+        async def wedged(*_args, **_kwargs):
+            await asyncio.sleep(3600)
+            reached.append("revoked")
+
+        manager._reconcile_provider_stop = wedged
+        computer = _computer(shadowed=[], status="stopping")
+        computer["updated_at"] = datetime.now(timezone.utc) - timedelta(seconds=600)
+        heartbeat, entered = _correction_heartbeat(True)
+        with (
+            heartbeat,
+            patch(f"{_LIFECYCLE}._STOP_DEADLINE_S", 0.05),
+            patch(
+                f"{_LIFECYCLE}.computer_stop_heartbeat_present",
+                AsyncMock(return_value=False),
+            ),
+            patch(f"{_LIFECYCLE}.get_computer", AsyncMock(return_value=computer)),
+        ):
+            await asyncio.wait_for(
+                manager._correct_stuck_stopping(_binding("ws-1")), timeout=2
+            )
+
+        assert reached == []
+        assert entered[0]["max_hold_s"] > 0.05
+
     @pytest.mark.asyncio
     async def test_a_live_heartbeat_prevents_stopping_recovery(self):
         manager = self._manager()
         manager._settle_machine_stop = AsyncMock()
         manager._detached_runtime = MagicMock()
+        computer = _computer(shadowed=[], status="stopping")
+        computer["updated_at"] = datetime.now(timezone.utc)
 
-        with patch(
-            f"{_LIFECYCLE}.computer_stop_heartbeat_present",
-            AsyncMock(return_value=True),
+        with (
+            patch(
+                f"{_LIFECYCLE}.computer_stop_heartbeat_present",
+                AsyncMock(return_value=True),
+            ),
+            patch(f"{_LIFECYCLE}.get_computer", AsyncMock(return_value=computer)),
         ):
             await manager._correct_stuck_stopping(_binding("ws-1"))
 
@@ -872,17 +981,32 @@ class TestStopOwnershipFence(_Base):
         manager._settle_machine_stop.assert_not_awaited()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("age,reconciles", [(10, False), (181, True)])
+    @pytest.mark.parametrize(
+        "age,reconciles",
+        [(10, False), (181, False), ("lifetime", False), ("past", True)],
+    )
     async def test_redisless_recovery_uses_the_durable_claim_age(
         self, age, reconciles
     ):
+        """With Redis down a stop's claim is all there is to go on, and a stop
+        holds its row for its whole deadline and grace, a backup included: one
+        minutes into its backup is still live, and only one past that bound is
+        taken for abandoned."""
         from datetime import datetime, timedelta, timezone
 
+        from src.server.services.computer_manager import _lifecycle
+
+        age = {
+            "lifetime": _lifecycle._STOP_HEARTBEAT_MAX_S,
+            "past": _lifecycle._STOPPING_CLAIM_LIVE_S + 1,
+        }.get(age, age)
         manager = self._manager()
         manager._reconcile_provider_stop = AsyncMock()
         computer = _computer(shadowed=[], status="stopping")
         computer["updated_at"] = datetime.now(timezone.utc) - timedelta(seconds=age)
+        heartbeat, _entered = _correction_heartbeat(None)
         with (
+            heartbeat,
             patch(
                 f"{_LIFECYCLE}.computer_stop_heartbeat_present",
                 AsyncMock(return_value=None),
@@ -923,12 +1047,83 @@ class TestStopOwnershipFence(_Base):
         if settles:
             await manager._reconcile_provider_stop(_binding("ws-1"))
             manager._settle_machine_stop.assert_awaited_once_with(
-                COMPUTER_ID, "stopped"
+                COMPUTER_ID, "stopped", observed=None
             )
         else:
             with pytest.raises(RuntimeError, match="transient state"):
                 await manager._reconcile_provider_stop(_binding("ws-1"))
             manager._settle_machine_stop.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("state", ["stopped", "running"])
+    @pytest.mark.parametrize("peer", [True, False], ids=["newer-stop", "alone"])
+    async def test_a_correction_never_settles_a_newer_stop_on_the_same_sandbox(
+        self, state, peer
+    ):
+        """A peer corrects the abandoned stop, the machine runs again on the
+        same sandbox and a new stop claims it, all while this correction holds
+        its probe. The new stop is not this correction's to settle or revoke."""
+        from datetime import timedelta
+
+        manager = self._manager()
+        manager._revoke_computer_tokens = AsyncMock()
+        manager._revoke_livefs = AsyncMock()
+        observed_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+        row = _computer(shadowed=[], status="stopping")
+        row["updated_at"] = observed_at
+        writes = []
+
+        async def _status(computer_id, status, *, expected=None, **fence):
+            # The statement's guard: the expected status and, when given, a
+            # stamp no later than the fence.
+            if row["status"] not in ([expected] if isinstance(expected, str) else expected):
+                return None
+            before = fence.get("updated_before")
+            if before is not None and row["updated_at"] > before:
+                return None
+            writes.append(status)
+            row.update(status=status, updated_at=datetime.now(timezone.utc))
+            return dict(row)
+
+        async def _probe():
+            if peer:
+                # The peer's correction, a start, and a new stop's claim.
+                row.update(status="stopping", updated_at=datetime.now(timezone.utc))
+            return RuntimeState(state)
+
+        @asynccontextmanager
+        async def _runtime(*_args, **_kwargs):
+            yield SimpleNamespace(get_state=_probe)
+
+        manager._detached_runtime = _runtime
+        heartbeat, _entered = _correction_heartbeat(True)
+        with (
+            heartbeat,
+            patch(
+                f"{_LIFECYCLE}.computer_stop_heartbeat_present",
+                AsyncMock(return_value=False),
+            ),
+            patch(f"{_LIFECYCLE}.get_computer", AsyncMock(side_effect=lambda _: dict(row))),
+            patch(f"{_MACHINES}.update_computer_status", _status),
+            patch(f"{_LIFECYCLE}.update_computer_activity", AsyncMock()) as activity,
+        ):
+            await manager._correct_stuck_stopping(_binding("ws-1"))
+
+        if peer:
+            assert row["status"] == "stopping"
+            assert writes == []
+            manager._revoke_computer_tokens.assert_not_awaited()
+            manager._revoke_livefs.assert_not_awaited()
+            activity.assert_not_awaited()
+        elif state == "stopped":
+            # Revoked between the hold and the settle, while it read 'stopping'.
+            assert writes == ["stopping", "stopped"]
+            manager._revoke_computer_tokens.assert_awaited_once()
+            manager._revoke_livefs.assert_awaited_once()
+        else:
+            assert writes == ["running"]
+            manager._revoke_computer_tokens.assert_not_awaited()
+            activity.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_lost_postgres_fence_aborts_the_provider_stop(self):
@@ -1041,7 +1236,9 @@ class TestStopOnAMachineItsOwnerBrought(_Base):
 
         assert await manager._reconcile_provider_stop(_ssh_binding()) is True
 
-        manager._settle_machine_stop.assert_awaited_once_with(COMPUTER_ID, "stopped")
+        manager._settle_machine_stop.assert_awaited_once_with(
+            COMPUTER_ID, "stopped", observed=None
+        )
         manager._retire_session.assert_awaited_once()
         assert manager._retire_session.await_args.args[:2] == (COMPUTER_ID, session)
 
@@ -1056,7 +1253,9 @@ class TestStopOnAMachineItsOwnerBrought(_Base):
         with patch(f"{_LIFECYCLE}.update_computer_activity", AsyncMock()):
             assert await manager._reconcile_provider_stop(_ssh_binding()) is False
 
-        manager._settle_machine_stop.assert_awaited_once_with(COMPUTER_ID, "running")
+        manager._settle_machine_stop.assert_awaited_once_with(
+            COMPUTER_ID, "running", observed=None
+        )
 
     @pytest.mark.asyncio
     async def test_a_failure_that_is_not_the_machines_absence_is_not_swallowed(self):
@@ -1082,7 +1281,9 @@ class TestStopOnAMachineItsOwnerBrought(_Base):
 
         assert result == {"status": "stopped"}
         manager._backup_machine_files_to_db.assert_not_awaited()
-        manager._settle_machine_stop.assert_awaited_once_with(COMPUTER_ID, "stopped")
+        manager._settle_machine_stop.assert_awaited_once_with(
+            COMPUTER_ID, "stopped", observed=None
+        )
 
     @pytest.mark.asyncio
     async def test_a_recreatable_kind_keeps_reading_state_through_a_detached_runtime(
@@ -1104,7 +1305,9 @@ class TestStopOnAMachineItsOwnerBrought(_Base):
         assert await manager._reconcile_provider_stop(_binding("ws-1")) is False
 
         manager._owner_machine_state.assert_not_awaited()
-        manager._settle_machine_stop.assert_awaited_once_with(COMPUTER_ID, "stopped")
+        manager._settle_machine_stop.assert_awaited_once_with(
+            COMPUTER_ID, "stopped", observed=None
+        )
 
 
 class TestStopMirrorsEveryProjectOnTheMachine(_Base):

@@ -872,7 +872,9 @@ class TestStopWorkspace:
         if state == "unreachable":
             manager._settle_machine_stop.assert_not_awaited()
         else:
-            manager._settle_machine_stop.assert_awaited_once_with(_STUB_COMPUTER_ID, state)
+            manager._settle_machine_stop.assert_awaited_once_with(
+                _STUB_COMPUTER_ID, state, observed=None
+            )
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -3331,8 +3333,8 @@ class TestTheIdleSweepAndALaggingShadow:
 
 class TestReapStuckStopping:
     """A stop its worker never finished (a deploy, a crash) is settled by the
-    sweep, through the reconcile a start runs, once past a provider stop's
-    bound; nothing else would, for a machine no one starts or works on."""
+    sweep, through the reconcile a start runs, once past the sweep's age;
+    nothing else would, for a machine no one starts or works on."""
 
     def setup_method(self):
         WorkspaceManager.reset_instance()
@@ -3348,13 +3350,11 @@ class TestReapStuckStopping:
     async def test_settles_only_the_stops_past_the_bound_and_goes_on_past_a_failure(
         self, mock_computers
     ):
-        from src.server.services.path_lock_coordination import (
-            STOP_HEARTBEAT_UNAVAILABLE_RECOVERY_S,
-        )
+        from src.server.services.workspace_manager import STUCK_STOP_SWEEP_AFTER_S
 
         manager = WorkspaceManager.get_instance(config=_make_config())
         old = datetime.now(timezone.utc) - timedelta(
-            seconds=STOP_HEARTBEAT_UNAVAILABLE_RECOVERY_S + 1
+            seconds=STUCK_STOP_SWEEP_AFTER_S + 1
         )
         dark, stuck, fresh = (str(uuid.uuid4()) for _ in range(3))
         mock_computers.return_value = [

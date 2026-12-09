@@ -58,7 +58,6 @@ from src.server.services.account import refuse_machine_use
 from src.server.services.computer_manager._types import ComputerBinding
 from src.server.services.computer_usage.events import note_stop_phases
 from src.server.services.path_lock_coordination import (
-    STOP_HEARTBEAT_UNAVAILABLE_RECOVERY_S,
     computer_stop_heartbeat,
     computer_stop_heartbeat_present,
 )
@@ -97,9 +96,16 @@ _STOP_DEADLINE_S = _STOP_BACKUP_DEADLINE_S + 10 * 60
 # past it ignored its cancel, and its heartbeat lapses rather than hold the
 # row in 'stopping' for as long as it hangs.
 _STOP_HEARTBEAT_GRACE_S = 5 * 60
+_STOP_HEARTBEAT_MAX_S = _STOP_DEADLINE_S + _STOP_HEARTBEAT_GRACE_S
 # An archive moves the whole disk to the provider's storage and has no bound
 # of its own, so its heartbeat gets a generous ceiling rather than none.
 _ARCHIVE_HEARTBEAT_MAX_S = 60 * 60
+# How long a 'stopping' row may still have a live holder when Redis cannot say:
+# the longest heartbeat a stop or an archive holds, plus a minute for what
+# comes between the claim's stamp and the hold's start (the heartbeat's own
+# write, which waits out the client's timeout with Redis down) and for clock
+# skew between Postgres and this host.
+_STOPPING_CLAIM_LIVE_S = max(_STOP_HEARTBEAT_MAX_S, _ARCHIVE_HEARTBEAT_MAX_S) + 60
 
 
 class _MachineLeftRunning(Exception):
@@ -120,6 +126,14 @@ class _JoinedStartStopping(RuntimeError):
 class _JoinedStartStarting(RuntimeError):
     """The same-worker start a Phase 2 joiner waited on opened the gate while
     the row still read 'starting': its release gave up on a row lock."""
+
+
+def _stop_claim_recent(observed: datetime) -> bool:
+    """A stop claimed this recently may be live with no heartbeat this process
+    can see, so a correction leaves it while Redis cannot say."""
+    return datetime.now(timezone.utc) - observed < timedelta(
+        seconds=_STOPPING_CLAIM_LIVE_S
+    )
 
 
 class SessionLifecycleMixin:
@@ -678,9 +692,28 @@ class SessionLifecycleMixin:
         """A process can die mid-stop, so ask the provider before trusting the row.
 
         The correction is the same CAS from 'stopping' that a real stop settles
-        with, which is what keeps it from stomping a peer that has meanwhile
-        moved the machine itself."""
+        with, fenced too on the row's stamp from its own read, which is what
+        keeps it from stomping a peer that has meanwhile moved the machine,
+        even back to a new stop on the same sandbox. While it runs it holds the
+        stop heartbeat itself, so a peer defers to it as to a live stop rather
+        than correcting beside it and revoking tokens a newer start minted."""
         computer_id = binding.computer_id
+        # Read before the heartbeat: the settle fences on this stamp, so a stop
+        # claimed after it (on the same sandbox, after a peer's correction)
+        # is never settled or revoked on a check it was not part of.
+        computer = await get_computer(computer_id)
+        observed = computer.get("updated_at") if computer else None
+        if (
+            computer is None
+            or computer.get("status") != ComputerStatus.STOPPING
+            or computer.get("provider_ref") != binding.provider_ref
+            or not isinstance(observed, datetime)
+        ):
+            logger.info(
+                "Computer %s is no longer the stop to correct; leaving it",
+                computer_id,
+            )
+            return
         heartbeat = await computer_stop_heartbeat_present(computer_id)
         if heartbeat is True:
             logger.info(
@@ -688,20 +721,55 @@ class SessionLifecycleMixin:
                 "leaving the stopping row in place"
             )
             return
-        if heartbeat is None:
-            computer = await get_computer(computer_id)
-            updated_at = computer.get("updated_at") if computer else None
-            if not isinstance(updated_at, datetime) or (
-                datetime.now(timezone.utc) - updated_at
-                < timedelta(seconds=STOP_HEARTBEAT_UNAVAILABLE_RECOVERY_S)
-            ):
+        if heartbeat is None and _stop_claim_recent(observed):
+            logger.info(
+                "Computer %s has no readable stop heartbeat, but its durable "
+                "claim is still within a live stop's bound",
+                computer_id,
+            )
+            return
+        # Taken before the correction restamps the row: a peer that reads the
+        # new stamp then also sees this heartbeat and defers, and one that read
+        # the old stamp fails its own hold. With Redis down (None) the stamp
+        # fence and the claim's age are what stand.
+        async with computer_stop_heartbeat(
+            computer_id,
+            max_hold_s=_STOP_HEARTBEAT_MAX_S,
+            exclusive=True,
+        ) as held:
+            if held is False:
                 logger.info(
-                    "Computer %s has no readable stop heartbeat, but its durable "
-                    "claim is still within the provider stop bound",
+                    "Computer %s is being stopped or corrected elsewhere; "
+                    "leaving the stopping row to it",
                     computer_id,
                 )
                 return
-        await self._reconcile_provider_stop(binding)
+            # The read above may have come just before a real stopper set its
+            # heartbeat, which this failed write cannot see, and that stopper's
+            # provider still says running until its stop lands.
+            if held is None and _stop_claim_recent(observed):
+                logger.info(
+                    "Computer %s's stop heartbeat could not be taken, and its "
+                    "durable claim is still within a live stop's bound",
+                    computer_id,
+                )
+                return
+            # Inside the heartbeat's hold, as a real stop is: the heartbeat
+            # stops renewing past that hold, and a correction still running
+            # then could revoke tokens a start after a peer's correction minted.
+            deadline = asyncio.timeout(_STOP_DEADLINE_S)
+            try:
+                async with deadline:
+                    await self._reconcile_provider_stop(binding, observed=observed)
+            except TimeoutError:
+                if not deadline.expired():
+                    raise
+                logger.warning(
+                    "Computer %s's stop correction outran its %.0fs bound; "
+                    "leaving the stopping row to the next one",
+                    computer_id,
+                    _STOP_DEADLINE_S,
+                )
 
     async def reconcile_stopping_computer(
         self, computer_id: str
@@ -755,7 +823,14 @@ class SessionLifecycleMixin:
         finally:
             await provider.close()
 
-    async def _settle_unanswered_stop(self, computer_id: str) -> None:
+    async def _settle_unanswered_stop(
+        self, computer_id: str, *, observed: datetime | None = None
+    ) -> None:
+        if observed is not None:
+            # A correction retires the session only on the stop it probed.
+            observed = await self._hold_observed_stop(computer_id, observed)
+            if observed is None:
+                return
         logger.warning(
             f"Computer {computer_id} is on its owner's machine, which the stop "
             "could not reach; settling its stop without it"
@@ -765,25 +840,32 @@ class SessionLifecycleMixin:
         await self._retire_stuck_session(
             computer_id, reason="the stop could not reach its machine"
         )
-        await self._settle_machine_stop(computer_id, ComputerStatus.STOPPED)
+        await self._settle_machine_stop(
+            computer_id, ComputerStatus.STOPPED, observed=observed
+        )
 
-    async def _reconcile_provider_stop(self, binding: ComputerBinding) -> bool:
+    async def _reconcile_provider_stop(
+        self, binding: ComputerBinding, *, observed: datetime | None = None
+    ) -> bool:
         """Keep a failed stop retryable without guessing whether the provider stopped.
 
         True when the machine is its owner's and could not be reached, which
-        settles the stop rather than leaving it to be retried.
+        settles the stop rather than leaving it to be retried. observed is the
+        stopping row's stamp a correction decided on (``_settle_machine_stop``).
         """
         computer_id = binding.computer_id
         sandbox_id = binding.provider_ref
         if not sandbox_id:
             # Nothing to probe: the stop had no sandbox to take down, so the
             # row is settled to 'stopped' and a start rebuilds from scratch.
-            await self._settle_machine_stop(computer_id, ComputerStatus.STOPPED)
+            await self._settle_machine_stop(
+                computer_id, ComputerStatus.STOPPED, observed=observed
+            )
             return False
         if not binding.provider.recreatable:
             actual_state = await self._owner_machine_state(binding)
             if actual_state is None:
-                await self._settle_unanswered_stop(computer_id)
+                await self._settle_unanswered_stop(computer_id, observed=observed)
                 return True
         else:
             try:
@@ -794,7 +876,9 @@ class SessionLifecycleMixin:
                     f"Sandbox {sandbox_id} is gone for computer {computer_id} during "
                     f"stopping-state recovery ({e}); settling the row to 'stopped'"
                 )
-                await self._settle_machine_stop(computer_id, ComputerStatus.STOPPED)
+                await self._settle_machine_stop(
+                    computer_id, ComputerStatus.STOPPED, observed=observed
+                )
                 return False
 
         state = actual_state.value
@@ -809,12 +893,16 @@ class SessionLifecycleMixin:
         # so a row left 'stopping' would refuse that start forever. An archive
         # in progress only ends down, and one has been seen to run for days.
         if state in ("stopped", "archived", "archiving", "error"):
-            await self._settle_machine_stop(computer_id, ComputerStatus.STOPPED)
+            await self._settle_machine_stop(
+                computer_id, ComputerStatus.STOPPED, observed=observed
+            )
         elif state == "running":
-            await self._settle_machine_stop(computer_id, ComputerStatus.RUNNING)
-            # The idle sweep reads this stamp, and a just-corrected machine must
-            # not look like it has been idle for the whole stuck window.
-            await update_computer_activity(computer_id)
+            if await self._settle_machine_stop(
+                computer_id, ComputerStatus.RUNNING, observed=observed
+            ):
+                # The idle sweep reads this stamp, and a just-corrected machine
+                # must not look like it has been idle for the whole stuck window.
+                await update_computer_activity(computer_id)
         else:
             raise RuntimeError(
                 f"Workspace {binding.workspace_id} sandbox is in transient "
@@ -2077,7 +2165,7 @@ class SessionLifecycleMixin:
             # orphan schemas.
             self._cancel_mcp_discovery(computer_id)
             async with computer_stop_heartbeat(
-                computer_id, max_hold_s=_STOP_DEADLINE_S + _STOP_HEARTBEAT_GRACE_S
+                computer_id, max_hold_s=_STOP_HEARTBEAT_MAX_S
             ):
                 try:
                     async with asyncio.timeout(_STOP_DEADLINE_S):
