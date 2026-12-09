@@ -3,14 +3,19 @@
    rather than reading through the padding and the status bar under it. The
    rows above the composer stay over the transcript. Its height and the
    scrollbar gutter it leaves are measured by ComposerGround. Drawn under the
-   stack, inside the wrapper's own layer (z-10), and never takes the pointer. */
+   stack, inside the wrapper's own layer (z-10), and never takes the pointer.
+
+   Its top sits one corner radius below the card's edge: the card's rounded
+   corners would otherwise show the ground as dark squares over whatever
+   scrolls under them. Beside the card that strip is the page's own fill
+   anyway, so only the corners change. */
 .composer-home::before {
   content: '';
   position: absolute;
   left: 0;
   right: var(--composer-ground-gutter, 0px);
   bottom: 0;
-  height: var(--composer-ground-h, 0px);
+  height: max(0px, calc(var(--composer-ground-h, 0px) - var(--cs-composer-radius, 16px)));
   background-color: var(--color-bg-page);
   pointer-events: none;
   z-index: -1;
