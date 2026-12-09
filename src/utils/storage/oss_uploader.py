@@ -304,6 +304,24 @@ def get_bytes(key: str) -> bytes | None:
         return None
 
 
+def copy_object(src: str, dst: str, size: int) -> bool:
+    """Copy ``src`` to ``dst`` inside the bucket, no bytes passing through
+    here. One request, which OSS takes up to 1 GB: every object here came
+    through the relay, whose ceiling is under that. Blocking; callers run it
+    in a thread."""
+    try:
+        get_oss_client().copy_object(oss.CopyObjectRequest(
+            bucket=OSSConfig.BUCKET_NAME,
+            key=full_key(dst),
+            source_bucket=OSSConfig.BUCKET_NAME,
+            source_key=full_key(src),
+        ))
+        return True
+    except Exception:
+        logger.exception(f"OSS copy failed for {src} to {dst}")
+        return False
+
+
 def does_object_exist(key: str) -> bool:
     """Check if an object exists in the OSS bucket.
 
