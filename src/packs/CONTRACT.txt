@@ -872,6 +872,7 @@ harness.core.sandbox.browser_runtime.protocol.release_commands
 harness.core.sandbox.browser_runtime.protocol.state_file
 harness.core.sandbox.browser_runtime.protocol.toolset_seen
 harness.core.sandbox.browser_runtime.protocol.typed_address
+harness.core.sandbox.browser_runtime.protocol.valid_tab
 harness.core.sandbox.browser_runtime.protocol.write_record
 harness.core.sandbox.browser_runtime.protocol.write_state
 harness.core.sandbox.jobs.protocol: module

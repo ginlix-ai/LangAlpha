@@ -232,6 +232,8 @@ class BrowserNavigateRequest(BaseModel):
     action: NavigateAction
     # What the person typed, for ``open``; read as an address bar reads it.
     url: str | None = Field(default=None, max_length=protocol.MAX_ADDRESS_LENGTH)
+    # The tab ``show_tab`` and ``close_tab`` act on, as the stream's tab list names it.
+    tab: str | None = Field(default=None, pattern=protocol.TAB_PATTERN)
 
 
 class BrowserNavigateResponse(BaseModel):
@@ -246,7 +248,8 @@ async def navigate_browser(
     x_user_id: CurrentUserId,
     body: BrowserNavigateRequest,
 ) -> BrowserNavigateResponse:
-    """Take the page to an address, or back or forward, for the viewer holding it.
+    """Take the page to an address, back or forward, or show or close a tab, for
+    the viewer holding it.
 
     Only a viewer's own live hold lets it through, as the page is the agent's
     otherwise. A stopped computer is not started for it.
@@ -256,7 +259,7 @@ async def navigate_browser(
     except _NoBrowser:
         return BrowserNavigateResponse(done=False, reason="not_running")
     reason = await browser_navigate(
-        sandbox, holder=body.holder, action=body.action, address=body.url
+        sandbox, holder=body.holder, action=body.action, address=body.url, tab=body.tab
     )
     return BrowserNavigateResponse(done=reason is None, reason=reason)
 

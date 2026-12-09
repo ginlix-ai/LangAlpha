@@ -183,7 +183,8 @@ def serve() -> int:
             return
         up_writer.write(asked.stream_head())
         if asked.paced:
-            await pacing.relay(reader, writer, up_reader, up_writer)
+            # The tabs closed for room, which the video hub says as well.
+            await pacing.relay(reader, writer, up_reader, up_writer, lambda: {"closedForRoom": tabs.closed_for_room()})
             return
         await asyncio.gather(daemon.pipe(reader, up_writer), daemon.pipe(up_reader, writer))
 

@@ -284,9 +284,17 @@ def _coordinate(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= _MAX_COORDINATE
 
 #: Where the person holding the page can take it from the panel: to an address,
-#: back or forward through the tab's history, or to itself again.
-NavigateAction = Literal["open", "back", "forward", "reload"]
+#: back or forward through the tab's history, or to itself again; or which tab
+#: the browser shows, and which it closes, from the panel's tab list.
+NavigateAction = Literal["open", "back", "forward", "reload", "show_tab", "close_tab"]
 NAVIGATE_ACTIONS: tuple[NavigateAction, ...] = get_args(NavigateAction)
+#: The actions that name a tab, by its DevTools target id.
+TAB_ACTIONS: tuple[NavigateAction, ...] = ("show_tab", "close_tab")
+TAB_PATTERN = r"^[A-Za-z0-9]{1,64}$"
+
+
+def valid_tab(tab: object) -> bool:
+    return isinstance(tab, str) and re.fullmatch(TAB_PATTERN, tab) is not None
 #: Why a navigation did nothing: the viewer no longer holds the page, no
 #: browser is open, the address is not a web page's, or the engine failed.
 NavigateRefusal = Literal["not_held", "not_running", "bad_address", "failed"]
