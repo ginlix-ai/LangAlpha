@@ -36,6 +36,9 @@ export interface ComputerSsh {
    *  held machine (`heldStopped`), whose status stays stopped whether or not
    *  its tunnel is up, reads this for whether it can be reached. */
   tunnel_connected: boolean | null;
+  /** Why the machine is or isn't reachable, as its helper last told the
+   *  server; null when nothing is known, and absent from an older server. */
+  health?: ComputerSshHealth | null;
   /** The tunnel is down because its machine paired again, as with another account or server. Reconnecting brings it back. */
   paired_elsewhere?: boolean;
   /** Answered by the app's helper (remote control of a Mac) rather than the machine's own sshd. */
@@ -56,6 +59,47 @@ export interface ComputerSsh {
    *  server words it: that it cannot carry a restriction the service asks of
    *  it. Null when there is nothing to say, and from an older server. */
   key_line_note?: string | null;
+}
+
+/**
+ * Why a machine the user brings is or isn't reachable. `silent` is the
+ * server's own reading of a tunnel that went quiet without a word; every other
+ * reason is what the helper said (or reported over HTTPS when its tunnel
+ * could not come up). Kept plain on the wire: a reason this build does not
+ * know leaves the plain connected or disconnected.
+ */
+export type HealthReason =
+  | 'connected'
+  | 'asleep'
+  | 'shut_down'
+  | 'stopped'
+  | 'updating'
+  | 'removed'
+  | 'blocked'
+  | 'failing'
+  | 'silent';
+
+export interface ComputerSshHealth {
+  /** A word this build does not know is kept as sent. */
+  reason: HealthReason | (string & {});
+  /** When the machine entered this state, where known. */
+  since: string | null;
+  /** The reason's facts: for `connected` the transport and the last run's
+   *  outcome, for `blocked` and `failing` the helper's report with its checks. */
+  detail: Record<string, unknown>;
+  helper_version: string | null;
+  /** Unclean ends of the helper in the last 24 hours. */
+  crashes_24h: number;
+  /** When the helper last sent a failure report. */
+  reported_at: string | null;
+}
+
+/** One of the helper's checks, as `langalpha-helper doctor` runs them. */
+export interface HelperCheck {
+  name: string;
+  ok: boolean;
+  /** A fixed kind, never free text; null when the check passed. */
+  failure: string | null;
 }
 
 export interface Computer {

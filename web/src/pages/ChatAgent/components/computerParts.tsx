@@ -33,7 +33,7 @@ import { ArtFrame } from './machineArt/ArtFrame';
 import { MachineArt } from './machineArt/MachineArt';
 import { machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
 import { railOrdinal } from './computerRailState';
-import { ConnectionNote } from './connectionNote';
+import { ConnectionNotes, HelperCrashNote } from './connectionNote';
 import { startFailureView } from './startFailure';
 import type { SheetAction } from '@/components/modelAccess/tokenTarget';
 
@@ -239,11 +239,13 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId }: Com
       </p>,
     );
   }
-  if (!details) return <>{notes[0]}</>;
+  // A helper that keeps restarting, while connected: the card's slot holds it
+  // only when nothing more pressing is said there.
+  if (!details) return <>{notes[0] ?? <HelperCrashNote computer={computer} className="computer-card-note" />}</>;
   return (
     <>
       {notes}
-      <ConnectionNote computer={computer} className="computer-card-note" />
+      <ConnectionNotes computer={computer} className="computer-card-note" />
       {/* The server's own sentence: the machine cannot hold our key to what
           the service asks of it. */}
       {computer.ssh?.key_line_note && (

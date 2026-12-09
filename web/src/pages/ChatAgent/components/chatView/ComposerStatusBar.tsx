@@ -18,7 +18,7 @@ import { useThreadUsage } from '../../hooks/useThreadUsage';
 import { computerIdentity } from '../ComputerBadge';
 import { ComputerStatusIndicator } from '../computerStatusUi';
 import { PowerButton, StartFailureAction, StartFailureNote } from '../computerParts';
-import { ConnectionNote } from '../connectionNote';
+import { ConnectionNotes } from '../connectionNote';
 import { startFailureView } from '../startFailure';
 import { denialMessage } from '../../utils/denialMessage';
 import '../computerCards.css';
@@ -146,7 +146,7 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
             {shown?.failure ? (
               <StartFailureNote failure={shown.failure} computer={computer} stale={shown.stale} className="mt-2" />
             ) : statusIsConnection(computer) ? (
-              <ConnectionNote computer={computer} className="mt-2" />
+              <ConnectionNotes computer={computer} className="mt-2" />
             ) : (
               <p className="mt-2 text-(--color-text-tertiary)">{t('chat.statusBar.computerNote')}</p>
             )}

@@ -32,18 +32,18 @@ describe('computerStatusUi: one status, worded by kind', () => {
     ['ssh', 'error', 'Error', 'icon'],
     ['local', 'running', 'Running', 'dot'],
   ] as const)('%s %s reads %s, drawn %s', (kind, status, words, shape) => {
-    const ui = computerStatusUi({ kind, status, provider_ref: 'ref' });
+    const ui = computerStatusUi({ kind, status, provider_ref: 'ref', ssh: null });
     expect(ui.fallback).toBe(words);
     expect(ui.shape).toBe(shape);
   });
 
   it('words a first build as preparing for a hosted machine and setting up for one the user brings', () => {
-    expect(computerStatusUi({ kind: 'daytona', status: 'starting', provider_ref: null }).fallback).toBe('Preparing');
-    expect(computerStatusUi({ kind: 'ssh', status: 'starting', provider_ref: null }).fallback).toBe('Setting up');
+    expect(computerStatusUi({ kind: 'daytona', status: 'starting', provider_ref: null, ssh: null }).fallback).toBe('Preparing');
+    expect(computerStatusUi({ kind: 'ssh', status: 'starting', provider_ref: null, ssh: null }).fallback).toBe('Setting up');
   });
 
   it('reads a status this build does not know as moving, whatever the kind', () => {
-    expect(computerStatusUi({ kind: 'ssh', status: 'resizing', provider_ref: 'ref' }).shape).toBe('live');
+    expect(computerStatusUi({ kind: 'ssh', status: 'resizing', provider_ref: 'ref', ssh: null }).shape).toBe('live');
     expect(computerStatusUi(null).shape).toBe('live');
   });
 });

@@ -843,6 +843,81 @@
       "unreadable": "Couldn't be read in the sandbox. Check its permissions.",
       "failed": "Didn't upload. The next backup retries."
     },
+    "health": {
+      "lead": {
+        "asleep": "Asleep.",
+        "shut_down": "Shut down.",
+        "stopped": "Went offline.",
+        "silent": "No word from it.",
+        "updating": "Updating its helper.",
+        "removed": "Helper removed.",
+        "blocked": "Blocked.",
+        "failing": "Can't connect."
+      },
+      "leadAt": {
+        "asleep": "Asleep since {{time}}.",
+        "shut_down": "Shut down at {{time}}.",
+        "stopped": "Went offline at {{time}}.",
+        "silent": "No word since {{time}}."
+      },
+      "detail": {
+        "asleep": "It reconnects when it wakes.",
+        "shut_down": "It reconnects once it's turned on.",
+        "stopped": "Its helper stopped. It reconnects once the helper runs again.",
+        "silent": "It may be off or offline. If it's on, run {{command}} status there.",
+        "updating": "It reconnects once the update finishes.",
+        "removed": "Its helper was removed, so it can't connect.",
+        "blocked": "It can't reach the connection server, which the network may block. Run {{command}} doctor there.",
+        "failing": "Its helper says {{why}}. Run {{command}} doctor there.",
+        "failingError": "Its last try failed ({{error}}). Run {{command}} doctor there.",
+        "failingNoWhy": "Run {{command}} doctor there to see why."
+      },
+      "crashed_one": "Its helper stopped unexpectedly {{count}} time today and restarted.",
+      "crashed_other": "Its helper stopped unexpectedly {{count}} times today and restarted.",
+      "label": {
+        "asleep": "Asleep",
+        "shut_down": "Shut down",
+        "stopped": "Helper stopped",
+        "updating": "Updating",
+        "removed": "Helper removed",
+        "blocked": "Blocked",
+        "failing": "Can't connect",
+        "silent": "Offline"
+      },
+      "check": {
+        "dns_gateway": "Connection server's address",
+        "tcp_gateway": "Connection server",
+        "https_api": "{{brand}}'s server",
+        "gateway_host_key": "Connection server's key",
+        "clock": "Clock",
+        "service": "Helper service",
+        "sftp": "File transfer",
+        "xvfb": "Screen for the browser"
+      },
+      "failure": {
+        "timed_out": "Timed out",
+        "refused": "Refused",
+        "reset": "Connection reset",
+        "dns": "Name doesn't resolve",
+        "tls": "Secure connection failed",
+        "http": "Answered with HTTP {{status}}",
+        "mismatch": "Doesn't match the pairing",
+        "missing": "Not installed",
+        "skew": "Off from the server's time",
+        "error": "Failed"
+      },
+      "why": {
+        "dns_gateway": "the connection server's address doesn't resolve",
+        "tcp_gateway": "the connection server can't be reached",
+        "https_api": "{{brand}}'s server can't be reached",
+        "gateway_host_key": "the connection server's key doesn't match the pairing",
+        "clock": "its clock is off",
+        "service": "the helper's service isn't set up",
+        "sftp": "it has no SFTP server",
+        "xvfb": "it has no screen for the browser",
+        "other": "the {{check}} check failed ({{failure}})"
+      }
+    },
     "connection": {
       "connected": "Connected.",
       "connecting": "Connecting.",

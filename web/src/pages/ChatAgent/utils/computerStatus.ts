@@ -21,13 +21,14 @@ import type { useTranslation } from 'react-i18next';
 import type { Computer, ComputerStatus } from '@/types/api';
 
 import { providerConnects, providerManagesSpec } from '../components/providerUi';
+import { AWAY, awayFromHealth, type ShownAway } from './computerHealth';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
 /** How a status is drawn. `live` is the only one that animates. */
 type Shape = 'live' | 'dot' | 'hollow' | 'icon';
 
-interface ComputerStatusUi {
+export interface ComputerStatusUi {
   labelKey: string;
   /** English default, so a missing translation still reads as words. */
   fallback: string;
@@ -131,8 +132,12 @@ export const OWN_MACHINE_STATUS_UI: Record<ComputerStatus, ComputerStatusUi> = {
   deleted: COMPUTER_STATUS_UI.deleted,
 };
 
-/** What a computer's status is read with: the kind picks the words, and `provider_ref` tells a first build apart. */
-export type StatusSubject = Pick<Computer, 'kind' | 'status' | 'provider_ref'>;
+/**
+ * What a computer's status is read with: the kind picks the words,
+ * `provider_ref` tells a first build apart, and on a machine the user brings
+ * `ssh` and `start_failure` say why it is disconnected.
+ */
+export type StatusSubject = Pick<Computer, 'kind' | 'status' | 'provider_ref' | 'ssh' | 'start_failure'>;
 
 /**
  * Whether this computer's status is its connection: a machine the user
@@ -179,6 +184,64 @@ export function connectionLineShows(computer: Pick<Computer, 'kind' | 'status'> 
     && ['running', 'stopped', 'starting', 'stopping'].includes(computer.status);
 }
 
+/** Where a machine's connection is, as its line words it. */
+export type ConnectionPhase = 'up' | 'down' | 'connecting' | 'disconnecting';
+
+export const CONNECTION_PHASES: readonly ConnectionPhase[] = ['up', 'down', 'connecting', 'disconnecting'];
+
+/** The statuses a connection line shows (`connectionLineShows`), each as its phase. */
+const PHASE_OF: Record<'running' | 'stopped' | 'starting' | 'stopping', ConnectionPhase> = {
+  running: 'up',
+  stopped: 'down',
+  starting: 'connecting',
+  stopping: 'disconnecting',
+};
+
+/** How a machine the user brings is reached, which decides what brings it back. */
+export type OwnMachineWay = 'remoteControl' | 'tunnel' | 'direct';
+
+/** More unclean ends than this in a day is worth saying; one or two is a reboot. */
+const CRASHES_SHOWN_ABOVE = 3;
+
+/** One reading of a machine whose status is its connection, for every surface that shows it. */
+export interface OwnConnection {
+  /** The phase its connection line reads as; null where no line shows (preparing, an error, held stopped). */
+  phase: ConnectionPhase | null;
+  way: OwnMachineWay;
+  /** Paired again elsewhere, as with another account or server: its own words and fix. */
+  elsewhere: boolean;
+  /** Why it is disconnected, as its helper said; null where its status says it all. */
+  away: ShownAway | null;
+  /** Since when it is down: when its helper said so, else when it disconnected. */
+  since: string | null;
+  /**
+   * How many times its helper stopped unexpectedly today, once that is worth
+   * saying, while connected; null otherwise. Not a state of its connection,
+   * since the helper restarts each time, so it is said in a note of its own.
+   */
+  crashes: number | null;
+}
+
+/** How a machine whose status is its connection stands, or null for any other machine. */
+export function ownConnection(
+  computer: Pick<Computer, 'kind' | 'status' | 'ssh' | 'start_failure' | 'stopped_at'>,
+): OwnConnection | null {
+  if (!statusIsConnection(computer)) return null;
+  const { ssh } = computer;
+  const phase = connectionLineShows(computer) ? PHASE_OF[computer.status as keyof typeof PHASE_OF] : null;
+  const elsewhere = !!ssh?.paired_elsewhere;
+  const away = phase === 'down' && !elsewhere ? awayFromHealth(ssh?.health) : null;
+  const count = ssh?.health?.crashes_24h ?? 0;
+  return {
+    phase,
+    way: ssh?.helper ? 'remoteControl' : ssh?.tunnel ? 'tunnel' : 'direct',
+    elsewhere,
+    away,
+    since: phase === 'down' ? away?.since || computer.stopped_at || null : null,
+    crashes: computer.status === 'running' && !elsewhere && count > CRASHES_SHOWN_ABOVE ? count : null,
+  };
+}
+
 /** The table a kind's statuses are worded from. */
 export function statusTableFor(computer: Pick<Computer, 'kind'>): Record<ComputerStatus, ComputerStatusUi> {
   return statusIsConnection(computer) ? OWN_MACHINE_STATUS_UI : COMPUTER_STATUS_UI;
@@ -197,11 +260,15 @@ function isKnownStatus(status: string): status is ComputerStatus {
 
 /**
  * How a computer's state is drawn and worded: its first build as one state,
- * else its status in its kind's words. No computer reads as moving.
+ * else its status in its kind's words, and a disconnected machine whose
+ * helper said why as that reason ("Asleep" in place of "Disconnected").
+ * No computer reads as moving.
  */
 export function computerStatusUi(computer: StatusSubject | null | undefined): ComputerStatusUi {
   if (!computer) return UNKNOWN;
   if (isComputerPreparing(computer)) return statusIsConnection(computer) ? OWN_MACHINE_STATUS_UI.creating : PREPARING_UI;
+  const away = ownConnection(computer)?.away;
+  if (away) return AWAY[away.reason].badge;
   return isKnownStatus(computer.status) ? statusTableFor(computer)[computer.status] : UNKNOWN;
 }
 
