@@ -77,6 +77,13 @@ def check(path: str) -> None:
             raise _invalid("A name cannot hold control characters")
 
 
+def check_under(top: str, below: int, deeper: int) -> None:
+    """Raise ``invalid_path`` unless a folder at ``top`` keeps the limits
+    with ``below`` more bytes and ``deeper`` more levels under it."""
+    if path_bytes(top) + below > MAX_PATH_BYTES or path_depth(top) + deeper > MAX_DEPTH:
+        raise _invalid("A path under the folder would grow past the limit")
+
+
 def normalize(path: str, *, root: bool = False) -> str:
     """``path`` NFC-normalised, with a leading or trailing slash dropped.
     ``root`` admits ``''``, the space's top folder, for the calls that read

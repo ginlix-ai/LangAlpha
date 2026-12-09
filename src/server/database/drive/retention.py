@@ -40,14 +40,18 @@ async def opening(tx: Tx) -> int | None:
     return (await counts(tx))["live"]
 
 
-async def settle(tx: Tx, live_before: int | None, *, allowance: bool = True) -> dict[str, int]:
+async def settle(
+    tx: Tx, live_before: int | None, *, allowance: bool = True, freed: int = 0
+) -> dict[str, int]:
     """Before commit: refuse a change that took counted bytes past the
     allowance (one that adds nothing passes, over the allowance or not).
     ``allowance`` False for upkeep (``writes.upkeep``), which adds nothing.
-    The space's counts, for the trash's bound that follows."""
+    ``freed``: bytes the same change took out of spaces on this one's
+    allowance, which are room here. The space's counts, for the trash's
+    bound that follows."""
     cap = tx.limits.max_space_bytes
     seen = await counts(tx)
-    over = cap is not None and seen["live"] > cap
+    over = cap is not None and seen["live"] > cap + freed
     if allowance and over and (live_before is None or seen["live"] > live_before):
         raise over_quota()
     return seen

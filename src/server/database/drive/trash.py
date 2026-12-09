@@ -21,14 +21,11 @@ from src.server.database.drive.keys import (
     split_path,
 )
 from src.server.database.drive.records import (
-    ENTRY_COLUMNS,
-    ENTRY_FROM,
     EXPIRED_SQL,
     TOMBSTONE_HOURS,
     Actor,
     DriveError,
     Entry,
-    entry_from_row,
 )
 
 if TYPE_CHECKING:
@@ -133,19 +130,14 @@ async def restore(tx: Tx, trash_id: str) -> list[Entry]:
         target, n = wanted, 0
         while path_bytes(target) + below > MAX_PATH_BYTES or await tx.live(target) is not None:
             n += 1
-            if n > 1000:
+            if n > NAMES_TRIED:
                 raise DriveError("exists", f"No free name beside {wanted}")
             target = beside(wanted, n, folder=top["kind"] == "folder", below=below)
         ids = [m["entry_id"] for m in members]
         await tx.relocate(top["entry_id"], old, target, revive=ids)
         if top["kind"] == "folder" and target != old:
             landed[path_key(old)] = target
-    restored = await tx.all(
-        f"SELECT {ENTRY_COLUMNS} FROM {ENTRY_FROM}"
-        " WHERE e.entry_id = ANY(%(ids)s::uuid[]) ORDER BY e.path",
-        {"ids": [r["entry_id"] for r in rows]},
-    )
-    return [entry_from_row(r) for r in restored]
+    return await tx.entries([r["entry_id"] for r in rows])
 
 
 async def purge(
@@ -192,6 +184,10 @@ async def purge(
     await tx.seq()
     await retention.release(tx, [r["sha256"] for r in shas])
     return gone["n"]
+
+
+#: Numbered names tried beside a taken one before giving up.
+NAMES_TRIED = 1000
 
 
 def _cut(text: str, budget: int) -> str:

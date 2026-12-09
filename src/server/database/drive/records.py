@@ -474,7 +474,7 @@ class Limits:
 
 
 #: ``Actor`` fields and the ``drive_versions`` columns that hold them.
-_ACTOR_COLUMNS = {
+ACTOR_COLUMNS = {
     "kind": "actor_kind",
     "user_id": "actor_user_id",
     "via": "via",
@@ -485,7 +485,7 @@ _ACTOR_COLUMNS = {
     "computer_id": "computer_id",
     "sitting": "sitting",
 }
-_BY = ", ".join(f"v.{col} AS by_{name}" for name, col in _ACTOR_COLUMNS.items())
+_BY = ", ".join(f"v.{col} AS by_{name}" for name, col in ACTOR_COLUMNS.items())
 
 #: Columns named as ``Entry``'s fields; what the head holds and who wrote it
 #: come from the head version.
@@ -518,13 +518,13 @@ EVENT_COLUMNS = (
     " v.status_after, v.tickers_before, v.tickers_after, v.final_seq, v.cleared, "
     + ", ".join(
         "NULL AS by_sitting" if name == "sitting" else f"v.{col} AS by_{name}"
-        for name, col in _ACTOR_COLUMNS.items()
+        for name, col in ACTOR_COLUMNS.items()
     )
 )
 
 
 def _actor(row: dict[str, Any]) -> Actor | None:
-    by = {name: row.pop(f"by_{name}") for name in _ACTOR_COLUMNS}
+    by = {name: row.pop(f"by_{name}") for name in ACTOR_COLUMNS}
     return Actor(**by) if by["kind"] is not None else None
 
 
