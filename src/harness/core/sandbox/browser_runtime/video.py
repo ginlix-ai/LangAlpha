@@ -56,6 +56,8 @@ _VIEWER_LIMIT = 64 * 1024
 _BACKLOG = 2 * 1024 * 1024
 # A window can move or resize without its page hearing of it.
 _WINDOW_POLL_S = 1.0
+# How long a tab a page opened may stay on no page before it is not taken as shown.
+_OPENING_MAX_S = 15.0
 # How long the shown tab may go unplaced on the screen (its window moving or
 # resizing, a call that failed) before its viewers are sent to the frames: a
 # page that never fills its window, as a device the agent emulates, never is.
@@ -170,9 +172,6 @@ class _Tab:
     # Raised whenever the tab shows or opens, so the one shown last is the
     # highest among those visible.
     order: int = 0
-    # Where it sits among the tabs, which is where it opened: a list in the
-    # order shown would move the tab under the person's pointer at each switch.
-    place: int = 0
     # Raised at every report of its page, which a window that resizes and
     # comes back to the same size makes too.
     reports: int = 0
@@ -365,6 +364,8 @@ class _Hub:
             tab = self._opened(params.get("targetInfo"))
             if tab is not None:
                 self._spawn(self._attach(tab))
+                if tab.opening:
+                    self._spawn(self._give_up_opening(tab))
         elif method == "Target.targetDestroyed":
             if self.tabs.pop(str(params.get("targetId")), None) is not None:
                 self._reshow()
@@ -393,7 +394,7 @@ class _Hub:
         if target is None or target in self.tabs:
             return None
         self.order += 1
-        tab = _Tab(target, str(info.get("url") or ""), str(info.get("title") or ""), order=self.order, place=self.order, opening=self.looked)  # type: ignore[union-attr]
+        tab = _Tab(target, str(info.get("url") or ""), str(info.get("title") or ""), order=self.order, opening=self.looked)  # type: ignore[union-attr]
         self.tabs[target] = tab
         return tab
 
@@ -406,10 +407,10 @@ class _Hub:
             return
         moved = url != tab.url
         tab.url, tab.title = url, title
-        if tab.target == self.shown and not tab.opening:
-            if moved:
-                self._tell({"type": "url", "url": url})
-            self._say_tabs()
+        if moved and tab.target == self.shown and not tab.opening:
+            self._tell({"type": "url", "url": url})
+        # Every tab's title is in the list, a tab out of sight's too.
+        self._say_tabs()
 
     async def _attach(self, tab: _Tab) -> None:
         """Hear *tab* show, hide and change size, from a world its page cannot reach."""
@@ -465,6 +466,13 @@ class _Hub:
         tab.opening = False
         self._reshow()
 
+    async def _give_up_opening(self, tab: _Tab) -> None:
+        """A tab whose page never commits (a link to a download, or to a
+        page that sends nothing) is opening no longer once it has had as long
+        as a far site takes, so it is neither shown nor spinning for good."""
+        await asyncio.sleep(_OPENING_MAX_S)
+        self._stop_opening(tab)
+
     def _stop_opening(self, tab: _Tab) -> None:
         if tab.opening:
             tab.opening = False
@@ -507,10 +515,12 @@ class _Hub:
                     "active": tab.target == self.shown,
                     "loading": tab.loading or tab.opening,
                 }
-                for tab in sorted(self.tabs.values(), key=lambda tab: tab.place)
+                # Where each opened, so a tab stays under the person's pointer
+                # as they switch: the tabs are kept in the order they opened.
+                for tab in self.tabs.values()
             ],
             # A count that rises when tabs closed to leave room for new ones.
-            "closedForRoom": tabs.closed_for_room,
+            "closedForRoom": tabs.closed_for_room(),
         }
 
     # -- the screen -----------------------------------------------------------
@@ -525,6 +535,9 @@ class _Hub:
                 # Only the press the check saw: one made during it is a
                 # holder's, who took the page meanwhile.
                 self.mouse.let_go()
+            # Tabs closed for room are counted once closed, which may be
+            # after the hub heard them go.
+            self._say_tabs()
             await self._place()
 
     async def _beat(self) -> None:

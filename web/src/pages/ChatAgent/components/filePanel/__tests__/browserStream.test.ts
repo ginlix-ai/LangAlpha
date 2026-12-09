@@ -905,6 +905,24 @@ describe('control of the page', () => {
     expect(session.getSnapshot().pending).toEqual([]);
   });
 
+  it('retires a switch the next one overtook, which never sees its tab shown', async () => {
+    const { session, sockets, settle } = await live();
+    session.takeControl();
+    await settle();
+    const tabs = (active: string) => sockets[0].onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: ['A', 'B', 'C'].map((id) => (
+      { targetId: id, url: `https://${id.toLowerCase()}.example`, active: active === id })) }) });
+    tabs('A');
+    let first = false;
+    void session.navigate({ action: 'show_tab', tab: 'B' }).then(() => { first = true; });
+    const second = session.navigate({ action: 'show_tab', tab: 'C' });
+    await settle();
+    // B was asked first, C landed first; B would wait out its whole wait.
+    tabs('C');
+    await second;
+    expect(first).toBe(false);
+    expect(session.getSnapshot().pending).toEqual([]);
+  });
+
   it('takes the page on the way to a tab the person switches to or closes', async () => {
     const { session, navigate, control, controls, settle } = await live();
     const closing = session.actOnTab({ action: 'close_tab', tab: 'B' });
@@ -1731,32 +1749,45 @@ describe('the stream contract', () => {
       { active: true, url: 'https://b.example', tabId: 't2', targetId: 'B2' },
     ];
     expect(readStreamMessage(JSON.stringify({ type: 'tabs', tabs }))).toEqual({
-      kind: 'page', url: 'https://b.example', tab: 'B2', loading: null, closedForRoom: null,
-      tabs: [
-        { id: 'A1', url: 'https://a.example', title: '', active: false, loading: false },
-        { id: 'B2', url: 'https://b.example', title: '', active: true, loading: false },
-      ],
+      kind: 'page', tab: 'B2', said: {
+        pageUrl: 'https://b.example',
+        tabs: [
+          { id: 'A1', url: 'https://a.example', title: '', active: false, loading: false },
+          { id: 'B2', url: 'https://b.example', title: '', active: true, loading: false },
+        ],
+      },
     });
     // Without a target, the tab's short name; without either, nothing to tell tabs apart by.
     expect(readStreamMessage(JSON.stringify({ type: 'tabs', tabs: [{ active: true, url: 'x', tabId: 't3' }] })))
-      .toEqual({ kind: 'page', url: 'x', tab: 't3', loading: null, tabs: [], closedForRoom: null });
+      .toEqual({ kind: 'page', tab: 't3', said: { pageUrl: 'x', tabs: [] } });
     expect(readStreamMessage(JSON.stringify({ type: 'tabs', tabs: [{ active: true, url: 'x' }] })))
-      .toEqual({ kind: 'page', url: 'x', tab: null, loading: null, tabs: [], closedForRoom: null });
+      .toEqual({ kind: 'page', tab: null, said: { pageUrl: 'x', tabs: [] } });
+    // A list that marks its tabs and none shown says no tab is, and leaves the
+    // address as it was; one that marks none is read by its first.
+    expect(readStreamMessage(JSON.stringify({ type: 'tabs', tabs: [{ active: false, url: 'https://a.example', targetId: 'A' }] })))
+      .toEqual({ kind: 'page', tab: null, said: { pageLoading: false, tabs: [{ id: 'A', url: 'https://a.example', title: '', active: false, loading: false }] } });
+    expect(readStreamMessage(JSON.stringify({ type: 'tabs', tabs: [{ url: 'https://a.example', targetId: 'A' }] })))
+      .toEqual({ kind: 'page', tab: 'A', said: { pageUrl: 'https://a.example', tabs: [{ id: 'A', url: 'https://a.example', title: '', active: true, loading: false }] } });
     // The video stream says whether each tab is loading, and how many tabs the
     // computer closed for room; the engine's says neither.
     const video = { type: 'tabs', closedForRoom: 2, tabs: [
       { active: true, url: '', targetId: 'N', loading: true },
       { active: false, url: 'https://c.example', targetId: 'C', loading: true },
     ] };
+    // A tab a click just opened, on no page yet, says nothing of the address:
+    // read as blank, the start page would cover it until it commits.
     expect(readStreamMessage(JSON.stringify(video))).toEqual({
-      kind: 'page', url: '', tab: 'N', loading: true, closedForRoom: 2,
-      tabs: [
-        { id: 'N', url: '', title: '', active: true, loading: true },
-        { id: 'C', url: 'https://c.example', title: '', active: false, loading: true },
-      ],
+      kind: 'page', tab: 'N', said: {
+        pageLoading: true, closedForRoom: 2,
+        tabs: [
+          { id: 'N', url: '', title: '', active: true, loading: true },
+          { id: 'C', url: 'https://c.example', title: '', active: false, loading: true },
+        ],
+      },
     });
     expect(readStreamMessage(JSON.stringify({ ...video, closedForRoom: -1 })))
-      .toMatchObject({ closedForRoom: null });
+      .not.toHaveProperty('said.closedForRoom');
+    expect(readStreamMessage(JSON.stringify({ type: 'tabs' }))).toBeNull();
     expect(readStreamMessage(JSON.stringify({ type: 'status' }))).toBeNull();
     expect(readStreamMessage('not json')).toBeNull();
   });
@@ -1797,7 +1828,7 @@ describe('the stream contract', () => {
 
   it('reads a page the showing tab went to, which names no tab', () => {
     expect(readStreamMessage(JSON.stringify({ type: 'url', url: 'https://accounts.example/signin' })))
-      .toEqual({ kind: 'page', url: 'https://accounts.example/signin', tab: null, loading: null, tabs: null, closedForRoom: null });
+      .toEqual({ kind: 'page', tab: null, said: { pageUrl: 'https://accounts.example/signin' } });
     expect(readStreamMessage(JSON.stringify({ type: 'url' }))).toBeNull();
   });
 

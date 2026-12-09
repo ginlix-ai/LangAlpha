@@ -23,6 +23,7 @@ import {
 } from './browserProtocol';
 import { NativeSurface, type NativeView } from './browserNativeSurface';
 import { StreamSurface } from './browserStreamSurface';
+import { landed } from './browserTabs';
 import type { PageSurface } from './browserSurface';
 
 /**
@@ -97,14 +98,6 @@ const WATCH_WAIT_MS = 10000;
 /** How long a tab switch or close the computer did stays shown as on its way,
  *  waiting for the stream to list the tabs so: the two reach the app apart. */
 const LAND_WAIT_MS = 2000;
-
-/** Whether the stream's *tabs* show *navigation* done; anything but a tab's is
- *  done once the computer answers, the page then saying it loads. */
-function landed(navigation: BrowserNavigation, tabs: BrowserTab[]): boolean {
-  if (navigation.action === 'show_tab') return tabs.some((tab) => tab.id === navigation.tab && tab.active);
-  if (navigation.action === 'close_tab') return !tabs.some((tab) => tab.id === navigation.tab);
-  return true;
-}
 
 /** What the panel shows of the browser. It outlives a watch, as what was on screen does. */
 export interface BrowserViewState {
@@ -268,10 +261,7 @@ export class BrowserViewSession {
     },
     holdFor: async () => {
       const server = this.server;
-      if (!server) return false;
-      if (this.state.control === 'held') return true;
-      if (this.state.control !== 'none') return false;
-      return (await this.take(server)) === 'held';
+      return server !== null && (await this.held(server)) === 'held';
     },
   });
 
@@ -466,7 +456,45 @@ export class BrowserViewSession {
 
   /** Take the page to an address, or back or forward, while the person holds it.
    *  Resolves to why nothing was done, or null; a hold that lapsed is let go here too. */
-  async navigate(navigation: BrowserNavigation): Promise<BrowserNavigateRefusal | null> {
+  navigate(navigation: BrowserNavigation): Promise<BrowserNavigateRefusal | null> {
+    return this.pend(navigation, () => this.go(navigation));
+  }
+
+  /** Show or close one of the browser's tabs for the person, taking the page
+   *  on the way as going to an address does: the row of tabs is where they ask
+   *  for it, with no reason to look for the hold first. Resolves to why
+   *  nothing was done, or null. */
+  async actOnTab(navigation: TabNavigation): Promise<BrowserNavigateRefusal | null> {
+    const server = this.server;
+    if (!server || this.state.phase !== 'live') return 'not_running';
+    return this.pend(navigation, async () => {
+      const taken = await this.held(server);
+      // The person handed back or took again while it was out: theirs is the last word.
+      if (taken === 'gone' || this.server !== server) return null;
+      return taken === 'held' ? this.go(navigation) : 'failed';
+    });
+  }
+
+  /** Shows *navigation* as on its way for as long as *work* runs. A switch
+   *  that went through retires those asked before it: each waits to see its own
+   *  tab shown, which one overtaken never is. */
+  private async pend<T>(navigation: BrowserNavigation, work: () => Promise<T>): Promise<T> {
+    this.update({ pending: [...this.state.pending, navigation] });
+    let done = false;
+    try {
+      const result = await work();
+      done = result === null;
+      return result;
+    } finally {
+      const at = this.state.pending.indexOf(navigation);
+      const overtakes = done && navigation.action === 'show_tab';
+      this.update({
+        pending: this.state.pending.filter((one, i) => one !== navigation && !(overtakes && i < at && one.action === 'show_tab')),
+      });
+    }
+  }
+
+  private async go(navigation: BrowserNavigation): Promise<BrowserNavigateRefusal | null> {
     const server = this.server;
     if (!server || this.state.control !== 'held') return 'not_held';
     this.idleRenewals = 0;
@@ -478,10 +506,8 @@ export class BrowserViewSession {
       .then(() => (ours() ? server.navigate(this.holder, navigation) : 'not_held' as const))
       .catch(() => 'failed' as const);
     this.going = going;
-    if (!this.state.pending.includes(navigation)) this.update({ pending: [...this.state.pending, navigation] });
     const refusal = await going;
     if (refusal === null) await this.until(() => (this.server !== server || landed(navigation, this.state.tabs) ? true : undefined), LAND_WAIT_MS);
-    this.update({ pending: this.state.pending.filter((one) => one !== navigation) });
     if (refusal === 'not_held' && ours()) this.update({ control: 'none' });
     return refusal;
   }
@@ -547,7 +573,7 @@ export class BrowserViewSession {
     await this.going;
     if (!carried()) return 'unwatched';
     if (this.state.control !== 'held') {
-      const taken = await this.take(server);
+      const taken = await this.held(server);
       if (!carried()) return 'unwatched';
       // Every viewer gets a hold of its own, so a take that came back empty, or
       // never came back, is a computer that did not answer.
@@ -565,32 +591,20 @@ export class BrowserViewSession {
     return current() ? refusal : null;
   }
 
-  /** Show or close one of the browser's tabs for the person, taking the page
-   *  on the way as going to an address does: the row of tabs is where they ask
-   *  for it, with no reason to look for the hold first. Shown as on its way
-   *  from the click. Resolves to why nothing was done, or null. */
-  async actOnTab(navigation: TabNavigation): Promise<BrowserNavigateRefusal | null> {
-    const server = this.server;
-    if (!server || this.state.phase !== 'live') return 'not_running';
-    this.update({ pending: [...this.state.pending, navigation] });
-    const drop = () => this.update({ pending: this.state.pending.filter((one) => one !== navigation) });
-    if (this.state.control !== 'held') {
-      const taken = await (this.state.control === 'taking'
-        ? this.until<Take>(() => (this.state.control === 'held' ? 'held' : this.state.control === 'none' ? 'refused' : undefined))
-        : this.take(server));
-      if (taken !== 'held' || this.server !== server) {
-        drop();
-        // The person handed back or took again while it was out: theirs is the last word.
-        return taken === 'gone' || this.server !== server ? null : 'failed';
-      }
-    }
-    return this.navigate(navigation);
-  }
-
   takeControl(): void {
     const server = this.server;
     if (!server || this.state.control !== 'none') return;
     void this.take(server);
+  }
+
+  /** The page held by this view: at once if it is, once a take on its way
+   *  lands, or taken now. */
+  private held(server: BrowserServer): Promise<Take> {
+    const { control } = this.state;
+    if (control === 'held') return Promise.resolve('held');
+    if (control === 'none') return this.take(server);
+    return this.until<Take>(() => (this.state.control === 'held' ? 'held' : this.state.control === 'none' ? 'refused' : undefined))
+      .then((taken) => taken ?? 'gone');
   }
 
   /** A take waits out this view's own hand-back still on its way, which would

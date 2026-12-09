@@ -423,6 +423,11 @@ def _restore_stdin(data: bytes) -> None:
         os.dup2(f.fileno(), 0)
 
 
+def switches_tab(commands: Sequence[Invocation]) -> bool:
+    """Whether a command brings another of the browser's tabs to the front."""
+    return any(each.name == "tab" and _use_of(each) == "act" for each in commands)
+
+
 def sizes_page(commands: Sequence[Invocation]) -> bool:
     """Whether a command sets the page's size, which then stands against a
     viewer's panel (``fit``): the agent is testing that size."""
@@ -522,6 +527,10 @@ def main(args: list[str]) -> int:
             print(refused, file=sys.stderr)
             return REFUSED
     env = launched.engine_env(os.environ, here)
+    if switches_tab(commands):
+        from . import tabs
+
+        tabs.note_switch()
     # The browser, and nothing it is started beside, goes before the person's own
     # work if the computer runs out of memory: the next command brings a browser
     # back, and analysis cannot be. The bridge the gate started keeps its own.

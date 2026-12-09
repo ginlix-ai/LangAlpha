@@ -114,8 +114,19 @@
     opacity: 1;
   }
   @media (pointer: coarse) {
+    /* A finger's height for the tab; the close box keeps to the tab's right
+       end, over as little of the tab's own as it can. */
+    .browser-tab {
+      height: 40px;
+    }
+    .browser-tab-main {
+      --tap-target-h: 40px;
+    }
     .browser-tab-close {
       opacity: 1;
+      --tap-target-w: 32px;
+      --tap-target-h: 40px;
+      --tap-target-x: 4px;
     }
   }
   .browser-tab-close:hover {

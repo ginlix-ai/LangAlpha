@@ -1161,6 +1161,16 @@ def test_the_tabs_keep_their_places_as_the_person_switches_between_them(monkeypa
         assert [tab["targetId"] for tab in _told_tabs(viewer)[-1]] == ["B", "N"]
 
 
+def test_a_tab_out_of_sight_that_names_itself_anew_is_told(monkeypatch):
+    """Every tab's title is in the row of tabs, so a page behind the one shown
+    that retitles itself after it loads (a count of unread mail) is told too."""
+    hub, viewer = _following(monkeypatch)
+    hub._event("Target.targetCreated", {"targetInfo": {"targetId": "N", "type": "page", "url": "https://n.example/"}}, None)
+    _report(hub, "N", "hidden")
+    hub._event("Target.targetInfoChanged", {"targetInfo": {"targetId": "N", "type": "page", "url": "https://n.example/", "title": "Inbox (3)"}}, None)
+    assert [tab["title"] for tab in _told_tabs(viewer)[-1] if tab["targetId"] == "N"] == ["Inbox (3)"]
+
+
 def test_a_tab_opened_behind_the_one_shown_is_not_shown(monkeypatch):
     """A ctrl-click: the tab shown never hides."""
     hub, viewer = _following(monkeypatch)
@@ -1204,6 +1214,18 @@ def test_a_new_tab_whose_page_has_not_committed_stays_opening_past_the_call_s_wa
     asyncio.run(hub._attach(hub.tabs["N"]))
     _report(hub, "B", "hidden")
     assert hub.shown == "N"
+
+
+def test_a_new_tab_that_never_commits_stops_opening(monkeypatch):
+    """A link to a download leaves its tab on no page for good: it is shown,
+    spinning, only for as long as a far site would take."""
+    hub, _ = _following(monkeypatch)
+    monkeypatch.setattr(video, "_OPENING_MAX_S", 0)
+    hub._event("Target.targetCreated", {"targetInfo": {"targetId": "N", "type": "page", "url": ""}}, None)
+    _report(hub, "B", "hidden")
+    assert hub.shown == "N"
+    asyncio.run(hub._give_up_opening(hub.tabs["N"]))
+    assert hub.shown is None and not hub.tabs["N"].opening
 
 
 def test_the_shown_tab_loads_as_its_main_frame_does(monkeypatch):

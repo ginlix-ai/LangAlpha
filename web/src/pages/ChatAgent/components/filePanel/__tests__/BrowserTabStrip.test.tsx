@@ -46,6 +46,30 @@ describe('BrowserTabStrip', () => {
     expect(screen.queryByRole('button', { name: /Close tab/ })).toBeNull();
   });
 
+  it('moves between tabs with the arrows without switching, as a tab list does', () => {
+    const { onShow } = strip({ tabs: [...TABS, tab('C', 'Notes')] });
+    const [results, article, notes] = screen.getAllByRole('tab');
+    results.focus();
+    fireEvent.keyDown(results, { key: 'ArrowRight' });
+    expect(article).toHaveFocus();
+    fireEvent.keyDown(article, { key: 'End' });
+    expect(notes).toHaveFocus();
+    fireEvent.keyDown(notes, { key: 'ArrowRight' });
+    expect(results).toHaveFocus();
+    fireEvent.keyDown(results, { key: 'ArrowLeft' });
+    expect(notes).toHaveFocus();
+    // Switching takes the page from the agent, so only a press does it.
+    expect(onShow).not.toHaveBeenCalled();
+  });
+
+  it('moves past a tab on its way out', () => {
+    strip({ tabs: [...TABS, tab('C', 'Notes')], pending: [{ action: 'close_tab', tab: 'B' }] });
+    const [results, , notes] = screen.getAllByRole('tab');
+    results.focus();
+    fireEvent.keyDown(results, { key: 'ArrowRight' });
+    expect(notes).toHaveFocus();
+  });
+
   it('lets the person switch and close while the agent has the page, saying that takes it', () => {
     const { onShow, onClose } = strip({ held: false });
     const article = screen.getByRole('tab', { name: 'Article' });

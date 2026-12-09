@@ -6,6 +6,7 @@ import type { BrowserNavigation } from '../../utils/api/sandbox';
 import { showAddress } from './browserAddress';
 import { isBlankPage } from './browserPhase';
 import type { BrowserTab } from './browserProtocol';
+import { pendingTabs } from './browserTabs';
 
 /**
  * The browser's tabs in a row under its toolbar, once there is more than one.
@@ -31,12 +32,9 @@ export function BrowserTabStrip({
 }): React.ReactElement | null {
   const { t } = useTranslation();
   const strip = useRef<HTMLDivElement>(null);
-  const closing = new Set(pending.flatMap((one) => (one.action === 'close_tab' ? [one.tab] : [])));
-  const switching = pending.flatMap((one) => (one.action === 'show_tab' ? [one.tab] : [])).at(-1) ?? null;
-  const open = tabs.filter((tab) => !closing.has(tab.id));
-  const shown = (switching !== null && open.some((tab) => tab.id === switching) ? switching : null)
-    ?? open.find((tab) => tab.active)?.id
-    ?? null;
+  const listed = pendingTabs(tabs, pending);
+  const open = listed.filter((tab) => !tab.closing).length;
+  const shown = listed.find((tab) => tab.shown)?.id ?? null;
 
   // The tab shown stays in sight however many there are.
   useEffect(() => {
@@ -46,17 +44,33 @@ export function BrowserTabStrip({
   }, [shown]);
 
   if (tabs.length < 2) return null;
+  // The arrows move between tabs as a tab list's do, past one closing; only
+  // Enter or Space switches, since a switch takes the page from the agent.
+  const moveFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    const edge = { Home: 'first', End: 'last' }[event.key];
+    if (step === undefined && edge === undefined) return;
+    const all = [...(strip.current?.querySelectorAll<HTMLButtonElement>('.browser-tab-main:not(:disabled)') ?? [])];
+    const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) return;
+    event.preventDefault();
+    const next = edge === 'first' ? 0 : edge === 'last' ? all.length - 1 : (at + (step ?? 0) + all.length) % all.length;
+    all[next]?.focus();
+  };
   const name = (tab: BrowserTab) =>
     tab.title || (isBlankPage(tab.url) ? '' : showAddress(tab.url)?.host) || t('filePanel:browser.newTab', 'New tab');
   const hint = held ? null : t('filePanel:browser.tabsHint', 'Switching or closing a tab takes control from the agent. Shift+Esc hands it back.');
   const closeLabel = t('filePanel:browser.closeTab', 'Close tab');
   return (
-    <div ref={strip} className="browser-tab-strip" role="tablist" aria-label={t('filePanel:browser.tabsLabel', 'Browser tabs')}>
-      {tabs.map((tab) => {
-        const going = closing.has(tab.id);
-        const active = tab.id === shown;
-        // Spinning while its page loads, and while the person's switch is on its way.
-        const busy = tab.loading || (tab.id === switching && !tab.active) || going;
+    <div
+      ref={strip}
+      className="browser-tab-strip"
+      role="tablist"
+      aria-label={t('filePanel:browser.tabsLabel', 'Browser tabs')}
+      onKeyDown={moveFocus}
+    >
+      {listed.map((tab) => {
+        const { closing: going, shown: active } = tab;
         return (
           <div
             key={tab.id}
@@ -70,20 +84,20 @@ export function BrowserTabStrip({
               type="button"
               role="tab"
               aria-selected={active}
-              className="browser-tab-main"
+              className="browser-tab-main tap-target"
               disabled={going}
               onClick={() => { if (!active) onShow(tab.id); }}
             >
-              {busy
+              {tab.busy
                 ? <Loader size={12} className="shrink-0 text-current" />
                 : <Globe className="h-3 w-3 shrink-0" aria-hidden="true" />}
               <span className="min-w-0 truncate">{name(tab)}</span>
             </button>
             {/* The last tab open closes with the browser, from the menu. */}
-            {!going && open.length > 1 && (
+            {!going && open > 1 && (
               <button
                 type="button"
-                className="browser-tab-close"
+                className="browser-tab-close tap-target"
                 title={closeLabel}
                 aria-label={`${closeLabel}: ${name(tab)}`}
                 onClick={() => onClose(tab.id)}

@@ -16,7 +16,8 @@ import math
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import care, choices, daemon, desktop_host, everyday, fit, gate, hold, host, install, launch, proxy, relay, signin, tabs, video, xinput
@@ -139,20 +140,68 @@ def _browser_up(deadline: float) -> bool:
     return True
 
 
-def navigate(holder: str, action: str, address: str = "", tab: str = "") -> dict[str, object]:
-    """Take the page to *address*, back, forward or to itself again, or show or
-    close the browser's *tab*, for the person holding it.
+class _Refused(Exception):
+    def __init__(self, reason: NavigateRefusal) -> None:
+        self.reason = reason
+
+
+@contextmanager
+def _holding(holder: str) -> Iterator[tuple[care.Look, launch.Launch]]:
+    """The open browser and its launch, for *holder*, who holds its page, while
+    no other navigation runs; raises ``_Refused`` when there is none for them.
 
     Only for a holder, since the agent's commands are refused for as long as one
     holds the page, and only on an open browser, run with the launch it already
-    has, so this neither starts one outside the wrapper's terms nor restarts it.
-    The proxy checks the address as it checks any of the browser's requests.
+    has, so nothing done under it starts one outside the wrapper's terms or
+    restarts it. However it ends, the page may have changed after the person
+    handed it back, which the take that began their hold has not told the agent.
     """
     if not hold.holds(holder):
-        return _refused("not_held")
-    seen = care.look()
-    if not seen.live():
-        return _refused("not_running")
+        raise _Refused("not_held")
+    if not care.look().live():
+        raise _Refused("not_running")
+    with hold.navigating():
+        # Another viewer's navigation may have held the lock past this
+        # viewer's hand-back, or past its lease.
+        if not hold.holds(holder):
+            raise _Refused("not_held")
+        # Nor past the browser's own end, after which this would open another.
+        seen = care.look()
+        if not seen.live():
+            raise _Refused("not_running")
+        # Read under the lock, so a save that ended the browser meanwhile
+        # (``choose``) leaves this no launch of the closed one's to run. On
+        # its daemon's engine when it pins none, or the host's new one
+        # would restart it under the person.
+        launched = seen.pin_engine(launch.current())
+        if launched is None:
+            # A browser no command of the wrapper's opened, whose launch is
+            # unknown, so any command could restart it.
+            raise _Refused("failed")
+        try:
+            yield seen, launched
+        finally:
+            hold.moved()
+            care.note_use()
+
+
+def _align(launched: launch.Launch, seen: care.Look, wanted: str | None = None) -> tabs.Aligned | None:
+    """Move the engine onto the tab Chrome shows, which the person sees, or
+    onto *wanted*, the tab they asked to see (``tabs.align``); where it is
+    now, or None when the engine failed, which leaves it where it was."""
+    try:
+        aligned = tabs.align(launched, seen.host, tabs.devtools_address(seen), _ALIGN_WAIT_S, wanted)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if aligned is not None and aligned.shown is not None:
+        tabs.note_shown(aligned.shown)
+    return aligned
+
+
+def navigate(holder: str, action: str, address: str = "") -> dict[str, object]:
+    """Take the page to *address*, back, forward or to itself again, for the
+    person holding it. The proxy checks the address as it checks any of the
+    browser's requests."""
     args = [action]
     if action == "open":
         url = page_address(address)
@@ -160,53 +209,26 @@ def navigate(holder: str, action: str, address: str = "", tab: str = "") -> dict
             return _refused("bad_address")
         args.append(url)
     try:
-        with hold.navigating():
-            # Another viewer's navigation may have held the lock past this
-            # viewer's hand-back, or past its lease.
-            if not hold.holds(holder):
-                return _refused("not_held")
-            # Nor past the browser's own end, after which this would open another.
-            seen = care.look()
-            if not seen.live():
-                return _refused("not_running")
-            # Read under the lock, so a save that ended the browser meanwhile
-            # (``choose``) leaves this no launch of the closed one's to run. On
-            # its daemon's engine when it pins none, or the host's new one
-            # would restart it under the person.
-            launched = seen.pin_engine(launch.current())
-            if launched is None:
-                # A browser no command of the wrapper's opened, whose launch is
-                # unknown, so any command could restart it.
-                return _refused("failed")
+        with _holding(holder) as (seen, launched):
             deadline = time.monotonic() + _NAVIGATE_WAIT_S
-            if action in TAB_ACTIONS or action == "back":
-                acted = _act_on_tabs(action, tab, tabs.devtools_address(seen))
-                if acted is not None:
-                    hold.moved()
-                    care.note_use()
-                    # The engine onto the tab Chrome shows now, as for any tab
-                    # that opens or closes.
-                    try:
-                        tabs.align(launched, seen.host, tabs.devtools_address(seen), _ALIGN_WAIT_S)
-                    except (OSError, subprocess.SubprocessError):
-                        pass
-                    return {"done": True} if acted else _refused("failed")
+            devtools = tabs.devtools_address(seen)
+            back = action == "back" and devtools is not None
             # Onto the tab the person sees, should the engine be on one Chrome
-            # does not show, which would take the navigation out of sight
-            # (``tabs.align``). One that fails still navigates.
-            if tabs.shows_tabs_apart(launched):
-                try:
-                    tabs.align(launched, seen.host, tabs.devtools_address(seen), _ALIGN_WAIT_S)
-                except (OSError, subprocess.SubprocessError):
-                    pass
-            try:
-                moved = launched.run(seen.host, *args, timeout=max(deadline - time.monotonic(), 1)) is not None
-            finally:
-                # However the engine ended, the page may have changed after the
-                # person handed it back, which the take that began their hold has
-                # not told the agent.
-                hold.moved()
-                care.note_use()
+            # does not show, which would take the navigation out of sight; and
+            # for Back, the engine's tab, which is the one shown where Chrome
+            # says every tab is.
+            aligned = _align(launched, seen) if back or tabs.shows_tabs_apart(launched) else None
+            if back and (way := tabs.way_back(devtools, aligned.shown if aligned else None)) is not None:
+                # The opener shown first, so Chrome picks no other tab to show;
+                # a close that fails shows the tab Back found again, for the
+                # person to press it again there.
+                shown = tabs.show(devtools, way.opener)
+                done = shown and tabs.close(devtools, way.here)
+                if shown and not done:
+                    tabs.show(devtools, way.here)
+                _align(launched, seen, way.opener if done else way.here)
+                return {"done": True} if done else _refused("failed")
+            moved = launched.run(seen.host, *args, timeout=max(deadline - time.monotonic(), 1)) is not None
             if action != "open":
                 # The engine goes back, forward or reloads by running script in the
                 # page, which fails when the page leaves under it, so its exit says
@@ -218,6 +240,8 @@ def navigate(holder: str, action: str, address: str = "", tab: str = "") -> dict
                     # Slow to finish loading, as below.
                     return {"done": True}
                 moved = launched.run(seen.host, "get", "url", timeout=left) is not None
+    except _Refused as refused:
+        return _refused(refused.reason)
     except subprocess.TimeoutExpired:
         # A page slow to finish loading is still the page the browser is on.
         return {"done": True}
@@ -226,25 +250,25 @@ def navigate(holder: str, action: str, address: str = "", tab: str = "") -> dict
     return {"done": True} if moved else _refused("failed")
 
 
-def _act_on_tabs(action: str, tab: str, address: str | None) -> bool | None:
-    """Show or close *tab*, or for Back leave a tab a link opened for the one
-    that opened it (``tabs.opener_to_return_to``): whether it was done, or None
-    for a Back that goes back in the tab as usual."""
-    open_pages = tabs.pages(address) if address else None
-    if address is None or open_pages is None:
-        return None if action == "back" else False
-    if action == "back":
-        here = tabs.shown(address, open_pages)
-        opener = tabs.opener_to_return_to(address, here, open_pages) if here else None
-        if here is None or opener is None:
-            return None
-        return tabs.show(address, opener) and tabs.close(address, here)
-    if tab not in open_pages:
-        return False
-    if action == "show_tab":
-        return tabs.show(address, tab)
-    # The last tab's close would end the browser, which is the menu's Close.
-    return len(open_pages) > 1 and tabs.close(address, tab)
+def act_on_tab(holder: str, action: str, tab: str) -> dict[str, object]:
+    """Show or close the browser's *tab* for the person holding the page, then
+    move the engine onto the tab Chrome shows, as for any tab that opens or closes."""
+    try:
+        with _holding(holder) as (seen, launched):
+            devtools = tabs.devtools_address(seen)
+            showing = action == "show_tab"
+            act = tabs.show_tab if showing else tabs.close_tab
+            done = devtools is not None and act(devtools, tab)
+            aligned = _align(launched, seen, tab if showing else None)
+            # A switch the engine missed shows the person nothing on a browser
+            # whose engine's tab is what they see.
+            if showing and (aligned is None or aligned.shown != tab):
+                done = False
+    except _Refused as refused:
+        return _refused(refused.reason)
+    except OSError:
+        return _refused("failed")
+    return {"done": True} if done else _refused("failed")
 
 
 def close(viewer: str) -> dict[str, object]:
@@ -498,7 +522,7 @@ def _navigate_command(args: list[str]) -> object | None:
     if args[1] in TAB_ACTIONS:
         if len(args) != 3 or not valid_tab(args[2]):
             return None
-        return navigate(args[0], args[1], tab=args[2])
+        return act_on_tab(*args)
     return navigate(args[0], args[1], args[2] if len(args) == 3 else "")
 
 

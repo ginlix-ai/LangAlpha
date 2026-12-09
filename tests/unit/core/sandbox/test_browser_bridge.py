@@ -3197,6 +3197,41 @@ def test_the_agent_sizing_the_page_is_read_from_its_commands(args, sizes):
     assert wrapper.sizes_page(wrapper.expand(wrapper.parse(args))) is sizes
 
 
+@pytest.mark.parametrize(
+    ("args", "switches"),
+    [
+        (["tab", "t2"], True),
+        (["tab", "2"], True),
+        (["batch", "open https://example.com", "tab t1"], True),
+        (["tab", "new", "https://example.com"], False),
+        (["tab", "list"], False),
+        (["open", "https://example.com"], False),
+    ],
+)
+def test_the_agent_switching_tabs_is_read_from_its_commands(args, switches):
+    """A tab opening or closing reaches the bridge on its own; a switch does not."""
+    assert wrapper.switches_tab(wrapper.expand(wrapper.parse(args))) is switches
+
+
+def test_a_switch_the_agent_marked_has_the_tabs_read(state, monkeypatch):
+    """Chrome says nothing of a tab coming to the front, so the mark is what
+    tells the bridge; each mark is read once."""
+    sleeps = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) == 3:
+            raise StopIteration
+
+    monkeypatch.setattr(tabs.time, "sleep", sleep)
+    changed = threading.Event()
+    tabs.note_switch()
+    with pytest.raises(StopIteration):
+        tabs._switches(changed)
+    assert changed.is_set()
+    assert not protocol.state_file(tabs._SWITCHED_FILE).exists()
+
+
 @pytest.mark.parametrize("why", ["no browser", "a command runs", "a navigation runs"])
 def test_a_page_is_left_as_it_is_for_now(own_runs, monkeypatch, why):
     if why == "no browser":
@@ -3412,6 +3447,11 @@ def test_the_tabs_are_read_only_once_no_command_runs_and_on_a_browser_that_is_up
     assert tabs._read_tabs()
     assert ran == []
     monkeypatch.setattr(care.Look, "live", lambda self: True)
+    # A person's navigation or tab action still running is waited out, as a
+    # command is: one landing mid-read would leave the engine on a stale tab.
+    with hold.navigating():
+        assert tabs._read_tabs() is False
+    assert ran == []
     assert tabs._read_tabs()
     assert ran == [tabs._TAB_LIST]
 
@@ -3535,7 +3575,7 @@ def test_the_engine_moves_to_the_tab_chrome_shows(monkeypatch):
     ran = _engine_lists(monkeypatch, "T3", "T1", "T2", "T3")
     looks = {"T1": (True, True), "T2": (False, False), "T3": (False, False)}
     monkeypatch.setattr(tabs, "look", lambda address, target: looks[target])
-    assert tabs.align(_HEADED, host.current(), _DEVTOOLS, 1)
+    assert tabs.align(_HEADED, host.current(), _DEVTOOLS, 1) == tabs.Aligned("T1")
     assert ran == [tabs._TAB_LIST, ("tab", "t1")]
 
 
@@ -3571,11 +3611,26 @@ def test_the_engine_stays_on_a_tab_chrome_shows(monkeypatch):
     ids=["headless", "desktop-app"],
 )
 def test_a_browser_that_paints_every_tab_or_picks_its_own_only_has_its_tabs_read(monkeypatch, record):
+    """Its engine stays where it is, whatever the tabs say; a headless Chrome
+    says every tab is shown, so the engine's is the one the person sees."""
     ran = _engine_lists(monkeypatch, "T2", "T1", "T2")
-    monkeypatch.setattr(tabs, "look", lambda address, target: pytest.fail("asked a tab"))
-    assert tabs.align(record, host.current(), _DEVTOOLS, 1)
+    monkeypatch.setattr(tabs, "look", lambda address, target: (True, True))
+    assert tabs.align(record, host.current(), _DEVTOOLS, 1) == tabs.Aligned("T2")
     assert ran == [tabs._TAB_LIST]
     assert not tabs.shows_tabs_apart(record)
+
+
+@pytest.mark.parametrize("record", [_STANDARD, _HEADED], ids=["headless", "headed"])
+def test_a_tab_the_person_asks_to_see_is_the_engine_s_wherever_chrome_paints(monkeypatch, record):
+    """On a headless Chrome the engine's tab is what the person sees, so a
+    switch from the tab row that only fronted Chrome's would show nothing."""
+    ran = _engine_lists(monkeypatch, "T2", "T1", "T2")
+    monkeypatch.setattr(tabs, "look", lambda address, target: (True, True))
+    assert tabs.align(record, host.current(), _DEVTOOLS, 1, "T1") == tabs.Aligned("T1")
+    assert ran == [tabs._TAB_LIST, ("tab", "t1")]
+    # One closed meanwhile is not followed.
+    ran.clear()
+    assert tabs.align(record, host.current(), _DEVTOOLS, 1, "T9") == tabs.Aligned("T2")
 
 
 def test_the_person_s_navigation_lands_on_the_tab_they_see(engine_runs, monkeypatch):
@@ -3585,12 +3640,12 @@ def test_the_person_s_navigation_lands_on_the_tab_they_see(engine_runs, monkeypa
     hold.control("a", "take")
     order: list[object] = []
     monkeypatch.setattr(tabs, "devtools_address", lambda seen: _DEVTOOLS)
-    monkeypatch.setattr(tabs, "align", lambda record, h, address, timeout: order.append(("align", address, timeout)))
+    monkeypatch.setattr(tabs, "align", lambda record, h, address, timeout, wanted=None: order.append(("align", address, timeout)) or tabs.Aligned(None))
     monkeypatch.setattr(machine.subprocess, "run", lambda argv, **kw: order.append(argv[1:]) or subprocess.CompletedProcess(argv, 0))
     assert machine.navigate("a", "open", "example.com") == {"done": True}
     assert order == [("align", _DEVTOOLS, machine._ALIGN_WAIT_S), ["open", "https://example.com"]]
 
-    def fails(record, h, address, timeout):
+    def fails(record, h, address, timeout, wanted=None):
         raise subprocess.TimeoutExpired("tab", timeout)
 
     order.clear()
@@ -3600,19 +3655,21 @@ def test_the_person_s_navigation_lands_on_the_tab_they_see(engine_runs, monkeypa
 
 
 @pytest.mark.parametrize(
-    ("before", "back_closes"),
+    ("before", "here", "back_closes"),
     [
         # Opened straight on the result, or through the search engine's redirect.
-        ([], True),
-        (["https://www.bing.com/ck/a?u=x", "https://bing.com/search?q=x&rdr=1"], True),
-        (["about:blank", "https://www.bing.com/ck/a?u=x"], True),
+        ([], "https://www.rednote.com/", True),
+        (["https://www.bing.com/ck/a?u=x", "https://bing.com/search?q=x&rdr=1"], "https://www.rednote.com/", True),
+        (["about:blank", "https://www.bing.com/ck/a?u=x"], "https://www.rednote.com/", True),
         # The person went on within the result's site: Back goes back there.
-        (["https://www.bing.com/ck/a?u=x", "https://www.rednote.com/"], False),
+        (["https://www.bing.com/ck/a?u=x", "https://www.rednote.com/"], "https://www.rednote.com/x", False),
+        # A page that opened one of its own in a tab, where the person went on.
+        (["https://www.bing.com/maps"], "https://www.bing.com/maps?q=y", False),
     ],
 )
-def test_back_closes_a_tab_a_link_opened_while_it_has_been_only_through_the_opener_s_site(before, back_closes):
+def test_back_closes_a_tab_a_link_opened_while_it_has_been_only_through_the_opener_s_site(before, here, back_closes):
     """A step back to the redirect only sends the tab on to the same page again."""
-    assert tabs.came_from(before, "https://www.bing.com/search?q=x") is back_closes
+    assert tabs.came_from(before, here, "https://www.bing.com/search?q=x") is back_closes
 
 
 def test_too_many_tabs_close_the_ones_shown_least_lately_keeping_the_shown_tab_and_its_opener():
@@ -3625,19 +3682,27 @@ def test_too_many_tabs_close_the_ones_shown_least_lately_keeping_the_shown_tab_a
     assert tabs.to_close(open_pages, None, last_seen, 3) == []
 
 
-def test_tabs_past_the_limit_close_between_the_agent_s_commands(monkeypatch):
-    """Only once the read moved the engine, under the gate, and counted for the live view."""
+def test_tabs_past_the_limit_close_the_ones_the_person_saw_least_lately(state, monkeypatch):
+    """A person's switch from the panel runs in a command of its own and Chrome
+    says nothing of it, so it is noted where the bridge reads it. Only the
+    closes that happened are counted for the live view."""
     closed: list[str] = []
     monkeypatch.setattr(tabs, "MAX_TABS", 2)
-    monkeypatch.setattr(tabs, "_last_seen", {})
-    monkeypatch.setattr(tabs, "closed_for_room", 0)
-    monkeypatch.setattr(tabs, "pages", lambda address: {t: {} for t in ("A", "B", "C", "D")})
-    monkeypatch.setattr(tabs, "shown", lambda address, open_pages: "D")
-    monkeypatch.setattr(tabs, "close", lambda address, target: closed.append(target) or True)
-    tabs._keep_few("ws://127.0.0.1:1/devtools/browser/x")
-    # None was seen shown before but D, so the first opened go first.
-    assert closed == ["A", "B"]
-    assert tabs.closed_for_room == 2
+    monkeypatch.setattr(tabs, "_closed_for_room", 0)
+    open_pages = {t: {} for t in ("A", "B", "C", "D")}
+    monkeypatch.setattr(tabs, "pages", lambda address: dict(open_pages))
+    monkeypatch.setattr(tabs, "close", lambda address, target: closed.append(target) or target != "C")
+    tabs.make_room(_DEVTOOLS, "B")
+    # All but B first seen together, in the order they opened.
+    assert closed == ["A", "C"]
+    assert tabs.closed_for_room() == 1
+    closed.clear()
+    open_pages.update(E={})
+    del open_pages["A"]
+    tabs.note_shown("C")
+    tabs.make_room(_DEVTOOLS, "E")
+    # The person was shown C since, so it stays over B and D.
+    assert closed == ["B", "D"]
 
 
 def test_a_tab_with_no_opener_open_goes_back_as_usual(monkeypatch):
@@ -3654,16 +3719,31 @@ def chrome_tabs(engine_runs, monkeypatch):
     launch.write(_HEADED)
     hold.control("a", "take")
     asked: list[tuple[str, str]] = []
+    # The tab Chrome shows: one closed leaves the other shown.
+    chrome = {"shown": "R"}
     open_pages = {
         "B": {"targetId": "B", "url": "https://www.bing.com/search?q=x"},
         "R": {"targetId": "R", "url": "https://www.rednote.com/", "openerId": "B"},
     }
     monkeypatch.setattr(tabs, "devtools_address", lambda seen: _DEVTOOLS)
     monkeypatch.setattr(tabs, "pages", lambda address: dict(open_pages))
-    monkeypatch.setattr(tabs, "shown", lambda address, pages: "R")
-    monkeypatch.setattr(tabs, "show", lambda address, target: asked.append(("show", target)) or True)
-    monkeypatch.setattr(tabs, "close", lambda address, target: asked.append(("close", target)) or True)
-    monkeypatch.setattr(tabs, "align", lambda record, h, address, timeout: asked.append(("align", address)))
+    monkeypatch.setattr(tabs, "shown_tab", lambda address, targets, active: "R")
+    def show(address, target):
+        asked.append(("show", target))
+        chrome["shown"] = target
+        return True
+
+    def close(address, target):
+        asked.append(("close", target))
+        if chrome["shown"] == target:
+            chrome["shown"] = next(t for t in open_pages if t != target)
+        return True
+
+    monkeypatch.setattr(tabs, "show", show)
+    monkeypatch.setattr(tabs, "close", close)
+    monkeypatch.setattr(
+        tabs, "align", lambda record, h, address, timeout, wanted=None: asked.append(("align", address)) or tabs.Aligned(wanted or chrome["shown"])
+    )
     return SimpleNamespace(asked=asked, pages=open_pages, monkeypatch=monkeypatch)
 
 
@@ -3671,8 +3751,51 @@ def test_back_on_a_tab_a_result_opened_shows_the_results_and_closes_it(chrome_ta
     chrome_tabs.monkeypatch.setattr(tabs, "opener_to_return_to", lambda address, target, pages: "B")
     assert machine.navigate("a", "back") == {"done": True}
     # The opener shown first, so Chrome does not pick another tab to show.
-    assert chrome_tabs.asked == [("show", "B"), ("close", "R"), ("align", _DEVTOOLS)]
+    assert chrome_tabs.asked == [("align", _DEVTOOLS), ("show", "B"), ("close", "R"), ("align", _DEVTOOLS)]
     assert engine_runs == []
+
+
+def test_a_back_whose_close_fails_shows_the_tab_it_found_again(chrome_tabs, engine_runs):
+    """So pressing Back again closes it, rather than going back in the opener."""
+    chrome_tabs.monkeypatch.setattr(tabs, "opener_to_return_to", lambda address, target, pages: "B")
+    chrome_tabs.monkeypatch.setattr(tabs, "close", lambda address, target: chrome_tabs.asked.append(("close", target)) and False)
+    assert machine.navigate("a", "back") == {"done": False, "reason": "failed"}
+    assert chrome_tabs.asked == [("align", _DEVTOOLS), ("show", "B"), ("close", "R"), ("show", "R"), ("align", _DEVTOOLS)]
+    assert json.loads(protocol.state_file(tabs._SHOWN_FILE).read_text()).keys() == {"R"}
+
+
+def test_a_switch_the_engine_missed_is_refused(chrome_tabs, engine_runs):
+    """On a headless browser the engine's tab is what the person sees, so Chrome
+    showing the tab alone has shown them nothing."""
+    chrome_tabs.monkeypatch.setattr(tabs, "align", lambda record, h, address, timeout, wanted=None: None)
+    assert machine.act_on_tab("a", "show_tab", "B") == {"done": False, "reason": "failed"}
+    chrome_tabs.monkeypatch.setattr(tabs, "align", lambda record, h, address, timeout, wanted=None: tabs.Aligned("R"))
+    assert machine.act_on_tab("a", "show_tab", "B") == {"done": False, "reason": "failed"}
+    # A close is the person's whatever the engine says after.
+    assert machine.act_on_tab("a", "close_tab", "R") == {"done": True}
+
+
+def test_a_state_directory_that_cannot_be_written_leaves_the_tabs_to_their_action(state, monkeypatch):
+    def full(name, text, mode=0o600):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(tabs, "write_state", full)
+    tabs.note_shown("A")
+    assert set(tabs._note_shown("B", ["A", "B"])) == {"A", "B"}
+
+
+def test_back_reads_the_tab_shown_from_chrome_and_the_engine_where_chrome_shows_every_tab(monkeypatch):
+    """Headless Chrome says every tab is shown, so the engine's tab tells which
+    one Back is on; Chrome's own reading wins elsewhere, since the engine may
+    not list a tab a page has just opened."""
+    monkeypatch.setattr(tabs, "pages", lambda address: {"B": {}, "R": {"openerId": "B"}})
+    monkeypatch.setattr(tabs, "opener_to_return_to", lambda address, target, pages: "B" if target == "R" else None)
+    monkeypatch.setattr(tabs, "look", lambda address, target: (True, False))
+    assert tabs.way_back(_DEVTOOLS, "R") == tabs.WayBack("R", "B")
+    assert tabs.way_back(_DEVTOOLS, "B") is None
+    assert tabs.way_back(_DEVTOOLS, None) is None
+    monkeypatch.setattr(tabs, "look", lambda address, target: (target == "R", target == "R"))
+    assert tabs.way_back(_DEVTOOLS, None) == tabs.WayBack("R", "B")
 
 
 def test_back_anywhere_else_goes_back_in_the_tab(chrome_tabs, engine_runs):
@@ -3682,22 +3805,24 @@ def test_back_anywhere_else_goes_back_in_the_tab(chrome_tabs, engine_runs):
 
 
 def test_the_person_shows_and_closes_tabs_and_the_engine_follows(chrome_tabs, engine_runs):
-    assert machine.navigate("a", "show_tab", tab="B") == {"done": True}
-    assert machine.navigate("a", "close_tab", tab="R") == {"done": True}
+    assert machine.act_on_tab("a", "show_tab", "B") == {"done": True}
+    assert machine.act_on_tab("a", "close_tab", "R") == {"done": True}
     assert chrome_tabs.asked == [("show", "B"), ("align", _DEVTOOLS), ("close", "R"), ("align", _DEVTOOLS)]
     assert engine_runs == []
+    # Noted as the tab the person saw last, for the tabs a new one makes room by closing.
+    assert set(json.loads(protocol.state_file(tabs._SHOWN_FILE).read_text())) == {"B"}
 
 
 def test_no_tab_the_browser_lacks_nor_its_last_is_closed(chrome_tabs):
     """The last tab's close would end the browser, which is the menu's Close."""
-    assert machine.navigate("a", "close_tab", tab="GONE") == {"done": False, "reason": "failed"}
+    assert machine.act_on_tab("a", "close_tab", "GONE") == {"done": False, "reason": "failed"}
     del chrome_tabs.pages["R"]
-    assert machine.navigate("a", "close_tab", tab="B") == {"done": False, "reason": "failed"}
+    assert machine.act_on_tab("a", "close_tab", "B") == {"done": False, "reason": "failed"}
     assert ("close", "B") not in chrome_tabs.asked
 
 
 def test_tab_actions_are_the_holder_s_only(chrome_tabs):
-    assert machine.navigate("someone-else", "show_tab", tab="B") == {"done": False, "reason": "not_held"}
+    assert machine.act_on_tab("someone-else", "show_tab", "B") == {"done": False, "reason": "not_held"}
     assert chrome_tabs.asked == []
 
 

@@ -17,17 +17,22 @@ export interface FrameEvent {
 
 export interface PageEvent {
   kind: 'page';
-  url: string | null;
   /** The tab showing, which the engine sizes apart from the others; null when unsaid. */
   tab: string | null;
-  /** That tab is loading a page, as Chrome's spinner would say; null when unsaid,
-   *  as the engine's own stream never says it. */
-  loading: boolean | null;
-  /** Every tab the browser has open, in the order they opened; null when unsaid. */
-  tabs: BrowserTab[] | null;
+  /** What the stream said of the page, each only when it said it. */
+  said: PageSaid;
+}
+
+export interface PageSaid {
+  pageUrl?: string | null;
+  /** The tab showing is loading a page, as Chrome's spinner would say; the
+   *  engine's own stream never says. */
+  pageLoading?: boolean;
+  /** Every tab the browser has open, in the order they opened. */
+  tabs?: BrowserTab[];
   /** How many tabs the computer closed to leave room for new ones while this
-   *  browser was open; null when unsaid. */
-  closedForRoom: number | null;
+   *  browser was open; the engine's own stream never says. */
+  closedForRoom?: number;
 }
 
 /** One of the browser's tabs, which the panel shows one at a time. */
@@ -260,19 +265,18 @@ function positive(value: unknown): number | null {
   return typeof value === 'number' && value > 0 ? value : null;
 }
 
-function activeTab(tabs: unknown, closedForRoom: unknown): PageEvent {
-  if (!Array.isArray(tabs)) return { kind: 'page', url: null, tab: null, loading: null, tabs: null, closedForRoom: null };
-  const active = (tabs.find((tab) => (tab as { active?: unknown })?.active === true) ?? tabs[0]) as
+function readTabs(tabs: unknown, closedForRoom: unknown): PageEvent | null {
+  if (!Array.isArray(tabs)) return null;
+  // A list that marks its tabs and marks none shown says no tab is: the one a
+  // click opened gave up on its page. Only a list that marks none takes its first.
+  const marked = tabs.some((tab) => typeof (tab as { active?: unknown })?.active === 'boolean');
+  const active = (tabs.find((tab) => (tab as { active?: unknown })?.active === true) ?? (marked ? undefined : tabs[0])) as
     | { url?: unknown; targetId?: unknown; tabId?: unknown; loading?: unknown }
     | undefined;
   // The target outlives a tab's short name, which the engine gives again once
   // that tab closes.
   const tab = active?.targetId ?? active?.tabId;
-  return {
-    kind: 'page',
-    url: typeof active?.url === 'string' ? active.url : null,
-    tab: typeof tab === 'string' ? tab : null,
-    loading: typeof active?.loading === 'boolean' ? active.loading : null,
+  const said: PageSaid = {
     tabs: tabs.flatMap((tab: { targetId?: unknown; url?: unknown; title?: unknown; active?: unknown; loading?: unknown } | null) =>
       typeof tab?.targetId === 'string'
         ? [{
@@ -283,8 +287,16 @@ function activeTab(tabs: unknown, closedForRoom: unknown): PageEvent {
             loading: tab.loading === true,
           }]
         : []),
-    closedForRoom: typeof closedForRoom === 'number' && Number.isInteger(closedForRoom) && closedForRoom >= 0 ? closedForRoom : null,
   };
+  // A tab a click just opened is on no page yet, which says nothing of where
+  // it goes: read as a blank tab, it would show the start page until it commits.
+  const opening = active?.loading === true && active.url === '';
+  if (active && !opening) said.pageUrl = typeof active.url === 'string' ? active.url : null;
+  if (typeof active?.loading === 'boolean') said.pageLoading = active.loading;
+  // No tab shown is none loading, or the bar would stay for the one given up on.
+  else if (marked && !active) said.pageLoading = false;
+  if (typeof closedForRoom === 'number' && Number.isInteger(closedForRoom) && closedForRoom >= 0) said.closedForRoom = closedForRoom;
+  return { kind: 'page', tab: typeof tab === 'string' ? tab : null, said };
 }
 
 /** A message off the stream, or null for one the viewer has no use for. */
@@ -298,10 +310,10 @@ export function readStreamMessage(raw: unknown): StreamEvent | null {
   } catch {
     return null;
   }
-  if (message.type === 'tabs') return activeTab(message.tabs, message.closedForRoom);
+  if (message.type === 'tabs') return readTabs(message.tabs, message.closedForRoom);
   // The showing tab went to another page: the engine names its tabs only after
   // a command, so a person following a link there is known by this alone.
-  if (message.type === 'url') return typeof message.url === 'string' ? { kind: 'page', url: message.url, tab: null, loading: null, tabs: null, closedForRoom: null } : null;
+  if (message.type === 'url') return typeof message.url === 'string' ? { kind: 'page', tab: null, said: { pageUrl: message.url } } : null;
   if (message.type === 'video') {
     const width = positive(message.width);
     const height = positive(message.height);
