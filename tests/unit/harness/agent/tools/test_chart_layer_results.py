@@ -93,6 +93,30 @@ async def test_a_run_that_published_returns_the_read_back_and_the_layers(store, 
 
 @finance
 @pytest.mark.asyncio
+async def test_a_layer_written_with_its_kind_publishes_as_one_written_without(store):
+    """chartkit writes a layer naming no kind; one a job's code publishes
+    with job_outbox names it first. Both come to the same result."""
+    from chartkit.protocol import OUTBOX_KIND
+
+    from harness.core.sandbox.jobs.job_outbox import outbox_line
+
+    def run(line: str) -> Any:
+        return dataclasses.replace(outcome(output="done\n"), outbox=Outbox((line,)))
+
+    bare = json.dumps(sample("intraday"), ensure_ascii=False, separators=(",", ":"))
+    typed_line = outbox_line(OUTBOX_KIND, json.loads(bare))
+    typed = await _code(run(typed_line)).ainvoke(_CODE_CALL, _CONFIG)
+    untyped = await _code(run(bare)).ainvoke(_CODE_CALL, _CONFIG)
+
+    assert typed.content == untyped.content
+    assert typed.content.startswith("SUCCESS\ndone\n\nPublished chart layer spy-orb")
+    assert typed.artifact["chart_layers"] == untyped.artifact["chart_layers"]
+    first, second = store.await_args_list
+    assert first.args == second.args
+
+
+@finance
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("build", "call", "head"),
     [
