@@ -4,11 +4,11 @@ One file of the ComputerManager split; see the package __init__."""
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, TypeVar
 from uuid import uuid4
 
 from harness.core.sandbox.providers import (
@@ -99,10 +99,51 @@ _RELEASE_ATTEMPTS = 3
 _RELEASE_BACKOFF_S = 0.5
 # Its token revoke, best effort as at a stop: the row waits on it in 'starting'.
 _RELEASE_REVOKE_TIMEOUT_S = 30
+# How long a caller exiting with a claim waits for the write that settles it.
+# An expired deadline does not cancel a second await, so a write stuck behind
+# a row lock would otherwise hold the caller and any machine lock it holds;
+# past this the write lands on its own, or the reaper takes the claim.
+_CLAIM_SETTLE_S = 30
+# Settlements still running after their caller stopped waiting, held so the
+# loop does not drop them before they land.
+_SETTLING: set[asyncio.Future] = set()
+
+_T = TypeVar("_T")
+
+
+def _settled(write: asyncio.Future) -> None:
+    _SETTLING.discard(write)
+    # One no caller waits on any more still has its failure read, not lost.
+    if not write.cancelled() and write.exception() is not None:
+        logger.warning(f"Claim settlement failed: {write.exception()}")
+
+
+async def settle_claim(
+    write: Awaitable[_T], *, what: str, timeout: float | None = None
+) -> _T | None:
+    """Await a claim's settling write as its caller exits; None past the bound.
+
+    ``asyncio.wait`` cancels the write neither at the bound nor when the caller
+    is cancelled, and it never raises a timeout of its own: a write that lands
+    as the bound expires returns its result, so a caller re-raising its own
+    error is not handed a TimeoutError instead. A write stuck behind a row
+    lock is left to land on its own and the claim to the reaper."""
+    task = asyncio.ensure_future(write)
+    _SETTLING.add(task)
+    task.add_done_callback(_settled)
+    limit = _CLAIM_SETTLE_S if timeout is None else timeout
+    done, _ = await asyncio.wait({task}, timeout=limit)
+    if not done:
+        logger.warning(
+            f"Gave up after {limit:g}s waiting to {what}; it lands on its "
+            "own or the stuck start reaper takes the claim"
+        )
+        return None
+    return task.result()
+
 
 def default_computer_name(kind: str) -> str:
     return provider_class(kind).default_computer_name
-
 
 
 def _record_added(
@@ -745,21 +786,63 @@ class MachineLifecycleMixin:
             )
         return claimed
 
-    async def _settle_machine_stop(self, computer_id: str, status: str) -> None:
-        """CAS from 'stopping' so a teardown's tail cannot stomp a peer's transition."""
+    async def _settle_machine_stop(
+        self,
+        computer_id: str,
+        status: str,
+        *,
+        observed: datetime | None = None,
+    ) -> bool:
+        """CAS from 'stopping' so a teardown's tail cannot stomp a peer's transition.
+
+        observed is the ``updated_at`` of the stopping row a correction probed.
+        Every stop claim rewrites it, so a newer stop on the same sandbox fails
+        the fence, before anything is revoked, instead of being settled."""
+        fence: dict[str, Any] = {}
         if status == ComputerStatus.STOPPED:
+            if observed is not None:
+                observed = await self._hold_observed_stop(computer_id, observed)
+                if observed is None:
+                    return False
             # While the row still reads 'stopping', so no start can have minted
             # a token this would end.
             await self._revoke_computer_tokens(computer_id)
             await self._revoke_livefs(computer_id)
+        if observed is not None:
+            fence["updated_before"] = observed
         if (
-            await update_computer_status(computer_id, status, expected="stopping")
+            await update_computer_status(
+                computer_id, status, expected="stopping", **fence
+            )
             is None
         ):
             logger.info(
                 f"Computer {computer_id} was moved out of 'stopping' by another "
                 f"worker; leaving it rather than writing {status!r}"
             )
+            return False
+        return True
+
+    async def _hold_observed_stop(
+        self, computer_id: str, observed: datetime
+    ) -> datetime | None:
+        """Restamp the stopping row only while it is still the stop observed.
+
+        Returns the new stamp, so what must run while the row reads 'stopping'
+        runs on a stop no newer one can be, and the settle fences on it."""
+        held = await update_computer_status(
+            computer_id,
+            ComputerStatus.STOPPING,
+            expected=ComputerStatus.STOPPING,
+            updated_before=observed,
+        )
+        if held is None:
+            logger.info(
+                "Computer %s moved on from the stop being corrected; leaving it",
+                computer_id,
+            )
+            return None
+        return held["updated_at"]
 
     async def _retain_machine_stop_claim(self, computer_id: str) -> bool:
         """Fence provider stop against a row another worker has recovered."""

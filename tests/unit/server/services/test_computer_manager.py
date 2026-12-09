@@ -2548,6 +2548,61 @@ class TestTearingDownAMachine(_Base):
         mock_revoke.assert_awaited_once_with("sandbox-own")
 
 
+class TestClearingASessionARestartReused(_Base):
+    """A stop and restart on one worker reuse the Session and put a newer
+    sandbox on it while an older clear awaits the teardown, so the clear's
+    identity guard on the session alone would drop that start's sandbox."""
+
+    @pytest.mark.asyncio
+    async def test_a_newer_sandbox_installed_during_the_cleanup_stays(self):
+        from harness.core.session import Session, SessionManager
+
+        manager = _make_manager()
+        session = Session("comp-1", MagicMock())
+        old, newer = MagicMock(), MagicMock()
+        newer.sandbox_id = "sandbox-newer"
+
+        async def restarted_meanwhile():
+            session.sandbox = newer
+            session._initialized = True
+
+        old.cleanup = AsyncMock(side_effect=restarted_meanwhile)
+        session.sandbox = old
+        machine = manager._machine("comp-1")
+        machine.session = session
+        original = SessionManager._sessions
+        SessionManager._sessions = {"comp-1": session}
+        try:
+            await manager._clear_session("comp-1", evict_session=session)
+
+            old.cleanup.assert_awaited_once()
+            assert session.sandbox is newer
+            assert machine.session is session
+            assert SessionManager._sessions == {"comp-1": session}
+        finally:
+            SessionManager._sessions = original
+
+    @pytest.mark.asyncio
+    async def test_a_cleanup_with_no_restart_still_drops_the_session(self):
+        from harness.core.session import Session, SessionManager
+
+        manager = _make_manager()
+        session = Session("comp-1", MagicMock())
+        session.sandbox = MagicMock()
+        session.sandbox.cleanup = AsyncMock()
+        machine = manager._machine("comp-1")
+        machine.session = session
+        original = SessionManager._sessions
+        SessionManager._sessions = {"comp-1": session}
+        try:
+            await manager._clear_session("comp-1", evict_session=session)
+
+            assert machine.session is None
+            assert SessionManager._sessions == {}
+        finally:
+            SessionManager._sessions = original
+
+
 class TestStoppingASandboxTheProviderAlreadyStopped(_Base):
     """The provider's own idle stop or archive can get to the sandbox first,
     and an archived sandbox refuses a stop as not stoppable. Failing that stop
@@ -5886,7 +5941,7 @@ class TestAttachOnly(_Base):
         [
             lambda m, b: m._await_stop_and_retry(b, user_id=None, workspace_user_id=None, on_state_observed=None, attempt=0),
             lambda m, b: m._await_in_flight_start(
-                b, user_id=None, workspace_user_id=None, on_state_observed=None, mark=lambda _p: None, attempt=0
+                b, user_id=None, workspace_user_id=None, on_state_observed=None, attempt=0
             ),
             lambda m, b: m._claim_and_restart(b, None, None, from_status="stopped", start_by=0.0),
             lambda m, b: m._recover_sandbox(b, "user-1", None),

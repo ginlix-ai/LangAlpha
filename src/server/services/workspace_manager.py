@@ -55,7 +55,6 @@ from src.server.database.workspace_folders import (
 )
 from src.server.database.workspace_names import checked_workspace_name
 from src.server.models.computer import ComputerRemoveResponse, ComputerStatus
-from src.server.services.path_lock_coordination import STOP_HEARTBEAT_UNAVAILABLE_RECOVERY_S
 from src.server.contracts.computer_errors import (
     ComputerNotFoundError,
     ComputerPreparingError,
@@ -115,6 +114,12 @@ _IDLE_REAP_FAILURE_LIMIT = 3
 _IDLE_REAP_BACKOFF_SECONDS = 3600.0
 # Past a provider stop's own bound, for one reconcile of a stuck stop.
 STUCK_STOP_RECONCILE_TIMEOUT_S = 150.0
+# How old a 'stopping' row is before the sweep sends it through the reconcile.
+# Not whether the stop is abandoned: the reconcile decides that, deferring to a
+# live stopper's heartbeat, or with Redis down to the claim's age. A dead
+# stopper's heartbeat lapses in seconds, so this only skips the rows that are
+# plainly fresh.
+STUCK_STOP_SWEEP_AFTER_S = 180
 
 
 class WorkspaceManager(ComputerManager):
@@ -1157,8 +1162,8 @@ class WorkspaceManager(ComputerManager):
         A worker that dies mid-stop (a deploy, a crash) leaves the row
         'stopping', and only a start or a workspace's bring-up used to ask the
         provider about it: a machine with neither stayed 'stopping', which
-        refuses both its start and its removal. Each row past a provider
-        stop's bound goes through the reconcile a start runs, which leaves a
+        refuses both its start and its removal. Each row past the
+        sweep's age goes through the reconcile a start runs, which leaves a
         stopper still renewing its heartbeat be and settles the rest from the
         provider's state.
 
@@ -1166,7 +1171,7 @@ class WorkspaceManager(ComputerManager):
             Number of computers no longer 'stopping'.
         """
         cutoff = datetime.now(timezone.utc) - timedelta(
-            seconds=STOP_HEARTBEAT_UNAVAILABLE_RECOVERY_S
+            seconds=STUCK_STOP_SWEEP_AFTER_S
         )
         settled = 0
         for computer in await get_computers_by_status("stopping", limit=1000):

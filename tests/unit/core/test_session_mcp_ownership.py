@@ -104,3 +104,57 @@ async def test_cleanup_disconnects_owned_registry():
         await session.cleanup()
 
     fake_registry.disconnect_all.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_keeps_a_sandbox_a_restart_installs_during_the_teardown():
+    """A stop and restart on one worker reuse the Session and put a newer
+    sandbox on it while an older cleanup awaits its teardown: that sandbox,
+    its registry and the cache entry stay."""
+    from harness.core.session import SessionManager
+
+    session = Session("computer-a", MagicMock())
+    old = _patch_session_init_collaborators()
+    newer = _patch_session_init_collaborators()
+    newer_registry = MagicMock(spec=MCPRegistry)
+    newer_registry.disconnect_all = AsyncMock(return_value=None)
+
+    async def restarted_meanwhile():
+        session.sandbox = newer
+        session.mcp_registry = newer_registry
+        session._builtin_mcp_registry = newer_registry
+        session._owns_mcp_registry = True
+        session._initialized = True
+
+    old.cleanup = AsyncMock(side_effect=restarted_meanwhile)
+    session.sandbox = old
+    original = SessionManager._sessions
+    SessionManager._sessions = {"computer-a": session}
+    try:
+        await SessionManager.cleanup_session("computer-a")
+
+        old.cleanup.assert_awaited_once()
+        assert session.sandbox is newer
+        assert session.mcp_registry is newer_registry
+        assert session._initialized is True
+        newer_registry.disconnect_all.assert_not_awaited()
+        assert SessionManager._sessions == {"computer-a": session}
+    finally:
+        SessionManager._sessions = original
+
+
+@pytest.mark.asyncio
+async def test_cleanup_without_a_restart_still_evicts():
+    from harness.core.session import SessionManager
+
+    session = Session("computer-a", MagicMock())
+    session.sandbox = _patch_session_init_collaborators()
+    original = SessionManager._sessions
+    SessionManager._sessions = {"computer-a": session}
+    try:
+        await SessionManager.cleanup_session("computer-a")
+
+        assert session.sandbox is None
+        assert SessionManager._sessions == {}
+    finally:
+        SessionManager._sessions = original
