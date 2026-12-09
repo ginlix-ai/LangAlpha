@@ -44,6 +44,9 @@ DAYTONA_TIER_CEILING = ResourceTier(cpu=4, memory=8, disk=10)
 # E2B Pro's largest template. Its disk is free space on top of the image, and a
 # 20 GiB build is accepted (2026-10: 25 GiB root, 21 GiB free).
 E2B_TIER_CEILING = ResourceTier(cpu=8, memory=8, disk=20)
+# Floo's largest sandbox size (floo-sandbox's fitted sizes): 4 vCPUs,
+# 4096 MiB of memory, 16 GiB of disk.
+FLOO_TIER_CEILING = ResourceTier(cpu=4, memory=4, disk=16)
 
 
 def _default_resource_tiers() -> dict[str, ResourceTier]:
@@ -57,6 +60,16 @@ def _default_resource_tiers() -> dict[str, ResourceTier]:
 def _e2b_resource_tiers() -> dict[str, ResourceTier]:
     # xlarge exceeds Daytona's ceiling, so only E2B offers it.
     return {**_default_resource_tiers(), "xlarge": ResourceTier(cpu=4, memory=8, disk=20)}
+
+
+def _floo_resource_tiers() -> dict[str, ResourceTier]:
+    # Floo rounds a sandbox up to one of its own sizes (512 MiB / 2 GiB /
+    # 4 GiB of memory), so only the tiers that fit its ceiling are offered:
+    # the shared "max" tier (8 GiB) is past it and is left out.
+    return {
+        "standard": ResourceTier(cpu=1, memory=2, disk=4),
+        "performance": ResourceTier(cpu=2, memory=4, disk=16),
+    }
 
 
 class ResourceTieredConfig(BaseModel):
@@ -242,6 +255,41 @@ class E2BConfig(CredentialedSandboxConfig):
     # the deployment must set PREVIEW_PROXY_BASE_URL. Fixed when a sandbox is
     # created: changing it reaches new computers only.
     public_traffic: bool = True
+
+
+class FlooConfig(CredentialedSandboxConfig):
+    """Floo sandbox configuration.
+
+    Only ``api_key`` needs to be set (FLOO_KEY, the name Floo documents
+    for its API key; the floo-sandbox SDK reads it as ``FLOO_API_KEY``,
+    which the provider bridges). ``api_url`` stays empty for Floo Cloud.
+    """
+
+    ENV_FIELDS: ClassVar[dict[str, str]] = {
+        "api_key": "FLOO_KEY",
+        "api_url": "FLOO_API_URL",
+        "secret_namespace": "FLOO_SECRET_NAMESPACE",
+    }
+    API_KEY_HELP: ClassVar[str] = "FLOO_KEY (create one at https://getfloo.com)"
+    TIER_CEILING: ClassVar[ResourceTier | None] = FLOO_TIER_CEILING
+
+    resource_tiers: dict[str, ResourceTier] = Field(
+        default_factory=_floo_resource_tiers, validate_default=True
+    )
+
+    api_url: str = ""
+    # The Floo app a deployment's sandboxes are created on, looked up (and
+    # created when missing) by name at each create.
+    app_name: str = "langalpha"
+    # Seconds without activity before a persistent sandbox pauses. Floo
+    # keeps a paused sandbox (files and processes included) and resumes it
+    # on use; a persistent sandbox lives a day at most.
+    auto_stop_interval: int = Field(default=1500, ge=60)
+    # Ports that get a public HTTPS tunnel at create. Floo makes a tunnel
+    # only for a port named when its sandbox is created, so a preview port
+    # a deployment serves must be listed here before its computers are.
+    preview_ports: list[int] = Field(default_factory=list)
+
 
 class SecurityConfig(BaseModel):
     """Security configuration for code execution.
@@ -1191,7 +1239,7 @@ class PlatformSecretDefinition(BaseModel):
 class SandboxConfig(BaseModel):
     """Provider-agnostic sandbox configuration wrapper."""
 
-    provider: Literal["daytona", "docker", "e2b", "local", "memory"] = "daytona"
+    provider: Literal["daytona", "docker", "e2b", "floo", "local", "memory"] = "daytona"
     # Kinds a new computer may be created on besides ``provider``, which stays
     # the default. Only this list offers a kind: holding its credentials does
     # not, since one environment often carries keys for several providers. A
@@ -1200,9 +1248,14 @@ class SandboxConfig(BaseModel):
     # (``KindsInReach``, applied by ``create_sandbox_config``). ``ssh`` is only
     # ever offered: a computer on it needs a machine its owner names, so it
     # cannot be the default.
-    offered_providers: tuple[Literal["daytona", "docker", "e2b", "local", "ssh"], ...] = ()
+    offered_providers: tuple[
+        Literal["daytona", "docker", "e2b", "floo", "local", "ssh"], ...
+    ] = ()
     daytona: DaytonaConfig = Field(default_factory=DaytonaConfig)
     e2b: E2BConfig = Field(default_factory=E2BConfig)
+    # Built through from_section so the credentials come from the
+    # environment even where create_sandbox_config does not pass a section.
+    floo: FlooConfig = Field(default_factory=lambda: FlooConfig.from_section(None))
     docker: DockerConfig = Field(default_factory=DockerConfig)
     ssh: SSHConfig = Field(default_factory=SSHConfig)
     local: LocalConfig = Field(default_factory=LocalConfig)
@@ -1226,7 +1279,7 @@ class SandboxConfig(BaseModel):
 
     def settings_for(
         self, kind: str
-    ) -> DaytonaConfig | DockerConfig | E2BConfig | SSHConfig | LocalConfig:
+    ) -> DaytonaConfig | DockerConfig | E2BConfig | FlooConfig | SSHConfig | LocalConfig:
         """The settings computers of ``kind`` are built from.
 
         Each kind's settings sit under a field of the kind's own name, so a
@@ -1275,6 +1328,8 @@ def detect_provider_kind(
         return "daytona"
     if environ.get("E2B_API_KEY"):
         return "e2b"
+    if environ.get("FLOO_KEY"):
+        return "floo"
     return "docker"
 
 
@@ -1287,6 +1342,7 @@ KIND_DAEMON_UNREACHABLE = "daemon_unreachable"
 KEYED_KINDS: dict[str, str] = {
     "daytona": DaytonaConfig.ENV_FIELDS["api_key"],
     "e2b": E2BConfig.ENV_FIELDS["api_key"],
+    "floo": FlooConfig.ENV_FIELDS["api_key"],
 }
 
 

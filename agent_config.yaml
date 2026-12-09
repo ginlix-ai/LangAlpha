@@ -24,7 +24,7 @@ sandbox:
   #   kept) and start resumes it in about a second. Each resource tier has its own
   #   template, built from the same image recipe as the Daytona snapshot.
   # - docker: Local Docker containers using Dockerfile.sandbox. Useful for development.
-  # Left unset it auto-detects from the keys: DAYTONA_API_KEY, else E2B_API_KEY, else docker.
+  # Left unset it auto-detects from the keys: DAYTONA_API_KEY, else E2B_API_KEY, else FLOO_KEY, else docker.
   # SANDBOX_PROVIDER overrides whatever is set here.
   # provider: "daytona"
   # Other providers a user may pick when creating a computer; `provider` stays
@@ -58,6 +58,16 @@ sandbox:
     # A computer keeps the value it was created with, so turning this back on
     # still needs the proxy until the computers created while it was off are gone.
     public_traffic: true
+
+  # Floo cloud sandbox configuration. Needs FLOO_KEY; archive is not
+  # supported on this provider.
+  floo:
+    app_name: "langalpha" # the Floo app this deployment's sandboxes are created on
+    auto_stop_interval: 1500 # seconds idle before Floo pauses the sandbox; the server pauses it 10 minutes earlier (15 min). A pause keeps files and processes, and resumes on use; a sandbox lives a day at most
+    # Ports that get a public HTTPS tunnel at create. Floo makes a tunnel
+    # only for a port named when its sandbox is created, so list every
+    # preview port here before creating computers on this provider.
+    preview_ports: []
 
   # A machine the user brings, reached over SSH (offer it with
   # offered_providers). Each user gets one client key, which they authorize on
