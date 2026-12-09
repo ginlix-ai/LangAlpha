@@ -199,11 +199,32 @@ def computer_tunnel_not_live_sql(computer_id: str) -> str:
 # machine whose link blips, or that a restarted gateway is still taking back,
 # reconnects well inside it.
 STATUS_GRACE = timedelta(seconds=45)
-_WITHIN_GRACE = f"make_interval(secs => {STATUS_GRACE.total_seconds()})"
+
+
+def _said_on_this_connection(reasons) -> str:
+    """The machine said one of *reasons* since its latest connect. A connect
+    clears what was said before it (:func:`mark_connected`); the time is
+    checked too, for a row an older gateway connected, which clears nothing.
+    One never said is NULL, no word."""
+    listed = ", ".join(f"'{reason}'" for reason in sorted(reasons))
+    return (
+        f"COALESCE(health = ANY(ARRAY[{listed}]) AND health_since >= connected_at, FALSE)"
+    )
+
+
+# The machine said it was going away for a while (``tunnel_health.GONE_AT_ONCE``),
+# so its drop is no blip to wait out; a stopped helper may be restarting, and
+# gets ``tunnel_health.STOPPED_GRACE``.
+_SAID_GONE = _said_on_this_connection(tunnel_health.GONE_AT_ONCE)
+_WITHIN_GRACE = (
+    f"(CASE WHEN {_said_on_this_connection({tunnel_health.STOPPED})}"
+    f" THEN make_interval(secs => {tunnel_health.STOPPED_GRACE.total_seconds()})"
+    f" ELSE make_interval(secs => {STATUS_GRACE.total_seconds()}) END)"
+)
 # Live, or stopped being live within ``STATUS_GRACE``: dropped since, or its
-# beats lapsed since.
+# beats lapsed since, with no word from the machine that it was going.
 _LIVE_LATELY = (
-    f"({_LIVE} OR (connected_at IS NOT NULL AND ("
+    f"({_LIVE} OR (connected_at IS NOT NULL AND NOT {_SAID_GONE} AND ("
     f"(disconnected_at >= connected_at AND disconnected_at > NOW() - {_WITHIN_GRACE})"
     " OR ((disconnected_at IS NULL OR connected_at > disconnected_at)"
     f" AND seen_at > NOW() - {_WITHIN_LIVE} - {_WITHIN_GRACE}))))"

@@ -9,6 +9,7 @@ import pytest
 
 from src.server.contracts import tunnel_health as health
 from src.server.contracts.tunnel_health import Stored
+from src.server.models.computer_ssh import ComputerSSHHealth
 
 NOW = datetime(2026, 12, 8, 14, 0, tzinfo=timezone.utc)
 TUNNEL = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
@@ -76,6 +77,40 @@ class TestWhatIsStored:
 
         assert stored.unclean == (NOW - timedelta(seconds=3),)
         assert stored.detail["last_run_detail"] == "panicked"
+
+    def test_a_crash_loop_counts_each_crash(self):
+        """A service restarts a crashed helper after about five seconds."""
+        unclean = {**HELLO, "last_run": "unclean", "uptime_s": 0}
+        stored = NOTHING
+        for restart in range(4):
+            stored = health.fold(stored, [unclean], NOW + timedelta(seconds=6 * restart))
+
+        assert len(stored.unclean) == 4
+
+    def test_a_hello_written_late_still_lands_on_its_runs_start(self):
+        """The gateway says how long a hello waited to be written, which a
+        busy restart can stretch well past the gap that tells runs apart."""
+        unclean = {**HELLO, "last_run": "unclean", "uptime_s": 3}
+        stored = health.fold(NOTHING, [unclean], NOW)
+        later = NOW + timedelta(minutes=1)
+        stored = health.fold(stored, [{**unclean, "uptime_s": 33, "waited_s": 30.0}], later)
+
+        assert stored.unclean == (NOW - timedelta(seconds=3),)
+
+    def test_a_field_of_another_type_or_too_long_is_not_kept_as_sent(self):
+        """A helper is another program: what its owner's computer list reads
+        back must have the type the API says, and a bounded length."""
+        odd_hello = {**HELLO, "wsl": {"a": 1}, "arch": 7, "last_run_detail": "x" * 9000}
+        odd_state = {**STATE, "attempts": "7", "last_error": ["no"], "transport": True}
+        stored = health.fold(NOTHING, [odd_hello, odd_state], NOW)
+
+        assert stored.detail["wsl"] is None and stored.detail["arch"] is None
+        assert len(stored.detail["last_run_detail"]) == 500
+        assert stored.detail["attempts"] is None and stored.detail["last_error"] is None
+        assert stored.detail["transport"] is None
+        row = _row(live=True, state="live", health="connected", health_since=NOW)
+        row["health_detail"] = stored.detail
+        ComputerSSHHealth.model_validate(health.read(row, NOW), from_attributes=True)
 
     def test_each_unclean_run_is_kept_a_day_ten_at_most(self):
         unclean = {**HELLO, "last_run": "unclean"}
@@ -210,7 +245,9 @@ class TestHowItReads:
         )
 
         assert health.read(row, NOW).reason == "updating"
-        assert health.read(row, NOW + timedelta(minutes=20)).reason == "silent"
+        # An update is back in seconds; five minutes on, it did not come back.
+        assert health.read(row, NOW + timedelta(minutes=2)).reason == "updating"
+        assert health.read(row, NOW + timedelta(minutes=4)).reason == "silent"
 
     def test_a_tunnel_paired_elsewhere_or_gone_has_none(self):
         assert health.read(_row(state="paired_elsewhere", health="asleep"), NOW) is None

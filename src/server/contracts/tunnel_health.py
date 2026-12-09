@@ -41,6 +41,18 @@ STOPPING_HEALTH: Dict[str, TunnelAwayReason] = {
     "update": UPDATING,
     "uninstall": REMOVED,
 }
+# Away for longer than a blip, as the machine itself said before its tunnel
+# closed: its computer reads stopped as soon as the tunnel is down, with none
+# of the grace a drop with no word gets. An update is left out: its helper is
+# back within seconds, which the grace rides out.
+GONE_AT_ONCE = frozenset({ASLEEP, SHUT_DOWN, REMOVED})
+# A stopped helper is also one being restarted (by its service, the app or
+# its owner), back within seconds, and a Mac's shutdown reads stopped too: it
+# gets a short grace instead, which a restart rides out.
+STOPPED_GRACE = timedelta(seconds=15)
+# What the machine said before it went, which stands as its reason while the
+# tunnel is down.
+SAID_GOING = GONE_AT_ONCE | {STOPPED}
 # The checks whose failure means the machine cannot reach the gateway at all.
 _GATEWAY_CHECKS = frozenset({"tcp_gateway", "dns_gateway"})
 
@@ -51,13 +63,16 @@ SILENT_AFTER = timedelta(minutes=15)
 _UNCLEAN_WINDOW = timedelta(hours=24)
 _UNCLEAN_MAX = 10
 # Every hello of one run names the same unclean end, so starts this close
-# are that one run, the gap being clock and transit between its hellos.
-_SAME_RUN = timedelta(seconds=10)
+# are that one run: its uptime is whole seconds of the wall clock and its
+# wait to be written is taken off, leaving transit. Narrower than the five
+# seconds a service waits to restart a crashed helper, so a crash loop
+# counts each crash.
+_SAME_RUN = timedelta(seconds=3)
 
-# The hello fields kept in a connected health's detail, beside the state
-# message's.
-_HELLO_FIELDS = ("last_run", "last_run_detail", "wsl", "arch")
-_STATE_FIELDS = ("transport", "attempts", "last_error")
+# An update that has not reconnected in this long reads as silent.
+_UPDATE_TAKES = timedelta(minutes=5)
+# A detail's free text, as a helper wrote it, is kept to this.
+_DETAIL_TEXT_MAX = 500
 
 
 class HelperCheck(BaseModel):
@@ -167,13 +182,14 @@ def fold(stored: Stored, messages: Iterable[Mapping[str, Any]], now: datetime) -
     for message in messages:
         kind = message.get("type")
         if kind == "hello":
-            detail = {k: message.get(k) for k in _HELLO_FIELDS}
+            detail = {k: kept(message.get(k)) for k, kept in _HELLO_FIELDS.items()}
             if stored.health == CONNECTED:
                 detail.update({k: stored.detail[k] for k in _STATE_FIELDS if k in stored.detail})
             run_start = None
             if message.get("last_run") == "unclean":
-                uptime = message.get("uptime_s")
-                up = uptime if isinstance(uptime, int) and uptime >= 0 else 0
+                # Taken back from when the gateway heard it, not when the
+                # write landed, so every hello of one run lands on one start.
+                up = _seconds(message.get("uptime_s")) + _seconds(message.get("waited_s"))
                 run_start = now - timedelta(seconds=up)
             stored = _set(
                 stored,
@@ -187,7 +203,7 @@ def fold(stored: Stored, messages: Iterable[Mapping[str, Any]], now: datetime) -
             )
         elif kind == "state":
             detail = dict(stored.detail) if stored.health == CONNECTED else {}
-            detail.update({k: message.get(k) for k in _STATE_FIELDS})
+            detail.update({k: kept(message.get(k)) for k, kept in _STATE_FIELDS.items()})
             stored = _set(stored, CONNECTED, detail, now)
         elif (health := announced(message)) is not None:
             stored = _set(stored, health, {"cause": _text(message.get("cause"))}, now)
@@ -210,6 +226,31 @@ def from_report(stored: Stored, report: HelperReport, now: datetime) -> Stored:
 
 def _text(value: Any) -> Optional[str]:
     return value[:64] if isinstance(value, str) and value else None
+
+
+def _prose(value: Any) -> Optional[str]:
+    return value[:_DETAIL_TEXT_MAX] if isinstance(value, str) and value else None
+
+
+def _flag(value: Any) -> Optional[bool]:
+    return value if isinstance(value, bool) else None
+
+
+def _count(value: Any) -> Optional[int]:
+    ok = isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    return value if ok else None
+
+
+def _seconds(value: Any) -> float:
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+    return float(value) if ok else 0.0
+
+
+# The hello's and the state's fields kept in a connected health's detail,
+# each as the type it is read back as: a helper is another program, and one
+# value of another type would fail its owner's whole computer list.
+_HELLO_FIELDS = {"last_run": _text, "last_run_detail": _prose, "wsl": _flag, "arch": _text}
+_STATE_FIELDS = {"transport": _text, "attempts": _count, "last_error": _prose}
 
 
 def _aware(value: Any) -> Optional[datetime]:
@@ -277,7 +318,7 @@ def read(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[Reading]:
         if settled and (reported_at is None or now - reported_at >= SILENT_AFTER):
             return reading(SILENT, reported_at or stored.since)
         return reading(stored.health, stored.since)
-    if stored.health in (ASLEEP, SHUT_DOWN, STOPPED, REMOVED):
+    if stored.health in SAID_GOING:
         return reading(stored.health, stored.since)
     lost = last_live(row)
     if (
@@ -288,5 +329,7 @@ def read(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[Reading]:
     ):
         return reading(SILENT, lost)
     if stored.health == UPDATING:
+        if stored.since is not None and now - stored.since >= _UPDATE_TAKES:
+            return reading(SILENT, lost or stored.since)
         return reading(UPDATING, stored.since)
     return None
