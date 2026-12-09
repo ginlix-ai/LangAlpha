@@ -97,7 +97,7 @@ export class Api {
       if (!pending) throw httpError(res, text, body, this.credential);
       if (approval === undefined) {
         const left = minutesLeft(res, pending.expires_at, this.clock.now());
-        process.stderr.write(`Waiting for your approval in the LangAlpha app (expires in ${left})…\n`);
+        process.stderr.write(`${detailMessage(body, "Waiting for your approval in the LangAlpha app")} (expires in ${left})…\n`);
       }
       approval = pending.approval_id;
       if (this.clock.now() - started < FAST_PENDING_MS) await this.clock.sleep(PENDING_PAUSE_MS);

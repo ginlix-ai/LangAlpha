@@ -135,8 +135,25 @@ langalpha drive trash restore <trash_id> [--space SPACE]
 langalpha drive usage [--space SPACE]
 langalpha drive spaces
 langalpha skills save <name> [-w WS]
+langalpha vault list
+langalpha vault request <name> [--description D] [--reason R]
+langalpha vault import <file> [--only A,B] [--skip A,B] [--reason R] [--remove]
+langalpha vault delete <name>
 langalpha models list
 ```
+
+`vault` is the user's encrypted store of secrets. `vault request` asks the user to type
+the value into a dialog in the app and waits; the value goes straight to the vault, so it
+never passes through the command, its output or the agent. Read it afterwards in code with
+`vault.get("NAME")`, or as `${vault:NAME}` in an MCP server's config. `vault list` shows
+names and descriptions, never values. `vault import` saves a .env file's new variables once
+the user approves their names in the app. It never replaces a saved secret, since the file's
+values are the agent's to choose; it skips names that steer a process (`PATH`,
+`NODE_OPTIONS`, `LD_*` and the like), and it names a line it can't read by its number, never
+its text. `--remove` deletes the file afterwards, but only when every variable in it was
+saved and the file is unchanged. `vault delete` asks first. A request the user declines
+exits 3 and says what was declined. Only a computer's token may use these; a person manages
+secrets in the app.
 
 `drive` is the server-held file tree: paths like `research/nvda/thesis.md`, `put -`
 reads stdin, and `put` takes a folder too, sending every file under it with its

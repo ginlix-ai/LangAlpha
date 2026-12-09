@@ -40,6 +40,12 @@ export class Args<F extends string = string, O extends string = string, P extend
     return typeof v === "string" ? v : undefined;
   }
 
+  /** A comma-separated flag (`A, b` as `["A", "b"]`); an empty string is an
+   *  empty list. */
+  list(name: F): string[] | undefined {
+    return this.str(name)?.split(",").map((t) => t.trim()).filter(Boolean);
+  }
+
   int(name: F): number | undefined {
     const v = this.values.get(name);
     return typeof v === "number" ? v : undefined;
