@@ -970,6 +970,77 @@ describe('threadLifecycleFeed: agent requests waiting on the user', () => {
     await flush(400);
     expect(queryClient.getQueryState(pendingKey)?.isInvalidated).toBe(false);
   });
+
+  // A computer's `la vault delete` changes the vault with no request of the
+  // app's own, so only the event refreshes an open Secrets list.
+  it('a vault_changed event reads the secrets and MCP status again', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    queryClient.setQueryData(queryKeys.userVault.secrets(), { secrets: [] });
+    queryClient.setQueryData(queryKeys.mcp.all, []);
+
+    conns[0].emit({ event: 'thread_lifecycle', type: 'vault_changed' });
+    await flush();
+
+    expect(queryClient.getQueryState(queryKeys.userVault.secrets())?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(queryKeys.mcp.all)?.isInvalidated).toBe(true);
+  });
+
+  // The feed has no replay, so a vault_changed sent while detached is lost.
+  it("a connection's first snapshot reads the secrets again, and a later one leaves them", async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    queryClient.setQueryData(queryKeys.userVault.secrets(), { secrets: [] });
+    queryClient.setQueryData(queryKeys.mcp.all, []);
+
+    conns[0].emit(frame(1));
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.userVault.secrets())?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(queryKeys.mcp.all)?.isInvalidated).toBe(true);
+
+    queryClient.setQueryData(queryKeys.userVault.secrets(), { secrets: [] });
+    queryClient.setQueryData(queryKeys.mcp.all, []);
+    conns[0].emit(frame(2));
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.userVault.secrets())?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(queryKeys.mcp.all)?.isInvalidated).toBe(false);
+
+    // The server closes at its duration cap; the next connection resyncs again.
+    await flush(31_000);
+    conns[0].close();
+    await flush();
+    liveConns()[0].emit(frame(3));
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.userVault.secrets())?.isInvalidated).toBe(true);
+  });
+
+  // The server can lose its Redis subscription while the stream stays open,
+  // so a vault_changed sent in that gap shows only as a moved generation.
+  it('a snapshot whose vault generation moved reads the secrets again, and one that did not leaves them', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    const frame = (seq: number, vault: string | null) => ({
+      event: 'snapshot', as_of_seq: seq, oldest_included_unseen_seq: 0, live: [], unseen: [], vault_generation: vault,
+    });
+    const fresh = () => queryClient.setQueryData(queryKeys.userVault.secrets(), { secrets: [] });
+    const stale = () => queryClient.getQueryState(queryKeys.userVault.secrets())?.isInvalidated;
+
+    conns[0].emit(frame(1, '4'));
+    await flush(400);
+
+    fresh();
+    conns[0].emit(frame(2, '4'));
+    await flush(400);
+    expect(stale()).toBe(false);
+
+    conns[0].emit(frame(3, null));
+    await flush(400);
+    expect(stale()).toBe(false);
+
+    conns[0].emit(frame(4, '5'));
+    await flush(400);
+    expect(stale()).toBe(true);
+  });
 });
 
 describe('threadLifecycleFeed: vendor terms waiting on the user', () => {

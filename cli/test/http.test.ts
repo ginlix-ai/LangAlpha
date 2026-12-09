@@ -14,8 +14,9 @@ const later = (ms: number) => new Date(NOW + ms).toISOString();
 
 const reply = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
-const pending = (id: string, expires = later(30 * 60_000), headers: Record<string, string> = {}) =>
-  reply(403, { detail: { type: "approval_pending", approval_id: id, expires_at: expires, message: "waiting" } }, headers);
+const WAITING = "Waiting for the user to approve this in the LangAlpha app";
+const pending = (id: string, expires = later(30 * 60_000), headers: Record<string, string> = {}, message = WAITING) =>
+  reply(403, { detail: { type: "approval_pending", approval_id: id, expires_at: expires, message } }, headers);
 
 let time: number;
 let sleeps: number[];
@@ -75,8 +76,8 @@ describe("approval wait", () => {
       expect(init.body).toBe(JSON.stringify({ x: 1 }));
     }
     expect(approvalHeaders()).toEqual([undefined, "a1", "a1"]);
-    const notices = stderr.filter((s) => s.startsWith("Waiting for your approval"));
-    expect(notices).toEqual(["Waiting for your approval in the LangAlpha app (expires in 30 minutes)…\n"]);
+    const notices = stderr.filter((s) => s.startsWith("Waiting for"));
+    expect(notices).toEqual([`${WAITING} (expires in 30 minutes)…\n`]);
   });
 
   it("pauses between instant pending answers but not after a held one", async () => {
@@ -108,12 +109,21 @@ describe("approval wait", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("prints the server's own waiting message", async () => {
+    const message = "Waiting for the user to enter GITHUB_TOKEN in the LangAlpha app";
+    fetchMock
+      .mockResolvedValueOnce(pending("a1", later(30 * 60_000), {}, message))
+      .mockResolvedValueOnce(reply(200, {}));
+    await api().send("POST", "/x");
+    expect(stderr).toEqual([`${message} (expires in 30 minutes)…\n`]);
+  });
+
   it("measures the minutes left from the reply's own date", async () => {
     time = NOW + 2 * 60 * 60_000;
     const date = new Date(NOW).toUTCString();
     fetchMock.mockResolvedValueOnce(pending("a1", later(10 * 60_000), { date })).mockResolvedValueOnce(reply(200, {}));
     await api().send("DELETE", "/x");
-    expect(stderr).toContain("Waiting for your approval in the LangAlpha app (expires in 10 minutes)…\n");
+    expect(stderr).toContain(`${WAITING} (expires in 10 minutes)…\n`);
   });
 
   it("stops with an error, nothing done, once the server says the request no longer waits", async () => {
