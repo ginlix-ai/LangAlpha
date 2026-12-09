@@ -918,6 +918,35 @@
         "other": "the {{check}} check failed ({{failure}})"
       }
     },
+    "connectionDetails": {
+      "title": "Connection",
+      "helper": "Helper",
+      "transport": "Transport",
+      "transportSsh": "SSH (port 2022)",
+      "transportHttps": "HTTPS (port 443)",
+      "diagnose": "Get diagnostics",
+      "diagnosing": "Asking {{name}}…",
+      "includeLogs": "Include recent log lines",
+      "logsHint": "Log lines stay on the machine unless this is checked.",
+      "needsConnection": "Diagnostics need {{name}} connected.",
+      "timedOut": "{{name}} didn't send diagnostics back. It may have just disconnected. Try again.",
+      "failed": "Couldn't get diagnostics.",
+      "collected": "Checked {{time}}",
+      "checks": "Checks",
+      "passed": "Passed",
+      "logLines_one": "{{count}} log line",
+      "logLines_other": "{{count}} log lines"
+    },
+    "keepAwake": {
+      "question": "Keep this Mac awake while it's plugged in, so the agent can reach it?",
+      "questionHint": "Closing the lid still puts it to sleep unless a display is attached.",
+      "yes": "Keep awake",
+      "no": "Let it sleep",
+      "label": "Keep awake on power",
+      "onHint": "{{name}} stays awake while it's plugged in, so the agent can reach it. Closing the lid still puts it to sleep unless a display is attached.",
+      "offHint": "{{name}} sleeps when macOS decides, and the agent can't reach it while it does.",
+      "failed": "Couldn't change keep awake"
+    },
     "connection": {
       "connected": "Connected.",
       "connecting": "Connecting.",

@@ -42,6 +42,8 @@ interface AwayRow {
   leadAt?: string;
   /** A key read with the helper's command, or the words for a reason whose detail depends on what it reported. */
   detail: string | ((t: Translate, away: ShownAway) => string);
+  /** Its detail is the helper's failure report, with the checks it ran. */
+  report?: true;
 }
 
 const OFF = 'var(--color-text-tertiary)';
@@ -93,6 +95,7 @@ export const AWAY: Record<AwayReason, AwayRow> = {
     badge: { labelKey: 'computer.health.label.blocked', fallback: 'Blocked', shape: 'icon', color: DANGER, icon: AlertCircle },
     lead: 'computer.health.lead.blocked',
     detail: 'computer.health.detail.blocked',
+    report: true,
   },
   failing: {
     badge: { labelKey: 'computer.health.label.failing', fallback: "Can't connect", shape: 'icon', color: DANGER, icon: AlertCircle },
@@ -105,6 +108,7 @@ export const AWAY: Record<AwayReason, AwayRow> = {
       if (away.lastError) return t('computer.health.detail.failingError', { error: away.lastError, command });
       return t('computer.health.detail.failingNoWhy', { command });
     },
+    report: true,
   },
 };
 
@@ -114,9 +118,13 @@ function isAwayReason(reason: string): reason is AwayReason {
   return Object.hasOwn(AWAY, reason);
 }
 
-/** The checks a failure report carries, each well formed; null where it carries none. */
-export function reportedChecks(detail: Record<string, unknown> | null | undefined): HelperCheck[] | null {
-  const checks = detail?.checks;
+/**
+ * The checks of the failure report a health stands for, each well formed;
+ * null for any other reason, whose detail may still hold an older report's.
+ */
+export function reportedChecks(health: ComputerSshHealth | null | undefined): HelperCheck[] | null {
+  if (!health || !isAwayReason(health.reason) || !AWAY[health.reason].report) return null;
+  const checks = health.detail?.checks;
   if (!Array.isArray(checks)) return null;
   return checks.filter(
     (c): c is HelperCheck => !!c && typeof c === 'object' && typeof c.name === 'string' && typeof c.ok === 'boolean',
@@ -136,7 +144,7 @@ export function awayFromHealth(health: ComputerSshHealth | null | undefined): Sh
   return {
     reason: health.reason,
     since: health.since ?? null,
-    check: failing ? reportedChecks(health.detail)?.find((c) => !c.ok) ?? null : null,
+    check: failing ? reportedChecks(health)?.find((c) => !c.ok) ?? null : null,
     lastError: failing && typeof lastError === 'string' && lastError ? lastError : null,
   };
 }
@@ -180,3 +188,4 @@ function failedCheckPhrase(t: Translate, check: HelperCheck): string {
   if (CHECKS.has(check.name)) return t(`computer.health.why.${check.name}`);
   return t('computer.health.why.other', { check: checkLabel(t, check.name), failure: failureWords(t, check.failure) });
 }
+

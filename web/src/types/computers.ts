@@ -39,6 +39,12 @@ export interface ComputerSsh {
   /** Why the machine is or isn't reachable, as its helper last told the
    *  server; null when nothing is known, and absent from an older server. */
   health?: ComputerSshHealth | null;
+  /** Whether the machine stays awake on power so the agent can reach it,
+   *  which its helper carries out on a Mac. A server that keeps it always
+   *  sends the key: null while its owner was never asked. Absent (undefined)
+   *  only from an older server, which can't take an answer, so the choice is
+   *  not offered there (`offersKeepAwake`). */
+  keep_awake?: boolean | null;
   /** The tunnel is down because its machine paired again, as with another account or server. Reconnecting brings it back. */
   paired_elsewhere?: boolean;
   /** Answered by the app's helper (remote control of a Mac) rather than the machine's own sshd. */
@@ -100,6 +106,16 @@ export interface HelperCheck {
   ok: boolean;
   /** A fixed kind, never free text; null when the check passed. */
   failure: string | null;
+}
+
+/** What the helper sent back when asked for diagnostics. */
+export interface HelperDiagnostics {
+  /** The ask it answered; null when the helper sent it without one. */
+  id: string | null;
+  collected_at: string;
+  checks: HelperCheck[];
+  /** Only when the ask included logs. */
+  log_tail: string[] | null;
 }
 
 export interface Computer {

@@ -214,6 +214,10 @@ export interface OwnConnection {
   away: ShownAway | null;
   /** Since when it is down: when its helper said so, else when it disconnected. */
   since: string | null;
+  /** Its tunnel is up now. Its status says so, except while held stopped, which stays stopped whatever its tunnel does. */
+  tunnelUp: boolean;
+  /** The helper's last word is a hello on that tunnel: what it said holds, and it answers an ask. */
+  hello: boolean;
   /**
    * How many times its helper stopped unexpectedly today, once that is worth
    * saying, while connected; null otherwise. Not a state of its connection,
@@ -231,6 +235,7 @@ export function ownConnection(
   const phase = connectionLineShows(computer) ? PHASE_OF[computer.status as keyof typeof PHASE_OF] : null;
   const elsewhere = !!ssh?.paired_elsewhere;
   const away = phase === 'down' && !elsewhere ? awayFromHealth(ssh?.health) : null;
+  const tunnelUp = !ownMachineOffline(computer) && (computer.status === 'running' || heldStopped(computer));
   const count = ssh?.health?.crashes_24h ?? 0;
   return {
     phase,
@@ -238,6 +243,8 @@ export function ownConnection(
     elsewhere,
     away,
     since: phase === 'down' ? away?.since || computer.stopped_at || null : null,
+    tunnelUp,
+    hello: tunnelUp && ssh?.health?.reason === 'connected',
     crashes: computer.status === 'running' && !elsewhere && count > CRASHES_SHOWN_ABOVE ? count : null,
   };
 }

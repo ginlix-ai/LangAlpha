@@ -913,6 +913,34 @@
         "other": "{{check}}检查未通过（{{failure}}）"
       }
     },
+    "connectionDetails": {
+      "title": "连接",
+      "helper": "辅助程序",
+      "transport": "连接方式",
+      "transportSsh": "SSH（端口 2022）",
+      "transportHttps": "HTTPS（端口 443）",
+      "diagnose": "获取诊断信息",
+      "diagnosing": "正在询问 {{name}}…",
+      "includeLogs": "附带最近的日志",
+      "logsHint": "不勾选时，日志只保留在那台机器上。",
+      "needsConnection": "{{name}} 连接后才能获取诊断信息。",
+      "timedOut": "{{name}} 没有返回诊断信息，可能刚刚断开了连接，请重试。",
+      "failed": "无法获取诊断信息。",
+      "collected": "检查于 {{time}}",
+      "checks": "检查项",
+      "passed": "通过",
+      "logLines_other": "{{count}} 行日志"
+    },
+    "keepAwake": {
+      "question": "接通电源时让这台 Mac 保持唤醒，以便 Agent 随时连接？",
+      "questionHint": "除非接了外接显示器，合上盖子仍会让它睡眠。",
+      "yes": "保持唤醒",
+      "no": "允许睡眠",
+      "label": "接通电源时保持唤醒",
+      "onHint": "{{name}} 接通电源时会保持唤醒，Agent 可以随时连接。除非接了外接显示器，合上盖子仍会让它睡眠。",
+      "offHint": "{{name}} 会按 macOS 的设置进入睡眠，睡眠期间 Agent 无法连接。",
+      "failed": "无法更改保持唤醒设置"
+    },
     "connection": {
       "connected": "已连接。",
       "connecting": "正在连接。",

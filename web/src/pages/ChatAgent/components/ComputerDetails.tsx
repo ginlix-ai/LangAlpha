@@ -40,6 +40,7 @@ import { providerIsOwnMachine, providerManagesSpec } from './providerUi';
 import { localMachine } from './machineArt/machine';
 import { ComputerFacts } from './computerFacts';
 import { ComputerClaudeCode } from './ComputerClaudeCode';
+import { ComputerConnection } from './ComputerConnection';
 import {
   ComputerNotes,
   ComputerSpecRows,
@@ -192,6 +193,8 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
               )}
             </ComputerSpecRows>
           </section>
+
+          <ComputerConnection computer={computer} />
 
           <ComputerClaudeCode computerId={computer.computer_id} actions={actions} />
 
