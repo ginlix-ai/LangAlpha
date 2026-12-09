@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '@/api/client';
 import { runAuthResets } from '@/lib/authResets';
-import { busyRetryDelay, clearHistory, saveFile } from '../drive';
+import { busyRetryDelay, clearHistory, moveEntry, saveFile } from '../drive';
 
 function refusal(status: number, headers: Record<string, string> = {}) {
   const data = { detail: { type: status === 503 ? 'unavailable' : 'changed', message: 'x' } };
@@ -87,5 +87,15 @@ describe('clearHistory', () => {
     // No pinned final is said too: the clear is refused if one has appeared.
     await clearHistory('personal', 'e1', { head: 7, final: null });
     expect(post).toHaveBeenLastCalledWith(expect.stringContaining('versions/clear'), { id: 'e1', before: 7, final_seq: null });
+  });
+});
+
+describe('moveEntry', () => {
+  it('sends a move to another space to its own route, which a server without it refuses', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: entry, status: 200, statusText: 'OK', headers: {} });
+    await moveEntry('personal', 'a.md', 'b.md');
+    expect(post).toHaveBeenLastCalledWith(expect.stringMatching(/\/personal\/move$/), { from: 'a.md', to: 'b.md' });
+    await moveEntry('personal', 'a.md', 'docs/a.md', { toSpace: 'team-x' });
+    expect(post).toHaveBeenLastCalledWith(expect.stringMatching(/\/personal\/move-between$/), { from: 'a.md', to: 'docs/a.md', to_space: 'team-x' });
   });
 });

@@ -1,7 +1,7 @@
 import { act, waitFor } from '@testing-library/react';
 import { QueryClient, onlineManager, useQuery } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearHistory, getAttribution, getEntry, moveEntry, restoreTrash, saveFile, trashEntry } from '@/api/drive';
+import { clearHistory, copyEntry, getAttribution, getEntry, moveEntry, restoreTrash, saveFile, trashEntry } from '@/api/drive';
 import { queryKeys } from '@/lib/queryKeys';
 import { renderHookWithProviders } from '@/test/utils';
 import type { DriveEntry } from '@/types/drive';
@@ -11,6 +11,7 @@ vi.mock('@/api/drive', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/drive')>()),
   getEntry: vi.fn(),
   moveEntry: vi.fn(),
+  copyEntry: vi.fn(),
   trashEntry: vi.fn(),
   restoreTrash: vi.fn(),
   clearHistory: vi.fn(),
@@ -140,6 +141,55 @@ describe('useDriveMutations: a request that settles after the space changed', ()
 
     expect(queryClient.getQueryData(who('sp-a'))).toBeUndefined();
     expect(queryClient.getQueryData(who('sp-b'))).toEqual({ seq: 5 });
+  });
+
+  it('invalidates both spaces of a move to another space as it was started, and not the one in view when it lands', async () => {
+    let land: (e: DriveEntry) => void = () => {};
+    vi.mocked(moveEntry).mockReturnValue(new Promise((r) => { land = r; }));
+    const { result, queryClient, toB } = onSpaceA((space) => useDriveMutations(space));
+    for (const space of ['sp-a', 'sp-b', 'sp-c']) queryClient.setQueryData(queryKeys.drive.list(space, ''), []);
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+    let done: Promise<unknown> = Promise.resolve();
+    act(() => { done = result.current.move.mutateAsync({ from: 'a.md', to: 'a.md', toSpace: 'sp-c' }); });
+    toB();
+    await act(async () => {
+      land({ id: 'n1', path: 'a.md' } as DriveEntry);
+      await done;
+    });
+
+    expect(moveEntry).toHaveBeenCalledWith('sp-a', 'a.md', 'a.md', { toSpace: 'sp-c' });
+    expect(queryClient.getQueryState(queryKeys.drive.list('sp-a', ''))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(queryKeys.drive.list('sp-c', ''))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(queryKeys.drive.list('sp-b', ''))?.isInvalidated).toBe(false);
+    // The original went to the trash, and its comments with it.
+    expect(invalidate.mock.calls.map(([f]) => f?.queryKey)).toContainEqual(queryKeys.drive.commentCountsAll);
+  });
+
+  it('sends a move within the space as the move it always was', async () => {
+    vi.mocked(moveEntry).mockResolvedValue({ id: 'e1', path: 'b.md' } as DriveEntry);
+    const { result } = onSpaceA((space) => useDriveMutations(space));
+    await act(() => result.current.move.mutateAsync({ from: 'a.md', to: 'b.md', toSpace: 'sp-a' }));
+    expect(moveEntry).toHaveBeenCalledWith('sp-a', 'a.md', 'b.md', { toSpace: undefined });
+  });
+
+  it('invalidates the space a copy landed in, as it was started', async () => {
+    let land: (e: DriveEntry) => void = () => {};
+    vi.mocked(copyEntry).mockReturnValue(new Promise((r) => { land = r; }));
+    const { result, queryClient, toB } = onSpaceA((space) => useDriveMutations(space));
+    for (const space of ['sp-b', 'sp-c']) queryClient.setQueryData(queryKeys.drive.list(space, ''), []);
+
+    let done: Promise<unknown> = Promise.resolve();
+    act(() => { done = result.current.copy.mutateAsync({ from: 'a.md', to: 'a.md', toSpace: 'sp-c', keepBoth: true }); });
+    toB();
+    await act(async () => {
+      land({ id: 'n1', path: 'a.md' } as DriveEntry);
+      await done;
+    });
+
+    expect(copyEntry).toHaveBeenCalledWith('sp-a', 'a.md', 'a.md', { toSpace: 'sp-c', keepBoth: true });
+    expect(queryClient.getQueryState(queryKeys.drive.list('sp-c', ''))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(queryKeys.drive.list('sp-b', ''))?.isInvalidated).toBe(false);
   });
 
   it('sends a trash started offline to the space it was made in once the network is back', async () => {

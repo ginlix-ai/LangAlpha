@@ -7,7 +7,7 @@ import { renderWithProviders } from '@/test/utils';
 import type { DriveEntry } from '@/types/drive';
 import { DriveList } from '../components/DriveList';
 import { DriveContext, type DriveContextValue } from '../driveContext';
-import { personalHere } from './spaceFixture';
+import { askStub, personalHere } from './spaceFixture';
 import type { DriveActions } from '../useDriveActions';
 
 const file = (name: string): DriveEntry => ({
@@ -22,7 +22,7 @@ describe('DriveList', () => {
     await act(() => i18n.changeLanguage('en-US'));
     const ctx = {
       here: personalHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
-      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
     } as DriveContextValue;
     renderWithProviders(
       <DriveContext value={ctx}>
@@ -39,7 +39,7 @@ describe('DriveList', () => {
   it('marks the open file when the URL spells it in another case', () => {
     const ctx = {
       here: personalHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
-      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
     } as DriveContextValue;
     const { container } = renderWithProviders(
       <DriveContext value={ctx}>
@@ -53,7 +53,7 @@ describe('DriveList', () => {
     const open = vi.fn();
     const ctx = {
       here: personalHere('shared'), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open,
-      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
     } as DriveContextValue;
     renderWithProviders(
       <DriveContext value={ctx}>
