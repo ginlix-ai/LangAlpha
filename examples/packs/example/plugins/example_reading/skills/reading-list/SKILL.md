@@ -1,6 +1,6 @@
 ---
 name: reading-list
-description: "Keeping the user's reading list: when to add a page with AddReadingItem, and where to read the list back. Read it when the user asks to save a page for later or asks what is on their list."
+description: "Keeping the user's reading list: when to add a page with AddReadingItem, where to read the list back, and how a script hands back pages it found. Read it when the user asks to save a page for later, asks what is on their list, or wants a script to collect pages for it."
 ---
 
 # The reading list
@@ -14,3 +14,14 @@ they see and prune in the app.
 - **Reading it back**: the list is `.agents/user/profile/reading_list.json`,
   newest first. It is read-only; the tool is the one way to add, and the user
   removes items in the app.
+- **Pages a script finds**: code run with ExecuteCode or Bash that turns up
+  pages worth keeping publishes each one, and they come back listed after the
+  run's result (or with its report, for a run that went to the background):
+
+  ```python
+  from job_outbox import publish
+  publish("example_page", {"url": "https://example.com/post", "title": "A post"})
+  ```
+
+  Publishing adds nothing. Offer the pages, and add the ones the user keeps
+  with `AddReadingItem`.
