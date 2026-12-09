@@ -1,5 +1,5 @@
 """
-WebSocket proxy for ginlix-data real-time market aggregates.
+WebSocket proxy for LangAlpha Data real-time market aggregates.
 
 Authenticates the frontend WebSocket via Supabase JWT, then registers
 the client as a consumer of the MarketDataFeed.  Messages
@@ -320,7 +320,7 @@ async def _flush_to_redis(cache_key: str, bars: list[dict]) -> None:
             # Lineage survives a WS update: a REST-filled series keeps its
             # publisher (delta refresh pins refills on it) and its revision
             # counter — stamping the whole envelope as WS-published would pin
-            # future refreshes to ginlix-data and mix conventions silently.
+            # future refreshes to LangAlpha Data and mix conventions silently.
             prior = (envelope.get("header") or {}) if envelope else {}
             new_envelope = _build_envelope(
                 merged, phase, complete=False, stored_ttl=_WS_CACHE_TTL,

@@ -89,7 +89,7 @@ async def _logo_client() -> AsyncIterator[None]:
         yield
     finally:
         try:
-            from src.data_client.ginlix_data.logos import close_logo_client
+            from src.data_client.langalpha_data.logos import close_logo_client
 
             await close_logo_client()
         except Exception as e:

@@ -1,4 +1,4 @@
-"""ginlix-data's SEC filings routes, read by get_sec_filing.
+"""LangAlpha Data's SEC filings routes, read by get_sec_filing.
 
 Blocking on purpose: get_sec_filing reads EDGAR on a thread pool of its own, and edgar_engine reads its caches through
 a synchronous Store, so these calls run on those threads. Every answer that is not a usable 200 (a miss, a list cut
@@ -54,7 +54,7 @@ class IndexedFilings:
 @dataclass(frozen=True)
 class FiscalLabels:
     """(accession, form) -> (fiscal year, fiscal period), as edgar_engine's labels_from_companyfacts computes them,
-    and the labels engine ginlix-data computed them with."""
+    and the labels engine LangAlpha Data computed them with."""
     cik: int
     engine: str | None
     labels: Mapping[tuple[str, str], tuple[int, str]]
@@ -188,7 +188,7 @@ class SecFilingsClient:
 
     def parsed(self, key: str, cik: int) -> bytes | None:
         """The stored blob under an edgar_engine cache key, gzipped as the engine's caches write it. The filer's cik
-        goes with the key so ginlix-data can take up a filing it does not hold yet."""
+        goes with the key so LangAlpha Data can take up a filing it does not hold yet."""
         with self.http.stream("GET", f"/parsed/{key}", params={"cik": cik}, headers={"Accept-Encoding": "gzip"}) as r:
             if r.status_code == 404:
                 _note_parser_skew(key, r)
@@ -210,9 +210,9 @@ def _note_parser_skew(key: str, miss: httpx.Response) -> None:
 
 @functools.cache
 def note_skew(what: str, theirs: str | None, ours: str) -> None:
-    """Warns once per skew when ginlix-data holds what under another engine or edgartools version than this process,
+    """Warns once per skew when LangAlpha Data holds what under another engine or edgartools version than this process,
     which turns every read of it into a miss."""
-    logger.warning("ginlix-data holds %s under %s, not %s: its engine differs from this process's, so these reads "
+    logger.warning("LangAlpha Data holds %s under %s, not %s: its engine differs from this process's, so these reads "
                    "miss and are computed here", what, theirs, ours)
 
 
@@ -221,7 +221,7 @@ _lock = threading.Lock()
 
 
 def sec_filings_client() -> SecFilingsClient | None:
-    """The process's client, or None when no ginlix-data is configured or its SEC reads are switched off."""
+    """The process's client, or None when no LangAlpha Data is configured or its SEC reads are switched off."""
     global _client
     from src.config.settings import LANGALPHA_DATA_SEC_ENABLED, LANGALPHA_DATA_URL
 

@@ -1,4 +1,4 @@
-"""REST client for ginlix-data aggregates API."""
+"""REST client for LangAlpha Data aggregates API."""
 
 from __future__ import annotations
 
@@ -9,16 +9,16 @@ import httpx
 
 from .pagination import follow_cursor, unique_by_time
 from .symbols import stock_ticker
-from .v2_routes import GinlixDataV2Routes, path_segment
+from .v2_routes import LangAlphaDataV2Routes, path_segment
 
 logger = logging.getLogger(__name__)
 
-# ginlix-data's service auth needs a user id beside the token. Reads that belong
+# LangAlpha Data's service auth needs a user id beside the token. Reads that belong
 # to no user (fundamentals, the name directory, feed polls) name the service.
 SERVICE_USER_ID = "langalpha-service"
 
 
-class GinlixDataClient(GinlixDataV2Routes):
+class LangAlphaDataClient(LangAlphaDataV2Routes):
     """Low-level httpx client for ``GET /api/v1/data/aggregates``."""
 
     def __init__(self, base_url: str, service_token: str = ""):

@@ -19,7 +19,7 @@ _CACHE_MAX_SIZE = 512
 # A dropped connection or a 5xx is retried on a fresh attempt, a refusal never:
 # a walk makes up to 64 calls, and one transient failure fails the read. A
 # timeout is not retried, so a hung FMP still fails a call in one timeout.
-# ginlix-data's FMP client retries a dropped connection and a 5xx the same
+# LangAlpha Data's FMP client retries a dropped connection and a 5xx the same
 # number of times, and a timeout too.
 _RETRIES = 2
 _BACKOFF_S = 0.25

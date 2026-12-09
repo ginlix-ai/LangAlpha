@@ -6,7 +6,7 @@ Provides options contracts, OHLCV price data, and delayed snapshots via MCP.
 Design goals:
 - Standard agent-facing envelope (see mcp_servers/AGENT_CONTRACT.md)
 - Complements native get_options_chain tool (which returns pre-formatted markdown)
-- ginlix-data only (no FMP fallback)
+- LangAlpha Data only (no FMP fallback)
 
 Tools:
 - get_options_chain: list options contracts with filters
@@ -34,12 +34,12 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone as _tz
 from typing import Any, Optional
 
-from data_client.ginlix_data.option_snapshots import snapshot_row
+from data_client.langalpha_data.option_snapshots import snapshot_row
 from market_protocol.calendars import get_calendar, prebuild_calendars
 from data_client.normalize import listing_currency
-from data_client.ginlix_data import (
-    close_ginlix_mcp_client,
-    get_ginlix_mcp_client,
+from data_client.langalpha_data import (
+    close_langalpha_data_mcp_client,
+    get_langalpha_data_mcp_client,
 )
 from market_protocol import market_of, to_canonical, to_display
 
@@ -77,9 +77,9 @@ from mcp_servers._schemas import (
 # Client
 # ---------------------------------------------------------------------------
 
-_ginlix = get_ginlix_mcp_client()
+_langalpha_data = get_langalpha_data_mcp_client()
 
-# The ginlix-data option aggregates endpoint serves the full canonical vocab.
+# The LangAlpha Data option aggregates endpoint serves the full canonical vocab.
 _OPTION_INTERVALS = {
     "1min", "5min", "15min", "30min", "1hour", "4hour", "1day", "1week", "1month",
 }
@@ -94,7 +94,7 @@ async def _lifespan(app):
         yield
     finally:
         warm.cancel()
-        await close_ginlix_mcp_client()
+        await close_langalpha_data_mcp_client()
 
 
 # ---------------------------------------------------------------------------
@@ -127,8 +127,8 @@ def _underlying_context(
         return root, None, None
 
 
-def _ginlix_error(result: dict, **context: Any) -> dict:
-    """Contract error envelope from a ginlix-data client error dict."""
+def _langalpha_data_error(result: dict, **context: Any) -> dict:
+    """Contract error envelope from a LangAlpha Data client error dict."""
     return error_from_upstream(
         result.get("error", "LangAlpha Data request failed"), **context
     )
@@ -190,7 +190,7 @@ async def get_options_chain(
     except Exception:  # noqa: BLE001
         ref, display, currency, timezone = None, underlying_ticker, None, None
 
-    # ginlix-data lists US contracts only, so a listing it does not cover would
+    # LangAlpha Data lists US contracts only, so a listing it does not cover would
     # read as one with no options. A venue the protocol does not know stays.
     if ref is not None and market_of(ref) not in ("us", "other"):
         return make_error(
@@ -199,14 +199,14 @@ async def get_options_chain(
             symbol=display,
         )
 
-    if not await _ginlix.ensure():
+    if not await _langalpha_data.ensure():
         return make_error(
             "client_unavailable",
             "Options data needs LangAlpha Data, which is not configured on this deployment.",
             symbol=display,
         )
 
-    result = await _ginlix.fetch_options_chain(
+    result = await _langalpha_data.fetch_options_chain(
         underlying_ticker,
         contract_type=contract_type,
         expiration_date_gte=expiration_date_gte,
@@ -216,7 +216,7 @@ async def get_options_chain(
         limit=limit,
     )
     if "error" in result:
-        return _ginlix_error(result, symbol=display)
+        return _langalpha_data_error(result, symbol=display)
 
     return make_response(
         result.get("results", []),
@@ -287,18 +287,18 @@ async def get_options_prices(
             e, "Options prices fetch failed.", symbol=opt, interval=canonical
         )
 
-    if not await _ginlix.ensure():
+    if not await _langalpha_data.ensure():
         return make_error(
             "client_unavailable",
             "Options data needs LangAlpha Data, which is not configured on this deployment.",
             symbol=opt,
         )
 
-    result = await _ginlix.fetch_options_prices(
+    result = await _langalpha_data.fetch_options_prices(
         opt, from_date=from_date, to_date=to_date, interval=canonical,
     )
     if isinstance(result, dict):
-        return _ginlix_error(result, symbol=opt, interval=canonical)
+        return _langalpha_data_error(result, symbol=opt, interval=canonical)
 
     data = list(reversed(result.bars))  # normalize_bars is descending → ascending
     return make_response(
@@ -344,7 +344,7 @@ async def get_options_snapshot(
     if not tickers:
         return make_error("invalid_argument", "No options tickers provided.")
 
-    if not await _ginlix.ensure():
+    if not await _langalpha_data.ensure():
         return make_error(
             "client_unavailable",
             "Options data needs LangAlpha Data, which is not configured on this deployment.",
@@ -358,9 +358,9 @@ async def get_options_snapshot(
     currency = next(iter(currencies)) if len(currencies) == 1 else None
     timezone = next(iter(timezones)) if len(timezones) == 1 else None
 
-    result = await _ginlix.fetch_options_snapshot(tickers)
+    result = await _langalpha_data.fetch_options_snapshot(tickers)
     if "error" in result:
-        return _ginlix_error(result, tickers=options_tickers)
+        return _langalpha_data_error(result, tickers=options_tickers)
 
     # A call during the startup warm-up must not build the calendar on the loop.
     await asyncio.to_thread(get_calendar, "XNYS")

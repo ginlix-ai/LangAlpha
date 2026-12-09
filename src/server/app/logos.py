@@ -13,7 +13,7 @@ import httpx
 from fastapi import APIRouter, Header, Query, Response
 
 from src.config.env import LANGALPHA_DATA_ENABLED
-from src.data_client.ginlix_data.logos import fetch_logo
+from src.data_client.langalpha_data.logos import fetch_logo
 
 logger = logging.getLogger(__name__)
 

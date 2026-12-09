@@ -1,5 +1,5 @@
 """
-MarketDataFeed — one upstream WebSocket to ginlix-data per (market, interval, tier),
+MarketDataFeed — one upstream WebSocket to LangAlpha Data per (market, interval, tier),
 shared by all consumers (frontend WS proxy clients, PriceMonitorService, etc.).
 
 Ref-counts symbol subscriptions so the upstream only subscribes/unsubscribes
@@ -17,7 +17,7 @@ from typing import Any, Callable, Coroutine, Optional
 import websockets
 
 from src.config.settings import LANGALPHA_DATA_WS_URL
-from src.data_client.ginlix_data.symbols import stock_ticker
+from src.data_client.langalpha_data.symbols import stock_ticker
 from market_protocol import AssetClass, OhlcvBar, to_canonical
 
 logger = logging.getLogger(__name__)
@@ -201,7 +201,7 @@ class FeedSubscription:
 
 
 class MarketDataFeed:
-    """Manages an upstream WS connection to ginlix-data with ref-counted subscriptions.
+    """Manages an upstream WS connection to LangAlpha Data with ref-counted subscriptions.
 
     Instances are keyed by (market, interval, tier) — one upstream connection per combo.
     """
@@ -407,7 +407,7 @@ class MarketDataFeed:
             backoff = min(backoff * 2, _MAX_BACKOFF)
 
     async def _connect_and_receive(self) -> None:
-        """Connect to ginlix-data WS and process messages."""
+        """Connect to LangAlpha Data WS and process messages."""
         url = (
             f"{LANGALPHA_DATA_WS_URL}/ws/v1/data/aggregates/{self._market}"
             f"?interval={self._interval}&tier={self._tier}"

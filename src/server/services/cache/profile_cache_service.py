@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from src.data_client import get_financial_data_provider
-from src.data_client.ginlix_data.directory import display_names_many, profile_name
+from src.data_client.langalpha_data.directory import display_names_many, profile_name
 from src.utils.cache.redis_cache import get_cache_client
 
 logger = logging.getLogger(__name__)

@@ -1,4 +1,4 @@
-"""Shared cursor-based pagination for ginlix-data endpoints."""
+"""Shared cursor-based pagination for LangAlpha Data endpoints."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ async def follow_cursor(
     *,
     limit: int | None = None,
     max_pages: int = 10,
-    label: str = "ginlix_data",
+    label: str = "langalpha_data",
 ) -> tuple[list[dict[str, Any]], bool]:
     """Every ``results`` row a cursor walk reads, up to *limit*, and whether more
     was left unread.

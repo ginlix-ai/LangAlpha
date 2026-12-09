@@ -1,4 +1,4 @@
-"""ginlix-data implementation of MarketDataSource."""
+"""LangAlpha Data implementation of MarketDataSource."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from src.data_client.normalize import build_series, change_from
 from market_protocol import InstrumentRef, Series
 from market_protocol import display_spelling, index_families, to_legacy_api
 
-from .client import GinlixDataClient
+from .client import LangAlphaDataClient
 
 logger = logging.getLogger(__name__)
 
@@ -54,13 +54,13 @@ def _index_quote(ticker: str, session: dict[str, Any], as_of: int | None) -> tup
 
 
 def normalize_series(rows: list[dict], *, ref: InstrumentRef, schema: str) -> Series:
-    """Normalize ginlix-data bars (epoch-ms ``time`` already UTC) to a Series."""
+    """Normalize LangAlpha Data bars (epoch-ms ``time`` already UTC) to a Series."""
     return build_series(
         rows, ref=ref, schema=schema, publisher="langalpha-data",
         ts_of=lambda row: int(row["time"]) if row.get("time") else 0,
     )
 
-# FMP-style interval → ginlix-data (timespan, multiplier). Second bars are
+# FMP-style interval → LangAlpha Data (timespan, multiplier). Second bars are
 # WS-only (forming-bar stream) — deliberately absent here.
 INTERVAL_MAP: dict[str, tuple[str, int]] = {
     "1min": ("minute", 1),
@@ -71,7 +71,7 @@ INTERVAL_MAP: dict[str, tuple[str, int]] = {
     "4hour": ("hour", 4),
 }
 
-# Legacy bare index symbol → ginlix-data's wire spelling, which is Polygon's:
+# Legacy bare index symbol → LangAlpha Data's wire spelling, which is Polygon's:
 # the family behind an ``I:`` prefix (``GSPC`` → ``I:SPX``). Reverse for
 # snapshot response → bare lookup.
 INDEX_TICKERS: dict[str, str] = {
@@ -81,7 +81,7 @@ _REVERSE_INDEX_TICKERS: dict[str, str] = {v: k for k, v in INDEX_TICKERS.items()
 
 
 def index_ticker(symbol: str) -> str:
-    """ginlix-data spelling of a Yahoo/FMP-style or bare index symbol.
+    """LangAlpha Data spelling of a Yahoo/FMP-style or bare index symbol.
 
     An index the protocol has no family for keeps its own name (``I:{bare}``).
     """
@@ -91,8 +91,8 @@ def index_ticker(symbol: str) -> str:
     return INDEX_TICKERS.get(bare, f"I:{bare}")
 
 
-class GinlixDataSource:
-    """Market data source backed by ginlix-data REST API."""
+class LangAlphaDataSource:
+    """Market data source backed by LangAlpha Data REST API."""
 
     # Per-page limit for the upstream API (max 50000). The client auto-
     # paginates, so the actual result set may exceed this.
@@ -111,7 +111,7 @@ class GinlixDataSource:
     }
     _DAILY_LOOKBACK_DAYS = 365 * 2  # ~504 bars, ~55 KB
 
-    def __init__(self, client: GinlixDataClient) -> None:
+    def __init__(self, client: LangAlphaDataClient) -> None:
         self.client = client
 
     @classmethod
@@ -123,7 +123,7 @@ class GinlixDataSource:
     def _default_dates(
         from_date: str | None, to_date: str | None, lookback_days: int
     ) -> tuple[str, str]:
-        """ginlix-data requires from/to — supply sensible defaults."""
+        """LangAlpha Data requires from/to — supply sensible defaults."""
         if to_date is None:
             to_date = date.today().strftime("%Y-%m-%d")
         if from_date is None:
@@ -199,7 +199,7 @@ class GinlixDataSource:
 
     @staticmethod
     def _normalize(row: dict[str, Any]) -> dict[str, Any]:
-        """Normalize a ginlix-data bar to the standard OHLCV shape."""
+        """Normalize a LangAlpha Data bar to the standard OHLCV shape."""
         return {
             "time": row.get("time", 0),
             "open": row.get("open", 0.0),
@@ -227,12 +227,12 @@ class GinlixDataSource:
         self,
         user_id: str | None = None,
     ) -> dict[str, Any]:
-        """Fetch current market status from ginlix-data."""
+        """Fetch current market status from LangAlpha Data."""
         return await self.client.get_market_status(user_id=user_id)
 
     @staticmethod
     def _normalize_snapshot(raw: dict[str, Any], asset_type: str = "stocks") -> dict[str, Any]:
-        """Normalize a ginlix-data snapshot to the unified snapshot shape."""
+        """Normalize a LangAlpha Data snapshot to the unified snapshot shape."""
         session = raw.get("session", {})
         last_trade = raw.get("last_trade", {})
         last_minute = raw.get("last_minute", {})
@@ -298,4 +298,4 @@ class GinlixDataSource:
 
 
 # Backward-compatible alias
-GinlixDataPriceProvider = GinlixDataSource
+LangAlphaDataPriceProvider = LangAlphaDataSource

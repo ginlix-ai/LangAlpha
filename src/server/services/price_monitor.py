@@ -33,7 +33,7 @@ from market_protocol import (
 )
 from market_protocol.calendars import get_calendar
 
-from src.data_client.ginlix_data.data_source import INDEX_TICKERS, index_ticker
+from src.data_client.langalpha_data.data_source import INDEX_TICKERS, index_ticker
 from src.server.models.automation import (
     MarketType,
     PriceConditionType,
@@ -83,7 +83,7 @@ Listing = Tuple[str, MarketType]
 
 
 def _to_ws_symbol(symbol: str, market: MarketType) -> str:
-    """Bare symbol → ginlix-data wire format (for WS subscriptions)."""
+    """Bare symbol → LangAlpha Data wire format (for WS subscriptions)."""
     if market == MarketType.INDEX:
         return index_ticker(symbol)
     return symbol.upper()

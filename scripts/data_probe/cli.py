@@ -41,8 +41,8 @@ from market_protocol.routing.ruleset import (
     load_ruleset,
 )
 
-# Credential each provider is configured by. ginlix-data (and tushare, which
-# ginlix-data serves) is addressed by URL, so only its presence is recorded;
+# Credential each provider is configured by. LangAlpha Data (and tushare, which
+# LangAlpha Data serves) is addressed by URL, so only its presence is recorded;
 # yfinance is keyless.
 PROVIDER_ENV: dict[str, Optional[str]] = {
     "fmp": "FMP_API_KEY",

@@ -1,11 +1,11 @@
-"""CN fundamentals, market intel and news served by ginlix-data's protocol routes.
+"""CN fundamentals, market intel and news served by LangAlpha Data's protocol routes.
 
 The rows already carry langalpha's per-method shapes (FMP camelCase for
 fundamentals, snake_case for intel), so each method is one route call plus
-the ``symbol`` echo: ginlix-data stamps the protocol ``instrument_key``, the
+the ``symbol`` echo: LangAlpha Data stamps the protocol ``instrument_key``, the
 callers here expect the spelling they asked with.
 
-A name ginlix-data does not serve returns the method's empty value. A
+A name LangAlpha Data does not serve returns the method's empty value. A
 transport error on a per-symbol kind raises instead, so an answer built from
 several kinds is never half empty; the routed provider falls back to its
 default on either.
@@ -34,7 +34,7 @@ from market_protocol import (
 )
 
 from ..financial_data_provider import PartialSearch
-from .v2_routes import GinlixDataV2Routes
+from .v2_routes import LangAlphaDataV2Routes
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ _SCREEN_PARAMS = {
 }
 _SCREEN_SUPPORTED = frozenset(_SCREEN_PARAMS) | {"country", "market", "limit"}
 _SCREEN_COUNTRIES = {"CN", "CHN", "CHINA"}
-# The exchange spellings ginlix-data's CN screen accepts, less "BSE": that is
+# The exchange spellings LangAlpha Data's CN screen accepts, less "BSE": that is
 # Beijing there but Bombay in FMP's screener vocabulary, so on its own it stays
 # with the default screen and reaches the CN one only beside country CN.
 _SCREEN_EXCHANGES = {
@@ -60,7 +60,7 @@ _SCREEN_EXCHANGES = {
 # The latest-snapshot kinds arrive in the period rows' spelling; every other
 # FinancialDataSource answers get_key_metrics / get_financial_ratios with FMP's
 # TTM keys, so these rows are renamed to match. Most keys just gain the suffix;
-# the irregular ones are the legacy spellings a ginlix-data that predates FMP's
+# the irregular ones are the legacy spellings a LangAlpha Data that predates FMP's
 # stable names still sends.
 _TTM_VERBATIM = frozenset({"symbol", "marketCap", "beta", "forwardPERatio"})
 _TTM_IRREGULAR = {
@@ -76,7 +76,7 @@ _LOOKUP_WINDOW_TTL = 30.0
 
 
 async def _rows(
-    client: GinlixDataV2Routes, symbol: str, kind: str, **params: Any
+    client: LangAlphaDataV2Routes, symbol: str, kind: str, **params: Any
 ) -> list[dict[str, Any]]:
     try:
         key = to_canonical(symbol).instrument_key
@@ -158,10 +158,10 @@ def _echo(rows: list[dict[str, Any]], symbol: str) -> list[dict[str, Any]]:
     return rows
 
 
-class GinlixDataCnFinancialSource:
-    """``FinancialDataSource`` methods for CN listings over ginlix-data v2."""
+class LangAlphaDataCnFinancialSource:
+    """``FinancialDataSource`` methods for CN listings over LangAlpha Data v2."""
 
-    def __init__(self, client: GinlixDataV2Routes) -> None:
+    def __init__(self, client: LangAlphaDataV2Routes) -> None:
         self.client = client
 
     async def _kind(self, symbol: str, kind: str, **params: Any) -> list[dict[str, Any]]:
@@ -263,7 +263,7 @@ class GinlixDataCnFinancialSource:
         """
         given = {k: v for k, v in filters.items() if v is not None}
         if unsupported := sorted(set(given) - _SCREEN_SUPPORTED):
-            logger.info("ginlix_data.cn.screen_decline | unsupported=%s", ",".join(unsupported))
+            logger.info("langalpha_data.cn.screen_decline | unsupported=%s", ",".join(unsupported))
             return []
         for key in ("country", "market"):
             if key in given and not _names_cn(given[key]):
@@ -298,7 +298,7 @@ class GinlixDataCnFinancialSource:
             if isinstance(results, BaseException):
                 if not isinstance(results, httpx.HTTPError):
                     raise results
-                logger.info("ginlix_data.cn.search_unavailable | market=%s error=%s",
+                logger.info("langalpha_data.cn.search_unavailable | market=%s error=%s",
                             market, type(results).__name__)
                 failure = failure or results
                 continue
@@ -325,13 +325,13 @@ class GinlixDataCnFinancialSource:
         return out[:limit]
 
     async def close(self) -> None:
-        pass  # the shared ginlix-data client is closed by its owner
+        pass  # the shared LangAlpha Data client is closed by its owner
 
 
-class GinlixDataCnIntelSource:
-    """``MarketIntelSource`` methods for CN listings over ginlix-data v2."""
+class LangAlphaDataCnIntelSource:
+    """``MarketIntelSource`` methods for CN listings over LangAlpha Data v2."""
 
-    def __init__(self, client: GinlixDataV2Routes) -> None:
+    def __init__(self, client: LangAlphaDataV2Routes) -> None:
         self.client = client
 
     async def get_short_interest(
@@ -455,7 +455,7 @@ def _mention_rule(symbol: str, entry: dict[str, Any] | None) -> Callable[[str, s
 
 
 async def _naming(
-    client: GinlixDataV2Routes, tickers: list[str], articles: list[dict[str, Any]]
+    client: LangAlphaDataV2Routes, tickers: list[str], articles: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """The articles tagged with one of *tickers* or naming it (see ``_mention_rule``).
 
@@ -482,17 +482,17 @@ async def _naming(
     return [a for a in articles if named(a)]
 
 
-class GinlixDataCnNewsSource:
-    """CN market news (Chinese-language, market-wide) over ginlix-data v2.
+class LangAlphaDataCnNewsSource:
+    """CN market news (Chinese-language, market-wide) over LangAlpha Data v2.
 
     The feed is market-wide: a ticker-filtered request gets only articles
     that name one of its tickers (see ``_naming``), never the general pulse
     under a ticker's name. Paging and time filters run here over the window
-    ginlix-data keeps warm; article ids are content hashes, stable across
+    LangAlpha Data keeps warm; article ids are content hashes, stable across
     fetches, so cursors survive a refresh.
     """
 
-    def __init__(self, client: GinlixDataV2Routes) -> None:
+    def __init__(self, client: LangAlphaDataV2Routes) -> None:
         self.client = client
         # Recently served articles, for article-by-id lookup without a refetch.
         self._buffer: dict[str, dict[str, Any]] = {}
@@ -554,7 +554,7 @@ class GinlixDataCnNewsSource:
         try:
             window = await self._lookup_window()
         except httpx.HTTPError as exc:
-            logger.warning("news.ginlix_data_cn.article_lookup_failed | error=%s",
+            logger.warning("news.langalpha_data_cn.article_lookup_failed | error=%s",
                            type(exc).__name__)
             return None
         return window.get(article_id)
