@@ -81,7 +81,7 @@ class TestPush:
         assert pushed is True
         revoke.assert_not_awaited()
         payload = write.await_args.args[0]
-        assert set(payload) == {"access_token", "iat_ms", "expires_at", "ginlix_data_url"}
+        assert set(payload) == {"access_token", "iat_ms", "expires_at", "langalpha_data_url", "ginlix_data_url"}
         assert payload["access_token"] == "tok"
         assert payload["iat_ms"] == ISSUED_AT_MS
         assert payload["expires_at"] == "2026-10-18T13:00:00Z"

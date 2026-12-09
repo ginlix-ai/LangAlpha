@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.data_client.ginlix_data.directory import fill_quote_names
+from src.data_client.langalpha_data.directory import fill_quote_names
 from src.data_client.market_data_provider import (
     MarketDataProvider,
     ProviderEntry,
@@ -131,10 +131,10 @@ class TestMarketDataProvider:
 
     @pytest.mark.asyncio
     async def test_us_symbol_primary_succeeds_no_fallback(self):
-        primary = FakeSource("ginlix")
+        primary = FakeSource("us-feed")
         fallback = FakeSource("fmp")
         provider = MarketDataProvider([
-            ProviderEntry("ginlix", primary, {"us"}),
+            ProviderEntry("us-feed", primary, {"us"}),
             ProviderEntry("fmp", fallback, {"all"}),
         ])
         result = await provider.get_intraday(symbol="AAPL", interval="1min")
@@ -144,10 +144,10 @@ class TestMarketDataProvider:
 
     @pytest.mark.asyncio
     async def test_us_symbol_primary_fails_fallback_called(self):
-        primary = FakeSource("ginlix", fail=True)
+        primary = FakeSource("us-feed", fail=True)
         fallback = FakeSource("fmp")
         provider = MarketDataProvider([
-            ProviderEntry("ginlix", primary, {"us"}),
+            ProviderEntry("us-feed", primary, {"us"}),
             ProviderEntry("fmp", fallback, {"all"}),
         ])
         result = await provider.get_intraday(symbol="AAPL", interval="1min")
@@ -157,10 +157,10 @@ class TestMarketDataProvider:
 
     @pytest.mark.asyncio
     async def test_non_us_symbol_skips_us_only_provider(self):
-        us_only = FakeSource("ginlix")
+        us_only = FakeSource("us-feed")
         global_src = FakeSource("fmp")
         provider = MarketDataProvider([
-            ProviderEntry("ginlix", us_only, {"us"}),
+            ProviderEntry("us-feed", us_only, {"us"}),
             ProviderEntry("fmp", global_src, {"all"}),
         ])
         result = await provider.get_daily(symbol="0700.HK")
@@ -207,9 +207,9 @@ class TestMarketDataProvider:
 
     @pytest.mark.asyncio
     async def test_no_providers_for_market_raises(self):
-        us_only = FakeSource("ginlix")
+        us_only = FakeSource("us-feed")
         provider = MarketDataProvider([
-            ProviderEntry("ginlix", us_only, {"us"}),
+            ProviderEntry("us-feed", us_only, {"us"}),
         ])
         with pytest.raises(RuntimeError, match="No data source configured"):
             await provider.get_intraday(symbol="0700.HK", interval="1min")
@@ -289,7 +289,7 @@ class TestMarketDataProvider:
     @pytest.mark.asyncio
     async def test_get_snapshots_routes_each_symbol_by_market(self):
         us_src = SnapshotSource(
-            "ginlix",
+            "us-feed",
             {"AAPL": {"symbol": "AAPL", "price": 190.0}},
         )
         global_src = SnapshotSource(
@@ -298,7 +298,7 @@ class TestMarketDataProvider:
         )
         provider = MarketDataProvider(
             [
-                ProviderEntry("ginlix", us_src, {"us"}),
+                ProviderEntry("us-feed", us_src, {"us"}),
                 ProviderEntry("fmp", global_src, {"all"}),
             ]
         )
@@ -313,13 +313,13 @@ class TestMarketDataProvider:
     async def test_get_snapshots_miss_still_reaches_a_provider_already_asked_for_others(self):
         """Rounds run providers concurrently: fmp answers the CN name in round
         one, and must still get the US name after its own provider misses."""
-        us_src = SnapshotSource("ginlix", {})
+        us_src = SnapshotSource("us-feed", {})
         global_src = SnapshotSource("fmp", {
             "AAPL": {"symbol": "AAPL", "price": 190.0},
             "301189.SZ": {"symbol": "301189.SZ", "price": 42.0},
         })
         provider = MarketDataProvider([
-            ProviderEntry("ginlix", us_src, {"us"}),
+            ProviderEntry("us-feed", us_src, {"us"}),
             ProviderEntry("fmp", global_src, {"all"}),
         ])
 
@@ -363,8 +363,8 @@ class TestMarketDataProvider:
         assert rows["HSI"]["tier"] == "delayed_15m"
 
     @pytest.mark.asyncio
-    async def test_a_ginlix_data_index_reads_delayed_and_its_stocks_realtime(self):
-        """ginlix-data's index feed is the 15-minute delayed one; its US stocks
+    async def test_a_langalpha_data_index_reads_delayed_and_its_stocks_realtime(self):
+        """LangAlpha Data's index feed is the 15-minute delayed one; its US stocks
         are not."""
         gd = SnapshotSource("langalpha-data", {"GSPC": {"symbol": "GSPC", "price": 5000.0},
                                             "AAPL": {"symbol": "AAPL", "price": 190.0}})
@@ -377,10 +377,10 @@ class TestMarketDataProvider:
     async def test_caret_index_on_the_stocks_endpoint_routes_to_its_home_market(self):
         """The queue is keyed caret-free, but ^FTSE is the London index, not a
         US ticker FTSE: the US-only provider must not be asked for it."""
-        us_src = SnapshotSource("ginlix", {"FTSE": {"symbol": "FTSE", "price": 1.0}})
+        us_src = SnapshotSource("us-feed", {"FTSE": {"symbol": "FTSE", "price": 1.0}})
         global_src = SnapshotSource("fmp", {"^FTSE": {"symbol": "^FTSE", "price": 8000.0}})
         provider = MarketDataProvider([
-            ProviderEntry("ginlix", us_src, {"us"}),
+            ProviderEntry("us-feed", us_src, {"us"}),
             ProviderEntry("fmp", global_src, {"all"}),
         ])
 
@@ -398,7 +398,7 @@ class TestMarketDataProvider:
                 s: ("甲公司", "Alpha Co., Ltd.") if s == "600001.SS" else (None, None) for s in syms
             }
 
-        monkeypatch.setattr("src.data_client.ginlix_data.directory.display_names_many", _fake_names)
+        monkeypatch.setattr("src.data_client.langalpha_data.directory.display_names_many", _fake_names)
         src = SnapshotSource("fmp", {
             "600001.SS": {"symbol": "600001.SS", "price": 42.0, "name": "Alpha Co"},
             "AAPL": {"symbol": "AAPL", "price": 190.0, "name": "Apple Inc."},
@@ -420,7 +420,7 @@ class TestMarketDataProvider:
         async def _fake_names(syms):
             return {s: ("甲公司", "Alpha Co., Ltd.") for s in syms}
 
-        monkeypatch.setattr("src.data_client.ginlix_data.directory.display_names_many", _fake_names)
+        monkeypatch.setattr("src.data_client.langalpha_data.directory.display_names_many", _fake_names)
         src = SnapshotSource("tushare", {
             "600001.SS": {"symbol": "600001.SS", "price": 42.0},
         })
@@ -503,7 +503,7 @@ class TestMarketDataProvider:
     @pytest.mark.asyncio
     async def test_get_snapshots_extra_from_wrong_market_does_not_resolve_pending(self, caplog):
         us_src = SnapshotSource(
-            "ginlix",
+            "us-feed",
             {"AAPL": {"symbol": "AAPL", "price": 190.0}},
             extra_rows=[{"symbol": "300059.SZ", "price": 0.0}],
         )
@@ -513,7 +513,7 @@ class TestMarketDataProvider:
         )
         provider = MarketDataProvider(
             [
-                ProviderEntry("ginlix", us_src, {"us"}),
+                ProviderEntry("us-feed", us_src, {"us"}),
                 ProviderEntry("cn", cn_src, {"cn"}),
             ]
         )
@@ -521,7 +521,7 @@ class TestMarketDataProvider:
         result = await provider.get_snapshots(["AAPL", "300059.SZ"])
 
         assert _without_tier(result) == [
-            {"symbol": "AAPL", "price": 190.0, "source": "ginlix"},
+            {"symbol": "AAPL", "price": 190.0, "source": "us-feed"},
             {"symbol": "300059.SZ", "price": 42.0, "source": "cn"},
         ]
         assert us_src.calls[0][1]["symbols"] == ["AAPL"]
@@ -622,16 +622,16 @@ class TestMarketDataProvider:
     @pytest.mark.asyncio
     async def test_get_snapshots_returns_partial_results_when_other_symbols_have_no_matching_market(self):
         us_src = SnapshotSource(
-            "ginlix",
+            "us-feed",
             {"AAPL": {"symbol": "AAPL", "price": 190.0}},
         )
         provider = MarketDataProvider(
-            [ProviderEntry("ginlix", us_src, {"us"})]
+            [ProviderEntry("us-feed", us_src, {"us"})]
         )
 
         result = await provider.get_snapshots(["AAPL", "XYZ.ZZ"])
 
-        assert _without_tier(result) == [{"symbol": "AAPL", "price": 190.0, "source": "ginlix"}]
+        assert _without_tier(result) == [{"symbol": "AAPL", "price": 190.0, "source": "us-feed"}]
         assert us_src.calls[0][1]["symbols"] == ["AAPL"]
 
     @pytest.mark.asyncio
@@ -729,27 +729,27 @@ class TestCapabilityRouting:
     """intraday/daily/snapshot market overrides + duplicate priority entries."""
 
     def _chain(self):
-        ginlix = FakeSource("ginlix")
+        langalpha_data = FakeSource("us-feed")
         yf = FakeSource("yf")
         fmp = FakeSource("fmp")
         provider = MarketDataProvider([
-            ProviderEntry("langalpha-data", ginlix, {"us"}),
+            ProviderEntry("langalpha-data", langalpha_data, {"us"}),
             ProviderEntry("yfinance", yf, set(), intraday_markets={"non-us"}),
             ProviderEntry("fmp", fmp, {"all"}),
             ProviderEntry("yfinance", yf, {"all"}),
         ])
-        return provider, ginlix, yf, fmp
+        return provider, langalpha_data, yf, fmp
 
     @pytest.mark.asyncio
     async def test_non_us_intraday_prefers_yfinance(self):
-        provider, ginlix, yf, fmp = self._chain()
+        provider, langalpha_data, yf, fmp = self._chain()
         _, source, _ = await provider.get_intraday_with_source("0700.HK", interval="1hour")
         assert source == "yfinance"
-        assert not fmp.calls and not ginlix.calls
+        assert not fmp.calls and not langalpha_data.calls
 
     @pytest.mark.asyncio
     async def test_us_intraday_routing_unchanged(self):
-        provider, ginlix, yf, fmp = self._chain()
+        provider, langalpha_data, yf, fmp = self._chain()
         _, source, _ = await provider.get_intraday_with_source("AAPL", interval="1hour")
         assert source == "langalpha-data"
         assert not yf.calls and not fmp.calls
@@ -1011,7 +1011,7 @@ class TestRoutingCellLookup:
         assert self._asked("HSI", "snapshot", is_index=True) == [("snapshot", "hk", "index", None)]
 
     def test_market_matches_the_protocol_token(self):
-        """ginlix-data keys the same ruleset by ``market_of``; the two must agree."""
+        """LangAlpha Data keys the same ruleset by ``market_of``; the two must agree."""
         assert self._asked("I:HSI", "snapshot", is_index=True)[0][1] == "hk"
         assert self._asked("SAP.XETR", "daily")[0][1] == "eu"
         assert self._asked("0700.XHKG", "daily")[0][1] == "hk"

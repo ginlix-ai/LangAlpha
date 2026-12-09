@@ -162,7 +162,7 @@ def test_a_half_yearly_reporters_next_report_is_the_next_half():
 
 
 def test_a_row_that_names_its_quarter_keeps_it_even_on_a_shared_day(report_day):
-    # ginlix-data's CN rows: 000568.SZ put its FY2025 annual and Q1 FY2026 out
+    # LangAlpha Data's CN rows: 000568.SZ put its FY2025 annual and Q1 FY2026 out
     # on one day, each naming its quarter and carrying the statement's basic EPS.
     income = [
         {"date": "2026-03-31", "period": "Q1", "fiscalYear": "2026", "epsDiluted": 2.52,

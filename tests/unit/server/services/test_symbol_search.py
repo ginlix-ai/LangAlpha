@@ -365,7 +365,7 @@ class TestTableTradedValue:
         assert fallback.asked == [["0700.HK", "NVDA"]]
         assert figures.values == {"NVDA": 9.0, "0700.HK": 4.0, "600519.SH": pytest.approx(9.8e8)}
         assert not figures.complete
-        assert sorted(tables.asked) == ["cn", "us"]  # HK is never asked of ginlix-data
+        assert sorted(tables.asked) == ["cn", "us"]  # HK is never asked of LangAlpha Data
 
     @pytest.mark.asyncio
     async def test_a_stale_table_falls_back_to_quotes(self):
@@ -411,7 +411,7 @@ class TestTableTradedValue:
 
 
 class TestSourceChoice:
-    def test_ginlix_data_configured_ranks_by_its_tables(self, monkeypatch):
+    def test_langalpha_data_configured_ranks_by_its_tables(self, monkeypatch):
         import src.config.settings as settings
 
         monkeypatch.setattr(settings, "LANGALPHA_DATA_ENABLED", True)

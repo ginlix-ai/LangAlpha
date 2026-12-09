@@ -1,4 +1,4 @@
-"""Article-by-id lookup on the CN news feed over ginlix-data's window."""
+"""Article-by-id lookup on the CN news feed over LangAlpha Data's window."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from typing import Any
 import httpx
 import pytest
 
-from src.data_client.ginlix_data import cn_financial
-from src.data_client.ginlix_data.cn_financial import GinlixDataCnNewsSource
+from src.data_client.langalpha_data import cn_financial
+from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnNewsSource
 
 
 def _article(i: int) -> dict[str, Any]:
@@ -37,7 +37,7 @@ async def test_an_article_deep_in_a_full_window_is_found():
     # The window is newest first and larger than the article buffer, so the
     # oldest articles are the ones a buffer would have evicted first.
     window = [_article(i) for i in range(800)]
-    source = GinlixDataCnNewsSource(_Client(window))
+    source = LangAlphaDataCnNewsSource(_Client(window))
 
     assert await source.get_news_article("ts-0000") == window[0]
     assert await source.get_news_article("ts-0799") == window[799]
@@ -46,7 +46,7 @@ async def test_an_article_deep_in_a_full_window_is_found():
 @pytest.mark.asyncio
 async def test_unknown_ids_reuse_one_window_fetch(monkeypatch):
     client = _Client([_article(i) for i in range(5)])
-    source = GinlixDataCnNewsSource(client)
+    source = LangAlphaDataCnNewsSource(client)
 
     for i in range(20):
         assert await source.get_news_article(f"ts-guess-{i}") is None
@@ -62,7 +62,7 @@ async def test_unknown_ids_reuse_one_window_fetch(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_served_page_answers_without_a_fetch():
     client = _Client([_article(i) for i in range(5)])
-    source = GinlixDataCnNewsSource(client)
+    source = LangAlphaDataCnNewsSource(client)
 
     await source.get_news(limit=2)
     assert await source.get_news_article("ts-0001") == _article(1)
@@ -74,7 +74,7 @@ async def test_a_ticker_request_never_gets_the_market_wide_feed():
     # The CN feed's articles are market-wide and untagged, so articles that
     # never name the ticker stay out rather than fill its feed.
     untagged = [{**_article(i), "tickers": []} for i in range(5)]
-    source = GinlixDataCnNewsSource(_Client(untagged))
+    source = LangAlphaDataCnNewsSource(_Client(untagged))
 
     page = await source.get_news(tickers=["600519.SH"], limit=3)
 
@@ -88,7 +88,7 @@ async def test_a_ticker_request_matches_tags_in_any_spelling():
         {**_article(1), "tickers": ["600519.ss"]},
         {**_article(2), "tickers": []},
     ]
-    source = GinlixDataCnNewsSource(_Client(window))
+    source = LangAlphaDataCnNewsSource(_Client(window))
 
     page = await source.get_news(tickers=["600519.SH"])
 
@@ -129,7 +129,7 @@ _LISTED = {
 ])
 async def test_a_ticker_request_matches_articles_naming_the_ticker(ticker, title, description, named):
     window = [{**_article(0), "title": title, "description": description}]
-    source = GinlixDataCnNewsSource(_Client(window, _LISTED))
+    source = LangAlphaDataCnNewsSource(_Client(window, _LISTED))
 
     page = await source.get_news(tickers=[ticker])
 
@@ -142,7 +142,7 @@ async def test_a_ticker_the_directory_does_not_list_matches_its_tagged_code_only
         {**_article(0), "title": "公告", "description": "某公司（600519）发布公告"},
         {**_article(1), "title": "收盘", "description": "600519.SH收涨"},
     ]
-    source = GinlixDataCnNewsSource(_Client(window))
+    source = LangAlphaDataCnNewsSource(_Client(window))
 
     page = await source.get_news(tickers=["600519.SH"])
 
@@ -155,7 +155,7 @@ async def test_a_failed_name_lookup_fails_the_ticker_request():
         async def get_instruments_v2(self, keys: list[str]) -> dict[str, dict[str, Any]]:
             raise httpx.ConnectError("directory unreachable")
 
-    source = GinlixDataCnNewsSource(_DirectoryDown([_article(0)]))
+    source = LangAlphaDataCnNewsSource(_DirectoryDown([_article(0)]))
 
     with pytest.raises(httpx.ConnectError):
         await source.get_news(tickers=["600519.SH"])
@@ -165,7 +165,7 @@ async def test_a_failed_name_lookup_fails_the_ticker_request():
 async def test_ascending_order_pages_from_the_oldest_article():
     # The window is newest first, so its last article is the oldest.
     window = [_article(i) for i in range(5)]
-    source = GinlixDataCnNewsSource(_Client(window))
+    source = LangAlphaDataCnNewsSource(_Client(window))
 
     first = await source.get_news(limit=2, order="asc", sort="published_utc")
     assert [a["id"] for a in first["results"]] == ["ts-0004", "ts-0003"]

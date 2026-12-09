@@ -453,7 +453,7 @@ class TestMacroMcpContract:
 
 @skip_no_fmp
 class TestPriceDataMcpContract:
-    """Cover FMP-fallback paths. ginlix-data is preferred when available;
+    """Cover FMP-fallback paths. LangAlpha Data is preferred when available;
     these tests pin the FMP-side contract.
     """
 

@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-from data_client.ginlix_data.v2_routes import GinlixDataV2Routes
+from data_client.langalpha_data.v2_routes import LangAlphaDataV2Routes
 from mcp_servers import _ownership as own
 from mcp_servers import _ownership_direct as direct
 from mcp_servers._envelope import page, page_error
@@ -48,7 +48,7 @@ async def test_without_edgartools_holders_still_take_the_default_period():
     from mcp_servers._ownership_tools import get_institutional_holders
 
     holders = AsyncMock(return_value=[])
-    with _no_ginlix(), patch.dict(sys.modules, {"edgar": None}), \
+    with _no_langalpha_data(), patch.dict(sys.modules, {"edgar": None}), \
             patch(f"{_DIRECT}.get_fmp_client", AsyncMock(return_value=AsyncMock())), \
             patch(f"{_DIRECT}.fmp_ownership.holders", holders), \
             patch(f"{_DIRECT}._today", return_value=date(2026, 11, 19)):
@@ -248,7 +248,7 @@ async def test_a_filed_report_listing_no_positions_is_an_empty_page_with_its_fil
         "error": None, "manager": "BERKSHIRE HATHAWAY INC", "url": "u-r", "filing_date": "2026-08-14",
         "positions_total": 0, "next_offset": None, "count": 0, "data": []}
     book = {"filer_name": "MGR", "filing_date": "2026-11-14", "url": "u-empty", "prior_url": None, "rows": []}
-    with _no_ginlix(), patch(f"{_DIRECT}.engine_available", return_value=True), \
+    with _no_langalpha_data(), patch(f"{_DIRECT}.engine_available", return_value=True), \
             patch(f"{_DIRECT}.edgar_13f.manager_portfolio", AsyncMock(return_value=book)):
         from mcp_servers._ownership_tools import get_manager_holdings
 
@@ -259,10 +259,10 @@ async def test_a_filed_report_listing_no_positions_is_an_empty_page_with_its_fil
 # -- the tools without LangAlpha Data -------------------------------------------
 
 
-def _no_ginlix():
+def _no_langalpha_data():
     client = AsyncMock()
     client.ensure.return_value = False
-    return patch(f"{_TOOLS}.get_ginlix_mcp_client", return_value=client)
+    return patch(f"{_TOOLS}.get_langalpha_data_mcp_client", return_value=client)
 
 
 class _FMPError(Exception):
@@ -274,7 +274,7 @@ async def test_without_langalpha_data_holders_come_from_fmp_ranked_and_paged():
     from mcp_servers._ownership_tools import get_institutional_holders
 
     ranked = [{"holder": f"H{i}", "filer_cik": f"{i:010d}", "shares": 100 - i} for i in range(5)]
-    with _no_ginlix(), patch(f"{_DIRECT}.get_fmp_client", AsyncMock(return_value=AsyncMock())), \
+    with _no_langalpha_data(), patch(f"{_DIRECT}.get_fmp_client", AsyncMock(return_value=AsyncMock())), \
             patch(f"{_DIRECT}.fmp_ownership.holders", AsyncMock(return_value=ranked)) as holders, \
             patch(f"{_DIRECT}._today", return_value=date(2026, 11, 26)):
         got = await get_institutional_holders("AAPL", limit=2, offset=2)
@@ -289,7 +289,7 @@ async def test_without_langalpha_data_holders_come_from_fmp_ranked_and_paged():
         holders.side_effect = _FMPError("FMP rate limit (429)")
         assert (await get_institutional_holders("AAPL")) == {
             "error": "rate_limited", "detail": "FMP rate limit (429)", "symbol": "AAPL"}
-    with _no_ginlix(), patch(f"{_DIRECT}.get_fmp_client", AsyncMock(side_effect=ValueError("no key"))):
+    with _no_langalpha_data(), patch(f"{_DIRECT}.get_fmp_client", AsyncMock(side_effect=ValueError("no key"))):
         assert (await get_institutional_holders("AAPL")) == {
             "error": "client_unavailable", "detail": "FMP client is unavailable", "symbol": "AAPL"}
 
@@ -298,7 +298,7 @@ async def test_without_langalpha_data_holders_come_from_fmp_ranked_and_paged():
 async def test_a_symbol_that_does_not_resolve_is_refused_before_any_source_is_read():
     from mcp_servers import _ownership_tools as tools
 
-    with _no_ginlix() as client, patch(f"{_TOOLS}._issuer", return_value=("BAD!", None)):
+    with _no_langalpha_data() as client, patch(f"{_TOOLS}._issuer", return_value=("BAD!", None)):
         for tool in (tools.get_institutional_holders, tools.get_mutual_fund_holders, tools.get_insider_roster,
                      tools.get_ownership_breakdown, tools.get_proposed_insider_sales):
             got = await tool("BAD!")
@@ -311,7 +311,7 @@ async def test_a_symbol_that_does_not_resolve_is_refused_before_any_source_is_re
 async def test_a_listing_on_a_known_non_us_venue_is_refused_before_any_source_is_read():
     from mcp_servers import _ownership_tools as tools
 
-    with _no_ginlix() as client:
+    with _no_langalpha_data() as client:
         for tool in (t for t in tools.TOOLS if t is not tools.get_manager_holdings):
             for symbol in ("0700.HK", "SHOP.TO"):
                 assert (await tool(symbol)) == {
@@ -327,19 +327,19 @@ async def test_without_langalpha_data_a_later_page_asked_with_a_build_is_rebuilt
 
     rebuilt = "the build passed was replaced since the last page; start again at offset 0 with the same period and no build"
     ranked = [{"holder": f"H{i}", "filer_cik": f"{i:010d}", "shares": 100 - i} for i in range(5)]
-    with _no_ginlix(), patch(f"{_DIRECT}.get_fmp_client", AsyncMock(return_value=AsyncMock())), \
+    with _no_langalpha_data(), patch(f"{_DIRECT}.get_fmp_client", AsyncMock(return_value=AsyncMock())), \
             patch(f"{_DIRECT}.fmp_ownership.holders", AsyncMock(return_value=ranked)) as holders:
         assert (await get_institutional_holders("AAPL", period="2026-06-30", offset=2, build="g1")) == {
             "error": "rebuilt", "detail": rebuilt, "symbol": "AAPL"}
         holders.assert_not_awaited()
         first = await get_institutional_holders("AAPL", period="2026-06-30", limit=2, build="g1")
         assert (first["holders_total"], first["build"]) == (5, None)
-    with _no_ginlix(), patch(f"{_DIRECT}.engine_available", return_value=True), \
+    with _no_langalpha_data(), patch(f"{_DIRECT}.engine_available", return_value=True), \
             patch(f"{_DIRECT}.edgar_13f.manager_portfolio", AsyncMock()) as read:
         assert (await get_manager_holdings("1067983", period="2026-06-30", offset=500, build="g1")) == {
             "error": "rebuilt", "detail": rebuilt, "manager": "1067983"}
         read.assert_not_awaited()
-    with _no_ginlix(), patch(f"{_DIRECT}.engine_available", return_value=True), \
+    with _no_langalpha_data(), patch(f"{_DIRECT}.engine_available", return_value=True), \
             patch(f"{_DIRECT}.edgar_13f_filers.find_managers", AsyncMock(return_value={"rows": [], "total": 0})) as find:
         assert (await get_manager_holdings("Berkshire Hathaway", period="2026-06-30", offset=500, build="g1")) == {
             "error": "rebuilt", "detail": rebuilt, "manager": "Berkshire Hathaway"}
@@ -355,7 +355,7 @@ async def test_without_langalpha_data_a_manager_comes_from_edgar():
     rows = [{"ticker": "AAPL", "shares": 10.0, "change": "new"}, {"ticker": None, "shares": 0.0, "change": "sold_out"}]
     book = {"filer_name": "BERKSHIRE HATHAWAY INC", "filing_date": "2026-11-14", "url": "u-brk", "prior_url": "u-q",
             "rows": rows}
-    with _no_ginlix(), patch(f"{_DIRECT}.engine_available", return_value=True), \
+    with _no_langalpha_data(), patch(f"{_DIRECT}.engine_available", return_value=True), \
             patch(f"{_DIRECT}.edgar_13f.manager_portfolio", AsyncMock(return_value=book)) as read, \
             patch(f"{_DIRECT}.edgar_13f_filers.find_managers", AsyncMock(return_value={
                 "rows": [{"filer_cik": "0001067983", "filer_name": "BERKSHIRE HATHAWAY INC"}], "total": 1})) as find, \
@@ -391,7 +391,7 @@ async def test_without_langalpha_data_a_name_search_lists_its_real_total():
     from mcp_servers._ownership_tools import get_manager_holdings
 
     found = {"rows": [{"filer_cik": f"{i:010d}", "filer_name": f"TWO SIGMA {i}"} for i in range(25)], "total": 25}
-    with _no_ginlix(), patch(f"{_DIRECT}.engine_available", return_value=True), \
+    with _no_langalpha_data(), patch(f"{_DIRECT}.engine_available", return_value=True), \
             patch(f"{_DIRECT}.edgar_13f_filers.find_managers", AsyncMock(return_value=found)):
         got = await get_manager_holdings("Two Sigma")
         assert (got["error"], len(got["candidates"])) == ("invalid_argument", 20)
@@ -403,7 +403,7 @@ async def test_without_langalpha_data_a_name_search_lists_its_real_total():
 async def test_without_langalpha_data_or_the_engine_edgar_tools_are_client_unavailable():
     from mcp_servers._ownership_tools import get_manager_holdings, get_proposed_insider_sales
 
-    with _no_ginlix(), patch(f"{_DIRECT}.engine_available", return_value=False):
+    with _no_langalpha_data(), patch(f"{_DIRECT}.engine_available", return_value=False):
         for manager in ("1067983", "Berkshire"):
             got = await get_manager_holdings(manager)
             assert (got["error"], got["manager"], got["detail"]) == (
@@ -419,7 +419,7 @@ async def test_without_langalpha_data_or_an_edgar_identity_edgar_tools_are_clien
 
     monkeypatch.delenv("EDGAR_IDENTITY")
     read = AsyncMock(side_effect=AssertionError("no EDGAR read without EDGAR_IDENTITY"))
-    with _no_ginlix(), patch(f"{_DIRECT}.engine_available", return_value=True), \
+    with _no_langalpha_data(), patch(f"{_DIRECT}.engine_available", return_value=True), \
             patch(f"{_DIRECT}.edgar_13f.manager_portfolio", read), patch(f"{_DIRECT}.edgar_form144.notices", read):
         got = await get_manager_holdings("1067983")
         assert (got["error"], got["detail"]) == (
@@ -434,7 +434,7 @@ async def test_without_langalpha_data_or_an_edgar_identity_edgar_tools_are_clien
 async def test_without_langalpha_data_the_sec_store_tools_are_unavailable():
     from mcp_servers._ownership_tools import get_insider_roster, get_mutual_fund_holders, get_ownership_breakdown
 
-    with _no_ginlix():
+    with _no_langalpha_data():
         for got in (await get_mutual_fund_holders("AAPL"), await get_insider_roster("AAPL"),
                     await get_ownership_breakdown("AAPL")):
             assert (got["error"], got["symbol"]) == ("client_unavailable", "AAPL")
@@ -447,7 +447,7 @@ async def test_without_langalpha_data_notices_come_from_edgar():
     from mcp_servers._ownership_tools import get_proposed_insider_sales
 
     page_ = {"rows": [_NOTICE], "total": 168, "next_offset": 7}
-    with _no_ginlix(), patch(f"{_DIRECT}.engine_available", return_value=True), \
+    with _no_langalpha_data(), patch(f"{_DIRECT}.engine_available", return_value=True), \
             patch(f"{_DIRECT}.edgar_form144.notices", AsyncMock(return_value=page_)) as read:
         got = await get_proposed_insider_sales("AUGO", limit=7)
         assert (got["notices_total"], got["offset"], got["next_offset"], got["count"], got["source"]) == (
@@ -472,7 +472,7 @@ async def test_without_langalpha_data_notices_come_from_edgar():
 async def test_without_langalpha_data_a_later_notices_page_asked_with_an_anchor_is_rebuilt():
     from mcp_servers._ownership_tools import get_proposed_insider_sales
 
-    with _no_ginlix(), patch(f"{_DIRECT}.engine_available", return_value=True), \
+    with _no_langalpha_data(), patch(f"{_DIRECT}.engine_available", return_value=True), \
             patch(f"{_DIRECT}.edgar_form144.notices", AsyncMock()) as read:
         assert (await get_proposed_insider_sales("AUGO", offset=50, build="2026-11-20.0001.ab12cd34")) == {
             "error": "rebuilt", "symbol": "AUGO",
@@ -487,7 +487,7 @@ async def test_with_langalpha_data_every_tool_reads_its_routes():
     client = _reader(get_fund_holders_page_v2={"rows": [_FUND], "total": 1, "build": "n1", "publisher": "sec"},
                      get_insider_roster_v2={"rows": [_ROSTER], "publisher": "sec"})
     client.ensure.return_value = True
-    with patch(f"{_TOOLS}.get_ginlix_mcp_client", return_value=client):
+    with patch(f"{_TOOLS}.get_langalpha_data_mcp_client", return_value=client):
         got = await tools.get_mutual_fund_holders("AAPL", limit=1, offset=0, build="n1")
         assert got["build"] == "n1"
         client.get_fund_holders_page_v2.assert_awaited_once_with("AAPL.XNAS", limit=1, offset=0, build="n1")
@@ -549,7 +549,7 @@ async def test_a_notices_page_of_a_replaced_build_is_rebuilt_with_no_period_to_k
 
 @pytest.mark.asyncio
 async def test_the_n_port_build_reaches_the_route_and_its_409():
-    class Routes(GinlixDataV2Routes):
+    class Routes(LangAlphaDataV2Routes):
         async def _v2_get(self, path, params=None, *, user_id=None):
             self.params = params
             request = httpx.Request("GET", f"http://gd{path}")
@@ -590,7 +590,7 @@ async def test_notices_pass_their_anchor_back_and_say_how_far_back_a_first_load_
     reader.get_form144_page_v2.assert_awaited_once_with("META.XNAS", limit=1, offset=1,
                                                         build="2026-08-03.0000000002-26-000001")
 
-    class Routes(GinlixDataV2Routes):
+    class Routes(LangAlphaDataV2Routes):
         async def _v2_get(self, path, params=None, *, user_id=None):
             self.params = params
             return httpx.Response(200, json=loading, request=httpx.Request("GET", f"http://gd{path}"))
@@ -628,7 +628,7 @@ async def test_the_roster_and_the_breakdown_map_the_route():
     assert (await own.roster_from_route(_reader(get_insider_roster_v2=None), "K", "K"))["error"] == "not_found"
 
 
-class _Routes(GinlixDataV2Routes):
+class _Routes(LangAlphaDataV2Routes):
     """The real route calls over a canned answer, so a test sees what _v2_json makes of a status."""
 
     def __init__(self, status: int, detail: str, **body):

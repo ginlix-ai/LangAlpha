@@ -1,4 +1,4 @@
-"""ginlix-data's liquidity tables: Redis shared across workers, a memory copy
+"""LangAlpha Data's liquidity tables: Redis shared across workers, a memory copy
 of it, a refresh every six hours, five minutes' memory of a failure, and no
 use of a table built long ago."""
 

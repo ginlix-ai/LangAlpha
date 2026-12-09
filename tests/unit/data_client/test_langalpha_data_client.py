@@ -1,4 +1,4 @@
-"""Pagination + sort behavior for the ginlix-data aggregates client.
+"""Pagination + sort behavior for the LangAlpha Data aggregates client.
 
 The client defaults to ``sort=desc`` so upstream pagination walks newest →
 oldest; truncation then drops the *oldest* bars instead of the recent tail
@@ -16,8 +16,8 @@ from typing import Any
 import httpx
 import pytest
 
-from src.data_client.ginlix_data.client import SERVICE_USER_ID, GinlixDataClient
-from src.data_client.ginlix_data.v2_routes import MAX_FUNDAMENTAL_ROWS, MAX_KEYS_PER_REQUEST
+from src.data_client.langalpha_data.client import SERVICE_USER_ID, LangAlphaDataClient
+from src.data_client.langalpha_data.v2_routes import MAX_FUNDAMENTAL_ROWS, MAX_KEYS_PER_REQUEST
 
 
 class _FakeTransport(httpx.AsyncBaseTransport):
@@ -37,12 +37,12 @@ class _FakeTransport(httpx.AsyncBaseTransport):
         return httpx.Response(200, json=page)
 
 
-async def _client_with(pages: list[dict[str, Any]]) -> tuple[GinlixDataClient, _FakeTransport]:
+async def _client_with(pages: list[dict[str, Any]]) -> tuple[LangAlphaDataClient, _FakeTransport]:
     transport = _FakeTransport(pages)
-    client = GinlixDataClient(base_url="http://ginlix-data.test")
+    client = LangAlphaDataClient(base_url="http://langalpha-data.test")
     # Swap the HTTP layer for our scripted transport.
     client.http = httpx.AsyncClient(
-        base_url="http://ginlix-data.test",
+        base_url="http://langalpha-data.test",
         transport=transport,
         timeout=1.0,
     )
@@ -59,7 +59,7 @@ async def test_default_sort_is_desc():
         from_date="2026-03-23", to_date="2026-04-22",
     )
     assert truncated is False
-    # Sent as query param to ginlix-data
+    # Sent as query param to LangAlpha Data
     assert transport.captured_params[0]["sort"] == "desc"
 
 
@@ -120,7 +120,7 @@ async def test_explicit_sort_asc_is_passed_through_and_not_reversed():
 async def test_get_snapshots_rejects_path_smuggling_asset_type():
     """asset_type is interpolated into the request path next to the service
     token — anything outside the known asset types must be refused outright."""
-    client = GinlixDataClient(base_url="http://ginlix-data.test")
+    client = LangAlphaDataClient(base_url="http://langalpha-data.test")
     with pytest.raises(ValueError):
         await client.get_snapshots("../../admin", ["AAPL"])
 
@@ -155,7 +155,7 @@ async def test_get_movers_refuses_a_body_without_tickers():
 
 @pytest.mark.asyncio
 async def test_userless_call_authenticates_as_the_service():
-    # ginlix-data 401s a service token without a user id; directory, fundamentals
+    # LangAlpha Data 401s a service token without a user id; directory, fundamentals
     # and feed reads have no user, so they must name the service instead.
     client, transport = await _client_with([{"instruments": {}}, {"quotes": {}}])
     await client.get_instruments_v2(["600519.SH"])
@@ -195,11 +195,11 @@ class _PathTransport(httpx.AsyncBaseTransport):
         )
 
 
-def _client_answering(response: httpx.Response) -> tuple[GinlixDataClient, _PathTransport]:
+def _client_answering(response: httpx.Response) -> tuple[LangAlphaDataClient, _PathTransport]:
     transport = _PathTransport(response)
-    client = GinlixDataClient(base_url="http://ginlix-data.test")
+    client = LangAlphaDataClient(base_url="http://langalpha-data.test")
     client.http = httpx.AsyncClient(
-        base_url="http://ginlix-data.test", transport=transport, timeout=1.0
+        base_url="http://langalpha-data.test", transport=transport, timeout=1.0
     )
     return client, transport
 
@@ -233,7 +233,7 @@ async def test_a_symbol_is_one_path_segment(key):
 
 @pytest.mark.asyncio
 async def test_a_non_json_2xx_is_one_typed_error(caplog):
-    from src.data_client.ginlix_data.v2_routes import NonJsonResponse
+    from src.data_client.langalpha_data.v2_routes import NonJsonResponse
 
     page = httpx.Response(200, text="<!doctype html><html></html>",
                           headers={"content-type": "text/html; charset=utf-8"})
@@ -259,7 +259,7 @@ async def test_news_route_missing_is_an_empty_window():
 
 
 class _KeyedTransport(httpx.AsyncBaseTransport):
-    """Answers a keyed batch route as ginlix-data does, 422 past its key cap.
+    """Answers a keyed batch route as LangAlpha Data does, 422 past its key cap.
 
     Every request waits at a barrier sized to the requests the test expects,
     so chunks sent one after another never get past the first.
@@ -287,10 +287,10 @@ class _KeyedTransport(httpx.AsyncBaseTransport):
         })
 
 
-def _client_over(transport: httpx.AsyncBaseTransport) -> GinlixDataClient:
-    client = GinlixDataClient(base_url="http://ginlix-data.test")
+def _client_over(transport: httpx.AsyncBaseTransport) -> LangAlphaDataClient:
+    client = LangAlphaDataClient(base_url="http://langalpha-data.test")
     client.http = httpx.AsyncClient(
-        base_url="http://ginlix-data.test", transport=transport, timeout=5.0
+        base_url="http://langalpha-data.test", transport=transport, timeout=5.0
     )
     return client
 
@@ -341,7 +341,7 @@ async def test_a_key_holding_a_comma_is_dropped_and_its_chunk_still_answers(meth
 
 @pytest.mark.asyncio
 async def test_a_fundamentals_limit_past_the_route_cap_is_clamped():
-    # ginlix-data answers limit > 500 with a 422, which hands the name to the
+    # LangAlpha Data answers limit > 500 with a 422, which hands the name to the
     # default source; no listing has that many rows.
     client, transport = await _client_with([{"rows": []}])
 
@@ -360,9 +360,9 @@ async def test_a_us_class_share_leaves_in_massives_spelling(spelling):
         requests.append(request)
         return httpx.Response(200, json={"results": []})
 
-    client = GinlixDataClient(base_url="http://ginlix-data.test")
+    client = LangAlphaDataClient(base_url="http://langalpha-data.test")
     client.http = httpx.AsyncClient(
-        base_url="http://ginlix-data.test", transport=httpx.MockTransport(answer)
+        base_url="http://langalpha-data.test", transport=httpx.MockTransport(answer)
     )
     await client.get_aggregates(market="stock", symbol=spelling)
     await client.get_snapshots("stocks", [spelling, "AAPL"])

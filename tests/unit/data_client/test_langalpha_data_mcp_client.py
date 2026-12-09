@@ -1,6 +1,6 @@
-"""Error-sanitization guard for the sandbox-side ginlix-data client.
+"""Error-sanitization guard for the sandbox-side LangAlpha Data client.
 
-``GinlixMCPClient.fetch_short_data`` runs inside a Daytona sandbox and returns
+``LangAlphaDataMCPClient.fetch_short_data`` runs inside a Daytona sandbox and returns
 its errors straight into agent-visible tool output. A stringified httpx error
 embeds the request URL (internal host + query params), so the client routes
 every non-HTTP failure through ``_error_dict``, which surfaces only the action
@@ -14,8 +14,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from src.data_client.ginlix_data import mcp_client
-from src.data_client.ginlix_data.mcp_client import GinlixMCPClient
+from src.data_client.langalpha_data import mcp_client
+from src.data_client.langalpha_data.mcp_client import LangAlphaDataMCPClient
 
 # Made-up internal endpoint — a stand-in whose host/path must never surface.
 _LEAKY_URL = "https://data.internal.example:8005/api/v1/data/stocks/short-interest?ticker=AAPL"
@@ -30,7 +30,7 @@ def _no_url_leaked(msg: str) -> None:
 class TestFetchShortDataErrorSanitization:
     @pytest.mark.asyncio
     async def test_both_connect_errors_omit_url(self):
-        client = GinlixMCPClient()
+        client = LangAlphaDataMCPClient()
         client.ensure = AsyncMock(return_value=True)
         client.request = AsyncMock(
             side_effect=httpx.ConnectError(f"connection refused to {_LEAKY_URL}")
@@ -51,7 +51,7 @@ class TestFetchShortDataErrorSanitization:
 
     @pytest.mark.asyncio
     async def test_single_short_volume_connect_error_omits_url(self):
-        client = GinlixMCPClient()
+        client = LangAlphaDataMCPClient()
         client.ensure = AsyncMock(return_value=True)
         client.request = AsyncMock(
             side_effect=httpx.ConnectError(f"connection refused to {_LEAKY_URL}")
@@ -68,20 +68,20 @@ class TestFetchShortDataErrorSanitization:
 class TestV2OverTheSandboxTransport:
     @pytest.mark.asyncio
     async def test_non_json_page_is_an_http_error_not_a_decode_error(self, caplog):
-        """A 200 HTML page (a route that never reached ginlix-data) reads as an
+        """A 200 HTML page (a route that never reached LangAlpha Data) reads as an
         outage: one ERROR line, and the CN source raises the httpx error every
         CN caller already treats as a miss."""
-        from src.data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+        from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
 
-        client = GinlixMCPClient()
+        client = LangAlphaDataMCPClient()
         client.ensure = AsyncMock(return_value=True)
         client.request = AsyncMock(return_value=httpx.Response(
             200, text="<!doctype html>", headers={"content-type": "text/html"},
-            request=httpx.Request("GET", "http://ginlix-data.test/api/v2/data/fundamentals/x"),
+            request=httpx.Request("GET", "http://langalpha-data.test/api/v2/data/fundamentals/x"),
         ))
 
         with caplog.at_level("INFO"), pytest.raises(httpx.HTTPError):
-            await GinlixDataCnFinancialSource(client).get_company_profile("600519.SH")
+            await LangAlphaDataCnFinancialSource(client).get_company_profile("600519.SH")
 
         errors = [r for r in caplog.records if r.levelname == "ERROR"]
         assert len(errors) == 1 and "text/html" in errors[0].getMessage()
@@ -89,11 +89,11 @@ class TestV2OverTheSandboxTransport:
 
     @pytest.mark.asyncio
     async def test_contract_ticker_is_one_path_segment(self):
-        client = GinlixMCPClient()
+        client = LangAlphaDataMCPClient()
         client.ensure = AsyncMock(return_value=True)
         client.request = AsyncMock(return_value=httpx.Response(
             200, json={"results": []},
-            request=httpx.Request("GET", "http://ginlix-data.test/"),
+            request=httpx.Request("GET", "http://langalpha-data.test/"),
         ))
 
         await client.fetch_options_prices("O:SPY?x/../y", interval="1day")
@@ -102,12 +102,10 @@ class TestV2OverTheSandboxTransport:
         assert url == "/api/v1/data/aggregates/option/O%3ASPY%3Fx%2F..%2Fy"
 
 
-def _write_token(path, token: str) -> None:
+def _write_token(path, token: str, url_key: str = "langalpha_data_url") -> None:
     """Replace the file whole, as the server does."""
     staged = path.with_suffix(".tmp")
-    staged.write_text(
-        json.dumps({"access_token": token, "ginlix_data_url": "http://ginlix-data.test"})
-    )
+    staged.write_text(json.dumps({"access_token": token, url_key: "http://langalpha-data.test"}))
     os.replace(staged, path)
 
 
@@ -122,10 +120,10 @@ class TestTokenFile:
         return path
 
     @staticmethod
-    def _client(handler) -> GinlixMCPClient:
-        client = GinlixMCPClient()
+    def _client(handler) -> LangAlphaDataMCPClient:
+        client = LangAlphaDataMCPClient()
         client._http = httpx.AsyncClient(
-            base_url="http://ginlix-data.test", transport=httpx.MockTransport(handler)
+            base_url="http://langalpha-data.test", transport=httpx.MockTransport(handler)
         )
         return client
 
@@ -148,6 +146,17 @@ class TestTokenFile:
             await client.close()
 
         assert seen == ["Bearer one", "Bearer one", "Bearer two"]
+
+    @pytest.mark.asyncio
+    async def test_a_token_file_an_earlier_build_wrote_is_read(self, token_file):
+        """Its address sits under the key's former name, ``ginlix_data_url``."""
+        _write_token(token_file, "old", url_key="ginlix_data_url")
+        client = LangAlphaDataMCPClient()
+        try:
+            assert await client.ensure()
+            assert str(client._http.base_url) == "http://langalpha-data.test"
+        finally:
+            await client.close()
 
     @pytest.mark.asyncio
     async def test_a_401_retries_once_with_a_token_written_meanwhile(self, token_file):
@@ -199,9 +208,9 @@ class TestFetchStockDataStatus:
     async def test_a_4xx_reaches_the_caller_with_its_status(self, status, reported):
         """price_data reads the status to decide whether FMP may still answer,
         so a 401 no newer token answered has to arrive as one."""
-        client = GinlixMCPClient()
+        client = LangAlphaDataMCPClient()
         client._http = httpx.AsyncClient(
-            base_url="http://ginlix-data.test",
+            base_url="http://langalpha-data.test",
             transport=httpx.MockTransport(
                 lambda request: httpx.Response(status, json={"detail": "nope"})
             ),
@@ -243,9 +252,9 @@ class TestFetchStockDataWindow:
              "o": 1, "h": 1, "l": 1, "c": 1, "v": 1}
             for o in opens
         ]
-        client = GinlixMCPClient()
+        client = LangAlphaDataMCPClient()
         client._http = httpx.AsyncClient(
-            base_url="http://ginlix-data.test",
+            base_url="http://langalpha-data.test",
             transport=httpx.MockTransport(
                 lambda request: httpx.Response(200, json={"results": bars})
             ),
@@ -277,9 +286,9 @@ class TestFetchStockDataWindow:
             asked.append(dict(request.url.params))
             return httpx.Response(200, json={"results": bars})
 
-        client = GinlixMCPClient()
+        client = LangAlphaDataMCPClient()
         client._http = httpx.AsyncClient(
-            base_url="http://ginlix-data.test", transport=httpx.MockTransport(answer)
+            base_url="http://langalpha-data.test", transport=httpx.MockTransport(answer)
         )
         try:
             rows = await client.fetch_stock_data(
@@ -306,9 +315,9 @@ class TestFetchStockDataWindow:
     async def test_a_window_it_cannot_read_falls_back(self, interval, start, end):
         # The FMP read that follows refuses it in the hosted words.
         asked = []
-        client = GinlixMCPClient()
+        client = LangAlphaDataMCPClient()
         client._http = httpx.AsyncClient(
-            base_url="http://ginlix-data.test",
+            base_url="http://langalpha-data.test",
             transport=httpx.MockTransport(
                 lambda request: asked.append(request) or httpx.Response(200, json={"results": []})
             ),
@@ -323,9 +332,9 @@ class TestFetchStockDataWindow:
 class TestFetchStockDataPageCap:
     @staticmethod
     def _client(answer):
-        client = GinlixMCPClient()
+        client = LangAlphaDataMCPClient()
         client._http = httpx.AsyncClient(
-            base_url="http://ginlix-data.test", transport=httpx.MockTransport(answer)
+            base_url="http://langalpha-data.test", transport=httpx.MockTransport(answer)
         )
         return client
 
@@ -389,7 +398,7 @@ class TestPaginateCursorSaysWhenMoreMatched:
         ],
     )
     async def test_more_than_limit_is_reported(self, pages, limit, more):
-        from src.data_client.ginlix_data.pagination import follow_cursor
+        from src.data_client.langalpha_data.pagination import follow_cursor
 
         answers = iter(pages)
         rows, truncated = await follow_cursor(AsyncMock(side_effect=lambda p: next(answers)), {}, limit=limit)
@@ -406,9 +415,9 @@ class TestFetchStockDataClassShare:
             asked.append(request)
             return httpx.Response(200, json={"results": []})
 
-        client = GinlixMCPClient()
+        client = LangAlphaDataMCPClient()
         client._http = httpx.AsyncClient(
-            base_url="http://ginlix-data.test", transport=httpx.MockTransport(answer)
+            base_url="http://langalpha-data.test", transport=httpx.MockTransport(answer)
         )
         try:
             await client.fetch_stock_data(spelling, "1day", "2026-10-01", "2026-10-08")
