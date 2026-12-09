@@ -264,9 +264,16 @@ class SessionCacheMixin:
 
     @asynccontextmanager
     async def _acquire_machine_lock(self, computer_id: str, timeout: float = 60.0):
+        """A ``timeout`` of 0 takes the lock only if it is free now: a free
+        lock is taken without yielding to the loop, so nothing takes it in
+        between, and a held one raises at once."""
         lock = self._machine_lock(computer_id)
         try:
-            await asyncio.wait_for(lock.acquire(), timeout=timeout)
+            if timeout > 0:
+                await asyncio.wait_for(lock.acquire(), timeout=timeout)
+            else:
+                async with asyncio.timeout(0):
+                    await lock.acquire()
         except asyncio.TimeoutError:
             raise MachineLockTimeout(
                 f"Timeout acquiring lock for computer {computer_id} after {timeout}s"
@@ -277,10 +284,12 @@ class SessionCacheMixin:
             lock.release()
 
     @asynccontextmanager
-    async def _observed_lock(self, computer_id: str, span_name: str, **extra_attrs):
+    async def _observed_lock(
+        self, computer_id: str, span_name: str, *, timeout: float = 60.0, **extra_attrs
+    ):
         attrs = {"computer_id": _obs_hash_id(computer_id), **extra_attrs}
         async with safe_aspan(span_name, attrs):
-            async with self._acquire_machine_lock(computer_id):
+            async with self._acquire_machine_lock(computer_id, timeout):
                 yield
 
     def _sync_cooldown_ok(

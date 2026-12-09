@@ -2913,6 +2913,34 @@ class TestComputerSurface(_Base):
             await manager.start_computer("comp-1")
 
     @pytest.mark.asyncio
+    @patch(f"{_MACHINES}.get_computer")
+    async def test_a_guarded_start_leaves_a_machine_held_here_without_waiting(
+        self, mock_get
+    ):
+        """The reconciler's start runs under the decision lock, which a removal
+        holding the machine lock here waits on next: waiting in turn would
+        stall the removal until its own wait refused it."""
+        manager = _make_manager()
+        lock = manager._machine_lock("comp-1")
+        await lock.acquire()
+        try:
+            started = await asyncio.wait_for(
+                manager.start_computer("comp-1", claim_guard=object()), timeout=1
+            )
+        finally:
+            lock.release()
+
+        assert started is None
+        mock_get.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_lock_taken_without_waiting_is_taken_when_free(self):
+        manager = _make_manager()
+        async with manager._acquire_machine_lock("comp-1", 0):
+            assert manager._machine_lock("comp-1").locked()
+        assert not manager._machine_lock("comp-1").locked()
+
+    @pytest.mark.asyncio
     @patch(f"{_MACHINES}.touch_computer_starting")
     async def test_long_start_renews_its_durable_claim(self, mock_touch):
         manager = _make_manager(reap_stuck_after=0.3)
@@ -3106,7 +3134,9 @@ class TestBareMachine(_Base):
 
         assert await manager.start_computer("comp-1") is row
 
-        manager._start_machine.assert_awaited_once_with("comp-1", on_start_claimed=None)
+        manager._start_machine.assert_awaited_once_with(
+            "comp-1", on_start_claimed=None, claim_guard=None
+        )
         manager._acquire_session.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -3276,7 +3306,7 @@ class TestBareMachine(_Base):
 
         assert await manager._start_machine("comp-1") is session
 
-        mock_claim.assert_awaited_once_with("comp-1", from_status="stopped")
+        mock_claim.assert_awaited_once_with("comp-1", from_status="stopped", guard=None)
         assert manager._build_machine_session.await_args.args[0] is claimed
         # The build is the claim's, so its writes fence on it.
         assert manager._build_machine_session.await_args.kwargs["start_claim"] == "claim-1"
@@ -3299,7 +3329,7 @@ class TestBareMachine(_Base):
 
         await manager._start_machine("comp-1")
 
-        mock_claim.assert_awaited_once_with("comp-1", from_status="creating")
+        mock_claim.assert_awaited_once_with("comp-1", from_status="creating", guard=None)
 
     @pytest.mark.asyncio
     @cm_patch("try_claim_computer_for_start")
@@ -5557,7 +5587,7 @@ async def test_an_owners_machine_claims_its_start_outside_the_plan_cap():
             "comp-1", from_status="stopped"
         ) == {"status": "starting"}
 
-    claimed.assert_awaited_once_with("comp-1", from_status="stopped")
+    claimed.assert_awaited_once_with("comp-1", from_status="stopped", guard=None)
     capacity.assert_not_called()
     limit.assert_not_awaited()
 

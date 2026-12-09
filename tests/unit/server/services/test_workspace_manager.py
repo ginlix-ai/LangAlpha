@@ -6308,7 +6308,7 @@ class TestMultiWorkerStartMutex:
 
         await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
-        mock_claim.assert_awaited_once_with(_STUB_COMPUTER_ID, from_status="stopped")
+        mock_claim.assert_awaited_once_with(_STUB_COMPUTER_ID, from_status="stopped", guard=None)
         session.initialize_lazy.assert_awaited_once()
 
     @pytest.mark.asyncio
@@ -6340,7 +6340,7 @@ class TestMultiWorkerStartMutex:
 
         result = await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
-        mock_claim.assert_awaited_once_with(_STUB_COMPUTER_ID, from_status="stopped")
+        mock_claim.assert_awaited_once_with(_STUB_COMPUTER_ID, from_status="stopped", guard=None)
         # Critical: did not restart — no double-start across workers.
         session.initialize_lazy.assert_not_awaited()
         assert result is session

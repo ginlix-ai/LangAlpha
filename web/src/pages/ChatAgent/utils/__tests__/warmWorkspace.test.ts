@@ -97,7 +97,9 @@ describe('warmWorkspace', () => {
     expect(mockPost).toHaveBeenCalledWith('/api/v1/workspaces/ws-1/start?lazy=true');
   });
 
-  it('leaves a machine whose tunnel is down alone: it connects by itself once awake', async () => {
+  // An own machine's status is its connection: one that connects out to us
+  // is disconnected until it does so by itself.
+  it('leaves a tunneled machine that is disconnected alone: it connects by itself once awake', async () => {
     const qc = makeClient();
     qc.setQueryData(queryKeys.workspaces.detail('ws-1'), {
       workspace_id: 'ws-1',
@@ -105,7 +107,7 @@ describe('warmWorkspace', () => {
       computer_id: 'comp-1',
     });
     qc.setQueryData(queryKeys.computers.lists(), {
-      computers: [{ computer_id: 'comp-1', status: 'stopped', ssh: { tunnel: true, tunnel_connected: false } }],
+      computers: [{ computer_id: 'comp-1', kind: 'ssh', status: 'stopped', ssh: { tunnel: true, tunnel_connected: false } }],
     });
 
     await warmWorkspace('ws-1', qc);
@@ -113,7 +115,7 @@ describe('warmWorkspace', () => {
     expect(mockPost).not.toHaveBeenCalled();
   });
 
-  it('warms a machine whose tunnel came back after a warm left it alone', async () => {
+  it('warms a machine that connected again after a warm left it alone', async () => {
     const qc = makeClient();
     qc.setQueryData(queryKeys.workspaces.detail('ws-1'), {
       workspace_id: 'ws-1',
@@ -121,7 +123,10 @@ describe('warmWorkspace', () => {
       computer_id: 'comp-1',
     });
     const tunnel = (connected: boolean) => qc.setQueryData(queryKeys.computers.lists(), {
-      computers: [{ computer_id: 'comp-1', status: 'stopped', ssh: { tunnel: true, tunnel_connected: connected } }],
+      computers: [{
+        computer_id: 'comp-1', kind: 'ssh', status: connected ? 'running' : 'stopped',
+        ssh: { tunnel: true, tunnel_connected: connected },
+      }],
     });
     tunnel(false);
     await warmWorkspace('ws-1', qc);

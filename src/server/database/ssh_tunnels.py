@@ -16,6 +16,7 @@ outage, never every user's machine gone at once.
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
+from psycopg import sql
 from psycopg.rows import dict_row
 
 from src.config.encryption import get_encryption_key
@@ -124,12 +125,23 @@ def _tunneled_sql(computer_id: str, tunnel_rows: str = "TRUE") -> str:
           AND {tunnel_rows})"""
 
 
+def _tunnel_uuid(alias: str) -> str:
+    """The tunnel the computer ``alias`` names, as a uuid, so a lookup by it
+    uses the key's index, which the reconciler's pass makes for every
+    tunneled computer every few seconds; NULL for a value that is not one."""
+    value = f"{alias}.provider_config->>'tunnel'"
+    return (
+        f"CASE WHEN {value} ~* '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$'"
+        f" THEN ({value})::uuid END"
+    )
+
+
 def _no_tunnel_row_sql(tunnel_ok: str) -> str:
     """SQL over a ``_TUNNELED`` row: no row of its tunnel that ``tunnel_ok``
     holds for."""
     return f"""NOT EXISTS (
               SELECT 1 FROM ssh_tunnels
-              WHERE ssh_tunnels.tunnel_id::text = {_TUNNELED}.provider_config->>'tunnel'
+              WHERE ssh_tunnels.tunnel_id = {_tunnel_uuid(_TUNNELED)}
                 AND {tunnel_ok})"""
 
 
@@ -164,6 +176,103 @@ def computer_tunnel_not_live_sql(computer_id: str) -> str:
     owner reconnects it. Judged only while the gateway is settled, as
     :func:`computer_tunnel_down_sql` is."""
     return _tunnel_judged_sql(computer_id, _LIVE)
+
+
+# How long a tunnel may be down before its computer reads as stopped: a
+# machine whose link blips, or that a restarted gateway is still taking back,
+# reconnects well inside it.
+STATUS_GRACE = timedelta(seconds=45)
+_WITHIN_GRACE = f"make_interval(secs => {STATUS_GRACE.total_seconds()})"
+# Live, or stopped being live within ``STATUS_GRACE``: dropped since, or its
+# beats lapsed since.
+_LIVE_LATELY = (
+    f"({_LIVE} OR (connected_at IS NOT NULL AND ("
+    f"(disconnected_at >= connected_at AND disconnected_at > NOW() - {_WITHIN_GRACE})"
+    " OR ((disconnected_at IS NULL OR connected_at > disconnected_at)"
+    f" AND seen_at > NOW() - {_WITHIN_LIVE} - {_WITHIN_GRACE}))))"
+)
+
+
+#: The target of a stopped computer whose tunnel is back: a start, never a
+#: bare status write (:func:`tunnel_starts`).
+START = "start"
+
+
+def tunnel_starts(returns_with: Iterable[str]) -> sql.Composable:
+    """SQL true while the computer row aliased ``c`` is a stopped tunneled one
+    whose tunnel is live and that keeps no failed start, or one whose code
+    is in ``returns_with`` (its connection coming back explains it) recorded
+    before that tunnel last connected. It comes back through a start: a stop
+    or a start that failed or was cancelled may have revoked the tokens the
+    machine held, which only a start mints again, and the row cannot say
+    which did. One whose start failed on the current connection waits for
+    the next, or for work, rather than start on every pass. Any other
+    failure holds it stopped until work starts it."""
+    since = (
+        f"{_LIVE} AND (c.start_failure IS NULL OR ssh_tunnels.connected_at"
+        " > (c.start_failure->>'at')::timestamptz)"
+    )
+    tunnel_live = _tunneled_sql("c.computer_id::text", f"NOT ({_no_tunnel_row_sql(since)})")
+    return (
+        sql.SQL(
+            "(c.status = 'stopped' AND c.provider_ref IS NOT NULL"
+            " AND (c.start_failure IS NULL OR c.start_failure->>'code' = ANY("
+        )
+        + sql.Literal(sorted(set(returns_with)))
+        + sql.SQL(f"::text[])) AND {tunnel_live})")
+    )
+
+
+def tunnel_takes_down() -> sql.Composable:
+    """SQL true while the computer row aliased ``c`` is a running or errored
+    tunneled one whose tunnel has been down past ``STATUS_GRACE``, judged
+    only while the gateway is settled."""
+    return sql.SQL(
+        "(c.status IN ('running', 'error')"
+        f" AND {_tunnel_judged_sql('c.computer_id::text', _LIVE_LATELY)})"
+    )
+
+
+def tunnel_moves(target: str, returns_with: Iterable[str]) -> sql.Composable:
+    """The predicate under which the tunneled computer ``c`` moves to
+    ``target`` (``START`` or stopped): the one
+    :func:`tunneled_computers_out_of_step` reads it by, for the status write
+    or the start's claim to recheck as it lands."""
+    if target == START:
+        return tunnel_starts(returns_with)
+    if target == "stopped":
+        return tunnel_takes_down()
+    raise ValueError(f"A tunnel moves a computer only to a start or stopped: {target!r}")
+
+
+async def tunneled_computers_out_of_step(
+    returns_with: Iterable[str], *, conn=None
+) -> List[Dict[str, Any]]:
+    """The tunneled computers whose status disagrees with their tunnel, each
+    with the ``status`` read, the ``target`` it should be, and its owner.
+
+    A stopped one whose tunnel is live is started (:func:`tunnel_starts`,
+    target ``START``); a running or errored one whose tunnel has been down
+    past ``STATUS_GRACE`` is stopped (:func:`tunnel_takes_down`). Read from
+    the rows as they stand, so a pass converges however the gateway's writes
+    arrived. A status a claim holds is never read.
+    """
+    query = (
+        sql.SQL(
+            "SELECT c.computer_id::text AS computer_id, c.user_id::text AS user_id,"
+            " c.kind, c.status,"
+            f" CASE WHEN c.status = 'stopped' THEN '{START}' ELSE 'stopped' END AS target"
+            " FROM computers c WHERE c.kind = 'ssh' AND ("
+        )
+        + tunnel_starts(returns_with)
+        + sql.SQL(" OR ")
+        + tunnel_takes_down()
+        + sql.SQL(")")
+    )
+    async with get_db_connection(conn) as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(query)
+            return list(await cur.fetchall())
 
 
 async def gateway_settled(*, conn=None) -> bool:

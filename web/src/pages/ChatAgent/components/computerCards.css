@@ -76,12 +76,33 @@
   color: var(--color-text-tertiary);
 }
 
+/* A card's one note, held at three lines whether it has one or not, so the
+   card, and the dialog sized to it, never change height with its state. The
+   note's metrics are set here too, so `lh` is its line. */
+.computer-card-notes {
+  font-size: 12px;
+  line-height: 1.45;
+  height: calc(4px + 3lh);
+  overflow: hidden;
+}
+.computer-card-notes > p.computer-card-note:not(.computer-card-failure) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
 /* Why the last start failed: the alert glyph and words, never a bar. */
 .computer-card-failure {
   display: flex;
   align-items: flex-start;
   gap: 6px;
   color: var(--color-text-secondary);
+}
+/* A failure kept while a new attempt runs: dimmed, holding its place. */
+.computer-card-failure[data-stale] {
+  opacity: 0.55;
 }
 .computer-card-failure-glyph {
   flex-shrink: 0;

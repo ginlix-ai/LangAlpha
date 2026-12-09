@@ -80,7 +80,64 @@ export function useFileBackup({ workspaceId, files, readOnly, computerId, restor
     noticeStatus(status);
   }, [shownWorkspace, updateBackupStatus, noticeStatus]);
 
+  // Reads of one workspace can overlap (a backup's beside an automatic one)
+  // and answer out of order, so an answer older than one already applied is
+  // dropped. The button also comes back before its read lands, so an answer
+  // asked before the latest backup is dropped even when it lands first: it
+  // would mark that backup's files modified again. Both per workspace, since
+  // the panel can stay mounted across a switch.
+  const lastAsk = useRef(0);
+  const lastBackupAsk = useRef(new Map<string, number>());
+  const lastApplied = useRef(new Map<string, number>());
+  const readStatus = useCallback((askedFor: string, afterBackup: boolean) => {
+    const ask = ++lastAsk.current;
+    if (afterBackup) lastBackupAsk.current.set(askedFor, ask);
+    return getBackupStatus(askedFor)
+      .then((status) => {
+        if (ask < (lastBackupAsk.current.get(askedFor) ?? 0)) return;
+        if (ask < (lastApplied.current.get(askedFor) ?? 0)) return;
+        lastApplied.current.set(askedFor, ask);
+        takeStatus(askedFor, status);
+      })
+      .catch(() => {});
+  }, [takeStatus]);
+
   const backupOff = (rowSwitch ?? (statusSwitch?.workspaceId === workspaceId ? statusSwitch.on : undefined)) === false;
+
+  // Automatic reads coalesce: a scan slower than the pace would otherwise see
+  // each answer superseded by the next ask and never land. While one is in
+  // flight for a workspace a new ask for it only notes that one more is owed,
+  // read when it settles if the workspace is still shown and still read
+  // automatically (mounted, writable, backed up); switching away and back
+  // starts no second scan beside the first.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const autoReads = useLatestRef(!readOnly && !backupOff);
+  const autoBusy = useRef(new Set<string>());
+  const autoOwed = useRef(new Set<string>());
+  const readAutomatic = useCallback(function readAutomatic(askedFor: string) {
+    if (autoBusy.current.has(askedFor)) {
+      autoOwed.current.add(askedFor);
+      return;
+    }
+    autoBusy.current.add(askedFor);
+    void readStatus(askedFor, false).finally(() => {
+      autoBusy.current.delete(askedFor);
+      if (
+        autoOwed.current.delete(askedFor)
+        && askedFor === shownWorkspace.current
+        && mounted.current
+        && autoReads.current
+      ) {
+        readAutomatic(askedFor);
+      }
+    });
+  }, [readStatus, shownWorkspace, autoReads]);
 
   // Asked on mount and again as the file list changes, at most once per
   // STATUS_EVERY_MS: the answer walks the whole folder on the computer, over
@@ -95,9 +152,7 @@ export function useFileBackup({ workspaceId, files, readOnly, computerId, restor
     if (!workspaceId || readOnly || backupOff) return;
     const ask = () => {
       lastAsked.current = { workspaceId, at: Date.now() };
-      getBackupStatus(workspaceId)
-        .then((status) => takeStatus(workspaceId, status))
-        .catch(() => {});
+      readAutomatic(workspaceId);
     };
     clearTimeout(trailing.current);
     const last = lastAsked.current;
@@ -105,17 +160,18 @@ export function useFileBackup({ workspaceId, files, readOnly, computerId, restor
     if (wait <= 0) ask();
     else trailing.current = setTimeout(ask, wait);
     return () => clearTimeout(trailing.current);
-  }, [workspaceId, files, takeStatus, readOnly, backupOff]);
+  }, [workspaceId, files, readAutomatic, readOnly, backupOff]);
 
   const handleBackup = useCallback(async () => {
     if (!workspaceId || backingUp) return;
     setBackingUp(true);
     clearTimeout(dismissTimer.current);
     setBackupResult(null);
+    let done = false;
     try {
       const result = await backupWorkspaceFiles(workspaceId);
       setBackupResult(result);
-      takeStatus(workspaceId, await getBackupStatus(workspaceId));
+      done = true;
       // A clean backup confirms and gets out of the way. One that skipped
       // files stays until dismissed: it is the only place the reader learns
       // which files are not safe.
@@ -128,10 +184,15 @@ export function useFileBackup({ workspaceId, files, readOnly, computerId, restor
       setBackupResult({ error: msg });
       dismissAfter(4000);
     }
+    // The row carries whether backups keep failing, which this attempt may
+    // have cleared or started, and nothing else reads the row again soon.
+    // Asked now, not after the file markers below, which walk the folder.
+    void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.detail(workspaceId), exact: true });
     // After the try rather than in a `finally`, which the compiler cannot
     // build: the catch above cannot throw, so both paths reach it.
     setBackingUp(false);
-  }, [workspaceId, backingUp, takeStatus, dismissAfter]);
+    if (done) void readStatus(workspaceId, true);
+  }, [workspaceId, backingUp, readStatus, dismissAfter, queryClient]);
 
   return {
     // A switch turned off leaves the last answer behind, which nothing asks

@@ -9,20 +9,20 @@ interface UseWorkspaceFilesOptions {
   includeSystem?: boolean;
 }
 
-/** The workspace's computer did not answer: `code` is the server's connect
- *  code, and `backup` says whether the files listed are its backup standing
- *  in, or there is none and the listing failed. */
-export interface FilesAway {
-  code: string;
-  backup: boolean;
-}
+/**
+ * Where the files listed came from, as the server says: the computer, or its
+ * backup (`unreachable` the connect code of a computer that is away, null for
+ * a stopped one's), or nowhere, the computer away with no backup to stand in
+ * (`failed`, its code from the 503).
+ */
+export type FilesSource = ReadFrom | { kind: 'failed'; unreachable: string };
 
 interface UseWorkspaceFilesResult {
   files: string[];
   loading: boolean;
   error: string | null;
-  /** Null while the computer answers, and for a stopped workspace's backup. */
-  away: FilesAway | null;
+  /** Null while nothing is listed and the computer did not refuse. */
+  source: FilesSource | null;
   /** For a user's action: starts a stopped computer to list it live. */
   refresh: () => Promise<void>;
   /**
@@ -52,13 +52,12 @@ function filesErrorText(error: unknown): string {
   return 'Failed to load files';
 }
 
-function awayOf(from: ReadFrom | undefined, error: unknown): FilesAway | null {
+function sourceOf(from: ReadFrom | undefined, error: unknown): FilesSource | null {
   if (error) {
     const refused = unreachableCode(error);
-    return refused ? { code: refused, backup: false } : null;
+    return refused ? { kind: 'failed', unreachable: refused } : null;
   }
-  const backup = backupCode(from);
-  return backup ? { code: backup, backup: true } : null;
+  return from ?? null;
 }
 
 export function useWorkspaceFiles(
@@ -83,7 +82,7 @@ export function useWorkspaceFiles(
     refetchInterval: (q) => awayRefetch(q, unreachableCode(q.state.error) ?? backupCode(q.state.data?.from)),
   });
 
-  const away = useMemo(() => awayOf(data?.from, error), [data?.from, error]);
+  const source = useMemo(() => sourceOf(data?.from, error), [data?.from, error]);
 
   // File pings arrive in bursts (attaching to a live subagent replays one per
   // write in a single tick), so a refresh asked for mid-fetch joins one
@@ -130,7 +129,7 @@ export function useWorkspaceFiles(
     files: data?.files || NO_FILES,
     loading: isLoading,
     error: error ? filesErrorText(error) : null,
-    away,
+    source,
     refresh,
     refreshInBackground,
   };

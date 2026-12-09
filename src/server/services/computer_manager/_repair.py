@@ -2,21 +2,32 @@
 
 Both change what a start reads (the machine's folder, the computer's root, or
 its target), so each runs only on a computer that is down, under its decision
-lock, re-read under that lock and fenced on what was decided. The route then
-starts it as a lazy start does.
+lock, re-read under that lock and fenced on what was decided. A machine found
+up is stopped first under that lock, since its owner has no stop to ask for.
+The route's start (``start``) is claimed under that lock too: the
+connection's status writes yield to it, so a machine whose tunnel is up is not
+brought back to running between the repair and the start that must run on it.
 """
 
 import logging
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.database.computer import clear_computer_start_failure, get_computer
 from src.server.database.computer_root import move_computer_root, repoint_computer_machine
 from src.server.database.workspace_folders import workspace_folders_lock
-from src.server.models.computer import ComputerSSHReconnectTarget
+from src.server.models.computer import (
+    CLAIMABLE_FOR_START,
+    ComputerSSHReconnectTarget,
+    ComputerStatus,
+)
 from src.server.contracts.computer_errors import ComputerRepairRefused
+from src.server.services.computer_manager._lifecycle import ComputerHasWork
+from src.server.services.computer_usage.causes import computer_cause
+from src.server.services.own_machine_status import mark_away
 from src.server.services.ssh_computer_repair import (
+    WORK_RUNNING,
     check_new_root,
     check_repairable,
     folder_owner,
@@ -29,6 +40,9 @@ logger = logging.getLogger(__name__)
 
 _BUSY = "This computer changed while it was being repaired. Try again."
 
+#: The repaired computer's start, claimed before the decision lock is let go.
+RepairStart = Callable[[], Awaitable[Any]]
+
 
 def _same_machine_row(decided: Dict[str, Any], fresh: Dict[str, Any]) -> bool:
     return decided.get("root_dir") == fresh.get("root_dir") and (
@@ -38,12 +52,44 @@ def _same_machine_row(decided: Dict[str, Any], fresh: Dict[str, Any]) -> bool:
 
 class ComputerRepairMixin:
     async def _repair_row(self, computer_id: str, decided: Dict[str, Any]) -> Dict[str, Any]:
-        """The row again under the decision lock, refused if it moved since
-        the dial was decided on it."""
+        """The row again under the decision lock, stopped first when the
+        repair found the machine up, and refused if it moved since the dial
+        was decided on it or is still not down."""
         fresh = check_repairable(await get_computer(computer_id))
         if not _same_machine_row(decided, fresh):
             raise ComputerRepairRefused("busy", _BUSY)
+        if fresh["status"] in CLAIMABLE_FOR_START:
+            # A machine its connection stopped is stopped with its turns still
+            # running, and they would go on in the folder this moves.
+            if await self._machine_has_active_tasks(computer_id):
+                raise ComputerRepairRefused("busy", WORK_RUNNING)
+            return fresh
+        await self._stop_for_repair(computer_id, fresh["status"])
+        fresh = check_repairable(await get_computer(computer_id))
+        if fresh["status"] not in CLAIMABLE_FOR_START:
+            # The stop gained work, or a start won the row meanwhile.
+            raise ComputerRepairRefused("busy", WORK_RUNNING)
+        if not _same_machine_row(decided, fresh):
+            raise ComputerRepairRefused("busy", _BUSY)
         return fresh
+
+    async def _stop_for_repair(self, computer_id: str, status: str) -> None:
+        """Stop a machine of the owner's that a repair found up, since nothing
+        else will: its owner has no stop, and its connection may keep it up.
+
+        Under the decision lock, which the connection's status writes yield
+        to, so the machine is not brought back before the repair lands.
+        """
+        with computer_cause("repair"):
+            if status == ComputerStatus.ERROR:
+                # Nothing runs on an errored computer to tear down; whatever
+                # a worker still holds of it is forgotten after the repair.
+                await mark_away(computer_id, expected=ComputerStatus.ERROR, cause="repair")
+                return
+            try:
+                await self.stop_computer(computer_id)
+            except ComputerHasWork as e:
+                raise ComputerRepairRefused("busy", WORK_RUNNING) from e
 
     async def _forget_machine_handles(self, computer_id: str, reason: str) -> None:
         """Drop what this worker holds of the computer's old folder or target.
@@ -87,6 +133,7 @@ class ComputerRepairMixin:
         root_dir: Optional[str],
         settings: SSHConfig,
         take_over: Optional[str] = None,
+        start: Optional[RepairStart] = None,
     ) -> Dict[str, Any]:
         """Give a computer a folder it may have, and answer its row.
 
@@ -126,7 +173,9 @@ class ComputerRepairMixin:
                         owner,
                     )
                 await clear_computer_start_failure(computer_id)
-            await self._forget_machine_handles(computer_id, "reinstalled")
+                await self._forget_machine_handles(computer_id, "reinstalled")
+                if start is not None:
+                    await start()
             return await get_computer(computer_id) or fresh
 
         assert root_dir is not None
@@ -152,16 +201,18 @@ class ComputerRepairMixin:
                 await self._take_back_after_repair(
                     moved, checked.take_over, settings=settings, forget_restores=True
                 )
-        logger.info(
-            "Moved computer %s from %s to %s",
-            computer_id,
-            fresh["root_dir"],
-            new_root,
-        )
-        await self._forget_machine_handles(computer_id, "moved to a new folder")
-        # The mount names the old root; a stopped computer holds no token, but
-        # one a failed start left behind would serve files from there.
-        await self._revoke_livefs(computer_id)
+            logger.info(
+                "Moved computer %s from %s to %s",
+                computer_id,
+                fresh["root_dir"],
+                new_root,
+            )
+            await self._forget_machine_handles(computer_id, "moved to a new folder")
+            # The mount names the old root; a stopped computer holds no token,
+            # but one a failed start left behind would serve files from there.
+            await self._revoke_livefs(computer_id)
+            if start is not None:
+                await start()
         return moved
 
     async def reconnect_computer(
@@ -170,6 +221,7 @@ class ComputerRepairMixin:
         machine: ComputerSSHReconnectTarget,
         *,
         settings: SSHConfig,
+        start: Optional[RepairStart] = None,
     ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """Point a computer at its machine as a pairing reached it again.
 
@@ -192,6 +244,7 @@ class ComputerRepairMixin:
             decided, machine, settings=settings, take_over=machine.take_over
         )
         updated: Optional[Dict[str, Any]] = None
+        forgotten = False
         try:
             async with self._machine_decision_lock(computer_id) as locked:
                 if not locked:
@@ -228,7 +281,11 @@ class ComputerRepairMixin:
                         settings=settings,
                         forget_restores=plan.moved,
                     )
+                await self._forget_machine_handles(computer_id, "reconnected")
+                forgotten = True
+                if start is not None:
+                    await start()
         finally:
-            if updated is not None:
+            if updated is not None and not forgotten:
                 await self._forget_machine_handles(computer_id, "reconnected")
         return updated, fresh

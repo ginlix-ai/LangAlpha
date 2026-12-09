@@ -26,7 +26,7 @@ import { SshSetup } from './sshSetup';
 import { useSshSetup } from './sshSetupState';
 import { THIS_MAC_OPTION } from './providerUi';
 import { formatSshAddress, sshReconnectTarget } from './sshTarget';
-import { reconnectWay, restartRefusal, sameReconnectTarget, shownStartFailure } from './startFailure';
+import { reconnectWay, restartRefusal, sameReconnectTarget, startFailureView } from './startFailure';
 
 interface ReconnectDialogProps {
   computer: Computer;
@@ -55,7 +55,7 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
   const ssh = useSshSetup(way === 'ssh', { computerId, address });
   const mac = useRemoteControlSetup(way === 'thisMac', { computerId });
   const { data: rcStatus } = useRemoteControl({ enabled: way === 'thisMac', poll: false });
-  const failure = shownStartFailure(computer);
+  const failure = startFailureView(computer)?.failure ?? null;
   // Off, a move restores nothing unasked (only an offer of the last backup).
   const backupOn = computer.files_backup !== false;
   // The take-back a refusal offered, sent with the target it was refused for.
@@ -123,7 +123,7 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
       footer={footer}
     >
       <div className="flex flex-col gap-4">
-        {failure && <StartFailureNote failure={failure} className="text-sm" />}
+        {failure && <StartFailureNote failure={failure} computer={computer} className="text-sm" />}
         {way === 'ssh' && <SshSetup state={ssh} busy={busy} reconnecting={reconnecting} />}
         {way === 'thisMac' && (
           <RemoteControlSetup

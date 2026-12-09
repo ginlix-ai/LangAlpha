@@ -115,7 +115,7 @@ describe('SandboxSettingsPanel start/stop', () => {
     mockStartComputer.mockResolvedValue({ computer_id: COMPUTER_ID, status: 'starting', message: 'ok' });
     renderWithProviders(<SandboxSettingsContent workspaceId={WORKSPACE_ID} />);
 
-    await user.click(await screen.findByRole('button', { name: /^start$/i }));
+    await user.click(await screen.findByRole('button', { name: /^start computer$/i }));
     await waitFor(() => expect(mockStartComputer).toHaveBeenCalledWith(COMPUTER_ID, { lazy: true }));
   });
 
@@ -178,4 +178,21 @@ it('uses the settled computer stream status even when stats still reports starti
   });
   expect(await screen.findByRole('button', { name: /stop/i })).toBeEnabled();
   expect(screen.queryByRole('button', { name: /^start$/i })).not.toBeInTheDocument();
+});
+
+// The machine's kind decides whether it is started at all: one the user
+// brings over SSH is not, and the server refuses a Start for it. Until the
+// machine is read, nothing is offered that a click on could be refused.
+it('offers no Start, Stop or Archive until the machine is read', async () => {
+  let resolveComputers: (v: unknown) => void = () => {};
+  mockGetSandboxStats.mockResolvedValue(stats('stopped'));
+  mockGetComputers.mockReturnValue(new Promise((r) => { resolveComputers = r; }));
+  renderWithProviders(<SandboxSettingsContent workspaceId={WORKSPACE_ID} />);
+
+  await screen.findByRole('button', { name: /refresh/i });
+  expect(screen.queryByRole('button', { name: /start/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /archive/i })).not.toBeInTheDocument();
+
+  await act(async () => { resolveComputers(computerList('stopped')); });
+  expect(await screen.findByRole('button', { name: /start computer/i })).toBeInTheDocument();
 });

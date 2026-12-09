@@ -190,7 +190,8 @@ export const queryKeys = {
     lists: () => [...queryKeys.computers.all, 'list'],
     // The per-folder breakdown is a separate, expensive reading (a `du` on
     // the machine), not a projection of the row, so it keys apart from it.
-    storage: (computerId: string) => [...queryKeys.computers.all, 'storage', computerId],
+    storageAll: () => [...queryKeys.computers.all, 'storage'],
+    storage: (computerId: string) => [...queryKeys.computers.storageAll(), computerId],
     // What a new machine can run on, per user: the plan decides `allowed`.
     providers: () => [...queryKeys.computers.all, 'providers'],
     sshKey: () => [...queryKeys.computers.all, 'ssh-key'],

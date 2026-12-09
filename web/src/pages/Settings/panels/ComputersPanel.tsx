@@ -13,7 +13,7 @@ import { openComputersPanel } from '@/pages/ChatAgent/hooks/computerPanelStore';
 import { prefetchComputerProviders, useComputerProviders, useComputers } from '@/pages/ChatAgent/hooks/useComputers';
 import { useThisMac } from '@/pages/ChatAgent/hooks/useRemoteControl';
 import { prefetchTierQuota } from '@/pages/ChatAgent/hooks/useTierQuota';
-import { isComputerPreparing, liveComputers } from '@/pages/ChatAgent/utils/computerStatus';
+import { liveComputers } from '@/pages/ChatAgent/utils/computerStatus';
 import { SettingsGroup } from '../components/SettingsLayout';
 import { useSettingCopy } from '../components/useSettingCopy';
 import { SETTINGS } from '../sections';
@@ -101,7 +101,7 @@ function MachineRow({ computer, isThisMac }: { computer: Computer; isThisMac: bo
           <RolePills computer={computer} />
         </span>
         <span className="settings-machine-desc settings-machine-facts">
-          <ComputerStatusIndicator status={computer.status} preparing={isComputerPreparing(computer)} glyphSize={10} />
+          <ComputerStatusIndicator computer={computer} glyphSize={10} />
           <ComputerBadge computer={computer} isThisMac={isThisMac} name={computer.name} variant="plain" />
           {/* The dot goes with its fact, so a wrap never leaves one at a line's end. */}
           {typeof workspaces === 'number' && (

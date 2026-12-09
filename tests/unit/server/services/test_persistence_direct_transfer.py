@@ -9,7 +9,12 @@ was verified live (direct, relay fallback, store rejection, storage off).
 
 from __future__ import annotations
 
+import base64
+import gzip
+import asyncio
 import hashlib
+import json
+import shlex
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -18,8 +23,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from harness.core.paths import SandboxLayout
+from harness.core.sandbox.files import FileOverCap
+from harness.core.sandbox.runtime import ExecResult
 from src.server.database.workspace_file import datetime_to_micros, micros_to_datetime
 from src.server.services.persistence import backup, blobs, resolve, restore
+from src.server.services.persistence import runtime_call as rc
 from src.server.services.persistence._rows import (
     _detect_is_binary,
     _mode_int,
@@ -546,13 +554,15 @@ async def test_restore_relay_mode_never_presigns(restore_db):
 # --- the sandbox exchange -----------------------------------------------------
 
 
+def _ran(stdout: str, exit_code: int = 0, *, truncated: bool = False) -> ExecResult:
+    return ExecResult(stdout=stdout, stderr="", exit_code=exit_code, stdout_truncated=truncated)
+
+
 def _exec_sandbox(*responses):
     """A sandbox whose runtime.exec yields ``responses`` in order."""
     sandbox = with_call_helpers(MagicMock())
     sandbox.working_dir = "/home/workspace"
-    sandbox.runtime.exec = AsyncMock(
-        side_effect=[MagicMock(stdout=out, exit_code=code) for out, code in responses]
-    )
+    sandbox.runtime.exec = AsyncMock(side_effect=[_ran(out, code) for out, code in responses])
     sandbox.runtime.upload_file = AsyncMock()
 
     async def _call(func, *args, retry_policy=None, **kw):
@@ -564,11 +574,8 @@ def _exec_sandbox(*responses):
 
 @pytest.mark.asyncio
 async def test_transfer_op_is_one_exec_with_the_result_on_stdout():
-    from src.server.services.persistence import transfer
-
-    marker = transfer.RESULT_MARKER
-    sandbox = _exec_sandbox((f"noise\n{marker}" + '{"results":{"a":{"status":"ok"}}}\n', 0))
-    out = await transfer.run_transfer_op(sandbox, "pull", {"root": "/home/workspace", "items": []}, timeout_s=30)
+    sandbox = _exec_sandbox((f"noise\n{rc.RESULT_MARKER}" + '{"results":{"a":{"status":"ok"}}}\n', 0))
+    out = await rc.run_transfer_op(sandbox, "pull", {"root": "/home/workspace", "items": []}, timeout_s=30)
     assert out == {"results": {"a": {"status": "ok"}}}
     assert sandbox.runtime.exec.await_count == 1
     sandbox.runtime.upload_file.assert_not_awaited()
@@ -578,14 +585,11 @@ async def test_transfer_op_is_one_exec_with_the_result_on_stdout():
 
 @pytest.mark.asyncio
 async def test_transfer_op_reships_a_missing_or_stale_runtime_once():
-    from src.server.services.persistence import transfer
-
-    marker = transfer.RESULT_MARKER
     sandbox = _exec_sandbox(
         ("python3: can't open file: No such file or directory\n", 2),
-        (f"{marker}" + '{"entries":[],"errors":[],"oversized":[],"hashed":0,"reused":0}\n', 0),
+        (f"{rc.RESULT_MARKER}" + '{"entries":[],"errors":[],"oversized":[],"hashed":0,"reused":0}\n', 0),
     )
-    out = await transfer.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+    out = await rc.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
     assert out["entries"] == []
     assert sandbox.runtime.exec.await_count == 2
     sandbox.runtime.upload_file.assert_awaited_once()
@@ -594,12 +598,9 @@ async def test_transfer_op_reships_a_missing_or_stale_runtime_once():
 
 @pytest.mark.asyncio
 async def test_transfer_op_large_spec_is_uploaded_then_run():
-    from src.server.services.persistence import transfer
-
-    marker = transfer.RESULT_MARKER
-    sandbox = _exec_sandbox((f"{marker}" + '{"results":{}}\n', 0))
+    sandbox = _exec_sandbox((f"{rc.RESULT_MARKER}" + '{"results":{}}\n', 0))
     items = [{"path": f"f{i}", "url": "https://s/" + "x" * 600} for i in range(400)]
-    await transfer.run_transfer_op(sandbox, "pull", {"root": "/home/workspace", "items": items}, timeout_s=30)
+    await rc.run_transfer_op(sandbox, "pull", {"root": "/home/workspace", "items": items}, timeout_s=30)
     sandbox.runtime.upload_file.assert_awaited_once()
     assert "/_internal/.wsfiles/pull-" in sandbox.runtime.upload_file.await_args.args[1]
     assert "--spec-b64" not in sandbox.runtime.exec.await_args.args[0]
@@ -607,11 +608,9 @@ async def test_transfer_op_large_spec_is_uploaded_then_run():
 
 @pytest.mark.asyncio
 async def test_transfer_op_without_a_result_line_is_a_runtime_error():
-    from src.server.services.persistence import transfer
-
     sandbox = _exec_sandbox(("Traceback: boom\n", 1))
-    with pytest.raises(transfer.TransferRuntimeError):
-        await transfer.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+    with pytest.raises(rc.TransferRuntimeError):
+        await rc.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
 
 
 @pytest.mark.asyncio
@@ -619,12 +618,426 @@ async def test_transfer_op_on_an_unattached_runtime_is_a_sandbox_error():
     """A lazy start names its sandbox before attaching the runtime; reaching
     it then raised an AttributeError, which the error funnel calls a bug."""
     from harness.core.sandbox.runtime import SandboxTransientError
-    from src.server.services.persistence import transfer
 
     sandbox = _exec_sandbox()
     sandbox.runtime = None
     with pytest.raises(SandboxTransientError):
-        await transfer.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+        await rc.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+
+
+def _file_line(data: bytes) -> str:
+    return f"{rc.RESULT_FILE_MARKER}{hashlib.sha256(data).hexdigest()} {len(data)}\n"
+
+
+def _result_path_of(cmd: str) -> str:
+    return json.loads(base64.b64decode(cmd.rsplit(" ", 1)[1]))["result_file"]
+
+
+def _asked_result_path(sandbox) -> str:
+    return _result_path_of(sandbox.runtime.exec.await_args_list[0].args[0])
+
+
+def _parsed(monkeypatch) -> list[bytes]:
+    """Every document the parser is handed from here on; parsing still runs."""
+    seen: list[bytes] = []
+    real = json.loads
+
+    def loads(doc, *args, **kwargs):
+        seen.append(doc)
+        return real(doc, *args, **kwargs)
+
+    monkeypatch.setattr(rc.json, "loads", loads)
+    return seen
+
+
+#: A file beside the result, which removing the result must leave.
+_UNRELATED = "/home/workspace/_internal/.wsfiles/other.json"
+
+
+def _file_sandbox(announced: bytes, on_disk: bytes, *, first: ExecResult | None = None):
+    """A computer whose runtime announces ``announced`` as its result file
+    and whose disk holds ``on_disk`` there, behind a capped download that
+    stops where its cap says. ``first`` answers the first exec instead."""
+    sandbox = _exec_sandbox()
+    files: dict[str, bytes] = {_UNRELATED: b"kept"}
+    runs: list[str] = []
+
+    async def _exec(cmd, timeout=None):
+        if cmd.startswith("rm -f "):
+            files.pop(shlex.split(cmd)[2], None)
+            return _ran("")
+        runs.append(cmd)
+        if first is not None and len(runs) == 1:
+            return first
+        # The command being answered, so a retry that asks for no file
+        # fails here rather than borrowing the first attempt's path.
+        files[_result_path_of(cmd)] = on_disk
+        return _ran(_file_line(announced))
+
+    async def _capped(path, cap):
+        data = files.get(path)
+        if data is not None and len(data) > cap(data):
+            raise FileOverCap(cap(data))
+        return data
+
+    sandbox.runtime.exec = AsyncMock(side_effect=_exec)
+    sandbox.adownload_file_bytes_capped = AsyncMock(side_effect=_capped)
+    sandbox.files = files
+    return sandbox
+
+
+@pytest.mark.asyncio
+async def test_a_result_announced_as_a_file_is_fetched_checked_and_removed():
+    """Past the runtime's inline limit the result is a gzipped file under
+    the computer's wsfiles folder, at the path the server asked for."""
+    doc = {"entries": [], "errors": [], "oversized": [], "whole_too_large": []}
+    data = gzip.compress(json.dumps(doc).encode())
+    sandbox = _file_sandbox(data, data)
+    out = await rc.run_transfer_op(
+        sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30, reports=("whole_too_large",)
+    )
+    assert out == doc
+    asked = _asked_result_path(sandbox)
+    assert asked.startswith("/home/workspace/_internal/.wsfiles/scan-")
+    assert sandbox.adownload_file_bytes_capped.await_args.args[0] == asked
+    assert sandbox.files == {_UNRELATED: b"kept"}
+
+
+@pytest.mark.asyncio
+async def test_a_result_file_that_does_not_match_its_announcement_is_refused():
+    data = gzip.compress(b"{}")
+    sandbox = _file_sandbox(data, gzip.compress(b'{"x":1}')[: len(data)])
+    with pytest.raises(rc.TransferRuntimeError, match="does not match"):
+        await rc.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+    assert sandbox.files == {_UNRELATED: b"kept"}
+
+
+@pytest.mark.asyncio
+async def test_a_result_file_grown_past_its_announcement_stops_the_download():
+    """Code on the machine can rewrite the file after the runtime announced
+    it; the download stops at the size announced rather than holding it all."""
+    data = gzip.compress(b"{}")
+    sandbox = _file_sandbox(data, data + b"x" * (1024 * 1024))
+    with pytest.raises(rc.TransferRuntimeError, match="grew past"):
+        await rc.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+    assert sandbox.files == {_UNRELATED: b"kept"}
+
+
+@pytest.mark.asyncio
+async def test_a_result_file_of_too_many_values_is_refused_before_it_is_parsed(monkeypatch):
+    """Parsed JSON costs tens of bytes a value however short its text, so a
+    small file of many values is refused by their count, not its size."""
+    monkeypatch.setattr(rc, "RESULT_VALUES_MAX", 50)
+    doc = json.dumps({"entries": ["ab"] * 100}).encode()
+    data = gzip.compress(doc)
+    sandbox = _file_sandbox(data, data)
+    parsed = _parsed(monkeypatch)
+    with pytest.raises(rc.TransferResultTooLarge, match="values"):
+        await rc.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+    assert doc not in parsed
+
+
+@pytest.mark.asyncio
+async def test_values_nested_with_no_separator_count_toward_the_cap(monkeypatch):
+    """``[[0]]`` is three values with no comma or colon between them, so
+    nesting alone could carry many times the cap past a separator count."""
+    monkeypatch.setattr(rc, "RESULT_VALUES_MAX", 50)
+    doc = json.dumps({"entries": [[[[[[0]]]]]] * 10}).encode()
+    data = gzip.compress(doc)
+    sandbox = _file_sandbox(data, data)
+    parsed = _parsed(monkeypatch)
+    with pytest.raises(rc.TransferResultTooLarge, match="values"):
+        await rc.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+    assert doc not in parsed
+
+
+def test_a_result_nested_past_the_parser_is_unreadable():
+    """The parser raises RecursionError, not ValueError, past its depth."""
+    data = gzip.compress(b"[" * 100_000 + b"]" * 100_000)
+    with pytest.raises(rc.TransferRuntimeError, match="unreadable result file"):
+        rc._decode_result_file(data, _announced(data))
+
+
+@pytest.mark.asyncio
+async def test_commas_and_colons_in_a_name_are_not_counted_as_values(monkeypatch):
+    """A file named with many commas is one value, so a scan of such files
+    under the cap is not refused as too large."""
+    monkeypatch.setattr(rc, "RESULT_VALUES_MAX", 50)
+    doc = {"entries": ['a,b:c\\",d' * 20, "e"]}
+    data = gzip.compress(json.dumps(doc).encode())
+    sandbox = _file_sandbox(data, data)
+    out = await rc.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+    assert out == doc
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16", "utf-32", "utf-8-sig"])
+async def test_a_result_file_in_another_encoding_is_refused(monkeypatch, encoding):
+    """The parser takes these too, but the count reads UTF-8 bytes: in
+    UTF-16LE a character can hold a quote byte and hide every value."""
+    monkeypatch.setattr(rc, "RESULT_VALUES_MAX", 50)
+    data = gzip.compress(json.dumps({"entries": ["\u2200"] + [0] * 100}, ensure_ascii=False).encode(encoding))
+    sandbox = _file_sandbox(data, data)
+    with pytest.raises(rc.TransferRuntimeError, match="not UTF-8"):
+        await rc.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+
+
+def test_counting_values_stays_linear_on_an_unclosed_run_of_escaped_quotes(monkeypatch):
+    """The machine's user writes the document; a string pattern that backs
+    off at every escaped quote would scan to the end once per quote."""
+    import time
+
+    monkeypatch.setattr(rc, "RESULT_VALUES_MAX", 50)
+    data = b"," * 60 + b'"' + b'\\"' * 200_000
+    started = time.monotonic()
+    assert rc._value_count(data) == 61
+    assert time.monotonic() - started < 1
+
+
+def _structure_by_hand(text: bytes) -> int:
+    count, inside, escaped = 0, False, False
+    for byte in text:
+        ch = chr(byte)
+        if inside:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                inside = False
+        elif ch == '"':
+            inside = True
+        elif ch in ",:[{":
+            count += 1
+    return count
+
+
+@pytest.mark.parametrize("window", [1, 2, 3, 7, 64, 1 << 20])
+def test_the_second_count_matches_a_count_by_hand_across_window_cuts(monkeypatch, window):
+    """Windows cut anywhere in a document of names full of separators,
+    escaped quotes and backslashes, and still count only what is outside."""
+    import random
+
+    monkeypatch.setattr(rc, "_COUNT_WINDOW", window)
+    rng = random.Random(window)
+    alphabet = 'ab,:"\\ {}[]'
+    names = ["".join(rng.choice(alphabet) for _ in range(rng.randint(0, 12))) for _ in range(60)]
+    doc = json.dumps({"entries": [{"path": n, "size": i, "meta": {n: [n, i]}} for i, n in enumerate(names)]})
+    data = doc.encode()
+    assert rc._structure_outside_strings(data) == _structure_by_hand(data)
+
+
+def test_the_second_count_holds_no_piece_per_escape(monkeypatch):
+    """A string of millions of separated escapes is one value, counted
+    without a piece of the document held for each."""
+    import tracemalloc
+
+    monkeypatch.setattr(rc, "RESULT_VALUES_MAX", 10)
+    data = b'{"a":"' + b",\\n" * 1_000_000 + b'","b":1}'
+    tracemalloc.start()
+    try:
+        assert rc._value_count(data) == 5
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 4 * len(data)
+
+
+@pytest.mark.parametrize("size", ["\u00b2", "1" * 21, "-1"])
+def test_a_result_file_line_with_a_size_that_is_not_plain_digits_is_unreadable(size):
+    line = f"{rc.RESULT_FILE_MARKER}{'0' * 64} {size}"
+    with pytest.raises(rc.TransferRuntimeError, match="unreadable result file line"):
+        rc._parse_result(line, cut=False)
+
+
+@pytest.mark.asyncio
+async def test_a_result_file_announced_past_the_ceiling_is_never_downloaded(monkeypatch):
+    monkeypatch.setattr(rc, "RESULT_FILE_MAX", 16)
+    data = gzip.compress(json.dumps({"entries": ["x" * 100]}).encode())
+    sandbox = _file_sandbox(data, data)
+    with pytest.raises(rc.TransferResultTooLarge):
+        await rc.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+    sandbox.adownload_file_bytes_capped.assert_not_awaited()
+
+
+def _cut_line(n: int = 500) -> str:
+    """The head of an inline result the exec's output cap cut."""
+    return f"\n{rc.RESULT_MARKER}" + '{"entries":[{"path":"' + "a" * n
+
+
+@pytest.mark.asyncio
+async def test_a_runtime_from_before_result_files_is_replaced_when_its_answer_is_cut():
+    """An old runtime ignores ``result_file`` and prints inline; once the cap
+    cuts that, the current runtime is shipped and the op rerun through the file."""
+    doc = {"entries": [], "whole_too_large": []}
+    data = gzip.compress(json.dumps(doc).encode())
+    sandbox = _file_sandbox(data, data, first=_ran(_cut_line(), truncated=True))
+    out = await rc.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+    assert out == doc
+    sandbox.runtime.upload_file.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("op", ["pull", "sweep", "unlink"])
+async def test_an_op_that_changed_the_machine_is_not_run_again_for_a_cut_answer(op):
+    """Run again it would find its own work done and answer otherwise, so the
+    runtime is replaced for the next call and this one fails as too large."""
+    sandbox = _exec_sandbox()
+    sandbox.runtime.exec = AsyncMock(return_value=_ran(_cut_line(), truncated=True))
+    with pytest.raises(rc.TransferResultTooLarge):
+        await rc.run_transfer_op(sandbox, op, {"root": "/home/workspace"}, timeout_s=30)
+    assert sandbox.runtime.exec.await_count == 1
+    sandbox.runtime.upload_file.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_decode_keeps_its_permit_until_its_thread_ends(monkeypatch):
+    """The thread cannot be stopped, so the next decode waits for it rather
+    than holding a second document in memory beside it."""
+    import threading
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def _slow(data, expected):
+        started.set()
+        release.wait(5)
+        return {"entries": []}
+
+    monkeypatch.setattr(rc, "_decode_result_file", _slow)
+    data = gzip.compress(b"{}")
+    sandbox = _file_sandbox(data, data)
+    sandbox.adownload_file_bytes_capped = AsyncMock(return_value=data)
+    first = asyncio.ensure_future(rc._fetch_result_file(sandbox, "/r", _announced(data)))
+    await asyncio.to_thread(started.wait, 5)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert rc._DECODING.locked()
+    release.set()
+    for _ in range(100):
+        if not rc._DECODING.locked():
+            break
+        await asyncio.sleep(0.01)
+    assert not rc._DECODING.locked()
+    assert not rc._HOLDING.locked() and not rc._DECODES
+
+
+@pytest.mark.asyncio
+async def test_a_result_file_waits_for_room_before_it_is_downloaded(monkeypatch):
+    """Passes queued behind a decode do not each hold a downloaded file, and
+    one cancelled while it waits never downloads or decodes."""
+    monkeypatch.setattr(rc, "_HOLDING", asyncio.Semaphore(1))
+    decoded = MagicMock()
+    monkeypatch.setattr(rc, "_decode_result_file", decoded)
+    data = gzip.compress(b"{}")
+    sandbox = _file_sandbox(data, data)
+    sandbox.adownload_file_bytes_capped = AsyncMock(return_value=data)
+    await rc._HOLDING.acquire()
+    waiting = asyncio.ensure_future(rc._fetch_result_file(sandbox, "/r", _announced(data)))
+    await asyncio.sleep(0.01)
+    sandbox.adownload_file_bytes_capped.assert_not_awaited()
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    rc._HOLDING.release()
+    sandbox.adownload_file_bytes_capped.assert_not_awaited()
+    decoded.assert_not_called()
+    assert not rc._HOLDING.locked()
+
+
+@pytest.mark.asyncio
+async def test_a_decode_whose_caller_left_before_it_started_is_dropped(monkeypatch):
+    """It waits behind another file's decode, and no one is left to answer."""
+    monkeypatch.setattr(rc, "_DECODING", asyncio.Semaphore(1))
+    decoded = MagicMock()
+    monkeypatch.setattr(rc, "_decode_result_file", decoded)
+    data = gzip.compress(b"{}")
+    sandbox = _file_sandbox(data, data)
+    sandbox.adownload_file_bytes_capped = AsyncMock(return_value=data)
+    await rc._DECODING.acquire()
+    waiting = asyncio.ensure_future(rc._fetch_result_file(sandbox, "/r", _announced(data)))
+    for _ in range(100):
+        if sandbox.adownload_file_bytes_capped.await_count:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.01)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    rc._DECODING.release()
+    await asyncio.sleep(0.01)
+    decoded.assert_not_called()
+    assert not rc._HOLDING.locked() and not rc._DECODES
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stdout", [_cut_line(), "noise\n"], ids=["cut-line", "no-line"])
+async def test_an_answer_cut_twice_is_a_result_too_large_error(stdout):
+    """Not a JSONDecodeError: the backup records why it failed."""
+    sandbox = _exec_sandbox()
+    sandbox.runtime.exec = AsyncMock(return_value=_ran(stdout, truncated=True))
+    with pytest.raises(rc.TransferResultTooLarge, match="wsfiles_transfer scan: .*output cap"):
+        await rc.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+    sandbox.runtime.upload_file.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_result_under_the_cap_is_a_runtime_error_not_too_large():
+    sandbox = _exec_sandbox((f"{rc.RESULT_MARKER}" + "{nope\n", 0))
+    with pytest.raises(rc.TransferRuntimeError) as info:
+        await rc.run_transfer_op(sandbox, "scan", {"root": "/home/workspace"}, timeout_s=30)
+    assert not isinstance(info.value, rc.TransferResultTooLarge)
+
+
+def test_the_runtime_and_the_server_agree_on_the_result_file(tmp_path, capsys, monkeypatch):
+    """The real runtime's announcement, read by the server's parser."""
+    from harness.core.sandbox import wsfiles_transfer_runtime as rt
+
+    monkeypatch.setattr(rt, "_RESULT_INLINE_MAX", 100)
+    (tmp_path / "ws").mkdir()
+    for i in range(10):
+        (tmp_path / "ws" / f"f{i}").write_bytes(b"x")
+    result_file = str(tmp_path / "out.result")
+    spec = base64.b64encode(
+        json.dumps({"root": str(tmp_path / "ws"), "result_file": result_file}).encode()
+    ).decode()
+    assert rt._main(["x", "scan", "--spec-b64", spec]) == 0
+    announced = rc._parse_result(capsys.readouterr().out)
+    assert isinstance(announced, rc._ResultFile)
+    with open(result_file, "rb") as f:
+        out = rc._decode_result_file(f.read(), announced)
+    assert len(out["entries"]) == 10
+
+
+def _announced(data: bytes) -> rc._ResultFile:
+    return rc._ResultFile(hashlib.sha256(data).hexdigest(), len(data))
+
+
+def test_a_result_file_that_inflates_past_the_ceiling_is_refused(monkeypatch):
+    """A tampered runtime can announce a small gzip that inflates to
+    gigabytes; the decode stops at the ceiling rather than inflating it."""
+    monkeypatch.setattr(rc, "RESULT_DECODED_MAX", 64 * 1024)
+    bomb = gzip.compress(b" " * (8 * 1024 * 1024))
+    assert len(bomb) < 64 * 1024
+    parsed = _parsed(monkeypatch)
+    with pytest.raises(rc.TransferResultTooLarge, match="inflates past"):
+        rc._decode_result_file(bomb, _announced(bomb))
+    assert parsed == []
+
+
+def test_a_result_file_inflating_to_exactly_the_ceiling_is_read(monkeypatch):
+    doc = json.dumps({"entries": ["x" * 100]}).encode()
+    monkeypatch.setattr(rc, "RESULT_DECODED_MAX", len(doc))
+    data = gzip.compress(doc)
+    assert rc._decode_result_file(data, _announced(data)) == {"entries": ["x" * 100]}
+
+
+def test_a_cut_gzip_result_file_is_unreadable_not_too_large():
+    data = gzip.compress(json.dumps({"entries": list(range(1000))}).encode())[:-12]
+    with pytest.raises(rc.TransferRuntimeError) as info:
+        rc._decode_result_file(data, _announced(data))
+    assert not isinstance(info.value, rc.TransferResultTooLarge)
 
 
 # --- multipart assembly -------------------------------------------------------

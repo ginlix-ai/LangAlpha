@@ -17,7 +17,7 @@ import type { Computer, ComputerReinstall } from '@/types/api';
 
 import { StartFailureNote } from './computerParts';
 import { RadioCardGroup, type RadioCardOption } from './radioCardGroup';
-import { restartRefusal, shownStartFailure, suggestedNewFolder } from './startFailure';
+import { restartRefusal, startFailureView, suggestedNewFolder } from './startFailure';
 
 type FolderChoice = ComputerReinstall['folder'];
 
@@ -43,7 +43,7 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
   const formId = useId();
   const folderId = useId();
   const hintId = useId();
-  const failure = shownStartFailure(computer);
+  const failure = startFailureView(computer)?.failure ?? null;
   const root = computer.root_dir;
   // A folder another computer holds is the case taking it back is for; a
   // folder that cannot be used at all is more likely left for a new one.
@@ -139,7 +139,7 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
       footer={footer}
     >
       <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
-        {failure && <StartFailureNote failure={failure} className="text-sm" />}
+        {failure && <StartFailureNote failure={failure} computer={computer} className="text-sm" />}
         <RadioCardGroup
           options={options}
           value={choice}

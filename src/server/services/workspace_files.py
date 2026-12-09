@@ -29,7 +29,8 @@ from src.server.services.computer_usage.causes import computer_cause
 from src.server.models.computer_cause import StartCause
 from src.server.models.workspace import served_from_mirror
 from src.server.services.shared_workspaces.access import Access, workspace_access
-from src.server.services.ssh_computers import refuse_if_tunnel_down
+from src.server.services.own_machine_status import away_error
+from src.server.services.ssh_computers import is_own_computer, refuse_if_tunnel_down
 from src.server.services.workspace_file_containment import (
     contained_absolute_path,
     contained_sandbox_path,
@@ -206,12 +207,22 @@ async def files_from(
     runs, so its saves are taken, and a client that ignores the marks would
     edit the older backed-up text and save it over the file once the machine
     is back; for it the machine's failure stands.
+
+    A machine of the user's own whose computer reads stopped is away rather
+    than stopped when its connection says so, and its read is answered as a
+    dial would be, without the dial. Otherwise (held for a repair or a
+    refused use, which its computer shows, or not judged away yet) its files
+    are the backup's, as any stopped workspace's are; a read never starts it.
     """
     if stopped and served_from_mirror(workspace.get("status")):
+        if workspace.get("status") == "stopped" and is_own_computer(
+            _computer_of(workspace)
+        ):
+            return await _own_stopped(workspace_id, workspace, backup, away_ok=away_ok)
         return await backup(FromBackup())
     try:
         if away_ok:
-            await _refuse_away(workspace)
+            await _refuse_away(workspace, stopped=False)
         return await live()
     except Exception as e:
         source = await _backup_after(workspace_id, e) if away_ok else None
@@ -220,9 +231,46 @@ async def files_from(
     return await backup(source)
 
 
-async def _refuse_away(workspace: Mapping[str, Any]) -> None:
-    """The failure a dial would get, for a machine whose tunnel is down."""
+async def _own_stopped(
+    workspace_id: str,
+    workspace: Mapping[str, Any],
+    backup: Callable[[FromBackup], Awaitable[T]],
+    *,
+    away_ok: bool,
+) -> T:
     try:
+        await _refuse_away(workspace, stopped=True)
+    except Exception as e:
+        if unanswered_code(e) is None:
+            if isinstance(e, HTTPException):
+                return await backup(FromBackup())
+            raise
+        source = await _backup_after(workspace_id, e) if away_ok else None
+        if source is None:
+            raise
+        return await backup(source)
+    return await backup(FromBackup())
+
+
+def _computer_of(workspace: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "computer_id": workspace.get("computer_id"),
+        "kind": workspace.get("computer_kind"),
+        "provider_config": workspace.get("computer_provider_config"),
+    }
+
+
+async def _refuse_away(workspace: Mapping[str, Any], *, stopped: bool) -> None:
+    """The failure a dial would get, for a machine whose tunnel is down, or
+    one of the user's own whose computer is *stopped*."""
+    try:
+        if stopped:
+            away = await away_error(
+                _computer_of(workspace), name=workspace.get("computer_name")
+            )
+            if away is not None:
+                raise away
+            return
         await refuse_if_tunnel_down(
             workspace.get("computer_id"),
             workspace.get("computer_kind"),
@@ -245,7 +293,7 @@ async def _backup_kept(
 ) -> FromBackup | None:
     """The backup standing in for a machine that is away, where one is kept.
 
-    A machine asleep or offline still reads as running, so the status check
+    A machine that is away is not a stopped workspace, so the status check
     never sends its reads to the backup, though its files are there as of the
     last backup. Not where backups are off or none has run: an empty or
     abandoned copy would read as the folder's real contents.

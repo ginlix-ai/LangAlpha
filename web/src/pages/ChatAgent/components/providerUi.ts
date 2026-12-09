@@ -22,13 +22,18 @@ interface ProviderUi {
   ownMachine?: true;
   /** We log in with a key its `authorized_keys` holds. */
   loginKey?: true;
+  /** The server writes its status from the connection, so the app never
+   *  starts or stops it and words its status as connected or not. */
+  connects?: true;
 }
 
 const PROVIDER_UI: Partial<Record<string, ProviderUi>> = {
   daytona: { label: 'Daytona', descKey: 'computer.provider.daytonaDesc' },
   e2b: { label: 'E2B', descKey: 'computer.provider.e2bDesc' },
   docker: { label: 'Docker', descKey: 'computer.provider.dockerDesc' },
-  ssh: { labelKey: 'computer.provider.sshLabel', descKey: 'computer.provider.sshDesc', ownMachine: true, loginKey: true },
+  ssh: {
+    labelKey: 'computer.provider.sshLabel', descKey: 'computer.provider.sshDesc', ownMachine: true, loginKey: true, connects: true,
+  },
   local: { labelKey: 'computer.provider.localLabel', descKey: 'computer.provider.localDesc', ownMachine: true },
 };
 
@@ -49,6 +54,11 @@ export function providerManagesSpec(kind: string): boolean {
  */
 export function providerIsOwnMachine(kind: string): boolean {
   return !!providerUi(kind)?.ownMachine;
+}
+
+/** Whether a computer of this kind has a connection for a status; `statusIsConnection` reads it. */
+export function providerConnects(kind: string): boolean {
+  return !!providerUi(kind)?.connects;
 }
 
 /** What New computer adds: a machine reached over SSH only where one is on offer. */

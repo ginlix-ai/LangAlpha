@@ -24,9 +24,13 @@ from src.server.services.persistence.transfer import (
     ScanMark,
     ScanRules,
     SweepTarget,
-    TransferRuntimeError,
     sweep_projects,
 )
+from src.server.services.persistence.runtime_call import (
+    TransferResultTooLarge,
+    TransferRuntimeError,
+)
+from harness.core.sandbox.runtime import SandboxTransientError
 from tests.unit.server.services._no_db import NoDbConn
 
 WS = "ws-scan-mark"
@@ -423,3 +427,85 @@ async def test_the_recorded_mark_carries_the_rules_the_scan_ran_under():
     different cap then sees a foreign mark and syncs the project in full."""
     _, setter = await _sync(_scan(), cap=RULES_CAP)
     setter.assert_awaited_once_with(WS, _expected_mark(ScanRules.of(RULES_CAP)), conn=LOCK_CONN)
+
+
+# --- a failing backup is recorded -----------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error, code",
+    [
+        (TransferResultTooLarge("cut at the output cap"), "result_too_large"),
+        (SandboxTransientError("connection reset"), "unreachable"),
+        (TransferRuntimeError("exited 1 without a result"), "failed"),
+    ],
+    ids=["too-large", "unreachable", "failed"],
+)
+async def test_a_failed_pass_records_its_code_and_still_raises(error, code):
+    """A backup failing on every pass used to leave only a log line; the
+    owner is shown ``files_backup_failed_at`` and its code instead."""
+    recorder = AsyncMock()
+    with (
+        patch.object(backup, "scan_workspace", new=AsyncMock(side_effect=error)),
+        patch.object(backup, "record_files_backup_failure", new=recorder),
+        patch.object(backup, "scan_cap_bytes", return_value=None),
+        pytest.raises(type(error)),
+    ):
+        await backup.sync_to_db(WS, _sandbox(), layout=LAYOUT)
+    recorder.assert_awaited_once_with(WS, code)
+
+
+@pytest.mark.asyncio
+async def test_a_failure_that_cannot_be_recorded_still_raises_the_backup_error():
+    recorder = AsyncMock(side_effect=RuntimeError("pool exhausted"))
+    with (
+        patch.object(backup, "scan_workspace", new=AsyncMock(side_effect=TransferRuntimeError("x"))),
+        patch.object(backup, "record_files_backup_failure", new=recorder),
+        patch.object(backup, "scan_cap_bytes", return_value=None),
+        pytest.raises(TransferRuntimeError),
+    ):
+        await backup.sync_to_db(WS, _sandbox(), layout=LAYOUT)
+
+
+@pytest.mark.asyncio
+async def test_a_complete_pass_records_the_backup_and_no_failure():
+    marker = AsyncMock()
+    recorder = AsyncMock()
+    with (
+        patch.object(backup, "mark_files_backed_up", new=marker),
+        patch.object(backup, "record_files_backup_failure", new=recorder),
+    ):
+        await _sync(_scan())
+    marker.assert_awaited_once_with(WS, conn=LOCK_CONN)
+    recorder.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "switch_on, waits, outcome",
+    [(False, False, "backups_off"), (True, True, "held")],
+    ids=["backups-off", "held-for-restore-offer"],
+)
+async def test_a_pass_that_runs_no_backup_by_the_owners_choice_records_nothing(
+    switch_on, waits, outcome
+):
+    """Whether a failure recorded before stays news is the response's to
+    say (``files_backup_failing``); the skipped pass leaves the row alone."""
+    sandbox = _sandbox()
+    sandbox.recreatable = False
+    recorder = AsyncMock()
+    marker = AsyncMock()
+    scan = AsyncMock()
+    with (
+        patch.object(backup, "computer_backs_up_files", new=AsyncMock(return_value=switch_on)),
+        patch.object(backup, "folder_waits_on_owner", new=AsyncMock(return_value=waits)),
+        patch.object(backup, "record_files_backup_failure", new=recorder),
+        patch.object(backup, "mark_files_backed_up", new=marker),
+        patch.object(backup, "scan_workspace", new=scan),
+    ):
+        result = await backup.sync_to_db(WS, sandbox, layout=LAYOUT, routine=True)
+    assert getattr(result, outcome) is True
+    scan.assert_not_awaited()
+    recorder.assert_not_awaited()
+    marker.assert_not_awaited()

@@ -57,6 +57,8 @@ from src.server.services.computer_manager._sync_turn import wait_for_sync
 from src.server.services.account import refuse_machine_use
 from src.server.services.computer_manager._types import ComputerBinding
 from src.server.services.computer_usage.events import note_stop_phases
+from src.server.services.own_machine_status import away_failure, mark_away, same_machine
+from src.server.services.ssh_computers import SSH_KIND, tunnel_of
 from src.server.services.path_lock_coordination import (
     computer_stop_heartbeat,
     computer_stop_heartbeat_present,
@@ -134,6 +136,10 @@ def _stop_claim_recent(observed: datetime) -> bool:
     return datetime.now(timezone.utc) - observed < timedelta(
         seconds=_STOPPING_CLAIM_LIVE_S
     )
+
+
+class ComputerHasWork(RuntimeError):
+    """A stop refused because work is still running on the machine."""
 
 
 class SessionLifecycleMixin:
@@ -421,6 +427,13 @@ class SessionLifecycleMixin:
                         pending_start_wait = True
 
                 elif status == "running":
+                    # A machine of the user's own, as the dial found it: what
+                    # its failure, if any, is settled against.
+                    dialed = (
+                        await get_computer(binding.computer_id)
+                        if binding.kind == SSH_KIND
+                        else None
+                    )
                     try:
                         session, did_init = await self._attach_running_session(
                             binding,
@@ -435,6 +448,10 @@ class SessionLifecycleMixin:
                         # A stop won the row after it was read here; wait for
                         # it and start again, as a read of 'stopping' does.
                         pending_stop_wait = True
+                    except Exception as e:
+                        if dialed is not None:
+                            await self._settle_own_machine_dial(binding, e, dialed)
+                        raise
                     else:
                         if not did_init:
                             needs_sync = True
@@ -1777,6 +1794,50 @@ class SessionLifecycleMixin:
         self._put_session(computer_id, session, workspace_id=workspace_id)
         return session, did_init
 
+    async def _settle_own_machine_dial(
+        self, binding: ComputerBinding, exc: BaseException, dialed: Dict[str, Any]
+    ) -> None:
+        """Stop a running machine of the user's own that the attach could not
+        use, as its connection would say (``own_machine_status``). The failure
+        lands with the stop, so the stopped frame finds it. Best effort: the
+        attach's own failure is what its caller gets.
+        """
+        failure = away_failure(
+            exc,
+            kind=binding.kind,
+            tunneled=bool(
+                tunnel_of({"kind": binding.kind, "provider_config": binding.provider_config})
+            ),
+        )
+        if failure is None:
+            return
+        try:
+            # Only on the machine as it was dialed: a repair that re-pointed
+            # the computer, or took its folder back, and started it meanwhile
+            # is not stopped for it.
+            stopped = await mark_away(
+                binding.computer_id,
+                expected=ComputerStatus.RUNNING,
+                failure=failure,
+                guard=same_machine(
+                    binding.root_dir, binding.provider_config, stopped_at=dialed.get("stopped_at")
+                ),
+            )
+        except Exception:
+            logger.warning(
+                "Could not stop computer %s after its machine failed (%s)",
+                binding.computer_id,
+                failure["code"],
+                exc_info=True,
+            )
+            return
+        if stopped is not None:
+            logger.info(
+                "Computer %s stopped: its machine failed with %s",
+                binding.computer_id,
+                failure["code"],
+            )
+
     async def _claim_and_restart(
         self,
         binding: ComputerBinding,
@@ -2144,7 +2205,7 @@ class SessionLifecycleMixin:
             if await self._machine_has_active_tasks(
                 computer_id, workspace_id=workspace_id
             ):
-                raise RuntimeError("Cannot stop a computer that still has work running")
+                raise ComputerHasWork("Cannot stop a computer that still has work running")
 
             # The claim is the whole gate on state: it reads the row, refuses a
             # state no stop can leave, and answers None for one already settled

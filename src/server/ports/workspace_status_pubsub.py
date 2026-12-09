@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import AsyncIterator, Awaitable, Callable, Optional, Tuple
 
 import anyio
@@ -130,17 +131,36 @@ async def publish_computer_status_change(
     status: str,
     *,
     extra: Optional[dict] = None,
+    owner: Optional[str] = None,
+    stopped_at: Optional[datetime] = None,
 ) -> None:
     """Wake every subscriber of one machine, with no project in the payload.
 
     The computer-entry counterpart of ``publish_status_change``: the writer
     moved the machine, so naming one of its projects would be arbitrary.
+    With ``owner``, the owner's feed is told too, so every view of their
+    computers sees a change no one in the app asked for, such as a machine
+    of theirs going away; ``stopped_at`` is the row's after the write, which
+    such a view shows as when it went away.
     """
     await _publish(
         status_channel(str(computer_id)),
         {"computer_id": str(computer_id), "status": status},
         extra,
     )
+    if owner:
+        # Here, not at the top: that module subscribes through this one.
+        from src.server.ports.thread_lifecycle_feed import publish_user_event
+
+        await publish_user_event(
+            owner,
+            {
+                "type": "computer_status",
+                "computer_id": str(computer_id),
+                "status": status,
+                "stopped_at": stopped_at.isoformat() if stopped_at else None,
+            },
+        )
 
 
 @asynccontextmanager

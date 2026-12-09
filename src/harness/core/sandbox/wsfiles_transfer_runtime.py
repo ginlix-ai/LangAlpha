@@ -7,14 +7,17 @@ standard library only and imports nothing from the host repo.
 
 CLI: ``python3 wsfiles_transfer.py <op> (--spec-b64 <base64 json> | <in.json>)``
 where ``op`` is scan, sweep, hash, push, pull, pack or unlink. The result is the last
-stdout line, behind ``RESULT_MARKER``, and the process exits 0 even on partial
-failure; exit 2 is reserved for unreadable or invalid input.
+stdout line, behind ``RESULT_MARKER``, or, past ``_RESULT_INLINE_MAX`` when the
+spec names a ``result_file``, in that file behind ``RESULT_FILE_MARKER``. The
+process exits 0 even on partial failure; exit 2 is reserved for unreadable or
+invalid input.
 """
 
 import base64
 import codecs
 import contextlib
 import errno
+import fcntl
 import fnmatch
 import functools
 import hashlib
@@ -1832,9 +1835,9 @@ def pack(spec: dict[str, Any]) -> dict[str, Any]:
     # removes what nothing can still be pushing: anything untouched for
     # longer than a transfer is allowed to take.
     os.makedirs(base, exist_ok=True)
-    _sweep_stale(base, _PACK_STALE_S)
+    _sweep_stale(base, _PACK_STALE_S, locked=True)
     _release(root, spec)
-    out_dir = tempfile.mkdtemp(prefix="op-", dir=base)
+    out_dir = _op_dir(base, spec.get("op_dir"))
 
     chunks: list[dict[str, Any]] = []
     changed: list[str] = []
@@ -1912,10 +1915,88 @@ def pack(spec: dict[str, Any]) -> dict[str, Any]:
             with contextlib.suppress(OSError):
                 current["file"].close()
         _rmtree_quiet(out_dir)
+        _unlock_op_dir(out_dir)
         raise
     if not chunks:
         _rmtree_quiet(out_dir)
+    _unlock_op_dir(out_dir)
     return {"chunks": chunks, "changed": changed}
+
+
+# The name a server gives a pack's directory, so that a second attempt at the
+# same call writes over the first's chunks and the server can remove them when
+# it could not read the answer that named them.
+_OP_DIR_NAME = re.compile(r"op-[0-9a-f]{32}")
+
+
+# A cut SSH stream is retried while the first pack may still be running, so a
+# named directory is emptied only by the attempt that holds its lock, which it
+# keeps until it has written its last chunk.
+_op_locks: dict[str, int] = {}
+
+
+def _lock_op_dir(base: str, name: str) -> None:
+    lock_path = os.path.join(base, name + ".lock")
+    held = _op_locks.pop(lock_path, None)
+    if held is not None:
+        # This process is back here, so its earlier pack is no longer writing.
+        os.close(held)
+    fd = _take_lock(lock_path)
+    if fd is None:
+        raise RuntimeError("another attempt of this pack is still running")
+    _op_locks[lock_path] = fd
+
+
+def _take_lock(lock_path: str) -> int | None:
+    """The fd holding the lock of the file now at ``lock_path``, created if
+    absent; None while another holds it.
+
+    The holder unlinks the file before letting go, so a lock taken on a file
+    no longer at the path is on one nothing else locks: the one there now is
+    taken instead, or found held."""
+    while True:
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held, there = os.fstat(fd), os.stat(lock_path)
+        except BlockingIOError:
+            os.close(fd)
+            return None
+        except FileNotFoundError:
+            os.close(fd)
+            continue
+        except BaseException:
+            os.close(fd)
+            raise
+        if (held.st_dev, held.st_ino) == (there.st_dev, there.st_ino):
+            return fd
+        os.close(fd)
+
+
+def _unlock_op_dir(out_dir: str) -> None:
+    """Let go of the directory a pack is done writing, lock file and all, so
+    no file is left beside its chunks. A retry may take it from here."""
+    lock_path = out_dir + ".lock"
+    held = _op_locks.pop(lock_path, None)
+    if held is None:
+        return
+    _unlink_quiet(lock_path)
+    os.close(held)
+
+
+def _op_dir(base: str, name: Any) -> str:
+    """The pack's directory under ``base``: ``name`` when the server gave
+    one, emptied of an earlier attempt's chunks, and a fresh one otherwise."""
+    if not (isinstance(name, str) and _OP_DIR_NAME.fullmatch(name)):
+        return tempfile.mkdtemp(prefix="op-", dir=base)
+    _lock_op_dir(base, name)
+    path = os.path.join(base, name)
+    if os.path.islink(path):
+        _unlink_quiet(path)
+    else:
+        _rmtree_quiet(path)
+    os.mkdir(path, 0o700)
+    return path
 
 
 def _release(root: str, spec: dict[str, Any]) -> None:
@@ -1937,9 +2018,20 @@ def _release(root: str, spec: dict[str, Any]) -> None:
         raise OSError(f"{kept} chunk(s) from the previous run could not be removed")
 
 
-def _sweep_stale(base: str, max_age_s: float) -> None:
+def _sweep_stale(
+    base: str, max_age_s: float, suffixes: tuple[str, ...] = (), *, locked: bool = False
+) -> None:
+    """Remove what in ``base`` sat untouched for ``max_age_s``; with
+    ``suffixes``, only names ending in one of them.
+
+    ``locked`` is for packs: one holding its directory's lock is still
+    writing however old its entries look (a long pack, or a clock that
+    jumped), so the sweep removes an entry only while it holds that lock
+    itself, taken as a pack takes it."""
     cutoff = time.time() - max_age_s
     for name in os.listdir(base):
+        if suffixes and not name.endswith(suffixes):
+            continue
         path = os.path.join(base, name)
         try:
             st = os.lstat(path)
@@ -1947,10 +2039,41 @@ def _sweep_stale(base: str, max_age_s: float) -> None:
             continue
         if st.st_mtime > cutoff:
             continue
-        if stat.S_ISDIR(st.st_mode):
-            _rmtree_quiet(path)
-        else:
-            _unlink_quiet(path)
+        if not locked:
+            _remove_entry(path, st)
+            continue
+        is_lock = name.endswith(".lock")
+        lock_path = path if is_lock else path + ".lock"
+        try:
+            fd = _take_lock(lock_path)
+        except OSError:
+            continue
+        if fd is None:
+            continue  # a pack holds it, this process's own included
+        try:
+            # A lock file is removed by the one unlink below: a second would
+            # take the file a pack may have locked at the path after the first.
+            if not is_lock:
+                # Read again under the lock: a pack that wrote here and let
+                # go since the first read left chunks a push may still read.
+                try:
+                    st = os.lstat(path)
+                except OSError:
+                    continue
+                if st.st_mtime <= cutoff:
+                    _remove_entry(path, st)
+        finally:
+            # As a holder lets go: a pack that found the lock held tries
+            # again on its retry and takes a fresh file.
+            _unlink_quiet(lock_path)
+            os.close(fd)
+
+
+def _remove_entry(path: str, st: os.stat_result) -> None:
+    if stat.S_ISDIR(st.st_mode):
+        _rmtree_quiet(path)
+    else:
+        _unlink_quiet(path)
 
 
 def _rmtree_quiet(path: str) -> None:
@@ -2023,6 +2146,16 @@ _OPS = {
 
 
 RESULT_MARKER = "WSFILES_RESULT "
+# A result too large for stdout is written gzipped to the file the spec's
+# ``result_file`` names, and stdout carries this line instead:
+# ``WSFILES_RESULT_FILE <sha256 of the file> <bytes>``.
+RESULT_FILE_MARKER = "WSFILES_RESULT_FILE "
+# Past this, a result goes to the file. An exec on an SSH or local machine
+# keeps only the first 32 MiB of stdout, and a scan of a workspace of a few
+# hundred thousand entries prints more than that on one line.
+_RESULT_INLINE_MAX = 1024 * 1024
+RESULT_FILE_SUFFIX = ".result"
+_RESULT_TMP_SUFFIX = ".tmp"
 _USAGE = "usage: wsfiles_transfer.py <scan|sweep|hash|push|pull|pack|unlink> (--spec-b64 <base64 json> | <in.json>)\n"
 
 
@@ -2040,12 +2173,58 @@ def _load_spec(argv: list[str]) -> dict[str, Any]:
     return spec
 
 
+def _write_result_file(path: str, encoded: bytes) -> str:
+    """Write ``encoded`` gzipped to ``path`` and return its marker line.
+
+    Written beside its name and renamed into place, so the server never reads
+    a half-written result.
+    """
+    import gzip
+
+    data = gzip.compress(encoded, compresslevel=6)
+    parent = os.path.dirname(path)
+    os.makedirs(parent, exist_ok=True)
+    # Results the server never fetched (it died between the exec and the
+    # read), and writes a crash cut short, go once they are older than any
+    # transfer could run.
+    with contextlib.suppress(OSError):
+        _sweep_stale(parent, _PACK_STALE_S, (RESULT_FILE_SUFFIX, _RESULT_TMP_SUFFIX))
+    tmp = f"{path}.{os.getpid()}{_RESULT_TMP_SUFFIX}"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        _unlink_quiet(tmp)
+        raise
+    return f"{RESULT_FILE_MARKER}{hashlib.sha256(data).hexdigest()} {len(data)}"
+
+
+def _result_line(out: Any, result_file: Any) -> str:
+    """The stdout line that hands ``out`` back: inline, or through the file.
+
+    A spec without ``result_file`` comes from a server that reads only the
+    inline line, so it gets that whatever the size. A file that cannot be
+    written, or a python without zlib to compress it, falls back to inline
+    too: the server then reports a result over the output cap, rather than
+    nothing at all.
+    """
+    encoded = json.dumps(out, separators=(",", ":"))
+    if isinstance(result_file, str) and result_file and len(encoded) > _RESULT_INLINE_MAX:
+        try:
+            return _write_result_file(result_file, encoded.encode("utf-8"))
+        except (ImportError, OSError) as exc:
+            sys.stderr.write(f"could not write the result file: {exc}\n")
+    return RESULT_MARKER + encoded
+
+
 def _main(argv: list[str]) -> int:
     """Run one op and print its result as the last stdout line.
 
     The result travels back on stdout behind ``RESULT_MARKER`` so the caller
     needs no second round trip to collect it; the spec arrives inline when
-    it fits an argument and as a file otherwise.
+    it fits an argument and as a file otherwise. A result too large for an
+    exec's output goes to ``result_file`` instead (``_result_line``).
     """
     # The flag and its value are one unit, so a bare ``--spec-b64`` is a
     # truncated four-argument form rather than a valid three-argument one.
@@ -2062,7 +2241,7 @@ def _main(argv: list[str]) -> int:
         out = _OPS[argv[1]](spec)
     except Exception as exc:
         out = {"error": f"{type(exc).__name__}: {exc}"}
-    sys.stdout.write("\n" + RESULT_MARKER + json.dumps(out, separators=(",", ":")) + "\n")
+    sys.stdout.write("\n" + _result_line(out, spec.get("result_file")) + "\n")
     sys.stdout.flush()
     return 0
 

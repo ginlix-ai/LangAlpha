@@ -16,6 +16,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import type { ComputersResponse, Workspace, WorkspacesResponse } from '@/types/api';
 
 import { cachedComputer } from '../hooks/useComputers';
+import { ownMachineOffline } from './computerStatus';
 import { startWorkspace } from './api';
 import type { WarmReason } from './api/workspaces';
 import { cachedHomeRow, workspaceDetailQuery } from './workspaceQueries';
@@ -87,19 +88,26 @@ export function patchWorkspaceStatusInCaches(
   );
 }
 
-/** Update one machine and every cached workspace bound to it. */
+/**
+ * Update one machine and every cached workspace bound to it. `stoppedAt`,
+ * where the writer has the server's (the feed's event does), goes in with
+ * the status, so "Disconnected since" never shows the stop before this one.
+ */
 export function patchComputerStatusInCaches(
   queryClient: QueryClient,
   computerId: string,
   status: string,
+  stoppedAt?: string | null,
 ): void {
   queryClient.setQueriesData<ComputersResponse | undefined>(
     { queryKey: queryKeys.computers.lists() },
     (prev) => !prev?.computers ? prev : {
       ...prev,
-      computers: prev.computers.map((computer) =>
-        computer.computer_id === computerId ? { ...computer, status } : computer,
-      ),
+      computers: prev.computers.map((computer) => computer.computer_id !== computerId ? computer : {
+        ...computer,
+        status,
+        ...(stoppedAt !== undefined ? { stopped_at: stoppedAt } : {}),
+      }),
     },
   );
   queryClient.setQueriesData<Workspace | undefined>(
@@ -216,9 +224,11 @@ export function warmWorkspace(
     try {
       const detail = cached ?? (await queryClient.fetchQuery(workspaceDetailQuery(workspaceId)));
       if (!detail?.status || !['stopped', 'running'].includes(detail.status)) return;
-      // A warm now could only fail beside the card that says the machine is
-      // away: asleep or offline, it connects by itself once awake.
-      if (cachedComputer(queryClient, detail.computer_id)?.ssh?.tunnel_connected === false) return;
+      // A machine the user brings that connects out to us is offline until
+      // it connects by itself: a warm now could only fail beside the line
+      // that says so. One we dial is tried, since a use is what tries it.
+      const computer = cachedComputer(queryClient, detail.computer_id);
+      if (computer && ownMachineOffline(computer)) return;
 
       const resp = await startWorkspace(workspaceId, { lazy: true, reason });
       // Only reflect the 202 'starting' if nothing has advanced the cache past

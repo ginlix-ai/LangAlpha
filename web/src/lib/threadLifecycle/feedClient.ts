@@ -48,6 +48,7 @@ import {
 } from '@/pages/ChatAgent/utils/api/transport';
 import type { ArtifactCommentEvent, ArtifactRecordEvent, Thread } from '@/types/api';
 import { reconcilePendingApprovals, refreshPendingApprovals } from '@/lib/cliApprovals/reconcile';
+import { applyComputerStatusEvent, resyncComputers } from '@/pages/ChatAgent/utils/computerStatusFeed';
 import { reconcilePendingVendorTerms, refreshPendingVendorTerms } from '@/lib/vendorTerms/reconcile';
 import {
   getLifecycleQueryClient,
@@ -282,7 +283,10 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       client.pendingFullInvalidate = true;
       scheduleInvalidate();
       const qc = getLifecycleQueryClient();
-      if (qc) void resyncSharedWorkspaces(qc);
+      if (qc) {
+        void resyncSharedWorkspaces(qc);
+        resyncComputers(qc);
+      }
       return;
     }
     // Scope the refetch to the workspaces the frame actually touches — a
@@ -492,6 +496,13 @@ function onFeedEvent(raw: Record<string, unknown>): void {
     case 'cli_approval': {
       const qc = getLifecycleQueryClient();
       if (qc) refreshPendingApprovals(qc);
+      return;
+    }
+    // A computer changed state with nobody here acting: a machine the user
+    // brings connecting or dropping off, or a start or stop made elsewhere.
+    case 'computer_status': {
+      const qc = getLifecycleQueryClient();
+      if (qc) applyComputerStatusEvent(qc, raw);
       return;
     }
     // A vendor's terms became pending or were answered, here or elsewhere.

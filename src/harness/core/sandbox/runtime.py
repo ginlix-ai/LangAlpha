@@ -159,6 +159,9 @@ class ExecResult:
     stdout: str
     stderr: str
     exit_code: int
+    # The provider kept only the head of stdout (``exec_output_cap``), so a
+    # caller parsing its last line reads a cut one rather than a bad one.
+    stdout_truncated: bool = False
 
 
 @dataclass

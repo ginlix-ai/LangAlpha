@@ -312,6 +312,13 @@ export function chatTime(ms: number, locale: string, now: number): string {
     : fullMonthDayClockTime(ms, locale);
 }
 
+/** A time against `now` as briefly as it reads: the clock alone today
+ *  ("3:12 PM"), the date this year ("Nov 29"), the full date before that. */
+export function clockOrDate(ms: number, locale: string, now: number): string {
+  if (localDayStart(ms) === localDayStart(now)) return clockTime(ms, locale);
+  return new Date(ms).getFullYear() === new Date(now).getFullYear() ? shortMonthDay(ms, locale) : mediumDate(ms, locale);
+}
+
 const usdWhole = createFormatter({ style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 const usdCents = createFormatter({ style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
