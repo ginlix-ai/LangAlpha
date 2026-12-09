@@ -83,7 +83,7 @@ from src.server.services.user_skills.validate import (
 )
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.sandbox import Sandbox
+    from harness.core.sandbox import Sandbox
 
 logger = logging.getLogger(__name__)
 

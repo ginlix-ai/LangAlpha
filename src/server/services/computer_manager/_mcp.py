@@ -24,7 +24,7 @@ from src.server.services.egress.session_binding import (
 )
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.sandbox import Sandbox
+    from harness.core.sandbox import Sandbox
 
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.session_lock import await_settled

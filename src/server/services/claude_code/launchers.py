@@ -30,7 +30,7 @@ from .plan import UserPlan
 from .saved import refusal_stamp, refuse, stored_row
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.sandbox import Sandbox
+    from harness.core.sandbox import Sandbox
 
 #: How long a CLI started under ``attach_only`` (an idle compaction) waits
 #: for a slot on its computer: one taken by a turn or a subagent there is

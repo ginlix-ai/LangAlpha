@@ -53,7 +53,8 @@ class OutboxPublished:
     artifact: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
 
-# (a job's outbox, the workspace it ran for) -> what it came to.
+# (a job's outbox lines a taker takes, the workspace it ran for) -> what they
+# came to.
 JobOutbox = Callable[["Outbox", "str | None"], Awaitable[OutboxPublished]]
 
 
@@ -387,12 +388,21 @@ class AgentPart:
     would otherwise fill with bodies nothing there shows. A type the agent or
     another part already forwards is refused.
 
-    ``job_outbox`` takes what an ended command's job wrote to its outbox and
-    the workspace it ran for. Code on the computer publishes there, since it
-    has no way to the server of its own, so what a job published is stored
-    and reported where the job ends: its text follows the call's result and
-    its artifact entries join the result's artifact. The outbox's lines carry
-    no type to route them by, so one installed part at most may take it.
+    ``job_outbox`` returns, by kind, what takes the records of that kind an
+    ended command's job wrote to its outbox, called with them and the
+    workspace the job ran for. Code on the computer publishes there
+    (``job_outbox.publish``), since it has no way to the server of its own,
+    so what a job published is stored and reported where the job ends. The
+    outbox is split by the kind each line names (one naming none is a chart
+    layer, as chartkit writes them), each taker gets its kinds'
+    lines in the order written, the kind among their keys, and one taking
+    several kinds is called once with all of them. The takers' texts follow
+    the call's result in the order of their first lines, then a line for
+    each record nothing took; their artifact entries join the result's
+    artifact, and an entry under a key an earlier taker gave is dropped and
+    logged, the earlier one standing. A taker that raises costs its own
+    records alone, which the result says were not published. A kind another
+    part already takes is refused.
 
     ``web`` gives the build's web tools. They bind after the file tools, on
     the main agent and on a subagent that asks for ``web``, and a build binds
@@ -513,7 +523,7 @@ class AgentPart:
         None
     )
     forwarded_artifacts: Callable[[], Mapping[str, tuple[str, ...]]] | None = None
-    job_outbox: JobOutbox | None = None
+    job_outbox: Callable[[], Mapping[str, JobOutbox]] | None = None
     web: WebTools | None = None
     direct_tool_guards: (
         Callable[[DirectToolBuild], tuple[DirectToolGuard, ...]] | None
@@ -655,7 +665,7 @@ def _put_together() -> None:
     from harness.agent.subagents.builtins import absent_subagents, builtin_subagents
     from harness.agent.subagents.compiler import server_classes
     from harness.agent.subagents.tool_sets import tool_word_sets
-    from harness.agent.tools.command_handoff import job_outbox
+    from harness.agent.tools.command_handoff import job_outbox_takers
     from src.config.features import feature_catalog
 
     tool_word_sets()
@@ -668,7 +678,7 @@ def _put_together() -> None:
     absent_skills()
     _check_bundles()
     turn_calendar()
-    job_outbox()
+    job_outbox_takers()
     turn_keys()
     feature_catalog()
     sandbox_env()

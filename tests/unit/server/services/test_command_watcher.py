@@ -186,6 +186,11 @@ class _Harness:
         self.read_end = AsyncMock(side_effect=self._read_end)
         self.mirror = AsyncMock()
         self.finalize_wins = True
+        # Whether the finalize runs the outbox's stores, as the real one does
+        # on its connection.
+        self.store = False
+        # The row the finalize that won returned.
+        self.ended: dict | None = None
         # What a fresh read of the threads finds before the hour's stop.
         self.fresh_coverage: dict = {}
 
@@ -214,14 +219,28 @@ class _Harness:
             yield runtime if reached else None
 
         async def finalize(judged, outcome, **kw):
-            calls.finalize(judged["command_id"], outcome, **kw)
-            self.judged[judged["command_id"]] = judged
+            """The real finalize's outbox steps, on a connection that writes
+            nothing: each part prepared before the row is written, stored in a
+            savepoint of its own, and what was saved streamed once it won."""
+            from src.server.database.runs import command_runs
+
+            command_id = judged["command_id"]
+            calls.finalize(command_id, outcome, **kw)
+            self.judged[command_id] = judged
+            outbox = kw.get("outbox")
+            parts = outbox.parts if outbox else ()
+            prepared = [await command_runs._prepare(command_id, part) for part in parts]
+            saved = [ok for ok, _ in prepared]
             if not self.finalize_wins:
                 return None
             ended = {**judged, "status": outcome.status}
-            # The finalize stores the outbox's layers; its row keeps their entries.
-            if (outbox := kw.get("outbox")) and outbox.entries:
-                ended["outbox_layers"] = list(outbox.entries)
+            if outbox is not None:
+                ended["outbox_report"] = outbox.report(saved)
+                ended["outbox_layers"] = outbox.entries(saved)
+                if self.store:
+                    await command_runs._store_outbox(_Conn(), ended, outbox, prepared, saved)
+                outbox.emit(saved)
+            self.ended = ended
             return ended
 
         async def discard(exec_fn, refs):
@@ -358,6 +377,62 @@ def _layer_line() -> str:
     return json.dumps(sample("intraday"))
 
 
+def _typed_layer_line() -> str:
+    """``_layer_line`` as ``job_outbox.publish`` writes it, its kind first."""
+    import json
+
+    from chartkit.protocol import OUTBOX_KIND
+
+    return json.dumps({"kind": OUTBOX_KIND, **json.loads(_layer_line())})
+
+
+class _Conn:
+    """A finalize's connection that runs savepoints and writes nothing: a
+    savepoint left by an exception is rolled back, clearing a failed
+    transaction as Postgres does."""
+
+    def __init__(self) -> None:
+        from types import SimpleNamespace
+
+        from psycopg.pq import TransactionStatus
+
+        self.info = SimpleNamespace(transaction_status=TransactionStatus.INTRANS)
+
+    def transaction(self):
+        return _Savepoint(self)
+
+    def cursor(self, **kw):
+        cursor = MagicMock()
+        cursor.execute = AsyncMock()
+        return _Nothing(cursor)
+
+
+class _Savepoint:
+    def __init__(self, conn: _Conn) -> None:
+        self.conn = conn
+
+    async def __aenter__(self):
+        return None
+
+    async def __aexit__(self, kind, *exc) -> bool:
+        from psycopg.pq import TransactionStatus
+
+        if kind is not None:
+            self.conn.info.transaction_status = TransactionStatus.INTRANS
+        return False
+
+
+class _Nothing:
+    def __init__(self, value=None) -> None:
+        self.value = value
+
+    async def __aenter__(self):
+        return self.value
+
+    async def __aexit__(self, *exc) -> bool:
+        return False
+
+
 @pytest.fixture
 def writer():
     w_ = MagicMock()
@@ -382,17 +457,231 @@ async def test_an_ended_jobs_layers_are_stored_by_its_finalize_then_streamed(wri
     # Never stored apart from the finalize.
     add.assert_not_awaited()
     outbox = h.calls.finalize.call_args.kwargs["outbox"]
-    [(ref, body)] = outbox.command_outbox.rows
+    [layers] = outbox.parts
+    [(ref, body)] = layers.command_outbox.rows
     assert (ref.workspace_id, ref.chart_id, ref.layer_id) == (
         row["workspace_id"], "SPY:5min", body["id"],
     )
-    assert outbox.report.startswith(f"Published chart layer {body['id']} ")
-    assert [e["layer_id"] for e in outbox.entries] == [body["id"]]
-    assert outbox.unsaved_report.startswith(f"Chart layer {body['id']!r} NOT published")
+    assert h.ended["outbox_report"].startswith(f"Published chart layer {body['id']} ")
+    assert [e["layer_id"] for e in h.ended["outbox_layers"]] == [body["id"]]
+    assert outbox.report([False]).startswith(f"Chart layer {body['id']!r} NOT published")
     assert [c for c in h.order() if c in ("finalize", "event", "discard")] == [
         "finalize", "event", "discard",
     ]
     assert writer.call_args.args[0]["payload"]["op"] == "add"
+
+
+@finance
+@pytest.mark.asyncio
+async def test_a_settle_routes_the_outbox_by_kind_as_the_call_would(writer):
+    """The settle splits the outbox as a call does: a layer written with its
+    kind reaches finance's taker as one chartkit wrote naming none does, and a
+    record nothing takes is named in the report the notice carries."""
+    import json
+
+    row = _row("bg-00000000000a")
+    with _Harness(_computer(), {"bg-00000000000a": _state(exit_code=0)}) as h:
+        writer.side_effect = lambda _: h.calls.event()
+        # A second layer, as chartkit writes it, naming no kind.
+        untyped = json.dumps({**json.loads(_layer_line()), "id": "spy-orb-2"})
+        h.outbox = Outbox((json.dumps({"kind": "zz"}), _typed_layer_line(), untyped))
+        assert await _pass(h, [row]) == 1
+    [layers] = h.calls.finalize.call_args.kwargs["outbox"].parts
+    assert len(layers.command_outbox.rows) == 2
+    [first, _] = [e["layer_id"] for e in h.ended["outbox_layers"]]
+    assert h.ended["outbox_report"].startswith(f"Published chart layer {first} ")
+    assert h.ended["outbox_report"].endswith(
+        "\n\n1 record of kind 'zz' NOT published: nothing here takes that kind."
+    )
+    assert [c for c in h.order() if c in ("finalize", "event")] == ["finalize", "event", "event"]
+
+
+class _Cards:
+    """A pack's staging that stores rows and streams them, with no entries
+    for the command's caption."""
+
+    label = "cards"
+    entries = None
+
+    def __init__(
+        self,
+        emitted: list,
+        *,
+        store_fails: bool = False,
+        prepare_fails: bool = False,
+        swallows: bool = False,
+        emit_fails: bool = False,
+        name: str = "cards",
+    ):
+        self.emitted, self.store_fails, self.prepare_fails = emitted, store_fails, prepare_fails
+        self.swallows, self.emit_fails, self.name = swallows, emit_fails, name
+        self.report = f"{name.capitalize()} stored."
+        self.unsaved_report = f"{name.capitalize()} NOT stored."
+
+    async def prepare(self):
+        if self.prepare_fails:
+            raise RuntimeError("encode broke")
+
+        async def store(conn):
+            if self.store_fails:
+                raise RuntimeError("store down")
+            if self.swallows:
+                # A database error caught and not raised: the transaction
+                # is left failed.
+                from psycopg.pq import TransactionStatus
+
+                conn.info.transaction_status = TransactionStatus.INERROR
+
+        return store
+
+    def emit(self) -> None:
+        if self.emit_fails:
+            raise RuntimeError("stream down")
+        self.emitted.append(self.name)
+
+
+class _CardTaker:
+    def __init__(self, staged) -> None:
+        self.staged = staged
+
+    async def stage(self, outbox, workspace_id):
+        return self.staged
+
+
+def _deploy_cards(deploy, staged) -> None:
+    from src.packs import Pack, ServerPart
+
+    taker = _CardTaker(staged)
+    deploy("cards", on_disk=[Pack(name="cards", server=ServerPart(
+        command_outbox=lambda: {"card": taker},
+    ))])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("store_fails", "emitted"), [(False, ["cards"]), (True, [])])
+async def test_a_packs_stored_records_stream_once_the_finalize_won_unless_its_store_failed(
+    deploy, store_fails, emitted
+):
+    """Streaming follows the store, not the caption's entries: a pack whose
+    records have no card still streams them once they are stored."""
+    seen: list = []
+    _deploy_cards(deploy, _Cards(seen, store_fails=store_fails))
+    with _Harness(_computer(), {"bg-00000000000a": _state(exit_code=0)}) as h:
+        h.store = True
+        h.outbox = Outbox(('{"kind":"card"}',))
+        assert await _pass(h, [_row("bg-00000000000a")]) == 1
+    assert seen == emitted
+    assert h.ended["outbox_report"] == ("Cards NOT stored." if store_fails else "Cards stored.")
+
+
+@pytest.mark.asyncio
+async def test_a_settle_that_loses_its_finalize_streams_no_packs_records(deploy):
+    seen: list = []
+    _deploy_cards(deploy, _Cards(seen))
+    with _Harness(_computer(), {"bg-00000000000a": _state(exit_code=0)}) as h:
+        h.store, h.finalize_wins = True, False
+        h.outbox = Outbox(('{"kind":"card"}',))
+        await _pass(h, [_row("bg-00000000000a")])
+    assert seen == []
+
+
+def _deploy_two(deploy, cards, notes) -> None:
+    """Two packs, each taking a kind of its own."""
+    from src.packs import Pack, ServerPart
+
+    takers = {"card": _CardTaker(cards), "note": _CardTaker(notes)}
+    deploy("cards", "notes", on_disk=[
+        Pack(name="cards", server=ServerPart(command_outbox=lambda: {"card": takers["card"]})),
+        Pack(name="notes", server=ServerPart(command_outbox=lambda: {"note": takers["note"]})),
+    ])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["prepare_fails", "store_fails", "swallows"])
+async def test_one_packs_failed_records_leave_the_others_stored_and_streamed(deploy, failure):
+    """Each part is prepared on its own and stored in a savepoint of its own:
+    one whose prepare raises, whose store raises, or whose store returns
+    with the transaction failed is reported unsaved and streams nothing,
+    and the other pack's records are stored and streamed with the end."""
+    seen: list = []
+    _deploy_two(deploy, _Cards(seen, **{failure: True}), _Cards(seen, name="notes"))
+    with _Harness(_computer(), {"bg-00000000000a": _state(exit_code=0)}) as h:
+        h.store = True
+        h.outbox = Outbox(('{"kind":"card"}', '{"kind":"note"}'))
+        assert await _pass(h, [_row("bg-00000000000a")]) == 1
+    assert h.ended["outbox_report"] == "Cards NOT stored.\n\nNotes stored."
+    assert seen == ["notes"]
+
+
+@pytest.mark.asyncio
+async def test_a_packs_stream_that_raises_after_the_commit_costs_its_own_stream_alone(deploy):
+    """The end has committed by the time anything streams: one pack's emit
+    that raises neither fails the settle nor holds back the next pack's."""
+    seen: list = []
+    _deploy_two(deploy, _Cards(seen, emit_fails=True), _Cards(seen, name="notes"))
+    with _Harness(_computer(), {"bg-00000000000a": _state(exit_code=0)}) as h:
+        h.store = True
+        h.outbox = Outbox(('{"kind":"card"}', '{"kind":"note"}'))
+        assert await _pass(h, [_row("bg-00000000000a")]) == 1
+    assert h.ended["outbox_report"] == "Cards stored.\n\nNotes stored."
+    assert seen == ["notes"]
+    h.calls.discard.assert_called_once()
+
+
+@finance
+@pytest.mark.asyncio
+async def test_a_pack_whose_prepare_raises_costs_only_its_own_records(deploy, writer):
+    """One pack's prepare that keeps raising cannot hold the command's end:
+    its records are reported unsaved, and finance's layers are stored and
+    streamed with the end."""
+    from src.packs import Pack, ServerPart, available_packs
+
+    seen: list = []
+    taker = _CardTaker(_Cards(seen, prepare_fails=True))
+    deploy("finance", "cards", on_disk=[
+        available_packs()["finance"],
+        Pack(name="cards", server=ServerPart(command_outbox=lambda: {"card": taker})),
+    ])
+    with _Harness(_computer(), {"bg-00000000000a": _state(exit_code=0)}) as h, patch(
+        "src.packs.finance.database.chart_annotation.insert_layers",
+        new=AsyncMock(),
+    ):
+        writer.side_effect = lambda _: h.calls.event()
+        h.store = True
+        h.outbox = Outbox(('{"kind":"card"}', _typed_layer_line()))
+        assert await _pass(h, [_row("bg-00000000000a")]) == 1
+    assert h.ended["outbox_report"].startswith("Cards NOT stored.\n\nPublished chart layer ")
+    assert [e["layer_id"] for e in h.ended["outbox_layers"]]
+    assert seen == []
+    assert "event" in h.order()
+
+
+@finance
+@pytest.mark.asyncio
+async def test_a_pack_whose_store_fails_costs_only_its_own_records(deploy, writer):
+    """Each part stores in a savepoint of its own: one whose store fails is
+    reported unsaved and streams nothing, and finance's layers beside it are
+    stored, kept for the caption and streamed."""
+    from src.packs import Pack, ServerPart, available_packs
+
+    seen: list = []
+    taker = _CardTaker(_Cards(seen, store_fails=True))
+    deploy("finance", "cards", on_disk=[
+        available_packs()["finance"],
+        Pack(name="cards", server=ServerPart(command_outbox=lambda: {"card": taker})),
+    ])
+    with _Harness(_computer(), {"bg-00000000000a": _state(exit_code=0)}) as h, patch(
+        "src.packs.finance.database.chart_annotation.insert_layers", new=AsyncMock(),
+    ) as insert:
+        writer.side_effect = lambda _: h.calls.event()
+        h.store = True
+        h.outbox = Outbox((_typed_layer_line(), '{"kind":"card"}'))
+        assert await _pass(h, [_row("bg-00000000000a")]) == 1
+    insert.assert_awaited_once()
+    assert h.ended["outbox_report"].startswith("Published chart layer ")
+    assert h.ended["outbox_report"].endswith("\n\nCards NOT stored.")
+    assert [e["layer_id"] for e in h.ended["outbox_layers"]]
+    assert seen == [] and "event" in h.order()
 
 
 @finance
@@ -406,7 +695,7 @@ async def test_a_settle_that_loses_its_finalize_stores_and_streams_nothing(write
         h.finalize_wins = False
         h.outbox = Outbox((_layer_line(),))
         await _pass(h, [row])
-    assert h.calls.finalize.call_args.kwargs["outbox"].command_outbox.rows
+    assert h.calls.finalize.call_args.kwargs["outbox"].parts[0].command_outbox.rows
     writer.assert_not_called()
 
 
@@ -435,11 +724,11 @@ async def test_staging_is_total_so_a_broken_outbox_still_ends_the_command(writer
         h.outbox = Outbox(('{"id":"x"}',))
         assert await _pass(h, [row]) == 1
     outbox = h.calls.finalize.call_args.kwargs["outbox"]
-    assert outbox.report == (
+    assert h.ended["outbox_report"] == (
         "Chart layers NOT published: they could not be processed. "
         "Publish them again in a moment."
     )
-    assert not outbox.command_outbox.rows and outbox.entries is None
+    assert not outbox.parts[0].command_outbox.rows and h.ended["outbox_layers"] is None
     writer.assert_not_called()
 
 

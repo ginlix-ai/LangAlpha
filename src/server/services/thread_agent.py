@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from harness.agent.transcript import BorrowedFiles
     from harness.config.agent import Admitted, AgentConfig
     from harness.core.claude_code_clis import CliQueue
-    from harness.core.sandbox.sandbox import Sandbox
+    from harness.core.sandbox import Sandbox
     from src.server.services.computer_manager._types import WorkspaceToolView
     from src.server.services.egress.direct_tools import DirectMCPBinding
     from src.server.services.forks.model import ForkLineage

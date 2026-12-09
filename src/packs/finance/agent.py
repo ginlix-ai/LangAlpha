@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
     from harness.agent.parts import (
         DirectToolBuild,
+        JobOutbox,
         PlacedSkill,
         ProfilePart,
         PromptBuild,
@@ -120,7 +121,7 @@ def _forwarded_artifacts() -> Mapping[str, tuple[str, ...]]:
     return {"chart_layer": CHART_LAYER_FORWARDED_KEYS}
 
 
-async def _job_outbox(outbox: Outbox, workspace_id: str | None) -> OutboxPublished:
+async def _publish_layers(outbox: Outbox, workspace_id: str | None) -> OutboxPublished:
     """The chart layers a job's code drew, stored and streamed."""
     # Lazy: a build with no server behind it, and every run that published
     # nothing, never loads the store.
@@ -131,6 +132,13 @@ async def _job_outbox(outbox: Outbox, workspace_id: str | None) -> OutboxPublish
         text=published.text,
         artifact={"chart_layers": published.layers} if published.layers else {},
     )
+
+
+def _job_outbox() -> Mapping[str, JobOutbox]:
+    """The layers ``chartkit``'s ``Chart.publish`` writes."""
+    from chartkit.protocol import OUTBOX_KIND
+
+    return {OUTBOX_KIND: _publish_layers}
 
 
 def _direct_tool_guards(build: DirectToolBuild) -> tuple[Any, ...]:

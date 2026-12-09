@@ -20,23 +20,26 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
+from types import MappingProxyType
 from typing import Any
 
 import structlog
 
 from harness.agent.host import host
 from harness.agent.limits import pending_read, read_a_running_thread
-from harness.agent.parts import AgentPart, JobOutbox, OutboxPublished
+from harness.agent.parts import AgentPart, JobOutbox, OutboxPublished, merge_by_part
 from harness.agent.parts import installed as installed_parts
 from harness.agent.tools.command_shelf import Aside, CommandShelf, current_shelf, unfollow
 from harness.agent.tools.command_wake import Wake
 from harness.agent.tools.waiting import is_waiting
 from harness.agent.tools.utils import mark_sandbox_failed, note_sandbox_exit
+from harness.core.sandbox.jobs.outbox_routes import TakeFailed, take_routes, well_formed
 from harness.core.sandbox.jobs.protocol import Outbox
 from harness.core.sandbox.jobs.runner import (
     Arrival,
@@ -268,7 +271,7 @@ async def _published(result: Result, outbox: Outbox, call: CommandCall) -> Resul
     """``result`` with what an ended job published to its outbox."""
     if not outbox:
         return result
-    published = await _publish(outbox, call)
+    published = await take_job_outbox(outbox, call)
     content, artifact = result
     if published.artifact:
         artifact = {**artifact, **published.artifact}
@@ -277,30 +280,59 @@ async def _published(result: Result, outbox: Outbox, call: CommandCall) -> Resul
     return content, artifact
 
 
-async def _publish(outbox: Outbox, call: CommandCall) -> OutboxPublished:
-    """Store and stream what a job published, for the workspace it ran for."""
-    take = job_outbox()
-    if take is None:
-        return OutboxPublished()
-    workspace_id = ((call.config or {}).get("configurable") or {}).get("workspace_id")
-    return await take(outbox, str(workspace_id) if workspace_id else None)
+async def take_job_outbox(outbox: Outbox, call: CommandCall) -> OutboxPublished:
+    """What an ended job's outbox comes to, for the workspace it ran for: each
+    kind's lines handed to the installed part that takes them, in turn, and
+    their results joined (``AgentPart.job_outbox``)."""
+    workspace = ((call.config or {}).get("configurable") or {}).get("workspace_id")
+    workspace_id = str(workspace) if workspace else None
+    taken, notes = await take_routes(
+        outbox, job_outbox_takers(), lambda take, lines: take(lines, workspace_id)
+    )
+    texts: list[str] = []
+    artifact: dict[str, Any] = {}
+    for route, published in taken:
+        if isinstance(published, TakeFailed):
+            texts.append(published.note)
+            continue
+        if published.text:
+            texts.append(published.text)
+        for key, value in published.artifact.items():
+            if key in artifact:
+                logger.error("job_outbox.artifact_key_taken", key=key, kinds=route.kinds)
+                continue
+            artifact[key] = value
+    texts.extend(notes)
+    return OutboxPublished(text=well_formed("\n\n".join(texts)), artifact=artifact)
 
 
-def job_outbox() -> JobOutbox | None:
-    """What takes an ended job's outbox among the installed parts, or None."""
-    return _outbox_taker(installed_parts())
+def job_outbox_takers() -> Mapping[str, JobOutbox]:
+    """What takes each kind of outbox line among the installed parts; a kind
+    two of them take is refused."""
+    return _takers(installed_parts())
 
 
 @lru_cache(maxsize=8)
-def _outbox_taker(parts: tuple[AgentPart, ...]) -> JobOutbox | None:
-    takers = [part for part in parts if part.job_outbox is not None]
-    if len(takers) > 1:
-        raise ValueError(
-            "the agent parts "
-            + " and ".join(repr(part.name) for part in takers)
-            + " both take a job's outbox, whose lines carry no type to route them by"
+def _takers(parts: tuple[AgentPart, ...]) -> Mapping[str, JobOutbox]:
+    return MappingProxyType(
+        merge_by_part(
+            "job outbox kind",
+            ((part.name, _kinds_of(part)) for part in parts if part.job_outbox is not None),
         )
-    return takers[0].job_outbox if takers else None
+    )
+
+
+def _kinds_of(part: AgentPart) -> Mapping[str, JobOutbox]:
+    """``part.job_outbox()``, refused in so many words when the part still
+    gives the one taker of every line that contract 1 had it give."""
+    make = part.job_outbox
+    kinds = None if inspect.iscoroutinefunction(make) else make()
+    if not isinstance(kinds, Mapping):
+        raise ValueError(
+            f"the agent part {part.name!r} gives job_outbox as one taker; it now returns "
+            "{kind: taker} (contract 2, src/packs/UPGRADING.md)"
+        )
+    return kinds
 
 
 def _marking_running_reads(render: Render) -> Render:
@@ -544,7 +576,7 @@ async def _close_aside(aside: Aside) -> None:
         # A stop reaps nothing, so an ended one's log stays too.
         stopped = await asyncio.shield(aside.backend.stop_job_with_trace(aside.running))
         if stopped.outbox:
-            await _publish(stopped.outbox, aside.call)
+            await take_job_outbox(stopped.outbox, aside.call)
     except asyncio.CancelledError:
         raise
     except Exception as e:  # noqa: BLE001 - a later launch prunes its state
