@@ -44,10 +44,16 @@ from harness.core.sandbox.livefs_runtime.protocol import (
     MountError,
     etag_version,
 )
+from tests.unit import roomy_disk
 from tests.unit.restored_overlay import archive, refuse_here
 
 NOTES = "user/memory/notes.md"
 PREFS = "user/profile/prefs.json"
+
+
+@pytest.fixture(autouse=True)
+def _roomy_disk(monkeypatch):
+    roomy_disk.pin(monkeypatch)
 
 
 def _error(code: str) -> bytes:
