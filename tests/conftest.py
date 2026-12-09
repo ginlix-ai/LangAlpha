@@ -27,6 +27,90 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from httpx import ASGITransport, AsyncClient
 
+def _selects_live_tiers(markexpr: str, paths: list[str], cwd) -> bool:
+    """Whether a run may reach the integration, regression or Yahoo tiers, which
+    use the keys, URLs and proxy of the developer's own environment: the marker
+    expression pytest applies lets a test marked ``integration`` or
+    ``regression`` through, or a path is under ``tests/integration`` or
+    ``tests/regression``. In doubt it says live: a live test on the scrubbed
+    environment skips quietly for want of its keys, where a unit test handed a
+    .env fails loudly."""
+    import itertools
+    import re
+    from pathlib import Path
+
+    from _pytest.mark.expression import Expression
+
+    if not markexpr.strip():
+        return True  # no filter: every tier runs
+    try:
+        compiled = Expression.compile(markexpr)
+    except Exception:
+        return True
+    names = sorted(set(re.findall(r"[A-Za-z_][\w.]*", markexpr)) - {"and", "or", "not"} | {"integration", "regression"})
+    if len(names) > 12:
+        return True
+    for values in itertools.product((False, True), repeat=len(names)):
+        marks = dict(zip(names, values))
+        if (marks["integration"] or marks["regression"]) and compiled.evaluate(lambda ident, /, **_: marks.get(ident, False)):
+            return True
+    tests = Path(__file__).resolve().parent
+    live_roots = (tests / "integration", tests / "regression")
+    for given in paths:
+        path = (Path(cwd) / given.split("::")[0]).resolve()
+        if any(r == path or r in path.parents for r in live_roots):
+            return True
+    return False
+
+
+def _run_selects_live_tiers() -> bool:
+    """``_selects_live_tiers`` for this run, read from pytest's own parse of its
+    arguments (``addopts``, ``PYTEST_ADDOPTS``, ``-o``, ``-c``, ``@file`` and
+    clustered flags included), found on the stack that is importing this file.
+    Outside pytest, live."""
+    import sys
+
+    from _pytest.config import Config
+
+    frame = sys._getframe()
+    while frame is not None:
+        for value in frame.f_locals.values():
+            ns = getattr(value, "known_args_namespace", None) if isinstance(value, Config) else None
+            if ns is not None:
+                return _selects_live_tiers(ns.markexpr or "", list(ns.file_or_dir or ()), value.invocation_params.dir)
+        frame = frame.f_back
+    return True
+
+
+# Unit tests run on the environment CI runs on, decided here, before any
+# ``src`` import; a run that may reach a live tier keeps the developer's
+# environment. The controller decides and its xdist workers, whose arguments
+# are not the run's, inherit what it decided. LANGALPHA_TEST_LIVE=1 or 0 set
+# beforehand decides instead.
+_live = os.environ.get("LANGALPHA_TEST_LIVE")
+if _live not in ("0", "1"):
+    _live = "1" if _run_selects_live_tiers() else "0"
+    os.environ["LANGALPHA_TEST_LIVE"] = _live
+
+if _live == "0":
+    # ``src.config`` calls ``load_dotenv()``, which read a developer's .env into
+    # every test: its provider keys, base URLs and service tokens flipped the
+    # catalog request lock, the route refusals and whatever else reads one, so a
+    # suite green in CI (which has no .env) went red on any checkout with one.
+    os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+    # Endpoint overrides the SDKs fall back to (``src/llms/endpoints.py``), and
+    # proxies, which an agent's sandbox sets to route its own traffic: the
+    # Claude Code CLI and httpx follow them, so the CLI tests' calls to their
+    # fake API on localhost went to the proxy and were refused.
+    for _override in (
+        "ANTHROPIC_API_URL",
+        "OPENAI_BASE_URL",
+        "OPENAI_API_BASE",
+        *(f"{scheme}_proxy" for scheme in ("http", "https", "all")),
+        *(f"{scheme}_PROXY" for scheme in ("HTTP", "HTTPS", "ALL")),
+    ):
+        os.environ.pop(_override, None)
+
 # Runs before any ``src`` import: ``src.config`` calls ``load_dotenv()``, which
 # would otherwise pull ``LANGSMITH_TRACING=true`` from a developer's .env and
 # bill every test run as a trace. ``load_dotenv`` never overrides a var that is
