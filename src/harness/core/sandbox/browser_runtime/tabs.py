@@ -17,6 +17,8 @@ it picks. A headed browser paints only the tabs it shows, so the stream would
 stay on a picture that no longer changes, and every command, a person's
 navigation as much as the agent's, would act on a tab no one sees. What Chrome
 shows is what the person sees, so the read moves the engine there (``align``).
+The desktop app's tabs all paint, but the app draws only the one it shows, so
+there the engine follows the app's front tab, which its gate names.
 """
 
 from __future__ import annotations
@@ -30,8 +32,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from . import care, hold, launch
-from .devtools import DevTools, DevToolsError, page_id
+from . import care, desktop_host, hold, launch
+from .devtools import DevTools, DevToolsError, in_page, page_id
 from .host import Host
 from .protocol import locked, state_file, valid_tab, write_state
 
@@ -205,18 +207,18 @@ def _note_shown(target: str | None, open_pages: Iterable[str] | None) -> dict[st
     return times
 
 
-def make_room(address: str, here: str | None) -> None:
+def make_room(address: str, here: str | None) -> int:
     """Close the tabs past ``MAX_TABS`` shown least lately, *here* being the
-    tab shown. Runs as tabs open or close, between the agent's commands, so
-    none loses its tab mid-command."""
+    tab shown; how many closed. Runs as tabs open or close, between the agent's
+    commands, so none loses its tab mid-command."""
     global _closed_for_room
     open_pages = pages(address)
     if not open_pages:
-        return
+        return 0
     last_shown = _note_shown(here, open_pages)
-    for target in to_close(open_pages, here, last_shown, MAX_TABS):
-        if close(address, target):
-            _closed_for_room += 1
+    closed = sum(close(address, target) for target in to_close(open_pages, here, last_shown, MAX_TABS))
+    _closed_for_room += closed
+    return closed
 
 
 def to_close(
@@ -257,8 +259,10 @@ def _read_tabs() -> bool | None:
                 return None
             if aligned is None:
                 return None
-            if address is not None:
-                make_room(address, aligned.shown)
+            closed = make_room(address, aligned.shown) if address is not None else 0
+            # The desktop app's own view watches no stream, which says it.
+            if closed and record.attach:
+                desktop_host.note_closed_for_room(record.attach, closed)
             return True
     except OSError:
         return False
@@ -290,7 +294,7 @@ def align(
     elif address is None or not tabs:
         return Aligned(active)
     else:
-        shown = shown_tab(address, list(tabs), active)
+        shown = shown_by(record, address, list(tabs), active)
         if not shows_tabs_apart(record):
             return Aligned(shown)
     if shown is not None and shown != active:
@@ -300,10 +304,20 @@ def align(
 
 
 def shows_tabs_apart(record: launch.Launch) -> bool:
-    """Whether *record*'s browser paints only the tabs Chrome shows: one drawn on
-    a screen (``display``, ``window``), but not the desktop app's (``attach``),
-    which shows the tab it picks."""
-    return bool(record.display or record.window) and not record.attach
+    """Whether the person sees *record*'s browser's own front tab rather than
+    the engine's: one drawn on a screen (``display``, ``window``), which
+    paints only the tabs Chrome shows, or the desktop app's (``attach``),
+    which draws only the tab it shows."""
+    return bool(record.display or record.window or record.attach)
+
+
+def shown_by(record: launch.Launch, address: str, targets: list[str], active: str | None) -> str | None:
+    """Which of *targets* the person sees (``shown_tab``); in the desktop app,
+    the tab it shows, which its gate names."""
+    if record.attach:
+        front = desktop_host.front_tab(address)
+        return front if front in targets else None
+    return shown_tab(address, targets, active)
 
 
 def engine_tabs(printed: str) -> dict[str, tuple[str, bool]] | None:
@@ -338,12 +352,10 @@ def look(address: str, target: str) -> tuple[bool, bool] | None:
     """Whether Chrome shows *target*'s page and has focus on its window, asked
     of the page over the browser's DevTools at *address*; None when it does not
     answer in time."""
-    page = _page_address(address, target)
-    if page is None:
+    if not valid_tab(target):
         return None
     try:
-        with DevTools(page, _LOOK_S) as devtools:
-            answer = devtools.call("Runtime.evaluate", {"expression": _SHOWN, "returnByValue": True})
+        answer = in_page(address, target, "Runtime.evaluate", _LOOK_S, {"expression": _SHOWN, "returnByValue": True})
     except (OSError, DevToolsError, ValueError):
         return None
     result = answer.get("result")
@@ -362,11 +374,6 @@ def look(address: str, target: str) -> tuple[bool, bool] | None:
 
 # How long Chrome has to answer one of these.
 _TAB_S = 3.0
-
-
-def _page_address(address: str, target: str) -> str | None:
-    """Where *target*'s page takes DevTools connections, by the browser's *address*."""
-    return urlsplit(address)._replace(path=f"/devtools/page/{target}").geturl() if valid_tab(target) else None
 
 
 def pages(address: str) -> dict[str, dict[str, object]] | None:
@@ -411,13 +418,14 @@ class WayBack:
     opener: str
 
 
-def way_back(address: str, engine_on: str | None) -> WayBack | None:
-    """Where Back on the tab shown goes instead of back in it, or None
-    (``opener_to_return_to``). Read from Chrome, since the engine may not list
-    a tab a page has just opened; *engine_on*, the engine's tab, tells which
-    where Chrome says every tab is shown, as headless Chrome does."""
+def way_back(record: launch.Launch, address: str, engine_on: str | None) -> WayBack | None:
+    """Where Back on the tab shown in *record*'s browser goes instead of back
+    in it, or None (``opener_to_return_to``). Read from the browser, since the
+    engine may not list a tab a page has just opened; *engine_on*, the
+    engine's tab, tells which where Chrome says every tab is shown, as
+    headless Chrome does."""
     open_pages = pages(address)
-    here = shown_tab(address, list(open_pages), engine_on) if open_pages else None
+    here = shown_by(record, address, list(open_pages), engine_on) if open_pages else None
     opener = opener_to_return_to(address, here, open_pages) if here and open_pages else None
     return WayBack(here, opener) if here and opener else None
 
@@ -440,12 +448,10 @@ def opener_to_return_to(address: str, target: str, open_pages: dict[str, dict[st
     same page again, so Back seemed to do nothing; it closes the tab and shows
     the results it came from, as Chrome on a phone does."""
     opener = open_pages.get(target, {}).get("openerId")
-    page = _page_address(address, target)
-    if not isinstance(opener, str) or opener not in open_pages or page is None:
+    if not isinstance(opener, str) or opener not in open_pages or not valid_tab(target):
         return None
     try:
-        with DevTools(page, _TAB_S) as devtools:
-            history = devtools.call("Page.getNavigationHistory")
+        history = in_page(address, target, "Page.getNavigationHistory", _TAB_S)
         index, entries = int(history["currentIndex"]), history["entries"]
         before = [str(entry["url"]) for entry in entries[:index]]
         here = str(entries[index]["url"])

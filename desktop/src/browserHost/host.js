@@ -49,6 +49,9 @@ function createHost({ electron: e = electron, profile, describePage = (page) => 
   let activeId = null
   let park = null
   let size = { ...DEFAULT_SIZE }
+  // How many tabs the computer's runtime closed to make room, for as long as
+  // this app runs: the person's view tells them of each rise.
+  let closedForRoom = 0
   // A download in any tab, for the gate to report as Chrome would.
   profile.on?.('download', (method, params) => host.emit('download', method, params))
 
@@ -110,7 +113,12 @@ function createHost({ electron: e = electron, profile, describePage = (page) => 
   // --- what the tabs show
 
   const describe = (tab) => ({
-    id: tab.id, url: tab.wc.getURL() || '', title: tab.wc.getTitle() || '', active: tab.id === activeId,
+    id: tab.id,
+    url: tab.wc.getURL() || '',
+    title: tab.wc.getTitle() || '',
+    active: tab.id === activeId,
+    loading: Boolean(tab.wc.isLoading?.()),
+    ...(tab.openerId ? { openerId: tab.openerId } : {}),
   })
 
   const active = () => (activeId ? tabs.get(activeId) || null : null)
@@ -123,6 +131,7 @@ function createHost({ electron: e = electron, profile, describePage = (page) => 
       canGoBack: Boolean(tab && tab.wc.navigationHistory?.canGoBack()),
       canGoForward: Boolean(tab && tab.wc.navigationHistory?.canGoForward()),
       tabs: [...tabs.values()].map(describe),
+      closedForRoom,
     })
   }
 
@@ -247,17 +256,21 @@ function createHost({ electron: e = electron, profile, describePage = (page) => 
         // opener's session, so the default one, the app's own, would be taken.
         const guest = options.webContents
         const webPreferences = guest ? options.webPreferences : { ...options.webPreferences, session: opener.session }
-        const tab = register(new e.WebContentsView({ webContents: guest, webPreferences }), { background })
+        const tab = register(new e.WebContentsView({ webContents: guest, webPreferences }), { background, opener })
         if (!guest) tab.wc.loadURL(details.url, details.referrer ? { httpReferrer: details.referrer } : undefined).catch(() => {})
         return tab.wc
       },
     }
   }
 
-  function register(view, { background = false } = {}) {
+  function register(view, { background = false, opener = null } = {}) {
     const wc = view.webContents
     const id = (typeof wc.getOrCreateDevToolsTargetId === 'function' && wc.getOrCreateDevToolsTargetId()) || crypto.randomUUID()
-    const tab = { id, view, wc, parent: null, last: { url: wc.getURL() || '', title: wc.getTitle() || '' }, inputBusy: 0, inputUntil: 0, keysBusy: 0 }
+    // The tab whose page opened this one, kept after it closes, as Chrome keeps it.
+    const openerId = opener ? [...tabs.values()].find((t) => t.wc === opener)?.id : undefined
+    const tab = {
+      id, view, wc, openerId, parent: null, last: { url: wc.getURL() || '', title: wc.getTitle() || '' }, inputBusy: 0, inputUntil: 0, keysBusy: 0,
+    }
     tabs.set(id, tab)
     view.setBackgroundColor?.('#ffffff')
     parkTab(tab)
@@ -331,6 +344,10 @@ function createHost({ electron: e = electron, profile, describePage = (page) => 
     },
     /** Erasing the kept sign-ins closes the tabs first, so no page keeps them in memory and writes them back. */
     eraseSignins: () => whileClosed(() => profile.eraseSignins()),
+    noteClosedForRoom(count) {
+      closedForRoom += count
+      notify()
+    },
     agentInput(id, busy, method) {
       const tab = tabs.get(id)
       if (!tab) return

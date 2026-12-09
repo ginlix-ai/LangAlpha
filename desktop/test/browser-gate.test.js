@@ -46,10 +46,11 @@ function fakeHost() {
   host.inputs = []
   host.cookieCalls = []
   host.downloadBehaviors = []
-  host.add = (url = 'about:blank') => {
+  host.closedForRoom = 0
+  host.add = (url = 'about:blank', openerId = undefined) => {
     n += 1
     const id = `T${n}`
-    tabs.set(id, { id, url, title: `tab ${n}`, active: false, dbg: new FakeDebugger() })
+    tabs.set(id, { id, url, title: `tab ${n}`, active: false, openerId, dbg: new FakeDebugger() })
     host.emit('tab-created', id)
     return id
   }
@@ -57,7 +58,7 @@ function fakeHost() {
     tabs.delete(id)
     host.emit('tab-destroyed', id)
   }
-  const info = (t) => ({ id: t.id, url: t.url, title: t.title, active: t.active })
+  const info = (t) => ({ id: t.id, url: t.url, title: t.title, active: t.active, openerId: t.openerId })
   Object.assign(host, {
     version: () => ({ product: 'Chrome/140.0.0.0', userAgent: 'UA', jsVersion: '14.0' }),
     tabs: () => [...tabs.values()].map(info),
@@ -84,6 +85,7 @@ function fakeHost() {
     setChoices: async (c) => { host.choices.push(c) },
     eraseSignins: async () => {},
     agentInput: (id, busy, method) => host.inputs.push([id, busy, method]),
+    noteClosedForRoom: (count) => { host.closedForRoom += count },
     dbgOf: (id) => tabs.get(id).dbg,
   })
   return host
@@ -285,10 +287,35 @@ describe('the browser gate', () => {
     assert.equal((await c.send('Target.createBrowserContext')).error.message, 'Not supported')
     assert.equal((await c.send('Network.enable')).error.code, -32601)
     assert.deepEqual((await c.send('LangAlpha.status')).result,
-      { version: 1, pid: 4242, tabs: [{ targetId: a, url: 'https://a.example/', title: 'tab 1', active: false }] })
+      { version: 2, pid: 4242, tabs: [{ targetId: a, url: 'https://a.example/', title: 'tab 1', active: false }] })
     await c.send('LangAlpha.setChoices', { signins: true, revision: 7 })
     assert.deepEqual(host.choices, [{ signins: true, revision: 7 }])
     assert.deepEqual((await c.send('Storage.getCookies')).result, { cookies: [{ name: 'a', value: '1' }] })
+    await c.close()
+  })
+
+  test("the tab the engine brings to the front is the one the app shows, and a tab names its opener", async () => {
+    const a = host.add('https://a.example/')
+    const b = host.add('https://b.example/', a)
+    host.activateTab(a)
+    const c = await client(url)
+    const infos = (await c.send('Target.getTargets')).result.targetInfos
+    assert.equal(infos.find((i) => i.targetId === b).openerId, a)
+    assert.equal('openerId' in infos.find((i) => i.targetId === a), false)
+    const { result: { sessionId } } = await c.send('Target.attachToTarget', { targetId: b, flatten: true })
+    assert.deepEqual((await c.send('Page.bringToFront', {}, sessionId)).result, {})
+    assert.equal(host.tab(b).active, true)
+    // Answered by the gate: the tab's own debugger would only focus it where it is parked.
+    assert.equal(host.dbgOf(b).sent.some((m) => m.method === 'Page.bringToFront'), false)
+    await c.close()
+  })
+
+  test('hears how many tabs the runtime closed to make room', async () => {
+    const c = await client(url)
+    await c.send('LangAlpha.noteClosedForRoom', { count: 2 })
+    assert.equal(host.closedForRoom, 2)
+    assert.equal((await c.send('LangAlpha.noteClosedForRoom', { count: 0 })).error.code, -32602)
+    assert.equal(host.closedForRoom, 2)
     await c.close()
   })
 

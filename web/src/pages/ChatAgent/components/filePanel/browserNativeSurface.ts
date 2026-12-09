@@ -1,6 +1,6 @@
 import type { BrowserPage, NativeBrowserHost } from '@/lib/desktop';
 import { holdArea, isOverlaid, onOverlaid } from '@/lib/overlayLayer';
-import type { BrowserInput } from './browserProtocol';
+import type { BrowserInput, BrowserTab } from './browserProtocol';
 import type { BrowserServer } from './browserStream';
 import type { PageSurface, SurfaceOwner } from './browserSurface';
 
@@ -198,7 +198,7 @@ export class NativeSurface implements PageSurface {
     if (page.tabs.length === 0) {
       // No address is left to show, and the browser closed with its last tab,
       // which the agent or the app did: the server says what is open now.
-      this.owner.update({ pageUrl: null, native: NO_SIGNIN });
+      this.owner.update({ pageUrl: null, native: NO_SIGNIN, tabs: [] });
       if (this.hadTabs) {
         this.hadTabs = false;
         this.owner.lost();
@@ -210,7 +210,14 @@ export class NativeSurface implements PageSurface {
     if (!this.hadTabs) this.reput?.();
     this.hadTabs = true;
     const active = page.tabs.find((tab) => tab.active) ?? page.tabs[0];
-    this.owner.update({ pageUrl: page.url ?? active.url ?? null, native: this.signinOf(page) });
+    // The row of tabs reads the app's tabs as the stream's viewers read the
+    // engine's: the app pushes each change, where the engine names its tabs
+    // only after a command.
+    const tabs: BrowserTab[] = page.tabs.map((tab) => ({
+      id: tab.id, url: tab.url, title: tab.title ?? '', active: tab.active, loading: tab.loading === true,
+    }));
+    const counted = typeof page.closedForRoom === 'number' ? { closedForRoom: page.closedForRoom } : {};
+    this.owner.update({ pageUrl: page.url ?? active.url ?? null, native: this.signinOf(page), tabs, ...counted });
   }
 
   /** The sign-in the page asks for, the same object while it is unchanged. */

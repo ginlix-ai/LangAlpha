@@ -27,6 +27,7 @@ from harness.core.sandbox.browser_runtime import (
     choices,
     daemon,
     desktop_host,
+    devtools,
     fit,
     gate,
     hold,
@@ -3615,19 +3616,35 @@ def test_the_engine_stays_on_a_tab_chrome_shows(monkeypatch):
     assert pick("T4") is None
 
 
-@pytest.mark.parametrize(
-    "record",
-    [_STANDARD, dataclasses.replace(_HEADED, attach="http://127.0.0.1:47001")],
-    ids=["headless", "desktop-app"],
-)
-def test_a_browser_that_paints_every_tab_or_picks_its_own_only_has_its_tabs_read(monkeypatch, record):
+def test_a_browser_that_paints_every_tab_only_has_its_tabs_read(monkeypatch):
     """Its engine stays where it is, whatever the tabs say; a headless Chrome
     says every tab is shown, so the engine's is the one the person sees."""
     ran = _engine_lists(monkeypatch, "T2", "T1", "T2")
     monkeypatch.setattr(tabs, "look", lambda address, target: (True, True))
-    assert tabs.align(record, host.current(), _DEVTOOLS, 1) == tabs.Aligned("T2")
+    assert tabs.align(_STANDARD, host.current(), _DEVTOOLS, 1) == tabs.Aligned("T2")
     assert ran == [tabs._TAB_LIST]
-    assert not tabs.shows_tabs_apart(record)
+    assert not tabs.shows_tabs_apart(_STANDARD)
+
+
+_IN_APP = Launch("", "standard", attach=_DEVTOOLS)
+
+
+def test_the_engine_follows_the_tab_the_desktop_app_shows(monkeypatch):
+    """Every tab of the app's paints, so no page can say it is the one shown;
+    the app draws only its front tab, which its gate names. An app too old to
+    show the tab the engine brings to the front names none, and the engine
+    stays where the agent put it."""
+    ran = _engine_lists(monkeypatch, "T2", "T1", "T2")
+    monkeypatch.setattr(tabs, "look", lambda address, target: pytest.fail("a page asked"))
+    front: dict[str, str | None] = {"tab": "T1"}
+    monkeypatch.setattr(desktop_host, "front_tab", lambda url: front["tab"])
+    assert tabs.shows_tabs_apart(_IN_APP)
+    assert tabs.align(_IN_APP, host.current(), _DEVTOOLS, 1) == tabs.Aligned("T1")
+    assert ran == [tabs._TAB_LIST, ("tab", "t1")]
+    ran.clear()
+    front["tab"] = None
+    assert tabs.align(_IN_APP, host.current(), _DEVTOOLS, 1) == tabs.Aligned(None)
+    assert ran == [tabs._TAB_LIST]
 
 
 @pytest.mark.parametrize("record", [_STANDARD, _HEADED], ids=["headless", "headed"])
@@ -3716,7 +3733,7 @@ def test_tabs_past_the_limit_close_the_ones_the_person_saw_least_lately(state, m
 
 
 def test_a_tab_with_no_opener_open_goes_back_as_usual(monkeypatch):
-    monkeypatch.setattr(tabs, "DevTools", lambda *a: pytest.fail("history read"))
+    monkeypatch.setattr(tabs, "in_page", lambda *a, **kw: pytest.fail("history read"))
     open_pages = {"R": {"targetId": "R", "openerId": "B"}}
     assert tabs.opener_to_return_to(_DEVTOOLS, "R", open_pages) is None
     assert tabs.opener_to_return_to(_DEVTOOLS, "R", {"R": {"targetId": "R"}}) is None
@@ -3801,11 +3818,38 @@ def test_back_reads_the_tab_shown_from_chrome_and_the_engine_where_chrome_shows_
     monkeypatch.setattr(tabs, "pages", lambda address: {"B": {}, "R": {"openerId": "B"}})
     monkeypatch.setattr(tabs, "opener_to_return_to", lambda address, target, pages: "B" if target == "R" else None)
     monkeypatch.setattr(tabs, "look", lambda address, target: (True, False))
-    assert tabs.way_back(_DEVTOOLS, "R") == tabs.WayBack("R", "B")
-    assert tabs.way_back(_DEVTOOLS, "B") is None
-    assert tabs.way_back(_DEVTOOLS, None) is None
+    assert tabs.way_back(_STANDARD, _DEVTOOLS, "R") == tabs.WayBack("R", "B")
+    assert tabs.way_back(_STANDARD, _DEVTOOLS, "B") is None
+    assert tabs.way_back(_STANDARD, _DEVTOOLS, None) is None
     monkeypatch.setattr(tabs, "look", lambda address, target: (target == "R", target == "R"))
-    assert tabs.way_back(_DEVTOOLS, None) == tabs.WayBack("R", "B")
+    assert tabs.way_back(_STANDARD, _DEVTOOLS, None) == tabs.WayBack("R", "B")
+    # The desktop app names the tab it shows, whatever the engine is on.
+    monkeypatch.setattr(desktop_host, "front_tab", lambda url: "R")
+    assert tabs.way_back(_IN_APP, _DEVTOOLS, "B") == tabs.WayBack("R", "B")
+
+
+def test_a_page_is_read_over_the_browser_s_own_address(monkeypatch):
+    """The desktop app's gate serves no page an address of its own, so a page
+    is read through a session on the browser's connection."""
+    sent: list[tuple[str, dict, str | None]] = []
+
+    class _Browser:
+        def __init__(self, url, timeout):
+            assert url == _DEVTOOLS
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+        def call(self, method, params=None, session=None):
+            sent.append((method, params or {}, session))
+            return {"sessionId": "S1"} if method == "Target.attachToTarget" else {"currentIndex": 0, "entries": [{"url": "u"}]}
+
+    monkeypatch.setattr(devtools, "DevTools", _Browser)
+    assert devtools.in_page(_DEVTOOLS, "R", "Page.getNavigationHistory", 1)["currentIndex"] == 0
+    assert sent == [("Target.attachToTarget", {"targetId": "R", "flatten": True}, None), ("Page.getNavigationHistory", {}, "S1")]
 
 
 def test_back_anywhere_else_goes_back_in_the_tab(chrome_tabs, engine_runs):
@@ -3896,6 +3940,9 @@ class _App:
         # The runs whose gates answer, each by its port and token.
         self.runs: set[tuple[int, str]] = set()
         self.probes = 0
+        # The gate's version, and the tab the app shows.
+        self.version = 2
+        self.front: str | None = None
 
     def up(self, token: str = _GATE_TOKEN, pid: int = _APP_PID, port: int = _GATE_PORT, beside: bool = False) -> str:
         """Record a run of the app, which replaces the last unless it runs
@@ -3947,6 +3994,9 @@ class _App:
                 app.calls.append((method, params))
                 if method == "Target.getTargets":
                     return {"targetInfos": list(app.tabs)}
+                if method == "LangAlpha.status":
+                    listed = [{"targetId": tab["targetId"], "active": tab["targetId"] == app.front} for tab in app.tabs]
+                    return {"version": app.version, "pid": _APP_PID, "tabs": listed}
                 if method == "Target.closeTarget":
                     target = params.get("targetId")
                     gone = target in app.closed_meanwhile
@@ -4103,6 +4153,29 @@ def test_a_run_beside_whose_record_won_still_serves_the_tabs_attached_to_it(desk
     # One that quit holds none.
     desktop.runs.discard((_GATE_PORT, _GATE_TOKEN))
     assert desktop_host.serves(url) is False
+
+
+def test_the_app_names_the_tab_it_shows_once_it_shows_the_one_the_engine_brings_forward(desktop):
+    url = desktop.up()
+    desktop.tabs = [{"targetId": "A", "type": "page"}, {"targetId": "B", "type": "page"}]
+    desktop.front = "B"
+    assert desktop_host.front_tab(url) == "B"
+    desktop.front = None
+    assert desktop_host.front_tab(url) is None
+    # An older app shows the tab it picks, and the engine is left where it is.
+    desktop.front, desktop.version = "B", 1
+    assert desktop_host.front_tab(url) is None
+    desktop.down()
+    assert desktop_host.front_tab(url) is None
+
+
+def test_the_app_hears_how_many_tabs_were_closed_to_make_room(desktop):
+    """Its own view of the tabs watches no stream, which tells everyone else."""
+    url = desktop.up()
+    desktop_host.note_closed_for_room(url, 2)
+    assert desktop.calls == [("LangAlpha.noteClosedForRoom", {"count": 2})]
+    desktop.down()
+    desktop_host.note_closed_for_room(url, 1)
 
 
 @pytest.mark.parametrize(

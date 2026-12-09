@@ -218,7 +218,7 @@ def navigate(holder: str, action: str, address: str = "") -> dict[str, object]:
             # for Back, the engine's tab, which is the one shown where Chrome
             # says every tab is.
             aligned = _align(launched, seen) if back or tabs.shows_tabs_apart(launched) else None
-            if back and (way := tabs.way_back(devtools, aligned.shown if aligned else None)) is not None:
+            if back and (way := tabs.way_back(launched, devtools, aligned.shown if aligned else None)) is not None:
                 # The opener shown first, so Chrome picks no other tab to show;
                 # a close that fails shows the tab Back found again, for the
                 # person to press it again there.

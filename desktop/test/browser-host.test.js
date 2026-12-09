@@ -564,7 +564,7 @@ describe('the tabs', () => {
     assert.equal(prefs.preload, undefined)
     assert.equal(isBrowserSession(prefs.session), true)
     assert.ok(!String(prefs.session.partition).startsWith('persist:'), 'sign-ins were kept before the choice said so')
-    assert.deepEqual(host.tabs(), [{ id, url: 'https://a.example/', title: '', active: true }])
+    assert.deepEqual(host.tabs(), [{ id, url: 'https://a.example/', title: '', active: true, loading: false }])
   })
 
   test('take a popup as a new tab, and close it as one', async () => {
@@ -596,6 +596,7 @@ describe('the tabs', () => {
     assert.equal(linked.getURL(), 'https://d.example/', 'a link opened in a new tab stayed blank')
     assert.equal(linked.session, openerView.webContents.session, "a link opened in a new tab left the tabs' session")
     assert.equal(host.tabs().find((t) => t.active).id, guest.devtoolsId, 'a link opened behind took the front')
+    assert.equal(host.tab(behind.devtoolsId).openerId, opener, 'a tab a link opened does not name its opener')
 
     guest.close()
     assert.deepEqual(destroyed, [guest.devtoolsId])
@@ -616,7 +617,7 @@ describe('the tabs', () => {
     await tick()
     assert.deepEqual(pages, [{
       url: 'https://example.com/', title: null, canGoBack: false, canGoForward: false,
-      tabs: [{ id, url: 'https://example.com/', title: '', active: true }], extra: 20,
+      tabs: [{ id, url: 'https://example.com/', title: '', active: true, loading: false }], closedForRoom: 0, extra: 20,
     }])
     assert.deepEqual(changed, [id])
     const wc = viewOf(id).webContents

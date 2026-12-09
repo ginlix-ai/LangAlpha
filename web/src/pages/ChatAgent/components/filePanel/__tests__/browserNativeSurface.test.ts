@@ -60,6 +60,30 @@ describe('the native page placed over the panel', () => {
     unplace();
   });
 
+  it("lists the app's tabs for the row of tabs, and how many the computer closed to make room", async () => {
+    const h = shown();
+    await h.settle();
+    h.push({
+      ...PAGE,
+      tabs: [
+        { id: 't-1', url: 'https://example.com/a', title: 'A', active: false, loading: false },
+        { id: 't-2', url: 'https://example.com/b', title: 'B', active: true, loading: true },
+      ],
+      closedForRoom: 2,
+    });
+    expect(h.session.getSnapshot().tabs).toEqual([
+      { id: 't-1', url: 'https://example.com/a', title: 'A', active: false, loading: false },
+      { id: 't-2', url: 'https://example.com/b', title: 'B', active: true, loading: true },
+    ]);
+    expect(h.session.getSnapshot().closedForRoom).toBe(2);
+    // A shell from before the row says no title, loading or count.
+    h.push(PAGE);
+    expect(h.session.getSnapshot().tabs).toEqual([{ id: 't-1', url: 'https://example.com/a', title: '', active: true, loading: false }]);
+    expect(h.session.getSnapshot().closedForRoom).toBe(2);
+    h.push({ ...PAGE, tabs: [] });
+    expect(h.session.getSnapshot().tabs).toEqual([]);
+  });
+
   it('is placed again once the app has a tab, where it was placed before there was one', async () => {
     const h = shown();
     await h.settle();

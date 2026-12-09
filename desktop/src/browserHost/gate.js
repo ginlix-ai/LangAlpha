@@ -14,13 +14,14 @@ const { WebSocketServer } = require('ws')
 // protocol surface is testable against a fake.
 //
 //   pid, version() -> { product, userAgent, jsVersion }
-//   tabs() -> [{ id, url, title, active }], tab(id) -> one or null
+//   tabs() -> [{ id, url, title, active, openerId }], tab(id) -> one or null
 //   createTab({ url, background }) -> Promise<id>
 //   closeTab(id), activateTab(id) -> bool; viewSize(id) -> { width, height }
 //   debuggerOf(id) -> a webContents.debugger
 //   getCookies() -> Promise<CDP cookies>, setCookies(cdp), clearCookies()
 //   setDownloadBehavior({ behavior, downloadPath })
 //   setChoices({ signins, revision }), eraseSignins() -> Promise
+//   noteClosedForRoom(count): the runtime closed that many tabs to make room
 //   agentInput(id, busy, method): the agent is dispatching that Input command to that tab
 //   events 'tab-created', 'tab-changed', 'tab-destroyed' (id),
 //   'download' (a Browser.download* method, its params)
@@ -144,6 +145,9 @@ function createGate({ host, token, log = console }) {
       attached: Boolean(conn) && onTab(conn, tab.id),
       canAccessOpener: false,
     }
+    // As Chrome names it: Back on a tab a link opened shows its opener, and
+    // making room never closes the opener of the tab shown.
+    if (tab.openerId) info.openerId = tab.openerId
     if (tab.browserContextId) info.browserContextId = tab.browserContextId
     return info
   }
@@ -358,9 +362,17 @@ function createGate({ host, token, log = console }) {
       case 'LangAlpha.eraseSignins':
         await host.eraseSignins()
         return {}
+      // The runtime closed tabs shown least lately past its limit, which the
+      // person's view of the tabs says, as the stream says it to its viewers.
+      case 'LangAlpha.noteClosedForRoom':
+        if (!Number.isInteger(p.count) || p.count < 1) throw new CdpError(-32602, 'Invalid parameters: count must be a positive integer')
+        host.noteClosedForRoom(p.count)
+        return {}
+      // Version 2 shows the tab Page.bringToFront names and counts the tabs
+      // closed to make room, so the runtime may follow the tab it shows.
       case 'LangAlpha.status':
         return {
-          version: 1,
+          version: 2,
           pid: host.pid,
           tabs: host.tabs().map(({ id, url, title, active }) => ({ targetId: id, url, title, active })),
         }
@@ -385,6 +397,13 @@ function createGate({ host, token, log = console }) {
     }
     if (attached.get(tab.id) !== tab) throw noSession()
     if (ANSWERED_FOR_TABS.has(method)) return answerForTabs(conn, method, params || {})
+    // The engine switches tabs this way, and the tab Chrome brings to the front
+    // is the one the app shows; the tab's own debugger would only focus it
+    // where it is parked, out of sight.
+    if (method === 'Page.bringToFront' && !childId) {
+      host.activateTab(tab.id)
+      return {}
+    }
     const isChild = (id) => tab.children.has(id)
     if (!sessionAllows(method, params, { ownTargetId: tab.id, isChild })) throw notAllowed(method)
     const input = method.startsWith('Input.')

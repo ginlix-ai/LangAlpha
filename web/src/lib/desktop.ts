@@ -416,7 +416,11 @@ export interface BrowserBounds {
 /** What the natively hosted browser is showing, as far as the page reads it. */
 export interface BrowserPage {
   url: string | null;
-  tabs: { id: string; url: string; active: boolean }[];
+  /** `title` and `loading` are absent on a shell before the row of tabs. */
+  tabs: { id: string; url: string; active: boolean; title?: string; loading?: boolean }[];
+  /** How many tabs the computer closed to make room in this run of the app;
+   *  absent on a shell that does not count them. */
+  closedForRoom?: number;
   /** A Google sign-in page refuses embedded browsers; offer the real Chrome window. */
   needsChrome: boolean;
   /** `'open'` while the person signs in in Chrome; a shell before it says nothing. */

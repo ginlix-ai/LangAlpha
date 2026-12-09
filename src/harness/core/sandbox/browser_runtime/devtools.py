@@ -51,11 +51,15 @@ class DevTools:
             pass
         self._sock.close()
 
-    def call(self, method: str, params: dict[str, object] | None = None) -> dict[str, object]:
-        """Chrome's result for *method*, or ``DevToolsError`` with its message."""
+    def call(self, method: str, params: dict[str, object] | None = None, session: str | None = None) -> dict[str, object]:
+        """Chrome's result for *method*, or ``DevToolsError`` with its message;
+        sent to a page's flattened *session* (``in_page``) where one is named."""
         self._next_id += 1
         call_id = self._next_id
-        self._send(TEXT, json.dumps({"id": call_id, "method": method, "params": params or {}}).encode())
+        message: dict[str, object] = {"id": call_id, "method": method, "params": params or {}}
+        if session is not None:
+            message["sessionId"] = session
+        self._send(TEXT, json.dumps(message).encode())
         while True:
             message = json.loads(self._message())
             if message.get("id") != call_id:
@@ -143,6 +147,22 @@ class DevTools:
             self._buffer += chunk
         head, _, self._buffer = self._buffer.partition(end)
         return head
+
+
+def in_page(
+    address: str, target: str, method: str, timeout: float, params: dict[str, object] | None = None
+) -> dict[str, object]:
+    """*method*'s result in *target*'s page, over the browser's DevTools at
+    *address*: a session attached to the page on that one connection, which
+    ends with it. Chrome also serves each page on an address of its own, but
+    the desktop app's gate serves only the browser's, so every page read goes
+    this way. Raises as ``DevTools`` does."""
+    with DevTools(address, timeout) as browser:
+        attached = browser.call("Target.attachToTarget", {"targetId": target, "flatten": True})
+        session = attached.get("sessionId")
+        if not isinstance(session, str):
+            raise DevToolsError("no session on the page")
+        return browser.call(method, params, session=session)
 
 
 def page_id(info: object) -> str | None:
