@@ -172,6 +172,10 @@ describe('parseAppCommand', () => {
     expect(parseAppCommand('la slack channel comments')).toEqual({ app: 'slack', words: ['channel', 'comments'] });
     expect(parseAppCommand('la slack channel publish - --name Notes')).toEqual({ app: 'slack', words: ['channel', 'publish'] });
     expect(parseAppCommand('la slack status')).toEqual({ app: 'slack', words: ['status'] });
+    expect(parseAppCommand('la feishu doc create reports/q3.md --title Q3')).toEqual({
+      app: 'feishu', words: ['doc', 'create', 'reports/q3.md'],
+    });
+    expect(parseAppCommand('la feishu chat history --limit 20')).toEqual({ app: 'feishu', words: ['chat', 'history'] });
   });
 
   it('takes the one invocation, with what feeds its stdin', () => {
@@ -223,7 +227,7 @@ describe('parseAppCommand', () => {
     expect(parseAppCommand('la --bogus slack channel open')).toBeNull();
     expect(parseAppCommand('la -x slack channel open')).toBeNull();
     expect(parseAppCommand('la --json=1 slack channel open')).toBeNull();
-    expect(parseAppCommand('la feishu channel open')).toBeNull();
+    expect(parseAppCommand('la telegram channel open')).toBeNull();
     expect(parseAppCommand('la toString channel open')).toBeNull();
     expect(parseAppCommand('cd /tmp && la slack channel comments')).toBeNull();
     expect(parseAppCommand('SLACK=1 la slack channel comments')).toBeNull();

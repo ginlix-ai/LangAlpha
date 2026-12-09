@@ -137,7 +137,7 @@ function isOutput(body: unknown): body is Output {
 /** The messaging apps whose commands the agent can run, one ``la <app>``
  *  each. Adding an app is one entry here: the server passes any app's words
  *  on, and the messaging service answers one it has no commands for. */
-export const APPS = ["slack"] as const;
+export const APPS = ["slack", "feishu"] as const;
 
 export type App = (typeof APPS)[number];
 

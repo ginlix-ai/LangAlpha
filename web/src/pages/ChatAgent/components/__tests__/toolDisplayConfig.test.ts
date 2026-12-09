@@ -313,6 +313,7 @@ describe('an `la <app>` Bash call: named by its app and leading words', () => {
   it('names the app and the words, translated and not, whether or not it has ended', () => {
     expect(getDisplayName('Bash', undefined, open.args)).toBe('Slack · channel open');
     expect(getCompletedRowTitle('Bash', publish)).toBe('Slack · channel publish');
+    expect(getCompletedRowTitle('Bash', bash('la feishu chat history'))).toBe('Feishu · chat history');
     expect(getCompletedRowTitle('Bash', open, tIdentity)).toBe('toolArtifact:tool.appCommand');
     expect(getCompletedRowTitle('Bash', bash('ls -la'))).toBe('Bash');
   });
