@@ -71,10 +71,12 @@ describe("la <app>", () => {
     expect(s.passed).toEqual(["channel", "open", "--title", "Q3 review", "--json", "-x"]);
     expect(s.rest).toEqual(["--server", "http://localhost:8000"]);
     expect(select(COMMANDS, ["slack"]).passed).toEqual([]);
+    expect(select(COMMANDS, ["feishu", "doc", "create", "-", "--title", "Q3"]).passed).toEqual(["doc", "create", "-", "--title", "Q3"]);
   });
 
   it("is left out of the command list, and of an unknown command's help", () => {
     expect(help()).not.toMatch(/\bslack\b/);
+    expect(help()).not.toMatch(/\bfeishu\b/);
     expect(help()).toContain("threads list");
   });
 
@@ -90,6 +92,17 @@ describe("la <app>", () => {
     expect(code).toBe(3);
     expect(io.out()).toBe("Opened #q3-review\n");
     expect(io.err()).toBe("note: slow\n");
+  });
+
+  it("sends each app's words to that app", async () => {
+    capture();
+    const { api: a, json } = api({ exit_code: 0, stdout: "", stderr: "" });
+
+    await apps.find((c) => c.words[0] === "feishu")!.run(ctx(a, ["chat", "history", "--limit", "20"]));
+
+    expect(json).toHaveBeenCalledWith("POST", "/api/v1/apps/feishu/cli", {
+      body: { argv: ["chat", "history", "--limit", "20"], stdin: null },
+    });
   });
 
   it("reads stdin only for a lone -", async () => {

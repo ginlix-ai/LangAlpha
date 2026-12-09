@@ -165,7 +165,7 @@ function targetOf(label: LaStepLabel, operands: Map<string, string>, values: Par
 }
 
 /** The messaging apps with an `la <app>` command, as the CLI's `APPS` lists them. */
-export const LA_APPS: readonly string[] = ['slack'];
+export const LA_APPS: readonly string[] = ['slack', 'feishu'];
 
 /** An `la <app>` command: the app, and the words that name what it runs. */
 export interface AppCommand {
