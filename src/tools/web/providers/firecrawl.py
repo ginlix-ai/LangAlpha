@@ -11,6 +11,7 @@ import asyncio
 import logging
 import math
 import os
+import re
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -25,6 +26,7 @@ from src.tools.web.providers._shared import (
     request_json,
 )
 from src.tools.web.types import (
+    BAD_ARGUMENTS,
     CrawlJob,
     CrawlPage,
     CrawlRequest,
@@ -252,9 +254,67 @@ class FirecrawlFetchAdapter:
         return FetchResponse(results=list(results), provider=self.name)
 
 
+# Firecrawl's request fields, by the crawl tools' argument they come from.
+_CRAWL_ARGUMENTS = {
+    "url": "url",
+    "limit": "limit",
+    "includePaths": "include_paths",
+    "excludePaths": "exclude_paths",
+    "maxDiscoveryDepth": "max_depth",
+    "prompt": "query",
+    "search": "query",
+}
+
+def _bad_arguments(e: httpx.HTTPError) -> Optional[WebError]:
+    """A 400 whose every complaint names a field the caller's arguments fill.
+
+    That is the agent's own input (an invalid include_paths regex, a URL with
+    no top-level domain), which a retry cannot fix and which must not count
+    as Firecrawl failing. Each complaint is restated under the argument's
+    name; one about a field only we set stays a provider error, since the
+    bug is ours.
+    """
+    if not (isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 400):
+        return None
+    try:
+        body = e.response.json()
+    except ValueError:
+        return None
+    details = body.get("details") if isinstance(body, dict) else None
+    if not isinstance(details, list) or not details:
+        return None
+    complaints: Dict[str, List[str]] = {}
+    for d in details:
+        path = d.get("path") if isinstance(d, dict) else None
+        field = path[0] if isinstance(path, list) and path else None
+        argument = _CRAWL_ARGUMENTS.get(field) if isinstance(field, str) else None
+        if argument is None:
+            return None
+        message = d.get("message")
+        message = message if isinstance(message, str) and message.strip() else "invalid"
+        message = re.sub(rf"\b{re.escape(field)}\b", argument, message)
+        if message not in complaints.setdefault(argument, []):
+            complaints[argument].append(message)
+    # Every argument at fault is named; only each one's own wording is bounded.
+    text = "; ".join(
+        f"{argument}: {'. '.join(m.rstrip('.') for m in messages)[:200]}"
+        for argument, messages in complaints.items()
+    )
+    return WebError(
+        type=WebErrorType.PROVIDER_ERROR,
+        message=text,
+        http_status=400,
+        retryable=False,
+        provider_fault=False,
+        native_kind=BAD_ARGUMENTS,
+    )
+
+
 def _crawl_call_error(e: httpx.HTTPError) -> WebToolError:
     """Wrap an httpx failure as a call-level WebToolError (crawl status overrides)."""
-    return WebToolError(error_from_httpx(e, status_overrides=_STATUS_OVERRIDES))
+    return WebToolError(
+        _bad_arguments(e) or error_from_httpx(e, status_overrides=_STATUS_OVERRIDES)
+    )
 
 
 def _page_from_item(item: Dict[str, Any]) -> CrawlPage:
