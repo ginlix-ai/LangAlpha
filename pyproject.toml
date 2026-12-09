@@ -48,7 +48,7 @@ dependencies = [
     # (writes_sort_key, from the langgraph-checkpoint>=4.3 it requires).
     "langgraph-checkpoint-postgres>=3.2.0,<4",
     # Other dependencies
-    "python-dotenv>=1.0.1",
+    "python-dotenv>=1.2.0",
     # Pinned: we import from scrapling.engines._browsers._controllers /
     # ._stealth (private modules) for shielded session teardown. The leading
     # underscore means scrapling can rename/move these without a semver bump,
@@ -247,13 +247,10 @@ addopts = "-m 'not integration and not slow and not regression'"
 
 [dependency-groups]
 dev = [
-    "pytest>=9.0.1",
-    "pytest-asyncio>=1.3.0",
-    "pytest-socket>=0.7.0",
-    "pytest-xdist>=3.8.0",
-    # Ceiling: tests/integration/conftest.py turns its last rerun of a Daytona
-    # outage into a skip, which leans on how it reports reruns.
-    "pytest-rerunfailures>=16.7,<17",
+    # What a plain `uv sync` or `uv run` installs, so a checkout runs the suite
+    # CI runs: the test tools and the Claude Code SDK the unit tests import.
+    # Images build with --no-dev and name the extra themselves.
+    "langalpha-core[test,claude-code]",
     # In the group the tests install, so the unit job and `make lint` find it.
     "ruff",
 ]
