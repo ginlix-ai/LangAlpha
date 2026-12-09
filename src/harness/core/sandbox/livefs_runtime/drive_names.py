@@ -25,11 +25,12 @@ import errno
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
-from .drive_protocol import IGNORE_NAME
-from .drive_tree import Entry, Space, path_key
+from .drive_protocol import IGNORE_NAME, WireEntry
+from .drive_tree import Entry, Space, entry_of, path_key
 from .remote import fail
 
 if TYPE_CHECKING:
@@ -48,6 +49,8 @@ class Names:
         self._misses: OrderedDict[tuple[str, str], set[str]] = OrderedDict()
         #: The files being written, by key (and one just closed, for its errno).
         self._pending: dict[str, Pending] = {}
+        #: Mount paths a move between spaces is taking or filling (``fenced``).
+        self._fenced: set[str] = set()
         #: The newest pool figure any space was given, with when it was read.
         self._pool: tuple[float, int] | None = None
 
@@ -200,10 +203,37 @@ class Names:
         with self.mu:
             return {p.record for p in self._pending.values()}
 
+    @contextmanager
+    def fenced(self, *paths: str) -> Iterator[None]:
+        """While a move between spaces is with the server, nothing starts
+        being written at or under ``paths`` (EBUSY): the move carries the
+        files it found, and one opened after that would be saved to a folder
+        the server has moved away, or be shown in the space it left."""
+        with self.mu:
+            self._fenced.update(paths)
+        try:
+            yield
+        finally:
+            with self.mu:
+                self._fenced.difference_update(paths)
+
+    def _refuse_fenced(self, path: str) -> None:
+        """Under ``mu``, so no writer is listed between this and its listing."""
+        if any(path == held or path.startswith(held + "/") for held in self._fenced):
+            raise fail(errno.EBUSY)
+
+    def not_fenced(self, *paths: str) -> None:
+        """EBUSY for a rename out of or into what a move between spaces has
+        fenced: it would move a file being written the same way."""
+        with self.mu:
+            for path in paths:
+                self._refuse_fenced(path)
+
     def start_writing(self, path: str, p: Pending) -> Pending | None:
         """``p`` is being written at ``path``, unless another request opened
         a file there meanwhile: then that one, and ``p`` is not listed."""
         with self.mu:
+            self._refuse_fenced(path)
             old = self.pending(path)
             if old is None:
                 self._pending[path] = p
@@ -212,6 +242,7 @@ class Names:
     def replace_writing(self, path: str, p: Pending) -> Pending | None:
         """``p`` is being written at ``path`` in place of whatever was (returned)."""
         with self.mu:
+            self._refuse_fenced(path)
             old = self._pending.pop(path, None)
             self._pending[path] = p
         return old
@@ -324,6 +355,34 @@ class Names:
             if x is not None:
                 x.moved(dst_rel, moved.sha256)
                 self._pending[new] = x
+                followed.append(x)
+        for x in followed:
+            x.describe()
+        return current
+
+    def commit_carried(self, space: Space, to: Space, old: str, new: str, dst_rel: str,
+                       made: list[WireEntry], removed: list[str], cursor: int) -> bool:
+        """After the server moved what was at ``old`` in ``space`` into
+        another space, ``to``: what it made there (``made``, the top first),
+        applied as the feed applies it, and what ended in ``space``
+        (``removed``, a folder after what it held, at ``cursor``), so the
+        feed's own delivery later is skipped by seq. A file still open for
+        writing follows to its new space, as in a rename within one.
+        Returns whether the top was current (not behind the feed)."""
+        followed: list[Pending] = []
+        with self.mu:
+            for gone in removed:
+                space.drop(gone, cursor)
+            current = to.newer(entry_of(made[0]))
+            to.apply(made)
+            prefix = old + "/"
+            for key in [k for k in self._pending if k == old or k.startswith(prefix)]:
+                x = self._pending.pop(key)
+                x.space = to
+                # Over the head it was opened from, not the one the server copied:
+                # a save elsewhere since then still meets this file's own check.
+                x.moved(dst_rel + key[len(old):], x.base)
+                self._pending[new + key[len(old):]] = x
                 followed.append(x)
         for x in followed:
             x.describe()
