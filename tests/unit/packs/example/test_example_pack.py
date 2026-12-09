@@ -250,6 +250,25 @@ def test_beside_finance_the_samples_tool_follows_finances(deploy):
     assert tools == [*DEFAULT_TOOLS[:at], "AddReadingItem", *DEFAULT_TOOLS[at:]]
 
 
+def test_the_samples_wheel_joins_the_toolset_table_and_leaves_with_it(deploy):
+    """Every cloud computer of a deployment running the sample gets its
+    wheel; one that stops running it converges back to the shipped table."""
+    from harness.core.sandbox import toolset_table
+    from harness.core.sandbox.toolset_runtime import units
+
+    shipped = units.load()
+    deploy("example")
+
+    table = toolset_table.table()
+    (wheel,) = (unit for unit in table.units if unit["name"] == "rfc3986")
+    assert (table.revision, table.units[: len(shipped.units)]) == (shipped.revision, shipped.units)
+    assert wheel["kind"] == "wheel"
+    assert set(wheel["platforms"]) == {"linux-x64", "linux-arm64"}
+
+    deploy()
+    assert toolset_table.table() == shipped
+
+
 def test_a_builtin_names_the_samples_credential_kind(deploy, monkeypatch):
     deploy("example")
     from harness.config.utils import create_mcp_config
