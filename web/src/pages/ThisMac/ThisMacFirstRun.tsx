@@ -33,6 +33,7 @@ import { updateCurrentUser } from '@/api/user';
 import { providerIsOwnMachine } from '@/pages/ChatAgent/components/providerUi';
 import { CreateRefusal, createRefusalMessage } from '@/pages/ChatAgent/components/addComputer';
 import { useAddThisMac } from '@/pages/ChatAgent/components/addThisMac';
+import { KeepAwakeQuestion } from '@/pages/ChatAgent/components/keepAwakeUi';
 import { RemoteControlSetup, remoteControlActionLabel } from '@/pages/ChatAgent/components/remoteControlSetup';
 import { useComputerActions } from '@/pages/ChatAgent/hooks/useComputerActions';
 import { useComputers } from '@/pages/ChatAgent/hooks/useComputers';
@@ -259,6 +260,7 @@ export default function ThisMacFirstRun({ onDone }: { onDone: () => void }) {
               <SummaryRow label={tRun('computerLabel')} value={added.name} />
             </div>
           )}
+          {added && <KeepAwakeQuestion computer={added} className="mt-5 w-full text-left" />}
         </>
       );
       footer = { primary: { label: tRun('getStarted'), onClick: onDone } };

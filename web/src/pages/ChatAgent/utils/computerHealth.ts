@@ -14,7 +14,7 @@ import type { useTranslation } from 'react-i18next';
 
 import type { ComputerSshHealth, HealthReason, HelperCheck } from '@/types/api';
 
-import type { ComputerStatusUi } from './computerStatus';
+import type { ComputerStatusUi, OwnMachineWay } from './computerStatus';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -44,6 +44,8 @@ interface AwayRow {
   detail: string | ((t: Translate, away: ShownAway) => string);
   /** Its detail is the helper's failure report, with the checks it ran. */
   report?: true;
+  /** What the line offers to act on it, where the surface has somewhere to go. */
+  action?: 'keepAwake';
 }
 
 const OFF = 'var(--color-text-tertiary)';
@@ -60,6 +62,7 @@ export const AWAY: Record<AwayReason, AwayRow> = {
     lead: 'computer.health.lead.asleep',
     leadAt: 'computer.health.leadAt.asleep',
     detail: 'computer.health.detail.asleep',
+    action: 'keepAwake',
   },
   shut_down: {
     badge: { labelKey: 'computer.health.label.shut_down', fallback: 'Shut down', shape: 'hollow', color: OFF },
@@ -155,8 +158,25 @@ export function awayLead(t: Translate, away: ShownAway, when: string): string {
   return when && row.leadAt ? t(row.leadAt, { time: when }) : t(row.lead);
 }
 
-/** What the reason means and what brings the machine back. */
-export function awayDetail(t: Translate, away: ShownAway): string {
+/**
+ * A remote-control Mac's helper runs inside the desktop app, whose command is
+ * not on the person's PATH, so where every other machine is told to run it
+ * these say what to check, or point at the checks its details already show.
+ */
+const REMOTE_CONTROL_DETAIL: Partial<Record<AwayReason, (t: Translate, away: ShownAway) => string>> = {
+  silent: (t) => t('computer.health.detailRemoteControl.silent'),
+  blocked: (t) => t('computer.health.detailRemoteControl.blocked'),
+  failing: (t, away) => {
+    if (away.check) return t('computer.health.detailRemoteControl.failing', { why: failedCheckPhrase(t, away.check) });
+    if (away.lastError) return t('computer.health.detailRemoteControl.failingError', { error: away.lastError });
+    return t('computer.health.detailRemoteControl.failingNoWhy');
+  },
+};
+
+/** What the reason means and what brings the machine back, for how the machine is reached. */
+export function awayDetail(t: Translate, away: ShownAway, way: OwnMachineWay): string {
+  const remote = way === 'remoteControl' ? REMOTE_CONTROL_DETAIL[away.reason] : undefined;
+  if (remote) return remote(t, away);
   const { detail } = AWAY[away.reason];
   return typeof detail === 'function' ? detail(t, away) : t(detail, { command: HELPER_COMMAND });
 }

@@ -158,6 +158,8 @@ interface ComputerNotesProps {
   variant: 'card' | 'details';
   /** Ids the preparing note, for a control it explains. */
   prepareHintId?: string;
+  /** Where an asleep Mac's connection line takes the person to keep it awake; left out, it offers nothing. */
+  onKeepAwake?: () => void;
 }
 
 /**
@@ -200,7 +202,7 @@ function useOwnMachineHeld(computer: Pick<Computer, 'kind'>): { held: boolean; w
 }
 
 /** The lines under a machine's name that say why it is not doing more, most pressing first. */
-export function ComputerNotes({ computer, thisMac, variant, prepareHintId }: ComputerNotesProps) {
+export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKeepAwake }: ComputerNotesProps) {
   const { t } = useTranslation();
   const shown = startFailureView(computer);
   const own = useOwnMachineHeld(computer);
@@ -245,7 +247,7 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId }: Com
   return (
     <>
       {notes}
-      <ConnectionNotes computer={computer} className="computer-card-note" />
+      <ConnectionNotes computer={computer} className="computer-card-note" onKeepAwake={onKeepAwake} />
       {/* The server's own sentence: the machine cannot hold our key to what
           the service asks of it. */}
       {computer.ssh?.key_line_note && (

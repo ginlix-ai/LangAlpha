@@ -868,7 +868,16 @@
         "failingError": "上次尝试失败（{{error}}）。请在那台机器上运行 {{command}} doctor。",
         "failingNoWhy": "请在那台机器上运行 {{command}} doctor 查看原因。"
       },
-      "crashed_other": "它的辅助程序今天意外停止了 {{count}} 次，已自动重启。",
+      "detailRemoteControl": {
+        "silent": "它可能已关机或离线。请确认它已开机联网，并且 {{brand}} 仍装在上面、远程控制已开启。",
+        "blocked": "它连不上连接服务器，可能被网络拦截了。可在这台计算机的详情中查看检查结果。",
+        "failing": "辅助程序报告：{{why}}。可在这台计算机的详情中查看检查结果。",
+        "failingError": "上次尝试失败（{{error}}）。可在这台计算机的详情中查看检查结果。",
+        "failingNoWhy": "可在这台计算机的详情中查看检查结果，找出原因。"
+      },
+      "keepAwakeLink": "保持唤醒",
+      "crashed_other": "过去 24 小时内，它的辅助程序意外停止了 {{count}} 次，已自动重启。",
+      "crashedAtLeast": "过去 24 小时内，它的辅助程序意外停止了至少 {{max}} 次，已自动重启。",
       "label": {
         "asleep": "睡眠中",
         "shut_down": "已关机",
@@ -934,6 +943,7 @@
     "keepAwake": {
       "question": "接通电源时让这台 Mac 保持唤醒，以便 Agent 随时连接？",
       "questionHint": "除非接了外接显示器，合上盖子仍会让它睡眠。",
+      "changeLater": "之后可以在这台计算机的详情中更改。",
       "yes": "保持唤醒",
       "no": "允许睡眠",
       "label": "接通电源时保持唤醒",

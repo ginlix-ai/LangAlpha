@@ -14,8 +14,9 @@ import { chatTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { Computer } from '@/types/api';
 
-import { AWAY_REASONS, awayDetail, awayLead, type ShownAway } from '../utils/computerHealth';
+import { AWAY, AWAY_REASONS, awayDetail, awayLead, type ShownAway } from '../utils/computerHealth';
 import { CONNECTION_PHASES, ownConnection, type ConnectionPhase, type OwnMachineWay } from '../utils/computerStatus';
+import { keepAwakeChoice, offersKeepAwake } from './keepAwake';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -57,26 +58,45 @@ function connectionDetail(t: Translate, phase: ConnectionPhase, way: OwnMachineW
   }
 }
 
-/** One wording of the line. */
+/** One wording of the line, and what it offers to act on. */
 interface LineWords {
   lead: string;
   detail: string;
+  action: { label: string; run: () => void } | null;
 }
 
 /** A phase in plain words; `when` is since when it is down, empty when not known. */
 function phaseWords(t: Translate, phase: ConnectionPhase, way: OwnMachineWay, elsewhere: boolean, when: string): LineWords {
-  return { lead: connectionLead(t, phase, when), detail: connectionDetail(t, phase, way, elsewhere) };
+  return { lead: connectionLead(t, phase, when), detail: connectionDetail(t, phase, way, elsewhere), action: null };
 }
 
-/** Why it is away, as its helper said. */
-function awayWords(t: Translate, away: ShownAway, when: string): LineWords {
-  return { lead: awayLead(t, away, when), detail: awayDetail(t, away) };
+/** Why it is away, as its helper said; `keepAwake` is where its row's action goes, null where it offers none. */
+function awayWords(
+  t: Translate, away: ShownAway, way: OwnMachineWay, when: string, keepAwake: (() => void) | null,
+): LineWords {
+  const action = AWAY[away.reason].action === 'keepAwake' && keepAwake
+    ? { label: t('computer.health.keepAwakeLink', 'Keep it awake'), run: keepAwake }
+    : null;
+  return { lead: awayLead(t, away, when), detail: awayDetail(t, away, way), action };
 }
 
+/** The line's words; inside an unseen sizing copy its button is inert, as nothing hidden takes focus or a click. */
 function Line({ words }: { words: LineWords }) {
   return (
     <>
       <span className="computer-card-failure-lead">{words.lead}</span> {words.detail}
+      {words.action && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="tap-target underline underline-offset-2 hover:text-(--color-text-primary)"
+            onClick={words.action.run}
+          >
+            {words.action.label}
+          </button>
+        </>
+      )}
     </>
   );
 }
@@ -88,7 +108,12 @@ function Line({ words }: { words: LineWords }) {
  * word from its helper, the line leads with why (asleep, shut down, blocked)
  * and says what brings it back, in place of the plain disconnected.
  */
-export function ConnectionNote({ computer, className }: { computer: Computer; className?: string }) {
+export function ConnectionNote({ computer, className, onKeepAwake }: {
+  computer: Computer;
+  className?: string;
+  /** Where an asleep Mac's line takes the person to keep it awake; left out, it offers nothing. */
+  onKeepAwake?: () => void;
+}) {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
@@ -97,7 +122,9 @@ export function ConnectionNote({ computer, className }: { computer: Computer; cl
   const { phase, way, elsewhere, away, since } = connection;
   const ms = since ? new Date(since).getTime() : Number.NaN;
   const when = Number.isNaN(ms) ? '' : chatTime(ms, locale, now);
-  const shown = away ? awayWords(t, away, when) : phaseWords(t, phase, way, elsewhere, when);
+  // An asleep Mac not yet kept awake offers the setting that would keep it.
+  const keepAwake = onKeepAwake && offersKeepAwake(computer) && keepAwakeChoice(computer) !== true ? onKeepAwake : null;
+  const shown = away ? awayWords(t, away, way, when, keepAwake) : phaseWords(t, phase, way, elsewhere, when);
   // Every other wording the line can take, to size it: the plain phases, and
   // on a tunneled machine, whose helper can say why it is away, each reason
   // but the one drawn as it will read. A stop from now stands in for the time
@@ -111,7 +138,7 @@ export function ConnectionNote({ computer, className }: { computer: Computer; cl
     ),
     ...(computer.ssh?.tunnel && !elsewhere ? AWAY_REASONS : [])
       .filter((reason) => !(when && reason === away?.reason))
-      .map((reason) => awayWords(t, { reason, since: null, check: null, lastError: null }, stand)),
+      .map((reason) => awayWords(t, { reason, since: null, check: null, lastError: null }, way, stand, keepAwake)),
   ];
   // A live region: the machine connects and disconnects with nobody acting
   // here. The sizing copies below are hidden from it.
@@ -145,6 +172,9 @@ export function ConnectionNote({ computer, className }: { computer: Computer; cl
   );
 }
 
+/** The server stops counting a helper's unclean ends at this many. */
+const CRASHES_COUNTED_UP_TO = 10;
+
 /**
  * A connected machine whose helper keeps stopping and starting again. Not a
  * phase of its connection, which comes back each time, so it is a note of its
@@ -157,16 +187,25 @@ export function HelperCrashNote({ computer, className }: { computer: Computer; c
   return (
     <p className={cn('computer-card-failure', className)} data-testid="computer-helper-crashes">
       <RotateCcw aria-hidden="true" className="computer-card-failure-glyph" style={{ color: 'var(--color-text-tertiary)' }} />
-      <span className="computer-card-failure-text">{t('computer.health.crashed', { count })}</span>
+      <span className="computer-card-failure-text">
+        {count >= CRASHES_COUNTED_UP_TO
+          ? t('computer.health.crashedAtLeast', { max: CRASHES_COUNTED_UP_TO })
+          : t('computer.health.crashed', { count })}
+      </span>
     </p>
   );
 }
 
 /** The connection line and, beside it, a helper that keeps restarting: where a machine's connection is said in full. */
-export function ConnectionNotes({ computer, className }: { computer: Computer; className?: string }) {
+export function ConnectionNotes({ computer, className, onKeepAwake }: {
+  computer: Computer;
+  className?: string;
+  /** Where an asleep Mac's line takes the person to keep it awake; left out, it offers nothing. */
+  onKeepAwake?: () => void;
+}) {
   return (
     <>
-      <ConnectionNote computer={computer} className={className} />
+      <ConnectionNote computer={computer} className={className} onKeepAwake={onKeepAwake} />
       <HelperCrashNote computer={computer} className={className} />
     </>
   );

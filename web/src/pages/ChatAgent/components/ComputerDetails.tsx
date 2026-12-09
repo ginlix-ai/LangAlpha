@@ -70,9 +70,19 @@ interface ComputerDetailsProps {
   thisMac: ThisMac | null;
   showProvider: boolean;
   actions: MachineActions;
+  /** A setting to land on in place of the way back. */
+  focus?: 'keepAwake';
 }
 
-function ComputerDetails({ computer, index, total, height, onBack, backLabel, thisMac, showProvider, actions }: ComputerDetailsProps) {
+/** Brings a setting into view and focus; false where it is not drawn. */
+function reveal(target: HTMLElement | null): boolean {
+  if (!target) return false;
+  target.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  target.focus({ preventScroll: true });
+  return true;
+}
+
+function ComputerDetails({ computer, index, total, height, onBack, backLabel, thisMac, showProvider, actions, focus }: ComputerDetailsProps) {
   const { t } = useTranslation();
   const prepareHintId = useId();
   const removeHintId = useId();
@@ -98,8 +108,14 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
   const primaryHintId = useId();
   const hasSettings = (managesSpec && computer.is_always_on) || !managesSpec;
 
-  // The view replaced the button that opened it, so focus starts on the way back.
+  // Where an asleep Mac's connection line lands.
+  const keepAwakeRef = useRef<HTMLDivElement>(null);
+
+  // The view replaced the button that opened it, so focus starts on the way
+  // back, unless it was opened onto a setting that is drawn.
+  const opensOn = useRef(focus);
   useEffect(() => {
+    if (opensOn.current === 'keepAwake' && reveal(keepAwakeRef.current)) return;
     backRef.current?.focus();
   }, []);
 
@@ -180,7 +196,13 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
           <section className="computer-details-group">
             <EditableName name={computer.name} onCommit={actions.rename} />
             <ComputerFacts computer={computer} showProvider={showProvider} />
-            <ComputerNotes computer={computer} thisMac={thisMac} variant="details" prepareHintId={prepareHintId} />
+            <ComputerNotes
+              computer={computer}
+              thisMac={thisMac}
+              variant="details"
+              prepareHintId={prepareHintId}
+              onKeepAwake={() => reveal(keepAwakeRef.current)}
+            />
             <ComputerSpecRows computer={computer} spec={false}>
               {/* Where its workspaces are, on a machine the user brings. */}
               {!managesSpec && computer.root_dir && (
@@ -194,7 +216,7 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
             </ComputerSpecRows>
           </section>
 
-          <ComputerConnection computer={computer} />
+          <ComputerConnection computer={computer} keepAwakeRef={keepAwakeRef} />
 
           <ComputerClaudeCode computerId={computer.computer_id} actions={actions} />
 

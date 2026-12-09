@@ -146,7 +146,11 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
             {shown?.failure ? (
               <StartFailureNote failure={shown.failure} computer={computer} stale={shown.stale} className="mt-2" />
             ) : statusIsConnection(computer) ? (
-              <ConnectionNotes computer={computer} className="mt-2" />
+              <ConnectionNotes
+                computer={computer}
+                className="mt-2"
+                onKeepAwake={() => openComputersPanel({ view: 'details', computerId: computer.computer_id, focus: 'keepAwake' })}
+              />
             ) : (
               <p className="mt-2 text-(--color-text-tertiary)">{t('chat.statusBar.computerNote')}</p>
             )}

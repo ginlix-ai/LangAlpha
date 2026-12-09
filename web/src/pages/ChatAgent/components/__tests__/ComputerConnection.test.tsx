@@ -93,6 +93,20 @@ describe('the Connection section', () => {
     expect(screen.getByRole('switch', { name: 'Keep awake on power' })).toBeChecked();
   });
 
+  // A heading over nothing read as a section that failed to load.
+  it('is not there for a tunnel whose helper never said anything', () => {
+    const quiet = mac('running', null);
+    quiet.ssh = { ...quiet.ssh!, helper: false, os: 'Linux' };
+    renderWithProviders(<ComputerConnection computer={quiet} />);
+    expect(screen.queryByTestId('computer-connection-details')).toBeNull();
+  });
+
+  it('offers no diagnostics where the helper never said hello', () => {
+    renderWithProviders(<ComputerConnection computer={mac('stopped', health('silent', { helper_version: null }))} />);
+    expect(within(section()).queryByRole('button', { name: 'Get diagnostics' })).toBeNull();
+    expect(screen.getByTestId('keep-awake-question')).toBeInTheDocument();
+  });
+
   it('is not there for a machine reached without a tunnel', () => {
     const direct = mac('running', null);
     direct.ssh!.tunnel = false;

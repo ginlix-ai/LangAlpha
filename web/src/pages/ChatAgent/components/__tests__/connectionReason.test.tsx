@@ -4,8 +4,9 @@
  * neither says Disconnected beside it. A helper that keeps restarting gets a
  * note of its own, only while connected.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import { renderWithProviders } from '@/test/utils';
 import type { Computer, ComputerSshHealth } from '@/types/api';
@@ -17,12 +18,12 @@ function health(reason: string, over: Partial<ComputerSshHealth> = {}): Computer
   return { reason, since: '2026-12-08T09:00:00Z', detail: {}, helper_version: '0.2.0', crashes_24h: 0, reported_at: null, ...over };
 }
 
-function machine(status: string, h: ComputerSshHealth | null): Computer {
+function machine(status: string, h: ComputerSshHealth | null, os = 'Darwin'): Computer {
   return {
     computer_id: 'c1', user_id: 'u1', kind: 'ssh', name: 'alex-mac', status, resource_tier: 'standard',
     is_always_on: false, is_primary: false, workspace_count: 1, root_dir: '/Users/alex/langalpha', provider_ref: 'box',
     stopped_at: '2026-12-08T09:01:00Z',
-    ssh: { host: 'mac', port: 22, username: 'alex', fingerprint: null, tunnel: true, tunnel_connected: false, helper: true, health: h },
+    ssh: { host: 'mac', port: 22, username: 'alex', fingerprint: null, tunnel: true, tunnel_connected: false, helper: true, os, health: h },
   };
 }
 
@@ -44,9 +45,16 @@ describe('a reason from the helper', () => {
     const line = screen.getByTestId('computer-connection');
     expect(line).toHaveAttribute('data-reason', 'blocked');
     expect(shownLine()).toBe(
-      "Blocked. It can't reach the connection server, which the network may block. Run langalpha-helper doctor there.",
+      "Blocked. It can't reach the connection server, which the network may block. See its checks in the computer's details.",
     );
     expect(shownLine()).not.toMatch(/Disconnected/);
+  });
+
+  it('names the helper command on Linux, where the person paired it by hand', () => {
+    renderWithProviders(<ConnectionNote computer={machine('stopped', health('blocked'), 'Linux')} />);
+    expect(shownLine()).toBe(
+      "Blocked. It can't reach the connection server, which the network may block. Run langalpha-helper doctor there.",
+    );
   });
 
   it('says since when, from what the helper said', () => {
@@ -70,11 +78,40 @@ describe('a reason from the helper', () => {
   });
 });
 
+describe('an asleep Mac', () => {
+  const asleep = (keepAwake: boolean | null = null) => {
+    const computer = machine('stopped', health('asleep'));
+    return { ...computer, ssh: { ...computer.ssh!, os: 'Darwin', keep_awake: keepAwake } };
+  };
+
+  it('offers the setting that keeps it awake', async () => {
+    const onKeepAwake = vi.fn();
+    renderWithProviders(<ConnectionNote computer={asleep()} onKeepAwake={onKeepAwake} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Keep it awake' }));
+    expect(onKeepAwake).toHaveBeenCalledOnce();
+  });
+
+  it('offers nothing once it is kept awake, or with nowhere to go', () => {
+    const { rerender } = renderWithProviders(<ConnectionNote computer={asleep(true)} onKeepAwake={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Keep it awake' })).toBeNull();
+    rerender(<ConnectionNote computer={asleep()} />);
+    expect(screen.queryByRole('button', { name: 'Keep it awake' })).toBeNull();
+  });
+});
+
 describe('a helper that keeps restarting', () => {
   it('says so while connected', () => {
     renderWithProviders(<HelperCrashNote computer={machine('running', health('connected', { crashes_24h: 5 }))} />);
     expect(screen.getByTestId('computer-helper-crashes')).toHaveTextContent(
-      'Its helper stopped unexpectedly 5 times today and restarted.',
+      'Its helper stopped unexpectedly 5 times in the last day and restarted.',
+    );
+  });
+
+  // The server counts no further than ten, so ten may be more.
+  it('says ten as ten or more', () => {
+    renderWithProviders(<HelperCrashNote computer={machine('running', health('connected', { crashes_24h: 10 }))} />);
+    expect(screen.getByTestId('computer-helper-crashes')).toHaveTextContent(
+      'Its helper stopped unexpectedly 10 or more times in the last day and restarted.',
     );
   });
 

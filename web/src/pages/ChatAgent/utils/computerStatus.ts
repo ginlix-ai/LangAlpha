@@ -219,7 +219,7 @@ export interface OwnConnection {
   /** The helper's last word is a hello on that tunnel: what it said holds, and it answers an ask. */
   hello: boolean;
   /**
-   * How many times its helper stopped unexpectedly today, once that is worth
+   * How many times its helper stopped unexpectedly in the last day, once that is worth
    * saying, while connected; null otherwise. Not a state of its connection,
    * since the helper restarts each time, so it is said in a note of its own.
    */
@@ -239,7 +239,9 @@ export function ownConnection(
   const count = ssh?.health?.crashes_24h ?? 0;
   return {
     phase,
-    way: ssh?.helper ? 'remoteControl' : ssh?.tunnel ? 'tunnel' : 'direct',
+    // The helper also answers for Linux, where it was paired by hand: only a
+    // Mac's runs inside the app, under Remote control.
+    way: ssh?.helper && ssh.os === 'Darwin' ? 'remoteControl' : ssh?.tunnel ? 'tunnel' : 'direct',
     elsewhere,
     away,
     since: phase === 'down' ? away?.since || computer.stopped_at || null : null,

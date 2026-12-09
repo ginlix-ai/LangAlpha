@@ -18,7 +18,7 @@ import {
   failureWords,
   type ShownAway,
 } from '../computerHealth';
-import { computerStatusUi, ownConnection } from '../computerStatus';
+import { computerStatusUi, ownConnection, type OwnMachineWay } from '../computerStatus';
 
 const en = i18n.getFixedT('en-US');
 const zh = i18n.getFixedT('zh-CN');
@@ -45,8 +45,8 @@ function away(over: Partial<ShownAway> & Pick<ShownAway, 'reason'>): ShownAway {
 const helperAway = (computer: Computer) => ownConnection(computer)?.away ?? null;
 const helperCrashes = (computer: Computer) => ownConnection(computer)?.crashes ?? null;
 
-function line(shown: ShownAway, t = en, when = '2:02 PM'): string {
-  return `${awayLead(t, shown, when)} ${awayDetail(t, shown)}`;
+function line(shown: ShownAway, t = en, when = '2:02 PM', way: OwnMachineWay = 'tunnel'): string {
+  return `${awayLead(t, shown, when)} ${awayDetail(t, shown, way)}`;
 }
 
 describe('why it is away', () => {
@@ -147,16 +147,38 @@ describe('the connection line', () => {
     );
   });
 
+  // The desktop app's helper is not on the person's PATH, so no command is named.
+  it("tells a remote-control Mac what to check rather than a command it can't run", () => {
+    const tcp = { name: 'tcp_gateway', ok: false, failure: 'timed_out' };
+    const shown = [
+      away({ reason: 'silent' }),
+      away({ reason: 'blocked' }),
+      away({ reason: 'failing', check: tcp }),
+      away({ reason: 'failing', lastError: 'connect timed out' }),
+      away({ reason: 'failing' }),
+    ];
+    for (const each of shown) {
+      for (const t of [en, zh]) expect(awayDetail(t, each, 'remoteControl')).not.toMatch(/langalpha-helper/);
+    }
+    expect(awayDetail(en, away({ reason: 'failing', check: tcp }), 'remoteControl')).toBe(
+      "Its helper says the connection server can't be reached. See its checks in the computer's details.",
+    );
+  });
+
   it('words an unknown failed check by its name and failure kind', () => {
     const failing = away({ reason: 'failing', check: { name: 'disk_space', ok: false, failure: 'too_full' } });
-    expect(awayDetail(en, failing)).toBe('Its helper says the disk space check failed (too full). Run langalpha-helper doctor there.');
+    expect(awayDetail(en, failing, 'tunnel')).toBe('Its helper says the disk space check failed (too full). Run langalpha-helper doctor there.');
   });
 
   it('has Chinese words for every reason, with and without a time', () => {
     const shown: ShownAway[] = AWAY_REASONS.map((reason) => awayFromHealth(health(reason))!);
     for (const each of shown) {
       for (const t of [en, zh]) {
-        for (const when of ['2:02 PM', '']) expect(line(each, t, when)).not.toMatch(/computer\.health|\{\{/);
+        for (const when of ['2:02 PM', '']) {
+          for (const way of ['tunnel', 'remoteControl'] as const) {
+            expect(line(each, t, when, way)).not.toMatch(/computer\.health|\{\{/);
+          }
+        }
       }
     }
     expect(line(away({ reason: 'asleep', since: SINCE }), zh, '14:02')).toBe('自 14:02 起进入睡眠。 唤醒后会自动重新连接。');
@@ -172,8 +194,9 @@ describe('crashes', () => {
   });
 
   it('says how many times, in both languages', () => {
-    expect(en('computer.health.crashed', { count: 5 })).toBe('Its helper stopped unexpectedly 5 times today and restarted.');
-    expect(zh('computer.health.crashed', { count: 5 })).toBe('它的辅助程序今天意外停止了 5 次，已自动重启。');
+    expect(en('computer.health.crashed', { count: 5 })).toBe('Its helper stopped unexpectedly 5 times in the last day and restarted.');
+    expect(zh('computer.health.crashed', { count: 5 })).toBe('过去 24 小时内，它的辅助程序意外停止了 5 次，已自动重启。');
+    expect(zh('computer.health.crashedAtLeast', { max: 10 })).toBe('过去 24 小时内，它的辅助程序意外停止了至少 10 次，已自动重启。');
   });
 });
 
@@ -184,7 +207,7 @@ describe('check words', () => {
     for (const t of [en, zh]) {
       for (const name of checks) {
         expect(checkLabel(t, name)).not.toMatch(/computer\.health/);
-        expect(awayDetail(t, away({ reason: 'failing', check: { name, ok: false, failure: null } }))).not.toMatch(
+        expect(awayDetail(t, away({ reason: 'failing', check: { name, ok: false, failure: null } }), 'tunnel')).not.toMatch(
           /computer\.health/,
         );
       }

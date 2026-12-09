@@ -9,7 +9,7 @@
  * person asks for them here, since they name the machine's user, host and
  * folders.
  */
-import { useId, useState } from 'react';
+import { useId, useState, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, X } from 'lucide-react';
 
@@ -26,6 +26,7 @@ import { useHelperDiagnostics } from '../hooks/useHelperDiagnostics';
 import { checkLabel, failureWords, reportedChecks } from '../utils/computerHealth';
 import { ownConnection } from '../utils/computerStatus';
 import { DiagnosticsTimeout } from '../utils/helperDiagnostics';
+import { offersKeepAwake } from './keepAwake';
 import { KeepAwakeSetting } from './keepAwakeUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -45,7 +46,11 @@ function transportText(t: Translate, transport: unknown): string | null {
   return key ? t(key) : transport;
 }
 
-export function ComputerConnection({ computer }: { computer: Computer }) {
+export function ComputerConnection({ computer, keepAwakeRef }: {
+  computer: Computer;
+  /** Where the details land on the keep-awake choice. */
+  keepAwakeRef?: Ref<HTMLDivElement>;
+}) {
   const { t } = useTranslation();
   const connection = ownConnection(computer);
   if (!connection || !computer.ssh?.tunnel) return null;
@@ -56,6 +61,14 @@ export function ComputerConnection({ computer }: { computer: Computer }) {
   // A failure report's checks, which the helper sent while it couldn't connect.
   const reported = connection.tunnelUp ? null : reportedChecks(health);
   const rows = !!health?.helper_version || !!transport;
+  const checks = !!reported && reported.length > 0;
+  const keepAwake = offersKeepAwake(computer);
+  // Only a helper that has said hello, which names its version, answers an
+  // ask; an older one, or a tunnel script, never would.
+  const diagnostics = !!health?.helper_version;
+  // A tunnel whose helper never said anything has nothing to show here, and
+  // a heading alone would read as a section that failed to load.
+  if (!rows && !checks && !keepAwake && !diagnostics) return null;
 
   return (
     <section className="computer-details-group" data-testid="computer-connection-details">
@@ -76,13 +89,9 @@ export function ComputerConnection({ computer }: { computer: Computer }) {
           )}
         </dl>
       )}
-      {reported && reported.length > 0 && (
-        <CheckRows checks={reported} at={health?.reported_at ?? null} />
-      )}
-      <KeepAwakeSetting computer={computer} />
-      {/* Only a helper that has said hello answers an ask; an older one, or a
-          tunnel script, never would, so neither is offered the button. */}
-      {health && <Diagnostics computer={computer} live={live} />}
+      {checks && <CheckRows checks={reported} at={health?.reported_at ?? null} />}
+      <KeepAwakeSetting computer={computer} ref={keepAwakeRef} />
+      {diagnostics && <Diagnostics computer={computer} live={live} />}
     </section>
   );
 }

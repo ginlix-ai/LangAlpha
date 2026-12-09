@@ -872,8 +872,17 @@
         "failingError": "Its last try failed ({{error}}). Run {{command}} doctor there.",
         "failingNoWhy": "Run {{command}} doctor there to see why."
       },
-      "crashed_one": "Its helper stopped unexpectedly {{count}} time today and restarted.",
-      "crashed_other": "Its helper stopped unexpectedly {{count}} times today and restarted.",
+      "detailRemoteControl": {
+        "silent": "It may be off or offline. Check that it's on and online, and that {{brand}} is still installed there with Remote control on.",
+        "blocked": "It can't reach the connection server, which the network may block. See its checks in the computer's details.",
+        "failing": "Its helper says {{why}}. See its checks in the computer's details.",
+        "failingError": "Its last try failed ({{error}}). See its checks in the computer's details.",
+        "failingNoWhy": "See its checks in the computer's details to find out why."
+      },
+      "keepAwakeLink": "Keep it awake",
+      "crashed_one": "Its helper stopped unexpectedly {{count}} time in the last day and restarted.",
+      "crashed_other": "Its helper stopped unexpectedly {{count}} times in the last day and restarted.",
+      "crashedAtLeast": "Its helper stopped unexpectedly {{max}} or more times in the last day and restarted.",
       "label": {
         "asleep": "Asleep",
         "shut_down": "Shut down",
@@ -940,6 +949,7 @@
     "keepAwake": {
       "question": "Keep this Mac awake while it's plugged in, so the agent can reach it?",
       "questionHint": "Closing the lid still puts it to sleep unless a display is attached.",
+      "changeLater": "You can change this later in the computer's details.",
       "yes": "Keep awake",
       "no": "Let it sleep",
       "label": "Keep awake on power",
