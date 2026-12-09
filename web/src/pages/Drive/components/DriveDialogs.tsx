@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -10,12 +11,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { spaceRef } from '@/hooks/useDrive';
 import { isImeComposing } from '@/lib/ime';
-import type { DriveEntry } from '@/types/drive';
+import type { DriveEntry, DriveSpace } from '@/types/drive';
 import { useDriveContext } from '../driveContext';
 import { isWithin, parentOf } from '../drivePaths';
+import { spaceName, spaceTitle } from '../driveSpaces';
 import type { NameResult } from '../useDriveActions';
 import { FolderPicker } from './FolderPicker';
+import { SpacePicker } from './SpaceSwitcher';
 // The page's ground, as ConfirmDialog's `surface="page"` draws it.
 import '@/components/ui/confirm-dialog.css';
 
@@ -109,46 +113,99 @@ export function NameDialog({ ask, onClose, onSubmit }: {
   );
 }
 
-/** Pick a folder to move an entry into. A folder cannot go inside itself, so it and its own folders are left out. */
-export function MoveDialog({ space, entry, onClose, onMove }: {
-  space: string | null;
-  entry: DriveEntry | null;
+/** Where to move an entry, or put a copy of it. */
+export interface PlaceAsk {
+  mode: 'move' | 'copy';
+  entry: DriveEntry;
+}
+
+const PLACE_COPY: Record<PlaceAsk['mode'], { title: string; body: string; submit: string; busy: string }> = {
+  move: { title: 'drive:move.title', body: 'drive:move.description', submit: 'drive:move.submit', busy: 'drive:move.moving' },
+  copy: { title: 'drive:copy.title', body: 'drive:copy.description', submit: 'drive:copy.submit', busy: 'drive:copy.copying' },
+};
+
+/** Who can open an entry in `to`, said before it goes there. */
+function accessLine(t: TFunction, to: DriveSpace): string {
+  if (to.kind === 'personal') return t('drive:place.personal');
+  return t(to.kind === 'org' ? 'drive:place.org' : 'drive:place.team', { name: spaceName(t, to) });
+}
+
+interface PlaceDialogProps {
+  ask: PlaceAsk | null;
   onClose: () => void;
-  onMove: (entry: DriveEntry, folder: string) => Promise<NameResult>;
-}) {
+  onSubmit: (mode: PlaceAsk['mode'], entry: DriveEntry, folder: string, to: DriveSpace) => Promise<NameResult>;
+}
+
+/**
+ * Pick a space and a folder in it to move an entry into or put a copy in.
+ * The space choice shows only with more than the person's own. In the
+ * entry's own space a folder cannot go inside itself, so it and its own
+ * folders are left out, and a move to where the entry already is is none;
+ * a copy there lands beside it.
+ */
+export function PlaceDialog(props: PlaceDialogProps) {
+  const { here } = useDriveContext();
+  // Nothing to place in until the spaces are read; an entry to ask about is listed only once they are.
+  return here.space ? <PlaceIn {...props} own={here.space} /> : null;
+}
+
+function PlaceIn({ ask, own, onClose, onSubmit }: PlaceDialogProps & { own: DriveSpace }) {
   const { t } = useTranslation();
   const { here } = useDriveContext();
-  const [picked, setPicked] = useState<string | null>(null);
+  const entry = ask?.entry ?? null;
+  // The folder picked, with the space it is in: a space that leaves the list
+  // (its reach lost while this was open) takes its folder with it, so the
+  // path is never read in another space.
+  const [pick, setPick] = useState<{ space: string; folder: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const chosen = (pick ? here.spaces?.find((s) => s.id === pick.space) : undefined) ?? own;
+  const inOwn = chosen.id === own.id;
   const current = entry ? parentOf(entry.path) : '';
-  const target = picked ?? current;
+  const picked = pick?.space === chosen.id ? pick.folder : null;
+  const target = picked ?? (inOwn ? current : '');
+  const unmoved = ask?.mode === 'move' && inOwn && target === current;
+  const copy = PLACE_COPY[ask?.mode ?? 'move'];
   const submit = async () => {
-    if (!entry || target === current) return;
+    if (!ask || unmoved) return;
     setBusy(true);
-    const moved = await onMove(entry, target);
+    const done = await onSubmit(ask.mode, ask.entry, target, chosen);
     setBusy(false);
-    if (moved.ok) onClose();
+    if (done.ok) onClose();
   };
   return (
     <Dialog open={!!entry} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <DialogContent className={DIALOG_SURFACE}>
         <DialogHeader>
-          <DialogTitle>{t('drive:move.title', { name: entry?.name ?? '' })}</DialogTitle>
-          <DialogDescription>{t('drive:move.description')}</DialogDescription>
+          <DialogTitle>{t(copy.title, { name: entry?.name ?? '' })}</DialogTitle>
+          <DialogDescription>{t(copy.body)}</DialogDescription>
         </DialogHeader>
+        {here.several && here.spaces && (
+          <SpacePicker
+            spaces={here.spaces}
+            value={chosen}
+            orgName={here.orgName}
+            onPick={(to) => setPick({ space: to.id, folder: '' })}
+          />
+        )}
         <FolderPicker
-          space={space}
-          rootName={here.title}
+          space={spaceRef(chosen)}
+          rootName={spaceTitle(t, chosen, here.several)}
           enabled={!!entry}
           picked={target}
-          onPick={setPicked}
-          here={current}
-          hidden={(path) => entry?.kind === 'folder' && isWithin(path, entry.path)}
+          onPick={(folder) => setPick({ space: chosen.id, folder })}
+          here={inOwn ? current : null}
+          hidden={inOwn ? (path) => entry?.kind === 'folder' && isWithin(path, entry.path) : undefined}
         />
+        {!inOwn && (
+          <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="drive-place-access">
+            {accessLine(t, chosen)}
+            {ask?.mode === 'move' && ` ${t('drive:place.toTrash', { from: spaceName(t, own) })}`}
+          </p>
+        )}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={busy}>{t('common.cancel')}</Button>
-          <Button onClick={() => void submit()} disabled={busy || target === current}>
-            {busy ? t('drive:move.moving') : t('drive:move.submit')}
+          <Button onClick={() => void submit()} disabled={busy || unmoved}>
+            {busy ? t(copy.busy) : t(copy.submit)}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -13,7 +13,6 @@ import { LinkActionsContext, useLinkActions, type LinkActions } from '@/pages/Ch
 import { driveLocationOf, driveRouteLocation } from '@/pages/ChatAgent/utils/agentArtifactRouting';
 import { classifyAgentPath } from '@/pages/ChatAgent/utils/agentPaths';
 import type { OpenFileHandler } from '@/pages/ChatAgent/utils/fileLocation';
-import type { DriveEntry } from '@/types/drive';
 import { DriveFilePane } from './components/DriveFilePane';
 import { EmptyFilePane } from './components/EmptyFilePane';
 import { DriveList } from './components/DriveList';
@@ -101,9 +100,6 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
     memos: next.memos ?? (!!next.file && loc.memos),
     pane: !next.file && (next.pane ?? (!single && (paned || loc.pane))),
   });
-  // Where the view is now, for what settles after a request: a move or a
-  // trash follows the place it changed only while the view still shows it.
-  const here = useLatestRef({ space, file, dir, loc });
   /**
    * Takes the view to `next`, unless the render that asks is of a space no
    * longer in view: a request made in one space that settles after the
@@ -121,6 +117,12 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   // it changes, and a stale seed would read and offer to edit an old version.
   const listed = file && !list.isStale ? list.data?.find((e) => drivePathKey(e.path) === drivePathKey(file)) : undefined;
   const { entry, fileEntry, versions, shown, head, editor, fileView, settled } = useOpenDriveFile(space, file, loc, listed);
+  // The editing session in view, by its sitting: one started while a request
+  // was under way holds text that request never saw.
+  const sitting = editor.session?.sitting ?? null;
+  // Where the view is now, for what settles after a request: a move or a
+  // trash follows the place it changed only while the view still shows it.
+  const here = useLatestRef({ space, file, dir, loc, sitting });
 
   // Leaving unsaved edits asks first; the answer runs what was asked for.
   const [leaving, setLeaving] = useState<{ space: string | null; file: string | null; then?: () => void } | null>(null);
@@ -174,7 +176,31 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
     // from the place the move started on.
     correct(now.file ? { ...withFile(now.loc, moved), memos: now.loc.memos } : { dir: moved });
   };
-  const actions = useDriveActions(space, usage, onMoved);
+  /**
+   * An entry gone from the space in view, to its trash or moved to another
+   * space, takes the open file or folder under it along: the view goes to
+   * the folder it was in, not after it into the other space. Only if the view
+   * still shows what it showed when asked: a move made meanwhile stays where
+   * the reader took it, and an editing session started meanwhile stays open
+   * with its text. The address may spell it in another case than the server
+   * does.
+   */
+  const leave = (path: string) => {
+    const now = here.current;
+    if (now.space !== space || now.file !== file || now.dir !== dir || now.sitting !== sitting) return;
+    if (file ? !isWithinKey(file, path) : !isWithinKey(dir, path)) return;
+    editor.close();
+    correct({ dir: parentOf(path) });
+  };
+  // A toast's way to a place can be pressed once another space is in view:
+  // it goes from the view as it is then.
+  const goNow = useLatestRef(go);
+  const actions = useDriveActions(space, usage, {
+    onMoved,
+    onLeft: leave,
+    open: (to) => goNow.current(to),
+    unsaved: (path) => editor.dirty && !!file && isWithinKey(file, path),
+  });
   const uploads = useDriveUpload({ space, usage });
   const listWidth = useListWidth();
 
@@ -234,17 +260,6 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   // to correct the address (its view is not the tracked file's).
   const swapOpen = swapped && !trackedGone;
   const resolvingSwap = swapOpen && !editing;
-
-  const trash = async (target: DriveEntry) => {
-    if (!(await actions.trash(target))) return;
-    // Only if the view still shows what it showed when asked: a move made
-    // while the trash was under way stays where the reader took it. The
-    // address may spell the open file in another case than the server does.
-    if (file && here.current.space === space && here.current.file === file && isWithinKey(file, target.path)) {
-      editor.close();
-      correct({ dir: parentOf(target.path) });
-    }
-  };
 
   const imageLoader = (path: string) => {
     if (!space) return Promise.reject(new Error('no space'));
@@ -337,7 +352,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
         backTo={loc.memos ? 'memos' : 'folder'}
         back={closeFile}
         showView={showView}
-        trash={(target) => void trash(target)}
+        trash={(target) => void actions.trash(target)}
         open={(target) => go(target.kind === 'folder' ? { dir: target.path } : { file: target.path })}
         host={host}
         pageAction={pageAction}
