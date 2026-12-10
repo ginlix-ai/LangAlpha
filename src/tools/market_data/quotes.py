@@ -2,7 +2,7 @@
 """Market intel snapshots: options chains, market movers, and live quotes."""
 
 from typing import Optional, Dict, Any, Callable, List, Tuple
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 import logging
 
 from langchain_core.runnables import RunnableConfig
@@ -12,12 +12,12 @@ from .display import (
     _symbol_currency,
     resolve_listing,
     resolve_ref,
-    venue_phase,
 )
 from .quote_format import (
     block_clock,
     current_price,
     format_quote_block,
+    print_phase,
     stamp_quote,
 )
 from src.data_client import fallbacks, get_financial_data_provider
@@ -243,10 +243,6 @@ def _movers_error(message: str) -> Tuple[str, Dict[str, Any]]:
 # What "significant volume" means for a mover: the money traded in its session.
 _MIN_TRADED_VALUE = 100_000
 
-# How long after the bell the closing auction's print can report.
-_CLOSING_CROSS_REPORT = timedelta(seconds=10)
-
-
 class MoverCardRow(MoverRow):
     """A mover as the text and the card read it. The name and the currency are
     the tool's to add: the source names no mover, and a price is in its
@@ -258,21 +254,17 @@ class MoverCardRow(MoverRow):
 
 def _trade_session(ref: Optional[InstrumentRef], at: Optional[datetime], day: date) -> str:
     """A mover's last trade time (ET), dated when it is not *day*'s, and the
-    session it printed in.
-
-    A print in the seconds after the close is the closing auction's, which
-    crosses at the close and reports a moment later.
-    """
+    session it printed in (:func:`print_phase`)."""
     if at is None:
         return "N/A"
     when = f"{at:%H:%M}" if at.date() == day else f"{at:%Y-%m-%d %H:%M}"
-    phase = venue_phase(ref, at)
-    if phase is MarketPhase.POST and venue_phase(ref, at - _CLOSING_CROSS_REPORT) is MarketPhase.REGULAR:
-        phase = MarketPhase.REGULAR
+    phase = print_phase(ref, at)
     if phase is MarketPhase.REGULAR:
         return f"{when} Regular Hours"
     if phase in (MarketPhase.PRE, MarketPhase.POST):
         return f"{when} Extended Hours"
+    if phase is MarketPhase.OVERNIGHT:
+        return f"{when} Overnight"
     return when
 
 

@@ -19,6 +19,7 @@ from harness.agent.middleware.runtime_context.clock import (
 from src.packs.finance.market_clock import (
     AFTER_HOURS,
     CLOSED,
+    OVERNIGHT,
     PRE_MARKET,
     REGULAR_HOURS,
     MarketClock,
@@ -148,6 +149,90 @@ def test_us_day_past_the_calendar_horizon_falls_back_to_weekdays():
     session = CLOCK.session_at("US", et(day.year, day.month, day.day, 10, 0))
     assert session.name == REGULAR_HOURS
     assert session.calendar_known is False
+
+
+# ---------------------------------------------------------------------------
+# US overnight session (from the session of Monday 2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "moment,expected",
+    [
+        (et(2026, 12, 4, 22, 0), CLOSED),  # the Friday before: no session yet
+        (et(2026, 12, 6, 20, 59), CLOSED),
+        (et(2026, 12, 6, 21, 0), OVERNIGHT),  # Sunday evening opens Monday's
+        (et(2026, 12, 7, 3, 59), OVERNIGHT),
+        (et(2026, 12, 7, 4, 0), PRE_MARKET),
+        (et(2026, 12, 7, 20, 30), CLOSED),  # the dark hour
+        (et(2026, 12, 7, 22, 0), OVERNIGHT),
+        (et(2026, 12, 8, 2, 0), OVERNIGHT),
+        (et(2026, 12, 11, 22, 0), CLOSED),  # Friday evening opens no session
+        (et(2026, 12, 12, 22, 0), CLOSED),
+        (et(2026, 12, 13, 22, 0), OVERNIGHT),
+        (et(2026, 12, 24, 22, 0), CLOSED),  # Christmas Eve: the 25th is a holiday
+        (et(2026, 12, 25, 2, 0), CLOSED),
+        (et(2026, 12, 27, 22, 0), OVERNIGHT),
+    ],
+)
+def test_us_overnight_boundaries_agree_with_the_market_data_tool(moment, expected):
+    from src.tools.market_data.utils import get_market_session
+
+    assert CLOCK.session_at("US", moment).name == expected
+    assert get_market_session(moment)[0] == expected
+
+
+def test_us_dark_hour_turns_into_the_overnight_session():
+    dark = CLOCK.session_at("US", et(2026, 12, 7, 20, 30))
+    assert (dark.next_transition_at, dark.next_transition_name) == (
+        et(2026, 12, 7, 21, 0),
+        OVERNIGHT,
+    )
+    night = CLOCK.session_at("US", et(2026, 12, 7, 22, 0))
+    assert (night.next_transition_at, night.next_transition_name) == (
+        et(2026, 12, 8, 4, 0),
+        PRE_MARKET,
+    )
+    friday = CLOCK.session_at("US", et(2026, 12, 11, 22, 0))
+    assert (friday.next_transition_at, friday.next_transition_name) == (
+        et(2026, 12, 13, 21, 0),
+        OVERNIGHT,
+    )
+
+
+@pytest.mark.parametrize(
+    "moment,line",
+    [
+        (et(2026, 12, 7, 20, 30), "US: closed, next open Tue 09:30 ET"),
+        (et(2026, 12, 7, 22, 0), "US: overnight, next open Tue 09:30 ET"),
+        (et(2026, 12, 8, 2, 0), "US: overnight, next open Tue 09:30 ET"),
+        (et(2026, 12, 11, 22, 0), "US: closed, next open Mon 09:30 ET"),
+        (et(2026, 12, 13, 20, 30), "US: closed (weekend), next open Mon 09:30 ET"),
+        # The market trades on a Sunday evening: no "(weekend)".
+        (et(2026, 12, 13, 22, 0), "US: overnight, next open Mon 09:30 ET"),
+        (et(2026, 12, 25, 2, 0), "US: closed (holiday), next open Mon 09:30 ET"),
+    ],
+)
+def test_describe_the_overnight_session_like_pre_market(moment, line):
+    assert CLOCK.describe("US", moment, relative=False) == line
+
+
+def test_describe_counts_down_to_the_regular_open_overnight():
+    assert CLOCK.describe("US", et(2026, 12, 7, 22, 0)) == (
+        "US: overnight, next open in 11h 30m (Tue 09:30 ET)"
+    )
+
+
+def test_us_sunday_evening_past_the_horizon_is_overnight():
+    monday = monday_past_horizon("XNYS")
+    sunday = monday - timedelta(days=1)
+    session = CLOCK.session_at("US", et(sunday.year, sunday.month, sunday.day, 22, 0))
+    assert (session.name, session.calendar_known) == (OVERNIGHT, False)
+
+
+def test_an_overnight_session_closes_no_session():
+    assert sessions_closed_between("US", et(2026, 12, 7, 15, 0), et(2026, 12, 8, 2, 0)) == 1
+    assert sessions_closed_between("US", et(2026, 12, 7, 17, 0), et(2026, 12, 8, 9, 0)) == 0
 
 
 # ---------------------------------------------------------------------------

@@ -312,6 +312,39 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
     @finance
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "now, line",
+        [
+            # Monday 2026-12-07 22:00 and Tuesday 02:00 ET: Tuesday's overnight session.
+            (datetime(2026, 12, 8, 3, 0, tzinfo=UTC), "US: overnight, next open Tue 09:30 ET"),
+            (datetime(2026, 12, 8, 7, 0, tzinfo=UTC), "US: overnight, next open Tue 09:30 ET"),
+            # Sunday 2026-12-13 22:00 ET trades, so it is no weekend.
+            (datetime(2026, 12, 14, 3, 0, tzinfo=UTC), "US: overnight, next open Mon 09:30 ET"),
+            # Friday 2026-12-11 22:00 ET opens no session.
+            (datetime(2026, 12, 12, 3, 0, tzinfo=UTC), "US: closed, next open Mon 09:30 ET"),
+        ],
+    )
+    async def test_the_overnight_session_is_stated(self, now, line):
+        text = (await _row(now=now, preferred_market="US")).content
+
+        assert line in text
+
+    @finance
+    @pytest.mark.asyncio
+    async def test_the_overnight_open_moves_the_line(self):
+        """Ten minutes that cross 21:00 ET turn the dark hour into overnight."""
+        text = (
+            await _row(
+                now=datetime(2026, 12, 8, 2, 5, tzinfo=UTC),
+                preferred_market="US",
+                last_turn_at=datetime(2026, 12, 8, 1, 55, tzinfo=UTC),
+            )
+        ).content
+
+        assert "US: overnight, next open Tue 09:30 ET" in text
+
+    @finance
+    @pytest.mark.asyncio
     async def test_the_whole_line_decides_not_the_session_name(self):
         """Friday midnight ET stays CLOSED across the boundary, but the reason
         changes from an ordinary evening to the weekend. Comparing the session
@@ -1282,3 +1315,4 @@ class TestTheRulesKey:
         )
         assert RulesKey.parse("automation") == RulesKey(automation=True)
         assert RulesKey.parse("attended") == RulesKey(alone="attended")
+

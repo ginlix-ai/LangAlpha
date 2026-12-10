@@ -6,14 +6,17 @@ label read N/A), its actual EPS is on the consensus basis, and the last
 after-hours trade headlined a closed market unlabeled.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from market_protocol import MarketPhase
-from src.tools.market_data import company, earnings
-from src.tools.market_data.company import CompanyInputs, _company_text, _extended_session, _quote_lines
+from src.tools.market_data import company, company_quote, earnings
+from src.tools.market_data.company import CompanyInputs, _company_text
+from src.tools.market_data.company_quote import _extended_session, quote_lines
 from src.tools.market_data.display import _symbol_currency, resolve_listing
+from src.tools.market_data.quote_format import close_settled
 from src.tools.market_data.earnings import join_earnings
 from src.data_client.fmp.analyst import price_targets
 from src.data_client.report_periods import report_period_ends
@@ -85,7 +88,7 @@ def test_a_closed_market_still_names_the_extended_hours_trade():
     def label(status, last=329.03, late_change=-9.29):
         snap = {"price": 338.32, "last_trade_price": last, "market_status": status,
                 "late_trading_change": late_change}
-        named = _extended_session(snap)
+        named = _extended_session(snap, resolve_listing("AAPL")[0])
         return named and named[0]
 
     assert label("closed") == "Last Extended-Hours"
@@ -238,7 +241,7 @@ def _inputs(symbol, *, quote=None, snapshot=None, profile=None):
 
 
 def _quote_text(symbol, **kw):
-    return "\n".join(_quote_lines(_inputs(symbol, **kw)))
+    return "\n".join(quote_lines(_inputs(symbol, **kw)))
 
 
 def test_a_pence_listing_provider_quote_keeps_the_places_a_pence_move_needs():
@@ -251,7 +254,7 @@ def test_a_pence_listing_provider_quote_keeps_the_places_a_pence_move_needs():
 
 
 def test_a_pence_listing_snapshot_keeps_the_places_a_pence_move_needs(monkeypatch):
-    monkeypatch.setattr(company, "venue_phase", lambda ref: MarketPhase.CLOSED)
+    monkeypatch.setattr(company_quote, "venue_phase", lambda ref: MarketPhase.CLOSED)
     text = _quote_text("VOD.L", snapshot={
         "price": 1.172, "change": 0.0035, "change_percent": 0.3,
         "regular_trading_change": 0.0035, "regular_trading_change_percent": 0.3,
@@ -276,15 +279,15 @@ def test_a_pence_listing_headline_price_matches_its_quote_block():
     (MarketPhase.POST, {"label": "live", "measured": True}, "Regular Close"),
 ])
 def test_the_snapshot_price_is_a_regular_close_only_once_it_settles(monkeypatch, phase, freshness, label):
-    monkeypatch.setattr(company, "venue_phase", lambda ref: phase)
-    monkeypatch.setattr(company, "stamp_quote", lambda snap, ref=None: {"freshness": freshness})
+    monkeypatch.setattr(company_quote, "venue_phase", lambda ref: phase)
+    monkeypatch.setattr(company_quote, "stamp_quote", lambda snap, ref=None: {"freshness": freshness})
     text = _quote_text("0700.HK", snapshot={"price": 401.6, "tier": "delayed_15m"})
     assert f"**{label}:** HK$401.60" in text
 
 
 def test_a_sub_dollar_close_keeps_four_places_beside_a_trade_above_a_dollar(monkeypatch):
-    monkeypatch.setattr(company, "venue_phase", lambda ref: MarketPhase.POST)
-    monkeypatch.setattr(company, "stamp_quote", lambda snap, ref=None: {
+    monkeypatch.setattr(company_quote, "venue_phase", lambda ref: MarketPhase.POST)
+    monkeypatch.setattr(company_quote, "stamp_quote", lambda snap, ref=None: {
         "freshness": {"label": "live", "measured": True}})
     snapshot = {"price": 0.9834, "last_trade_price": 1.02, "previous_close": 0.95, "market_status": "late_trading",
                 "late_trading_change": 0.0366, "late_trading_change_percent": 3.72, "tier": "realtime"}
@@ -294,7 +297,7 @@ def test_a_sub_dollar_close_keeps_four_places_beside_a_trade_above_a_dollar(monk
 
 
 def test_an_unsettled_session_shows_the_last_trade_and_one_move(monkeypatch):
-    monkeypatch.setattr(company, "venue_phase", lambda ref: MarketPhase.REGULAR)
+    monkeypatch.setattr(company_quote, "venue_phase", lambda ref: MarketPhase.REGULAR)
     text = _quote_text("TSM", snapshot={
         "price": 405.30, "last_trade_price": 405.60, "previous_close": 400.0, "market_status": "open",
         "change": 5.30, "change_percent": 1.325, "regular_trading_change": 5.30,
@@ -305,7 +308,7 @@ def test_an_unsettled_session_shows_the_last_trade_and_one_move(monkeypatch):
 
 
 def test_a_pre_market_snapshot_shows_its_trade_not_the_prior_session(monkeypatch):
-    monkeypatch.setattr(company, "venue_phase", lambda ref: MarketPhase.PRE)
+    monkeypatch.setattr(company_quote, "venue_phase", lambda ref: MarketPhase.PRE)
     snapshot = {
         "last_trade_price": 332.21, "previous_close": 331.9, "market_status": "early_trading",
         "change": 0.31, "change_percent": 0.0934, "early_trading_change": 0.31,
@@ -321,9 +324,10 @@ def test_a_pre_market_snapshot_shows_its_trade_not_the_prior_session(monkeypatch
 
 def test_a_pre_market_status_with_no_pre_market_trade_yet_is_no_pre_market_price(monkeypatch):
     # Right after the pre-market opens, the last trade can still be the day before's.
-    monkeypatch.setattr(company, "venue_phase", lambda ref: MarketPhase.PRE)
-    # Two days back is an earlier ET date even across a 25-hour fall-back day.
-    earlier = int((datetime.now(timezone.utc) - timedelta(days=2)).timestamp() * 1000)
+    monkeypatch.setattr(company_quote, "venue_phase", lambda ref: MarketPhase.PRE)
+    # A past day's pre-market print: one read off the wall clock lands
+    # overnight when the suite runs at night, and is named for that session.
+    earlier = _ms(datetime(2026, 12, 4, 8, 0, tzinfo=_ET))
     snapshot = {
         "last_trade_price": 332.21, "last_trade_at": earlier, "previous_close": 331.9,
         "market_status": "early_trading", "change": 0.31, "change_percent": 0.0934, "tier": "realtime",
@@ -335,8 +339,8 @@ def test_a_pre_market_status_with_no_pre_market_trade_yet_is_no_pre_market_price
 
 
 def test_a_closed_market_still_settling_names_only_an_extended_trade(monkeypatch):
-    monkeypatch.setattr(company, "venue_phase", lambda ref: MarketPhase.CLOSED)
-    monkeypatch.setattr(company, "stamp_quote", lambda snap, ref=None: {
+    monkeypatch.setattr(company_quote, "venue_phase", lambda ref: MarketPhase.CLOSED)
+    monkeypatch.setattr(company_quote, "stamp_quote", lambda snap, ref=None: {
         "freshness": {"label": "delayed", "measured": True, "closed": True}})
     snapshot = {"price": 338.32, "last_trade_price": 338.32, "previous_close": 331.9,
                 "market_status": "closed", "tier": "delayed_15m"}
@@ -348,8 +352,8 @@ def test_a_closed_market_still_settling_names_only_an_extended_trade(monkeypatch
 
 
 def test_a_us_quote_whose_trade_is_older_than_the_live_window_says_when_it_printed(monkeypatch):
-    monkeypatch.setattr(company, "venue_phase", lambda ref: MarketPhase.PRE)
-    monkeypatch.setattr(company, "stamp_quote", lambda snap, ref=None: {
+    monkeypatch.setattr(company_quote, "venue_phase", lambda ref: MarketPhase.PRE)
+    monkeypatch.setattr(company_quote, "stamp_quote", lambda snap, ref=None: {
         "freshness": {"label": "live", "measured": True}})
     thin = int(datetime(2026, 11, 6, 9, 4, 20, tzinfo=timezone.utc).timestamp() * 1000)
     snapshot = {"last_trade_price": 1939.86, "last_trade_at": thin, "previous_close": 1950.0,
@@ -357,6 +361,159 @@ def test_a_us_quote_whose_trade_is_older_than_the_live_window_says_when_it_print
     assert "| **Price as of:** 2026-11-06 04:04:20 ET" in _quote_text("MKL", snapshot=snapshot)
     fresh = {**snapshot, "last_trade_at": int(datetime.now(timezone.utc).timestamp() * 1000)}
     assert "Price as of" not in _quote_text("MKL", snapshot=fresh)
+
+
+# Monday 2026-12-07 22:00 ET: the US overnight session for Tuesday's trade date.
+_ET = ZoneInfo("America/New_York")
+_NIGHT = datetime(2026, 12, 7, 22, 0, tzinfo=_ET)
+
+
+def _ms(moment):
+    return int(moment.timestamp() * 1000)
+
+
+@pytest.fixture
+def overnight(monkeypatch):
+    """The quote section read at ``_NIGHT``, on a row measured current."""
+    from src.tools.market_data import quote_format
+    from src.tools.market_data.utils import get_market_session
+
+    monkeypatch.setattr(company_quote, "venue_phase", lambda ref: MarketPhase.OVERNIGHT)
+    monkeypatch.setattr(company_quote, "get_market_session", lambda now=None: get_market_session(now or _NIGHT))
+    monkeypatch.setattr(company_quote, "stamp_quote", lambda snap, ref=None: {
+        "freshness": {"label": "live", "measured": True, "closed": False}})
+    monkeypatch.setattr(company_quote, "holds_last_print", lambda snap, ref: quote_format.holds_last_print(snap, ref, _NIGHT))
+    monkeypatch.setattr(company_quote, "price_clock", lambda snap, ref, fresh: quote_format.price_clock(snap, ref, fresh, _NIGHT))
+    monkeypatch.setattr(company, "build_live_stamp", lambda snaps, asset_class=None: None)
+
+
+# A row that has rolled to Tuesday's trade date and one that still carries Monday's.
+_TRADED = {"last_trade_price": 181.5, "last_trade_at": _ms(_NIGHT) - 60_000, "as_of": _ms(_NIGHT) - 60_000,
+           "volume": 1_234_567, "tier": "realtime"}
+_ROLLED = {**_TRADED, "previous_close": 180.0, "change": 1.5, "change_percent": 0.833,
+           "market_status": "overnight_trading"}
+_MONDAY = {**_TRADED, "price": 180.0, "previous_close": 177.0, "change": 3.0, "change_percent": 1.695,
+           "regular_trading_change": 3.0, "regular_trading_change_percent": 1.695,
+           "late_trading_change": 0.4, "late_trading_change_percent": 0.222,
+           "open": 178.0, "high": 181.0, "low": 177.5, "market_status": "overnight_trading"}
+
+
+def test_an_overnight_trade_is_named_with_its_move_from_the_close(overnight):
+    text = _company_text(_inputs("NVDA", snapshot=_ROLLED, profile={"price": 181.5}))
+    assert "Current Price: $181.50 (overnight trade; see Quote)" in text
+    assert "### Real-Time Quote\n**Market Status:** Overnight | **As of:** 22:00 ET\n" in text
+    assert "**Overnight Price:** $181.50\n**Day Change (from prev close):** +1.50 / +0.833%" in text
+
+
+def test_an_overnight_trade_beside_the_regular_close_reads_the_session_change(overnight):
+    snapshot = {**_MONDAY, "overnight_trading_change": 1.5, "overnight_trading_change_percent": 0.833}
+    text = _quote_text("NVDA", snapshot=snapshot)
+    assert (
+        "**Regular Close:** $180.00 (+3.00 / +1.695%)\n"
+        "**Overnight Price:** $181.50 (+1.50 / +0.833% from close)\n"
+        "**Day Change (from prev close):** +3.00 / +1.695%"
+    ) in text
+    # The day's figures stay the regular session's.
+    assert "| Day Range | $177.50 - $181.00 |" in text
+
+
+def test_an_overnight_trade_without_the_session_change_is_measured_from_the_close(overnight):
+    # A data service that neither names the session nor sends its change.
+    snapshot = {**_MONDAY, "market_status": "closed"}
+    text = _quote_text("NVDA", snapshot=snapshot)
+    assert "**Market Status:** Overnight" in text
+    assert "**Overnight Price:** $181.50 (+1.50 / +0.83% from close)" in text
+    assert "0.222" not in text
+
+
+def test_a_listing_with_no_overnight_trade_keeps_its_last_print(overnight):
+    after_hours = _ms(datetime(2026, 12, 7, 19, 58, tzinfo=_ET))
+    snapshot = {**_MONDAY, "last_trade_price": 180.4, "last_trade_at": after_hours, "as_of": after_hours}
+    text = _quote_text("NVDA", snapshot=snapshot)
+    assert text.startswith(
+        "### Quote (no overnight trade)\n"
+        "**Market Status:** Overnight | **As of:** 22:00 ET | **Price as of:** 2026-12-07 19:58:00 ET\n"
+    )
+    assert "**Last Extended-Hours Price:** $180.40 (+0.40 / +0.222% from close)" in text
+    assert "Overnight Price" not in text
+
+
+def test_a_regular_only_row_overnight_still_names_the_venues_session(overnight):
+    # The daily-bar fallback: Monday's close, marked closed because it quotes
+    # no overnight trade. The venue is still in its overnight session.
+    close = _ms(datetime(2026, 12, 7, 16, 0, tzinfo=_ET))
+    snapshot = {"price": 180.0, "previous_close": 177.0, "change": 3.0, "change_percent": 1.695,
+                "market_status": "closed", "regular_only": True, "source": "daily", "tier": "eod",
+                "as_of": close}
+    text = _quote_text("NVDA", snapshot=snapshot)
+    assert "**Market Status:** Overnight | **As of:** 22:00 ET" in text
+    assert "Market Closed" not in text
+
+
+@pytest.mark.parametrize("printed", [
+    datetime(2026, 12, 7, 15, 59, 50, tzinfo=_ET),
+    datetime(2026, 12, 7, 16, 0, tzinfo=_ET),
+    # The closing cross, reported a moment after the bell.
+    datetime(2026, 12, 7, 16, 0, 5, tzinfo=_ET),
+])
+@pytest.mark.parametrize("status", ["overnight_trading", "closed"])
+def test_a_rolled_row_whose_last_trade_was_in_regular_hours_names_no_extended_trade(overnight, printed, status):
+    snapshot = {**_ROLLED, "last_trade_price": 180.0, "last_trade_at": _ms(printed), "as_of": _ms(printed),
+                "change": 0.0, "change_percent": 0.0, "market_status": status}
+    text = _company_text(_inputs("NVDA", snapshot=snapshot, profile={"price": 180.0}))
+    assert "Current Price: $180.00\n" in text
+    assert "**Last Price:** $180.00\n" in text
+    assert "Extended-Hours" not in text and "extended-hours" not in text
+
+
+@pytest.mark.parametrize("late_change, named", [(1.0, "After-Hours"), (None, None)])
+def test_a_print_just_after_the_bell_is_the_cross_unless_the_late_move_confirms_it(late_change, named):
+    snap = {"price": 100.0, "last_trade_price": 101.0, "market_status": "late_trading",
+            "last_trade_at": _ms(datetime(2026, 12, 7, 16, 0, 5, tzinfo=_ET)),
+            "late_trading_change": late_change}
+    got = _extended_session(snap, resolve_listing("NVDA")[0])
+    assert (got and got[0]) == named
+
+
+def test_a_rolled_row_whose_last_trade_was_after_hours_still_names_it(overnight):
+    after_hours = _ms(datetime(2026, 12, 7, 19, 58, tzinfo=_ET))
+    snapshot = {**_ROLLED, "last_trade_price": 180.4, "last_trade_at": after_hours, "as_of": after_hours,
+                "change": 0.4, "change_percent": 0.222}
+    text = _company_text(_inputs("NVDA", snapshot=snapshot, profile={"price": 180.4}))
+    assert "Current Price: $180.40 (extended-hours trade; see Quote)" in text
+    assert "**Last Extended-Hours Price:** $180.40\n**Day Change (from prev close):** +0.40 / +0.222%" in text
+
+
+@pytest.mark.parametrize("status", [None, "absent"])
+def test_a_row_that_names_no_session_is_served_under_the_listings_overnight(overnight, status):
+    # The listing's phase names the session, as the quote cache serves it, so
+    # the status line and the price lines agree.
+    snapshot = {**_MONDAY, "market_status": None}
+    if status == "absent":
+        del snapshot["market_status"]
+    text = _company_text(_inputs("NVDA", snapshot=snapshot, profile={"price": 181.5}))
+    assert "**Market Status:** Overnight" in text
+    assert "Current Price: $181.50 (overnight trade; see Quote)" in text
+    assert "**Overnight Price:** $181.50 (+1.50 / +0.83% from close)" in text
+
+
+@pytest.mark.parametrize("label, heading", [
+    ("stale", "### Quote (stale)"),
+    ("delayed", "### Quote (delayed 15m)"),
+])
+def test_a_row_held_overnight_is_still_named_by_its_freshness(overnight, monkeypatch, label, heading):
+    monkeypatch.setattr(company_quote, "stamp_quote", lambda snap, ref=None: {
+        "freshness": {"label": label, "measured": True, "closed": False}})
+    friday = _ms(datetime(2026, 12, 4, 19, 58, tzinfo=_ET))
+    snapshot = {**_ROLLED, "last_trade_price": 180.4, "last_trade_at": friday, "as_of": friday}
+    text = _quote_text("NVDA", snapshot=snapshot)
+    assert text.startswith(
+        f"{heading}\n**Market Status:** Overnight | **As of:** 22:00 ET | **Price as of:** 2026-12-04 19:58:00 ET\n"
+    )
+
+
+def test_an_overnight_close_is_settled():
+    assert close_settled(MarketPhase.OVERNIGHT, {"label": "live", "measured": True, "closed": False})
 
 
 def test_a_foreign_quote_says_when_its_price_printed():
@@ -420,3 +577,49 @@ def test_recent_price_targets_list_each_firm_and_its_target():
     assert "| 2026-11-04 | Firm A | $380.00 |" in text
     assert "| 2026-10-30 | Firm B | $410.50 |" in text
     assert "N/A" not in text
+
+
+# Before the open a row may still be Monday's, or have rolled to Tuesday's
+# trade date with nothing printed, or rolled and traded: the producer then
+# fills ``regular_close`` (and ``price``) from the night's print. Monday
+# closed at 233.45; the night's trade is 235.30.
+_NIGHT_PRINT = _ms(datetime(2026, 12, 7, 22, 15, tzinfo=_ET))
+_BEFORE_OPEN_ROWS = {
+    "unrolled": {"price": 233.45, "regular_close": 233.45, "previous_close": 230.0,
+                 "regular_trading_change": 3.45, "regular_trading_change_percent": 1.5},
+    "rolled": {"price": None, "regular_close": None, "previous_close": 233.45},
+    "rolled_and_traded": {"price": 235.3, "regular_close": 235.3, "previous_close": 233.45},
+}
+
+
+@pytest.fixture(params=[(datetime(2026, 12, 7, 22, 30, tzinfo=_ET), MarketPhase.OVERNIGHT),
+                        (datetime(2026, 12, 8, 5, 0, tzinfo=_ET), MarketPhase.PRE)],
+                ids=["22:30", "05:00"])
+def before_open(request, monkeypatch):
+    from src.tools.market_data import quote_format
+    from src.tools.market_data.utils import get_market_session
+
+    at, phase = request.param
+    monkeypatch.setattr(company_quote, "venue_phase", lambda ref: phase)
+    monkeypatch.setattr(company_quote, "get_market_session", lambda now=None: get_market_session(now or at))
+    monkeypatch.setattr(company_quote, "stamp_quote", lambda snap, ref=None: {
+        "freshness": {"label": "live", "measured": True, "closed": False}})
+    monkeypatch.setattr(company_quote, "holds_last_print", lambda snap, ref: quote_format.holds_last_print(snap, ref, at))
+    monkeypatch.setattr(company_quote, "price_clock", lambda snap, ref, fresh: quote_format.price_clock(snap, ref, fresh, at))
+    monkeypatch.setattr(company, "build_live_stamp", lambda snaps, asset_class=None: None)
+    return "overnight_trading" if phase is MarketPhase.OVERNIGHT else "early_trading"
+
+
+@pytest.mark.parametrize("shape", list(_BEFORE_OPEN_ROWS))
+def test_before_the_open_the_close_is_the_last_official_one_and_the_night_trade_is_named(before_open, shape):
+    snapshot = {
+        **_BEFORE_OPEN_ROWS[shape], "market_status": before_open, "last_trade_price": 235.3,
+        "last_trade_at": _NIGHT_PRINT, "as_of": _NIGHT_PRINT, "tier": "realtime",
+        "change": 1.85, "change_percent": 0.792,
+        "overnight_trading_change": 1.85, "overnight_trading_change_percent": 0.792,
+    }
+    text = _company_text(_inputs("NVDA", snapshot=snapshot, profile={"price": 235.3}))
+    assert "Current Price: $235.30 (overnight trade; see Quote)" in text
+    assert "**Regular Close:** $233.45" in text
+    assert "**Overnight Price:** $235.30 (+1.85 / +0.792% from close)" in text
+    assert "**Regular Close:** $235.30" not in text

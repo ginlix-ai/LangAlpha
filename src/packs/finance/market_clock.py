@@ -10,11 +10,12 @@ calendar on first use. Callers pass the instant already captured for the
 turn, which keeps the module deterministic under test.
 
 Sessions come from the exchange calendars in ``market_protocol.calendars``
-(holidays, early closes, lunch breaks) for every day the published calendar
-covers; a day past its horizon, or a calendar that fails to build, falls back
-to a weekday-and-hours table. A session says which it got through
-:attr:`MarketSession.calendar_known`, so a reader never mistakes a best-effort
-answer for a verified one.
+(holidays, early closes, lunch breaks, extended and overnight hours), which
+project weekday sessions past their published horizon; only a calendar that
+fails to build falls back to a weekday-and-hours table. A session says
+whether its day's holidays are published through
+:attr:`MarketSession.calendar_known`, so a reader never mistakes a
+best-effort answer for a verified one.
 """
 
 from __future__ import annotations
@@ -29,21 +30,16 @@ from zoneinfo import ZoneInfo
 
 from market_protocol import calendars as exchange_calendars
 from market_protocol import market_of, to_canonical
-from market_protocol.enums import MarketPhase
 from harness.agent.middleware.runtime_context.clock import as_instant, format_elapsed
-from src.tools.market_data.utils import (
-    US_AFTER_HOURS_CLOSE,
-    US_MARKET_CLOSE,
-    US_MARKET_OPEN,
-    US_PRE_MARKET_OPEN,
-)
+from src.tools.market_data.utils import SESSION_NAMES
 from src.server.pack_api.clock import zone_or_none
 
 logger = logging.getLogger(__name__)
 
-# Session phase names. The four values are the vocabulary the whole envelope
-# speaks, and they match ``get_market_session`` so the tool output and the
-# agent's runtime context cannot disagree.
+# Session phase names. These are the vocabulary the whole envelope speaks,
+# and they are ``get_market_session``'s, so the tool output and the agent's
+# runtime context cannot disagree.
+OVERNIGHT = "OVERNIGHT"
 PRE_MARKET = "PRE_MARKET"
 REGULAR_HOURS = "REGULAR_HOURS"
 AFTER_HOURS = "AFTER_HOURS"
@@ -59,19 +55,16 @@ _LOOKAHEAD_DAYS = 14
 _MAX_SESSION_SCAN_DAYS = 3700
 
 _SESSION_LABELS = {
+    OVERNIGHT: "overnight",
     PRE_MARKET: "pre-market",
     REGULAR_HOURS: "regular hours",
     AFTER_HOURS: "after-hours",
     CLOSED: "closed",
 }
 
-# The envelope's four phases over the protocol's. A lunch break reads as
-# closed: nothing trades, and the next transition is the afternoon open.
-_PHASE_NAMES = {
-    MarketPhase.PRE: PRE_MARKET,
-    MarketPhase.REGULAR: REGULAR_HOURS,
-    MarketPhase.POST: AFTER_HOURS,
-}
+# The envelope's phases over the protocol's. A lunch break reads as closed:
+# nothing trades, and the next transition is the afternoon open.
+_PHASE_NAMES = SESSION_NAMES
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,8 +88,8 @@ class TableCalendar:
     """A market whose sessions are a fixed daily window table on weekdays.
 
     No holidays: every weekday trades, and ``calendar_known`` is False for every
-    day. :class:`ExchangeCalendar` falls back to it past the published
-    calendar's horizon and when that calendar cannot be built.
+    day. :class:`ExchangeCalendar` falls back to it when its calendar cannot
+    be built.
 
     Windows are exchange-local wall clock. None of the covered markets moves a
     session across a DST discontinuity (US transitions land at 02:00, outside
@@ -198,18 +191,19 @@ class TableCalendar:
 
 
 class ExchangeCalendar(TableCalendar):
-    """A market whose sessions come from its published exchange calendar.
+    """A market whose sessions come from its exchange calendar.
 
-    Every answer for a day inside ``calendar_range`` is the protocol
-    calendar's (holidays, early closes, lunch breaks, extended hours), so this
-    line and the cache phase cannot disagree; a day past the horizon is the
-    weekday table's, reported as ``calendar_known`` False.
+    Every answer is the protocol calendar's (holidays, early closes, lunch
+    breaks, extended and overnight hours), so this line and the cache phase
+    cannot disagree. Past the published horizon that calendar projects
+    weekday sessions itself; ``calendar_known`` then reads False, which is
+    the line's "holidays unverified".
 
     The calendar is touched lazily: the envelope renders on the model-call
     path, and the server prebuilds every calendar at startup, so a process
     that skipped that pays the one-off build here instead. A build that fails
-    demotes the market to the table for the life of the process, with one
-    warning, because a session line must never fail the model call.
+    demotes the market to the weekday table for the life of the process, with
+    one warning, because a session line must never fail the model call.
     """
 
     def __init__(self, *, calendar_id: str, **table: Any) -> None:
@@ -218,7 +212,8 @@ class ExchangeCalendar(TableCalendar):
         self._range: tuple[date, date] | None = None
         self._unavailable = False
 
-    def calendar_known(self, day: date) -> bool:
+    def _published(self) -> tuple[date, date] | None:
+        """The published calendar's range; None once it has failed to build."""
         if self._range is None and not self._unavailable:
             try:
                 self._range = exchange_calendars.calendar_range(self.calendar_id)
@@ -230,7 +225,11 @@ class ExchangeCalendar(TableCalendar):
                     self.calendar_id,
                     exc_info=True,
                 )
-        return self._range is not None and self._range[0] <= day <= self._range[1]
+        return self._range
+
+    def calendar_known(self, day: date) -> bool:
+        published = self._published()
+        return published is not None and published[0] <= day <= published[1]
 
     @property
     def _calendar(self) -> exchange_calendars.MarketCalendar:
@@ -240,28 +239,28 @@ class ExchangeCalendar(TableCalendar):
         return datetime.fromtimestamp(ms / 1000, tz=self.tz)
 
     def is_trading_day(self, day: date) -> bool:
-        if not self.calendar_known(day):
+        if self._published() is None:
             return super().is_trading_day(day)
         return self._calendar.is_trading_day(day)
 
     def trading_days_between(self, first: date, last: date) -> Iterable[date]:
-        if self.calendar_known(first) and self.calendar_known(last):
-            return exchange_calendars.sessions_between(self.calendar_id, first, last)
-        return super().trading_days_between(first, last)
+        if self._published() is None:
+            return super().trading_days_between(first, last)
+        return exchange_calendars.sessions_between(self.calendar_id, first, last)
 
     def regular_close(self, day: date) -> datetime | None:
-        if not self.calendar_known(day):
+        if self._published() is None:
             return super().regular_close(day)
         close_ms = self._calendar.session_close_ms(day)
         return None if close_ms is None else self._local(close_ms)
 
     def phase_at(self, now: datetime) -> str:
-        if not self.calendar_known(now.astimezone(self.tz).date()):
+        if self._published() is None:
             return super().phase_at(now)
         return _PHASE_NAMES.get(self._calendar.phase_at(now), CLOSED)
 
     def _day_edges(self, day: date, after: datetime) -> Iterator[tuple[datetime, str]]:
-        if not self.calendar_known(day):
+        if self._published() is None:
             yield from super()._day_edges(day, after)
             return
         calendar = self._calendar
@@ -282,14 +281,12 @@ class ExchangeCalendar(TableCalendar):
 _US_CALENDAR = ExchangeCalendar(
     calendar_id="XNYS",
     market="US",
-    # The IANA zone, not the ``US/Eastern`` link ``get_market_session`` passes
-    # to pytz; same offsets, and this spelling matches the instrument registry.
     tz_name="America/New_York",
     tz_label="ET",
     windows=(
-        (US_PRE_MARKET_OPEN, US_MARKET_OPEN, PRE_MARKET),
-        (US_MARKET_OPEN, US_MARKET_CLOSE, REGULAR_HOURS),
-        (US_MARKET_CLOSE, US_AFTER_HOURS_CLOSE, AFTER_HOURS),
+        (time(4, 0), time(9, 30), PRE_MARKET),
+        (time(9, 30), time(16, 0), REGULAR_HOURS),
+        (time(16, 0), time(20, 0), AFTER_HOURS),
     ),
 )
 

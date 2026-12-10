@@ -206,6 +206,7 @@ def zone_label(local: datetime) -> str:
 
 # MarketPhase -> display label for the "Market Status:" quote line.
 _PHASE_LABELS: Dict[MarketPhase, str] = {
+    MarketPhase.OVERNIGHT: "Overnight",
     MarketPhase.PRE: "Pre-Market",
     MarketPhase.REGULAR: "Regular Hours",
     MarketPhase.LUNCH: "Lunch Break",

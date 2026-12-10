@@ -8,10 +8,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 import pytz
-from market_protocol import InvalidSymbol
+from market_protocol import InvalidSymbol, MarketPhase
 
 from src.tools.market_data._shared import _normalize_market_bars
-from src.tools.market_data.company import _quote_heading, fetch_company_overview
+from src.tools.market_data.company import fetch_company_overview
+from src.tools.market_data.company_quote import _quote_heading
 from src.tools.market_data.display import resolve_ref
 from src.tools.market_data.market_overview import (
     fetch_market_overview,
@@ -719,6 +720,7 @@ class TestFreshnessStamp:
         with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider), \
              patch("src.tools.market_data.quote_format.get_market_session",
                    return_value=("REGULAR_HOURS", _FIXED_ET)), \
+             patch("src.tools.market_data.quote_format.venue_phase", return_value=MarketPhase.REGULAR), \
              patch("src.data_client.freshness._now", side_effect=lambda now: now or _FIXED_ET):
             content, _ = await fetch_daily_prices("AAPL", limit=5)
         assert content.startswith("[Live: AAPL $211.50")
@@ -1118,6 +1120,8 @@ class TestFetchCompanyOverview:
             patch(f"{_COMPANY_MOD}._fmp_request", return_value=[]),
             patch("src.tools.market_data.quote_format.get_market_session",
                   return_value=("REGULAR_HOURS", _FIXED_ET)),
+            # The row's own venue clock too, which a run at night reads as overnight.
+            patch("src.tools.market_data.quote_format.venue_phase", return_value=MarketPhase.REGULAR),
             patch("src.data_client.freshness._now", side_effect=lambda now: now or _FIXED_ET),
         ):
             content, artifact = await fetch_company_overview("AAPL")
@@ -2480,6 +2484,23 @@ class TestFetchMarketMovers:
         assert "| +40.00% | 13:11 Regular Hours |" in content
 
     @pytest.mark.asyncio
+    async def test_an_overnight_trade_names_its_session(self):
+        # Monday 2026-12-07 22:00 ET and Tuesday 02:00 ET: the overnight session.
+        evening = int(datetime(2026, 12, 8, 3, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        night = int(datetime(2026, 12, 8, 7, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        movers = [
+            _mover("NITE", price=5.0, change_percent=30.0, traded_at=night),
+            _mover("EVEN", price=2.0, change_percent=20.0, traded_at=evening),
+        ]
+        provider = _make_fake_financial_provider(intel=_make_fake_intel_source(movers=movers))
+
+        with patch(f"{_QUOTES_MOD}.get_financial_data_provider", return_value=provider):
+            content, _ = await fetch_market_movers(direction="gainers")
+
+        assert "| +30.00% | 02:00 Overnight |" in content
+        assert "| +20.00% | 2026-12-07 22:00 Overnight |" in content
+
+    @pytest.mark.asyncio
     async def test_the_closing_cross_and_an_older_trade_read_as_what_they_are(self):
         # The closing auction reports a moment after 16:00 ET; a name that last
         # traded the session before keeps that day beside the newest one's.
@@ -3459,7 +3480,7 @@ class TestOverviewOneArtifact:
         # Each call stamps its own instant: freshness, and as_of_local when the
         # quote carries no print time and the retrieval clock stands in.
         quote = {k: v for k, v in artifact["quote"].items()
-                 if k not in ("freshness", "as_of_local")}
+                 if k not in ("freshness", "as_of_local", "asOfTs")}
         return {**artifact, "quote": quote}
 
     @pytest.mark.asyncio
@@ -3475,6 +3496,25 @@ class TestOverviewOneArtifact:
         assert rest["currency"] == "HKD" and rest["reportedCurrency"] == "CNY"
         # A CN-style quote carries no P/E; the TTM ratio stands in.
         assert rest["quote"]["pe"] == 22.0
+
+    @pytest.mark.asyncio
+    async def test_a_snapshot_block_says_when_its_last_trade_printed(self):
+        """Overnight a reader may show the last trade as the night's print only
+        when it printed tonight, so the block carries the trade's time, its own
+        clock and the night's move."""
+        row = {"symbol": "0001.HK", "price": 500.0, "previous_close": 495.0,
+               "last_trade_price": 501.0, "last_trade_at": 1_797_000_000_000,
+               "overnight_trading_change": -1.0, "overnight_trading_change_percent": -0.2}
+        p1, p2, p3 = self._patches()
+        with p1, p2 as mdp_factory, p3:
+            mdp_factory.return_value.get_snapshots = AsyncMock(return_value=[row])
+            before = int(datetime.now(timezone.utc).timestamp() * 1000)
+            _, artifact = await fetch_company_overview("0001.HK")
+        quote = artifact["quote"]
+
+        assert quote["lastTradePrice"] == 501.0 and quote["lastTradeAt"] == 1_797_000_000_000
+        assert (quote["overnightTradingChange"], quote["overnightTradingChangePct"]) == (-1.0, -0.2)
+        assert before <= quote["asOfTs"] <= before + 60_000
 
     @pytest.mark.asyncio
     async def test_agent_text_prints_earnings_in_the_listings_currency(self):
