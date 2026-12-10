@@ -31,6 +31,18 @@ describe('exchange suffix table', () => {
     expect(currencyForSymbol('BHP.AX')).toBe('AUD');
   });
 
+  it('prices HKEX RMB counters in renminbi and GEM codes in HKD', () => {
+    expect(currencyForSymbol('80700.HK')).toBe('CNY');
+    expect(currencyForSymbol('89988.hk')).toBe('CNY');
+    expect(currencyForSymbol('080700.HK')).toBe('CNY');
+    expect(currencyForSymbol('8083.HK')).toBe('HKD');
+    expect(currencyForSymbol('08083.HK')).toBe('HKD');
+    expect(currencyForSymbol('8000.HK')).toBe('HKD');
+    expect(currencyForSymbol('800000.HK')).toBe('HKD');
+    expect(currencyForSymbol('90000.HK')).toBe('HKD');
+    expect(timezoneForSymbol('80700.HK')).toBe('Asia/Hong_Kong');
+  });
+
   it('defaults unmapped / US symbols to USD', () => {
     expect(currencyForSymbol('AAPL')).toBe('USD');
     expect(currencyForSymbol('BRK.B')).toBe('USD'); // dot, but "B" is not an exchange

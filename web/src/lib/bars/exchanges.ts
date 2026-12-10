@@ -40,6 +40,11 @@ export interface ExchangeInfo {
    *  without leading zeros (700, 00700) and all name one listing, so they
    *  collapse to this width (the backend's `_venue_code`). */
   codeWidth?: number;
+  /** A code range that trades in another currency than the venue's (the
+   *  backend's `_CODE_CURRENCY`): codes of `width` digits, leading zeros
+   *  dropped, that start with `prefix`. HKEX's 80000 to 89999 are its RMB
+   *  counters; a four-digit 8xxx GEM stock stays in HKD. */
+  codeCurrency?: { prefix: string; width: number; currency: string };
 }
 
 /**
@@ -67,7 +72,7 @@ const INDIA_HOURS: SessionHours = [[555, 930]];
 
 const EXCHANGE_SUFFIXES: Record<string, ExchangeInfo> = {
   L: { currency: 'GBP', foreign: true, tz: 'Europe/London', hours: LONDON_HOURS, label: 'LON', minorUnitPlaces: 2 }, // London
-  HK: { currency: 'HKD', foreign: true, tz: 'Asia/Hong_Kong', hours: HK_HOURS, label: 'HK', codeWidth: 4 }, // Hong Kong
+  HK: { currency: 'HKD', foreign: true, tz: 'Asia/Hong_Kong', hours: HK_HOURS, label: 'HK', codeWidth: 4, codeCurrency: { prefix: '8', width: 5, currency: 'CNY' } }, // Hong Kong
   T: { currency: 'JPY', foreign: true, tz: 'Asia/Tokyo', hours: TOKYO_HOURS, label: 'TYO' }, // Tokyo
   TO: { currency: 'CAD', foreign: true, tz: 'America/Toronto', hours: TORONTO_HOURS, label: 'TSX' }, // Toronto
   PA: { currency: 'EUR', foreign: true, tz: 'Europe/Paris', hours: EU_HOURS, label: 'PAR' }, // Paris
@@ -185,6 +190,16 @@ export function isIndexListing(symbol: string | null | undefined, assetClass?: s
   return !!venue && !!prefix && /^\d+$/.test(venue.stem) && venue.stem.startsWith(prefix);
 }
 
+/** The currency of a code range priced apart from its venue, or null. */
+function codeRangeCurrency(symbol: string): string | null {
+  if (isIndexFamilySpelling(symbol)) return null;
+  const venue = splitVenueSuffix(symbol);
+  const rule = venue?.info.codeCurrency;
+  if (!venue || !rule || !/^\d+$/.test(venue.stem)) return null;
+  const code = venue.stem.replace(/^0+/, '');
+  return code.length === rule.width && code.startsWith(rule.prefix) ? rule.currency : null;
+}
+
 /**
  * Infer listing currency from a ticker's exchange suffix: USD for a US
  * listing (`.US` names the US venue, as the backend reads it), null for a
@@ -195,7 +210,7 @@ export function isIndexListing(symbol: string | null | undefined, assetClass?: s
 export function currencyForSymbol(symbol?: string | null): string | null {
   if (!symbol) return 'USD';
   const info = exchangeInfoForSymbol(symbol);
-  if (info) return info.currency;
+  if (info) return codeRangeCurrency(symbol) ?? info.currency;
   const s = symbol.trim().toUpperCase().replace(/\.US$/, '');
   return s.includes('.') && !isIndexFamilySpelling(s) && !usClassShare(s) ? null : 'USD';
 }

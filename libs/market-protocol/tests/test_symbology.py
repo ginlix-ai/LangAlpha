@@ -760,6 +760,36 @@ class TestCnVenueInstruments:
         assert from_instrument_key(ref.instrument_key) == ref
 
 
+class TestHkRmbCounters:
+    """HKEX's RMB counters change only the currency: the key is the code's,
+    pinned here as it resolved before they carried renminbi."""
+
+    @pytest.mark.parametrize(
+        ("spelling", "key", "currency"),
+        [
+            # HKEX's dual counters: the RMB counter is the HKD code led by 8.
+            ("0700.HK", "0700.XHKG", "HKD"),
+            ("80700.HK", "80700.XHKG", "CNY"),
+            ("80737.HK", "80737.XHKG", "CNY"),
+            ("82318.HK", "82318.XHKG", "CNY"),
+            ("89988.HK", "89988.XHKG", "CNY"),
+            ("80700.XHKG", "80700.XHKG", "CNY"),
+            ("080700.HK", "80700.XHKG", "CNY"),
+            # A four-digit 8xxx is a GEM stock in HKD, padded or not.
+            ("8083.HK", "8083.XHKG", "HKD"),
+            ("08083.HK", "8083.XHKG", "HKD"),
+            ("8000.HK", "8000.XHKG", "HKD"),
+        ],
+    )
+    def test_hk_rmb_counters_carry_renminbi(self, spelling, key, currency):
+        ref = to_canonical(spelling)
+        assert (ref.instrument_key, ref.mic, ref.calendar_id) == (key, "XHKG", "XHKG")
+        assert ref.asset_class is AssetClass.EQUITY
+        assert (ref.currency, ref.price_currency) == (currency, currency)
+        assert to_canonical(ref.instrument_key) == ref
+        assert to_legacy_api(ref) == key.replace(".XHKG", ".HK")
+
+
 class TestIndexHomeVenue:
     """Foreign index families carry their home venue's calendar, tz, currency."""
 
