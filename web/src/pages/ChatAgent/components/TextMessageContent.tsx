@@ -9,7 +9,7 @@ import { useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import { parseErrorMessage, type ParsedError } from '../utils/parseErrorMessage';
 import type { OpenFileHandler } from '../utils/fileLocation';
 import { errorLinkKey, type StructuredError } from '@/utils/rateLimitError';
-import { ErrorLink, NoticeLine, PlanStopRow } from '@/components/ui/error-banner';
+import { ErrorLink, NoticeLine, PlanStopRow, type PlanStopActions } from '@/components/ui/error-banner';
 import { RuleStopRow } from '@/components/organization/RuleStopRow';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceId } from '../contexts/WorkspaceContext';
@@ -88,10 +88,10 @@ function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed }: Te
  * subscription's, has a headline of its own, over the sentence that says
  * until when.
  */
-function TurnErrorCard({ err }: { err: StructuredError }): React.ReactElement {
+function TurnErrorCard({ err, planActions }: { err: StructuredError; planActions?: PlanStopActions }): React.ReactElement {
   const { t } = useTranslation();
   const stop = planStopOf(err);
-  if (stop) return <PlanStopRow stop={stop} />;
+  if (stop) return <PlanStopRow stop={stop} actions={planActions} />;
   if (err.kind === 'notice') return <NoticeLine message={err.message} className="py-1.5" />;
   if (err.ruleStop) return <RuleStopRow stop={err.ruleStop} message={err.message} />;
   if (err.kind === 'upstream') return <StructuredErrorDisplay err={err} />;

@@ -24,9 +24,8 @@ import { HandoffPlacesContext, placeHandoffs, samePlaces } from './analystHandof
 import {
   computeReplyEnds, computeTurnTails, hasTurn, hiddenOpenerTurns, liveTurns, messageTimeMs, projectTurns, turnSpans, turnStartTimes, type ProjectedMessage,
 } from './messageList/turnProjection';
-import { planQuietChecks, planStopsByTurn, quietEndsByTurn } from './messageList/quietChecks';
+import { planQuietChecks, planStoppedTurns, quietEndsByTurn } from './messageList/quietChecks';
 import type { QuietEnd } from '../session/wakeupEvents';
-import type { PlanStop } from '@/lib/upstreamFailure';
 import { CollapseClock, CollapseClockContext } from './messageList/transcriptMotion';
 import { ProseTyping, ProseTypingContext } from './messageList/proseTyping';
 import { useLiveMessages, type LiveMessages } from '../session/stream/liveMessages';
@@ -38,7 +37,7 @@ import { useWorkspaceFolders } from '../contexts/WorkspaceContext';
 import type { FeedbackResult, FoldState, MessageRecord } from './messageList/types';
 
 const NO_QUIET_ENDS: ReadonlyMap<number, QuietEnd> = new Map();
-const NO_PLAN_STOPS: ReadonlyMap<number, PlanStop> = new Map();
+const NO_STOPPED_TURNS: ReadonlySet<number> = new Set();
 /** Between messages of one member's run: the action row under each already
  *  spaces them, so the list's own gap would hold them a message apart. */
 const RUN_GAP: React.CSSProperties = { marginTop: 8 };
@@ -408,13 +407,16 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // The settled turns a plan's limit stopped before they did anything, read
   // as the bubble reads itself (`projectWhole`'s arguments), context notices
   // included, so a turn that showed one keeps it.
-  const planStops = React.useMemo(
-    () => (isSubagentView ? NO_PLAN_STOPS : planStopsByTurn(turned, live, (message) => (
+  const planStopped = React.useMemo(
+    () => (isSubagentView ? NO_STOPPED_TURNS : planStoppedTurns(turned, live, (message) => (
       isBareAssistantMessage(message, isSubagentView, rootDir, reportBlocks.leftByMessage.get(message))
     ))),
     [turned, live, isSubagentView, rootDir, reportBlocks],
   );
-  const items = React.useMemo(() => planQuietChecks(visible, quietEnds, planStops), [visible, quietEnds, planStops]);
+  const items = React.useMemo(
+    () => planQuietChecks(visible, quietEnds, planStopped, newestTurn),
+    [visible, quietEnds, planStopped, newestTurn],
+  );
   // The item a fork's divider goes above: the first of its own turns, or past
   // the last while it has none. -1 without one.
   const dividerAt = React.useMemo(() => {

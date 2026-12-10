@@ -12,7 +12,7 @@ import { useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import { CitationMetadataProvider } from '../CitationMetadataContext';
 import TextMessageContent, { TurnErrorCard } from '../TextMessageContent';
 import { ReportFailure } from '@/components/ui/error-banner';
-import { isReportable } from '@/lib/upstreamFailure';
+import { isReportable, planStopOf } from '@/lib/upstreamFailure';
 import { SentMessageBody } from './SentMessageBody';
 import type { StructuredError } from '@/utils/rateLimitError';
 import { countDedupedSources, type CreditPauseState, type MessageProvenance, type UserMessage, type PendingToolCallChunk, type ProvenanceRecord, type AnalystProposalState, type SubagentTaskRecord, type ToolApprovalState, type TurnStop, type WidgetDraft } from '@/types/chat';
@@ -184,7 +184,7 @@ interface MessageBubbleProps {
  * chunk never re-renders settled bubbles through a handler identity.
  */
 export const MessageBubble = memo(function MessageBubble({ message, contentProjection, turnIndex, isTurnTail, endsReply = isTurnTail, canRegenerate = true, isLatestReply = true, isTurnLive, turnFiles, completedAt, quietEnd, feedback, isLoading, fold = 'unfolded', isSubagentView, readOnly, allowFiles, isMobile, dispatcherContext, continuesSender, held = false, borrowedFrom = null }: MessageBubbleProps): React.ReactElement | null {
-  const { onOpenFile, onDownloadFile, onRevealFiles, onOpenSources, onEditMessage, onFocusComposer, editDrafts, onRegenerate, onRetry, onForkFromTurn, onThumbUp, onThumbDown, onThumbDownFollowUp, onSendNow, reportThreadId, feedbackLoading } = useMessageActions();
+  const { onOpenFile, onDownloadFile, onRevealFiles, onOpenSources, onEditMessage, onFocusComposer, editDrafts, onRegenerate, onRetry, onRetryOnPickedModel, onForkFromTurn, onThumbUp, onThumbDown, onThumbDownFollowUp, onSendNow, reportThreadId, feedbackLoading } = useMessageActions();
   const { t } = useTranslation();
   const root = useWorkspaceFolders()?.rootDir;
   const projection = contentProjection ?? projectMessageContent(message, isSubagentView, root);
@@ -352,6 +352,14 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // the rest also wait out the session's running turn (`ownActions`).
   const ownTurn = turnSettled && !borrowedFrom;
   const ownActions = ownTurn && !isLoading;
+  // Retry reruns the thread's latest attempt. A rule's refusal gets the same
+  // answer however often it is sent, so it has none.
+  const canRetry = ownActions && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !failure?.ruleStop && shared.canRewrite;
+  const planStop = !!failure && !!planStopOf(failure);
+  // What a plan's stop offers, on its card: retry now, or on a model picked first.
+  const planActions = canRetry && planStop && onRetry
+    ? { retry: onRetry, otherModel: onRetryOnPickedModel }
+    : undefined;
   // The footer buttons this bubble draws. The row shows, takes the focus and
   // shows its time only when one is drawn.
   const visible = {
@@ -373,8 +381,8 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     // full response. A turn that opened hidden has none: that checkpoint
     // lacks the words its context carried.
     regenerate: ownActions && isAssistant && (!hasError || unloaded) && !!onRegenerate && !!isTurnTail && canRegenerate && shared.canRewrite,
-    // A rule's refusal gets the same answer however often it is sent.
-    retry: ownActions && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !failure?.ruleStop && shared.canRewrite,
+    // A plan's stop offers it on its card, beside another model.
+    retry: canRetry && !planStop,
     // The conversation through this reply, copied into a new chat. On the
     // turn's last bubble, as regenerate is, since it copies the whole turn.
     // It changes nothing here, so a running turn holds back only its own
@@ -677,7 +685,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           its reply. A turn that produced nothing has the card for its reply. */}
       {failure && (
         <div className={hasBody ? 'mt-3' : undefined}>
-          <TurnErrorCard err={failure} />
+          <TurnErrorCard err={failure} planActions={planActions} />
           {reportThreadId && isReportable(failure) && (
             <div className="mt-1.5 flex">
               <ReportFailure error={failure} threadId={reportThreadId} unloaded={unloaded} />

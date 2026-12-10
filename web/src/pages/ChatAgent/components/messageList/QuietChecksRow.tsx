@@ -7,23 +7,18 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { useLoadedHomeTimezone } from '@/hooks/useHomeTimezone';
 import { announceAnchoredToggle } from '../../utils/anchoredToggle';
-import { PlanStopRow } from '@/components/ui/error-banner';
 import { FoldPanel } from './FoldPanel';
 import type { QuietCheck } from './quietChecks';
 import { quietEntryText, quietHeaderText } from './wakeupRowLabels';
 
 const RULE = { borderTop: '1px solid var(--color-border-muted)' };
 
-/** A stopped run's card goes once its limit resets: the divider alone then
- *  says what happened. */
-const nothing = () => null;
-
 /**
  * Wake turns with nothing to read, drawn as one divider: a check that found
  * nothing, or that a plan's limit stopped, has nothing to read, so its turn
  * is not shown. Opening it lists one line per check, with what the agent said
- * it checked. A stopped run keeps its newest stop's card under the divider
- * while the limit holds.
+ * it checked. A stopped run's newest reply follows the divider as its own
+ * entry (`planQuietChecks`), which carries the stop's card.
  */
 export function QuietChecksRow({ checks }: { checks: readonly QuietCheck[] }): ReactElement {
   const { t } = useTranslation();
@@ -68,7 +63,6 @@ export function QuietChecksRow({ checks }: { checks: readonly QuietCheck[] }): R
           ))}
         </ul>
       </FoldPanel>
-      {end.kind === 'stopped' && <PlanStopRow stop={end.stop} settled={nothing} />}
     </div>
   );
 }

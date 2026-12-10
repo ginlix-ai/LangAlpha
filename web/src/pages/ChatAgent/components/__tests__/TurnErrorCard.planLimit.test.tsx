@@ -21,7 +21,7 @@ const stopped: StructuredError = {
   message: 'Server words.',
   planRefusal: { reason: 'plan_stopped', window: 'five_hour', until: '2026-11-06T20:40:00Z', creditsBilled: false },
 };
-const SENTENCE = "Your Claude plan's 5-hour limit is used up, so this turn stopped. It resets at 3:40 PM. Nothing ran on another model.";
+const SENTENCE = "Your Claude plan's 5-hour limit is used up, so this turn stopped. It resets at 3:40 PM.";
 
 describe('a Claude plan limit', () => {
   it("heads a failed turn's card with the limit, over its sentence", () => {

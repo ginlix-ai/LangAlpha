@@ -189,10 +189,25 @@ export function ChatInputModelMenu({
   const warning = notice?.tone === 'warning' ? notice : null;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const toSettings = () => navigate('/settings?tab=model');
-  // A refusal's "Choose a model" opens the picker of the composer on screen.
-  useEffect(() => onModelPickerRequest(() => {
-    if (!disabled && triggerRef.current?.offsetParent) setOpen(true);
+  // A refusal's "Choose a model" opens the picker of the composer on screen,
+  // and a request's follow-up runs when that picker closes on a pick.
+  const followUp = useRef<{ then: () => void; picked: boolean } | null>(null);
+  useEffect(() => onModelPickerRequest((then) => {
+    if (disabled || !triggerRef.current?.offsetParent) return;
+    followUp.current = then ? { then, picked: false } : null;
+    setOpen(true);
   }), [disabled]);
+  const changeOpen = (next: boolean) => {
+    setOpen(next);
+    if (next) return;
+    const ended = followUp.current;
+    followUp.current = null;
+    if (ended?.picked) ended.then();
+  };
+  const pick = (model: string) => {
+    if (followUp.current) followUp.current.picked = true;
+    onSelectModel(model);
+  };
 
   if (groups.length === 0 && !selectedModel) {
     if (disabled) return null;
@@ -209,7 +224,7 @@ export function ChatInputModelMenu({
         buttonRef={triggerRef}
         open={open}
         popup="dialog"
-        onPress={() => setOpen((v) => !v)}
+        onPress={() => changeOpen(!open)}
         title={t('chat.modelSelector.select')}
         disabled={disabled}
         warning={warning?.text}
@@ -231,12 +246,12 @@ export function ChatInputModelMenu({
         notice={warning}
         triggerRef={triggerRef}
         isOpen={open}
-        onOpenChange={setOpen}
+        onOpenChange={changeOpen}
         direction={dropdownDirection}
         container={container}
         draftRef={draftRef}
         {...list}
-        onPick={onSelectModel}
+        onPick={pick}
         onManage={toSettings}
         tuning={tuning}
         disabled={disabled}

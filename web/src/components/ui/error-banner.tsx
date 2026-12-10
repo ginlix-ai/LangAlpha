@@ -16,6 +16,7 @@ import { useReportsEnabled } from '@/hooks/useReportsEnabled';
 import { MediumActionLink } from '@/pages/ChatAgent/components/MediumActionLink';
 import { RuleStopRow } from '@/components/organization/RuleStopRow';
 import { RuleRow } from '@/components/organization/RuleRow';
+import { Button } from './button';
 import { ComputerRefusal } from '@/pages/ChatAgent/components/ComputerRefusal';
 
 interface ErrorBannerProps {
@@ -91,23 +92,50 @@ export function NoticeLine({ message, action, className, style }: {
   );
 }
 
+/** What a stopped turn's card offers where the turn can be run again:
+ *  retry it now (the user may have fixed the cause: another account, usage
+ *  credits on), or on a model picked first. */
+export interface PlanStopActions {
+  retry: () => void;
+  otherModel?: () => void;
+}
+
 /** A reset limit's line in the transcript: the thread's quiet notice. */
-const transcriptNotice = (text: string): React.ReactNode => <NoticeLine message={text} className="py-1.5" />;
+const transcriptNotice = (text: string, action?: React.ReactNode): React.ReactNode => (
+  <NoticeLine message={text} className="py-1.5" action={action} />
+);
 
 /** A plan's limit, worded in the reader's zone: the plan working, not a
  *  failure, so the neutral row a limit reads as (`RuleRow`), not an error's
- *  colors. Once the limit has reset the account is back to normal, and the
- *  row gives way to what `settled` draws from the sentence saying when it
- *  reset. The plan clock's per-minute tick redraws only this leaf, so that
- *  happens on its own at the reset. */
-export function PlanStopRow({ stop, className, settled = transcriptNotice }: {
+ *  colors, with what the turn can do instead (`actions`). Once the limit has
+ *  reset the account is back to normal, and the row gives way to what
+ *  `settled` draws from the sentence saying when it reset, with Retry, the
+ *  one way on that still matters. The plan clock's per-minute tick redraws
+ *  only this leaf, so that happens on its own at the reset. */
+export function PlanStopRow({ stop, className, actions, settled = transcriptNotice }: {
   stop: PlanStop;
   className?: string;
-  settled?: (text: string) => React.ReactNode;
+  actions?: PlanStopActions;
+  settled?: (text: string, action?: React.ReactNode) => React.ReactNode;
 }): React.ReactElement {
   const { t } = useTranslation();
   const { title, text, settled: reset } = planStopCopy(t, stop, usePlanClock());
-  return reset ? <>{settled(text)}</> : <RuleRow icon={Gauge} title={title} body={text} className={className} />;
+  const retryLabel = t('claudeCodePlan.retryNow');
+  if (reset) {
+    const retry = actions && (
+      <button type="button" onClick={actions.retry} className="tap-target underline underline-offset-2 font-medium">
+        {retryLabel}
+      </button>
+    );
+    return <>{settled(text, retry)}</>;
+  }
+  const buttons = actions && (
+    <>
+      {actions.otherModel && <Button size="sm" onClick={actions.otherModel}>{t('claudeCodePlan.otherModel')}</Button>}
+      <Button size="sm" variant="outline" onClick={actions.retry}>{retryLabel}</Button>
+    </>
+  );
+  return <RuleRow icon={Gauge} title={title} body={text} buttons={buttons} className={className} />;
 }
 
 /** The error line a report carries. The payer, reason and models ride on it so
