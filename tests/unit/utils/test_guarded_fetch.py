@@ -181,6 +181,7 @@ class TestTransportGuard:
                     await client.get("http://example.com/report")
 
 
+@pytest.mark.needs_host("loopback")
 class TestConnectionReuse:
     @pytest.mark.enable_socket
     @pytest.mark.asyncio

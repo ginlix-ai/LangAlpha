@@ -80,6 +80,9 @@ node_modules/
 htmlcov/
 
 test/output/
+# The browser's state beside the package, made only on a computer; under test it
+# means a test took a lock without pointing the state elsewhere.
+/src/harness/core/.browser/
 
 # Jupyter
 .ipynb_checkpoints

@@ -18,6 +18,12 @@ from pathlib import Path
 import pytest
 
 from harness.core.sandbox.livefs_runtime import tree_runtime
+from tests.unit import roomy_disk
+
+
+@pytest.fixture(autouse=True)
+def _roomy_disk(monkeypatch):
+    roomy_disk.pin(monkeypatch)
 
 
 def _source(top: Path, n: int = 20) -> None:
@@ -48,12 +54,11 @@ def test_a_copy_the_deadline_cuts_short_resumes_where_it_stopped(tmp_path, monke
     _source(src)
     whole = tree_runtime.sync_tree(str(src), str(tmp_path / "whole"))
     reads, now = itertools.count(), time.time
-    # The clock runs past the deadline a few entries in.
-    monkeypatch.setattr(tree_runtime.time, "time", lambda: now() + (3600 if next(reads) > 12 else 0))
+    with monkeypatch.context() as m:
+        # The clock runs past the deadline a few entries in.
+        m.setattr(tree_runtime.time, "time", lambda: now() + (3600 if next(reads) > 12 else 0))
+        assert tree_runtime.sync_tree(str(src), str(dst), deadline=now() + 60) is None
 
-    assert tree_runtime.sync_tree(str(src), str(dst), deadline=now() + 60) is None
-
-    monkeypatch.undo()
     entries, written = tree_runtime.sync_tree(str(src), str(dst))
     assert _tree(dst) == _tree(src)
     assert entries == whole[0]
@@ -644,9 +649,13 @@ def test_a_link_and_a_pipe_given_another_owner_since_the_copy_are_made_again(tmp
     assert sorted(name for name in owned if name != "dst") == ["alias", "feed"]
 
 
+@pytest.mark.needs_host("setuid")
 def test_a_copy_made_as_root_keeps_setuid_and_setgid(tmp_path, monkeypatch):
     """A chown clears both, on Linux for root too, so the mode goes on after
     the owner; set before, the copy lost them and was copied again each pass."""
+    # macOS gives a new file its folder's group, wheel under /tmp, and
+    # silently drops setgid from a file whose group its owner is not in.
+    os.chown(tmp_path, -1, os.getgid())
     src, dst = tmp_path / "src", tmp_path / "dst"
     src.mkdir()
     (src / "tool").write_bytes(b"#!/bin/sh\n")
@@ -664,6 +673,7 @@ def test_a_copy_made_as_root_keeps_setuid_and_setgid(tmp_path, monkeypatch):
     assert tree_runtime.sync_tree(str(src), str(dst))[1] == 0
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_a_file_that_became_a_socket_leaves_no_copy_behind(tmp_path, monkeypatch):
     """A socket is not copied, and neither is the file an earlier pass
     copied under its name kept."""

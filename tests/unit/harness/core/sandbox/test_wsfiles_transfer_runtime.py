@@ -439,6 +439,7 @@ def _push_item(bucket, path: str, data: bytes, key: str | None = None, size: int
     }
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_push_ok_streams_bytes(tmp_path, bucket):
     data = os.urandom(3 * 1024 * 1024 + 17)
@@ -449,6 +450,7 @@ def test_push_ok_streams_bytes(tmp_path, bucket):
     assert bucket.objects[f"/{_sha(data)}"] == data
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_push_redirect_is_a_failure_that_keeps_the_chunk(tmp_path, bucket):
     """A 3xx on a presigned PUT stored nothing; reporting it as ok would register
@@ -471,6 +473,7 @@ def test_push_redirect_is_a_failure_that_keeps_the_chunk(tmp_path, bucket):
     assert not (tmp_path / "g.bin").exists()
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_push_bad_digest_maps_to_changed(tmp_path, bucket):
     signed = b"original"
@@ -499,6 +502,7 @@ def _parts(bucket, data: bytes, part_size: int):
     ]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_multipart_digest_counts_a_retried_part_once(tmp_path, bucket, monkeypatch):
     """The server assembles only when ``sent_sha256`` names the object's digest,
@@ -522,6 +526,7 @@ def test_multipart_digest_counts_a_retried_part_once(tmp_path, bucket, monkeypat
     assert b"".join(bucket.objects[f"/part-{n}"] for n in (1, 2, 3)) == data
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_multipart_same_size_rewrite_is_changed(tmp_path, bucket):
     """Parts are signed for length only; the store would take these bytes."""
@@ -543,6 +548,7 @@ def test_bounded_body_stops_at_the_declared_length(tmp_path):
         assert b"".join(iter(lambda: body.read(4), b"")) == b"0123456789"
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_a_file_that_grows_during_its_own_put_is_reported_changed(tmp_path, bucket, monkeypatch):
     """The store verifies the bytes it was framed to read, so the prefix
@@ -571,6 +577,7 @@ def test_a_file_that_grows_during_its_own_put_is_reported_changed(tmp_path, buck
     assert bucket.objects[f"/{_sha(data)}"] == data
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_a_file_that_shrinks_during_its_own_put_is_changed_not_unreachable(tmp_path, bucket, monkeypatch):
     """A short body would leave the store waiting out the timeout, read as an
@@ -592,6 +599,7 @@ def test_a_file_that_shrinks_during_its_own_put_is_changed_not_unreachable(tmp_p
     assert f"/{_sha(data)}" not in bucket.objects
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_push_unreachable_after_retries(tmp_path):
     data = b"abc"
@@ -631,6 +639,7 @@ def _file_item(bucket, path: str, data: bytes, mode: int = 0o640, mtime_ns: int 
     return item
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_ok_applies_mode_and_mtime(tmp_path, bucket):
     data = os.urandom(2 * 1024 * 1024 + 5)
@@ -645,6 +654,7 @@ def test_pull_ok_applies_mode_and_mtime(tmp_path, bucket):
     assert not [p for p in os.listdir(final.parent) if p.startswith(".wsfiles-")]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.parametrize("in_place", [False, True])
 def test_pull_keeps_its_own_time_for_a_recorded_mtime_of_zero(tmp_path, bucket, in_place):
@@ -658,6 +668,7 @@ def test_pull_keeps_its_own_time_for_a_recorded_mtime_of_zero(tmp_path, bucket, 
     assert os.stat(tmp_path / "epoch.bin").st_mtime_ns // 1000 != 0
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_onto_the_same_bytes_fetches_nothing(tmp_path, bucket):
     data = os.urandom(64 * 1024)
@@ -677,6 +688,7 @@ def test_pull_onto_the_same_bytes_fetches_nothing(tmp_path, bucket):
     assert (tmp_path / "stale.bin").read_bytes() == stale_bytes
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_mismatch_leaves_no_file(tmp_path, bucket):
     item = _file_item(bucket, "a.bin", b"served", sha256=_sha(b"expected"))
@@ -686,6 +698,7 @@ def test_pull_mismatch_leaves_no_file(tmp_path, bucket):
     assert not [p for p in os.listdir(tmp_path) if p.startswith(".wsfiles-")]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.parametrize(
     "cuts, status, hits", [(1, "ok", 2), (3, "unreachable", 3)], ids=["once", "every-time"]
@@ -706,6 +719,7 @@ def test_pull_retries_a_body_the_store_cut_short(tmp_path, bucket, cuts, status,
     assert not [p for p in os.listdir(tmp_path) if p.startswith(".wsfiles-")]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_404_failed_no_retry_and_500_retries(tmp_path, bucket):
     missing = _file_item(bucket, "m.bin", b"m")
@@ -719,6 +733,7 @@ def test_pull_404_failed_no_retry_and_500_retries(tmp_path, bucket):
     assert bucket.hits[f"/{_sha(b'b')}"] == 3
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_unreachable(tmp_path):
     item = {
@@ -855,6 +870,7 @@ def test_pull_a_deferred_dir_takes_what_later_batches_place_beneath_it(tmp_path)
     assert (tmp_path / "ro/late.md").read_bytes() == b"late"
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_dir_items_get_mode_and_mtime_after_children(tmp_path, bucket):
     dir_item = {
@@ -1195,6 +1211,7 @@ def test_pull_defers_dir_modes_and_reopens_a_closed_dir(tmp_path):
     os.chmod(tmp_path / "ro/inner", 0o755)
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_prefers_direct_egress_over_a_dead_proxy(tmp_path, bucket, monkeypatch):
     """A proxy in the environment is not the route to the store: the runtime
@@ -1211,6 +1228,7 @@ def test_pull_prefers_direct_egress_over_a_dead_proxy(tmp_path, bucket, monkeypa
     rt._local.__dict__.clear()
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_a_body_read_that_fails_mid_stream_drops_the_pooled_connection(tmp_path, bucket, monkeypatch):
     """A half-read response poisons the connection it came in on: the next
@@ -1469,6 +1487,7 @@ def test_a_pack_that_fails_part_way_removes_what_it_wrote(tmp_path, monkeypatch)
     assert os.listdir(tmp_path / "_internal/packs") == []
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_push_unlink_removes_the_file_after_upload(tmp_path, bucket):
     data = b"chunk bytes"
@@ -1480,6 +1499,7 @@ def test_push_unlink_removes_the_file_after_upload(tmp_path, bucket):
     assert not (tmp_path / "_internal/packs/chunk-x").exists()
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_push_unlink_is_withheld_when_the_store_is_unreachable(tmp_path):
     """The server relays a chunk the sandbox could not upload, by reading it
@@ -1493,6 +1513,7 @@ def test_push_unlink_is_withheld_when_the_store_is_unreachable(tmp_path):
     assert (tmp_path / "_internal/packs/chunk-x").read_bytes() == data
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_push_unlink_is_withheld_when_the_store_rejected_the_chunk(tmp_path, bucket):
     signed = b"original"
@@ -1524,6 +1545,7 @@ def _pull(root, *items):
     return rt.pull({"root": str(root), "concurrency": 4, "timeout_s": 10, "items": list(items)})
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_pack_extracts_every_member_with_one_get(tmp_path, bucket):
     item = _pack_item(bucket, {"a/one.txt": b"one", "two.txt": b"two two", "empty.txt": b""})
@@ -1541,6 +1563,7 @@ def test_pull_pack_extracts_every_member_with_one_get(tmp_path, bucket):
     assert os.listdir(tmp_path / "_internal/packs") == []
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_never_writes_through_a_link_out_of_its_root(tmp_path, bucket):
     """A workspace folder links the shared skills from the computer root; a row
@@ -1626,6 +1649,7 @@ def test_pull_pack_local_chunk_mismatch_fails_all_and_removes_the_chunk(tmp_path
     assert out["results"]["a.txt"] == {"status": "failed", "http": None, "error": "file escapes root", "ms": out["results"]["a.txt"]["ms"]}
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_pack_chunk_mismatch_fails_every_member_and_writes_nothing(tmp_path, bucket):
     item = _pack_item(bucket, {"a.txt": b"aaa", "b.txt": b"bbb"}, sha256=_sha(b"other"))
@@ -1634,6 +1658,7 @@ def test_pull_pack_chunk_mismatch_fails_every_member_and_writes_nothing(tmp_path
     assert not (tmp_path / "a.txt").exists() and not (tmp_path / "b.txt").exists()
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_pack_member_mismatch_is_confined_to_that_member(tmp_path, bucket):
     item = _pack_item(bucket, {"a.txt": b"aaa", "b.txt": b"bbb"})
@@ -1643,6 +1668,7 @@ def test_pull_pack_member_mismatch_is_confined_to_that_member(tmp_path, bucket):
     assert (tmp_path / "a.txt").read_bytes() == b"aaa" and not (tmp_path / "b.txt").exists()
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_pack_restores_a_chunk_its_manifest_names_only_part_of(tmp_path, bucket):
     """A member that changed while its chunk was repacked keeps its row on the
@@ -1656,6 +1682,7 @@ def test_pull_pack_restores_a_chunk_its_manifest_names_only_part_of(tmp_path, bu
     assert (tmp_path / "b.txt").read_bytes() == b"bbb" and not (tmp_path / "a.txt").exists()
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_pack_404_fails_all_and_500_retries(tmp_path, bucket):
     item = _pack_item(bucket, {"a.txt": b"aaa"})
@@ -1670,6 +1697,7 @@ def test_pull_pack_404_fails_all_and_500_retries(tmp_path, bucket):
     assert _sans_ms(out["results"]) == {"m.txt": {"status": "failed", "http": 404, "error": "HTTP 404"}}
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_pull_packs_and_files_share_one_pass(tmp_path, bucket):
     pack = _pack_item(bucket, {"small.txt": b"small"})
@@ -1758,6 +1786,7 @@ def test_pack_without_pack_root_still_names_chunks_relative_to_the_walk_root(tmp
     assert chunk["path"].startswith("_internal/packs/op-")
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 def test_push_accepts_an_absolute_chunk_path_only_under_the_pack_directory(
     tmp_path, bucket

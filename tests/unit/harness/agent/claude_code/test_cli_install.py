@@ -112,6 +112,7 @@ V2 = b"#!/bin/sh\necho claude two\n" + b"y" * 4096
 V3 = b"#!/bin/sh\necho claude three\n" + b"z" * 4096
 
 
+@pytest.mark.needs_host("loopback")
 async def test_installs_once_then_reuses_without_downloading(env):
     pin = env.publish("1.0.0", V1)
     path = await env.ensure(pin)
@@ -128,6 +129,7 @@ async def test_installs_once_then_reuses_without_downloading(env):
     assert sorted(os.listdir(Path(path).parent)) == ["claude", "claude.verified"]
 
 
+@pytest.mark.needs_host("loopback")
 async def test_an_install_leaves_the_connections_short_scripts_their_slot(env):
     """A download can take minutes, so it never holds the slot a state read or a token check waits on."""
     link = env.link()
@@ -135,6 +137,7 @@ async def test_an_install_leaves_the_connections_short_scripts_their_slot(env):
         await asyncio.wait_for(env.ensure(env.publish("1.0.0", V1), link), timeout=30)
 
 
+@pytest.mark.needs_host("loopback")
 async def test_only_looking_never_installs_and_finds_a_ready_copy(env):
     """A status check looks for the CLI and never downloads it under its hold."""
     pin = env.publish("1.0.0", V1)
@@ -146,6 +149,7 @@ async def test_only_looking_never_installs_and_finds_a_ready_copy(env):
     assert env.downloads() == 1
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_copy_of_the_wrong_size_is_replaced(env):
     pin = env.publish("1.0.0", V1)
     path = await env.ensure(pin)
@@ -156,6 +160,7 @@ async def test_a_copy_of_the_wrong_size_is_replaced(env):
     assert env.downloads() == 2
 
 
+@pytest.mark.needs_host("loopback")
 async def test_without_its_marker_a_copy_is_hashed_again(env):
     pin = env.publish("1.0.0", V1)
     path = await env.ensure(pin)
@@ -169,6 +174,7 @@ async def test_without_its_marker_a_copy_is_hashed_again(env):
     assert env.downloads() == 2
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_new_pin_installs_beside_and_keeps_the_last_one_used(env):
     cli = Path(env.root) / "_internal/claude-code/cli"
     await env.ensure(env.publish("1.0.0", V1))
@@ -180,6 +186,7 @@ async def test_a_new_pin_installs_beside_and_keeps_the_last_one_used(env):
     assert sorted(os.listdir(cli)) == [".lock", "2.0.0", "3.0.0"]
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_worker_on_the_previous_pin_keeps_its_copy(env):
     """Through a rolling deploy two pins run at once; neither prunes the other's."""
     cli = Path(env.root) / "_internal/claude-code/cli"
@@ -192,6 +199,7 @@ async def test_a_worker_on_the_previous_pin_keeps_its_copy(env):
     assert env.downloads() == 2
 
 
+@pytest.mark.needs_host("loopback")
 async def test_without_curl_the_backend_sends_its_copy(env):
     pin = env.publish("1.0.0", V1)
     path = await env.ensure(pin, env.link(env.without("curl")))
@@ -237,6 +245,7 @@ def _noting(opener, calls: list[tuple[str, str, bool]]):
     return opened
 
 
+@pytest.mark.needs_host("loopback")
 async def test_the_backend_copy_is_fetched_and_sent_with_its_file_calls_off_the_event_loop(env, monkeypatch):
     """The copy is about 290 MB: written or read on the event loop, it would
     hold up every other request on the worker while a slow disk caught up."""
@@ -251,6 +260,7 @@ async def test_the_backend_copy_is_fetched_and_sent_with_its_file_calls_off_the_
     assert [name for name, on_loop in copy if on_loop] == []
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_download_that_does_not_match_is_never_installed(env):
     env.publish("1.0.0", V1)
     wrong = CliPin("1.0.0", {name: PlatformPin(hashlib.sha256(b"other").hexdigest(), len(V1)) for name in PLATFORMS})
@@ -261,6 +271,7 @@ async def test_a_download_that_does_not_match_is_never_installed(env):
     assert not any((env.cache / "1.0.0").rglob("*claude*")) if (env.cache / "1.0.0").exists() else True
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_sent_copy_that_does_not_match_is_refused(env):
     pin = env.publish("1.0.0", V1)
     folder = Path(env.root) / "_internal/claude-code/cli/1.0.0" / backend_platform()
@@ -272,6 +283,7 @@ async def test_a_sent_copy_that_does_not_match_is_refused(env):
     assert os.listdir(folder) == []
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_platform_without_a_build_is_refused(env):
     pin = env.publish("1.0.0", V1)
     tools = env.tmp / "sun"
@@ -283,6 +295,7 @@ async def test_a_platform_without_a_build_is_refused(env):
     assert not os.path.exists(f"{env.root}/_internal/claude-code")
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize("install", [True, False])
 async def test_a_linux_on_musl_is_refused_before_anything_is_fetched(env, install):
     """A computer registered before the probe refused musl still gets no
@@ -302,6 +315,7 @@ async def test_a_linux_on_musl_is_refused_before_anything_is_fetched(env, instal
     assert env.downloads() == 0 and not os.path.exists(f"{env.root}/_internal/claude-code")
 
 
+@pytest.mark.needs_host("loopback")
 async def test_two_turns_installing_at_once_download_once(env):
     pin = env.publish("1.0.0", V1)
     paths = await asyncio.gather(env.ensure(pin), env.ensure(pin))
@@ -310,6 +324,7 @@ async def test_two_turns_installing_at_once_download_once(env):
     assert sorted(os.listdir(Path(paths[0]).parent)) == ["claude", "claude.verified"]
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_ready_copy_does_not_wait_on_another_install(env):
     """A turn whose copy is ready is not held up by another pin's install holding the lock."""
     pin = env.publish("1.0.0", V1)
@@ -320,6 +335,7 @@ async def test_a_ready_copy_does_not_wait_on_another_install(env):
         assert await asyncio.wait_for(env.ensure(pin), 10) == path
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_relative_root_is_refused(env):
     with pytest.raises(ValueError):
         await ensure_cli(env.link(), "langalpha", pin=env.publish("1.0.0", V1), base_url=env.url)
@@ -346,6 +362,7 @@ async def test_every_install_path_runs_on_a_macs_userland(env):
     assert (outcome.kind, outcome.path) == ("ready", path) and Path(path).read_bytes() == V1
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize("copy", ["download", "kept", "sent"])
 async def test_a_copy_that_matches_but_cannot_be_put_in_place_says_so(env, copy):
     """Never as a mismatch, and never by asking for the backend's copy instead."""
@@ -388,6 +405,7 @@ def _no_sdk_copy(monkeypatch, pin: CliPin) -> list[str]:
     return fetched
 
 
+@pytest.mark.needs_host("loopback")
 async def test_the_backend_runs_the_sdks_own_copy_where_its_wheel_carries_one(env, monkeypatch):
     own = env.tmp / "sdk-claude"
     own.write_bytes(V1)
@@ -396,6 +414,7 @@ async def test_the_backend_runs_the_sdks_own_copy_where_its_wheel_carries_one(en
     assert not env.cache.exists()
 
 
+@pytest.mark.needs_host("loopback")
 async def test_without_one_the_backend_fetches_the_pinned_release_once(env, monkeypatch):
     fetched = _no_sdk_copy(monkeypatch, env.publish("1.0.0", V1))
     paths = await asyncio.gather(*(cli_install.worker_cli(base_url=env.url, cache_dir=env.cache) for _ in range(3)))
@@ -406,6 +425,7 @@ async def test_without_one_the_backend_fetches_the_pinned_release_once(env, monk
     assert fetched == ["1.0.0"]
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_new_pin_replaces_the_backends_copy(env, monkeypatch):
     _no_sdk_copy(monkeypatch, env.publish("1.0.0", V1))
     await cli_install.worker_cli(base_url=env.url, cache_dir=env.cache)
@@ -415,6 +435,7 @@ async def test_a_new_pin_replaces_the_backends_copy(env, monkeypatch):
     assert sorted(p.name for p in env.cache.iterdir() if p.is_dir()) == ["2.0.0"]
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_release_that_does_not_match_its_pin_is_never_run(env, monkeypatch):
     pin = env.publish("1.0.0", V1)
     _no_sdk_copy(monkeypatch, CliPin(pin.version, {name: release(V2) for name in PLATFORMS}))
@@ -423,6 +444,7 @@ async def test_a_release_that_does_not_match_its_pin_is_never_run(env, monkeypat
     assert not (env.cache / "1.0.0" / backend_platform() / ".verified").exists()
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_system_with_no_build_is_refused_before_anything_is_fetched(env, monkeypatch):
     fetched = _no_sdk_copy(monkeypatch, env.publish("1.0.0", V1))
     monkeypatch.setattr(cli_install, "host_platform", lambda: None)
@@ -431,6 +453,7 @@ async def test_a_system_with_no_build_is_refused_before_anything_is_fetched(env,
     assert fetched == []
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_turn_on_the_backend_hands_the_sdk_that_cli_never_leaving_it_to_look(env, monkeypatch):
     """The SDK's own lookup falls back to the machine's ``claude``, whose login is the person's."""
     from claude_agent_sdk import ClaudeAgentOptions

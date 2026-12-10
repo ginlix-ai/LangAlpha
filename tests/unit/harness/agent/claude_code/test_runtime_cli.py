@@ -81,6 +81,7 @@ async def turn(api: FakeMessagesAPI, graph, thread: str, messages: list, callbac
     return await run_turn(SPEC, launcher, graph, thread, messages, callbacks, baseline, configurable=configurable)
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_tool_call_runs_through_the_tool_node_under_its_own_name():
     async with FakeMessagesAPI() as api:
         values = await turn(api, new_graph(), "t-tool", [HumanMessage("RUN_TOOL please")])
@@ -97,6 +98,7 @@ async def test_a_tool_call_runs_through_the_tool_node_under_its_own_name():
     assert values["claude_session"]["session_id"]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize("size", [60_000, 150_000])
 async def test_a_tool_result_short_of_our_own_eviction_reaches_claude_whole(size):
     @tool("Bash")
@@ -114,6 +116,7 @@ async def test_a_tool_result_short_of_our_own_eviction_reaches_claude_whole(size
     assert text == "x" * size
 
 
+@pytest.mark.needs_host("loopback")
 async def test_the_next_turn_resumes_claudes_session_from_the_checkpoint():
     graph = new_graph()
     async with FakeMessagesAPI() as api:
@@ -125,6 +128,7 @@ async def test_the_next_turn_resumes_claudes_session_from_the_checkpoint():
 
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_run_recovered_after_its_tool_results_carries_on_from_them():
     graph = new_graph()
     async with FakeMessagesAPI() as api:
@@ -165,6 +169,7 @@ def _cacheable(request: dict) -> dict:
     return {**{k: v for k, v in request.items() if k != "diagnostics"}, "system": system, "messages": messages}
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize("first_party", [False, True], ids=["api-key", "plan-login"])
 async def test_two_turns_of_a_thread_send_one_prefix_from_one_device(first_party):
     graph = new_graph()
@@ -183,6 +188,7 @@ async def test_two_turns_of_a_thread_send_one_prefix_from_one_device(first_party
     assert first["messages"][: len(last["messages"])] == last["messages"]
 
 
+@pytest.mark.needs_host("loopback")
 async def test_messages_added_since_claude_spoke_go_as_one_message_of_blocks():
     async with FakeMessagesAPI() as api:
         await turn(api, new_graph(), "t-blocks", [HumanMessage("<row>a runtime row</row>"), HumanMessage("ECHO me")])
@@ -191,6 +197,7 @@ async def test_messages_added_since_claude_spoke_go_as_one_message_of_blocks():
     assert ["<row>a runtime row</row>", "ECHO me"] in texts
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_turn_hands_claude_its_rows_and_only_a_baseline_it_does_not_hold():
     row = DurableUpdate(kind="turn", schema_version=1, text="It is noon.")
 
@@ -212,6 +219,7 @@ async def test_a_turn_hands_claude_its_rows_and_only_a_baseline_it_does_not_hold
     assert values["claude_session"]["baseline"] == "e2"
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_session_keeps_the_prompt_and_tools_it_started_on_across_a_deploy():
     """Turn 2 runs on a build whose prompt and tools changed (a deploy between
     turns): it still sends turn 1's system bytes and tool list, which Claude's
@@ -250,6 +258,7 @@ async def test_a_session_keeps_the_prompt_and_tools_it_started_on_across_a_deplo
 COMPACTS_EARLY = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "100000", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "6"}
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_session_keeps_its_prompt_and_tools_past_a_compaction_the_cli_made_mid_turn():
     """The CLI compacts between a tool result and the next request, re-records
     the prompt and tools the turn launched with, and replays that record on
@@ -287,6 +296,7 @@ async def test_a_session_keeps_its_prompt_and_tools_past_a_compaction_the_cli_ma
     assert values["claude_session"]["pinned"]["system_prompt"] == started.system_prompt
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_session_the_cli_compacted_on_an_old_pin_moves_at_its_next_launch_without_compacting_again():
     """That compaction was the move's chance, so the next turn's launch takes
     the build's prompt and tools on the context it left, with no summary of
@@ -328,6 +338,7 @@ async def test_a_session_the_cli_compacted_on_an_old_pin_moves_at_its_next_launc
     assert deployed.system_prompt in json.dumps(later["system"])
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_compaction_the_cli_makes_mid_turn_is_signalled_ahead_of_the_reply_after_it():
     """Live, the compacting indicator and the notice come before the reply
     after the compaction streams; replay reads the notice off the result it
@@ -362,6 +373,7 @@ async def test_a_compaction_the_cli_makes_mid_turn_is_signalled_ahead_of_the_rep
     assert isinstance(values["messages"][-2], ToolMessage) and stamped.count(None) == len(stamped) - 1
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_compaction_the_cli_makes_mid_turn_is_saved_before_the_request_after_it():
     """That request can fail or be stopped; the retry resumes the session
     compacted instead of making and billing the compaction again, and the
@@ -394,6 +406,7 @@ async def test_a_compaction_the_cli_makes_mid_turn_is_saved_before_the_request_a
     assert sum(e.get("subtype") == "compact_boundary" for e in values["claude_session"]["entries"]) == 1
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_compaction_saved_mid_turn_leaves_the_reply_after_it_to_the_step_that_commits_it(monkeypatch):
     """The CLI can have written the reply's records by the time the
     compaction's step runs; a stop between the two steps would otherwise
@@ -441,6 +454,7 @@ async def test_a_compaction_saved_mid_turn_leaves_the_reply_after_it_to_the_step
     assert len({e["uuid"] for e in final if e.get("uuid")}) == len([e for e in final if e.get("uuid")])
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize(("threshold", "compacts"), [(67_000, True), (0, False)])
 async def test_the_cli_compacts_before_a_request_only_at_the_threshold_it_was_given(threshold, compacts):
     """On its default window the CLI never compacts before a request, so a
@@ -463,6 +477,7 @@ async def test_the_cli_compacts_before_a_request_only_at_the_threshold_it_was_gi
     assert isinstance(values["messages"][-1], AIMessage)
 
 
+@pytest.mark.needs_host("loopback")
 async def test_each_reply_carries_and_streams_the_threshold_the_cli_compacts_at():
     """The live ring reads the event and replay reads the stamp, so both show
     the thread's threshold rather than a default."""
@@ -485,6 +500,7 @@ async def test_each_reply_carries_and_streams_the_threshold_the_cli_compacts_at(
     ]
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_turn_start_compaction_shows_one_divider_on_reload_whether_or_not_its_launch_fails(monkeypatch):
     """It rides the prompt it followed, saved with the compaction, so a turn
     whose launch then fails shows it too, and the retry shows no second."""
@@ -537,6 +553,7 @@ async def test_a_turn_start_compaction_shows_one_divider_on_reload_whether_or_no
     assert shown == [1, 1, 2]
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_session_due_a_new_pin_compacts_under_its_old_one_and_runs_the_turn_on_the_new_one():
     """The summary request is the session's own prefix with its thinking; the
     turn's requests then carry this build's prompt and tools and no thinking
@@ -595,6 +612,7 @@ async def test_a_session_due_a_new_pin_compacts_under_its_old_one_and_runs_the_t
     assert again["claude_session"]["pinned"] == moved["claude_session"]["pinned"]
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_compaction_whose_summary_is_refused_fails_in_its_own_words_and_reports_the_token():
     """The CLI ends such a launch as a success, saying so only in its status."""
     from harness.agent.claude_code.compaction import compact
@@ -616,6 +634,7 @@ async def test_a_compaction_whose_summary_is_refused_fails_in_its_own_words_and_
     assert saved.refusals == [TOKEN]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5"])
 async def test_only_haikus_summary_request_ends_on_its_last_answer_and_carries_our_instructions(model):
     """Every other model's is the CLI's own, which ends on the last prompt
@@ -640,6 +659,7 @@ async def test_only_haikus_summary_request_ends_on_its_last_answer_and_carries_o
     assert ("say hi" in prompt) is not haiku and ("ECHO say hi" in last) is haiku
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_compaction_between_turns_moves_the_session_to_this_builds_pin_and_the_next_turn_runs_on_it():
     @tool("Grep")
     async def grep(pattern: str) -> str:
@@ -668,6 +688,7 @@ async def test_a_compaction_between_turns_moves_the_session_to_this_builds_pin_a
     assert sum(e.get("subtype") == "compact_boundary" for e in after["claude_session"]["entries"]) == 1
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_detached_compaction_keeps_the_sessions_pin_and_the_next_launch_moves_it_without_another():
     deployed = dataclasses.replace(SPEC, system_prompt="You are the redeployed test agent. Reply tersely.")
     saver = InMemorySaver()
@@ -707,6 +728,7 @@ async def test_a_detached_compaction_leaves_a_session_with_no_pin_of_its_own():
     assert await ClaudeTurn(detached, launcher, identity="test-user", thread_key="t-unpinned").compact_between_turns(unpinned) is None
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_refused_request_fails_the_turn_and_commits_no_reply():
     graph = new_graph()
     async with FakeMessagesAPI() as api:
@@ -724,6 +746,7 @@ def _billed_at_the_limit() -> dict[str, str]:
                    overage_in_use=True)
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_reply_billed_to_usage_credits_under_stop_is_committed_with_the_notice():
     async with FakeMessagesAPI(first_party=True, limits=[_billed_at_the_limit()]) as api:
         values = await turn(api, new_graph(), "t-billed", [HumanMessage("hello")])
@@ -731,6 +754,7 @@ async def test_a_reply_billed_to_usage_credits_under_stop_is_committed_with_the_
     assert (notice["reason"], notice["window"]) == ("billed_credits", "five_hour")
 
 
+@pytest.mark.needs_host("loopback")
 async def test_under_stop_the_cli_is_stopped_at_the_batch_end_after_a_response_billed_to_usage_credits():
     async with FakeMessagesAPI(first_party=True, limits=[_billed_at_the_limit()]) as api:
         with pytest.raises(PlanStopped) as stopped:
@@ -739,6 +763,7 @@ async def test_under_stop_the_cli_is_stopped_at_the_batch_end_after_a_response_b
     assert (stopped.value.window, stopped.value.credits_billed) == ("five_hour", True)
 
 
+@pytest.mark.needs_host("loopback")
 async def test_under_stop_a_reply_cut_at_the_output_limit_is_stopped_at_its_continuation():
     """The CLI asks for the continuation as the cut reply ends, before the
     response's report reaches the run, so that one request can go out; the
@@ -779,6 +804,7 @@ class _HeldRow:
         pass
 
 
+@pytest.mark.needs_host("loopback")
 async def test_under_stop_a_limit_the_row_holds_stops_the_turn_before_its_first_request():
     row = _HeldRow(PlanLimit("seven_day", datetime.now(UTC) + timedelta(days=1)))
     async with FakeMessagesAPI(first_party=True) as api:
@@ -790,6 +816,7 @@ async def test_under_stop_a_limit_the_row_holds_stops_the_turn_before_its_first_
     assert row.reads == [("saved", SPEC.model)]
 
 
+@pytest.mark.needs_host("loopback")
 async def test_under_stop_a_turn_resumed_from_its_tool_results_asks_nothing_once_the_row_holds_a_limit():
     """A resumed CLI carries on as soon as it is initialized, with no query
     to hold back, so the gate is asked first, however slow its read."""
@@ -812,6 +839,7 @@ async def test_under_stop_a_turn_resumed_from_its_tool_results_asks_nothing_once
         assert api.model_requests[asked:] == [], "the resumed CLI asks nothing before the gate answers"
 
 
+@pytest.mark.needs_host("loopback")
 async def test_usage_is_recorded_under_the_stamp_the_spec_carries():
     tracker = PerCallTokenTracker()
     async with FakeMessagesAPI() as api:
@@ -824,6 +852,7 @@ async def test_usage_is_recorded_under_the_stamp_the_spec_carries():
     assert record["usage"]
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_reply_cut_at_the_output_limit_is_committed_with_its_continuation():
     async with FakeMessagesAPI() as api:
         values = await turn(api, new_graph(), "t-maxtok", [HumanMessage("MAX_TOKENS please")])
@@ -834,6 +863,7 @@ async def test_a_reply_cut_at_the_output_limit_is_committed_with_its_continuatio
     assert recorded == ids
 
 
+@pytest.mark.needs_host("loopback")
 async def test_an_at_path_in_user_text_reaches_claude_as_written(tmp_path):
     secret = tmp_path / "secret.txt"
     secret.write_text("do-not-read-7731")
@@ -852,6 +882,7 @@ def _machine_login(home) -> tuple[str, str]:
     return machine, hashlib.sha256(creds.read_bytes()).hexdigest()
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_turn_never_signs_in_with_the_machines_own_login(monkeypatch, tmp_path):
     machine, before = _machine_login(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -882,6 +913,7 @@ class _SavedToken:
         self.refusals.append(self.token)
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_turn_runs_on_the_saved_token_and_reports_one_anthropic_refuses():
     revoked = "sk-ant-oat01-revoked"
     good, bad = _SavedToken(TOKEN), _SavedToken(revoked)
@@ -895,6 +927,7 @@ async def test_a_turn_runs_on_the_saved_token_and_reports_one_anthropic_refuses(
     assert api.credentials[0] == TOKEN and set(api.credentials[1:]) == {revoked}
 
 
+@pytest.mark.needs_host("loopback")
 async def test_the_token_check_asks_anthropic_and_tells_a_refused_token_from_a_good_one():
     async with FakeMessagesAPI(first_party=True, refused=frozenset({"sk-ant-oat01-revoked"})) as api:
         good = await token_works(LocalLauncher(env=api.cli_env(), token=TOKEN), "claude-haiku-5-5")
@@ -941,6 +974,7 @@ def _tool_results_sent(api: FakeMessagesAPI) -> dict[str, tuple]:
             if isinstance(m["content"], list) for b in m["content"] if b.get("type") == "tool_result"}
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_call_the_cli_refuses_never_runs_and_keeps_the_answer_claude_was_given():
     ran = []
 
@@ -962,6 +996,7 @@ async def test_a_call_the_cli_refuses_never_runs_and_keeps_the_answer_claude_was
     assert (result.content, result.status) == ("ran: one", "success")
 
 
+@pytest.mark.needs_host("loopback")
 async def test_calls_run_as_the_cli_asks_for_them_one_at_a_time_and_read_only_ones_together():
     events = []
 
@@ -988,6 +1023,7 @@ async def test_calls_run_as_the_cli_asks_for_them_one_at_a_time_and_read_only_on
     assert [m.content for m in results] == ["Bash: one", "Bash: two", "Grep: a", "Grep: b"]
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_model_the_machines_settings_do_not_allow_fails_the_turn_before_any_reply():
     graph = new_graph()
     async with FakeMessagesAPI() as api:
@@ -1023,6 +1059,7 @@ async def test_a_cli_that_exits_at_startup_fails_the_turn_in_its_own_words(tmp_p
                for r in caplog.records)
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_call_that_raises_fails_the_turn_at_once_while_the_cli_waits_for_its_result():
     @tool("Bash")
     async def bash(command: str) -> str:
@@ -1042,6 +1079,7 @@ def _hook(event: str, output: dict) -> dict:
     return {"hooks": {event: [{"matcher": ".*", "hooks": [{"type": "command", "command": f"cat >/dev/null; echo {shlex.quote(answer)}"}]}]}}
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_call_runs_with_the_arguments_a_hook_rewrote_it_to():
     ran = []
 
@@ -1063,6 +1101,7 @@ async def test_a_call_runs_with_the_arguments_a_hook_rewrote_it_to():
     assert sent[result.tool_call_id][0] == [{"type": "text", "text": "ran: echo rewritten"}]
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_result_a_hook_replaced_is_kept_as_claude_was_given_it_with_the_tools_artifact():
     @tool("Bash", response_format="content_and_artifact")
     async def bash(command: str) -> tuple[str, dict]:
@@ -1080,6 +1119,7 @@ async def test_a_result_a_hook_replaced_is_kept_as_claude_was_given_it_with_the_
     assert (result.content, result.status, result.artifact) == ("replaced by the hook", "success", {"exit_code": 0})
 
 
+@pytest.mark.needs_host("loopback")
 async def test_an_image_a_hook_replaced_with_text_is_kept_as_the_text_claude_was_given():
     @tool("Bash")
     async def bash(command: str):
@@ -1094,6 +1134,7 @@ async def test_an_image_a_hook_replaced_with_text_is_kept_as_the_text_claude_was
     assert values["messages"][2].content == "redacted by the hook"
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize("returned", [
     "",
     [{"type": "text", "text": "a chart"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PNG}}],
@@ -1111,6 +1152,7 @@ async def test_a_result_the_cli_words_its_own_way_is_kept_as_the_tool_returned_i
     assert values["messages"][2].content == returned
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_cancelled_turn_ends_its_running_calls_before_the_turn_closes():
     started, order = asyncio.Event(), []
 
@@ -1196,6 +1238,7 @@ async def _steered_turn(api, inbox: _Inbox, tool_node: ToolNode, thread: str, me
 STEERED = "The user sent a new message while you were working:\nUse the other file.\n\nAddress the message above as you continue this turn."
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_steer_sent_while_a_call_runs_reaches_claude_right_after_its_result_and_is_committed_with_it():
     inbox = _Inbox()
 
@@ -1220,6 +1263,7 @@ async def test_a_steer_sent_while_a_call_runs_reaches_claude_right_after_its_res
     assert len(api.model_requests) == 2
 
 
+@pytest.mark.needs_host("loopback")
 async def test_steers_waiting_as_a_query_ends_are_the_turns_next_query_up_to_its_limit():
     async with FakeMessagesAPI() as api:
         inbox = _Inbox()
@@ -1238,6 +1282,7 @@ async def test_steers_waiting_as_a_query_ends_are_the_turns_next_query_up_to_its
         assert len(api.model_requests) == TURN_QUERIES
 
 
+@pytest.mark.needs_host("loopback")
 async def test_the_steers_a_turn_opened_with_are_shown_and_closed_once_claude_has_them():
     inbox = _Inbox()
     inbox.send("Use the other file.")
@@ -1258,6 +1303,7 @@ async def test_the_steers_a_turn_opened_with_are_shown_and_closed_once_claude_ha
     assert inbox.confirmed == ["job-0"]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5"])
 async def test_a_steer_that_takes_a_session_on_an_old_pin_to_the_threshold_moves_it_before_the_cli_gets_it(model):
     """The turn starts under the threshold on the old pin, and its next query
@@ -1310,6 +1356,7 @@ async def test_a_steer_that_takes_a_session_on_an_old_pin_to_the_threshold_moves
     assert queries == 2
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_call_a_stop_cut_off_is_answered_as_claude_was_told_when_the_thread_goes_on():
     started = asyncio.Event()
 
@@ -1343,6 +1390,7 @@ async def test_a_call_a_stop_cut_off_is_answered_as_claude_was_told_when_the_thr
     assert again.content == "hello again" and reply.text == "ECHO hello again"
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize("pdf", [PDF, BIG_PDF], ids=["small", "past-the-default-line-limit"])
 async def test_a_pdf_a_call_returns_reaches_claude_as_a_document_and_is_kept_as_returned(pdf):
     returned = [{"type": "text", "text": "a pdf"},
@@ -1363,6 +1411,7 @@ async def test_a_pdf_a_call_returns_reaches_claude_as_a_document_and_is_kept_as_
 
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_turn_leaves_the_rules_it_ran_under_for_the_composers_reading_between_turns(monkeypatch):
     """The status reads them with the session the turn left, by the turn
     start's own rules, once the cache has expired."""
@@ -1403,6 +1452,7 @@ class _Resumes(_Inbox):
         self.released.append((thread_id, run_id, task_id, job_ids))
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_task_left_a_message_resumes_as_the_turn_opens_with_no_request_of_its_own():
     """As a langalpha turn's steering does before its first model call: the
     resume is the steering's call, run with no CLI through the agent's tool
@@ -1450,6 +1500,7 @@ def _sent_text(body: dict) -> str:
     return json.dumps(body["messages"])
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_thread_another_model_replied_on_last_opens_a_session_of_its_own_on_the_brief_it_was_handed():
     graph = new_graph()
     async with FakeMessagesAPI() as api:
@@ -1468,6 +1519,7 @@ async def test_a_thread_another_model_replied_on_last_opens_a_session_of_its_own
     assert mark["props"]["from_model"] == "deepseek-flash" and mark["props"]["summary_text"] == "BRIEF BODY"
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_turn_handed_no_brief_after_another_models_reply_opens_on_one_put_together_without_a_model():
     graph = new_graph()
     old = [HumanMessage("what is the plan"), AIMessage("another model's plan", id="other-1"), HumanMessage("go on")]
@@ -1479,6 +1531,7 @@ async def test_a_turn_handed_no_brief_after_another_models_reply_opens_on_one_pu
     assert values["messages"][-1].text == "ECHO go on"
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_brief_of_the_thread_itself_is_kept_without_its_text_and_rendered_again_where_read():
     graph = new_graph()
     old = [HumanMessage("what is the plan"), AIMessage("another model's plan", id="other-1"), HumanMessage("go on")]
@@ -1495,6 +1548,7 @@ async def test_a_brief_of_the_thread_itself_is_kept_without_its_text_and_rendere
     assert again[BRIEF_KEY] == slim and again["messages"][-1].text == "ECHO go on"
 
 
+@pytest.mark.needs_host("loopback")
 async def test_once_claude_replies_after_the_brief_the_next_turn_resumes_its_session():
     graph = new_graph()
     async with FakeMessagesAPI() as api:
@@ -1507,6 +1561,7 @@ async def test_once_claude_replies_after_the_brief_the_next_turn_resumes_its_ses
     assert [r["name"] for r in values["ui"]].count(HANDOFF_UI_NAME) == 1
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_call_another_model_left_open_is_answered_without_asking_the_cli():
     graph = new_graph()
     call = {"name": "Bash", "args": {"command": "sleep 1"}, "id": "call-other", "type": "tool_call"}
@@ -1589,6 +1644,7 @@ def _unstreamed_after(answer: AIMessage, streamed: list) -> None:
                for c in streamed if isinstance(c, AIMessage) and c.id != answer.id)
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_step_left_running_through_a_run_of_calls_is_checked_in_on_with_the_calls_results():
     async with FakeMessagesAPI() as api:
         values, _ = await _planned_turn(api, "t-check-in", "SERIAL 7", pending=True)
@@ -1607,6 +1663,7 @@ async def test_a_step_left_running_through_a_run_of_calls_is_checked_in_on_with_
     assert values[PLAN_CALLS_KEY]["since_touch"] == 1
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_request_running_long_with_no_plan_is_asked_for_one_once():
     async with FakeMessagesAPI() as api:
         values, _ = await _planned_turn(api, "t-nudge", "SERIAL 10", plan=[])
@@ -1619,6 +1676,7 @@ async def test_a_request_running_long_with_no_plan_is_asked_for_one_once():
     assert not _rows(values, PLAN_CLOSE_OUT_ROW_KIND)
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize("prompt", ["CLOSE_OUT", "CLOSE_OUT_BASH_FIRST"])
 async def test_an_answer_leaving_steps_unfinished_is_closed_out_in_one_silent_request(prompt):
     """Whichever order its calls come in, the refused one never runs and the
@@ -1642,6 +1700,7 @@ async def test_an_answer_leaving_steps_unfinished_is_closed_out_in_one_silent_re
     assert values[PLAN_CALLS_KEY] == {"since_touch": 0, "without_plan": None}
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize("prompt, requested", [("CLOSE_OUT_BASH", 2), ("CLOSE_OUT_UNKNOWN", 3), ("CLOSE_OUT_FAIL", 2)],
                          ids=["no-plan-call", "unknown-tool", "request-fails"])
 async def test_a_close_out_that_keeps_nothing_leaves_the_turn_ending_on_its_answer(prompt, requested):
@@ -1661,6 +1720,7 @@ async def test_a_close_out_that_keeps_nothing_leaves_the_turn_ending_on_its_answ
     assert values["plan"] == RUNNING_PLAN
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_cli_that_exits_during_the_close_out_leaves_the_turn_ending_on_its_answer(monkeypatch):
     """The CLI's exit after its init fails a query as the SDK reports it,
     not as a result the turn reads, and a close-out's is given up all the
@@ -1682,6 +1742,7 @@ async def test_a_cli_that_exits_during_the_close_out_leaves_the_turn_ending_on_i
     assert values["plan"] == RUNNING_PLAN
 
 
+@pytest.mark.needs_host("loopback")
 async def test_a_steer_sent_during_the_close_out_is_the_turns_next_query():
     async with FakeMessagesAPI() as api:
         values, streamed = await _planned_turn(api, "t-close-out-steer", "CLOSE_OUT", steer="Use the other file.")
@@ -1696,6 +1757,7 @@ async def test_a_steer_sent_during_the_close_out_is_the_turns_next_query():
     assert any(isinstance(c, AIMessage) and c.text == steered.text for c in streamed)
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize("held", ["query-limit", "credit-gate"])
 async def test_no_close_out_is_asked_where_the_turn_may_send_no_query(held, monkeypatch):
     if held == "query-limit":
@@ -1714,6 +1776,7 @@ async def test_no_close_out_is_asked_where_the_turn_may_send_no_query(held, monk
     assert not _rows(values, PLAN_CLOSE_OUT_ROW_KIND) and values["messages"][-1].text == "ECHO CLOSE_OUT"
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.parametrize("plan, pending", [(RUNNING_PLAN, True), (FINISHED_PLAN, False)],
                          ids=["work-pending", "plan-finished"])
 async def test_no_close_out_is_asked_when_work_will_report_back_or_the_plan_is_finished(plan, pending):

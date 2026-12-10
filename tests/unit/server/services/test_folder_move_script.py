@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from src.server.services.computer_manager._folders import _SCRIPT, _SCRIPT_LIMIT_S
+from tests.unit import roomy_disk
 from tests.unit.restored_overlay import archive, pinned, prefix
 
 LEFTOVERS = "_internal/leftovers"
@@ -65,7 +66,7 @@ def _args(
 def _run(root: Path, *, before: str = "", limit: int = _SCRIPT_LIMIT_S, **plan) -> dict:
     args_path = _args(root, **plan)
     done = subprocess.run(
-        [sys.executable, "-c", before + _SCRIPT, str(args_path), str(limit)],
+        [sys.executable, "-c", roomy_disk.PREFIX + before + _SCRIPT, str(args_path), str(limit)],
         capture_output=True, text=True, check=True, timeout=limit + 15,
     )
     assert not args_path.exists()

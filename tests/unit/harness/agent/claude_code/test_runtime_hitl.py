@@ -28,7 +28,7 @@ from harness.agent.middleware.wakeups import quiet_result
 from .fake_api import TOKEN, FakeMessagesAPI
 from .harness import bash, spec
 
-pytestmark = [pytest.mark.enable_socket, pytest.mark.asyncio]
+pytestmark = [pytest.mark.enable_socket, pytest.mark.asyncio, pytest.mark.needs_host("loopback")]
 
 ran: list[str] = []
 

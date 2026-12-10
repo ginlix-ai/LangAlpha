@@ -18,6 +18,7 @@ from src.server.services.preview_capabilities import Capability, Upstream
 
 @pytest.mark.asyncio
 @pytest.mark.enable_socket
+@pytest.mark.needs_host("loopback")
 async def test_a_redirect_on_the_upgrade_closes_and_reaches_no_other_host():
     reached: list[str | None] = []
 

@@ -303,6 +303,7 @@ async def test_trace_is_harvested_and_removed(shell, computer):
     assert not os.path.exists(spec.ref.trace_path)
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_trace_read_to_record_stays_for_the_discard(shell, computer):
     """The watcher records the trace before it removes it, so a record that
@@ -406,6 +407,7 @@ async def test_a_job_that_wrote_nothing_carries_no_outbox(shell, computer):
     assert await jobs.read_job_end(shell, spec.ref, trace=False) == (None, protocol.Outbox())
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_an_outbox_past_the_cap_is_cut_and_says_so(shell, computer):
     line = '{"id":"layer","pad":"' + "x" * 1000 + '"}'
@@ -421,6 +423,7 @@ async def test_an_outbox_past_the_cap_is_cut_and_says_so(shell, computer):
     assert set(outcome.outbox.lines) == {line}
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_computers_stop_ends_every_running_job_and_leaves_it_vanished(shell, computer):
     """What a provider whose stop keeps processes (an E2B pause) runs first:
@@ -443,6 +446,7 @@ async def test_a_computers_stop_ends_every_running_job_and_leaves_it_vanished(sh
     assert all(st.vanished and not st.stopped for st in states.values())
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_bring_up_lists_what_never_ended_and_ends_only_the_named(shell, computer):
     marker = f"sleep 3{secrets.randbelow(10**6):06d}"
@@ -467,6 +471,7 @@ async def test_a_bring_up_lists_what_never_ended_and_ends_only_the_named(shell, 
     assert await jobs.end_jobs(shell, computer.layout.system_jobs, []) == 0
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_every_wait_stamps_its_job_as_waited_on(shell, computer):
     """The listing reads how long ago a call last waited on a job, so a job
@@ -514,6 +519,7 @@ _FAKE_TB = (
 _EXCEPTION_FILE_NAMES = (EXCEPTION_FILE_ENV, PREVIOUS_ENV_NAMES[EXCEPTION_FILE_ENV])
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.skipif(shutil.which("python3", path=_PATH) is None, reason="needs python3")
 @pytest.mark.parametrize(
     "names",
@@ -616,6 +622,7 @@ async def test_a_job_that_never_started_reads_vanished_whatever_the_exec_inherit
     assert state.vanished
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_job_scripts_run_whatever_shell_options_the_exec_inherits(shell, computer):
     """An exported ``SHELLOPTS`` starts a bash with noglob, errexit, nounset
@@ -661,6 +668,7 @@ async def test_a_wrapper_killed_in_the_wait_reads_137_and_vanished(shell, comput
     assert again.exit_code == 137 and not again.killed
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_hand_off_then_wait_across_chunks(shell, computer, monkeypatch):
     monkeypatch.setattr(jobs, "WAIT_CHUNK_S", 1)
@@ -690,6 +698,7 @@ async def test_hand_off_then_wait_across_chunks(shell, computer, monkeypatch):
     assert outcome.output == "start\nend\n"
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_wait_that_runs_out_is_not_a_failure(shell, computer):
     spec = computer.spec("sleep 3")
@@ -736,6 +745,7 @@ async def test_a_stop_before_the_launch_keeps_the_command_from_running(shell, co
     assert not flag.exists()
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_stop_ends_the_whole_group(shell, computer):
     mark = _marker()
@@ -750,6 +760,7 @@ async def test_stop_ends_the_whole_group(shell, computer):
     assert await jobs.stop_job(shell, spec.ref) is False
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.skipif(
     not (sys.platform == "darwin" and os.access("/usr/bin/caffeinate", os.X_OK)),
     reason="only a Mac holds itself awake",
@@ -777,6 +788,7 @@ async def test_a_job_on_a_mac_holds_it_awake_until_it_ends(shell, computer, end)
     await _until(lambda: not _processes(hold))
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_stop_at_a_deadline_reads_the_trace_and_leaves_the_log_in_place(
     shell, computer
@@ -802,6 +814,7 @@ async def test_a_stop_at_a_deadline_reads_the_trace_and_leaves_the_log_in_place(
     assert not os.path.exists(f"{spec.ref.state_dir}/log")
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_discarded_job_answers_what_its_trace_held_and_leaves_no_files(
     shell, computer
@@ -840,6 +853,7 @@ async def test_a_stop_at_a_deadline_finds_a_job_that_ended_before_it(shell, comp
     assert done.trace == (earlier, {"server": "s"})
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_killed_wrapper_reads_vanished_and_stop_still_ends_its_group(shell, computer):
     mark = _marker()
@@ -896,6 +910,7 @@ async def test_a_file_that_cannot_be_written_launches_nothing(shell, computer, t
     assert raised.value.spec is spec and not raised.value.disk_full
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_retried_launch_finds_its_job_even_where_its_files_no_longer_write(
     shell, computer, tmp_path
@@ -947,6 +962,7 @@ async def test_launch_prunes_old_jobs_and_keeps_thread_logs(shell, computer):
     assert os.path.exists(fresh.ref.state_dir)
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_launch_prunes_a_day_old_job_that_wrote_no_end_unless_it_runs(shell, computer):
     """A vanished job whose discard failed wrote no exit, reap or stop; age
@@ -978,6 +994,7 @@ async def test_launch_prunes_a_day_old_job_that_wrote_no_end_unless_it_runs(shel
     assert state.running
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_process_an_ended_job_left_running_keeps_its_record_for_the_stop(
     shell, computer
@@ -1059,6 +1076,7 @@ async def test_a_quick_command_returns_from_its_launch_with_an_arrival_waiting(s
     assert shell.calls == 1
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_an_arrival_cuts_the_wait_short_and_leaves_the_job_running(
     shell, computer, monkeypatch
@@ -1096,6 +1114,7 @@ async def test_a_job_ending_as_the_arrival_comes_returns_ended(shell, computer, 
     assert isinstance(outcome, jobs.Ended) and outcome.output == "done\n"
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_cancelled_wait_is_released(shell, computer):
     gate = os.path.join(computer.root, "gate")
@@ -1132,6 +1151,7 @@ async def test_a_report_lock_a_killed_shell_left_is_broken(shell, computer):
     assert not Path(spec.ref.state_dir, "rd").exists()
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_held_read_returns_as_soon_as_a_job_ends_and_stamps_no_wait(shell, computer):
     """The watcher's held exec: back within about a second of an end, not
@@ -1152,6 +1172,7 @@ async def test_a_held_read_returns_as_soon_as_a_job_ends_and_stamps_no_wait(shel
     await jobs.end_jobs(shell, computer.layout.system_jobs, [long.ref.command_id], mark=True)
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_held_read_of_jobs_that_keep_running_returns_after_its_hold(shell, computer):
     spec = computer.spec(f"sleep 3{secrets.randbelow(10**6):06d}")

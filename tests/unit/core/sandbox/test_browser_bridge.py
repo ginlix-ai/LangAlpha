@@ -62,6 +62,14 @@ _SANDBOX_SRC = _ROOT / "src"
 TOKEN = "s3cret-token"
 
 
+@pytest.fixture(autouse=True)
+def _state_root(tmp_path_factory, monkeypatch):
+    """The machine's state lives beside the package it ships in, which under
+    test is the checkout's ``src``: a test that took a lock without pointing
+    it elsewhere left ``src/harness/core/.browser/`` behind."""
+    monkeypatch.setattr(protocol, "_STATE_ROOT", tmp_path_factory.mktemp("browser-state"))
+
+
 def _head(target: str = f"/b/{TOKEN}?pacing=ack&maxFps=10", *extra: str) -> bytes:
     lines = [
         f"GET {target} HTTP/1.1",
