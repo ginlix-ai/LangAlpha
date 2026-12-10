@@ -177,6 +177,69 @@ describe('cliApprovals copy', () => {
     );
   });
 
+  it('words the secret requests, for the dialog and the desktop notification, in English and Chinese', () => {
+    const command = { ...base.requester, kind: 'command' as const, thread_id: null, thread_title: null, computer_name: 'My Mac' };
+    const request = (exists: boolean): CliApproval => ({
+      ...base,
+      requester: command,
+      action: 'secret_request',
+      target: { name: 'GITHUB_TOKEN', exists },
+      details: { description: 'GitHub PAT', reason: 'To push the release tag' },
+    });
+    const remove: CliApproval = { ...base, requester: command, action: 'secret_delete', target: { name: 'OLD_KEY' }, details: {} };
+
+    const en = i18n.getFixedT('en-US');
+    expect(approvalTitle(en, request(false))).toBe('Add secret “GITHUB_TOKEN”?');
+    expect(requestSentenceText(en, request(false))).toBe('A command on “My Mac” asked to add this secret to Secrets.');
+    expect(approvalTitle(en, request(true))).toBe('Replace secret “GITHUB_TOKEN”?');
+    expect(requestSentenceText(en, request(true))).toBe("A command on “My Mac” asked to replace this secret's value.");
+    expect(approvalNotes(en, request(true))).toEqual([
+      'This replaces the value saved now.',
+      'Code on any of your computers can read this value. Save it only if you expected this request.',
+    ]);
+    expect(approvalTitle(en, remove)).toBe('Delete secret “OLD_KEY”?');
+    expect(requestSentenceText(en, remove)).toBe('A command on “My Mac” asked to delete this secret.');
+    expect(approvalNotes(en, remove)).toEqual(["This can't be undone."]);
+
+    const zh = i18n.getFixedT('zh-CN');
+    expect(approvalTitle(zh, request(false))).toBe('添加密钥“GITHUB_TOKEN”？');
+    expect(requestSentenceText(zh, request(false))).toBe('“My Mac”上运行的命令请求添加这个密钥。');
+    expect(approvalTitle(zh, request(true))).toBe('替换密钥“GITHUB_TOKEN”？');
+    expect(requestSentenceText(zh, request(true))).toBe('“My Mac”上运行的命令请求替换这个密钥的值。');
+    expect(approvalTitle(zh, remove)).toBe('删除密钥“OLD_KEY”？');
+    expect(requestSentenceText(zh, remove)).toBe('“My Mac”上运行的命令请求删除这个密钥。');
+    expect(approvalNotes(zh, request(false))).toEqual([
+      '你任何一台电脑上运行的代码都能读到这个值。如果你没有预料到这个请求，请不要保存。',
+    ]);
+  });
+
+  it('words an import by its count and file, in English and Chinese', () => {
+    const command = { ...base.requester, kind: 'command' as const, thread_id: null, thread_title: null, computer_name: 'My Mac' };
+    const imp = (source: string, count: number): CliApproval => ({
+      ...base,
+      requester: command,
+      action: 'secret_import',
+      target: { secrets: Array.from({ length: count }, (_, i) => ({ name: `KEY_${i}`, exists: i === 0 })) },
+      details: { source, reason: '', skipped: [] },
+    });
+    const en = i18n.getFixedT('en-US');
+    expect(approvalTitle(en, imp('/home/workspace/proj/.env', 2))).toBe('Import 2 secrets from “.env”?');
+    expect(approvalTitle(en, imp('C:\\work\\.env.local', 1))).toBe('Import 1 secret from “.env.local”?');
+    expect(approvalTitle(en, imp('', 4))).toBe('Import 4 secrets?');
+    expect(requestSentenceText(en, imp('/x/.env', 2))).toBe('A command on “My Mac” asked to import these secrets into Secrets.');
+    expect(approvalNotes(en, imp('/x/.env', 2))).toEqual([
+      'These values come from a file on the computer, which the agent can write. Code on any of your computers can read them.',
+    ]);
+
+    const zh = i18n.getFixedT('zh-CN');
+    expect(approvalTitle(zh, imp('/home/workspace/proj/.env', 2))).toBe('从“.env”导入 2 个密钥？');
+    expect(approvalTitle(zh, imp('', 1))).toBe('导入 1 个密钥？');
+    expect(requestSentenceText(zh, imp('/x/.env', 2))).toBe('“My Mac”上运行的命令请求导入这些密钥。');
+    expect(approvalNotes(zh, imp('/x/.env', 2))).toEqual([
+      '这些值来自这台电脑上的一个文件，Agent 可以改写这个文件。你任何一台电脑上运行的代码都能读到它们。',
+    ]);
+  });
+
   it('counts down in minutes, and in hours past one', () => {
     expect(formatCountdown(90_000)).toBe('1:30');
     expect(formatCountdown(59_001)).toBe('1:00');

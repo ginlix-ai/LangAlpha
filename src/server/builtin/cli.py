@@ -10,10 +10,12 @@ from src.server.builtin._singleton import singleton
 def _http() -> HttpPart:
     from src.server.app.app_cli import router as app_cli_router
     from src.server.app.cli_approvals import router as cli_approvals_router
+    from src.server.app.cli_vault import router as cli_vault_router
 
     return HttpPart(
         routers=(
             cli_approvals_router,  # /api/v1/cli/approvals - What la asks the user
+            cli_vault_router,  # /api/v1/cli/vault - `la vault`: names, and asking for a secret
             app_cli_router,  # /api/v1/apps/{app}/cli - `la <app>`, passed to the messaging service
         ),
     )

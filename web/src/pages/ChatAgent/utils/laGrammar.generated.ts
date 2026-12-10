@@ -229,5 +229,9 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["drive","checkin"],"operands":["path","reason...?"],"flags":{"space":{"type":"string"}}},
   {"words":["drive","undo"],"operands":["path"],"flags":{"note":{"type":"string"},"space":{"type":"string"}}},
   {"words":["skills","save"],"operands":["name"],"flags":{"workspace":{"type":"string","short":"w"}}},
+  {"words":["vault","list"],"operands":[],"flags":{}},
+  {"words":["vault","request"],"operands":["name"],"flags":{"description":{"type":"string"},"reason":{"type":"string"}}},
+  {"words":["vault","import"],"operands":["file"],"flags":{"only":{"type":"string"},"skip":{"type":"string"},"reason":{"type":"string"},"remove":{"type":"bool"}}},
+  {"words":["vault","delete"],"operands":["name"],"flags":{}},
   {"words":["models","list"],"operands":[],"flags":{}},
 ];

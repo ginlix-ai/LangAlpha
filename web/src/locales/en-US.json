@@ -3499,6 +3499,13 @@
       "automationEdit": "Change automation “{{name}}”?",
       "automationTrigger": "Run automation “{{name}}”?",
       "automationResume": "Resume automation “{{name}}”?",
+      "secretRequest": "Add secret “{{name}}”?",
+      "secretReplace": "Replace secret “{{name}}”?",
+      "secretDelete": "Delete secret “{{name}}”?",
+      "secretImport_one": "Import {{count}} secret from “{{file}}”?",
+      "secretImport_other": "Import {{count}} secrets from “{{file}}”?",
+      "secretImportUnnamed_one": "Import {{count}} secret?",
+      "secretImportUnnamed_other": "Import {{count}} secrets?",
       "unknown": "Allow “{{name}}”?",
       "unknownUnnamed": "Allow this action?"
     },
@@ -3527,6 +3534,10 @@
       "automationTriggerWhere": "run this automation now, {{where}}",
       "automationResume": "resume this automation",
       "automationResumeWhere": "resume this automation, which runs {{where}}",
+      "secretRequest": "add this secret to Secrets",
+      "secretReplace": "replace this secret's value",
+      "secretDelete": "delete this secret",
+      "secretImport": "import these secrets into Secrets",
       "unknown": "do something this version of the app cannot describe. Reload the page to see what it is"
     },
     "where": {
@@ -3552,6 +3563,9 @@
       "computerFiles": "{{brand}}'s files on the machine are deleted too.",
       "computerKey": "Our key is removed from ~/.ssh/authorized_keys too.",
       "computerWorkspaces": "Its workspaces are deleted with it: {{names}}.",
+      "secretReplaces": "This replaces the value saved now.",
+      "secretReadable": "Code on any of your computers can read this value. Save it only if you expected this request.",
+      "secretsFromFile": "These values come from a file on the computer, which the agent can write. Code on any of your computers can read them.",
       "cannotUndo": "This can't be undone."
     },
     "expiresIn": "Expires in {{time}}",
@@ -3565,7 +3579,14 @@
     "decline": "Decline",
     "alwaysApprove": "Always allow",
     "alwaysApproveHint": "Create this and later workspaces without asking. Turn it off in Settings.",
-    "allow": "Allow"
+    "allow": "Allow",
+    "import": "Import",
+    "secretPlaceholder": "Paste or type the value",
+    "secretFailed": "Couldn't save the secret. Try again.",
+    "secretNotWaiting": "This request is no longer waiting, so the key wasn't saved.",
+    "secretUndelivered": "Saved. The request had already ended, so the agent wasn't told.",
+    "secretLimit": "Secrets holds {{max}} of {{max}}. Delete a key you no longer use, then save this one.",
+    "secretTakenMeanwhile": "“{{name}}” was saved somewhere else while this was open. Saving now replaces it."
   },
   "vendorTerms": {
     "title": "Accept {{name}}'s terms",

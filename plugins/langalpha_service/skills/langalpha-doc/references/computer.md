@@ -39,3 +39,8 @@ Python with pandas, numpy, scipy, scikit-learn, statsmodels, matplotlib, seaborn
 ## Secrets
 
 `vault` reads one file for the whole computer, holding every secret the user saved under Plugins, Secrets, so code sees the same secrets from any folder, `/tmp` and the computer root included. If it says the workspace still names its own vault, that clears once the workspace starts again.
+
+- `la vault request NAME` asks the user to type a secret in the app and waits for their answer. If the name is taken, saving replaces that value, which the app tells the user.
+- `la vault import FILE` saves a .env file's new variables once the user approves their names; it never replaces a saved secret. `la` reads the file, so don't open it yourself.
+- `la vault list` and `la vault delete NAME` manage the rest; each command's `--help` has its options.
+- A secret saved while your code runs reaches `vault.get` within seconds, though occasionally not until the next turn. If `get` still raises `KeyError` after the request succeeded, say so rather than asking again.

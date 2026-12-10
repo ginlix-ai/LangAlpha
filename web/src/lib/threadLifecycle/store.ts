@@ -81,6 +81,10 @@ export interface SnapshotFrame {
   /** The vendors whose Terms of Service wait on the user, read by the feed
    *  client rather than this store. Absent from an older server. */
   pending_vendor_terms?: string[];
+  /** Where the user's vault stands, moving with every write (null: unknown), read
+   *  by the feed client: a move means a `vault_changed` event was missed.
+   *  Absent from an older server. */
+  vault_generation?: string | null;
 }
 
 // Hand mirror of the wire authority — LIVE_PUBLIC_STATUSES /

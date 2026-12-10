@@ -8,6 +8,7 @@ and redacts before they reach the LLM context.
 
 import os
 import re
+from collections.abc import Awaitable, Callable, Mapping
 
 import structlog
 from langchain.agents.middleware import AgentMiddleware
@@ -22,6 +23,11 @@ _NON_SECRET_KEYS = frozenset({
     "GIT_COMMITTER_NAME",
     "GIT_COMMITTER_EMAIL",
 })
+
+
+def tool_call_id(request: object) -> str | None:
+    call = getattr(request, "tool_call", None)
+    return call.get("id") if isinstance(call, dict) else None
 
 
 class LeakDetectionMiddleware(AgentMiddleware):
@@ -43,6 +49,7 @@ class LeakDetectionMiddleware(AgentMiddleware):
         self,
         mcp_servers: list | None = None,
         vault_secrets: dict[str, str] | None = None,
+        vault_refresh: Callable[[], Awaitable[Mapping[str, str] | None]] | None = None,
     ) -> None:
         """Initialize by extracting secret values from MCP server config.
 
@@ -53,6 +60,10 @@ class LeakDetectionMiddleware(AgentMiddleware):
             vault_secrets: The owner's whole vault (name→value), which every
                 workspace on their computers can read. Merged into the
                 redaction list alongside MCP secrets.
+            vault_refresh: Called after each tool call; answers the vault
+                again when it changed since it was last read, else None. A
+                secret saved mid-turn (``la vault request``) is then redacted
+                from the next output that prints it.
         """
         secrets: dict[str, str] = {}
 
@@ -93,15 +104,12 @@ class LeakDetectionMiddleware(AgentMiddleware):
                 if len(value) >= 8:
                     secrets[f"{server.name}:{key}"] = value
 
-        # Merge the owner's vault secrets (user-provided API keys, one vault
-        # for all of their workspaces). Same >=8 threshold as MCP secrets to
-        # avoid false-positive redaction.
-        for name, value in (vault_secrets or {}).items():
-            if value and len(value) >= 8:
-                secrets[name] = value
-
-        # Sort by value length descending so longer matches replace first
-        self._secrets = sorted(secrets.items(), key=lambda kv: len(kv[1]), reverse=True)
+        self._fixed = secrets
+        #: Every vault value read this turn, value to name.
+        self._vault: dict[str, str] = {}
+        self._vault_refresh = vault_refresh
+        self._refreshed_for: str | None = None
+        self._merge_vault(vault_secrets or {})
 
         if self._secrets:
             logger.debug(
@@ -121,6 +129,18 @@ class LeakDetectionMiddleware(AgentMiddleware):
             return content
         return self._scan(content)
 
+    def _merge_vault(self, vault: Mapping[str, str]) -> None:
+        """Add the owner's vault secrets (user-provided API keys, one vault for
+        all of their workspaces). A value read before stays redacted: a
+        deleted or replaced secret can still sit in a file this turn wrote.
+        Same >=8 threshold as MCP secrets to avoid false-positive redaction."""
+        for name, value in vault.items():
+            if value and len(value) >= 8:
+                self._vault[value] = name
+        secrets = [*self._fixed.items(), *((name, value) for value, name in self._vault.items())]
+        # Sort by value length descending so longer matches replace first
+        self._secrets = sorted(secrets, key=lambda kv: len(kv[1]), reverse=True)
+
     def _scan(self, content: str) -> str:
         for name, value in self._secrets:
             if value in content:
@@ -137,8 +157,25 @@ class LeakDetectionMiddleware(AgentMiddleware):
             result.content = self._scan(result.content)
         return result
 
+    async def refresh(self, call_id: str | None = None) -> None:
+        """Read the vault again if it changed since it was last read. Provenance
+        sits inside this middleware and redacts a result's snippets before this
+        one sees it, so it calls this first; naming the call keeps one tool call
+        to one read."""
+        if self._vault_refresh is None or (call_id is not None and call_id == self._refreshed_for):
+            return
+        self._refreshed_for = call_id
+        try:
+            fresh = await self._vault_refresh()
+        except Exception:
+            logger.warning("Vault refresh for leak detection failed", exc_info=True)
+            return
+        if fresh is not None:
+            self._merge_vault(fresh)
+
     async def awrap_tool_call(self, request, handler):
         result = await handler(request)
+        await self.refresh(tool_call_id(request))
         if isinstance(result, ToolMessage) and isinstance(result.content, str):
             result.content = self._scan(result.content)
         return result

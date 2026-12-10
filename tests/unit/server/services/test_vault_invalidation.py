@@ -57,7 +57,7 @@ def _http_row(name: str, secret: str, **overrides) -> dict:
 @pytest.fixture
 def pushes(monkeypatch):
     """Intercept the sandbox push at the WorkspaceManager boundary, not at
-    ``_push_secrets`` — stubbing the function itself would leave the half that
+    ``push_secrets`` — stubbing the function itself would leave the half that
     decides WHICH workspaces get the new secret set untested."""
     push = AsyncMock()
     wm = MagicMock()
@@ -174,6 +174,22 @@ async def test_secret_change_purges_and_fans_out(monkeypatch, probes, running, p
         ("ws-1", "user-1"), ("ws-2", "user-1"),
     ]
     pushes.assert_awaited_once_with("user-1", ["ws-1", "ws-2"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["one", "description", "batch"])
+async def test_every_change_tells_the_open_apps(monkeypatch, probes, change):
+    """A change the app did not make itself (a computer's ``la vault delete``,
+    another tab) reaches an open Secrets list only through this event."""
+    publish = AsyncMock()
+    monkeypatch.setattr(vi, "publish_user_event", publish)
+
+    if change == "batch":
+        await vi.after_secrets_changed("user-1", ["A", "B"])
+    else:
+        await vi.after_secret_change("user-1", "A", value_changed=change == "one")
+
+    publish.assert_awaited_once_with("user-1", {"type": vi.VAULT_EVENT})
 
 
 @pytest.mark.asyncio
@@ -401,3 +417,4 @@ async def test_fallback_bump_failure_still_does_not_raise(monkeypatch, probes):
     await vi.after_secret_change("user-1", "API_KEY")  # no raise
 
     sched.assert_called_once_with("ws-1", "user-1")
+

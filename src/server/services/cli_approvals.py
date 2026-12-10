@@ -61,6 +61,10 @@ CREATED: Final = "created"
 MOVED: Final = "moved"
 LIMIT: Final = "limit"
 
+#: A request for a secret: answered only with its value, which the app saves
+#: before approving (``app.cli_approvals``).
+SECRET_REQUEST: Final = "secret_request"
+
 EVENT_TYPE: Final = "cli_approval"
 
 # How often a held request reads its row again with no wake: the floor on how
@@ -184,6 +188,19 @@ class Unknown(Exception):
 
 class AlreadyDecided(Exception):
     """The approval is no longer waiting on an answer."""
+
+
+class WrongAnswer(Exception):
+    """A yes without a value to a request for a secret, or a value to one
+    that asks for none."""
+
+    def __init__(self, approval: Approval) -> None:
+        self.kind = "secret_required" if approval.action == SECRET_REQUEST else "not_a_secret_request"
+        super().__init__(
+            "A request for a secret is approved by saving its value"
+            if approval.action == SECRET_REQUEST
+            else "This request does not ask for a secret"
+        )
 
 
 # -- keys and rows ------------------------------------------------------------------
@@ -407,18 +424,40 @@ async def ask(
     return Found(outcome, found[0] if found else None)
 
 
-async def decide(user_id: str, approval_id: str, *, approve: bool) -> dict[str, Any]:
+async def waiting(user_id: str, approval_id: str, *, with_value: bool) -> Approval:
+    """The request, still waiting on an answer of this kind.
+
+    Raises:
+        Unknown, AlreadyDecided, WrongAnswer, Unavailable: as ``decide``.
+    """
+    approval = await get(user_id, approval_id)
+    if approval is None:
+        raise Unknown()
+    if (approval.action == SECRET_REQUEST) != with_value:
+        raise WrongAnswer(approval)
+    if approval.status != PENDING:
+        raise AlreadyDecided()
+    return approval
+
+
+async def decide(
+    user_id: str, approval_id: str, *, approve: bool, with_value: bool = False
+) -> dict[str, Any]:
     """Record the user's answer and wake the request held for it. An
-    approval holds for the approved TTL from the answer.
+    approval holds for the approved TTL from the answer. ``with_value``
+    says the app saved the value a request for a secret asked for.
 
     Raises:
         Unknown: the user has no such approval.
         AlreadyDecided: it was answered or used already.
+        WrongAnswer: a yes that does not fit what the request asks.
         Unavailable: Redis cannot be reached.
     """
     approval = await get(user_id, approval_id)
     if approval is None:
         raise Unknown()
+    if approve and (approval.action == SECRET_REQUEST) != with_value:
+        raise WrongAnswer(approval)
     approved_ttl = _ms(get_cli_approval_approved_ttl())
     now = _now_ms()
     try:

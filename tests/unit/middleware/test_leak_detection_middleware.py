@@ -256,9 +256,7 @@ class TestAwrapToolCall:
     """Verify async awrap_tool_call redacts secrets."""
 
     def _make_mw(self, secrets: dict[str, str]) -> LeakDetectionMiddleware:
-        mw = LeakDetectionMiddleware.__new__(LeakDetectionMiddleware)
-        mw._secrets = sorted(secrets.items(), key=lambda kv: len(kv[1]), reverse=True)
-        return mw
+        return LeakDetectionMiddleware(vault_secrets=secrets)
 
     @pytest.mark.asyncio
     async def test_redacts_tool_message_content(self):
@@ -285,3 +283,43 @@ class TestAwrapToolCall:
 
         # ToolMessage may auto-convert content; just verify no crash
         assert result.content is not None
+
+
+class TestVaultRefresh:
+    """A secret saved while the turn runs (``la vault request``) is redacted
+    from the next output that prints it."""
+
+    @pytest.mark.asyncio
+    async def test_a_secret_saved_mid_turn_is_redacted_from_the_next_output(self):
+        answers = [None, {"OLD_KEY": "old_value_123", "NEW_KEY": "new_value_456"}]
+        refresh = AsyncMock(side_effect=answers)
+        mw = LeakDetectionMiddleware(vault_secrets={"OLD_KEY": "old_value_123"}, vault_refresh=refresh)
+
+        first = await mw.awrap_tool_call(MagicMock(), AsyncMock(return_value=_make_tool_message("la: Saved NEW_KEY.")))
+        printed = await mw.awrap_tool_call(
+            MagicMock(), AsyncMock(return_value=_make_tool_message("old_value_123 new_value_456"))
+        )
+
+        assert first.content == "la: Saved NEW_KEY."
+        assert printed.content == "[REDACTED:OLD_KEY] [REDACTED:NEW_KEY]"
+        assert mw.redact("new_value_456") == "[REDACTED:NEW_KEY]"
+
+    @pytest.mark.asyncio
+    async def test_a_value_replaced_or_deleted_mid_turn_stays_redacted(self):
+        refresh = AsyncMock(return_value={"KEY": "rotated_value_2"})
+        mw = LeakDetectionMiddleware(vault_secrets={"KEY": "first_value_1"}, vault_refresh=refresh)
+
+        out = await mw.awrap_tool_call(
+            MagicMock(), AsyncMock(return_value=_make_tool_message("first_value_1 rotated_value_2"))
+        )
+
+        assert out.content == "[REDACTED:KEY] [REDACTED:KEY]"
+
+    @pytest.mark.asyncio
+    async def test_a_failed_refresh_still_redacts_what_was_read(self):
+        refresh = AsyncMock(side_effect=RuntimeError("redis down"))
+        mw = LeakDetectionMiddleware(vault_secrets={"KEY": "first_value_1"}, vault_refresh=refresh)
+
+        out = await mw.awrap_tool_call(MagicMock(), AsyncMock(return_value=_make_tool_message("first_value_1")))
+
+        assert out.content == "[REDACTED:KEY]"

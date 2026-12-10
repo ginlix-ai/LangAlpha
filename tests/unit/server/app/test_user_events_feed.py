@@ -46,6 +46,11 @@ def _patch_rows(monkeypatch, rows, as_of, pending_approvals=(), pending_terms=()
     monkeypatch.setattr(user_events.cli_approvals, "pending", _pending)
     monkeypatch.setattr(user_events.vendor_terms, "pending", _terms)
 
+    async def _generation(user_id):
+        return user_events.vault_generation.UNKNOWN
+
+    monkeypatch.setattr(user_events.vault_generation, "read", _generation)
+
 
 # ---------------------------------------------------------------------------
 # Snapshot assembly
@@ -170,7 +175,27 @@ async def test_empty_snapshot_still_carries_the_watermark(monkeypatch):
         "unseen": [],
         "pending_approvals": [],
         "pending_vendor_terms": [],
+        "vault_generation": None,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("read", "expected"),
+    [("2:2026-12-09T22:00:00+00:00", "2:2026-12-09T22:00:00+00:00"), ("0:", "0:"), ("UNKNOWN", None)],
+)
+async def test_the_snapshot_carries_the_vault_generation(monkeypatch, read, expected):
+    """The backstop for a `vault_changed` event published while detached."""
+    _patch_rows(monkeypatch, [], as_of=1)
+
+    async def _read(user_id):
+        return user_events.vault_generation.UNKNOWN if read == "UNKNOWN" else read
+
+    monkeypatch.setattr(user_events.vault_generation, "read", _read)
+
+    frame = await _read_snapshot("u-1")
+
+    assert frame["vault_generation"] == expected
 
 
 @pytest.mark.asyncio
