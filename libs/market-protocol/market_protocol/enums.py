@@ -31,6 +31,20 @@ class MarketPhase(StrEnum):
     HALTED = "halted"
 
 
+class TradeStatus(StrEnum):
+    """Whether one instrument could trade in a session, whatever the market's
+    :class:`MarketPhase`. On an intraday bar it says the same of the bar's
+    window.
+    """
+
+    # Open to trade for the session; one with no trades is still trading, at zero volume.
+    TRADING = "trading"
+    # Trading in the instrument was stopped for part of the session.
+    HALTED = "halted"
+    # Trading in the instrument was stopped for the whole session.
+    SUSPENDED = "suspended"
+
+
 class PriceTreatment(StrEnum):
     """Adjustment convention of a price series: declared, never mixed."""
 

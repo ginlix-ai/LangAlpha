@@ -53,6 +53,9 @@ export function intervalToSchema(interval: string): SchemaId {
   return INTERVAL_TO_SCHEMA[interval] ?? 'ohlcv-1m';
 }
 
+/** `TradeStatus` in market-protocol (`enums.py`) defines the values. */
+export type TradeStatus = 'trading' | 'halted' | 'suspended';
+
 /** Series envelope header — instrument + presentation metadata. */
 export interface SeriesHeader {
   instrument_key?: string;
@@ -91,6 +94,9 @@ export interface SeriesRecord {
   adj_factor?: number;
   /** `OhlcvBar` in market-protocol defines it; absent when null. */
   split_factor?: number;
+  /** `OhlcvBar` in market-protocol defines it, `Series` what a series that
+   *  carries it promises; absent when null. */
+  trade_status?: TradeStatus;
   [key: string]: unknown;
 }
 

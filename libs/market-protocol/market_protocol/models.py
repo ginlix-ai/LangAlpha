@@ -20,7 +20,7 @@ from typing import Any
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, computed_field, field_validator
 
-from .enums import AssetClass, FeedScope, PriceTreatment, Tier
+from .enums import AssetClass, FeedScope, PriceTreatment, Tier, TradeStatus
 from .intervals import to_schema
 
 SCHEMA_VERSION = 1
@@ -106,6 +106,10 @@ class OhlcvBar(BaseModel):
     # The factors describe raw prices whatever the header's price_treatment.
     adj_factor: float | None = _factor()
     split_factor: float | None = _factor()
+    # Whether this instrument could trade in the bar's session (TradeStatus).
+    # Null means not supplied; Series states what a series that carries it
+    # promises.
+    trade_status: TradeStatus | None = _added_field()
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -182,7 +186,22 @@ class SeriesHeader(BaseModel):
 
 
 class Series(BaseModel):
-    """The one container for record streams."""
+    """The one container for record streams.
+
+    A series whose bars carry ``trade_status`` carries it on every bar and,
+    when daily, has a bar for every session the instrument's exchange held in
+    the range it serves, including sessions in which the instrument was
+    suspended. A suspended session's bar carries the last traded price in
+    open, high, low and close, zero volume and a null vwap. A series without
+    ``trade_status`` makes no statement about a session without a bar: the
+    instrument may have been suspended, or the source may omit sessions
+    without trades.
+
+    The complete history is the producer's promise. Nothing here checks a
+    series against a calendar: a calendar's table can count a day the exchange
+    closed without notice as a session, and that would take the status off a
+    series that is whole.
+    """
 
     header: SeriesHeader
     records: list[OhlcvBar]

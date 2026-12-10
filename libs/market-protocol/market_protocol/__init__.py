@@ -11,6 +11,7 @@ from .enums import (
     MarketPhase,
     PriceTreatment,
     Tier,
+    TradeStatus,
 )
 from .freshness import classify_lag
 from .models import (
@@ -69,6 +70,7 @@ __all__ = [
     "Series",
     "SeriesHeader",
     "Tier",
+    "TradeStatus",
     "adjusted_price",
     "build_series",
     "classify_lag",

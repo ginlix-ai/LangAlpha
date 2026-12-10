@@ -17,6 +17,7 @@ from market_protocol import (
     Series,
     SeriesHeader,
     Tier,
+    TradeStatus,
 )
 
 NON_FINITE = [math.nan, math.inf, -math.inf]
@@ -254,6 +255,7 @@ class TestOptionalFieldWire:
         assert "adj_factor" not in series.records[0].model_dump()
         assert "amount" not in series.records[0].model_dump()
         assert "basis_factor" not in series.header.model_dump(exclude={"coverage"})
+        assert "trade_status" not in series.records[0].model_dump()
 
     def test_only_the_new_fields_are_omitted_when_null(self):
         wire = _legacy_series().to_wire()
@@ -265,10 +267,12 @@ class TestOptionalFieldWire:
         series.records[0].adj_factor = 70.937
         series.records[0].amount = 0.0
         series.records[0].split_factor = 56.0
+        series.records[0].trade_status = TradeStatus.SUSPENDED
         wire = series.to_wire()
         assert (wire["header"]["price_basis_date"], wire["header"]["basis_factor"]) == ("2024-06-10", 224.0)
         assert wire["records"][0]["amount"] == 0.0
         assert (wire["records"][0]["adj_factor"], wire["records"][0]["split_factor"]) == (70.937, 56.0)
+        assert wire["records"][0]["trade_status"] == "suspended"
         again = Series.model_validate(wire)
         assert again == series
         assert again.to_wire() == wire
@@ -285,6 +289,7 @@ class TestOptionalFieldWire:
         wire["header"]["price_basis_date"] = None
         wire["records"][0]["amount"] = None
         wire["records"][0]["adj_factor"] = None
+        wire["records"][0]["trade_status"] = None
         assert json.dumps(Series.model_validate(wire).to_wire(), separators=(",", ":")) == LEGACY_WIRE
 
     def test_a_nested_exclude_keeps_supplied_factors(self):
@@ -406,3 +411,34 @@ class TestQuote:
         again = Quote.model_validate({**wire, "added_later": 1})
         assert again.model_dump(by_alias=True, mode="json") == wire
 
+
+class TestTradeStatus:
+    def test_defaults_to_absent(self):
+        assert _bar().trade_status is None
+
+    @pytest.mark.parametrize("status", ["trading", "halted", "suspended"])
+    def test_reads_its_wire_value(self, status):
+        assert _bar(trade_status=status).trade_status is TradeStatus(status)
+
+    @pytest.mark.parametrize("bad", ["closed", "Suspended", "", 1])
+    def test_an_unknown_value_is_refused(self, bad):
+        with pytest.raises(ValidationError):
+            _bar(trade_status=bad)
+        bar = _bar()
+        with pytest.raises(ValidationError):
+            bar.trade_status = bad
+        assert bar.trade_status is None
+
+    def test_a_suspended_bar_is_not_checked_against_its_prices(self):
+        # The expected shape is documented, not enforced: a source may report
+        # volume on a session it also marks suspended.
+        bar = _bar(trade_status="suspended", volume=100.0, vwap=1.2)
+        assert (bar.trade_status, bar.volume) == (TradeStatus.SUSPENDED, 100.0)
+
+    def test_a_nested_exclude_keeps_a_supplied_status(self):
+        series = _legacy_series()
+        series.records.append(_bar(ts_event=1_750_000_000_001, trade_status="halted"))
+        wire = series.model_dump(by_alias=True, mode="json", exclude={"records": {"__all__": {"vwap"}}})
+        bare, halted = wire["records"]
+        assert "trade_status" not in bare
+        assert halted["trade_status"] == "halted" and "vwap" not in halted

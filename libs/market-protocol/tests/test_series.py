@@ -7,6 +7,7 @@ import pytest
 from market_protocol import (
     PriceTreatment,
     Tier,
+    TradeStatus,
     adjusted_price,
     build_series,
     raw_price,
@@ -270,6 +271,49 @@ class TestAdjustmentFactors:
         )
         assert (series.header.price_basis_date, series.header.basis_factor) == (None, None)
         assert series.records[0].split_factor == 56.0
+
+
+class TestTradeStatus:
+    def test_carried_and_absent_by_default(self):
+        rows = [_row(trade_status="trading"),
+                _row(ts=T0 + 1, open=105.0, high=105.0, low=105.0, volume=0, trade_status="suspended")]
+        assert [b.trade_status for b in _series(rows).records] == [TradeStatus.TRADING, TradeStatus.SUSPENDED]
+        assert _series([_row()]).records[0].trade_status is None
+        assert "trade_status" not in _series([_row()]).to_wire()["records"][0]
+
+    @pytest.mark.parametrize("bad", ["closed", "SUSPENDED", 1, True, ["halted"]])
+    def test_an_unknown_value_is_dropped_and_the_bar_kept(self, bad):
+        bar = _series([_row(trade_status=bad)]).records[0]
+        assert (bar.close, bar.trade_status) == (105.0, None)
+
+    def test_a_bar_without_a_status_clears_the_series(self):
+        rows = [_row(trade_status="trading"), _row(ts=T0 + 1, trade_status="closed"),
+                _row(ts=T0 + 2)]
+        series = _series(rows)
+        assert len(series.records) == 3
+        assert [b.trade_status for b in series.records] == [None, None, None]
+
+    @pytest.mark.parametrize(
+        "dropped",
+        [_row(ts=T0 + 1, open=None, high=None, low=None, close=None, trade_status="suspended"),
+         _row(ts="x", trade_status="trading"),
+         _row(ts=T0 + 1, close=None, trade_status="closed")],
+    )
+    def test_a_dropped_row_with_a_status_clears_the_series(self, dropped):
+        series = _series([_row(trade_status="trading"), dropped, _row(ts=T0 + 2, trade_status="trading")])
+        assert _ts(series) == [T0, T0 + 2]
+        assert [b.trade_status for b in series.records] == [None, None]
+
+    def test_any_dropped_row_clears_the_series(self):
+        # A row without a status would not have kept the promise either, and
+        # its session is missing all the same.
+        series = _series([_row(trade_status="trading"), _row(ts=T0 + 1, close=None),
+                          _row(ts=T0 + 2, trade_status="suspended")])
+        assert [b.trade_status for b in series.records] == [None, None]
+
+    def test_a_revision_keeps_the_later_rows_status(self):
+        series = _series([_row(trade_status="suspended"), _row(trade_status="trading")])
+        assert [b.trade_status for b in series.records] == [TradeStatus.TRADING]
 
 
 # The worked example: the last session before a 4-for-1 split closes at 499.23
