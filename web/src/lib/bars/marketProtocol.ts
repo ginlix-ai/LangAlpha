@@ -84,8 +84,10 @@ export interface SeriesRecord {
   low: number;
   close: number;
   volume: number;
-  is_final?: boolean;
   /** `OhlcvBar` in market-protocol (`models.py`) defines it; absent when null. */
+  amount?: number;
+  is_final?: boolean;
+  /** `OhlcvBar` in market-protocol defines it; absent when null. */
   adj_factor?: number;
   /** `OhlcvBar` in market-protocol defines it; absent when null. */
   split_factor?: number;

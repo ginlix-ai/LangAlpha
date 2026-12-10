@@ -122,6 +122,22 @@ class TestOhlcvBar:
             setattr(bar, field, bad)
         assert getattr(bar, field) is None
 
+    def test_amount_defaults_to_absent(self):
+        assert _bar().amount is None  # not supplied; zero is a reported value
+
+    def test_amount_carried_including_zero(self):
+        assert _bar(amount=123_456.5).amount == 123_456.5
+        assert _bar(volume=0.0, amount=0).amount == 0.0
+
+    @pytest.mark.parametrize("bad", [-1.0, *NON_FINITE])
+    def test_amount_must_be_finite_and_non_negative(self, bad):
+        with pytest.raises(ValidationError):
+            _bar(amount=bad)
+        bar = _bar()
+        with pytest.raises(ValidationError):
+            bar.amount = bad
+        assert bar.amount is None
+
 
 class TestSeriesHeader:
     def test_schema_wire_name(self):
@@ -236,6 +252,7 @@ class TestOptionalFieldWire:
         # Every other way a model is written omits the absent fields too.
         assert series.model_dump_json() == LEGACY_WIRE.replace('"schema":', '"schema_id":', 1)
         assert "adj_factor" not in series.records[0].model_dump()
+        assert "amount" not in series.records[0].model_dump()
         assert "basis_factor" not in series.header.model_dump(exclude={"coverage"})
 
     def test_only_the_new_fields_are_omitted_when_null(self):
@@ -246,9 +263,11 @@ class TestOptionalFieldWire:
     def test_supplied_fields_are_written_and_round_trip(self):
         series = _legacy_series(price_basis_date="2024-06-10", basis_factor=224.0)
         series.records[0].adj_factor = 70.937
+        series.records[0].amount = 0.0
         series.records[0].split_factor = 56.0
         wire = series.to_wire()
         assert (wire["header"]["price_basis_date"], wire["header"]["basis_factor"]) == ("2024-06-10", 224.0)
+        assert wire["records"][0]["amount"] == 0.0
         assert (wire["records"][0]["adj_factor"], wire["records"][0]["split_factor"]) == (70.937, 56.0)
         again = Series.model_validate(wire)
         assert again == series
@@ -264,13 +283,14 @@ class TestOptionalFieldWire:
     def test_an_explicit_null_reads_as_absent(self):
         wire = _legacy_series().to_wire()
         wire["header"]["price_basis_date"] = None
+        wire["records"][0]["amount"] = None
         wire["records"][0]["adj_factor"] = None
         assert json.dumps(Series.model_validate(wire).to_wire(), separators=(",", ":")) == LEGACY_WIRE
 
     def test_a_nested_exclude_keeps_supplied_factors(self):
         # Shaped like the exclude a bars route trims its response with.
         series = _legacy_series(basis_factor=224.0)
-        series.records.append(_bar(ts_event=1_750_000_000_001, split_factor=56.0))
+        series.records.append(_bar(ts_event=1_750_000_000_001, split_factor=56.0, amount=150.0))
         wire = series.model_dump(by_alias=True, mode="json", exclude={
             "header": {"schema_version": True, "coverage": {"gaps", "is_complete"}},
             "records": {"__all__": {"vwap", "trades"}},
@@ -280,8 +300,9 @@ class TestOptionalFieldWire:
             "requested_start", "requested_end", "returned_start", "returned_end", "truncated",
         }
         assert header["basis_factor"] == 224.0 and "price_basis_date" not in header
-        assert not {"vwap", "trades", "adj_factor", "split_factor"} & set(bare)
+        assert not {"vwap", "trades", "adj_factor", "split_factor", "amount"} & set(bare)
         assert factored["split_factor"] == 56.0 and "adj_factor" not in factored
+        assert factored["amount"] == 150.0
         assert not {"vwap", "trades"} & set(factored)
 
 

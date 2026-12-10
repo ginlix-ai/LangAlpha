@@ -155,6 +155,21 @@ class TestEnrichment:
     def test_unusable_trades_become_null(self, trades):
         assert _series([_row(trades=trades)]).records[0].trades is None
 
+    def test_amount_carried_and_absent_by_default(self):
+        bars = _series([_row(amount=105_000.0), _row(ts=T0 + 1, volume=0, amount=0)]).records
+        assert [b.amount for b in bars] == [105_000.0, 0.0]
+        assert _series([_row()]).records[0].amount is None
+        assert "amount" not in _series([_row()]).to_wire()["records"][0]
+
+    @pytest.mark.parametrize("bad", [-1.0, "x", True, math.nan, math.inf, HUGE])
+    def test_an_unusable_amount_is_dropped_and_the_bar_kept(self, bad):
+        bar = _series([_row(amount=bad)]).records[0]
+        assert (bar.close, bar.amount) == (105.0, None)
+
+    def test_pence_amount_serves_in_pounds(self):
+        bar = _series([_row(amount=12_065.5)], ref=to_canonical("ABC.L")).records[0]
+        assert (bar.close, bar.amount) == (1.05, 120.655)
+
     @pytest.mark.parametrize("is_final", [1, "true", "yes", None])
     def test_is_final_needs_a_real_bool(self, is_final):
         assert _series([_row(is_final=is_final)]).records[0].is_final is False

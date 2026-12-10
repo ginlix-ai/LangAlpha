@@ -87,6 +87,10 @@ class OhlcvBar(BaseModel):
     low: float
     close: float
     volume: float | None
+    # The value traded in the window, in the header's price_currency: about
+    # vwap * volume, but as the source reports it, never computed from them.
+    # Null means not supplied; zero means the source reported nothing traded.
+    amount: float | None = _added_field(ge=0)
     vwap: float | None = None
     trades: int | None = None
     is_final: bool = False
@@ -220,7 +224,8 @@ class Quote(BaseModel):
     when the feed publishes one, else when the row was received. ``tier`` is
     the feed's freshness, declared by the publisher, never inferred from the
     transport. ``name_local`` is the listing-market name (e.g. 贵州茅台) where
-    it differs from ``name``.
+    it differs from ``name``. ``amount`` is the value traded, as on
+    :class:`OhlcvBar`, over the same span as ``volume``.
     """
 
     model_config = ConfigDict(allow_inf_nan=False, validate_assignment=True)

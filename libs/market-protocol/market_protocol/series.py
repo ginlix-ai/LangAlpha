@@ -61,6 +61,11 @@ def _positive(value: Any) -> float | None:
     return out if out is not None and out > 0 else None
 
 
+def _non_negative(value: Any) -> float | None:
+    out = _finite(value)
+    return out if out is not None and out >= 0 else None
+
+
 def _basis_ratio(bar: OhlcvBar, header: SeriesHeader) -> float | None:
     """The ratio :class:`SeriesHeader` defines for *bar*'s prices.
 
@@ -116,16 +121,17 @@ def build_series(
 ) -> Series:
     """Canonical ``{time, open, high, low, close, volume}`` rows, with any optional :class:`OhlcvBar` field, to a Series.
 
-    Rows carry prices in the venue's quote unit (pence on XLON, shifted to
-    pounds here per ``ref.display_unit``, with ``display_decimals`` widened by the
-    same two places) and ``ts_of`` returns the window open in Unix
+    Rows carry prices and ``amount`` in the venue's quote unit (pence on XLON,
+    shifted to pounds here per ``ref.display_unit``, with ``display_decimals``
+    widened by the same two places) and ``ts_of`` returns the window open in Unix
     milliseconds. A row whose timestamp is missing, unreadable or out of
     range, or without a finite open, high, low and close, is dropped rather
     than charted as a zero or failing the batch; a repeated timestamp keeps
-    its last row, the later revision of that window. A factor that is not
-    finite and positive is left off its bar, and the bar is kept.
-    *price_basis_date* and *basis_factor* pass to the header of an adjusted
-    series; a raw series carries no basis.
+    its last row, the later revision of that window. An optional field with
+    an unusable value (a factor that is not finite and positive, or an amount
+    that is not finite and non-negative) is left off its bar, and the bar is
+    kept. *price_basis_date* and *basis_factor* pass to the header of an
+    adjusted series; a raw series carries no basis.
     """
     # A decimal shift, since binary division by 100 still leaves noise
     # (122.1 / 100 is 1.2209999999999999).
@@ -144,8 +150,7 @@ def build_series(
         if o is None or h is None or lo is None or c is None:
             continue
         vwap = _finite(row.get("vwap"))
-        # Volume counts shares or contracts, so a negative one is a sentinel, not data.
-        volume = _finite(row.get("volume"))
+        amount = _non_negative(row.get("amount"))
         is_final = row.get("is_final")
         by_ts[ts] = OhlcvBar(
             ts_event=ts,
@@ -153,7 +158,9 @@ def build_series(
             high=to_major_units(h, places),
             low=to_major_units(lo, places),
             close=to_major_units(c, places),
-            volume=volume if volume is not None and volume >= 0 else None,
+            # Volume counts shares or contracts, so a negative one is a sentinel, not data.
+            volume=_non_negative(row.get("volume")),
+            amount=to_major_units(amount, places) if amount is not None else None,
             vwap=to_major_units(vwap, places) if vwap is not None else None,
             trades=_count(row.get("trades")),
             # Only a real bool says the window closed; anything else reads as forming.
