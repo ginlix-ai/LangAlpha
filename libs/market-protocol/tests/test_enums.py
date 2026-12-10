@@ -2,7 +2,7 @@
 
 import pytest
 
-from market_protocol import AssetClass, FeedScope, MarketPhase, PriceTreatment, Tier
+from market_protocol import AssetClass, FeedScope, MarketPhase, PriceTreatment, Tier, TradeStatus
 from market_protocol.routing import PROBED_SURFACES, Surface
 
 VOCABULARIES = {
@@ -11,6 +11,7 @@ VOCABULARIES = {
     PriceTreatment: ["raw", "split_adjusted", "dividend_adjusted"],
     Tier: ["realtime", "delayed_15m", "eod"],
     FeedScope: ["composite", "venue"],
+    TradeStatus: ["trading", "halted", "suspended"],
     Surface: ["intraday", "daily", "snapshot", "fundamentals", "directory", "status", "news"],
 }
 

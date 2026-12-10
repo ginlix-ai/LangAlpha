@@ -106,10 +106,28 @@ _CN_INDEX_PREFIXES: dict[str, tuple[str, ...]] = {
     "XSHG": ("000",), "XSHE": ("399",), "BJSE": ("899",),
 }
 _CN_FUND_PREFIXES: dict[str, tuple[str, ...]] = {"XSHG": ("5",), "XSHE": ("15", "16", "18")}
-# B-shares have their own code range and trade in a foreign currency: SSE
-# 900xxx in US dollars, SZSE 200xxx in Hong Kong dollars.
-_CN_B_SHARE_CURRENCY: dict[str, tuple[str, str]] = {
-    "XSHG": ("900", "USD"), "XSHE": ("200", "HKD"),
+
+
+@dataclass(frozen=True)
+class _CodeCurrency:
+    prefix: str
+    currency: str
+    # The code's length where the prefix alone also names other listings.
+    width: int | None = None
+
+
+# Code ranges that trade in another currency than their venue's. B-shares:
+# SSE 900xxx in US dollars, SZSE 200xxx in Hong Kong dollars. HKEX's RMB
+# counters: under its dual-counter scheme a stock's renminbi counter is its
+# HKD code with the leading digit made 8 (0700 and 80700), so 80000-89999
+# trade in renminbi. A four-digit 8xxx is a GEM stock priced in HKD, also
+# when written 08xxx, which ``_venue_code`` strips to four digits before the
+# lookup. Renminbi is ISO 4217's CNY, as the A shares are labelled; CNH names
+# only the offshore rate as an FX leg.
+_CODE_CURRENCY: dict[str, _CodeCurrency] = {
+    "XSHG": _CodeCurrency("900", "USD"),
+    "XSHE": _CodeCurrency("200", "HKD"),
+    "XHKG": _CodeCurrency("8", "CNY", width=5),
 }
 
 
@@ -128,9 +146,14 @@ def _venue_asset_class(symbol: str, mic: str) -> AssetClass:
 
 
 def _venue_currency(symbol: str, mic: str, default: str) -> str:
-    b_share = _CN_B_SHARE_CURRENCY.get(mic)
-    if b_share is not None and _is_code(symbol) and symbol.startswith(b_share[0]):
-        return b_share[1]
+    rule = _CODE_CURRENCY.get(mic)
+    if (
+        rule is not None
+        and _is_code(symbol)
+        and symbol.startswith(rule.prefix)
+        and rule.width in (None, len(symbol))
+    ):
+        return rule.currency
     return default
 
 
@@ -216,6 +239,7 @@ _INDEX_FAMILIES: dict[str, _IndexFamily] = {
         _IndexFamily("VIX", "VIX"),
         _IndexFamily("HSI", "HSI", home_mic="XHKG"),
         _IndexFamily("HSCE", "HSCE", home_mic="XHKG"),
+        _IndexFamily("HSTECH", "HSTECH", home_mic="XHKG"),
         _IndexFamily("N225", "N225", home_mic="XTKS"),
         _IndexFamily("FTSE", "FTSE", home_mic="XLON"),
         _IndexFamily("GDAXI", "GDAXI", home_mic="XETR"),
