@@ -39,6 +39,7 @@ from starlette.requests import ClientDisconnect
 from src.config.product import get_product
 from src.server.app import computers
 from src.server.contracts import tunnel_health
+from src.server.database import ssh_tunnel_health as health_db
 from src.server.database import ssh_tunnels as tunnels_db
 from src.server.models.computer_ssh import (
     ComputerSSHDiagnostics,
@@ -168,7 +169,7 @@ async def report_tunnel_failure(tunnel_id: str, request: Request) -> Response:
             detail="The report's timestamp is more than 5 minutes off this server's clock.",
         )
     body = await _report_body(request)
-    public_key = await tunnels_db.tunnel_public_key(canonical)
+    public_key = await health_db.tunnel_public_key(canonical)
     if public_key is None or not _verified(
         public_key, signature, _signed(tunnel_id, timestamp, body)
     ):
@@ -185,7 +186,7 @@ async def report_tunnel_failure(tunnel_id: str, request: Request) -> Response:
         report = tunnel_health.HelperReport.model_validate_json(body)
     except ValidationError:
         raise HTTPException(status_code=400, detail="The body is not a report.") from None
-    if not await tunnels_db.record_report(canonical, report):
+    if not await health_db.record_report(canonical, report):
         raise refused  # the tunnel was removed meanwhile
     failed = sorted(check.name for check in report.checks if not check.ok)
     logger.info(
@@ -240,7 +241,7 @@ async def ask_for_diagnostics(
             headers={"Retry-After": str(_ASK_WINDOW_S)},
         )
     asked = str(uuid.uuid4())
-    if not await tunnels_db.ask_diagnostics(tunnel_id, asked, logs=body.logs):
+    if not await health_db.ask_diagnostics(tunnel_id, asked, logs=body.logs):
         raise HTTPException(status_code=409, detail=str(not_connected_for(None)))
     logger.info(
         "Asked tunnel %s for diagnostics %s (logs: %s)", tunnel_id, asked, body.logs
@@ -253,7 +254,7 @@ async def get_diagnostics(computer_id: str, x_user_id: CurrentUserId):
     """The diagnostics the machine's helper last sent back; 404 before any,
     and while an ask since is unanswered."""
     tunnel_id = await _owned_tunnel(computer_id, x_user_id, does="send diagnostics")
-    found = await tunnels_db.get_diagnostics(tunnel_id)
+    found = await health_db.get_diagnostics(tunnel_id)
     if found is None:
         raise HTTPException(status_code=404, detail="No diagnostics yet.")
     stored = found["diagnostics"] or {}
@@ -276,7 +277,7 @@ async def set_keep_awake(
     409 for a machine reached directly, which has no helper to keep it so.
     """
     tunnel_id = await _owned_tunnel(computer_id, x_user_id, does="be kept awake")
-    if not await tunnels_db.set_keep_awake(tunnel_id, body.keep_awake):
+    if not await health_db.set_keep_awake(tunnel_id, body.keep_awake):
         raise HTTPException(
             status_code=409, detail="This machine's connection was removed."
         )

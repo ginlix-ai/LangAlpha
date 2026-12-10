@@ -7,7 +7,7 @@ the reader does not know is ignored, so either side can add one first.
 
 What the helper says is written to its tunnel's row; what the gateway sends
 it is built from that row, whether on a hello or because a worker changed
-the row and kicked the gateway (``ssh_tunnels.KICKS``), so the row is the one
+the row and kicked the gateway (``ssh_tunnel_health.KICKS``), so the row is the one
 place a choice or an ask lives.
 """
 
@@ -22,8 +22,8 @@ from typing import TYPE_CHECKING, Any, Optional
 import asyncssh
 
 from src.server.contracts import tunnel_health
-from src.server.database import ssh_tunnels as tunnels_db
-from src.server.database.ssh_tunnels import KICK_COLLECT, KICK_SETTINGS
+from src.server.database import ssh_tunnel_health as health_db
+from src.server.database.ssh_tunnel_health import KICK_COLLECT, KICK_SETTINGS
 from src.server.services.ssh_tunnels import helper_api
 
 if TYPE_CHECKING:
@@ -88,7 +88,7 @@ def encode(message: dict[str, Any]) -> bytes:
 def diagnostics(message: dict[str, Any]) -> tuple[list[dict[str, Any]], Optional[list[str]]]:
     """A ``diagnostics`` message's checks, each a fixed name, ``ok`` and a
     fixed failure kind, and its log lines, capped; whether the lines are
-    kept is the ask's (``ssh_tunnels.record_diagnostics``)."""
+    kept is the ask's (``ssh_tunnel_health.record_diagnostics``)."""
     checks = []
     for check in message.get("checks") or ():
         if not isinstance(check, dict) or not isinstance(check.get("name"), str):
@@ -174,7 +174,7 @@ class Controls:
                     # says hello at once after a restart and this holds the
                     # tunnel's lock its liveness writes also take.
                     async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
-                        await tunnels_db.record_control(tunnel_id, _aged(said))
+                        await health_db.record_control(tunnel_id, _aged(said))
                 except Exception as e:
                     logger.warning("Could not record what tunnel %s said: %r", tunnel_id, e)
             self._said.pop(tunnel_id, None)
@@ -205,7 +205,7 @@ class Controls:
         checks, log_tail = diagnostics(message)
         try:
             async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
-                kept = await tunnels_db.record_diagnostics(tunnel_id, ask_id, checks, log_tail)
+                kept = await health_db.record_diagnostics(tunnel_id, ask_id, checks, log_tail)
         except Exception as e:
             logger.warning("Could not record tunnel %s diagnostics: %r", tunnel_id, e)
             return
@@ -224,7 +224,7 @@ class Controls:
             settings["api"] = api
         try:
             async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
-                keep_awake = await tunnels_db.tunnel_keep_awake(tunnel_id)
+                keep_awake = await health_db.tunnel_keep_awake(tunnel_id)
         except Exception as e:
             logger.warning("Could not read the settings of tunnel %s: %r", tunnel_id, e)
             keep_awake = None
@@ -248,7 +248,8 @@ class Controls:
             logger.info("Tunnel %s was asked for diagnostics with no control channel", tunnel_id)
             return
         try:
-            ask = await tunnels_db.diagnostics_ask(tunnel_id)
+            async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
+                ask = await health_db.diagnostics_ask(tunnel_id)
         except Exception as e:
             logger.warning("Could not read tunnel %s's ask for diagnostics: %r", tunnel_id, e)
             return
@@ -278,7 +279,7 @@ class Controls:
         is lost, and the machine gets its settings at its next hello."""
         while True:
             try:
-                async for payload in tunnels_db.control_requests():
+                async for payload in health_db.control_requests():
                     self.kicked(payload)
             except asyncio.CancelledError:
                 raise

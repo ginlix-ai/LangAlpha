@@ -90,7 +90,7 @@ class _Heard(_Tunnels):
 def tunnels(monkeypatch: pytest.MonkeyPatch) -> _Heard:
     fake = _Heard()
     monkeypatch.setattr(server, "tunnels_db", fake)
-    monkeypatch.setattr(control, "tunnels_db", fake)
+    monkeypatch.setattr(control, "health_db", fake)
     monkeypatch.setattr(control, "helper_api", lambda: None)
     return fake
 

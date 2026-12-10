@@ -74,14 +74,14 @@ def db():
         return not row.get("live"), (row if row.get("tunnel_id") else None)
 
     with (
-        patch.object(module.tunnels_db, "tunnel_public_key", public_key),
+        patch.object(module.health_db, "tunnel_public_key", public_key),
         patch.object(module.tunnels_db, "computer_tunnel", computer_tunnel),
         patch.object(
-            module.tunnels_db, "record_report", AsyncMock(return_value=True)
+            module.health_db, "record_report", AsyncMock(return_value=True)
         ) as record,
-        patch.object(module.tunnels_db, "ask_diagnostics", AsyncMock(return_value=True)) as ask,
-        patch.object(module.tunnels_db, "get_diagnostics", AsyncMock(return_value=None)),
-        patch.object(module.tunnels_db, "set_keep_awake", AsyncMock(return_value=True)) as keep,
+        patch.object(module.health_db, "ask_diagnostics", AsyncMock(return_value=True)) as ask,
+        patch.object(module.health_db, "get_diagnostics", AsyncMock(return_value=None)),
+        patch.object(module.health_db, "set_keep_awake", AsyncMock(return_value=True)) as keep,
         patch.object(module, "throttle", AsyncMock(return_value=True)) as throttle,
     ):
         yield {
@@ -323,7 +323,7 @@ class TestDiagnostics:
 
         at = datetime(2026, 12, 8, 14, 3, tzinfo=timezone.utc)
         checks = [{"name": "tcp_gateway", "ok": False, "failure": "timed_out"}]
-        db["module"].tunnels_db.get_diagnostics.return_value = {
+        db["module"].health_db.get_diagnostics.return_value = {
             "diagnostics": {"id": "a1", "checks": checks, "log_tail": None},
             "diagnostics_at": at,
         }

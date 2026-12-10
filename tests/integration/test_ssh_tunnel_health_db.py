@@ -16,6 +16,7 @@ import pytest
 import pytest_asyncio
 
 from src.server.contracts import tunnel_health
+from src.server.database import ssh_tunnel_health as health_db
 from src.server.database import ssh_tunnels as db
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
@@ -66,7 +67,7 @@ async def _row(tunnel_id: str) -> dict:
 async def kicks(test_db_uri):
     """The gateway's listener: the kicks the workers' writes sent."""
     conn = await psycopg.AsyncConnection.connect(test_db_uri, autocommit=True)
-    await conn.execute(f"LISTEN {db.GATEWAY_CONTROL_CHANNEL}")
+    await conn.execute(f"LISTEN {health_db.GATEWAY_CONTROL_CHANNEL}")
 
     async def heard() -> list[dict]:
         return [
@@ -83,10 +84,10 @@ async def kicks(test_db_uri):
 async def test_one_unclean_run_is_counted_once_across_its_reconnects(tunnel):
     """Each reconnect of a run says its last run was unclean; the run's start,
     now less its uptime, is the same each time."""
-    await db.record_control(tunnel, [HELLO])
-    await db.record_control(tunnel, [{**HELLO, "uptime_s": 4}])
+    await health_db.record_control(tunnel, [HELLO])
+    await health_db.record_control(tunnel, [{**HELLO, "uptime_s": 4}])
     assert await db.mark_connected(tunnel)
-    await db.record_control(tunnel, [{**HELLO, "uptime_s": 5}])
+    await health_db.record_control(tunnel, [{**HELLO, "uptime_s": 5}])
 
     row = await _row(tunnel)
     assert len(row["unclean_runs"]) == 1
@@ -94,7 +95,7 @@ async def test_one_unclean_run_is_counted_once_across_its_reconnects(tunnel):
 
 
 async def test_a_connect_clears_what_was_said_before_it(tunnel):
-    await db.record_control(tunnel, [{**HELLO, "last_run": "clean"}, {"type": "sleeping"}])
+    await health_db.record_control(tunnel, [{**HELLO, "last_run": "clean"}, {"type": "sleeping"}])
     assert (await _row(tunnel))["health"] == "asleep"
 
     assert await db.mark_connected(tunnel)
@@ -105,7 +106,7 @@ async def test_a_connect_clears_what_was_said_before_it(tunnel):
 
 
 async def test_a_fold_is_dated_by_the_database(tunnel, test_db_pool):
-    await db.record_control(tunnel, [HELLO])
+    await health_db.record_control(tunnel, [HELLO])
 
     async with test_db_pool.connection() as conn:
         cur = await conn.execute(
@@ -118,14 +119,15 @@ async def test_a_fold_is_dated_by_the_database(tunnel, test_db_pool):
 
 async def test_a_report_is_kept_only_while_the_tunnel_is_down(tunnel, test_db_pool):
     report = tunnel_health.HelperReport(checks=[{"name": "tcp_gateway", "ok": False}])
-    await db.record_control(tunnel, [HELLO])
+    await health_db.record_control(tunnel, [HELLO])
 
-    assert await db.record_report(tunnel, report)
+    assert await health_db.record_report(tunnel, report)
     row = await _row(tunnel)
-    assert (row["health"], row["reported_at"] is not None) == ("connected", True)
+    # Not a report of a live tunnel, so a later silence is dated as it was.
+    assert (row["health"], row["reported_at"]) == ("connected", None)
 
     await db.mark_disconnected(tunnel)
-    assert await db.record_report(tunnel, report)
+    assert await health_db.record_report(tunnel, report)
     row = await _row(tunnel)
     assert row["health"] == "blocked"
     assert row["health_detail"]["checks"][0]["name"] == "tcp_gateway"
@@ -133,42 +135,42 @@ async def test_a_report_is_kept_only_while_the_tunnel_is_down(tunnel, test_db_po
 
     async with test_db_pool.connection() as conn:
         await conn.execute("DELETE FROM ssh_tunnels WHERE tunnel_id = %s", (tunnel,))
-    assert not await db.record_report(tunnel, report)
+    assert not await health_db.record_report(tunnel, report)
 
 
 async def test_an_answer_lands_only_on_its_ask_and_keeps_logs_only_when_asked(
     tunnel, kicks
 ):
     checks = [{"name": "tcp_gateway", "ok": True, "failure": None}]
-    assert not await db.record_diagnostics(tunnel, "nobody", checks, ["a line"])
+    assert not await health_db.record_diagnostics(tunnel, "nobody", checks, ["a line"])
 
-    assert await db.ask_diagnostics(tunnel, "a1", logs=False)
+    assert await health_db.ask_diagnostics(tunnel, "a1", logs=False)
     assert await kicks() == [{"tunnel_id": tunnel, "send": "collect"}]
-    assert await db.diagnostics_ask(tunnel) == {"id": "a1", "logs": False}
-    assert await db.get_diagnostics(tunnel) is None
+    assert await health_db.diagnostics_ask(tunnel) == {"id": "a1", "logs": False}
+    assert await health_db.get_diagnostics(tunnel) is None
 
-    assert not await db.record_diagnostics(tunnel, "a0", checks, ["a line"])
-    assert await db.record_diagnostics(tunnel, "a1", checks, ["a line"])
-    found = await db.get_diagnostics(tunnel)
+    assert not await health_db.record_diagnostics(tunnel, "a0", checks, ["a line"])
+    assert await health_db.record_diagnostics(tunnel, "a1", checks, ["a line"])
+    found = await health_db.get_diagnostics(tunnel)
     assert found["diagnostics"]["checks"] == checks
     assert found["diagnostics"]["log_tail"] is None
-    assert await db.diagnostics_ask(tunnel) is None
+    assert await health_db.diagnostics_ask(tunnel) is None
 
-    assert await db.ask_diagnostics(tunnel, "a2", logs=True)
-    assert await db.get_diagnostics(tunnel) is None  # the last answer is not this ask's
-    assert await db.record_diagnostics(tunnel, "a2", checks, ["a line"])
-    assert (await db.get_diagnostics(tunnel))["diagnostics"]["log_tail"] == ["a line"]
+    assert await health_db.ask_diagnostics(tunnel, "a2", logs=True)
+    assert await health_db.get_diagnostics(tunnel) is None  # the last answer is not this ask's
+    assert await health_db.record_diagnostics(tunnel, "a2", checks, ["a line"])
+    assert (await health_db.get_diagnostics(tunnel))["diagnostics"]["log_tail"] == ["a line"]
 
 
 async def test_keep_awake_is_the_tunnels_and_kicks_the_gateway(tunnel, kicks):
-    assert await db.tunnel_keep_awake(tunnel) is None
+    assert await health_db.tunnel_keep_awake(tunnel) is None
 
-    assert await db.set_keep_awake(tunnel, True)
+    assert await health_db.set_keep_awake(tunnel, True)
 
-    assert await db.tunnel_keep_awake(tunnel) is True
+    assert await health_db.tunnel_keep_awake(tunnel) is True
     assert (await _row(tunnel))["keep_awake"] is True
     assert await kicks() == [{"tunnel_id": tunnel, "send": "settings"}]
-    assert not await db.set_keep_awake(str(uuid.uuid4()), False)
+    assert not await health_db.set_keep_awake(str(uuid.uuid4()), False)
     assert await kicks() == []
 
 
