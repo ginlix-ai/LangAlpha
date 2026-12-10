@@ -93,9 +93,21 @@ class LangAlphaDataV2Routes:
         start_ms: int | None = None,
         end_ms: int | None = None,
         limit: int | None = None,
+        price_treatment: str | None = None,
         user_id: str | None = None,
     ) -> dict[str, Any] | None:
-        """A protocol Series as wire JSON, or ``None`` when no vendor has the series."""
+        """A protocol Series as wire JSON, or ``None`` when no vendor has the series.
+
+        *price_treatment* (a ``market_protocol.enums.PriceTreatment`` value) asks
+        for the bars at one treatment. A service that reads the parameter
+        answers at that treatment or not at all and never substitutes another;
+        one that predates it ignores the parameter and answers at its usual
+        treatment. The series header's ``price_treatment`` states what was
+        served, so a caller that needs one treatment checks it. A 404 still
+        means no data and returns ``None``; any other error status raises,
+        including the service's refusal when nothing can serve that treatment.
+        Omitted, no parameter is sent.
+        """
         params: dict[str, Any] = {"schema": schema}
         if start_ms is not None:
             params["start"] = _clamp_ms(start_ms)
@@ -103,6 +115,8 @@ class LangAlphaDataV2Routes:
             params["end"] = _clamp_ms(end_ms)
         if limit is not None:
             params["limit"] = limit
+        if price_treatment is not None:
+            params["price_treatment"] = str(price_treatment)
         return await self._v2_json(
             f"/api/v2/data/bars/{path_segment(instrument_key)}", params, user_id=user_id
         )

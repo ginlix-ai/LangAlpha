@@ -86,6 +86,38 @@ async def test_daily_bars_map_the_series_records():
 
 
 @pytest.mark.asyncio
+async def test_bars_send_price_treatment_only_when_given():
+    routes = _Routes(body=_bars_wire())
+
+    await routes.get_bars_v2("600519.XSHG", "ohlcv-1d")
+    await routes.get_bars_v2(
+        "600519.XSHG", "ohlcv-1d", price_treatment=PriceTreatment.RAW
+    )
+    await routes.get_bars_v2(
+        "600519.XSHG", "ohlcv-1d", start_ms=1_000, end_ms=2_000, limit=50,
+        price_treatment="split_adjusted",
+    )
+
+    assert routes.calls[0][1] == {"schema": "ohlcv-1d"}
+    assert routes.calls[1][1] == {"schema": "ohlcv-1d", "price_treatment": "raw"}
+    assert routes.calls[2][1] == {
+        "schema": "ohlcv-1d", "start": 1_000, "end": 2_000, "limit": 50,
+        "price_treatment": "split_adjusted",
+    }
+
+
+@pytest.mark.asyncio
+async def test_bars_price_treatment_keeps_404_as_none_and_raises_other_errors():
+    assert await _Routes(status=404).get_bars_v2(
+        "600519.XSHG", "ohlcv-1d", price_treatment="raw"
+    ) is None
+    with pytest.raises(httpx.HTTPStatusError):
+        await _Routes(status=422, body={}).get_bars_v2(
+            "600519.XSHG", "ohlcv-1d", price_treatment="raw"
+        )
+
+
+@pytest.mark.asyncio
 async def test_a_series_short_of_its_window_reaches_the_chain_as_truncated():
     # The series cache refreshes a truncated entry sooner and refills it whole.
     wire = _bars_wire()
