@@ -68,6 +68,10 @@ export interface SeriesHeader {
   revision?: number;
   watermark?: number | string | null;
   market_phase?: string;
+  /** `SeriesHeader` in market-protocol (`models.py`) defines it; absent when null. */
+  price_basis_date?: string;
+  /** `SeriesHeader` in market-protocol defines it; absent when null. */
+  basis_factor?: number;
   [key: string]: unknown;
 }
 
@@ -81,6 +85,10 @@ export interface SeriesRecord {
   close: number;
   volume: number;
   is_final?: boolean;
+  /** `OhlcvBar` in market-protocol (`models.py`) defines it; absent when null. */
+  adj_factor?: number;
+  /** `OhlcvBar` in market-protocol defines it; absent when null. */
+  split_factor?: number;
   [key: string]: unknown;
 }
 

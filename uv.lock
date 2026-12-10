@@ -2617,7 +2617,7 @@ dependencies = [
 requires-dist = [
     { name = "exchange-calendars", specifier = ">=4.13.2,<5" },
     { name = "pandas", specifier = ">=2.2.2" },
-    { name = "pydantic", specifier = ">=2" },
+    { name = "pydantic", specifier = ">=2.12" },
     { name = "pyyaml", specifier = ">=6.0.0" },
 ]
 

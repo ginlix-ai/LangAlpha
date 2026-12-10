@@ -13,12 +13,34 @@ emits a new enum value. The wire form is ``Series.to_wire()``, or
 
 from __future__ import annotations
 
+from datetime import date
+from functools import partial
+from operator import is_
+from typing import Any
+
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from .enums import AssetClass, FeedScope, PriceTreatment, Tier
 from .intervals import to_schema
 
 SCHEMA_VERSION = 1
+
+# Called for every optional field of every bar a dump writes, so it is built
+# from C callables and runs no Python frame.
+_is_none = partial(is_, None)
+
+
+def _added_field(**constraints: Any) -> Any:
+    # A field added after the first version of the wire is optional and left
+    # off every dump while null, so a series that fills none of them writes
+    # the bytes it did before they existed, and a reader takes a missing one
+    # as null.
+    return Field(default=None, exclude_if=_is_none, **constraints)
+
+
+def _factor() -> Any:
+    # A factor multiplies a price, so zero, a negative or a non-finite one is never data.
+    return _added_field(gt=0, allow_inf_nan=False)
 
 
 class Gap(BaseModel):
@@ -68,6 +90,18 @@ class OhlcvBar(BaseModel):
     vwap: float | None = None
     trades: int | None = None
     is_final: bool = False
+    # Cumulative multiplicative factors on the RAW price of the bar's date:
+    # raw * factor is the price on the share basis of a base date the
+    # publisher keeps fixed, so a new ex-date changes factors only from that
+    # date on and factors already published never move. adj_factor covers
+    # every corporate action that moves the price (splits, stock and cash
+    # distributions, rights); split_factor only share-count events (splits,
+    # consolidations, bonus shares). Only the ratio of two dates' factors
+    # means anything: the absolute level is the publisher's choice, so factors
+    # from two series are never compared. Null means not supplied, never 1.0.
+    # The factors describe raw prices whatever the header's price_treatment.
+    adj_factor: float | None = _factor()
+    split_factor: float | None = _factor()
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -78,7 +112,9 @@ class OhlcvBar(BaseModel):
 class SeriesHeader(BaseModel):
     """Declared lineage and semantics of a record series, never inferred."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    # Assignment meets the same rules as construction, so a zero basis_factor
+    # or a malformed price_basis_date cannot reach the wire or a price helper.
+    model_config = ConfigDict(populate_by_name=True, validate_assignment=True)
 
     instrument_key: str
     schema_id: str = Field(
@@ -104,6 +140,20 @@ class SeriesHeader(BaseModel):
     fetched_at: int | None = None
     watermark: int | None = None
     schema_version: int = SCHEMA_VERSION
+    # The basis of the adjusted prices a series serves; both are null on a raw
+    # series, whose reader derives an adjusted price from the ratio of two
+    # bars' own factors. price_basis_date (YYYY-MM-DD) is the trade date whose
+    # share basis the prices are on: price(t) = raw(t) * F(t) / F(basis),
+    # where F is the bars' split_factor for split_adjusted and adj_factor for
+    # dividend_adjusted. basis_factor is F at that date, so a window that ends
+    # before the basis date can still be converted to raw. A null
+    # price_basis_date means the basis current at asof. Two histories of one
+    # instrument with different basis dates are on different scales, and so
+    # may two that both carry a null one and were fetched on different days:
+    # a reader that stored the older one rescales or reloads it instead of
+    # merging, and a null basis never shows that two histories can be merged.
+    price_basis_date: str | None = _added_field()
+    basis_factor: float | None = _factor()
 
     @field_validator("schema_id", mode="before")
     @classmethod
@@ -111,6 +161,20 @@ class SeriesHeader(BaseModel):
         # Here rather than in a builder, so a header from any producer or off
         # the wire carries the canonical id (1min is ohlcv-1m) or fails.
         return to_schema(value) if isinstance(value, str) else value
+
+    @field_validator("price_basis_date")
+    @classmethod
+    def _iso_date(cls, value: str | None) -> str | None:
+        # fromisoformat alone also reads 20240105 and 2024-W01-5; the round
+        # trip keeps the one spelling a reader can compare as a string.
+        if value is not None:
+            try:
+                ok = date.fromisoformat(value).isoformat() == value
+            except ValueError:
+                ok = False
+            if not ok:
+                raise ValueError(f"price_basis_date {value!r} is not YYYY-MM-DD")
+        return value
 
 
 class Series(BaseModel):

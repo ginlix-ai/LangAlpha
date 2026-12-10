@@ -22,7 +22,13 @@ from .models import (
     Series,
     SeriesHeader,
 )
-from .series import build_series, served_display_decimals, served_display_unit
+from .series import (
+    adjusted_price,
+    build_series,
+    raw_price,
+    served_display_decimals,
+    served_display_unit,
+)
 from .symbology import (
     CARET_INDEX_REGIONS,
     InvalidSymbol,
@@ -63,6 +69,7 @@ __all__ = [
     "Series",
     "SeriesHeader",
     "Tier",
+    "adjusted_price",
     "build_series",
     "classify_lag",
     "display_decimals_for",
@@ -75,6 +82,7 @@ __all__ = [
     "market_home",
     "market_of",
     "parse_instrument_key",
+    "raw_price",
     "served_display_decimals",
     "served_display_unit",
     "to_canonical",

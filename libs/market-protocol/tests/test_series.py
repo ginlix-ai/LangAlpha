@@ -1,4 +1,4 @@
-"""build_series: the served unit, row hygiene, ordering and the header currency."""
+"""build_series: the served unit, row hygiene, ordering, the header currency and adjustment factors."""
 
 import math
 
@@ -7,7 +7,9 @@ import pytest
 from market_protocol import (
     PriceTreatment,
     Tier,
+    adjusted_price,
     build_series,
+    raw_price,
     served_display_decimals,
     served_display_unit,
     to_canonical,
@@ -212,3 +214,102 @@ class TestHeaderSchema:
     def test_an_unknown_schema_is_refused(self):
         with pytest.raises(ValueError, match="Unknown interval"):
             _series([_row()], schema="1week")
+
+
+class TestAdjustmentFactors:
+    def test_factors_and_basis_pass_through(self):
+        series = _series(
+            [_row(adj_factor=70.937, split_factor=56), _row(ts=T0 + 1, split_factor="224")],
+            price_basis_date="2024-06-10", basis_factor=224,
+        )
+        first, second = series.records
+        assert (first.adj_factor, first.split_factor) == (70.937, 56.0)
+        assert (second.adj_factor, second.split_factor) == (None, 224.0)
+        assert (series.header.price_basis_date, series.header.basis_factor) == ("2024-06-10", 224.0)
+
+    def test_current_callers_get_no_factors(self):
+        series = _series([_row()])
+        assert (series.records[0].adj_factor, series.records[0].split_factor) == (None, None)
+        assert (series.header.price_basis_date, series.header.basis_factor) == (None, None)
+        assert "adj_factor" not in series.to_wire()["records"][0]
+        assert "price_basis_date" not in series.to_wire()["header"]
+
+    @pytest.mark.parametrize("bad", [0, -2.0, "x", True, math.nan, math.inf, HUGE])
+    def test_an_unusable_factor_is_dropped_and_the_bar_kept(self, bad):
+        bar = _series([_row(adj_factor=bad, split_factor=bad)]).records[0]
+        assert (bar.close, bar.adj_factor, bar.split_factor) == (105.0, None, None)
+
+    def test_pence_scaling_leaves_factors_alone(self):
+        bar = _series([_row(adj_factor=3.0)], ref=to_canonical("ABC.L")).records[0]
+        assert (bar.close, bar.adj_factor) == (1.05, 3.0)
+
+    def test_an_invalid_basis_is_refused(self):
+        with pytest.raises(ValueError, match="YYYY-MM-DD"):
+            _series([_row()], price_basis_date="10/06/2024")
+
+    def test_a_raw_series_carries_no_basis(self):
+        series = build_series(
+            [_row(split_factor=56)], ref=to_canonical("XYZ"), schema="ohlcv-1d", publisher="test",
+            price_treatment=PriceTreatment.RAW, tier=Tier.EOD,
+            price_basis_date="2024-06-10", basis_factor=224,
+        )
+        assert (series.header.price_basis_date, series.header.basis_factor) == (None, None)
+        assert series.records[0].split_factor == 56.0
+
+
+# The worked example: the last session before a 4-for-1 split closes at 499.23
+# raw, with split_factor 56 that day and 224 from the split on, and
+# adj_factor 70.937 that day.
+PRE_SPLIT = 499.23
+
+
+def _split_series(treatment, basis_factor):
+    series = _series(
+        [_row(close=PRE_SPLIT, adj_factor=70.937, split_factor=56),
+         _row(ts=T0 + 1, close=125.0, split_factor=224)],
+        basis_factor=basis_factor,
+    )
+    return series.model_copy(
+        update={"header": series.header.model_copy(update={"price_treatment": treatment})}
+    )
+
+
+class TestPriceHelpers:
+    def test_split_adjusted_to_the_latest_basis(self):
+        series = _split_series(PriceTreatment.SPLIT_ADJUSTED, basis_factor=224)
+        adjusted = adjusted_price(PRE_SPLIT, series.records[0], series.header)
+        assert round(adjusted, 2) == 124.81
+        assert raw_price(adjusted, series.records[0], series.header) == pytest.approx(PRE_SPLIT)
+
+    def test_dividend_adjusted_round_trip(self):
+        # A basis adj_factor of 4 * 70.937 is one with no distribution after the split.
+        series = _split_series(PriceTreatment.DIVIDEND_ADJUSTED, basis_factor=4 * 70.937)
+        bar = series.records[0]
+        adjusted = adjusted_price(PRE_SPLIT, bar, series.header)
+        assert adjusted == pytest.approx(124.8075)
+        assert raw_price(adjusted, bar, series.header) == pytest.approx(PRE_SPLIT)
+
+    def test_the_factor_follows_the_header_treatment(self):
+        # The same bar and basis give different prices per treatment, so a
+        # caller cannot pair one treatment's factor with the other's basis.
+        split = _split_series(PriceTreatment.SPLIT_ADJUSTED, basis_factor=224)
+        dividend = _split_series(PriceTreatment.DIVIDEND_ADJUSTED, basis_factor=224)
+        assert adjusted_price(PRE_SPLIT, split.records[0], split.header) == pytest.approx(PRE_SPLIT * 56 / 224)
+        assert adjusted_price(PRE_SPLIT, dividend.records[0], dividend.header) == pytest.approx(
+            PRE_SPLIT * 70.937 / 224
+        )
+
+    def test_a_raw_series_is_already_raw(self):
+        series = _split_series(PriceTreatment.RAW, basis_factor=None)
+        bar = series.records[0]
+        assert adjusted_price(PRE_SPLIT, bar, series.header) == PRE_SPLIT
+        assert raw_price(PRE_SPLIT, bar, series.header) == PRE_SPLIT
+
+    def test_missing_factors_give_none(self):
+        no_basis = _split_series(PriceTreatment.SPLIT_ADJUSTED, basis_factor=None)
+        assert adjusted_price(PRE_SPLIT, no_basis.records[0], no_basis.header) is None
+        assert raw_price(124.81, no_basis.records[0], no_basis.header) is None
+        # The second bar has no adj_factor, which a dividend-adjusted series needs.
+        dividend = _split_series(PriceTreatment.DIVIDEND_ADJUSTED, basis_factor=283.748)
+        assert adjusted_price(125.0, dividend.records[1], dividend.header) is None
+        assert raw_price(125.0, dividend.records[1], dividend.header) is None
