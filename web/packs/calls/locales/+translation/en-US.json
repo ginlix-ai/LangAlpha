@@ -1,0 +1,22 @@
+{
+  "sidebar": {
+    "calls": "Calls"
+  },
+  "callsRefusals": {
+    "link": {
+      "no_link": "Paste the meeting's join link with the details.",
+      "unknown_platform": "That link is not a Zoom, Google Meet, Microsoft Teams or Webex meeting link.",
+      "zoom_registration": "That is a Zoom registration page. Register first, then paste the join link you are sent.",
+      "zoom_events": "That is a Zoom Events lobby, which a bot cannot join.",
+      "teams_live": "That is a Teams live event, which a bot cannot join.",
+      "calendar_link": "That is a calendar entry. Open it and paste the meeting link inside.",
+      "short_link": "That is a shortened link. Paste the full meeting address.",
+      "webcast": "That is a webcast player. Earnings webcasts are on the Call Calendar already."
+    },
+    "noEarningsSource": "Earnings data is not set up on this server.",
+    "noModel": "Summaries are unavailable: no model is set up for your account.",
+    "noTranscript": "No transcript is available for that call yet.",
+    "inThePast": "This call's start time has passed.",
+    "notCancellable": "Only a call that has not started can be cancelled."
+  }
+}

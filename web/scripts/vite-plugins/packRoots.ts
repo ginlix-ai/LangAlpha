@@ -14,7 +14,7 @@ export const DEFAULT_PACK_ROOTS: readonly string[] = ['src/packs'];
  * and the import ratchet read all of them whichever a build reads, as the
  * suite runs finance whichever packs a build selects.
  */
-export const REPO_PACK_ROOTS: readonly string[] = ['src/packs', 'examples/packs'];
+export const REPO_PACK_ROOTS: readonly string[] = ['src/packs', 'examples/packs', 'packs'];
 
 /** Folders under a root that hold base's side of the seam, not a pack. */
 export const NOT_PACKS: ReadonlySet<string> = new Set(['slots', '__tests__']);

@@ -15,9 +15,10 @@
     "types": ["dom-speech-recognition", "react-syntax-highlighter"],
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src", "examples/packs"],
+  "include": ["src", "examples/packs", "packs"],
   "exclude": [
     "src/**/__tests__", "src/**/*.test.ts", "src/**/*.test.tsx", "src/test",
-    "examples/packs/**/__tests__", "examples/packs/**/*.test.ts", "examples/packs/**/*.test.tsx"
+    "examples/packs/**/__tests__", "examples/packs/**/*.test.ts", "examples/packs/**/*.test.tsx",
+    "packs/**/__tests__", "packs/**/*.test.ts", "packs/**/*.test.tsx"
   ]
 }

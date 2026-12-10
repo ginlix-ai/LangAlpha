@@ -26,7 +26,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCOPE = ("src", "plugins", "cli/src", "examples/packs")
+SCOPE = ("src", "plugins", "cli/src", "examples/packs", "packs")
 
 _DATA_SERVICE = '"LangAlpha Data", a data service\'s own name'
 _NOT_CONFIGURED = "{} data needs LangAlpha Data, which is not configured on this deployment."

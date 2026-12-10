@@ -8,7 +8,8 @@
   },
   "include": [
     "src/**/*.d.ts", "src/packs/*/wire.ts", "src/**/__tests__", "src/**/*.test.ts", "src/**/*.test.tsx", "src/test",
-    "examples/packs/*/wire.ts", "examples/packs/**/__tests__", "examples/packs/**/*.test.ts", "examples/packs/**/*.test.tsx"
+    "examples/packs/*/wire.ts", "examples/packs/**/__tests__", "examples/packs/**/*.test.ts", "examples/packs/**/*.test.tsx",
+    "packs/*/wire.ts", "packs/**/__tests__", "packs/**/*.test.ts", "packs/**/*.test.tsx"
   ],
   "exclude": []
 }

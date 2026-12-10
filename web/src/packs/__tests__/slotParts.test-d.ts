@@ -44,4 +44,6 @@ export type SlotParts = [
   Holds<Fills<typeof import('../finance/slots/welcomeOffer'), typeof import('virtual:packs/welcomeOffer')>>,
   Holds<Fills<typeof import('../../../examples/packs/example/slots/shell'), typeof import('virtual:packs/shell')>>,
   Holds<Fills<typeof import('../../../examples/packs/example/slots/refusals'), typeof import('virtual:packs/refusals')>>,
+  Holds<Fills<typeof import('../../../packs/calls/slots/shell'), typeof import('virtual:packs/shell')>>,
+  Holds<Fills<typeof import('../../../packs/calls/slots/refusals'), typeof import('virtual:packs/refusals')>>,
 ];

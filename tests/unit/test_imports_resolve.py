@@ -22,7 +22,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 #: The folders whose import statements are read.
-READ = ("src", "plugins", "mcp_servers", "scripts", "examples", "tests")
+READ = ("src", "plugins", "mcp_servers", "scripts", "examples", "packs", "tests")
 
 #: A first-party import's first package, and the folder it is looked up in.
 PACKAGES = {
@@ -38,7 +38,7 @@ PACKAGES = {
 
 #: Folders beside ``src/packs`` a pack is found in, each pack still imported
 #: as ``src.packs.<name>``.
-PACK_ROOTS = ("examples/packs",)
+PACK_ROOTS = ("examples/packs", "packs")
 
 _BLOCKS = (ast.If, ast.Try, ast.With, ast.For, ast.While)
 
