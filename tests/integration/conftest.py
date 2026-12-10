@@ -324,14 +324,14 @@ async def _reset_fmp_singleton():
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _reset_ginlix_singleton():
-    """Close and reset the ginlix-data httpx client after each test."""
+async def _reset_langalpha_data_singleton():
+    """Close and reset the LangAlpha Data httpx client after each test."""
     yield
     try:
         import plugins.langalpha_market_data.price_data_mcp_server as mod
-        if hasattr(mod, "_ginlix_http") and mod._ginlix_http is not None:
-            await mod._ginlix_http.aclose()
-            mod._ginlix_http = None
+        if hasattr(mod, "_langalpha_data_http") and mod._langalpha_data_http is not None:
+            await mod._langalpha_data_http.aclose()
+            mod._langalpha_data_http = None
     except (ImportError, AttributeError):
         pass
 

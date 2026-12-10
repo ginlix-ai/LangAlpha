@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _ginlix_data_available() -> bool:
+def _langalpha_data_available() -> bool:
     from src.config.settings import LANGALPHA_DATA_URL
 
     return bool(LANGALPHA_DATA_URL)
@@ -62,12 +62,12 @@ def _tickertick_available() -> bool:
 # ---------------------------------------------------------------------------
 
 
-async def _build_ginlix_data_source() -> MarketDataSource:
-    from .ginlix_data import get_ginlix_data_client
-    from .ginlix_data.data_source import GinlixDataSource
+async def _build_langalpha_data_source() -> MarketDataSource:
+    from .langalpha_data import get_langalpha_data_client
+    from .langalpha_data.data_source import LangAlphaDataSource
 
-    client = await get_ginlix_data_client()
-    return GinlixDataSource(client)
+    client = await get_langalpha_data_client()
+    return LangAlphaDataSource(client)
 
 
 async def _build_fmp_source() -> MarketDataSource:
@@ -77,20 +77,20 @@ async def _build_fmp_source() -> MarketDataSource:
 
 
 async def _build_tushare_source() -> MarketDataSource:
-    # CN bars and quotes come from ginlix-data. The entry keeps the ``tushare``
+    # CN bars and quotes come from LangAlpha Data. The entry keeps the ``tushare``
     # name because that is still the publisher.
-    from .ginlix_data import get_ginlix_data_client
-    from .ginlix_data.cn_source import GinlixDataCnSource
+    from .langalpha_data import get_langalpha_data_client
+    from .langalpha_data.cn_source import LangAlphaDataCnSource
 
-    return GinlixDataCnSource(await get_ginlix_data_client())
+    return LangAlphaDataCnSource(await get_langalpha_data_client())
 
 
-async def _build_ginlix_data_news_source() -> NewsDataSource:
-    from .ginlix_data import get_ginlix_data_client
-    from .ginlix_data.news_source import GinlixDataNewsSource
+async def _build_langalpha_data_news_source() -> NewsDataSource:
+    from .langalpha_data import get_langalpha_data_client
+    from .langalpha_data.news_source import LangAlphaDataNewsSource
 
-    client = await get_ginlix_data_client()
-    return GinlixDataNewsSource(client)
+    client = await get_langalpha_data_client()
+    return LangAlphaDataNewsSource(client)
 
 
 async def _build_fmp_news_source() -> NewsDataSource:
@@ -118,10 +118,10 @@ async def _build_tickertick_news_source() -> NewsDataSource:
 
 
 async def _build_tushare_news_source() -> NewsDataSource:
-    from .ginlix_data import get_ginlix_data_client
-    from .ginlix_data.cn_financial import GinlixDataCnNewsSource
+    from .langalpha_data import get_langalpha_data_client
+    from .langalpha_data.cn_financial import LangAlphaDataCnNewsSource
 
-    return GinlixDataCnNewsSource(await get_ginlix_data_client())
+    return LangAlphaDataCnNewsSource(await get_langalpha_data_client())
 
 
 # ---------------------------------------------------------------------------
@@ -129,8 +129,8 @@ async def _build_tushare_news_source() -> NewsDataSource:
 # ---------------------------------------------------------------------------
 
 _SOURCE_REGISTRY: dict[str, tuple[Any, Any]] = {
-    "langalpha-data": (_ginlix_data_available, _build_ginlix_data_source),
-    "tushare": (_ginlix_data_available, _build_tushare_source),
+    "langalpha-data": (_langalpha_data_available, _build_langalpha_data_source),
+    "tushare": (_langalpha_data_available, _build_tushare_source),
     "fmp": (_fmp_available, _build_fmp_source),
     "yfinance": (_yfinance_available, _build_yfinance_source),
 }
@@ -163,7 +163,7 @@ def _any_article(_: str) -> bool:
 
 
 _NEWS_SOURCE_REGISTRY: dict[str, NewsSourceSpec] = {
-    "langalpha-data": NewsSourceSpec(_ginlix_data_available, _build_ginlix_data_news_source),
+    "langalpha-data": NewsSourceSpec(_langalpha_data_available, _build_langalpha_data_news_source),
     "fmp": NewsSourceSpec(_fmp_available, _build_fmp_news_source),
     "yfinance": NewsSourceSpec(_yfinance_available, _build_yfinance_news_source),
     "tickertick": NewsSourceSpec(
@@ -174,7 +174,7 @@ _NEWS_SOURCE_REGISTRY: dict[str, NewsSourceSpec] = {
     # Its article ids are ``ts-`` content hashes, so no other id costs a
     # fetch of its whole window.
     "tushare": NewsSourceSpec(
-        _ginlix_data_available,
+        _langalpha_data_available,
         _build_tushare_news_source,
         owns_article=lambda article_id: article_id.startswith("ts-"),
         gate=NewsGate(feature="a_share_pack", locale="zh"),
@@ -337,7 +337,7 @@ async def get_market_data_provider() -> MarketDataSource:
                 "No market data source available — check config and credentials"
             )
 
-        from .ginlix_data.directory import fill_quote_names
+        from .langalpha_data.directory import fill_quote_names
 
         _market_data_provider = MarketDataProvider(
             entries, routing=_load_routing_table(), name_rows=fill_quote_names,
@@ -440,7 +440,7 @@ async def get_financial_data_provider() -> FinancialDataProvider:
 
     Builds the composite from available backends:
     - :class:`FMPFinancialSource` if ``FMP_API_KEY`` is set.
-    - :class:`GinlixMarketIntelSource` if ``LANGALPHA_DATA_URL`` is configured.
+    - :class:`LangAlphaDataMarketIntelSource` if ``LANGALPHA_DATA_URL`` is configured.
     """
     global _financial_data_provider
     if _financial_data_provider is not None:
@@ -471,38 +471,38 @@ async def get_financial_data_provider() -> FinancialDataProvider:
                 "financial_data.source.registered | name=yfinance (FinancialDataSource)"
             )
 
-        if _ginlix_data_available():
-            from .ginlix_data import get_ginlix_data_client
-            from .ginlix_data.market_intel_source import GinlixMarketIntelSource
+        if _langalpha_data_available():
+            from .langalpha_data import get_langalpha_data_client
+            from .langalpha_data.market_intel_source import LangAlphaDataMarketIntelSource
 
-            client = await get_ginlix_data_client()
-            intel = GinlixMarketIntelSource(client)
+            client = await get_langalpha_data_client()
+            intel = LangAlphaDataMarketIntelSource(client)
             logger.debug(
                 "financial_data.source.registered | name=langalpha-data (MarketIntelSource)"
             )
 
-        if _ginlix_data_available():
-            # CN fundamentals come from ginlix-data (vendor: Tushare).
+        if _langalpha_data_available():
+            # CN fundamentals come from LangAlpha Data (vendor: Tushare).
             from .financial_data_provider import (
                 MarketRoute,
                 RoutedFinancialSource,
                 RoutedMarketIntelSource,
             )
-            from .ginlix_data import get_ginlix_data_client
-            from .ginlix_data.cn_financial import (
-                GinlixDataCnFinancialSource,
-                GinlixDataCnIntelSource,
+            from .langalpha_data import get_langalpha_data_client
+            from .langalpha_data.cn_financial import (
+                LangAlphaDataCnFinancialSource,
+                LangAlphaDataCnIntelSource,
                 has_cjk,
                 is_cn_option,
                 screens_cn,
             )
-            from .ginlix_data.directory import attach_names
+            from .langalpha_data.directory import attach_names
 
-            client = await get_ginlix_data_client()
+            client = await get_langalpha_data_client()
             financial = RoutedFinancialSource(
                 default=financial,
                 by_market={"cn": MarketRoute(
-                    GinlixDataCnFinancialSource(client), screens=screens_cn, claims_query=has_cjk,
+                    LangAlphaDataCnFinancialSource(client), screens=screens_cn, claims_query=has_cjk,
                     name="tushare",
                 )},
                 name_rows=functools.partial(attach_names, local="nameLocal", english="nameEn"),
@@ -511,7 +511,7 @@ async def get_financial_data_provider() -> FinancialDataProvider:
             intel = RoutedMarketIntelSource(
                 default=intel,
                 by_market={"cn": MarketRoute(
-                    GinlixDataCnIntelSource(client), claims_option=is_cn_option, name="tushare",
+                    LangAlphaDataCnIntelSource(client), claims_option=is_cn_option, name="tushare",
                 )},
                 default_name="langalpha-data",
             )

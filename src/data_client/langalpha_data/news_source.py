@@ -1,4 +1,4 @@
-"""News data source backed by ginlix-data."""
+"""News data source backed by LangAlpha Data."""
 
 from __future__ import annotations
 
@@ -6,13 +6,13 @@ import asyncio
 import logging
 from typing import Any
 
-from .client import GinlixDataClient
+from .client import LangAlphaDataClient
 
 logger = logging.getLogger(__name__)
 
 
 def _normalize_article(raw: dict[str, Any]) -> dict[str, Any]:
-    """Map ginlix-data article schema → common NewsArticle dict."""
+    """Map LangAlpha Data article schema → common NewsArticle dict."""
     publisher = raw.get("publisher") or {}
     return {
         "id": str(raw.get("id", "")),
@@ -50,14 +50,14 @@ def _normalize_article(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-class GinlixDataNewsSource:
-    """Fetches news from the ginlix-data service.
+class LangAlphaDataNewsSource:
+    """Fetches news from the LangAlpha Data service.
 
     For multi-ticker queries the service only supports a single ``ticker``
     param, so we fan-out requests in parallel and merge results.
     """
 
-    def __init__(self, client: GinlixDataClient) -> None:
+    def __init__(self, client: LangAlphaDataClient) -> None:
         self._client = client
 
     async def get_news(
@@ -106,7 +106,7 @@ class GinlixDataNewsSource:
                 return [_normalize_article(r) for r in body.get("results", [])]
             except Exception:
                 logger.warning(
-                    "news.ginlix_data.ticker_fetch_failed | ticker=%s",
+                    "news.langalpha_data.ticker_fetch_failed | ticker=%s",
                     ticker,
                     exc_info=True,
                 )
@@ -144,8 +144,8 @@ class GinlixDataNewsSource:
                 if article["id"] == article_id:
                     return article
         except Exception:
-            logger.warning("news.ginlix_data.article_lookup_failed", exc_info=True)
+            logger.warning("news.langalpha_data.article_lookup_failed", exc_info=True)
         return None
 
     async def close(self) -> None:
-        pass  # lifecycle managed by GinlixDataClient singleton
+        pass  # lifecycle managed by LangAlphaDataClient singleton

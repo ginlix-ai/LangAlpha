@@ -1,11 +1,11 @@
-"""CN A-share market data served by ginlix-data's protocol (v2) routes.
+"""CN A-share market data served by LangAlpha Data's protocol (v2) routes.
 
 The upstream vendor is still Tushare, so this source sits in the chain under
 the ``tushare`` name and every lineage, tier and envelope rule keyed on that
 publisher keeps holding: prices are qfq (dividend-adjusted), quotes are the
 realtime print.
 
-A series ginlix-data does not have (an index's minutes, intraday older than
+A series LangAlpha Data does not have (an index's minutes, intraday older than
 its history) returns empty, so the chain falls through exactly as before; an
 outage raises, so the chain falls back rather than caching an empty answer.
 """
@@ -22,17 +22,17 @@ from market_protocol.intervals import schema_for_legacy
 from src.data_client.base import FetchResult, IntervalNotSupported
 from src.data_client.normalize import series_lineage
 
-from .v2_routes import GinlixDataV2Routes
+from .v2_routes import LangAlphaDataV2Routes
 
 _CN_TZ = ZoneInfo(market_home("cn")[1])
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _ONE_MS = timedelta(milliseconds=1)
 # The chain name this source publishes under; see the module docstring.
 _PUBLISHER = "tushare"
-# Widths ginlix-data aggregates CN minutes into; it has no 4-hour or seconds bars.
+# Widths LangAlpha Data aggregates CN minutes into; it has no 4-hour or seconds bars.
 _INTRADAY_SCHEMAS = frozenset({"ohlcv-1m", "ohlcv-5m", "ohlcv-15m", "ohlcv-30m", "ohlcv-1h"})
 # A daily fetch without a start runs back this far from its end, as on the US
-# source: ginlix-data answers a missing start with the whole listed history
+# source: LangAlpha Data answers a missing start with the whole listed history
 # (~6k bars for an old listing), all of which would land in the live cache entry.
 _DAILY_LOOKBACK_DAYS = 365 * 2
 
@@ -40,7 +40,7 @@ _DAILY_LOOKBACK_DAYS = 365 * 2
 def _cn_ref(symbol: str) -> InstrumentRef | None:
     """The ref of a CN listing; ``None`` for any other symbol.
 
-    ginlix-data's v2 routes also serve other markets, so a chain or probe that
+    LangAlpha Data's v2 routes also serve other markets, so a chain or probe that
     reaches this source with a US symbol would otherwise get a US answer
     published under the ``tushare`` name.
     """
@@ -89,10 +89,10 @@ def _day_bounds_ms(from_date: str | None, to_date: str | None) -> tuple[int | No
     )
 
 
-class GinlixDataCnSource:
-    """``MarketDataSource`` for CN listings over ginlix-data v2."""
+class LangAlphaDataCnSource:
+    """``MarketDataSource`` for CN listings over LangAlpha Data v2."""
 
-    def __init__(self, client: GinlixDataV2Routes) -> None:
+    def __init__(self, client: LangAlphaDataV2Routes) -> None:
         self.client = client
 
     async def _bars(
@@ -218,4 +218,4 @@ class GinlixDataCnSource:
         return row
 
     async def close(self) -> None:
-        pass  # the shared ginlix-data client is closed by its owner
+        pass  # the shared LangAlpha Data client is closed by its owner

@@ -9,8 +9,8 @@ import pytest
 from edgar_engine.filings import labels_from_companyfacts
 
 from src.config import settings
-from src.data_client.ginlix_data import sec_filings
-from src.data_client.ginlix_data.sec_filings import FilingCalendar, OwedReport, SecFilingsClient
+from src.data_client.langalpha_data import sec_filings
+from src.data_client.langalpha_data.sec_filings import FilingCalendar, OwedReport, SecFilingsClient
 from src.tools.sec import edgar, indexed, tool
 from tests.unit.tools.sec.fakes import ACC, INCOME, ORIGINAL, Backend, filing
 
@@ -83,8 +83,8 @@ FACTS = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": [
     {"accn": "0000000001-25-000001", "form": "10-K", "fy": 2024, "fp": "FY"}]}}}}}
 
 
-class Ginlix:
-    """ginlix-data's SEC routes over a mock transport, answering from what the test gives them; any of them can be
+class LangAlphaData:
+    """LangAlpha Data's SEC routes over a mock transport, answering from what the test gives them; any of them can be
     made to fail."""
 
     def __init__(self, company=None, filings=None, facts=None, engine=None, calendar=None, parsed=None, down=False):
@@ -121,11 +121,11 @@ class Ginlix:
         return self.facts
 
 
-def use(monkeypatch, ginlix):
-    """Configures ginlix-data as the process's, or none."""
-    monkeypatch.setattr(settings, "LANGALPHA_DATA_URL", "http://data.test" if ginlix else "")
+def use(monkeypatch, langalpha_data):
+    """Configures LangAlpha Data as the process's, or none."""
+    monkeypatch.setattr(settings, "LANGALPHA_DATA_URL", "http://data.test" if langalpha_data else "")
     monkeypatch.setattr(settings, "LANGALPHA_DATA_SEC_ENABLED", True)
-    monkeypatch.setattr(sec_filings, "_client", client_answering(ginlix.handle) if ginlix else None)
+    monkeypatch.setattr(sec_filings, "_client", client_answering(langalpha_data.handle) if langalpha_data else None)
 
 
 class Cache(dict):
@@ -139,46 +139,46 @@ class Cache(dict):
         self.pop(key, None)
 
 
-def test_a_parsed_filing_the_cache_misses_is_read_from_ginlix_data_and_writes_go_to_the_cache(monkeypatch):
-    ginlix = Ginlix(parsed={"sections/v1/a.json.gz": b"stored", "sections/v1/b.json.gz": b"stored b"})
-    use(monkeypatch, ginlix)
+def test_a_parsed_filing_the_cache_misses_is_read_from_langalpha_data_and_writes_go_to_the_cache(monkeypatch):
+    langalpha_data = LangAlphaData(parsed={"sections/v1/a.json.gz": b"stored", "sections/v1/b.json.gz": b"stored b"})
+    use(monkeypatch, langalpha_data)
     cache = Cache({"sections/v1/b.json.gz": b"cached b"})
-    store = indexed.CacheThenGinlixStore(cache, 7)
+    store = indexed.CacheThenLangAlphaDataStore(cache, 7)
 
     assert store.get("sections/v1/a.json.gz") == b"stored"
     assert store.get("sections/v1/b.json.gz") == b"cached b"
     assert store.get("submissions/a.txt.gz") is None
     store.put("statements/v4/x/a.json.gz", b"new")
-    assert ginlix.asked == ["parsed"] and cache["statements/v4/x/a.json.gz"] == b"new"
+    assert langalpha_data.asked == ["parsed"] and cache["statements/v4/x/a.json.gz"] == b"new"
 
 
-def test_a_ginlix_data_failure_reads_as_a_miss(monkeypatch):
-    use(monkeypatch, Ginlix(down=True))
-    assert indexed.CacheThenGinlixStore(Cache(), 7).get("sections/v1/a.json.gz") is None
+def test_a_langalpha_data_failure_reads_as_a_miss(monkeypatch):
+    use(monkeypatch, LangAlphaData(down=True))
+    assert indexed.CacheThenLangAlphaDataStore(Cache(), 7).get("sections/v1/a.json.gz") is None
 
 
-def test_without_ginlix_data_filings_are_read_through_the_cache_alone(monkeypatch):
+def test_without_langalpha_data_filings_are_read_through_the_cache_alone(monkeypatch):
     use(monkeypatch, None)
     assert edgar.filing_store(7) is edgar.store()
 
 
-def test_once_ginlix_data_is_unreachable_the_rest_of_the_call_skips_it(monkeypatch):
-    ginlix = Ginlix(down=True)
-    use(monkeypatch, ginlix)
-    store = indexed.CacheThenGinlixStore(Cache(), 7)
+def test_once_langalpha_data_is_unreachable_the_rest_of_the_call_skips_it(monkeypatch):
+    langalpha_data = LangAlphaData(down=True)
+    use(monkeypatch, langalpha_data)
+    store = indexed.CacheThenLangAlphaDataStore(Cache(), 7)
     with indexed.call_scope():
         assert store.get("sections/v1/a.json.gz") is None and store.get("sections/v1/b.json.gz") is None
-    assert ginlix.asked == ["parsed"]
+    assert langalpha_data.asked == ["parsed"]
     with indexed.call_scope():
         store.get("sections/v1/a.json.gz")
-    assert ginlix.asked == ["parsed", "parsed"]
+    assert langalpha_data.asked == ["parsed", "parsed"]
 
 
-def test_a_failure_other_than_ginlix_data_being_unreachable_keeps_the_rest_of_the_call_on_it(monkeypatch):
-    ginlix, asked = Ginlix(), []
-    ginlix.handle = lambda request: asked.append(request.url.path) or httpx.Response(500)
-    use(monkeypatch, ginlix)
-    store = indexed.CacheThenGinlixStore(Cache(), 7)
+def test_a_failure_other_than_langalpha_data_being_unreachable_keeps_the_rest_of_the_call_on_it(monkeypatch):
+    langalpha_data, asked = LangAlphaData(), []
+    langalpha_data.handle = lambda request: asked.append(request.url.path) or httpx.Response(500)
+    use(monkeypatch, langalpha_data)
+    store = indexed.CacheThenLangAlphaDataStore(Cache(), 7)
     with indexed.call_scope():
         store.get("sections/v1/a.json.gz")
         store.get("sections/v1/b.json.gz")
@@ -186,8 +186,8 @@ def test_a_failure_other_than_ginlix_data_being_unreachable_keeps_the_rest_of_th
 
 
 @pytest.fixture
-def ginlix(monkeypatch):
-    found = Ginlix(company=COMPANY, filings=[dict(r) for r in INDEX], facts=FACTS)
+def langalpha_data(monkeypatch):
+    found = LangAlphaData(company=COMPANY, filings=[dict(r) for r in INDEX], facts=FACTS)
     use(monkeypatch, found)
     return found
 
@@ -197,11 +197,11 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def test_a_company_ginlix_data_indexes_selects_from_its_whole_history(ginlix):
+def test_a_company_langalpha_data_indexes_selects_from_its_whole_history(langalpha_data):
     found = run(edgar.filer("acme-p"))
     co = found.co
     assert (co.symbol, co.name, co.cik, co.fiscal_year_end) == ("ACME", "Acme Corp", 1, "1231")
-    assert dict(found.labels) == {("0000000001-25-000001", "10-K"): (2024, "FY")} and ginlix.facts_read == 0
+    assert dict(found.labels) == {("0000000001-25-000001", "10-K"): (2024, "FY")} and langalpha_data.facts_read == 0
     assert co.rows(["10-K"], False) == co.rows(["10-K"], True) == [co.filings[2]]
 
     ref = edgar.select(co, "10-K", found.labels, 2024, None)
@@ -210,10 +210,10 @@ def test_a_company_ginlix_data_indexes_selects_from_its_whole_history(ginlix):
                                                                                "0000000001-25-000001"]
 
 
-def test_recent_8ks_of_an_indexed_company_come_from_its_rows(ginlix):
+def test_recent_8ks_of_an_indexed_company_come_from_its_rows(langalpha_data):
     recent = (date.today() - timedelta(days=3)).isoformat()
-    ginlix.rows[0]["filing_date"] = recent
-    ginlix.rows[1:] = [row(f"0000000002-25-{n:06d}", "424B2", recent) for n in range(edgar.RECENT_PAGE_MIN)]
+    langalpha_data.rows[0]["filing_date"] = recent
+    langalpha_data.rows[1:] = [row(f"0000000002-25-{n:06d}", "424B2", recent) for n in range(edgar.RECENT_PAGE_MIN)]
     [k] = edgar.recent_8ks(run(edgar.company("ACME")))
     assert (k.ref.accession, k.items) == ("0000000001-25-000003", ("2.02", "9.01"))
 
@@ -228,8 +228,8 @@ def edgar_company(monkeypatch, cik=7, name="From EDGAR", ticker="edg", rows=()):
     return found
 
 
-@pytest.mark.parametrize("answer", [Ginlix(), Ginlix(down=True), None])
-def test_without_an_answer_from_ginlix_data_the_company_and_labels_come_from_edgar(monkeypatch, answer):
+@pytest.mark.parametrize("answer", [LangAlphaData(), LangAlphaData(down=True), None])
+def test_without_an_answer_from_langalpha_data_the_company_and_labels_come_from_edgar(monkeypatch, answer):
     use(monkeypatch, answer)
     edgar_company(monkeypatch, rows=[{"accession_number": "a"}])
     monkeypatch.setattr(edgar, "companyfacts_labels", lambda cik: {("a", "10-K"): (2020, "FY")})
@@ -239,18 +239,18 @@ def test_without_an_answer_from_ginlix_data_the_company_and_labels_come_from_edg
     assert dict(found.labels) == {("a", "10-K"): (2020, "FY")} and found.calendar is None
 
 
-def test_with_its_sec_reads_switched_off_ginlix_data_is_never_asked(ginlix, monkeypatch):
+def test_with_its_sec_reads_switched_off_langalpha_data_is_never_asked(langalpha_data, monkeypatch):
     monkeypatch.setattr(settings, "LANGALPHA_DATA_SEC_ENABLED", False)
     edgar_company(monkeypatch, rows=[{"accession_number": "a"}])
     monkeypatch.setattr(edgar, "companyfacts_labels", lambda cik: {("a", "10-K"): (2020, "FY")})
 
     found = run(edgar.filer("EDG"))
     assert (found.co.cik, found.calendar) == (7, None) and edgar.filing_store(7) is edgar.store()
-    assert ginlix.asked == []
+    assert langalpha_data.asked == []
 
 
-def test_a_company_row_ginlix_data_holds_no_name_for_reads_from_edgar(ginlix, monkeypatch):
-    ginlix.row = {"cik": 1, "name": None, "fiscal_year_end": None, "tickers": []}
+def test_a_company_row_langalpha_data_holds_no_name_for_reads_from_edgar(langalpha_data, monkeypatch):
+    langalpha_data.row = {"cik": 1, "name": None, "fiscal_year_end": None, "tickers": []}
     edgar_company(monkeypatch, cik=1, name="Acme Corp", ticker="ACME", rows=[{"accession_number": "from-edgar"}])
     assert run(edgar.company("acme")).filings == [{"accession_number": "from-edgar"}]
 
@@ -266,63 +266,63 @@ def test_a_company_row_ginlix_data_holds_no_name_for_reads_from_edgar(ginlix, mo
     ("filings", {"cik": 1, "filings": [row("0000000001-25-000001", "10-K", "2025-02-20", "2024-13-31")]}),
     ("filings", {"cik": 1, "filings": [row("0000000001-25-000001", 10, "2025-02-20")]}),
 ])
-def test_a_company_row_or_filing_rows_of_another_shape_read_from_edgar(ginlix, monkeypatch, route, answer):
-    ginlix.answers[route] = answer
+def test_a_company_row_or_filing_rows_of_another_shape_read_from_edgar(langalpha_data, monkeypatch, route, answer):
+    langalpha_data.answers[route] = answer
     edgar_company(monkeypatch, cik=1, name="Acme Corp", ticker="ACME", rows=[{"accession_number": "from-edgar"}])
     assert run(edgar.company("acme")).filings == [{"accession_number": "from-edgar"}]
 
 
-def test_filing_dates_are_read_in_one_spelling(ginlix):
-    ginlix.answers["filings"] = {"cik": 1, "filings": [row("0000000001-25-000001", "10-K", "20250220", "20241231")]}
+def test_filing_dates_are_read_in_one_spelling(langalpha_data):
+    langalpha_data.answers["filings"] = {"cik": 1, "filings": [row("0000000001-25-000001", "10-K", "20250220", "20241231")]}
     [found] = run(edgar.company("acme")).filings
     assert (found["filing_date"], found["reportDate"]) == ("2025-02-20", "2024-12-31")
 
 
 @pytest.mark.parametrize("change", [{"deadline": None}, {"window": [123, "2026-02-20"]}, {"notice": []}])
-def test_a_calendar_of_another_shape_is_left_out(ginlix, change):
-    ginlix.cal = calendar_body("current")
-    ginlix.cal["next"].update(change)
+def test_a_calendar_of_another_shape_is_left_out(langalpha_data, change):
+    langalpha_data.cal = calendar_body("current")
+    langalpha_data.cal["next"].update(change)
     assert run(edgar.filer("ACME")).calendar is None
 
 
-def test_a_filing_list_of_another_filer_than_the_company_row_reads_from_edgar(ginlix, monkeypatch):
-    ginlix.answers["filings"] = {"cik": 2, "filings": []}
+def test_a_filing_list_of_another_filer_than_the_company_row_reads_from_edgar(langalpha_data, monkeypatch):
+    langalpha_data.answers["filings"] = {"cik": 2, "filings": []}
     edgar_company(monkeypatch, cik=1, name="Acme Corp", ticker="ACME", rows=[{"accession_number": "from-edgar"}])
     assert run(edgar.company("acme")).filings == [{"accession_number": "from-edgar"}]
 
 
-def test_labels_and_a_calendar_of_another_filer_than_the_company_read_are_not_used(ginlix, monkeypatch):
-    ginlix.answers["companies"] = {**COMPANY, "cik": 2}
-    ginlix.answers["filings"] = {"cik": 2, "filings": []}
-    ginlix.cal = calendar_body("current")
+def test_labels_and_a_calendar_of_another_filer_than_the_company_read_are_not_used(langalpha_data, monkeypatch):
+    langalpha_data.answers["companies"] = {**COMPANY, "cik": 2}
+    langalpha_data.answers["filings"] = {"cik": 2, "filings": []}
+    langalpha_data.cal = calendar_body("current")
     monkeypatch.setattr(edgar, "companyfacts_labels", lambda cik: {})
     found = run(edgar.filer("ACME"))
-    assert found.co.cik == 2 and found.calendar is None and ginlix.facts_read == 1
+    assert found.co.cik == 2 and found.calendar is None and langalpha_data.facts_read == 1
 
 
-def test_fiscal_labels_from_another_engine_are_computed_here_from_the_company_facts(ginlix, caplog):
+def test_fiscal_labels_from_another_engine_are_computed_here_from_the_company_facts(langalpha_data, caplog):
     sec_filings.note_skew.cache_clear()
-    ginlix.engine = "labels-000000000000"
+    langalpha_data.engine = "labels-000000000000"
     with caplog.at_level("WARNING"):
         first, second = run(edgar.filer("ACME")), run(edgar.filer("ACME"))
     assert [r.message.count("labels-000000000000") for r in caplog.records] == [1]
     assert dict(first.labels) == dict(second.labels) == {("0000000001-25-000001", "10-K"): (2024, "FY")}
-    assert ginlix.facts_read == 2
+    assert langalpha_data.facts_read == 2
 
 
 @pytest.mark.parametrize("broken", ["engine", [["a", "10-K"]], [["0000000001-25-000001", "10-K", 2024, None]],
                                     [["0000000001-25-000001", "10-K", 2024, ["FY"]]],
                                     [["0000000001-25-000001", "10-K", 2024.5, "FY"]], {}])
-def test_labels_that_cannot_be_checked_or_read_are_computed_from_the_company_facts(ginlix, monkeypatch, broken):
+def test_labels_that_cannot_be_checked_or_read_are_computed_from_the_company_facts(langalpha_data, monkeypatch, broken):
     def unreadable():
         raise OSError("gone")
 
     if broken == "engine":
         monkeypatch.setattr(indexed, "labels_engine", unreadable)
     else:
-        ginlix.answers["fiscal-labels"] = {"cik": 1, "engine": indexed.labels_engine(), "labels": broken}
+        langalpha_data.answers["fiscal-labels"] = {"cik": 1, "engine": indexed.labels_engine(), "labels": broken}
     assert dict(run(edgar.filer("ACME")).labels) == {("0000000001-25-000001", "10-K"): (2024, "FY")}
-    assert ginlix.facts_read == 1
+    assert langalpha_data.facts_read == 1
 
 
 def calendar_body(verdict, notice=None, termination=None, latest="0000000001-25-000002"):
@@ -332,9 +332,9 @@ def calendar_body(verdict, notice=None, termination=None, latest="0000000001-25-
                 "deadline": "2026-03-02", "latest_deadline": "2026-03-17", "notice": notice}}
 
 
-def test_a_calendar_is_read_with_the_dates_of_the_notice_and_form_15_it_names(ginlix):
-    ginlix.rows += [row("0000000001-26-000007", "NT 10-K", "2026-03-03"), row("0000000001-26-000008", "15-12G", "2026-03-20")]
-    ginlix.cal = calendar_body("extended", notice="0000000001-26-000007", termination="0000000001-26-000008")
+def test_a_calendar_is_read_with_the_dates_of_the_notice_and_form_15_it_names(langalpha_data):
+    langalpha_data.rows += [row("0000000001-26-000007", "NT 10-K", "2026-03-03"), row("0000000001-26-000008", "15-12G", "2026-03-20")]
+    langalpha_data.cal = calendar_body("extended", notice="0000000001-26-000007", termination="0000000001-26-000008")
     calendar = run(edgar.filer("ACME")).calendar
     assert calendar.served == FilingCalendar(
         1, "extended", "0000000001-25-000002", "0000000001-26-000008",
@@ -345,28 +345,28 @@ def test_a_calendar_is_read_with_the_dates_of_the_notice_and_form_15_it_names(gi
 
 
 @pytest.mark.asyncio
-async def test_the_filers_calendar_reaches_the_recent_reports_and_one_of_another_shape_is_left_out(ginlix, monkeypatch):
+async def test_the_filers_calendar_reaches_the_recent_reports_and_one_of_another_shape_is_left_out(langalpha_data, monkeypatch):
     monkeypatch.setattr(edgar, "sections", AsyncMock(side_effect=lambda co, ref: filing(
         *(replace(s, source=None) for s in ORIGINAL.items.values()), accession=ref.accession, form=ref.form)))
     monkeypatch.setattr(edgar, "financials", AsyncMock(return_value=edgar.Financials()))
     monkeypatch.setattr(edgar, "amendments", AsyncMock(return_value=([], [])))
     monkeypatch.setattr(edgar, "recent_8ks", lambda co, after=None: [])
     monkeypatch.setattr(tool, "fetch_matching_earnings_call", AsyncMock(return_value=None))
-    ginlix.cal = calendar_body("current")
+    langalpha_data.cal = calendar_body("current")
     ahead = [(date.today() + timedelta(days=n)).isoformat() for n in (30, 40, 50, 65)]
-    ginlix.cal["next"].update(window=ahead[:2], deadline=ahead[2], latest_deadline=ahead[3])
+    langalpha_data.cal["next"].update(window=ahead[:2], deadline=ahead[2], latest_deadline=ahead[3])
     content, _ = await tool.get_sec_filing_async("ACME", "10-Q", backend=Backend())
     assert "This is the latest periodic report on file. The next is the 10-K for fiscal year 2025" in content
 
-    del ginlix.cal["next"]["window"]
+    del langalpha_data.cal["next"]["window"]
     content, _ = await tool.get_sec_filing_async("ACME", "10-Q", backend=Backend())
     assert "This is the latest periodic report on file.\n" in content and "The next is" not in content
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("delisted", [False, True])
-async def test_a_filing_reads_the_same_from_ginlix_data_as_from_edgar(monkeypatch, delisted):
-    """The tool's whole output over one filing table, once as ginlix-data serves it and once as edgartools does;
+async def test_a_filing_reads_the_same_from_langalpha_data_as_from_edgar(monkeypatch, delisted):
+    """The tool's whole output over one filing table, once as LangAlpha Data serves it and once as edgartools does;
     delisted, the company has no ticker today and ACME is the ticker it last had."""
     import edgar as edgartools
 
@@ -410,7 +410,7 @@ async def test_a_filing_reads_the_same_from_ginlix_data_as_from_edgar(monkeypatc
                "tickers": ["ACME"]}
     if delisted:  # a company row read before SEC's map dropped the ticker still lists it
         company["former_ticker"] = {"ticker": "ACME", "last_seen": 1, "tickers": []}
-    remote = Ginlix(company=company, filings=native, facts=facts)
+    remote = LangAlphaData(company=company, filings=native, facts=facts)
     listing = (f"ACME is a former ticker of Acme Corp, which has no listed ticker today: a Form 25-NSE to delist it "
                f"was filed on {day[1]} (source: {edgar.index_url(1, '0000000001-26-000020')}), and it filed Form 15-12G "
                f"on {day[0]} to stop reporting (source: {edgar.index_url(1, '0000000001-26-000021')}).")
@@ -425,25 +425,25 @@ async def test_a_filing_reads_the_same_from_ginlix_data_as_from_edgar(monkeypatc
 
     for kw in ({"filing_type": "10-K"}, {"filing_type": "10-K", "fiscal_year": 2024}, {"filing_type": "10-Q"},
                {"filing_type": "8-K"}, {"filing_type": "10-K", "fiscal_year": 2030}):
-        from_edgar, from_ginlix = await both(**kw)
-        assert from_ginlix == from_edgar, kw
+        from_edgar, from_langalpha_data = await both(**kw)
+        assert from_langalpha_data == from_edgar, kw
         assert (listing in from_edgar[0]) == delisted, kw
     assert remote.facts_read == 0 and "fiscal-labels" in remote.asked
 
 
 @pytest.mark.parametrize("facts", [[], ["not", "companyfacts"]])
-def test_company_facts_of_another_shape_read_as_a_miss_and_the_labels_come_from_edgar(ginlix, monkeypatch, facts):
-    ginlix.engine = "labels-v0"
-    ginlix.answers["companyfacts"] = facts
+def test_company_facts_of_another_shape_read_as_a_miss_and_the_labels_come_from_edgar(langalpha_data, monkeypatch, facts):
+    langalpha_data.engine = "labels-v0"
+    langalpha_data.answers["companyfacts"] = facts
     monkeypatch.setattr(edgar, "companyfacts_labels", lambda cik: {("a", "10-K"): (2020, "FY")})
     assert dict(run(edgar.filer("ACME")).labels) == {("a", "10-K"): (2020, "FY")}
 
 
-def test_a_read_joined_across_calls_skips_ginlix_data_only_for_calls_that_found_it_unreachable(monkeypatch):
+def test_a_read_joined_across_calls_skips_langalpha_data_only_for_calls_that_found_it_unreachable(monkeypatch):
     import asyncio
     import threading
 
-    use(monkeypatch, Ginlix())
+    use(monkeypatch, LangAlphaData())
     started, release, reads = threading.Event(), threading.Event(), []
 
     @edgar._shared(lambda name: f"probe:{name}")

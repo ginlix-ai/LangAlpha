@@ -1,4 +1,4 @@
-"""Snapshot normalization for the ginlix-data source.
+"""Snapshot normalization for the LangAlpha Data source.
 
 The frontend header derives its settled-close presentation from this row, so
 the mapping of the provider's session block — in particular the provider-exact
@@ -11,8 +11,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from src.data_client.ginlix_data import data_source
-from src.data_client.ginlix_data.data_source import GinlixDataSource
+from src.data_client.langalpha_data import data_source
+from src.data_client.langalpha_data.data_source import LangAlphaDataSource
 
 
 def _raw_snapshot() -> dict:
@@ -42,7 +42,7 @@ def _raw_snapshot() -> dict:
 
 
 def test_normalize_snapshot_maps_exact_session_fields():
-    row = GinlixDataSource._normalize_snapshot(_raw_snapshot())
+    row = LangAlphaDataSource._normalize_snapshot(_raw_snapshot())
 
     # price and regular_close both map the provider's session.close; the
     # separate key exists because downstream live-tick write-through
@@ -63,7 +63,7 @@ def test_normalize_snapshot_maps_exact_session_fields():
 
 def test_normalize_snapshot_tolerates_missing_session_fields():
     raw = {"ticker": "TST", "session": {}, "last_trade": {}}
-    row = GinlixDataSource._normalize_snapshot(raw)
+    row = LangAlphaDataSource._normalize_snapshot(raw)
 
     assert row["symbol"] == "TST"
     assert row["price"] is None
@@ -78,18 +78,18 @@ def test_the_print_time_is_the_last_trade_in_ms():
     # measured, and a declared realtime tier then reads live on a weekend.
     raw = _raw_snapshot()
     raw["last_trade"]["last_updated"] = 1_789_000_000_123_456_789
-    assert GinlixDataSource._normalize_snapshot(raw)["as_of"] == 1_789_000_000_123
+    assert LangAlphaDataSource._normalize_snapshot(raw)["as_of"] == 1_789_000_000_123
 
     index = {"ticker": "I:TST", "session": {"close": 1.0}, "last_updated": 1_789_000_000_000_000_000}
-    assert GinlixDataSource._normalize_snapshot(index, "indices")["as_of"] == 1_789_000_000_000
+    assert LangAlphaDataSource._normalize_snapshot(index, "indices")["as_of"] == 1_789_000_000_000
 
-    assert GinlixDataSource._normalize_snapshot({"ticker": "TST", "session": {}})["as_of"] is None
+    assert LangAlphaDataSource._normalize_snapshot({"ticker": "TST", "session": {}})["as_of"] is None
 
 
 def test_a_class_share_row_comes_back_in_our_spelling():
     # Massive answers BRK.B; FMP's fallback row for the same listing reads BRK-B.
     raw = {"ticker": "BRK.B", "session": {"close": 557.07}}
-    assert GinlixDataSource._normalize_snapshot(raw)["symbol"] == "BRK-B"
+    assert LangAlphaDataSource._normalize_snapshot(raw)["symbol"] == "BRK-B"
 
 
 def test_an_index_moves_by_its_own_level():
@@ -97,7 +97,7 @@ def test_an_index_moves_by_its_own_level():
     move shown must be the level's own."""
     raw = {"ticker": "I:DJI", "session": {"close": 51786.72, "previous_close": 51983.98,
                                           "change": -197.0, "change_percent": -0.379}}
-    row = GinlixDataSource._normalize_snapshot(raw, "indices")
+    row = LangAlphaDataSource._normalize_snapshot(raw, "indices")
     assert row["symbol"] == "DJI"
     assert round(row["change"], 2) == -197.26
     assert round(row["change_percent"], 4) == -0.3795
@@ -116,16 +116,16 @@ def test_an_index_level_that_outran_its_stamp_is_not_dated_by_it(monkeypatch):
     raw = {"ticker": "I:DJI", "last_updated": 1_793_826_274_015_023_000,
            "session": {"close": 53594.36, "previous_close": 53356.12, "change": 0.0, "change_percent": 0.0}}
     _newest_opened_session(monkeypatch, "2026-11-05")
-    row = GinlixDataSource._normalize_snapshot(raw, "indices")
+    row = LangAlphaDataSource._normalize_snapshot(raw, "indices")
     assert row["as_of"] is None
     assert round(row["change_percent"], 2) == 0.45
 
     unmoved = {**raw, "session": {**raw["session"], "close": 53356.12}}
-    assert GinlixDataSource._normalize_snapshot(unmoved, "indices")["as_of"] == 1_793_826_274_015
+    assert LangAlphaDataSource._normalize_snapshot(unmoved, "indices")["as_of"] == 1_793_826_274_015
 
     # Read before 11-05 opens, the zero may be the stamped session's own.
     _newest_opened_session(monkeypatch, "2026-11-04")
-    assert GinlixDataSource._normalize_snapshot(raw, "indices")["as_of"] == 1_793_826_274_015
+    assert LangAlphaDataSource._normalize_snapshot(raw, "indices")["as_of"] == 1_793_826_274_015
 
 
 def test_an_unmoved_index_on_a_rolled_previous_close_has_no_move_yet(monkeypatch):
@@ -134,15 +134,15 @@ def test_an_unmoved_index_on_a_rolled_previous_close_has_no_move_yet(monkeypatch
     raw = {"ticker": "I:SPX", "last_updated": 1_793_826_274_015_023_000,
            "session": {"close": 7688.62, "previous_close": 7688.62, "change": 0.0, "change_percent": 0.0}}
     _newest_opened_session(monkeypatch, "2026-11-05")
-    row = GinlixDataSource._normalize_snapshot(raw, "indices")
+    row = LangAlphaDataSource._normalize_snapshot(raw, "indices")
     assert (row["change"], row["change_percent"]) == (None, None)
     assert row["as_of"] == 1_793_826_274_015
 
     _newest_opened_session(monkeypatch, "2026-11-04")
-    row = GinlixDataSource._normalize_snapshot(raw, "indices")
+    row = LangAlphaDataSource._normalize_snapshot(raw, "indices")
     assert (row["change"], row["change_percent"]) == (0.0, 0.0)
 
 
 def test_a_stock_keeps_the_vendor_move():
-    row = GinlixDataSource._normalize_snapshot(_raw_snapshot())
+    row = LangAlphaDataSource._normalize_snapshot(_raw_snapshot())
     assert (row["change"], row["change_percent"]) == (-10.0, -5.0)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from src.data_client.ginlix_data.option_snapshots import snapshot_row
+from src.data_client.langalpha_data.option_snapshots import snapshot_row
 
 _NY = ZoneInfo("America/New_York")
 
@@ -88,7 +88,7 @@ def test_the_row_keeps_every_vendor_field_but_the_terms_and_times_them_locally()
 
 
 def test_a_session_without_a_time_gets_no_stale_mark():
-    # An older ginlix-data, or a lookup that ran out of time, sends no session time.
+    # An older LangAlpha Data, or a lookup that ran out of time, sends no session time.
     raw = {"ticker": "O:ZZZZ261120C00125000", "type": "options", "name": "ZZZZ $125.00 call",
            "market_status": "closed", "session": {"close": 222.0}}
 

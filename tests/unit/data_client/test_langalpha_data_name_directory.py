@@ -1,4 +1,4 @@
-"""The CN/HK name directory under a slow or busy ginlix-data.
+"""The CN/HK name directory under a slow or busy LangAlpha Data.
 
 Quote reads wait on it for every CN/HK row, so a stalled lookup must cost
 them a bounded moment once, not the client's full timeout per reader.
@@ -10,8 +10,8 @@ import asyncio
 
 import pytest
 
-from src.data_client.ginlix_data import directory as directory_mod
-from src.data_client.ginlix_data.directory import NameDirectory
+from src.data_client.langalpha_data import directory as directory_mod
+from src.data_client.langalpha_data.directory import NameDirectory
 
 _MOUTAI = {"600519.XSHG": {"name": "Kweichow Moutai", "name_local": "贵州茅台"}}
 

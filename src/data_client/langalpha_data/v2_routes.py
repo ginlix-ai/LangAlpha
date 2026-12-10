@@ -1,8 +1,8 @@
-"""ginlix-data's protocol (v2) routes, shared by the host and sandbox clients.
+"""LangAlpha Data's protocol (v2) routes, shared by the host and sandbox clients.
 
 A transport supplies ``_v2_get`` (base URL, auth, token refresh); the paths,
-params and response contracts live here once, so ``GinlixDataClient`` and
-``GinlixMCPClient`` expose the same methods and a source written against one
+params and response contracts live here once, so ``LangAlphaDataClient`` and
+``LangAlphaDataMCPClient`` expose the same methods and a source written against one
 runs over the other. A 404 is the route's "no vendor has this" and comes back
 as the empty value; every other non-2xx raises ``httpx.HTTPStatusError``, and
 a 2xx that is not JSON raises :class:`NonJsonResponse`.
@@ -19,10 +19,10 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-# ginlix-data refuses a /quotes or /instruments request naming more keys than this.
+# LangAlpha Data refuses a /quotes or /instruments request naming more keys than this.
 MAX_KEYS_PER_REQUEST = 500
 # The widest bars window (epoch to 2100-01-01 UTC, in ms) and fundamentals
-# limit ginlix-data accepts. Past them a request is a 422 that sends the chain
+# limit LangAlpha Data accepts. Past them a request is a 422 that sends the chain
 # to another vendor on another adjustment basis, yet no bar lies outside the
 # window and no listing has more rows, so a request is clamped to them instead.
 MAX_BAR_MS = 4_102_444_800_000
@@ -34,7 +34,7 @@ def _clamp_ms(value: int | None) -> int | None:
 
 
 class NonJsonResponse(httpx.DecodingError):
-    """A 2xx from ginlix-data whose body is not JSON.
+    """A 2xx from LangAlpha Data whose body is not JSON.
 
     An ``httpx.HTTPError``, so every soft-miss handler that already absorbs a
     transport failure absorbs this too instead of tracing a JSONDecodeError.
@@ -61,7 +61,7 @@ def _page_params(
     return {**params, **{k: v for k, v in given.items() if v is not None}}
 
 
-class GinlixDataV2Routes:
+class LangAlphaDataV2Routes:
     async def _v2_get(
         self, path: str, params: dict[str, Any] | None = None, *, user_id: str | None = None
     ) -> httpx.Response:
@@ -78,10 +78,10 @@ class GinlixDataV2Routes:
         content_type = resp.headers.get("content-type") or "none"
         if "json" not in content_type.lower():
             logger.error(
-                "ginlix_data.v2.non_json_response | path=%s content_type=%s", path, content_type
+                "langalpha_data.v2.non_json_response | path=%s content_type=%s", path, content_type
             )
             raise NonJsonResponse(
-                f"ginlix-data returned a non-JSON response ({content_type})", request=resp.request
+                f"LangAlpha Data returned a non-JSON response ({content_type})", request=resp.request
             )
         return resp.json()
 

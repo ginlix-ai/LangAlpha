@@ -6,7 +6,7 @@ A source hands over ranked rows; this module owns what the agent sees: the caps,
 echo (``holders_total``/``positions_total``/``notices_total``, ``offset``, ``next_offset``, ``build``), the row
 fields, a manager named by CIK or by name, and the errors (``rebuilt`` for a page of a replaced build; a route's own
 ``detail``, a not-ready 503's included, word for word). Every source is read through an ``OwnershipReader``, the
-``*_v2`` route calls of LangAlpha Data: ``GinlixMCPClient``, LangAlpha Data's own MCP server, or, in the open-source
+``*_v2`` route calls of LangAlpha Data: ``LangAlphaDataMCPClient``, LangAlpha Data's own MCP server, or, in the open-source
 build without LangAlpha Data, a reader that answers them from FMP and EDGAR in the routes' shapes and raises
 ``SourceError`` for its own failures.
 """

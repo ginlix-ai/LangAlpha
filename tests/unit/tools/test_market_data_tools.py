@@ -570,7 +570,7 @@ class TestDailyPricesOutcome:
 
         source = AsyncMock()
         source.get_daily = AsyncMock(side_effect=raised, return_value=[])
-        provider = MarketDataProvider([ProviderEntry("ginlix", source, markets)])
+        provider = MarketDataProvider([ProviderEntry("us-feed", source, markets)])
         client = _RecordingClient()
 
         with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider):
@@ -901,11 +901,11 @@ class TestFetchCompanyOverview:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("stable", [False, True], ids=["legacy", "stable"])
     async def test_cn_metrics_render_through_the_cn_source(self, stable):
-        """ginlix-data's CN snapshot rows carry no TTM suffix; the cn source
+        """LangAlpha Data's CN snapshot rows carry no TTM suffix; the cn source
         renames them to FMP's keys, so the table fills from the same reads,
         whether the rows use FMP's legacy spellings or its stable ones."""
         from src.data_client.financial_data_provider import MarketRoute, RoutedFinancialSource
-        from src.data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+        from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
 
         pe, de = ("priceToEarningsRatio", "debtToEquityRatio") if stable else ("peRatio", "debtToEquity")
         rows = {
@@ -940,7 +940,7 @@ class TestFetchCompanyOverview:
         client.get_fundamentals_v2 = AsyncMock(side_effect=lambda key, kind, **_: rows.get(kind, []))
         financial = RoutedFinancialSource(
             default=_make_fake_financial_source(profile_data=[]),
-            by_market={"cn": MarketRoute(GinlixDataCnFinancialSource(client))},
+            by_market={"cn": MarketRoute(LangAlphaDataCnFinancialSource(client))},
         )
         provider = _make_fake_financial_provider(financial=financial)
         market = MagicMock()
@@ -1604,7 +1604,7 @@ class TestFetchMarketOverview:
 
         source = AsyncMock()
         source.get_daily = AsyncMock(side_effect=raised, return_value=[])
-        provider = MarketDataProvider([ProviderEntry("ginlix", source, markets)])
+        provider = MarketDataProvider([ProviderEntry("us-feed", source, markets)])
         client = _RecordingClient()
 
         with patch(f"{_MKT_MOD}.get_market_data_provider", return_value=provider):
@@ -2396,7 +2396,7 @@ class TestFetchMarketMovers:
     async def test_vendor_row_is_priced_at_its_last_trade(self):
         """The vendor's row has no price or name field: the last trade is the
         price its change was measured at, the day bar's close stands in."""
-        from src.data_client.ginlix_data.market_intel_source import GinlixMarketIntelSource
+        from src.data_client.langalpha_data.market_intel_source import LangAlphaDataMarketIntelSource
 
         movers = [
             {"ticker": "ZZZZ", "change": 1.5, "change_percent": 50.0,
@@ -2406,7 +2406,7 @@ class TestFetchMarketMovers:
         # The vendor row reaches the tool through the source that shapes it.
         client = AsyncMock()
         client.get_movers = AsyncMock(return_value=movers)
-        provider = _make_fake_financial_provider(intel=GinlixMarketIntelSource(client))
+        provider = _make_fake_financial_provider(intel=LangAlphaDataMarketIntelSource(client))
 
         with patch(f"{_QUOTES_MOD}.get_financial_data_provider", return_value=provider):
             content, artifact = await fetch_market_movers(direction="gainers")

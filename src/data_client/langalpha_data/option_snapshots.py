@@ -1,6 +1,6 @@
 """Options snapshots as the agent reads them.
 
-ginlix-data's snapshot rows carry Unix-ns times and say nothing about whether a
+LangAlpha Data's snapshot rows carry Unix-ns times and say nothing about whether a
 session is today's: a contract that last traded weeks ago keeps that day's
 close, change and volume. A row here carries its times exchange-local and marks
 such a session ``stale``.
@@ -13,7 +13,7 @@ from typing import Any
 
 from market_protocol.calendars import get_calendar
 
-# ginlix-data lists US contracts only, on the NYSE calendar.
+# LangAlpha Data lists US contracts only, on the NYSE calendar.
 _CALENDAR = "XNYS"
 
 # How far behind the clock a feed of each Massive timeframe runs.
@@ -42,7 +42,7 @@ def _local_times(part: dict[str, Any], cal: Any) -> dict[str, Any]:
 
 
 def snapshot_row(raw: dict[str, Any], now: datetime) -> dict[str, Any]:
-    """One contract's snapshot as ginlix-data sent it, less the contract terms
+    """One contract's snapshot as LangAlpha Data sent it, less the contract terms
     (``details``), with every time exchange-local.
 
     ``session.stale`` is true when the session's last update is from a trading

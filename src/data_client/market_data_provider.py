@@ -60,7 +60,7 @@ def symbol_market(symbol: str) -> str:
       because the chain's legacy providers do not read MIC spellings.
 
     The routing ruleset is read with the canonical market instead
-    (:func:`_route_ref`), since ginlix-data keys the same ruleset by
+    (:func:`_route_ref`), since LangAlpha Data keys the same ruleset by
     ``market_of``.
     """
     # Folded as to_canonical folds it, so a full-width 600519．SH is the

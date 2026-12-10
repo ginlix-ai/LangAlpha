@@ -1,10 +1,10 @@
-"""Tests for the fundamentals server's CN branch (ginlix-data, vendor Tushare).
+"""Tests for the fundamentals server's CN branch (LangAlpha Data, vendor Tushare).
 
 Locks the routing contract: `_tushare_for` gates on the cn market, a populated
 result is served with source="tushare", an empty one falls through to the
 unchanged FMP path, and a failed one falls through too but is named: FMP's rows
 carry `fallback_from`, an FMP error keeps its code and names the tushare
-failure, and an empty FMP answer is `upstream_error`. With ginlix-data not
+failure, and an empty FMP answer is `upstream_error`. With LangAlpha Data not
 configured there is no tushare source, so FMP answers as the only one.
 """
 
@@ -21,7 +21,7 @@ _MOD = "plugins.langalpha_market_data.fundamentals_mcp_server"
 _INCOME = [{"date": "2025-03-31", "revenue": 500.0, "netIncome": 50.0}]
 
 
-class _Ginlix:
+class _LangAlphaData:
     def __init__(self, configured: bool):
         self.configured = configured
 
@@ -30,8 +30,8 @@ class _Ginlix:
 
 
 @pytest.fixture(autouse=True)
-def _ginlix_configured():
-    with patch(f"{_MOD}.get_ginlix_mcp_client", return_value=_Ginlix(True)):
+def _langalpha_data_configured():
+    with patch(f"{_MOD}.get_langalpha_data_mcp_client", return_value=_LangAlphaData(True)):
         yield
 _BALANCE = [{"date": "2025-03-31", "totalAssets": 3000.0}]
 _CASH = [{"date": "2025-03-31", "operatingCashFlow": 80.0}]
@@ -85,11 +85,11 @@ class TestTushareForGating:
 
     def test_cn_symbol_returns_singleton(self, monkeypatch):
         import plugins.langalpha_market_data.fundamentals_mcp_server as mod
-        from data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+        from data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
 
         monkeypatch.setattr(mod, "_tushare_financial", None)
         ts = mod._tushare_for("600519.SS")
-        assert isinstance(ts, GinlixDataCnFinancialSource)
+        assert isinstance(ts, LangAlphaDataCnFinancialSource)
         assert mod._tushare_for("000001.SZ") is ts
 
 
@@ -178,13 +178,13 @@ class TestStatementsCnBranch:
         assert result["detail"].startswith("tushare failed (RuntimeError) and FMP did too")
 
     @pytest.mark.asyncio
-    async def test_unconfigured_ginlix_data_is_no_tushare_source_not_a_failed_one(self):
+    async def test_unconfigured_langalpha_data_is_no_tushare_source_not_a_failed_one(self):
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_key_executives
 
         ts = _ts_source()
         client = _fmp_client()
         client.get_key_executives = AsyncMock(return_value=[])
-        with patch(f"{_MOD}.get_ginlix_mcp_client", return_value=_Ginlix(False)), \
+        with patch(f"{_MOD}.get_langalpha_data_mcp_client", return_value=_LangAlphaData(False)), \
                 patch(f"{_MOD}._tushare_for", return_value=ts), \
                 patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await get_key_executives("830799.BJ")
@@ -225,7 +225,7 @@ class TestStatementsCnBranch:
 
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_financial_statements
 
-        request = httpx.Request("GET", "http://ginlix-data.test/fundamentals")
+        request = httpx.Request("GET", "http://langalpha-data.test/fundamentals")
         ts = _ts_source()
         ts.get_income_statements = AsyncMock(side_effect=httpx.HTTPStatusError(
             "busy", request=request, response=httpx.Response(429, request=request)))
@@ -239,7 +239,7 @@ class TestStatementsCnBranch:
         assert result["fallback_from"] == "tushare"
         [record] = [r for r in caplog.records if r.name == _MOD]
         assert record.getMessage() == (
-            "ginlix-data financial_statements unavailable for 600519.SH: HTTPStatusError 429"
+            "LangAlpha Data financial_statements unavailable for 600519.SH: HTTPStatusError 429"
         )
         assert record.exc_info is None
 
@@ -249,10 +249,10 @@ class TestStatementsCnBranch:
         # with no balance sheet; the failure has to reach the fallback.
         import httpx
 
-        from data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+        from data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_financial_statements
 
-        request = httpx.Request("GET", "http://ginlix-data.test/fundamentals")
+        request = httpx.Request("GET", "http://langalpha-data.test/fundamentals")
 
         async def fundamentals(key, kind, **params):
             if kind == "balance":
@@ -263,7 +263,7 @@ class TestStatementsCnBranch:
         routes = AsyncMock()
         routes.get_fundamentals_v2 = fundamentals
         client = _fmp_client()
-        with patch(f"{_MOD}._tushare_for", return_value=GinlixDataCnFinancialSource(routes)), \
+        with patch(f"{_MOD}._tushare_for", return_value=LangAlphaDataCnFinancialSource(routes)), \
                 patch(f"{_MOD}.get_fmp_client", return_value=client), \
                 caplog.at_level("WARNING", logger=_MOD):
             result = await get_financial_statements("600519.SS", statement_type="all")
@@ -271,7 +271,7 @@ class TestStatementsCnBranch:
         assert_ok_envelope(result, source="fmp")
         [record] = [r for r in caplog.records if r.name == _MOD]
         assert record.getMessage() == (
-            "ginlix-data financial_statements unavailable for 600519.SH: HTTPStatusError 503"
+            "LangAlpha Data financial_statements unavailable for 600519.SH: HTTPStatusError 503"
         )
 
     @pytest.mark.asyncio
@@ -325,14 +325,14 @@ class TestOtherToolsCnBranch:
 
     @pytest.mark.asyncio
     async def test_growth_derives_income_statement_growth(self):
-        from data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+        from data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_growth_metrics
 
         growth = [{"date": "2024-12-31", "revenueGrowth": 0.15,
                    "netIncomeGrowth": 0.12, "epsgrowth": 0.10}]
         client = AsyncMock()
         client.get_fundamentals_v2 = AsyncMock(return_value=growth)
-        ts = GinlixDataCnFinancialSource(client)
+        ts = LangAlphaDataCnFinancialSource(client)
         with patch(f"{_MOD}._tushare_for", return_value=ts):
             result = await get_growth_metrics("600519.SS")
 

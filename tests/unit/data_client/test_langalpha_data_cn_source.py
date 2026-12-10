@@ -1,7 +1,7 @@
-"""Wire mapping for the CN market-data source over ginlix-data's v2 routes.
+"""Wire mapping for the CN market-data source over LangAlpha Data's v2 routes.
 
 The fake transport answers with wire that ``market_protocol`` builds itself,
-behind the real route contracts, so a drift between what ginlix-data serves
+behind the real route contracts, so a drift between what LangAlpha Data serves
 and what this source reads fails here rather than in a chart.
 """
 
@@ -14,8 +14,8 @@ import httpx
 import pytest
 
 from market_protocol import PriceTreatment, Quote, Tier, build_series, to_canonical
-from src.data_client.ginlix_data.cn_source import GinlixDataCnSource
-from src.data_client.ginlix_data.v2_routes import MAX_BAR_MS, GinlixDataV2Routes
+from src.data_client.langalpha_data.cn_source import LangAlphaDataCnSource
+from src.data_client.langalpha_data.v2_routes import MAX_BAR_MS, LangAlphaDataV2Routes
 from src.data_client.market_data_provider import MarketDataProvider, ProviderEntry
 from src.data_client.normalize import snapshot_tier
 
@@ -26,7 +26,7 @@ def _ms(*args: int) -> int:
     return int(datetime(*args, tzinfo=_SHANGHAI).timestamp() * 1000)
 
 
-class _Routes(GinlixDataV2Routes):
+class _Routes(LangAlphaDataV2Routes):
     """The real route contracts over a scripted transport."""
 
     def __init__(self, status: int = 200, body: Any = None) -> None:
@@ -36,7 +36,7 @@ class _Routes(GinlixDataV2Routes):
 
     async def _v2_get(self, path, params=None, *, user_id=None) -> httpx.Response:
         self.calls.append((path, dict(params or {}), user_id))
-        request = httpx.Request("GET", f"http://ginlix-data.test{path}")
+        request = httpx.Request("GET", f"http://langalpha-data.test{path}")
         return httpx.Response(self.status, json=self.body, request=request)
 
 
@@ -68,7 +68,7 @@ async def test_daily_bars_map_the_series_records():
     wire = _bars_wire()
     routes = _Routes(body=wire)
 
-    result = await GinlixDataCnSource(routes).get_daily(
+    result = await LangAlphaDataCnSource(routes).get_daily(
         "600519.SH", "2026-03-02", "2026-03-03", user_id="u-1"
     )
 
@@ -91,7 +91,7 @@ async def test_a_series_short_of_its_window_reaches_the_chain_as_truncated():
     wire = _bars_wire()
     wire["header"]["coverage"]["truncated"] = True
     chain = MarketDataProvider(
-        [ProviderEntry("tushare", GinlixDataCnSource(_Routes(body=wire)), {"all"})]
+        [ProviderEntry("tushare", LangAlphaDataCnSource(_Routes(body=wire)), {"all"})]
     )
 
     bars, source, truncated = await chain.get_daily_with_source("600519.SH")
@@ -103,7 +103,7 @@ async def test_a_series_short_of_its_window_reaches_the_chain_as_truncated():
 async def test_intraday_asks_for_the_minute_schema():
     routes = _Routes(body=_bars_wire())
 
-    await GinlixDataCnSource(routes).get_intraday("600519.SH", "5min")
+    await LangAlphaDataCnSource(routes).get_intraday("600519.SH", "5min")
 
     assert routes.calls[0][1] == {"schema": "ohlcv-5m"}
 
@@ -112,7 +112,7 @@ async def test_intraday_asks_for_the_minute_schema():
 async def test_uncovered_series_is_empty():
     routes = _Routes(status=404, body={"detail": "no vendor covers 600519.XSHG"})
 
-    assert (await GinlixDataCnSource(routes).get_daily("600519.SH")).bars == []
+    assert (await LangAlphaDataCnSource(routes).get_daily("600519.SH")).bars == []
 
 
 @pytest.mark.asyncio
@@ -121,7 +121,7 @@ async def test_a_record_with_a_null_price_fails_the_series_so_the_chain_falls_ba
     wire["records"][1]["close"] = None
 
     with pytest.raises(ValueError, match="close"):
-        await GinlixDataCnSource(_Routes(body=wire)).get_daily("600519.SH")
+        await LangAlphaDataCnSource(_Routes(body=wire)).get_daily("600519.SH")
 
 
 @pytest.mark.asyncio
@@ -132,7 +132,7 @@ async def test_a_series_declaring_another_lineage_fails_so_the_chain_falls_back(
         wire = _bars_wire()
         wire["header"].update(declared)
         with pytest.raises(ValueError, match="600519.XSHG"):
-            await GinlixDataCnSource(_Routes(body=wire)).get_daily("600519.SH")
+            await LangAlphaDataCnSource(_Routes(body=wire)).get_daily("600519.SH")
 
     # An index is raw under tushare's declaration too, so its series stands.
     index = build_series(
@@ -141,12 +141,12 @@ async def test_a_series_declaring_another_lineage_fails_so_the_chain_falls_back(
         ref=to_canonical("000300.SH"), schema="ohlcv-1d", publisher="tushare",
         price_treatment=PriceTreatment.RAW, tier=Tier.DELAYED_15M,
     ).to_wire()
-    assert (await GinlixDataCnSource(_Routes(body=index)).get_daily("000300.SH")).bars
+    assert (await LangAlphaDataCnSource(_Routes(body=index)).get_daily("000300.SH")).bars
 
     # A header without the fields keeps the declared lineage.
     wire = _bars_wire()
     del wire["header"]["publisher"], wire["header"]["price_treatment"]
-    assert len((await GinlixDataCnSource(_Routes(body=wire)).get_daily("600519.SH")).bars) == 2
+    assert len((await LangAlphaDataCnSource(_Routes(body=wire)).get_daily("600519.SH")).bars) == 2
 
 
 @pytest.mark.asyncio
@@ -155,7 +155,7 @@ async def test_a_window_past_what_the_route_accepts_is_clamped_not_refused():
     # to FMP's raw bars; no CN bar lies outside the route's window anyway.
     routes = _Routes(body=_bars_wire())
 
-    result = await GinlixDataCnSource(routes).get_daily("600519.SH", "1900-01-01", "9999-12-31")
+    result = await LangAlphaDataCnSource(routes).get_daily("600519.SH", "1900-01-01", "9999-12-31")
 
     assert len(result.bars) == 2
     assert routes.calls[0][1] == {"schema": "ohlcv-1d", "start": 0, "end": MAX_BAR_MS}
@@ -166,7 +166,7 @@ async def test_outage_raises_so_the_chain_falls_back():
     # An empty answer here would be cached under the pinned publisher; only a
     # raise sends the series cache to the next provider.
     routes = _Routes(status=503, body={"detail": "no CN vendor available"})
-    source = GinlixDataCnSource(routes)
+    source = LangAlphaDataCnSource(routes)
 
     with pytest.raises(httpx.HTTPStatusError):
         await source.get_daily("600519.SH")
@@ -178,7 +178,7 @@ async def test_outage_raises_so_the_chain_falls_back():
 async def test_quotes_are_stamped_with_the_requested_spelling():
     routes = _Routes(body={"quotes": {"600519.XSHG": _quote_wire()}})
 
-    rows = await GinlixDataCnSource(routes).get_snapshots(["600519.SS"], user_id="u-1")
+    rows = await LangAlphaDataCnSource(routes).get_snapshots(["600519.SS"], user_id="u-1")
 
     assert routes.calls[0] == ("/api/v2/data/quotes", {"keys": "600519.SS"}, "u-1")
     assert len(rows) == 1
@@ -194,7 +194,7 @@ async def test_quotes_are_stamped_with_the_requested_spelling():
 async def test_a_quote_without_a_tier_takes_the_declared_one():
     quote = _quote_wire()
     del quote["tier"]
-    source = GinlixDataCnSource(_Routes(body={"quotes": {"600519.XSHG": quote}}))
+    source = LangAlphaDataCnSource(_Routes(body={"quotes": {"600519.XSHG": quote}}))
 
     (row,) = await source.get_snapshots(["600519.SH"])
     assert "tier" not in row
@@ -206,21 +206,21 @@ async def test_a_quote_without_a_tier_takes_the_declared_one():
 
 @pytest.mark.asyncio
 async def test_daily_without_a_start_runs_back_two_years_from_its_end():
-    # Without a start ginlix-data answers with the whole listed history, all of
+    # Without a start LangAlpha Data answers with the whole listed history, all of
     # which would land in the live daily cache entry.
     routes = _Routes(body=_bars_wire())
 
-    await GinlixDataCnSource(routes).get_daily("600519.SH", to_date="2026-03-03")
+    await LangAlphaDataCnSource(routes).get_daily("600519.SH", to_date="2026-03-03")
 
     assert routes.calls[0][1]["start"] == _ms(2024, 3, 3)
 
 
 @pytest.mark.asyncio
 async def test_other_markets_are_never_asked():
-    # ginlix-data's v2 routes serve US listings too; an answer from here would
+    # LangAlpha Data's v2 routes serve US listings too; an answer from here would
     # be published as tushare's.
     routes = _Routes(body={"quotes": {"600519.XSHG": _quote_wire()}})
-    source = GinlixDataCnSource(routes)
+    source = LangAlphaDataCnSource(routes)
 
     assert (await source.get_daily("AAPL", "2026-03-02", "2026-03-03")).bars == []
     assert (await source.get_intraday("AAPL", "5min")).bars == []

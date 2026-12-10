@@ -1,13 +1,13 @@
-"""Local-language display names for CN/HK listings, from ginlix-data's directory.
+"""Local-language display names for CN/HK listings, from LangAlpha Data's directory.
 
 The directory is the only source in the stack with Chinese names for the full
 A-share and HK universe, and the names barely move, so lookups are cached
 per process: a hit for a day, a miss for five minutes (a new listing shows up
-on the next try), a failed lookup for a minute. The cache only saves round trips; ginlix-data stays the
+on the next try), a failed lookup for a minute. The cache only saves round trips; LangAlpha Data stays the
 truth, so a stale or cold cache is never wrong for long.
 
 Every entry point is a soft enrichment: ``(None, None)`` for anything that is
-not CN/HK-spelled, when ginlix-data is not configured, or on any failure.
+not CN/HK-spelled, when LangAlpha Data is not configured, or on any failure.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 _HIT_TTL = 24 * 3600
 _MISS_TTL = 300
-# Short enough that names return soon after ginlix-data does, long enough that
+# Short enough that names return soon after LangAlpha Data does, long enough that
 # quote reads (which heal nameless cached rows) don't each retry a dead route.
 _FAIL_TTL = 60
 _LOCAL_NAME_SUFFIXES = tuple(f".{s}" for s in sorted(venue_suffixes("cn", "hk")))
@@ -32,7 +32,7 @@ _LOCAL_NAME_SUFFIXES = tuple(f".{s}" for s in sorted(venue_suffixes("cn", "hk"))
 # distinct bad symbols must not keep every one; oldest entries go first.
 _MAX_ENTRIES = 4096
 
-# Quote reads wait on the host lookup, so a slow ginlix-data must cost them
+# Quote reads wait on the host lookup, so a slow LangAlpha Data must cost them
 # seconds, not the client's full timeout.
 _HOST_DEADLINE = 2.0
 
@@ -156,16 +156,16 @@ _host: NameDirectory | None = None
 
 
 async def _host_lookup(keys: list[str]) -> dict[str, dict[str, Any]]:
-    from . import get_ginlix_data_client
+    from . import get_langalpha_data_client
 
-    client = await get_ginlix_data_client()
+    client = await get_langalpha_data_client()
     return await client.get_instruments_v2(keys)
 
 
 async def display_names_many(
     symbols: Iterable[str],
 ) -> dict[str, tuple[str | None, str | None]]:
-    """(local name, English name) per CN/HK listing via the host's ginlix-data client."""
+    """(local name, English name) per CN/HK listing via the host's LangAlpha Data client."""
     from src.config.settings import LANGALPHA_DATA_URL
 
     symbols = list(symbols)
@@ -217,6 +217,6 @@ def profile_name(profile: dict[str, Any], local_name: str | None) -> str | None:
 
 
 async def display_names(symbol_or_code: str) -> tuple[str | None, str | None]:
-    """(local name, English name) for a CN/HK listing via the host's ginlix-data client."""
+    """(local name, English name) for a CN/HK listing via the host's LangAlpha Data client."""
     return (await display_names_many([symbol_or_code]))[symbol_or_code]
 

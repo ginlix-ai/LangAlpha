@@ -1,4 +1,4 @@
-"""ginlix-data implementation of MarketIntelSource."""
+"""LangAlpha Data implementation of MarketIntelSource."""
 
 from __future__ import annotations
 
@@ -7,16 +7,16 @@ from typing import Any
 
 from src.data_client.base import MoverRow
 
-from .client import GinlixDataClient
+from .client import LangAlphaDataClient
 from .data_source import INTERVAL_MAP, vendor_epoch_ms
 
 logger = logging.getLogger(__name__)
 
 
-class GinlixMarketIntelSource:
-    """ginlix-data implementation of MarketIntelSource."""
+class LangAlphaDataMarketIntelSource:
+    """LangAlpha Data implementation of MarketIntelSource."""
 
-    def __init__(self, client: GinlixDataClient) -> None:
+    def __init__(self, client: LangAlphaDataClient) -> None:
         self.client = client
 
     async def get_options_chain(
@@ -90,7 +90,7 @@ class GinlixMarketIntelSource:
 
     @staticmethod
     def _normalize_mover(raw: dict[str, Any]) -> MoverRow:
-        """A ginlix-data movers row as a :class:`MoverRow`.
+        """A LangAlpha Data movers row as a :class:`MoverRow`.
 
         The row has no price field: the last trade is the price its change was
         measured at, and the day bar's close stands in when there is none.
@@ -110,4 +110,4 @@ class GinlixMarketIntelSource:
         }
 
     async def close(self) -> None:
-        pass  # client lifecycle managed by get_ginlix_data_client singleton
+        pass  # client lifecycle managed by get_langalpha_data_client singleton

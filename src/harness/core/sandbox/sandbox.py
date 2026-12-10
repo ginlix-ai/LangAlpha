@@ -495,10 +495,10 @@ class Sandbox:
             # Paths baked into the sandbox image, repeated here so a sandbox born
             # on a snapshot built before one of them was added still gets it.
             **SANDBOX_IMAGE_ENV,
-            # Tell the in-sandbox ginlix-data client the exact path the host
+            # Tell the in-sandbox LangAlpha Data client the exact path the host
             # uploads the token file to. It must not key off $HOME: Daytona
             # runs as root ($HOME=/root) while the working dir is /home/workspace.
-            "GINLIX_TOKEN_FILE": self._token_file_path,
+            "LANGALPHA_DATA_TOKEN_FILE": self._token_file_path,
         }
         if type(self.provider).trusted_host(self.config.sandbox):
             env_vars.update(self._deployment_env_vars(platform_secret_bindings))

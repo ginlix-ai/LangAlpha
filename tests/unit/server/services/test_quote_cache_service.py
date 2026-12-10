@@ -383,7 +383,7 @@ async def test_a_failed_fill_keeps_cache_hits_and_the_daily_fallback(service, mo
         return dict.fromkeys(symbols, (None, None))
 
     install(_Down())
-    monkeypatch.setattr("src.data_client.ginlix_data.directory.display_names_many", _names)
+    monkeypatch.setattr("src.data_client.langalpha_data.directory.display_names_many", _names)
     assert _symbols(await svc.get_quotes([aapl, bj])) == ["AAPL"]
 
     monkeypatch.setattr(qcs, "fill_from_daily", _fallback)
@@ -569,7 +569,7 @@ async def test_daily_fallback_rows_get_display_names(service, monkeypatch):
         return {s: ("甲公司", "Alpha Co.") for s in symbols}
 
     monkeypatch.setattr(qcs, "fill_from_daily", _fallback)
-    monkeypatch.setattr("src.data_client.ginlix_data.directory.display_names_many", _names)
+    monkeypatch.setattr("src.data_client.langalpha_data.directory.display_names_many", _names)
 
     [(_, row)] = await svc.get_quotes([bj], daily_fallback=True)
     assert (row["name"], row["name_local"], row["name_en"]) == ("Alpha Co.", "甲公司", "Alpha Co.")

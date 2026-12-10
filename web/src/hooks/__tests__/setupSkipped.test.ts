@@ -29,6 +29,30 @@ describe('setupSkipped', () => {
     expect(setupSkipped()).toBe(true);
   });
 
+  it('still holds when an earlier build recorded it under its former name', () => {
+    sessionStorage.setItem('user:u1:ginlix_setup_exited', '1');
+    setStorageUser('u1');
+    expect(setupSkipped()).toBe(true);
+    expect(sessionStorage.getItem('user:u1:ginlix_setup_exited')).toBeNull();
+    setStorageUser('u2');
+    expect(setupSkipped()).toBe(false);
+  });
+
+  it('keeps the former flag when a full store refuses the move', () => {
+    sessionStorage.setItem('user:u1:ginlix_setup_exited', '1');
+    setStorageUser('u1');
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    try {
+      expect(setupSkipped()).toBe(true);
+    } finally {
+      full.mockRestore();
+    }
+    expect(sessionStorage.getItem('user:u1:ginlix_setup_exited')).toBe('1');
+    expect(setupSkipped()).toBe(true);
+  });
+
   it('is not adopted from the unscoped flag an older app wrote', () => {
     sessionStorage.setItem('ginlix_setup_skipped', '1');
     setStorageUser('u2');

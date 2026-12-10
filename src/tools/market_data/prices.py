@@ -23,7 +23,7 @@ from src.data_client import get_market_data_provider
 from src.data_client.fallbacks import unrecorded
 from src.data_client.freshness import Freshness, FreshnessLabel, measure_bars, measure_daily
 from src.data_client.normalize import listing_currency, series_in_progress, series_lineage
-from src.data_client.ginlix_data.directory import display_names
+from src.data_client.langalpha_data.directory import display_names
 from src.observability import stamp_tool_provider
 from market_protocol import AssetClass, PriceTreatment
 
@@ -464,7 +464,7 @@ async def fetch_daily_prices(
         if not start_date and not end_date and not limit:
             limit = 60
 
-        # Fetch daily bars via provider chain (ginlix-data → FMP fallback)
+        # Fetch daily bars via provider chain (LangAlpha Data → FMP fallback)
         if start_date or end_date:
             raw_bars, daily_source, _ = await provider.get_daily_with_source(
                 symbol, from_date=start_date, to_date=end_date,

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from data_client.ginlix_data import get_ginlix_mcp_client
+from data_client.langalpha_data import get_langalpha_data_mcp_client
 from market_protocol.enums import AssetClass
 from market_protocol.symbology import market_of, to_canonical, to_display
 from mcp_servers._envelope import make_error
@@ -44,7 +44,7 @@ from mcp_servers._schemas import (
 async def _reader(build: str | None = None, offset: int = 0) -> OwnershipReader:
     """LangAlpha Data's routes when it is configured, else DirectReader, given the page a manager name is looked up
     for (*build*, *offset*)."""
-    client = get_ginlix_mcp_client()
+    client = get_langalpha_data_mcp_client()
     return client if await client.ensure() else DirectReader(build, offset)
 
 

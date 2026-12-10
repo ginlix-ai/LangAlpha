@@ -13,7 +13,7 @@ import pytest
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 _has_fmp = bool(os.getenv("FMP_API_KEY"))
-_has_ginlix = bool(os.getenv("LANGALPHA_DATA_URL"))
+_has_langalpha_data = bool(os.getenv("LANGALPHA_DATA_URL"))
 
 
 # ---------------------------------------------------------------------------
@@ -89,10 +89,10 @@ class TestGetAssetDataLive:
 # get_short_data
 # ---------------------------------------------------------------------------
 
-async def _init_ginlix():
-    """Ensure the ginlix-data MCP client is initialized for the current event loop.
+async def _init_langalpha_data():
+    """Ensure the LangAlpha Data MCP client is initialized for the current event loop.
 
-    The module-level ``_ginlix`` is a :class:`GinlixMCPClient` whose HTTP
+    The module-level ``_langalpha_data`` is a :class:`LangAlphaDataMCPClient` whose HTTP
     client is lazily created via ``ensure()``.  In strict asyncio mode each
     test gets its own event loop, so we must recreate the httpx client every
     time to avoid "Event loop is closed" errors.
@@ -100,7 +100,7 @@ async def _init_ginlix():
     import httpx
     import plugins.langalpha_market_data.price_data_mcp_server as mod
 
-    client = mod._ginlix
+    client = mod._langalpha_data
 
     # Always recreate the httpx client to bind to the current event loop
     if client._http is not None:
@@ -127,10 +127,10 @@ async def _init_ginlix():
     return mod
 
 
-@pytest.mark.skipif(not _has_ginlix, reason="LANGALPHA_DATA_URL not set")
+@pytest.mark.skipif(not _has_langalpha_data, reason="LANGALPHA_DATA_URL not set")
 class TestGetShortDataLive:
     async def test_both(self):
-        mod = await _init_ginlix()
+        mod = await _init_langalpha_data()
         result = await mod.get_short_data("AAPL")
         assert "error" not in result, result.get("error")
         assert result["source"] == "langalpha-data"
@@ -164,7 +164,7 @@ class TestGetShortDataLive:
         assert "total_volume" in sv_row
 
     async def test_short_interest_only_with_date_filter(self):
-        mod = await _init_ginlix()
+        mod = await _init_langalpha_data()
         result = await mod.get_short_data(
             "AAPL", data_type="short_interest",
             from_date="2025-01-01", to_date="2025-12-31", limit=5,
@@ -178,7 +178,7 @@ class TestGetShortDataLive:
             assert row["settlement_date"] >= "2025-01-01"
 
     async def test_short_volume_only(self):
-        mod = await _init_ginlix()
+        mod = await _init_langalpha_data()
         result = await mod.get_short_data("TSLA", data_type="short_volume", limit=3)
         assert "error" not in result, result.get("error")
         data = result["data"]

@@ -49,7 +49,7 @@ from .segments import SegmentBreakdown, fetch_segments, segment_lines
 from .utils import finite_or_none, format_percentage, get_market_session
 from src.data_client import get_financial_data_provider, get_market_data_provider
 from src.data_client.fmp.analyst import price_targets
-from src.data_client.ginlix_data.directory import display_names, profile_name
+from src.data_client.langalpha_data.directory import display_names, profile_name
 from src.data_client.normalize import change_from, minor_unit_places
 from src.packs.finance.market_hours import ET
 from market_protocol import AssetClass, InstrumentRef
@@ -485,7 +485,7 @@ def _extended_session(snap: Dict[str, Any]) -> Optional[Tuple[str, str]]:
     Outside the regular session the last trade is one, and stays one after the
     late session ends, so a closed market still names it rather than letting it
     pass as the day's price beside the close. Only a snapshot that names its
-    session (ginlix-data's US rows) is labeled, and only when that session
+    session (LangAlpha Data's US rows) is labeled, and only when that session
     moved the price: an odd-lot print a cent off the close is no extended trade.
     """
     named = _EXTENDED_SESSIONS.get(snap.get("market_status") or "")

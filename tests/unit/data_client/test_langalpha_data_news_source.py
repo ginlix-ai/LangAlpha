@@ -1,4 +1,4 @@
-"""Multi-ticker merge on the ginlix-data news source."""
+"""Multi-ticker merge on the LangAlpha Data news source."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from src.data_client.ginlix_data.news_source import GinlixDataNewsSource
+from src.data_client.langalpha_data.news_source import LangAlphaDataNewsSource
 
 
 def _raw(article_id: str, hour: int) -> dict[str, Any]:
@@ -40,7 +40,7 @@ async def test_merged_newest_n_is_exact_when_one_ticker_dominates():
     }
     client = _Client(feeds)
 
-    out = await GinlixDataNewsSource(client).get_news(tickers=["AAPL", "NVDA"], limit=6)
+    out = await LangAlphaDataNewsSource(client).get_news(tickers=["AAPL", "NVDA"], limit=6)
 
     assert [a["id"] for a in out["results"]] == [f"n{h}" for h in range(23, 17, -1)]
     assert out["count"] == 6
@@ -55,7 +55,7 @@ async def test_ascending_order_returns_the_exact_oldest_n():
     }
     client = _Client(feeds)
 
-    out = await GinlixDataNewsSource(client).get_news(
+    out = await LangAlphaDataNewsSource(client).get_news(
         tickers=["AAPL", "NVDA"], limit=6, order="asc", sort="published_utc"
     )
 
@@ -73,7 +73,7 @@ async def test_story_shared_by_two_tickers_is_returned_once():
         "NVDA": [shared, _raw("n1", 11)],
     }
 
-    out = await GinlixDataNewsSource(_Client(feeds)).get_news(
+    out = await LangAlphaDataNewsSource(_Client(feeds)).get_news(
         tickers=["AAPL", "NVDA"], limit=4
     )
 
@@ -84,7 +84,7 @@ async def test_story_shared_by_two_tickers_is_returned_once():
 async def test_window_bounds_reach_every_ticker_request():
     client = _Client({"AAPL": [], "NVDA": []})
 
-    await GinlixDataNewsSource(client).get_news(
+    await LangAlphaDataNewsSource(client).get_news(
         tickers=["AAPL", "NVDA"],
         limit=7,
         published_after="2026-03-01T00:00:00Z",

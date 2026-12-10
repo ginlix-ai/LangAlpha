@@ -1,8 +1,8 @@
-"""Ginlix-data client for MCP servers running in Daytona sandboxes.
+"""LangAlpha Data client for MCP servers running in Daytona sandboxes.
 
 Authenticates with the short-lived token the server writes into the sandbox
 and replaces before it runs out; the sandbox never refreshes it itself. This
-is the sandbox counterpart to :class:`GinlixDataClient` (which uses service
+is the sandbox counterpart to :class:`LangAlphaDataClient` (which uses service
 tokens on the host).
 """
 
@@ -22,7 +22,7 @@ from ..market_data_provider import is_us_symbol
 from ..normalize import normalize_bars, symbol_timezone
 from .pagination import follow_cursor, unique_by_time
 from .symbols import stock_ticker
-from .v2_routes import GinlixDataV2Routes, path_segment
+from .v2_routes import LangAlphaDataV2Routes, path_segment
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 # Interval mapping (shared with MCP server for validation)
 # ---------------------------------------------------------------------------
 
-GINLIX_INTERVAL_MAP: dict[str, str] = {
+LANGALPHA_DATA_INTERVAL_MAP: dict[str, str] = {
     "1min": "1/minute",
     "5min": "5/minute",
     "15min": "15/minute",
@@ -137,19 +137,22 @@ def filter_bars_by_time(
 # Token file helpers
 # ---------------------------------------------------------------------------
 
-# Token file path. The host injects GINLIX_TOKEN_FILE with the exact path it
+# Token file path. The host injects LANGALPHA_DATA_TOKEN_FILE with the exact path it
 # uploaded to (_token_file_path = <work_dir>/_internal/.mcp_tokens.json), so the
 # reader never has to guess. $HOME is NOT reliable here: Daytona sandboxes run as
 # root ($HOME=/root) while the working dir is /home/workspace, so keying off $HOME
 # read from the wrong place and the client always reported "not configured".
 # The fallback mirrors SandboxLayout.default().mcp_tokens. It is spelled out
 # because this module ships into the sandbox, where the host package is not
-# importable; a unit test holds it equal to the layout object.
+# importable; a unit test holds it equal to the layout object. GINLIX_TOKEN_FILE is
+# the variable's former name, which a sandbox created before the rename still carries.
 TOKEN_FILE = Path(
-    os.environ.get("GINLIX_TOKEN_FILE", "/home/workspace/_internal/.mcp_tokens.json")
+    os.environ.get("LANGALPHA_DATA_TOKEN_FILE")
+    or os.environ.get("GINLIX_TOKEN_FILE")
+    or "/home/workspace/_internal/.mcp_tokens.json"
 )
 
-# Declared User-Agent for every sandbox→ginlix-data request. Set explicitly
+# Declared User-Agent for every sandbox→LangAlpha Data request. Set explicitly
 # so the traffic is self-identifying at the edge and does not depend on
 # httpx's default UA — a generic client UA can be swept up by
 # upstream bot mitigation, which would silently break the data path.
@@ -180,8 +183,8 @@ def _token_stamp() -> tuple[int, int, int] | None:
 _MAX_PAGES = 10  # Up to 500k bars (10 × 50k)
 
 
-class GinlixMCPClient(GinlixDataV2Routes):
-    """Sandbox-side ginlix-data client with token-file auth.
+class LangAlphaDataMCPClient(LangAlphaDataV2Routes):
+    """Sandbox-side LangAlpha Data client with token-file auth.
 
     Reads the token file again whenever it changes, so a token the server
     writes after this process started, or writes in place of one running out,
@@ -203,14 +206,19 @@ class GinlixMCPClient(GinlixDataV2Routes):
 
     def _load(self, stamp: tuple[int, int, int] | None) -> None:
         tokens = _load_tokens()
-        ginlix_url = tokens.get("ginlix_data_url") or os.getenv("LANGALPHA_DATA_URL", "")
+        langalpha_data_url = (
+            tokens.get("langalpha_data_url")
+            # The key's former name, in a token file an earlier build wrote.
+            or tokens.get("ginlix_data_url")
+            or os.getenv("LANGALPHA_DATA_URL", "")
+        )
         access_token = tokens.get("access_token", "")
-        if not (ginlix_url and access_token):
+        if not (langalpha_data_url and access_token):
             # Nothing usable on disk: a client already built keeps the token
             # it has, which may well still work.
             return
         self._stamp = stamp
-        base_url = ginlix_url.rstrip("/")
+        base_url = langalpha_data_url.rstrip("/")
         if self._http is None:
             self._http = httpx.AsyncClient(
                 base_url=base_url,
@@ -247,7 +255,7 @@ class GinlixMCPClient(GinlixDataV2Routes):
         return {"error": f"{action} failed ({type(e).__name__})"}
 
     async def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
-        """Make a ginlix-data request, retried once on a 401 that a token
+        """Make a LangAlpha Data request, retried once on a 401 that a token
         written while it was in flight may answer."""
         if not await self.ensure():
             raise RuntimeError("LangAlpha Data client not initialized")
@@ -304,7 +312,7 @@ class GinlixMCPClient(GinlixDataV2Routes):
         *,
         market: str = "stock",
     ) -> FetchResult | dict | None:
-        """Fetch stock OHLCV from ginlix-data with auto-pagination.
+        """Fetch stock OHLCV from LangAlpha Data with auto-pagination.
 
         ``market`` is the aggregates route's market segment: ``index`` takes
         Massive's own index ticker (``I:SPX``), which the US-listing gate on
@@ -325,10 +333,10 @@ class GinlixMCPClient(GinlixDataV2Routes):
             return None
 
         interval_lower = interval.lower()
-        ginlix_interval = GINLIX_INTERVAL_MAP.get(interval_lower)
+        langalpha_data_interval = LANGALPHA_DATA_INTERVAL_MAP.get(interval_lower)
         if interval_lower in DAILY_INTERVALS:
-            ginlix_interval = "1/day"
-        if not ginlix_interval:
+            langalpha_data_interval = "1/day"
+        if not langalpha_data_interval:
             return None
 
         intraday = interval_lower not in DAILY_INTERVALS
@@ -346,7 +354,7 @@ class GinlixMCPClient(GinlixDataV2Routes):
                 return None
             from_day, to_day = first.isoformat(), last.isoformat()
 
-        multiplier, timespan = ginlix_interval.split("/")
+        multiplier, timespan = langalpha_data_interval.split("/")
         params: dict[str, Any] = {
             "multiplier": multiplier,
             "timespan": timespan,
@@ -374,7 +382,7 @@ class GinlixMCPClient(GinlixDataV2Routes):
             logger.warning("%s for %s", error["error"], symbol)
             return None
         except Exception:
-            logger.debug("ginlix-data fetch failed for %s", symbol, exc_info=True)
+            logger.debug("LangAlpha Data fetch failed for %s", symbol, exc_info=True)
             return None
 
     async def fetch_options_chain(
@@ -440,13 +448,13 @@ class GinlixMCPClient(GinlixDataV2Routes):
             return {"error": "Options data needs LangAlpha Data, which is not configured on this deployment."}
 
         interval_lower = interval.lower()
-        ginlix_interval = GINLIX_INTERVAL_MAP.get(interval_lower)
+        langalpha_data_interval = LANGALPHA_DATA_INTERVAL_MAP.get(interval_lower)
         if interval_lower in DAILY_INTERVALS:
-            ginlix_interval = "1/day"
-        if not ginlix_interval:
+            langalpha_data_interval = "1/day"
+        if not langalpha_data_interval:
             return {"error": f"Unsupported interval: {interval}"}
 
-        multiplier, timespan = ginlix_interval.split("/")
+        multiplier, timespan = langalpha_data_interval.split("/")
         params: dict[str, Any] = {
             "multiplier": multiplier,
             "timespan": timespan,
@@ -471,7 +479,7 @@ class GinlixMCPClient(GinlixDataV2Routes):
         self,
         options_tickers: str | list[str],
     ) -> dict:
-        """Fetch options contract snapshots from ginlix-data.
+        """Fetch options contract snapshots from LangAlpha Data.
 
         Accepts a single ticker string or a list of tickers.
         Returns a dict with ``data`` list of snapshot results, or an error dict.

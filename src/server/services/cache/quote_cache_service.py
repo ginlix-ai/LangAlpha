@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.data_client import get_market_data_provider
 from src.data_client.market_data_provider import snapshot_key
-from src.data_client.ginlix_data.directory import fill_quote_names
+from src.data_client.langalpha_data.directory import fill_quote_names
 from market_protocol import InstrumentRef, to_legacy_api
 from market_protocol.calendars import MarketCalendar, get_calendar
 from market_protocol.enums import AssetClass, MarketPhase, Tier
@@ -55,13 +55,13 @@ _NO_DATA = {"__no_data__": True}
 # dollar early-late changes. v3: CN rows carried the Chinese ``name``.
 # v4: CN/HK rows carry additive ``name_local``/``name_en``; ``name`` is the
 # provider's own again. v5: rows carry ``tier`` / ``as_of`` (quote freshness).
-# v6: ginlix-data rows carry ``as_of`` from the last trade's print time.
+# v6: LangAlpha Data rows carry ``as_of`` from the last trade's print time.
 # v7: Shanghai rows carry ``.SH``, never the vendors' ``.SS``.
 # v8: FMP and Yahoo rows carry ``as_of`` from the quote's print time, and they
 # and daily-fallback rows say ``regular_only`` (no extended-hours prints).
 # v9: keys carry the asset class, so an index-hinted miss for an equity's
 # instrument_key (0700.HK) cannot negative-cache the equity read.
-# v10: ginlix-data rows carry ``last_trade_at``, and an index row the feed
+# v10: LangAlpha Data rows carry ``last_trade_at``, and an index row the feed
 # rolled past its stamp carries no stale stamp or move.
 # v11: LangAlpha Data rows carry ``source`` ``langalpha-data``.
 _QUOTE_SCHEMA_VERSION = 11

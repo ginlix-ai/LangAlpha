@@ -13,7 +13,7 @@ from edgar_engine import FilingSections, SubmissionDocument
 from edgar_engine.documents import exhibit_index
 from edgar_engine.filings import FilingRef
 
-from src.data_client.ginlix_data.sec_filings import FilingCalendar, OwedReport
+from src.data_client.langalpha_data.sec_filings import FilingCalendar, OwedReport
 from src.tools.sec import edgar, render, tool
 from tests.unit.tools.sec.fakes import ACC, AMEND, FOLDER, INCOME, ORIGINAL, REF, Backend, filing, section
 

@@ -1107,7 +1107,7 @@ class TestSandboxResidentCopies:
         )
 
     def test_data_client_token_file_default(self):
-        from data_client.ginlix_data import mcp_client
+        from data_client.langalpha_data import mcp_client
 
         assert str(mcp_client.TOKEN_FILE) == SandboxLayout.default().mcp_tokens
 
