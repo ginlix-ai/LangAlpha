@@ -14,7 +14,7 @@ const crypto = require('node:crypto')
 const { EventEmitter } = require('node:events')
 
 const { cleanup } = require('./helpers')
-const { createGate, sessionAllows, FRAME_CHUNK } = require('../src/browserHost/gate.js')
+const { createGate, sessionAllows, FRAME_CHUNK, SCREENCAST_FRAME_MS } = require('../src/browserHost/gate.js')
 
 after(cleanup)
 
@@ -307,6 +307,37 @@ describe('the browser gate', () => {
     assert.equal(host.tab(b).active, true)
     // Answered by the gate: the tab's own debugger would only focus it where it is parked.
     assert.equal(host.dbgOf(b).sent.some((m) => m.method === 'Page.bringToFront'), false)
+    await c.close()
+  })
+
+  test('acknowledges screencast frames to the tab no faster than 30 a second', async () => {
+    const id = host.add()
+    const c = await client(url)
+    const { result: { sessionId } } = await c.send('Target.attachToTarget', { targetId: id, flatten: true })
+    const dbg = host.dbgOf(id)
+    // When each reached the tab: a loaded machine can only make one later.
+    const reached = []
+    const send = dbg.sendCommand.bind(dbg)
+    dbg.sendCommand = (method, ...rest) => {
+      if (method === 'Page.screencastFrameAck') reached.push(performance.now())
+      return send(method, ...rest)
+    }
+    // The first goes straight through.
+    await c.send('Page.screencastFrameAck', { sessionId: 1 }, sessionId)
+    assert.equal(reached.length, 1)
+    // The next two are answered at once, so the engine sends their frames on,
+    // and reach the tab a frame's time apart.
+    assert.deepEqual((await c.send('Page.screencastFrameAck', { sessionId: 2 }, sessionId)).result, {})
+    assert.deepEqual((await c.send('Page.screencastFrameAck', { sessionId: 3 }, sessionId)).result, {})
+    assert.equal(reached.length, 1)
+    const until = Date.now() + 2000
+    while (reached.length < 3 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(reached.length, 3)
+    // Each is due a frame after the one before it, so the third is two frames
+    // after the first however late the second ran; two milliseconds short, for
+    // the whole milliseconds timers and Date.now keep.
+    assert.ok(reached[2] - reached[0] >= 2 * SCREENCAST_FRAME_MS - 2, `${reached[2] - reached[0]}ms`)
+    assert.ok(reached[1] - reached[0] >= SCREENCAST_FRAME_MS - 2, `${reached[1] - reached[0]}ms`)
     await c.close()
   })
 

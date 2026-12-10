@@ -39,6 +39,13 @@ const FRAME_CHUNK = 1024 * 1024
 
 const CLOSE_GRACE_MS = 1000
 
+// Chromium captures and encodes a tab's next screencast frame once an earlier
+// one is acknowledged, and the engine acknowledges each at once, so the app
+// would encode every frame the page paints, up to 60 a second, for a stream no
+// viewer of a tab the app hosts takes past 30 (the person on this Mac sees the
+// page natively). The gate spaces the acknowledgements a frame's time apart.
+const SCREENCAST_FRAME_MS = 1000 / 30
+
 class CdpError extends Error {
   constructor(code, message) {
     super(message)
@@ -406,6 +413,20 @@ function createGate({ host, token, log = console }) {
     }
     const isChild = (id) => tab.children.has(id)
     if (!sessionAllows(method, params, { ownTargetId: tab.id, isChild })) throw notAllowed(method)
+    if (method === 'Page.screencastFrameAck' && !childId) {
+      // Each acknowledgement lets Chromium capture one more frame, so spacing
+      // them spaces the frames.
+      const now = Date.now()
+      const at = Math.max(now, (tab.ackedAt ?? 0) + SCREENCAST_FRAME_MS)
+      tab.ackedAt = at
+      if (at > now) {
+        // Answered now, so the engine sends the frame on without waiting.
+        setTimeout(() => {
+          if (attached.get(tab.id) === tab) tab.dbg.sendCommand(method, params || {}).catch(() => {})
+        }, at - now)
+        return {}
+      }
+    }
     const input = method.startsWith('Input.')
     if (input) host.agentInput?.(tab.id, true, method)
     try {
@@ -560,4 +581,4 @@ function createGate({ host, token, log = console }) {
   return { listen, close, url: (port) => `ws://127.0.0.1:${port}${PATH_PREFIX}${token}` }
 }
 
-module.exports = { createGate, sessionAllows, CdpError, PATH_PREFIX, MAX_MESSAGE, FRAME_CHUNK }
+module.exports = { createGate, sessionAllows, CdpError, PATH_PREFIX, MAX_MESSAGE, FRAME_CHUNK, SCREENCAST_FRAME_MS }
