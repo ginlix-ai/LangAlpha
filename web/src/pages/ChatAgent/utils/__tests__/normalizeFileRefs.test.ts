@@ -262,6 +262,49 @@ describe('normalizeFileRefs', () => {
     for (const input of untouched) expect(normalizeFileRefs(input)).toBe(input);
   });
 
+  it('wraps a spaced destination that holds a slash, extension or not', () => {
+    const wsref = '__wsref__/d3e21dc3-c64a-4178-8185-5e3637ce930c';
+    const wrapped = [
+      'research/nvidia memo/',
+      'research/nvidia memo',
+      'nvidia memo/',
+      'my project/Makefile',
+      '/home/workspace/research/nvidia memo',
+      `${wsref}/research/nvidia memo/`,
+      `${wsref}/third party/LICENSE`,
+      '.agents/drive/personal/nvidia memo',
+      '../other ws/nvidia memo',
+    ];
+    for (const dest of wrapped) expect(normalizeFileRefs(`[x](${dest})`)).toBe(`[x](<${dest}>)`);
+    expect(normalizeFileRefs('![x](research/nvidia memo/)')).toBe('![x](<research/nvidia memo/>)');
+  });
+
+  it('leaves a spaced destination with no extension and no slash path as prose', () => {
+    const untouched = [
+      // A bare spaced name cannot be told from an aside, so it loses its link.
+      '[nvidia memo](nvidia memo)',
+      'Growth was [strong](up 2.5) this quarter.',
+      '[see note](as of Q3 2025)',
+      '[list](a, b and c)',
+      // A slash with a space beside it is prose punctuation, not a separator.
+      '[ratio](debt / equity)',
+      '[r](research/ nvidia memo)',
+      // A trailing parenthetical is the destination's title.
+      '[r](results/report (draft))',
+      '[t](research/nvidia memo/ "a title")',
+      '[t](https://example.com/nvidia memo/)',
+      // A URL in the text is a web page GFM links on its own.
+      '[source](via https://sec.gov/x)',
+      '[source](via https://sec.gov/10k.htm)',
+      '[x](www.sec.gov/cgi-bin/browse edgar)',
+      '[x](//host/a b)',
+      '[x](?q=a/b c)',
+      '[source](see (https://sec.gov/x) for details)',
+      '[source](see _www.sec.gov/x_ for details)',
+    ];
+    for (const input of untouched) expect(normalizeFileRefs(input)).toBe(input);
+  });
+
   // ── Real-world agent output ──────────────────────────────────
 
   it('handles an agent table with file:// links', () => {
@@ -298,4 +341,5 @@ describe('normalizeFileRefs', () => {
     expect(normalizeFileRefs(input)).toBe(input);
     expect(performance.now() - started).toBeLessThan(3_000);
   });
+
 });
