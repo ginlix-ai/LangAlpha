@@ -1,29 +1,37 @@
 /**
- * The quiet checks' fold: wake turns that ended quietly and changed no
- * wakeup are drawn as one row per run of them, in place of the turns. A turn
- * still running shows as any turn does until it ends, and then joins the run
- * above it. A quiet turn that changed a wakeup stays a turn, closed by its
- * quiet line. Read from each turn's own tool calls, the same live and on
- * replay.
+ * The quiet checks' fold: wake turns with nothing to read are drawn as one row
+ * per run of them, in place of the turns. A turn has nothing to read when it
+ * ended quietly and changed no wakeup, or when a plan's limit stopped it
+ * before it did anything: a woken automation keeps waking while the limit
+ * holds, and each of those turns says only that. A run is back-to-back turns
+ * that ended the same way. A turn still running shows as any turn does until
+ * it ends, and then joins the run above it. A quiet turn that changed a
+ * wakeup stays a turn, closed by its quiet line. Read from each turn's own
+ * bubbles, the same live and on replay.
  */
 import type { WakeupArrival } from '@/types/chat';
 import type { WakeNotice } from '@/types/wakeups';
+import { planStopOf, type PlanStop } from '@/lib/upstreamFailure';
+import type { StructuredError } from '@/utils/rateLimitError';
 import { quietTurnEnd, type QuietEnd } from '../../session/wakeupEvents';
 import { messageTimeMs, type ProjectedMessage } from './turnProjection';
 import type { MessageRecord } from './types';
 
-/** One wake turn that ended quietly, as its fold lists it. */
+/** How a folded wake turn ended: quietly, with the agent's one line on what
+ *  it checked, or at a plan's limit before it did anything. */
+export type CheckEnd = { kind: 'quiet'; status: string } | { kind: 'stopped'; stop: PlanStop };
+
+/** One wake turn with nothing to read, as its fold lists it. */
 export interface QuietCheck {
   turnIndex: number;
   /** Epoch ms the turn started, when known. */
   startedAt?: number;
   notices: WakeNotice[];
-  /** The agent's one line on what it checked. */
-  status: string;
+  end: CheckEnd;
 }
 
 /** What the list draws, in order: an entry of the visible list, by its
- *  index there, or the fold standing for a run of quiet checks. */
+ *  index there, or the fold standing for a run of checks that ended alike. */
 export type QuietPlanItem =
   | { kind: 'entry'; index: number }
   | { kind: 'quiet'; checks: QuietCheck[] };
@@ -106,20 +114,51 @@ export function quietEndsByTurn(turned: readonly ProjectedMessage[], live: Reado
   return ends;
 }
 
-/** The list's entries with each run of back-to-back quiet wake turns that
- *  changed no wakeup drawn as one fold. */
+/**
+ * The settled turns a plan's limit stopped before they did anything, by turn.
+ * A turn with a bubble that draws anything but its failure keeps its bubbles,
+ * since folding them would hide that work. `bare` is the bubble's own reading
+ * of that (`isBareAssistantMessage`), so the two never disagree.
+ */
+export function planStopsByTurn(
+  turned: readonly ProjectedMessage[],
+  live: ReadonlySet<number>,
+  bare: (message: MessageRecord) => boolean,
+): Map<number, PlanStop> {
+  const stops = new Map<number, PlanStop>();
+  const worked = new Set<number>();
+  for (const { message, turnIndex } of turned) {
+    if ((message.role as string) !== 'assistant' || turnIndex === null || live.has(turnIndex)) continue;
+    if (!bare(message)) worked.add(turnIndex);
+    const failure = message.error ? message.structuredError as StructuredError | undefined : undefined;
+    const stop = failure ? planStopOf(failure) : null;
+    if (stop) stops.set(turnIndex, stop);
+  }
+  for (const turn of worked) stops.delete(turn);
+  return stops;
+}
+
+/** The list's entries with each run of back-to-back wake turns that have
+ *  nothing to read, and ended alike, drawn as one fold. */
 export function planQuietChecks(
   visible: readonly ProjectedMessage[],
   quietEnds: ReadonlyMap<number, QuietEnd>,
+  planStops: ReadonlyMap<number, PlanStop>,
 ): QuietPlanItem[] {
+  const endOf = (turn: number): CheckEnd | null => {
+    const quiet = quietEnds.get(turn);
+    if (quiet && !quiet.changed) return { kind: 'quiet', status: quiet.status };
+    const stop = planStops.get(turn);
+    return stop ? { kind: 'stopped', stop } : null;
+  };
   const items: QuietPlanItem[] = [];
   let run: QuietCheck[] | null = null;
   for (let i = 0; i < visible.length; i++) {
     const { message } = visible[i];
     const arrival = arrivalOf(message);
     const turn = arrival?.source === 'wake' ? arrival.turnIndex : undefined;
-    const end = turn === undefined ? undefined : quietEnds.get(turn);
-    const span = end && !end.changed && turn !== undefined ? quietSpan(visible, i, turn) : null;
+    const end = turn === undefined ? null : endOf(turn);
+    const span = end && turn !== undefined ? quietSpan(visible, i, turn) : null;
     if (!arrival || turn === undefined || !end || !span) {
       run = null;
       items.push({ kind: 'entry', index: i });
@@ -129,9 +168,9 @@ export function planQuietChecks(
       turnIndex: turn,
       startedAt: messageTimeMs(message.timestamp),
       notices: [...arrival.notices, ...span.notices],
-      status: end.status,
+      end,
     };
-    if (run) {
+    if (run && run[0].end.kind === end.kind) {
       run.push(check);
     } else {
       run = [check];

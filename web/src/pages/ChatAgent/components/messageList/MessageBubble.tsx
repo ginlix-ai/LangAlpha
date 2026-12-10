@@ -48,7 +48,7 @@ import { CollapseClockContext, isFreshSend, playEntrance, turnEndDelays } from '
 import { useMessageTyping, useProseReport } from './proseTyping';
 import { TurnLiveMark } from './TurnLiveMark';
 import type { TurnFile } from '../../utils/turnFiles';
-import { holdsAnswerText, projectMessageContent, showsRunningStep, type ContentProjection } from './contentProjection';
+import { holdsAnswerText, isEmptyProjection, projectMessageContent, showsRunningStep, type ContentProjection } from './contentProjection';
 import { isImeComposing } from '@/lib/ime';
 import { onScreenKeyboardUp } from '@/lib/visualViewport';
 import { EMPTY_OBJ } from './types';
@@ -335,7 +335,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   const hasError = !!message.error;
   const unloaded = !!message.unloaded;
   const failure = hasError ? message.structuredError as StructuredError | undefined : undefined;
-  const hasBody = !(projection.textCount === 0 && projection.blocks.every((block) => block.type === 'text'));
+  const hasBody = !isEmptyProjection(projection);
   const isSteering = isSteeringUserMessage(message);
   // A send of file comments draws them under its note.
   const artifactComments = isUser ? message.artifactComments as ArtifactCommentsShown | undefined : undefined;
