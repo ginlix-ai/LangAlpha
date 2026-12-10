@@ -1226,6 +1226,8 @@
     "planLimitWindowReset": "您的 {{plan}} 套餐的{{window}}已用完，将于 {{time}} 重置。可以换一个模型，或等重置后再发送。",
     "planLimitReset": "您的 {{plan}} 套餐额度已用完，将于 {{time}} 重置。可以换一个模型，或等重置后再发送。",
     "planLimitUnknown": "您的 {{plan}} 套餐额度已用完。可以换一个模型，或稍后再发送。",
+    "planLimitWindowResetPast": "本轮因 {{plan}} 套餐的{{window}}用完而停止，该额度已于 {{time}} 重置。",
+    "planLimitResetPast": "本轮因 {{plan}} 套餐额度用完而停止，该额度已于 {{time}} 重置。",
     "planLimitWindow": {
       "five_hour": " 5 小时额度",
       "seven_day": "每周额度",
@@ -2719,6 +2721,8 @@
     "stoppedBilledUnknown": "Claude 套餐的限额已用完，本轮已停止。没有改用其他模型运行。已在进行中的请求计入了你的额外用量。",
     "refused": "{{window}}已用完，{{time}} 重置前无法使用。请换一个模型，或在重置后再发送。",
     "refusedUnknown": "Claude 套餐的限额已用完，Claude 没有告知重置时间。请换一个模型，或稍后再发送。",
+    "stoppedPast": "本轮因 {{window}}用完而停止，该限额已于 {{time}} 重置。",
+    "stoppedBilledPast": "本轮因 {{window}}用完而停止，该限额已于 {{time}} 重置。已在进行中的请求计入了你的额外用量。",
     "billed": "{{window}}在这次回复中用完，最后一次请求计入了你的额外用量。Claude Code 将等到 {{time}} 重置后再运行。",
     "billedUnknown": "Claude 套餐的限额在这次回复中用完，最后一次请求计入了你的额外用量。Claude Code 将等到限额重置后再运行。",
     "limit": "{{window}}已用完，{{time}} 重置前无法使用。如需继续，请换一个模型。",

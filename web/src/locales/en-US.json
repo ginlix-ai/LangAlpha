@@ -1237,6 +1237,8 @@
     "planLimitWindowReset": "Your {{plan}} plan's {{window}} limit is used up. It resets at {{time}}. Pick another model, or send this again after it resets.",
     "planLimitReset": "Your {{plan}} plan's limit is used up. It resets at {{time}}. Pick another model, or send this again after it resets.",
     "planLimitUnknown": "Your {{plan}} plan's limit is used up. Pick another model, or send this again later.",
+    "planLimitWindowResetPast": "This turn stopped at your {{plan}} plan's {{window}} limit, which reset at {{time}}.",
+    "planLimitResetPast": "This turn stopped at your {{plan}} plan's limit, which reset at {{time}}.",
     "planLimitWindow": {
       "five_hour": "5-hour",
       "seven_day": "weekly",
@@ -2739,6 +2741,8 @@
     "stoppedBilledUnknown": "Your Claude plan's limit is used up, so this turn stopped. Nothing ran on another model. Requests already under way were billed to your usage credits.",
     "refused": "Your Claude plan's {{window}} limit is used up until {{time}}. Pick another model, or send this again after it resets.",
     "refusedUnknown": "Your Claude plan's limit is used up, and Claude didn't say when it resets. Pick another model, or send this again later.",
+    "stoppedPast": "This turn stopped at your Claude plan's {{window}} limit, which reset at {{time}}.",
+    "stoppedBilledPast": "This turn stopped at your Claude plan's {{window}} limit, which reset at {{time}}. Requests already under way were billed to your usage credits.",
     "billed": "Your Claude plan's {{window}} limit ran out during this reply, so its last request was billed to your usage credits. Claude Code turns wait until it resets at {{time}}.",
     "billedUnknown": "Your Claude plan's limit ran out during this reply, so its last request was billed to your usage credits. Claude Code turns wait until it resets.",
     "limit": "Your Claude plan's {{window}} limit is used up until {{time}}. Pick another model to keep going.",

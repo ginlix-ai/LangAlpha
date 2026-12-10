@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Info } from 'lucide-react';
+import { AlertTriangle, Gauge, Info } from 'lucide-react';
 import { errorLinkKey, type ErrorLinkSpec, type PageLinkSpec, type StructuredError } from '@/utils/rateLimitError';
 import { parseErrorMessage } from '@/pages/ChatAgent/utils/parseErrorMessage';
 import { usePlanClock } from '@/hooks/useClaudeCodePlan';
@@ -15,6 +15,7 @@ import { ReportDialog } from '@/components/report/ReportDialog';
 import { useReportsEnabled } from '@/hooks/useReportsEnabled';
 import { MediumActionLink } from '@/pages/ChatAgent/components/MediumActionLink';
 import { RuleStopRow } from '@/components/organization/RuleStopRow';
+import { RuleRow } from '@/components/organization/RuleRow';
 import { ComputerRefusal } from '@/pages/ChatAgent/components/ComputerRefusal';
 
 interface ErrorBannerProps {
@@ -90,22 +91,23 @@ export function NoticeLine({ message, action, className, style }: {
   );
 }
 
-/** A plan's limit, worded in the reader's zone. A leaf of its own, so the
- *  plan clock's per-minute tick redraws only this. */
-function PlanStopBanner({ stop, className, style }: {
-  stop: PlanStop; className: string; style: React.CSSProperties;
+/** A reset limit's line in the transcript: the thread's quiet notice. */
+const transcriptNotice = (text: string): React.ReactNode => <NoticeLine message={text} className="py-1.5" />;
+
+/** A plan's limit, worded in the reader's zone: the plan working, not a
+ *  failure, so the neutral row a limit reads as (`RuleRow`), not an error's
+ *  colors. Once the limit has reset the account is back to normal, and the
+ *  row gives way to what `settled` draws from the sentence saying when it
+ *  reset. The plan clock's per-minute tick redraws only this leaf, so that
+ *  happens on its own at the reset. */
+export function PlanStopRow({ stop, className, settled = transcriptNotice }: {
+  stop: PlanStop;
+  className?: string;
+  settled?: (text: string) => React.ReactNode;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const { title, text } = planStopCopy(t, stop, usePlanClock());
-  return (
-    <div className={className} style={style}>
-      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--color-loss)' }} />
-      <div className="flex flex-col gap-1 min-w-0">
-        <span className="font-medium">{title}</span>
-        <span className="wrap-break-word">{text}</span>
-      </div>
-    </div>
-  );
+  const { title, text, settled: reset } = planStopCopy(t, stop, usePlanClock());
+  return reset ? <>{settled(text)}</> : <RuleRow icon={Gauge} title={title} body={text} className={className} />;
 }
 
 /** The error line a report carries. The payer, reason and models ride on it so
@@ -167,9 +169,8 @@ export function ErrorBanner({ error, className, style, reportThreadId }: ErrorBa
   }
 
   // Nothing failed: the same quiet row as the thread's other notices.
-  if (typeof error === 'object' && error.kind === 'notice') {
-    return <NoticeLine message={error.message} className={`px-3 py-1.5 ${className ?? ''}`} style={style} />;
-  }
+  const notice = (message: string) => <NoticeLine message={message} className={cn('px-3 py-1.5', className)} style={style} />;
+  if (typeof error === 'object' && error.kind === 'notice') return notice(error.message);
 
   // In the composer stack the corner and the text's inset are the stack's
   // (ChatView); anywhere else, these.
@@ -186,7 +187,7 @@ export function ErrorBanner({ error, className, style, reportThreadId }: ErrorBa
   if (typeof error === 'object' && 'message' in error) {
     const err = error as StructuredError;
     const stop = planStopOf(err);
-    if (stop) return <PlanStopBanner stop={stop} className={baseClass} style={baseStyle} />;
+    if (stop) return <PlanStopRow stop={stop} className={className} settled={notice} />;
     // Worded by who pays the provider: see `upstreamFailureCopy`.
     const upstream = err.kind === 'upstream' ? upstreamFailureCopy(err, t, name) : null;
     const headline = err.kind === 'internal' ? t('chat.errorInternalHeadline') : upstream?.headline;
