@@ -125,9 +125,12 @@ pub fn has_state(dir: &Path) -> bool {
 }
 
 /// Writes a file whole under another name and moves it over, so a crash
-/// never leaves half of one that every later start fails to read.
+/// never leaves half of one that every later start fails to read. The name
+/// is the whole one with `.new` after it, so no two files share one.
 pub fn put(path: &Path, text: &str) -> Result<()> {
-    let staged = path.with_extension("new");
+    let mut staged = path.as_os_str().to_owned();
+    staged.push(".new");
+    let staged = PathBuf::from(staged);
     let mut file = OpenOptions::new()
         .write(true)
         .create(true)
@@ -281,6 +284,22 @@ mod tests {
     fn load_paired(dir: &Path) -> Result<(Identity, Paired)> {
         prepare(dir)?;
         Identity::load(dir)?.context("no pairing")
+    }
+
+    #[test]
+    fn stages_each_file_under_a_name_of_its_own() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        // Once named alike when staged, as both were `helper.new`.
+        put(&dir.path().join("helper.a"), "a")?;
+        put(&dir.path().join("helper.b"), "b")?;
+        assert_eq!(fs::read_to_string(dir.path().join("helper.a"))?, "a");
+        assert_eq!(fs::read_to_string(dir.path().join("helper.b"))?, "b");
+        let mut left: Vec<_> = fs::read_dir(dir.path())?
+            .map(|entry| entry.map(|e| e.file_name()))
+            .collect::<Result<_, _>>()?;
+        left.sort();
+        assert_eq!(left, ["helper.a", "helper.b"]);
+        Ok(())
     }
 
     #[test]
