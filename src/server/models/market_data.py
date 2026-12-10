@@ -48,7 +48,7 @@ class CacheMetadata(BaseModel):
     refreshed_in_background: bool = Field(False, description="Whether a background refresh was triggered")
     watermark: Optional[int] = Field(None, description="Timestamp of last cached bar (Unix ms)")
     complete: Optional[bool] = Field(None, description="True when all bars are immutable (market closed / historical)")
-    market_phase: Optional[str] = Field(None, description="Current market phase: pre, open, post, or closed")
+    market_phase: Optional[str] = Field(None, description="Current market phase: overnight, pre, open, post, or closed")
     truncated: Optional[bool] = Field(None, description="True when upstream fetch hit its bar limit")
     revision: Optional[int] = Field(
         None, description="Series revision; a new one means history was rebuilt (reload, don't merge)"
@@ -322,17 +322,34 @@ class SnapshotData(BaseModel):
     high: Optional[float] = Field(None, description="Day high")
     low: Optional[float] = Field(None, description="Day low")
     volume: Optional[int] = Field(None, description="Day volume")
-    market_status: Optional[str] = Field(None, description="Per-ticker market phase")
+    market_status: Optional[str] = Field(
+        None, description="Per-ticker market phase (e.g. open, early_trading, late_trading, overnight_trading, closed)",
+    )
     last_minute_close: Optional[float] = Field(None, description="Latest minute-aggregate close (consolidated last sale; excludes odd-lot prints)")
     regular_close: Optional[float] = Field(None, description="Regular-session close (provider-exact, unlike the 1dp change fields)")
     regular_trading_change: Optional[float] = Field(None, description="Regular session change (close - prev close)")
+    regular_trading_change_percent: Optional[float] = Field(None, description="Regular session change, in percent")
     early_trading_change: Optional[float] = Field(None, description="Pre-market change (absolute)")
     early_trading_change_percent: Optional[float] = Field(None, description="Pre-market change %")
     late_trading_change: Optional[float] = Field(None, description="After-hours change (absolute)")
     late_trading_change_percent: Optional[float] = Field(None, description="After-hours change %")
+    overnight_trading_change: Optional[float] = Field(
+        None, description="Overnight-session change from the last regular close (absolute); null when it has not traded overnight",
+    )
+    overnight_trading_change_percent: Optional[float] = Field(
+        None, description="Overnight-session change % from the last regular close",
+    )
     source: Optional[str] = Field(None, description="Provider that filled this row")
     tier: Optional[str] = Field(None, description="Quote freshness the provider declares: realtime / delayed_15m / eod")
     as_of: Optional[int] = Field(None, description="Time of the quoted print (Unix ms) when the provider reports one")
+    last_trade_at: Optional[int] = Field(
+        None, description="When the last trade printed (Unix ms), any session; null when the provider does not say",
+    )
+    regular_only: Optional[bool] = Field(
+        None,
+        description="True when the row quotes the regular session alone: no extended-hours prints, "
+        "and it does not roll to the new trade date overnight",
+    )
     freshness: Optional[Freshness] = Field(None, description="Measured freshness of this quote")
 
 
@@ -347,6 +364,9 @@ class MarketStatusResponse(BaseModel):
     market: Optional[str] = Field(None, description="Market status (open / closed / extended-hours)")
     afterHours: Optional[bool] = Field(None, description="Whether after-hours trading is active")
     earlyHours: Optional[bool] = Field(None, description="Whether pre-market trading is active")
+    overnight: Optional[bool] = Field(
+        None, description="Whether the overnight session is active (market reads extended-hours then)",
+    )
     serverTime: Optional[str] = Field(None, description="Server time (ISO)")
     exchanges: Optional[Dict[str, Any]] = Field(None, description="Per-exchange status")
     providers: List[str] = Field(default_factory=list, description="Active market data provider names")

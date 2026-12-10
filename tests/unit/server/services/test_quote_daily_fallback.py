@@ -146,3 +146,79 @@ def test_a_forming_session_is_not_stamped_in_the_future():
     mid_session = datetime(2026, 9, 30, 10, 0, tzinfo=_SHANGHAI)
 
     assert qdf._print_time_ms(ref, bar_ms, now=mid_session) == int(mid_session.timestamp() * 1000)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("at, served", [
+    # Overnight (from 2026-12-07) no print is due: a listing nobody quotes
+    # gets its last close, as on a closed venue.
+    (datetime(2026, 12, 7, 22, 0), True),
+    (datetime(2026, 12, 8, 2, 0), True),
+    (datetime(2026, 12, 7, 20, 30), True),
+    (datetime(2026, 12, 11, 22, 0), True),
+    # During the day's sessions a missing row is an outage, not a close.
+    (datetime(2026, 12, 8, 5, 0), False),
+    (datetime(2026, 12, 8, 11, 0), False),
+])
+async def test_the_fallback_runs_while_no_print_is_due(daily, monkeypatch, at, served):
+    from src.data_client import instrument_clock as ic
+
+    now = at.replace(tzinfo=ZoneInfo("America/New_York"))
+
+    class _Pinned(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now if tz is None else now.astimezone(tz)
+
+    monkeypatch.setattr(ic, "datetime", _Pinned)
+    monkeypatch.setattr(qdf, "datetime", _Pinned)
+    aapl = to_canonical("AAPL")
+    out = await qdf.fill_from_daily([], [aapl], None)
+    assert bool(out) is served
+
+
+@pytest.mark.parametrize("stamp", [
+    datetime(2026, 12, 8, 0, 0),  # 00:00 of the trade date
+    datetime(2026, 12, 7, 21, 0),  # the vendor's: 21:00 the evening before
+])
+def test_a_us_daily_bar_prints_at_its_trade_dates_close_under_either_stamp(stamp):
+    ny = ZoneInfo("America/New_York")
+    ref = to_canonical("AAPL")
+    bar_ms = int(stamp.replace(tzinfo=ny).timestamp() * 1000)
+    after = datetime(2026, 12, 9, 3, 0, tzinfo=ny)
+    tuesday_close = int(datetime(2026, 12, 8, 16, 0, tzinfo=ny).timestamp() * 1000)
+    assert qdf._print_time_ms(ref, bar_ms, now=after) == tuesday_close
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("at, close, previous", [
+    # From the overnight open the series may hold Tuesday's forming bar, a few
+    # thin night prints: Monday's close is the settled one.
+    (datetime(2026, 12, 7, 22, 0), 233.45, 230.0),
+    (datetime(2026, 12, 8, 2, 0), 233.45, 230.0),
+    # The pre-market adds its own thin prints: still no close.
+    (datetime(2026, 12, 8, 5, 0), 233.45, 230.0),
+    (datetime(2026, 12, 8, 9, 0), 233.45, 230.0),
+    # Once the session trades in full the tail is the day's own bar again.
+    (datetime(2026, 12, 8, 17, 0), 236.0, 233.45),
+])
+async def test_overnight_the_forming_bar_of_the_new_trade_date_is_no_close(monkeypatch, at, close, previous):
+    from src.server.models.automation import MarketType
+    from src.server.services.price_monitor import reference_close
+
+    ny = ZoneInfo("America/New_York")
+
+    def bar(day, value):
+        stamp = int(datetime(2026, 12, day, 0, 0, tzinfo=ny).timestamp() * 1000)
+        return {"time": stamp, "open": value, "high": value, "low": value, "close": value, "volume": 10}
+
+    service = MagicMock()
+    service.get_stock_daily = AsyncMock(return_value=MagicMock(
+        data=[bar(4, 230.0), bar(7, 233.45), bar(8, 236.0)], error=None,
+    ))
+    monkeypatch.setattr(qdf.DailyCacheService, "get_instance", lambda: service)
+    now = at.replace(tzinfo=ny)
+    row = await qdf.daily_fallback_snapshot(to_canonical("AAPL"), None, now=now)
+    assert (row["price"], row["previous_close"]) == (close, previous)
+    # Whatever the hour, the monitor measures a move from Monday's close.
+    assert reference_close(("AAPL", MarketType.STOCK), row, now) == 233.45

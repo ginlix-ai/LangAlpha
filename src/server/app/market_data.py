@@ -45,6 +45,7 @@ from src.data_client.normalize import listing_currency, series_lineage
 from src.server.services.cache.quote_cache_service import QuoteCacheService
 from src.server.services.cache.profile_cache_service import get_profiles
 from src.data_client.freshness import measure_bars, measure_daily, measure_quote
+from src.packs.finance.market_hours import us_market_status
 from market_protocol import (
     InstrumentRef, display_spelling, is_family_index, to_canonical, to_legacy_api,
 )
@@ -873,6 +874,15 @@ async def get_market_status_alias(
     return await get_market_status(user_id, market)
 
 
+def _with_overnight(response: MarketStatusResponse, market: str) -> MarketStatusResponse:
+    """*response* with the US overnight flag read off the calendar, as bars'
+    ``market_phase`` is, whatever the provider said or left out. Applied on
+    read, so a cached status turns at 21:00 with the phase."""
+    if market != "us":
+        return response
+    return response.model_copy(update={"overnight": us_market_status()["overnight"]})
+
+
 @router.get(
     "/market-status",
     response_model=MarketStatusResponse,
@@ -901,7 +911,7 @@ async def get_market_status(
 
         cached = await cache.get(cache_key)
         if cached is not None:
-            return MarketStatusResponse(**cached)
+            return _with_overnight(MarketStatusResponse(**cached), market)
 
         provider = await get_market_data_provider()
         raw = await provider.get_market_status(user_id=user_id, market=market)
@@ -910,13 +920,14 @@ async def get_market_status(
             market=raw.get("market"),
             afterHours=raw.get("afterHours"),
             earlyHours=raw.get("earlyHours"),
+            overnight=raw.get("overnight"),
             serverTime=raw.get("serverTime"),
             exchanges=raw.get("exchanges"),
             providers=provider.source_names_for_market(market),
         )
         await cache.set(cache_key, response.model_dump(), ttl=_MARKET_STATUS_CACHE_TTL)
 
-        return response
+        return _with_overnight(response, market)
 
     except HTTPException:
         raise

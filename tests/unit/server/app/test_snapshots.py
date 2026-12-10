@@ -94,6 +94,24 @@ async def test_snapshot_row_source_passes_through(client):
     assert snaps["MSFT"]["source"] is None
 
 
+async def test_snapshot_rows_pass_the_last_trade_time_and_regular_only_through(client):
+    # The web reads when the last trade printed and whether a row quotes the
+    # regular session alone (it does not roll to the new trade date overnight).
+    rows = [
+        {"symbol": "AAPL", "price": 190.0, "last_trade_at": 1_765_162_800_000,
+         "regular_trading_change": 1.9, "regular_trading_change_percent": 1.01},
+        {"symbol": "MSFT", "price": 420.0, "regular_only": True},
+    ]
+    with _stub_quotes(rows):
+        resp = await client.get("/api/v1/market-data/snapshots/stocks?symbols=AAPL,MSFT")
+    assert resp.status_code == 200
+    snaps = {s["symbol"]: s for s in resp.json()["snapshots"]}
+    assert (snaps["AAPL"]["last_trade_at"], snaps["AAPL"]["regular_only"]) == (1_765_162_800_000, None)
+    assert (snaps["MSFT"]["last_trade_at"], snaps["MSFT"]["regular_only"]) == (None, True)
+    # The day's regular-session move, in both forms the web's headline reads.
+    assert (snaps["AAPL"]["regular_trading_change"], snaps["AAPL"]["regular_trading_change_percent"]) == (1.9, 1.01)
+
+
 async def test_snapshot_rows_carry_the_instrument_currency(client):
     # The protocol resolves currency per symbol; the REST boundary must not
     # drop it, or the client renders a CNY quote with a dollar sign.

@@ -653,9 +653,11 @@ class TestPollSnapshots:
         "row, base",
         [
             # Not rolled yet at 04:05: the base is the close the row still holds.
-            ({"regular_close": 353.1, "previous_close": 395.75}, 353.1),
+            ({"regular_close": 353.1, "previous_close": 395.75, "regular_trading_change": -42.65}, 353.1),
             # Rolled: its previous close is already that close.
             ({"regular_close": None, "previous_close": 353.1}, 353.1),
+            # Rolled and traded: the producer fills its regular close from the print.
+            ({"regular_close": 355.0, "price": 355.0, "previous_close": 353.1}, 353.1),
         ],
     )
     async def test_a_pre_market_reference_is_the_close_the_row_holds(self, row, base):
@@ -1119,3 +1121,139 @@ class TestNonUsSymbolsPollInSession:
         # Friday session → Monday's open.
         at = datetime(2024, 1, 12, 2, 0, tzinfo=timezone.utc)
         assert clock_for("600519.SS").seconds_until_next_session_open(at) > 3600 * 48
+
+
+class TestUsOvernight:
+    """US equities trade 21:00 to 04:00 New York from the session of
+    2026-12-07. An overnight print belongs to the trade date it ends on and
+    moves from the last regular close."""
+
+    MON_DARK = datetime(2026, 12, 7, 20, 30, tzinfo=ET)
+    MON_NIGHT = datetime(2026, 12, 7, 22, 0, tzinfo=ET)
+    TUE_NIGHT = datetime(2026, 12, 8, 1, 0, tzinfo=ET)
+
+    @staticmethod
+    def _ms(*args) -> int:
+        return int(datetime(*args, tzinfo=ET).timestamp() * 1000)
+
+    def setup_method(self):
+        PriceMonitorService._instance = None
+        MarketDataFeed._instances.clear()
+
+    @pytest.mark.parametrize("now, next_open", [
+        # An alert that fires overnight has fired for Tuesday.
+        (datetime(2026, 12, 7, 22, 0, tzinfo=ET), datetime(2026, 12, 9, 9, 30, tzinfo=ET)),
+        (datetime(2026, 12, 8, 2, 0, tzinfo=ET), datetime(2026, 12, 9, 9, 30, tzinfo=ET)),
+        (datetime(2026, 12, 7, 20, 30, tzinfo=ET), datetime(2026, 12, 8, 9, 30, tzinfo=ET)),
+        (datetime(2026, 12, 11, 22, 0, tzinfo=ET), datetime(2026, 12, 14, 9, 30, tzinfo=ET)),
+        (datetime(2026, 12, 13, 22, 0, tzinfo=ET), datetime(2026, 12, 15, 9, 30, tzinfo=ET)),
+    ])
+    def test_the_daily_lock_follows_the_trade_date(self, now, next_open):
+        with patch("src.server.services.price_monitor._now_utc", return_value=now.astimezone(timezone.utc)):
+            assert _seconds_until_next_market_open("AAPL") == int((next_open - now).total_seconds())
+
+    # The shapes a row takes before the open, all closing Monday at 233.45:
+    # still Monday's, rolled with nothing printed, and rolled with a night
+    # print that the producer also fills into ``regular_close``.
+    ROWS = {
+        "unrolled": {"price": 233.45, "regular_close": 233.45, "previous_close": 230.0,
+                     "regular_trading_change": 3.45},
+        "rolled": {"price": None, "regular_close": None, "previous_close": 233.45},
+        "rolled_and_traded": {"price": 235.3, "regular_close": 235.3, "previous_close": 233.45,
+                              "last_trade_price": 235.3},
+    }
+
+    @pytest.mark.parametrize("shape", list(ROWS))
+    @pytest.mark.parametrize("now", [datetime(2026, 12, 7, 22, 30, tzinfo=ET),
+                                     datetime(2026, 12, 8, 5, 0, tzinfo=ET)], ids=["22:30", "05:00"])
+    def test_an_overnight_or_pre_market_move_is_measured_from_the_last_regular_close(self, shape, now):
+        from src.server.services.price_monitor import awaits_next_session, reference_close
+
+        listing = ("TSM", MarketType.STOCK)
+        snap = {**self.ROWS[shape], "as_of": self._ms(2026, 12, 7, 21, 30)}
+        assert reference_close(listing, snap, now) == 233.45
+        # Trading, not awaiting a session: an overnight print is measured.
+        assert awaits_next_session(listing, snap, now) is False
+
+    def test_a_closed_venue_keeps_reading_the_regular_close(self):
+        from src.server.services.price_monitor import reference_close
+
+        snap = {**self.ROWS["rolled_and_traded"], "as_of": self._ms(2026, 12, 7, 20, 10)}
+        # The dark hour is not before the open: the field is read as before.
+        assert reference_close(("TSM", MarketType.STOCK), snap, self.MON_DARK) == 235.3
+
+    @pytest.mark.parametrize("now", [MON_DARK, datetime(2026, 12, 12, 12, 0, tzinfo=ET)],
+                             ids=["dark-hour", "weekend"])
+    def test_a_regular_only_row_on_a_closed_venue_measures_from_its_own_close(self, now):
+        from src.server.services.price_monitor import awaits_next_session, reference_close
+
+        weekend = now.weekday() == 5
+        closed = self._ms(2026, 12, 11 if weekend else 7, 16, 0)
+        snap = {"price": 100.0, "previous_close": 95.0, "regular_only": True, "as_of": closed}
+        listing = ("NVDA", MarketType.STOCK)
+        # Its price stopped at the close the next session measures from.
+        assert reference_close(listing, snap, now) == 100.0
+        assert awaits_next_session(listing, snap, now) is True
+
+    def test_a_regular_only_index_closing_value_is_measured_from_its_own_session(self):
+        from src.server.services.price_monitor import measured_base, reference_close
+
+        listing = ("SPX", MarketType.INDEX)
+        snap = {"price": 6000.0, "previous_close": 5900.0, "regular_only": True,
+                "as_of": self._ms(2026, 12, 7, 16, 0)}
+        within = datetime(2026, 12, 7, 16, 10, tzinfo=ET)
+        assert measured_base(listing, snap, within) == 5900.0
+        assert reference_close(listing, snap, within) == 6000.0
+        assert measured_base(listing, snap, self.MON_DARK) == 6000.0
+
+    def test_the_trading_day_starts_at_the_overnight_open(self):
+        from src.server.services.price_monitor import _session_day_start_ms
+
+        monday_eve = self._ms(2026, 12, 7, 21, 0)
+        assert _session_day_start_ms("AAPL", MarketType.STOCK, self.MON_NIGHT) == monday_eve
+        assert _session_day_start_ms("AAPL", MarketType.STOCK, self.TUE_NIGHT) == monday_eve
+        assert _session_day_start_ms("AAPL", MarketType.STOCK, self.MON_DARK) == self._ms(2026, 12, 6, 21, 0)
+        # Before the first overnight session the day starts at local midnight.
+        early = datetime(2026, 12, 1, 2, 0, tzinfo=ET)
+        assert _session_day_start_ms("AAPL", MarketType.STOCK, early) == self._ms(2026, 12, 1, 0, 0)
+
+    @pytest.mark.asyncio
+    async def test_a_poll_after_midnight_evaluates_the_nights_print_not_the_evenings(self):
+        svc = PriceMonitorService()
+        night = _make_automation(symbol="NVDA", condition_type="price_below", value=150.0)
+        evening = _make_automation(symbol="ZM", condition_type="price_below", value=150.0)
+        svc._symbol_automations = {
+            ("NVDA", MarketType.STOCK): [night], ("ZM", MarketType.STOCK): [evening],
+        }
+        svc._listings = set(svc._symbol_automations)
+        provider = AsyncMock(get_snapshots=AsyncMock(return_value=[
+            {"symbol": "NVDA", "last_trade_price": 149.0, "previous_close": 151.0,
+             "last_trade_at": self._ms(2026, 12, 7, 22, 30), "regular_close": None},
+            # Last traded after hours on Monday: the previous trade date's print.
+            {"symbol": "ZM", "last_trade_price": 149.0, "previous_close": 151.0,
+             "last_trade_at": self._ms(2026, 12, 7, 19, 0), "regular_close": None},
+        ]))
+        with (
+            patch("src.data_client.get_market_data_provider", AsyncMock(return_value=provider)),
+            patch("src.server.services.price_monitor._now_utc", return_value=self.TUE_NIGHT),
+            patch.object(svc, "_evaluate_and_trigger", new_callable=AsyncMock) as mock_eval,
+        ):
+            await svc._poll_snapshots(poll_stock=True, poll_index=False)
+
+        mock_eval.assert_called_once_with(night, 149.0)
+
+    @pytest.mark.asyncio
+    async def test_an_overnight_tick_is_a_live_price(self):
+        """The WS gate skips a watcher set after a closed venue's delayed
+        closing value; overnight the venue is trading, so the tick counts."""
+        svc = PriceMonitorService()
+        auto = _make_automation(symbol="NVDA")
+        auto["created_at"] = self.MON_NIGHT
+        svc._symbol_automations = {("NVDA", MarketType.STOCK): [auto]}
+        bar = {"symbol": "NVDA", "close": 140.0, "time": self._ms(2026, 12, 7, 21, 30)}
+        with (
+            patch("src.server.services.price_monitor._now_utc", return_value=self.MON_NIGHT),
+            patch.object(svc, "_evaluate_and_trigger", new_callable=AsyncMock) as mock_eval,
+        ):
+            await svc._on_message("{}", bar)
+        mock_eval.assert_called_once_with(auto, 140.0)

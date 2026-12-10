@@ -310,16 +310,9 @@ class FMPDataSource:
         user_id: str | None = None,
     ) -> dict[str, Any]:
         """Derive market status from current time (FMP has no dedicated endpoint)."""
-        from src.packs.finance.market_hours import current_market_phase
+        from src.packs.finance.market_hours import us_market_status
 
-        phase = current_market_phase()
-        return {
-            "market": "open" if phase == "open" else ("extended-hours" if phase in ("pre", "post") else "closed"),
-            "afterHours": phase == "post",
-            "earlyHours": phase == "pre",
-            "serverTime": datetime.now(_ET).isoformat(),
-            "exchanges": None,
-        }
+        return us_market_status()
 
     @staticmethod
     def _normalize_quote(q: dict[str, Any], asset_type: str = "stocks") -> dict[str, Any]:
@@ -347,6 +340,7 @@ class FMPDataSource:
             "market_status": None,
             "early_trading_change_percent": None,
             "late_trading_change_percent": None,
+            "overnight_trading_change_percent": None,
             # The regular session's print: extended hours have their own
             # endpoints, so after the close this stamp stays at the close.
             "as_of": _print_time_ms(q.get("timestamp")),

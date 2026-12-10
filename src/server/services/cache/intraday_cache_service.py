@@ -99,11 +99,12 @@ def _should_discard_envelope(
     # consistently returns partial data.
     # Runs for both live and historical envelopes, but is a no-op for
     # historical: ``first_bar_time`` is on a past trading day and ``open_ms``
-    # is today's market open, so ``gap_ms`` is always negative and neither
-    # threshold fires.
+    # is the open of the trade date in progress, so ``gap_ms`` is always
+    # negative and neither threshold fires. Overnight that trade date's open
+    # is still ahead, so a window from it (starting 21:00) is never a gap.
     bars = envelope.get("bars")
     if bars and not envelope.get("complete"):
-        open_ms = clock.today_market_open_ms()
+        open_ms = clock.trade_date_open_ms()
         if open_ms is not None:
             first_bar_time = bars[0].get("time", 0)
             gap_ms = first_bar_time - open_ms
@@ -116,6 +117,11 @@ def _should_discard_envelope(
     return False
 
 logger = logging.getLogger(__name__)
+
+
+def _publisher(envelope: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The publisher a stored series names; None for no series."""
+    return ((envelope or {}).get("header") or {}).get("publisher")
 
 
 # ---------------------------------------------------------------------------
@@ -308,15 +314,16 @@ class IntradayCacheService(_SeriesCacheCore):
         normalized = symbol.removeprefix("I:").lstrip("^").upper()
 
         base_ttl = self._ttl_for(interval)
-        clock = clock_for(normalized, is_index)
-        phase = clock.market_phase()
+        # The listing's phase, which the result reports whoever filled the series.
+        phase = clock_for(normalized, is_index).market_phase()
 
         # --- Try cache (across all known sources) ---
         cache_key, envelope = await self._find_cached(
             normalized, interval, from_date, to_date, is_index, live=live,
         )
+        clock = await self._series_clock(normalized, interval, is_index, _publisher(envelope))
         is_live = IntradayCacheKeyBuilder._is_live(to_date) if live is None else live
-        if envelope is not None and is_live and not window_covers(envelope, from_date, clock.tz):
+        if envelope is not None and is_live and not window_covers(envelope, from_date, clock):
             logger.info(
                 "Cache %s %s: cached window does not reach from=%s → fetch and extend",
                 normalized, interval, from_date,
@@ -353,10 +360,16 @@ class IntradayCacheService(_SeriesCacheCore):
                     _, fresh = await self._find_cached(
                         normalized, interval, from_date, to_date, is_index, live=live,
                     )
-                    if fresh is not None and (not is_live or window_covers(fresh, from_date, clock.tz)):
+                    # Judged on its own publisher's clock: another source may have filled it.
+                    fresh_clock = (
+                        await self._series_clock(normalized, interval, is_index, _publisher(fresh))
+                        if fresh is not None else None
+                    )
+                    if fresh_clock is not None and (not is_live or window_covers(fresh, from_date, fresh_clock)):
                         fresh_elapsed = time.time() - fresh.get("fetched_at", 0)
-                        if not _should_discard_envelope(fresh, interval=interval, elapsed=fresh_elapsed, gap_grace_s=_COVERAGE_GAP_GRACE_S, is_live=is_live, clock=clock):
+                        if not _should_discard_envelope(fresh, interval=interval, elapsed=fresh_elapsed, gap_grace_s=_COVERAGE_GAP_GRACE_S, is_live=is_live, clock=fresh_clock):
                             envelope = fresh
+                            clock = fresh_clock
                             bars = fresh["bars"]
                             watermark = fresh.get("watermark")
                             complete = fresh.get("complete", False)
@@ -387,7 +400,7 @@ class IntradayCacheService(_SeriesCacheCore):
                 return IntradayFetchResult(
                     symbol=normalized,
                     interval=interval,
-                    data=bars_from(bars, from_date, clock.tz),
+                    data=bars_from(bars, from_date, clock),
                     cached=True,
                     ttl_remaining=ttl_remaining,
                     background_refresh_triggered=bg_triggered,
@@ -417,7 +430,7 @@ class IntradayCacheService(_SeriesCacheCore):
             return IntradayFetchResult(
                 symbol=normalized,
                 interval=interval,
-                data=bars_from(data, from_date, clock.tz),
+                data=bars_from(data, from_date, clock),
                 cached=False,
                 ttl_remaining=new_envelope["stored_ttl"],
                 background_refresh_triggered=False,
@@ -497,7 +510,6 @@ class IntradayCacheService(_SeriesCacheCore):
         async def check_cache(sym: str) -> None:
             nonlocal cache_hits, background_refreshes
             normalized = sym.lstrip("^").upper()
-            clock = clock_for(normalized, is_index)
 
             # Bounded because each lookup is several Redis round trips and the
             # fan-out stacks across concurrent requests. Deliberately not the
@@ -521,13 +533,14 @@ class IntradayCacheService(_SeriesCacheCore):
 
             if envelope is not None:
                 env_elapsed = time.time() - envelope.get("fetched_at", 0)
+                clock = await self._series_clock(normalized, interval, is_index, _publisher(envelope))
                 if (
-                    (is_live and not window_covers(envelope, from_date, clock.tz))
+                    (is_live and not window_covers(envelope, from_date, clock))
                     or _should_discard_envelope(envelope, interval=interval, elapsed=env_elapsed, gap_grace_s=_COVERAGE_GAP_GRACE_S, is_live=is_live, clock=clock)
                 ):
                     cache_misses.append(sym)
                     return
-                results[normalized] = bars_from(envelope["bars"], from_date, clock.tz)
+                results[normalized] = bars_from(envelope["bars"], from_date, clock)
                 resolved_keys[sym] = key
                 cache_hits += 1
                 # Historical windows never background-delta-refresh: the delta
@@ -557,7 +570,7 @@ class IntradayCacheService(_SeriesCacheCore):
                             key, normalized, interval, from_date, to_date, is_index, user_id,
                             phase=phase, clock=clock, base_ttl=base_ttl,
                         )
-                        results[normalized] = bars_from(data, from_date, clock.tz)
+                        results[normalized] = bars_from(data, from_date, clock)
 
                     except Exception as e:
                         logger.error(f"Failed to fetch {sym}: {e}")

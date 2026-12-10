@@ -41,6 +41,7 @@ from src.server.models.automation import (
     RetriggerMode,
 )
 from src.data_client.instrument_clock import clock_for, clock_for_ref
+from src.packs.finance.quote_session import pre_open_base
 from src.server.services.market_data_feed import MarketDataFeed
 
 logger = logging.getLogger(__name__)
@@ -271,22 +272,40 @@ def _phase_and_closed_session(
     return phase, close_ms
 
 
+def _closed_regular_close(snap: dict) -> Optional[float]:
+    """The regular close a row holds once its session has ended: its
+    ``regular_close``, or a ``regular_only`` row's price, which stops at that
+    close and never rolls."""
+    if snap.get("regular_only") is True:
+        return _positive(snap.get("price"))
+    return _positive(snap.get("regular_close"))
+
+
+def _carries_close(snap: dict) -> bool:
+    """Whether the row can show the latest close (:func:`_closed_regular_close`).
+    A vendor without the field keeps the session before as its previous close."""
+    return "regular_close" in snap or snap.get("regular_only") is True
+
+
 def unrolled_close(listing: Listing, snap: dict, now: datetime) -> Optional[float]:
     """The regular close a row still holds because it has not rolled, or None.
 
     A row rolls to the next trading day some time after its venue's close,
-    listing by listing, some before the pre-market opens and some after, and
-    until it rolls its previous close is the session before the one that just
-    ended. Before the open, a row that still carries a regular close has not
-    rolled; while the venue is closed, the row's newest stamp must also be
-    the latest session's. That stamp moves with quotes as well as trades, so
-    a thin name that did not trade after the close still shows it has seen it.
+    listing by listing, and until it rolls its previous close is the session
+    before the one that just ended. Before the open (overnight and
+    pre-market) the roll and the close an overnight or pre-market print moves
+    from are :func:`pre_open_base`'s. While the venue is closed, a row that
+    still carries a regular close has not rolled when its newest stamp is
+    also the latest session's. That stamp moves with quotes as well as
+    trades, so a thin name that did not trade after the close still shows it
+    has seen it.
     """
-    close = _positive(snap.get("regular_close"))
-    if close is None:
-        return None
     phase, closed_at = _phase_and_closed_session(listing, _positive(snap.get("as_of")), now)
-    return close if phase is MarketPhase.PRE or closed_at is not None else None
+    base = pre_open_base(snap, phase)
+    if base is not None:
+        return None if base.rolled else base.close
+    close = _closed_regular_close(snap)
+    return close if close is not None and closed_at is not None else None
 
 
 def awaits_next_session(listing: Listing, snap: dict, now: datetime) -> bool:
@@ -294,10 +313,9 @@ def awaits_next_session(listing: Listing, snap: dict, now: datetime) -> bool:
     next session measures from, so no print the row holds is measured from it.
 
     That holds for a row that still carries the latest session's regular
-    close and for one that has rolled to it, which keeps the field empty. A
-    vendor without the field keeps the session before as its previous close.
+    close and for one that has rolled to it, which keeps the field empty.
     """
-    if "regular_close" not in snap:
+    if not _carries_close(snap):
         return False
     return _phase_and_closed_session(listing, _positive(snap.get("as_of")), now)[1] is not None
 
@@ -307,7 +325,7 @@ def traded_since_close(listing: Listing, snap: dict, now: datetime) -> bool:
     latest session's close, so its move counts from the close the next session
     measures from. A thin name quoted after the close may not have traded since.
     """
-    if "regular_close" not in snap:
+    if not _carries_close(snap):
         return False
     return _phase_and_closed_session(listing, printed_at(snap), now)[1] is not None
 
@@ -322,7 +340,7 @@ def closing_value_base(listing: Listing, snap: dict, now: datetime) -> Optional[
     extended hours outlast the grace is never closed inside it, so no
     after-hours print is measured this way.
     """
-    if _positive(snap.get("regular_close")) is None:
+    if _closed_regular_close(snap) is None:
         return None
     _, close_ms = _phase_and_closed_session(listing, printed_at(snap), now)
     if close_ms is None or now.timestamp() * 1000 > close_ms + _CLOSING_VALUE_GRACE_MS:
@@ -402,7 +420,8 @@ def _session_day_start_ms(symbol: str, market: MarketType, now: datetime) -> Opt
     anything. A US listing is polled in place of the live feed, which carries
     extended hours, so every phase counts. The day starts at local midnight
     rather than at the open because auctions and pre-market trades print
-    before it.
+    before it, and a US trade date at its overnight open on the evening
+    before: a 22:00 print read after midnight is that trade date's.
     """
     ref = watched_listing(symbol, market)
     if ref is None:
@@ -411,13 +430,12 @@ def _session_day_start_ms(symbol: str, market: MarketType, now: datetime) -> Opt
         clock = clock_for_ref(ref)
         if not _is_us_symbol(symbol, market) and clock.phase(now) is not MarketPhase.REGULAR:
             return None
-        day = now.astimezone(clock.tz).date()
+        return clock.trading_day_start_ms(clock.trading_date_of(int(now.timestamp() * 1000)))
     except Exception:
         # The poll pass covers every venue at once, so a calendar that fails
         # skips only its own listings rather than every alert in the pass.
         logger.error("[PriceMonitor] No session clock for %s", symbol, exc_info=True)
         return None
-    return int(datetime(day.year, day.month, day.day, tzinfo=clock.tz).timestamp() * 1000)
 
 
 def _seconds_until_next_market_open(

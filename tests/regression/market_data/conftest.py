@@ -135,7 +135,7 @@ def assert_cache_meta(meta: dict, *, context: str = "") -> None:
     assert isinstance(meta["cached"], bool), context
     assert meta["cache_key"] is None or isinstance(meta["cache_key"], str), context
     if meta["market_phase"] is not None:
-        assert meta["market_phase"] in ("pre", "open", "post", "closed"), f"{context}: phase {meta['market_phase']}"
+        assert meta["market_phase"] in ("overnight", "pre", "open", "post", "closed"), f"{context}: phase {meta['market_phase']}"
 
 
 def assert_ohlcv_response(payload: dict, *, symbol: str, expect_interval: str | None = None) -> None:

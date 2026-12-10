@@ -429,3 +429,55 @@ class TestFetchStockDataClassShare:
         assert asked[0].url.path == "/api/v1/data/aggregates/stock/BRK.B"
         assert [r.url.params["ticker"] for r in asked[1:3]] == ["BRK.B", "BRK.B"]
         assert asked[3].url.params["underlying_ticker"] == "BRK.B"
+
+
+class TestUsOvernightDates:
+    """From the session of 2026-12-07 a US trade date starts 21:00 New York the
+    evening before, and the data service reads a date by trade date."""
+
+    @staticmethod
+    def _ms(text: str) -> int:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        return int(datetime.fromisoformat(text).replace(tzinfo=ZoneInfo("America/New_York")).timestamp() * 1000)
+
+    async def _fetch(self, bars, interval, start, end):
+        asked = []
+
+        def answer(request):
+            asked.append(dict(request.url.params))
+            return httpx.Response(200, json={"results": bars})
+
+        client = LangAlphaDataMCPClient()
+        client._http = httpx.AsyncClient(
+            base_url="http://langalpha-data.test", transport=httpx.MockTransport(answer)
+        )
+        try:
+            rows = await client.fetch_stock_data("AAPL", interval, start, end)
+        finally:
+            await client.close()
+        return asked, rows
+
+    @pytest.mark.asyncio
+    async def test_an_evening_window_asks_for_the_nights_trade_date(self):
+        bars = [{"time": self._ms(t), "o": 1, "h": 1, "l": 1, "c": 1, "v": 1}
+                for t in ("2026-12-07 19:55", "2026-12-07 21:00", "2026-12-07 23:55", "2026-12-08 01:00")]
+        asked, rows = await self._fetch(bars, "5min", "2026-12-07 21:00", "2026-12-07 23:59")
+        assert (asked[0]["from"], asked[0]["to"]) == ("2026-12-08", "2026-12-08")
+        assert [r["date"] for r in reversed(rows.bars)] == ["2026-12-07 21:00:00", "2026-12-07 23:55:00"]
+
+    @pytest.mark.asyncio
+    async def test_a_daytime_window_is_unchanged(self):
+        asked, _ = await self._fetch([], "5min", "2026-12-08 09:30", "2026-12-08 16:00")
+        assert (asked[0]["from"], asked[0]["to"]) == ("2026-12-08", "2026-12-08")
+        # The dark hour belongs to the day it ends.
+        asked, _ = await self._fetch([], "5min", "2026-12-07 20:30", "2026-12-07 20:45")
+        assert (asked[0]["from"], asked[0]["to"]) == ("2026-12-07", "2026-12-07")
+
+    @pytest.mark.parametrize("stamp", ["2026-12-08 00:00", "2026-12-07 21:00"])
+    @pytest.mark.asyncio
+    async def test_a_daily_bar_is_labelled_with_its_trade_date_under_either_stamp(self, stamp):
+        bars = [{"time": self._ms(stamp), "o": 1, "h": 1, "l": 1, "c": 1, "v": 1}]
+        _, rows = await self._fetch(bars, "1day", "2026-12-08", "2026-12-08")
+        assert [r["date"] for r in rows.bars] == ["2026-12-08"]

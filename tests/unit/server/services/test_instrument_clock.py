@@ -263,7 +263,7 @@ def test_a_globex_window_from_today_starts_at_local_midnight():
     monday = datetime(2026, 11, 9, 10, 0, tzinfo=ct)
     with patch.object(ic, "datetime", wraps=datetime) as fake:
         fake.now.side_effect = lambda tz=None: monday.astimezone(tz or timezone.utc)
-        open_ms = clock.today_market_open_ms()
+        open_ms = clock.trade_date_open_ms()
     assert open_ms == int(datetime(2026, 11, 9, 0, 0, tzinfo=ct).timestamp() * 1000)
 
 
@@ -278,5 +278,148 @@ def test_on_sunday_evening_the_globex_window_opens_with_mondays_session():
     sunday = datetime(2026, 11, 8, 17, 30, tzinfo=ct)
     with patch.object(ic, "datetime", wraps=datetime) as fake:
         fake.now.side_effect = lambda tz=None: sunday.astimezone(tz or timezone.utc)
-        open_ms = ic.clock_for("GC=F").today_market_open_ms()
+        open_ms = ic.clock_for("GC=F").trade_date_open_ms()
     assert open_ms == int(datetime(2026, 11, 8, 17, 0, tzinfo=ct).timestamp() * 1000)
+
+
+def test_the_trade_date_open_is_the_regular_open_of_the_date_in_progress():
+    """From 21:00 New York the trade date in progress is tomorrow's, whose open
+    is ahead; Globex keeps its local date through its evening."""
+    from zoneinfo import ZoneInfo
+
+    aapl = clock_for("AAPL")
+
+    def at(*args):
+        return datetime(*args, tzinfo=ET)
+
+    def ms(*args):
+        return int(at(*args).timestamp() * 1000)
+
+    assert aapl.trade_date_open_ms(at(2026, 12, 7, 20, 30)) == ms(2026, 12, 7, 9, 30)
+    assert aapl.trade_date_open_ms(at(2026, 12, 7, 22, 0)) is None
+    assert aapl.trade_date_open_ms(at(2026, 12, 8, 2, 0)) is None
+    assert aapl.trade_date_open_ms(at(2026, 12, 8, 10, 0)) == ms(2026, 12, 8, 9, 30)
+    ct = ZoneInfo("America/Chicago")
+    evening = datetime(2026, 12, 7, 19, 0, tzinfo=ct)
+    assert clock_for("GC=F").trade_date_open_ms(evening) == int(datetime(2026, 12, 7, tzinfo=ct).timestamp() * 1000)
+
+
+class TestUsOvernightSession:
+    """US equities trade 21:00 to 04:00 New York from the session of
+    2026-12-07; an index is not calculated then. Monday 2026-12-07, Friday
+    2026-12-11 and Sunday 2026-12-13 frame one week."""
+
+    @staticmethod
+    def _at(*args) -> datetime:
+        return datetime(*args, tzinfo=ET)
+
+    def _ms(self, *args) -> int:
+        return int(self._at(*args).timestamp() * 1000)
+
+    def test_the_dark_hour_is_closed_for_both(self):
+        now = self._at(2026, 12, 7, 20, 30)
+        for clock in (clock_for("AAPL"), clock_for("^GSPC", True)):
+            assert clock.market_phase(now) == "closed"
+            assert clock.expected_latest_bar_ms("1min", now) == self._ms(2026, 12, 7, 16, 0)
+            assert clock.current_trading_date(now) == "2026-12-07"
+        assert clock_for("AAPL").seconds_until_next_open(now) == 30 * 60
+        assert clock_for("AAPL").next_phase_change_ms(now) == self._ms(2026, 12, 7, 21, 0)
+        assert clock_for("^GSPC", True).seconds_until_next_open(now) == 13 * 3600
+        assert clock_for("^GSPC", True).next_phase_change_ms(now) == self._ms(2026, 12, 8, 9, 30)
+
+    def test_an_equity_trades_overnight_but_no_print_is_due(self):
+        clock = clock_for("AAPL")
+        for now in (self._at(2026, 12, 7, 22, 0), self._at(2026, 12, 8, 2, 0)):
+            assert clock.market_phase(now) == "overnight"
+            assert clock.is_closed(now) is False
+            assert clock.seconds_until_next_open(now) == 0
+            assert clock.current_trading_date(now) == "2026-12-08"
+            # Anchored at the last regular close, as when closed.
+            assert clock.expected_latest_bar_ms("1min", now) == self._ms(2026, 12, 7, 16, 0)
+            assert clock.expected_latest_bar_ms("1day", now) == self._ms(2026, 12, 7, 16, 0)
+            assert clock.next_phase_change_ms(now) == self._ms(2026, 12, 8, 4, 0)
+            # The once-per-day lock: the night is Tuesday's, so Wednesday's open.
+            assert clock.seconds_until_next_session_open(now) * 1000 == (
+                self._ms(2026, 12, 9, 9, 30) - int(now.timestamp() * 1000)
+            )
+
+    def test_an_index_reads_the_night_closed_and_counts_to_its_own_open(self):
+        clock = clock_for("^GSPC", True)
+        for now, hours in ((self._at(2026, 12, 7, 22, 0), 11.5), (self._at(2026, 12, 8, 2, 0), 7.5)):
+            assert clock.market_phase(now) == "closed"
+            assert clock.is_closed(now) is True
+            assert clock.expected_latest_bar_ms("5min", now) == self._ms(2026, 12, 7, 16, 0)
+            # Tuesday's 09:30, not the Wednesday open the calendar names next.
+            assert clock.seconds_until_next_open(now) == int(hours * 3600)
+            assert clock.next_phase_change_ms(now) == self._ms(2026, 12, 8, 9, 30)
+        # From after-hours it steps over 20:00, 21:00 and 04:00.
+        assert clock.next_phase_change_ms(self._at(2026, 12, 7, 17, 0)) == self._ms(2026, 12, 8, 9, 30)
+
+    def test_friday_night_is_closed_until_sunday_evening(self):
+        now = self._at(2026, 12, 11, 22, 0)
+        equity, index = clock_for("AAPL"), clock_for("^GSPC", True)
+        assert equity.market_phase(now) == index.market_phase(now) == "closed"
+        assert equity.current_trading_date(now) == "2026-12-11"
+        assert equity.expected_latest_bar_ms("1min", now) == self._ms(2026, 12, 11, 16, 0)
+        assert equity.seconds_until_next_open(now) == 47 * 3600
+        assert equity.next_phase_change_ms(now) == self._ms(2026, 12, 13, 21, 0)
+        assert index.seconds_until_next_open(now) == int(59.5 * 3600)
+        assert index.next_phase_change_ms(now) == self._ms(2026, 12, 14, 9, 30)
+
+    def test_sunday_night_opens_mondays_trade_date(self):
+        now = self._at(2026, 12, 13, 22, 0)
+        equity, index = clock_for("AAPL"), clock_for("^GSPC", True)
+        assert equity.market_phase(now) == "overnight"
+        assert equity.current_trading_date(now) == "2026-12-14"
+        assert equity.expected_latest_bar_ms("1min", now) == self._ms(2026, 12, 11, 16, 0)
+        assert index.market_phase(now) == "closed"
+        assert index.expected_latest_bar_ms("1min", now) == self._ms(2026, 12, 11, 16, 0)
+        assert index.seconds_until_next_open(now) == int(11.5 * 3600)
+
+    def test_a_bar_is_filed_under_its_trading_date(self):
+        clock = clock_for("AAPL")
+        assert clock.trading_date_of(self._ms(2026, 12, 7, 20, 59)) == "2026-12-07"
+        assert clock.trading_date_of(self._ms(2026, 12, 7, 21, 0)) == "2026-12-08"
+        assert clock.trading_date_of(self._ms(2026, 12, 8, 3, 0)) == "2026-12-08"
+        assert clock.trading_date_of(self._ms(2026, 12, 11, 22, 0)) == "2026-12-11"
+        assert clock.trading_date_of(self._ms(2026, 12, 13, 21, 30)) == "2026-12-14"
+        assert clock.trading_day_start_ms("2026-12-08") == self._ms(2026, 12, 7, 21, 0)
+        assert clock.trading_day_start_ms("2026-12-13") == self._ms(2026, 12, 13, 0, 0)
+        # Before the first overnight session, and on other venues, the local date.
+        assert clock.trading_date_of(self._ms(2026, 12, 4, 22, 0)) == "2026-12-04"
+        assert clock.trading_day_start_ms("2026-12-04") == self._ms(2026, 12, 4, 0, 0)
+        hk = clock_for("0700.HK")
+        late = int(datetime(2026, 12, 7, 23, 0, tzinfo=HKT).timestamp() * 1000)
+        assert hk.trading_date_of(late) == "2026-12-07"
+
+    def test_a_regular_only_clock_files_bars_by_trade_date_but_keeps_its_evening(self):
+        """One rule: a stamp's trade date is the calendar's on every clock; the
+        day a moment belongs to among a regular-only clock's own sessions is
+        its local date, since it has no overnight session."""
+        night = self._ms(2026, 12, 7, 22, 0)
+        equity, index = clock_for("AAPL"), clock_for("^GSPC", True)
+        fmp_series = clock_for("AAPL", False, regular_only=True)
+        for clock in (equity, index, fmp_series):
+            assert clock.trading_date_of(night) == "2026-12-08"
+            assert clock.trading_day_start_ms("2026-12-08") == self._ms(2026, 12, 7, 21, 0)
+        assert equity.session_date_of(night) == "2026-12-08"
+        assert index.session_date_of(night) == "2026-12-07"
+        assert fmp_series.session_date_of(night) == "2026-12-07"
+        early = self._ms(2026, 12, 8, 5, 0)
+        assert {c.session_date_of(early) for c in (equity, index, fmp_series)} == {"2026-12-08"}
+
+    def test_a_series_is_judged_on_its_publishers_clock_unless_it_stands_in(self):
+        from src.data_client.instrument_clock import series_clock
+
+        def judged(**kw):
+            return series_clock("AAPL", False, **kw).regular_only
+
+        assert judged(intraday=True, publisher="fmp", head=None) is True
+        assert judged(intraday=True, publisher="fmp", head="fmp") is True
+        assert judged(intraday=True, publisher="fmp", head="yfinance") is True
+        # Standing in for a head that serves extended hours.
+        assert judged(intraday=True, publisher="fmp", head="langalpha-data") is False
+        assert judged(intraday=True, publisher="langalpha-data", head="langalpha-data") is False
+        assert judged(intraday=False, publisher="fmp", head="fmp") is False
+        assert clock_for("AAPL", False, regular_only=True).phase_reading("overnight") == "closed"
+        assert clock_for("AAPL").phase_reading("overnight") == "overnight"

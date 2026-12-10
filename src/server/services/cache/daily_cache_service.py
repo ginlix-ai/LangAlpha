@@ -174,7 +174,7 @@ class DailyCacheService(_SeriesCacheCore):
         # --- Try cache (across all known sources) ---
         cache_key, envelope = await self._find_cached(normalized, "1day", from_date, to_date, is_index, live=live)
         is_live = DailyCacheKeyBuilder._is_live(to_date) if live is None else live
-        if envelope is not None and is_live and not window_covers(envelope, from_date, clock.tz):
+        if envelope is not None and is_live and not window_covers(envelope, from_date, clock):
             logger.info("Daily cache %s: cached window does not reach from=%s → fetch and extend", normalized, from_date)
             envelope = None
 
@@ -215,7 +215,7 @@ class DailyCacheService(_SeriesCacheCore):
             if envelope is not None:
                 return self._cached_result(
                     normalized, envelope, cache_key, phase,
-                    bars_from(envelope["bars"], from_date, clock.tz),
+                    bars_from(envelope["bars"], from_date, clock),
                     background_refresh_triggered=bg_triggered,
                 )
 
@@ -281,7 +281,7 @@ class DailyCacheService(_SeriesCacheCore):
             is_live = DailyCacheKeyBuilder._is_live(to_date) if live is None else live
             if (
                 envelope is not None
-                and (not is_live or window_covers(envelope, from_date, clock.tz))
+                and (not is_live or window_covers(envelope, from_date, clock))
                 and not _needs_refresh(
                     envelope, base_ttl, interval="1day", is_live=is_live,
                     symbol=normalized, is_index=is_index, clock=clock,
@@ -289,7 +289,7 @@ class DailyCacheService(_SeriesCacheCore):
             ):
                 return self._cached_result(
                     normalized, envelope, cache_key, phase,
-                    bars_from(envelope["bars"], from_date, clock.tz),
+                    bars_from(envelope["bars"], from_date, clock),
                 )
 
             try:
@@ -300,7 +300,7 @@ class DailyCacheService(_SeriesCacheCore):
                 )
                 return DailyFetchResult(
                     symbol=normalized,
-                    data=bars_from(data, from_date, clock.tz),
+                    data=bars_from(data, from_date, clock),
                     cached=False,
                     ttl_remaining=env["stored_ttl"],
                     background_refresh_triggered=False,

@@ -1,7 +1,7 @@
 """US equity market hours in the legacy phase vocabulary.
 
-Phases are the strings cache envelopes and the WS feed store: ``"pre"``,
-``"open"``, ``"post"``, ``"closed"``. Every answer is read off the protocol's
+Phases are the strings cache envelopes and the WS feed store: ``"overnight"``,
+``"pre"``, ``"open"``, ``"post"``, ``"closed"``. Every answer is read off the protocol's
 XNYS calendar, the one the per-instrument clocks also use, so holidays and
 early closes are declared in exactly one place.
 """
@@ -12,7 +12,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from market_protocol.calendars import get_calendar
-from market_protocol.enums import MarketPhase
+from market_protocol.enums import EXTENDED_PHASES, MarketPhase
 
 ET = ZoneInfo("America/New_York")
 
@@ -24,6 +24,7 @@ LEGACY_PHASE: dict[MarketPhase, str] = {
     MarketPhase.POST: "post",
     MarketPhase.CLOSED: "closed",
     MarketPhase.HALTED: "closed",
+    MarketPhase.OVERNIGHT: "overnight",
 }
 
 
@@ -36,11 +37,33 @@ def current_market_phase(now: datetime | None = None) -> str:
     return LEGACY_PHASE[get_calendar("XNYS").phase_at(_at(now))]
 
 
+def us_market_status(now: datetime | None = None) -> dict:
+    """The legacy US market-status payload, read off the calendar.
+
+    For a source with no status endpoint of its own, and for the overnight
+    flag, which the route derives here whatever a source returned.
+    """
+    at = _at(now)
+    phase = get_calendar("XNYS").phase_at(at)
+    return {
+        "market": "open" if LEGACY_PHASE[phase] == "open" else (
+            "extended-hours" if phase in EXTENDED_PHASES else "closed"
+        ),
+        "afterHours": phase is MarketPhase.POST,
+        "earlyHours": phase is MarketPhase.PRE,
+        "overnight": phase is MarketPhase.OVERNIGHT,
+        "serverTime": at.astimezone(ET).isoformat(),
+        "exchanges": None,
+    }
+
+
 def current_trading_date(now: datetime | None = None) -> str:
     """The US trading date as ``YYYY-MM-DD``.
 
-    Today from the 04:00 ET pre-market open on a trading day; before that, and
-    on weekends and holidays, the most recent past session.
+    A trade date starts at its earliest phase: the overnight open at 21:00 ET
+    on the evening before (sessions from 2026-12-07), else the 04:00 ET
+    pre-market open. Before that, and on weekends and holidays, the most
+    recent past session.
     """
     return get_calendar("XNYS").latest_trading_date(_at(now)).isoformat()
 

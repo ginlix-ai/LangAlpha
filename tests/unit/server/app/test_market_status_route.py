@@ -88,3 +88,72 @@ async def test_alias_route_carries_the_market_through(client):
 
     assert resp.status_code == 200
     assert provider.get_market_status.await_args.kwargs["market"] == "hk"
+
+
+def _at_us(*now):
+    """Patch the route's US clock to New York *now*."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from src.packs.finance import market_hours
+
+    at = datetime(*now, tzinfo=ZoneInfo("America/New_York"))
+    return patch(
+        "src.server.app.market_data.us_market_status",
+        lambda: market_hours.us_market_status(at),
+    )
+
+
+@pytest.mark.parametrize("upstream", [{}, {"overnight": False}, {"overnight": True}],
+                         ids=["omitted", "false", "true"])
+async def test_the_us_overnight_flag_is_the_calendars_whatever_the_upstream_says(client, upstream):
+    cache, provider = _stubs()
+    provider.get_market_status = AsyncMock(return_value={**_RAW, "market": "extended-hours", **upstream})
+    p1, p2 = _patches(cache, provider)
+    with p1, p2, _at_us(2026, 12, 7, 22, 0):
+        assert (await client.get("/api/v1/market-data/market-status")).json()["overnight"] is True
+    with p1, p2, _at_us(2026, 12, 8, 10, 0):
+        assert (await client.get("/api/v1/market-data/market-status")).json()["overnight"] is False
+
+
+async def test_a_cached_status_turns_overnight_with_the_clock(client):
+    cache, provider = _stubs()
+    cache.get = AsyncMock(return_value={**_RAW, "market": "closed", "overnight": False, "providers": ["fmp"]})
+    p1, p2 = _patches(cache, provider)
+    with p1, p2, _at_us(2026, 12, 7, 21, 0, 10):
+        assert (await client.get("/api/v1/market-data/market-status")).json()["overnight"] is True
+    provider.get_market_status.assert_not_called()
+
+
+async def test_another_market_keeps_its_own_answer(client):
+    cache, provider = _stubs()
+    p1, p2 = _patches(cache, provider)
+    with p1, p2, _at_us(2026, 12, 7, 22, 0):
+        assert (await client.get("/api/v1/market-data/market-status?market=hk")).json()["overnight"] is None
+
+
+@pytest.mark.parametrize("now, market, overnight", [
+    ((2026, 12, 7, 22, 0), "extended-hours", True),
+    ((2026, 12, 8, 2, 0), "extended-hours", True),
+    ((2026, 12, 7, 20, 30), "closed", False),
+    ((2026, 12, 11, 22, 0), "closed", False),
+    ((2026, 12, 13, 22, 0), "extended-hours", True),
+    ((2026, 12, 8, 5, 0), "extended-hours", False),
+])
+async def test_the_local_sources_derive_the_overnight_session(now, market, overnight):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from src.data_client.fmp.data_source import FMPDataSource
+    from src.data_client.yfinance.data_source import YFinanceDataSource
+    from src.packs.finance import market_hours
+
+    at = datetime(*now, tzinfo=ZoneInfo("America/New_York"))
+    status = market_hours.us_market_status(at)
+    assert (status["market"], status["overnight"]) == (market, overnight)
+    assert status["earlyHours"] is (now == (2026, 12, 8, 5, 0))
+    # Both local sources answer with the one rule.
+    real = market_hours.us_market_status
+    with patch.object(market_hours, "us_market_status", lambda: real(at)):
+        for source in (FMPDataSource.__new__(FMPDataSource), YFinanceDataSource.__new__(YFinanceDataSource)):
+            assert await source.get_market_status() == status

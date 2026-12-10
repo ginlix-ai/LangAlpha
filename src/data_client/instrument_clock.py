@@ -27,18 +27,23 @@ from market_protocol.calendars import (
     get_calendar,
     session_bounds,
 )
-from market_protocol.enums import AssetClass, MarketPhase
+from market_protocol.enums import EXTENDED_PHASES, PRE_OPEN_PHASES, AssetClass, MarketPhase
 from market_protocol.symbology import UNKNOWN_MIC
+from src.data_client.normalize import bars_regular_only
 from src.packs.finance.market_hours import LEGACY_PHASE, interval_seconds
 
 logger = logging.getLogger(__name__)
 
+# Phases in which a print is due. Overnight is not one: it is thin (many
+# listings print nothing in it), so a series is expected up to the last
+# regular close until the pre-market opens.
 _ACTIVE_PHASES = (MarketPhase.PRE, MarketPhase.REGULAR, MarketPhase.POST)
-_EXTENDED_PHASES = (MarketPhase.PRE, MarketPhase.POST)
+_EXTENDED_LEGACY = frozenset(LEGACY_PHASE[p] for p in EXTENDED_PHASES)
 
 # Calendar edges a regular-only clock may step over before its own phase
-# changes. A day contributes at most two (pre-market open, after-hours close),
-# and the calendar walks holidays itself, so this is slack, not a horizon.
+# changes. A day contributes at most three (overnight open, pre-market open,
+# after-hours close), and the calendar walks holidays itself, so this is
+# slack, not a horizon.
 _MAX_EDGE_SKIPS = 8
 
 
@@ -58,6 +63,12 @@ class InstrumentClock(Protocol):
 
     def current_trading_date(self, now: datetime | None = None) -> str: ...
 
+    def trading_date_of(self, ms: int) -> str: ...
+
+    def trading_day_start_ms(self, day: str) -> int: ...
+
+    def session_date_of(self, ms: int) -> str: ...
+
     def expected_latest_daily_date(self, now: datetime | None = None) -> str: ...
 
     def expected_latest_bar_ms(self, interval: str, now: datetime | None = None) -> int: ...
@@ -75,16 +86,27 @@ class InstrumentClock(Protocol):
 
     def next_phase_change_ms(self, now: datetime | None = None) -> int | None: ...
 
-    def today_market_open_ms(self) -> int | None: ...
+    def trade_date_open_ms(self, now: datetime | None = None) -> int | None: ...
+
+    def phase_reading(self, phase: str) -> str: ...
 
 
 class CalendarClock:
     """Clock over a protocol MarketCalendar, answering in the legacy phase strings.
 
-    ``regular_only`` reads the venue's extended hours as closed. An index is
-    calculated only in the regular session; on the equity phases its
-    after-hours reads as an open session that stopped printing at the close,
-    which is stale. Day-level answers keep the calendar's.
+    ``regular_only`` reads the venue's extended hours (overnight included) as
+    closed. An index is calculated only in the regular session; on the equity
+    phases its after-hours reads as an open session that stopped printing at
+    the close, which is stale. Day-level answers keep the calendar's.
+
+    Trade dates follow one rule. A stamp is filed under the venue calendar's
+    trade date on every clock (``trading_date_of``, ``trading_day_start_ms``):
+    a bar files under one date whoever reads it, so a US daily bar stamped
+    21:00 the evening before is the next day's on an index clock too. The day
+    a moment belongs to among the clock's own sessions (``session_date_of``)
+    is the same date, except on a regular-only clock: it has no overnight
+    session, so its evening keeps the local date, and an index quote read at
+    22:00 Monday is Monday's.
     """
 
     def __init__(
@@ -101,12 +123,17 @@ class CalendarClock:
 
     def phase(self, now: datetime) -> MarketPhase:
         phase = self._cal.phase_at(now)
-        if self.regular_only and phase in _EXTENDED_PHASES:
+        if self.regular_only and phase in EXTENDED_PHASES:
             return MarketPhase.CLOSED
         return phase
 
     def market_phase(self, now: datetime | None = None) -> str:
         return LEGACY_PHASE[self.phase(self._now(now))]
+
+    def phase_reading(self, phase: str) -> str:
+        """This clock's reading of *phase*, a listing's legacy phase string at
+        some moment: a regular-only clock reads extended hours as closed."""
+        return "closed" if self.regular_only and phase in _EXTENDED_LEGACY else phase
 
     def is_closed(self, now: datetime | None = None) -> bool:
         return self.market_phase(now) == "closed"
@@ -120,12 +147,27 @@ class CalendarClock:
     def expected_latest_daily_date(self, now: datetime | None = None) -> str:
         return self._cal.expected_latest_daily_date(self._now(now)).isoformat()
 
+    def trading_date_of(self, ms: int) -> str:
+        """The trade date a bar or print stamped *ms* is filed under (``MarketCalendar.trade_date_of``)."""
+        return self._cal.trade_date_of(ms).isoformat()
+
+    def trading_day_start_ms(self, day: str) -> int:
+        """First instant :meth:`trading_date_of` files under *day* (ISO date)."""
+        return self._cal.trade_date_start_ms(date.fromisoformat(day[:10]))
+
+    def session_date_of(self, ms: int) -> str:
+        """The day *ms* belongs to among this clock's sessions (see the class docstring)."""
+        if self.regular_only:
+            return datetime.fromtimestamp(ms / 1000, tz=self.tz).date().isoformat()
+        return self.trading_date_of(ms)
+
     def expected_latest_bar_ms(self, interval: str, now: datetime | None = None) -> int:
         """Most recent intraday bar anchor that should exist right now.
 
         Active session: floor(now). Lunch break: the break start (no bars
-        form during lunch). Closed: the last session close. Daily periods
-        skip flooring (UTC-midnight rounding would cross local dates).
+        form during lunch). Closed or overnight: the last session close.
+        Daily periods skip flooring (UTC-midnight rounding would cross local
+        dates).
         """
         now = self._now(now)
         now_ms = int(now.timestamp()) * 1000
@@ -140,9 +182,11 @@ class CalendarClock:
             d = self._cal.latest_trading_date(now)
             close_ms = self._cal.session_close_ms(d)
             if close_ms is not None and close_ms > now_ms:
-                # The trading date rolls at the pre-market open, so a
-                # regular-only clock in pre-market is dated today, whose
-                # close is still ahead; the last close is the session before.
+                # The trading date rolls at the day's earliest phase (the
+                # overnight open the evening before, else the pre-market
+                # open), so overnight, and pre-market on a regular-only
+                # clock, are dated a session whose close is still ahead; the
+                # last close is the session before.
                 close_ms = self._cal.session_close_ms(self._cal.previous_session(d))
             if close_ms is None:
                 return 0
@@ -163,17 +207,19 @@ class CalendarClock:
     def seconds_until_next_open(self, now: datetime | None = None) -> int:
         """0 while the session runs, else seconds to the next open.
 
-        The calendar counts a closed night down to the pre-market open; a
-        regular-only clock counts it, and its own pre-market, to the regular
-        open.
+        The calendar counts a closed night down to the day's earliest phase
+        (the overnight open, else the pre-market open); a regular-only clock
+        counts it, and its own overnight and pre-market, to the regular open
+        of the session they belong to. ``next_session_open_ms`` names the
+        session after that one once the session has started.
         """
         now = self._now(now)
         if not self.regular_only:
             return self._cal.seconds_until_next_open(now)
         if self.phase(now) is not MarketPhase.CLOSED:
             return 0
-        if self._cal.phase_at(now) is MarketPhase.PRE:
-            open_ms = self._cal.session_open_ms(now.astimezone(self.tz).date())
+        if self._cal.phase_at(now) in PRE_OPEN_PHASES:
+            open_ms = self._cal.session_open_ms(self._cal.latest_trading_date(now))
         else:
             open_ms = self._cal.next_session_open_ms(now)
         if open_ms is None:
@@ -205,23 +251,27 @@ class CalendarClock:
             edge = self._cal.next_phase_change_ms(at)
         return edge
 
-    def today_market_open_ms(self) -> int | None:
-        """Today's session open (exchange-local date), None before it opens.
+    def trade_date_open_ms(self, now: datetime | None = None) -> int | None:
+        """The session open of the trade date in progress, None before it opens.
 
-        A session that opened the evening before (CME Globex) answers local
-        midnight: a window from today starts there, not at the eve's open. On
-        a day with no session of its own (Sunday), the next day's session
-        answers once it has opened on that evening.
+        The trade date is :meth:`trading_date_of` now, the date a window from
+        today names. From a US overnight open that is the next day's, whose
+        regular open is still ahead, so this answers None until it. A
+        session that opened the evening before by its own hours (CME Globex)
+        keeps the local date and answers its midnight: a window from today
+        starts there, not at the eve's open. On a day with no session of its
+        own (Sunday), the next day's session answers once it has opened on
+        that evening.
         """
-        now = datetime.now(timezone.utc)
+        now = self._now(now)
         now_ms = int(now.timestamp() * 1000)
-        local_date = now.astimezone(self.tz).date()
-        open_ms = self._cal.session_open_ms(local_date)
+        day = date.fromisoformat(self.trading_date_of(now_ms))
+        open_ms = self._cal.session_open_ms(day)
         if open_ms is None:
-            open_ms = self._cal.session_open_ms(local_date + timedelta(days=1))
+            open_ms = self._cal.session_open_ms(day + timedelta(days=1))
         if open_ms is None or now_ms < open_ms:
             return None
-        midnight_ms = int(datetime.combine(local_date, time(0, 0), tzinfo=self.tz).timestamp() * 1000)
+        midnight_ms = int(datetime.combine(day, time(0, 0), tzinfo=self.tz).timestamp() * 1000)
         return max(open_ms, midnight_ms)
 
 
@@ -287,3 +337,32 @@ def clock_for(
     except Exception:
         logger.warning("instrument_clock.fallback_us | symbol=%r", symbol, exc_info=True)
         return CalendarClock(get_calendar("XNYS"), regular_only=regular_only)
+
+
+def series_clock(
+    symbol: str | None,
+    is_index: bool | None = None,
+    *,
+    intraday: bool,
+    publisher: str | None,
+    head: str | None = None,
+) -> InstrumentClock:
+    """The clock a stored series is judged on.
+
+    The listing's clock, except for intraday bars from a *publisher* whose
+    bars stop at the regular session (``bars_regular_only``), read on the
+    regular-only clock as freshness reads them: their extended hours,
+    overnight included, bring no new bar, so the series settles after the
+    close and is not polled all night. Only while that publisher heads the
+    instrument's provider chain (*head*; None when no chain is known) or the
+    head stops at the regular session too: a stand-in for a head that serves
+    extended hours keeps the full clock, so the series stays incomplete and
+    the retry that hands it back to the head runs every soft TTL. Daily bars
+    keep the listing's clock (a US daily aggregate settles at 20:00).
+    """
+    regular_only = (
+        intraday
+        and bars_regular_only(publisher)
+        and (head is None or bars_regular_only(head))
+    )
+    return clock_for(symbol, is_index, regular_only=regular_only)

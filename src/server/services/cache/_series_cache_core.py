@@ -18,8 +18,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from src.config.settings import get_ohlcv_ttl
-from src.data_client.instrument_clock import clock_for
-from src.data_client.normalize import ref_for_key, series_lineage
+from src.data_client.instrument_clock import InstrumentClock, clock_for, series_clock
+from src.data_client.normalize import bars_regular_only, ref_for_key, series_lineage
 from src.server.services.cache._ohlcv_envelope import (
     _EMPTY_RESULT_TTL,
     _bar_time,
@@ -27,6 +27,7 @@ from src.server.services.cache._ohlcv_envelope import (
     _merge_bars,
     _parse_envelope,
     adopt_v3_envelope,
+    bar_trading_date,
     canonical_series_key,
     extend_series,
     fetch_window,
@@ -37,7 +38,6 @@ from src.server.services.cache._ohlcv_envelope import (
     series_identity,
     splice_is_discontinuous,
     union_window,
-    watermark_to_date_str,
 )
 
 logger = logging.getLogger(__name__)
@@ -163,6 +163,20 @@ class _SeriesCacheCore:
             return max(base_ttl, secs) if secs > 0 else base_ttl
         return base_ttl
 
+    async def _series_clock(
+        self, symbol: str, interval: str, is_index: bool, publisher: Optional[str],
+    ) -> InstrumentClock:
+        """:func:`series_clock` for a series *publisher* filled, against this
+        family's chain head. The chain is read only when the answer can turn on it."""
+        intraday = self._capability == "intraday"
+        head = None
+        if intraday and bars_regular_only(publisher):
+            chain = (await self._provider()).source_names_for(
+                symbol, self._capability, interval=interval, is_index=is_index,
+            )
+            head = chain[0] if chain else None
+        return series_clock(symbol, is_index, intraday=intraday, publisher=publisher, head=head)
+
     def _get_refresh_lock(self, cache_key: str) -> asyncio.Lock:
         if cache_key not in self._refresh_locks:
             if len(self._refresh_locks) >= _MAX_REFRESH_LOCKS:
@@ -177,7 +191,7 @@ class _SeriesCacheCore:
 
     @staticmethod
     def _delta_from(
-        existing_bars: List[Dict[str, Any]], watermark, tz,
+        existing_bars: List[Dict[str, Any]], watermark, clock: InstrumentClock,
     ) -> Optional[str]:
         """Start date for a delta refetch: the last cached bar strictly BEFORE
         the watermark.
@@ -188,13 +202,15 @@ class _SeriesCacheCore:
         re-basing its whole history on a corporate action, or any provider's
         split re-adjustment) splices in as a permanent step at the seam. One
         bar of overlap costs nothing and gives the guard something to check.
+        The date is that bar's trading date, which a provider reading the
+        window by trading date starts at or before the bar.
         """
         if watermark:
             for bar in reversed(existing_bars or []):
                 t = _bar_time(bar)
                 if t and t < watermark:
-                    return watermark_to_date_str(t, tz=tz)
-        return watermark_to_date_str(watermark, tz=tz)
+                    return bar_trading_date(t, clock)
+        return bar_trading_date(watermark, clock)
 
     def _build_key(
         self, symbol: str, interval: str,
@@ -439,7 +455,7 @@ class _SeriesCacheCore:
         raw = await self._cache_client().get(cache_key)
         stored = _parse_envelope(raw)
         header = (stored or {}).get("header") or {}
-        series, window = extend_series(stored, bars, source, from_date)
+        series, window = extend_series(stored, bars, source, from_date, clock=clock)
         names = provider.source_names_for(
             symbol, self._capability, interval=interval, is_index=is_index,
         )
@@ -460,7 +476,7 @@ class _SeriesCacheCore:
             return stored["bars"], bool(stored.get("truncated")), kept
         envelope = await self._store_fill(
             cache_key, symbol, interval, is_index, series, source, truncated,
-            phase=phase, clock=clock, base_ttl=base_ttl, pin=_PinRead(pinned, current),
+            phase=phase, base_ttl=base_ttl, pin=_PinRead(pinned, current),
             publisher=header.get("publisher"), revision=header.get("revision", 0),
             rebuilt=self._history_moved(stored, bars), window=window,
         )
@@ -469,7 +485,7 @@ class _SeriesCacheCore:
     async def _store_fill(
         self, cache_key: str, symbol: str, interval: str, is_index: bool,
         bars: List[Dict[str, Any]], source: Optional[str], truncated: bool,
-        *, phase: str, clock, base_ttl: int, pin: Optional[_PinRead] = None,
+        *, phase: str, base_ttl: int, pin: Optional[_PinRead] = None,
         publisher: Optional[str] = None, revision: int = 0, rebuilt: bool = False,
         window: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
@@ -481,6 +497,9 @@ class _SeriesCacheCore:
         stored series (``publisher`` is the envelope's own, ``revision`` its
         current one) keeps both, and its revision moves once when *source*
         changes the series' basis or the fill *rebuilt* its final history.
+        *phase* is the listing's when the request began; the series is
+        stored on the clock its publisher is judged on (:meth:`_series_clock`),
+        which reads that phase.
         """
         instrument_key, schema = series_identity(symbol, interval, is_index)
         ref = ref_for_key(instrument_key)
@@ -489,8 +508,10 @@ class _SeriesCacheCore:
             pin=pin, basis=publisher,
         )
         publisher = source or publisher
+        clock = await self._series_clock(symbol, interval, is_index, publisher)
+        series_phase = clock.phase_reading(phase)
         lineage = series_lineage(publisher, ref)
-        complete = is_settled_complete(phase, bars, clock, lineage[1])
+        complete = is_settled_complete(series_phase, bars, clock, lineage[1])
         ttl = self._effective_ttl(base_ttl, complete, clock)
         if not bars:
             ttl = _EMPTY_RESULT_TTL
@@ -504,7 +525,7 @@ class _SeriesCacheCore:
                 # head's series across an adjustment seam.
                 ttl = min(ttl, _STAND_IN_TTL)
         envelope = _build_envelope(
-            bars, phase, complete, stored_ttl=ttl, truncated=truncated,
+            bars, series_phase, complete, stored_ttl=ttl, truncated=truncated,
             data_date=clock.current_trading_date(),
             instrument_key=instrument_key, schema=schema,
             publisher=publisher, revision=revision + max(rev_bump, int(rebuilt)),
@@ -587,9 +608,11 @@ class _SeriesCacheCore:
                 raw = await cache.get(cache_key)
                 envelope = _parse_envelope(raw) if raw else None
 
-                clock = clock_for(symbol, is_index)
-                phase = clock.market_phase()
-                closed = phase == "closed"
+                header = (envelope or {}).get("header") or {}
+                publisher = header.get("publisher")
+                phase = clock_for(symbol, is_index).market_phase()
+                clock = await self._series_clock(symbol, interval, is_index, publisher)
+                closed = clock.phase_reading(phase) == "closed"
 
                 if envelope and envelope.get("complete") and closed and not envelope.get("truncated"):
                     # Still closed — nothing to do. A truncated series is still
@@ -599,9 +622,7 @@ class _SeriesCacheCore:
                 watermark = envelope["watermark"] if envelope else None
                 existing_bars = envelope["bars"] if envelope else []
                 window = (envelope or {}).get("window")
-                start = refill_from(envelope, clock.tz)
-                header = (envelope or {}).get("header") or {}
-                publisher = header.get("publisher")
+                start = refill_from(envelope, clock)
                 revision = header.get("revision", 0)
                 read_from = publisher
                 pin: Optional[_PinRead] = None
@@ -645,7 +666,7 @@ class _SeriesCacheCore:
                 rebuilt = False
                 if refill is not None:
                     delta, source, truncated = refill
-                    merged, window = extend_series(envelope, delta, source, start)
+                    merged, window = extend_series(envelope, delta, source, start, clock=clock)
                     rebuilt = self._history_moved(envelope, delta)
                 elif rerouted or (envelope and envelope.get("truncated")):
                     # Truncated base or re-routed publisher — full re-fetch instead of delta.
@@ -655,13 +676,13 @@ class _SeriesCacheCore:
                     whole = None if envelope and envelope.get("truncated") else start
                     delta, source, truncated = await fetch(whole)
                     merged, window = extend_series(
-                        envelope, delta, source, whole, cut=whole is None, tz=clock.tz,
+                        envelope, delta, source, whole, cut=whole is None, clock=clock,
                     )
                     rebuilt = self._history_moved(envelope, delta)
                 else:
                     # Normal delta refresh. Watermark is Unix ms; the delta
-                    # from_date window is exchange-local for the symbol.
-                    delta_from = self._delta_from(existing_bars, watermark, clock.tz)
+                    # from_date is a trading date on the symbol's calendar.
+                    delta_from = self._delta_from(existing_bars, watermark, clock)
                     delta, source, truncated = await fetch(delta_from)
 
                     if watermark and existing_bars:
@@ -675,12 +696,16 @@ class _SeriesCacheCore:
                                 self._log_discontinuity, cache_key, revision, revision + 1,
                             )
                             delta, source, truncated = await fetch(start)
-                            merged, window = extend_series(envelope, delta, source, start)
+                            merged, window = extend_series(
+                                envelope, delta, source, start, clock=clock,
+                            )
                             revision += 1
                         else:
                             merged = _merge_bars(existing_bars, delta, watermark)
                     else:
-                        merged, window = extend_series(envelope, delta, source, delta_from)
+                        merged, window = extend_series(
+                            envelope, delta, source, delta_from, clock=clock,
+                        )
 
                 if not merged and existing_bars:
                     # A full re-fetch that answered empty (an upstream 500
@@ -694,7 +719,7 @@ class _SeriesCacheCore:
 
                 stored = await self._store_fill(
                     cache_key, symbol, interval, is_index, merged, source, truncated,
-                    phase=phase, clock=clock, base_ttl=get_ohlcv_ttl(interval),
+                    phase=phase, base_ttl=get_ohlcv_ttl(interval),
                     pin=pin, publisher=publisher, revision=revision, rebuilt=rebuilt,
                     window=window,
                 )

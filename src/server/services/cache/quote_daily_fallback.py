@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from market_protocol import InstrumentRef, to_legacy_api
 from market_protocol.calendars import get_calendar
-from market_protocol.enums import AssetClass
+from market_protocol.enums import PRE_OPEN_PHASES, AssetClass, MarketPhase
 from src.data_client.instrument_clock import clock_for_ref
 from src.data_client.normalize import change_from
 from src.server.services.cache.daily_cache_service import DailyCacheService
@@ -34,15 +34,16 @@ _CONCURRENCY = 8
 def _print_time_ms(ref: InstrumentRef, bar_ms: int, now: Optional[datetime] = None) -> int:
     """When the daily bar stamped *bar_ms* last printed: its session's close.
 
-    A daily bar is stamped at its session's start (venue midnight), while a
-    quote's ``as_of`` is measured against the venue's last close, so the raw
-    stamp reads a settled close as hours stale. Capped at now, since a
-    forming session's close is still ahead; *bar_ms* stands when the calendar
-    names no session for that date.
+    A daily bar is stamped at its session's start (venue midnight, or a US
+    session's overnight open the evening before), while a quote's ``as_of``
+    is measured against the venue's last close, so the raw stamp reads a
+    settled close as hours stale. Capped at now, since a forming session's
+    close is still ahead; *bar_ms* stands when the calendar names no session
+    for that date.
     """
     try:
         cal = get_calendar(ref.calendar_id)
-        day = datetime.fromtimestamp(bar_ms / 1000, tz=timezone.utc).astimezone(cal.tz).date()
+        day = cal.trade_date_of(bar_ms)
         close_ms = cal.session_close_ms(day)
     except Exception:
         return bar_ms
@@ -52,13 +53,36 @@ def _print_time_ms(ref: InstrumentRef, bar_ms: int, now: Optional[datetime] = No
     return min(close_ms, now_ms)
 
 
-async def daily_fallback_snapshot(ref: InstrumentRef, user_id: Optional[str]) -> Optional[dict]:
-    """A closing quote from the last two daily bars; None when there are none.
+def _settled_bars(ref: InstrumentRef, bars: List[dict], now: datetime) -> List[dict]:
+    """*bars* without the forming bar of a trade date that has not opened yet.
+
+    From the overnight open until the regular open the series may hold the
+    new trade date's bar, built from thin night and pre-market prints: no
+    close to serve as settled.
+    """
+    try:
+        clock = clock_for_ref(ref)
+        if clock.phase(now) not in PRE_OPEN_PHASES:
+            return bars
+        today = clock.trading_date_of(int(now.timestamp() * 1000))
+        tail = bars[-1].get("time")
+        if isinstance(tail, (int, float)) and tail > 0 and clock.trading_date_of(int(tail)) == today:
+            return bars[:-1]
+    except Exception:
+        pass
+    return bars
+
+
+async def daily_fallback_snapshot(
+    ref: InstrumentRef, user_id: Optional[str], now: Optional[datetime] = None,
+) -> Optional[dict]:
+    """A closing quote from the last two settled daily bars; None when there are none.
 
     Reads the window-less live series, the one the chart reads too, and takes
     its tail. A dated window ending today would land on that same live key
     and leave only the window's bars there for every later chart read.
     """
+    now = now or datetime.now(timezone.utc)
     symbol = to_legacy_api(ref)
     try:
         result = await DailyCacheService.get_instance().get_stock_daily(
@@ -68,6 +92,8 @@ async def daily_fallback_snapshot(ref: InstrumentRef, user_id: Optional[str]) ->
         logger.info("snapshot.daily_fallback.failed | symbol=%s error=%s", symbol, exc)
         return None
     bars = [b for b in (result.data or []) if b.get("close") is not None] if not result.error else []
+    if bars:
+        bars = _settled_bars(ref, bars, now)
     if not bars:
         return None
     last = bars[-1]
@@ -76,7 +102,7 @@ async def daily_fallback_snapshot(ref: InstrumentRef, user_id: Optional[str]) ->
     change, change_percent = change_from(price, prev_close, ndigits=4)
     as_of = last.get("time")
     if isinstance(as_of, (int, float)) and as_of > 0:
-        as_of = _print_time_ms(ref, int(as_of))
+        as_of = _print_time_ms(ref, int(as_of), now)
     return {
         "symbol": symbol,
         "price": price,
@@ -104,9 +130,10 @@ async def fill_from_daily(
     user_id: Optional[str],
 ) -> List[Tuple[InstrumentRef, Dict[str, Any]]]:
     """Append a daily-bar quote for every requested stock the snapshot chain
-    dropped, but only while that instrument's venue is closed.
+    dropped, but only while no print is due on that instrument's venue.
 
-    A last close is a truthful quote for a closed market; during the session
+    A last close is a truthful quote for a closed market, and overnight for a
+    listing that has not traded since the close; during the day's sessions
     it would dress a snapshot outage up as a live price and flag an open
     market as closed, so a US name with no row stays without one until the
     chain recovers. Served rows are never dropped or replaced. Indexes are
@@ -118,7 +145,9 @@ async def fill_from_daily(
         if ref.instrument_key in served or ref.asset_class is AssetClass.INDEX:
             continue
         try:
-            if clock_for_ref(ref).is_closed():
+            clock = clock_for_ref(ref)
+            # Overnight no print is due either: many listings never trade then.
+            if clock.is_closed() or clock.phase(datetime.now(timezone.utc)) is MarketPhase.OVERNIGHT:
                 eligible.append(ref)
         except Exception:
             continue

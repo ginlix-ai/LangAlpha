@@ -260,7 +260,9 @@ class TestDeltaSpliceDiscontinuity:
         from src.server.services.cache.daily_cache_service import DailyCacheService
 
         only = [_bar(_DAYS[0], 100.0)]
-        assert DailyCacheService._delta_from(only, _DAYS[0], None) == "2026-06-22"
+        from src.data_client.instrument_clock import clock_for
+
+        assert DailyCacheService._delta_from(only, _DAYS[0], clock_for("AAPL", False)) == "2026-06-22"
 
     @pytest.mark.asyncio
     async def test_a_full_refill_that_moves_final_history_bumps_the_stored_revision(
@@ -307,6 +309,20 @@ class _ClosedClock:
     def seconds_until_next_open(self, now=None):
         return 50_000
 
+    def phase_reading(self, phase):
+        return phase
+
+    # Trade dates are the venue calendar's whatever a clock reads.
+    def trading_date_of(self, ms):
+        from src.data_client.instrument_clock import clock_for
+
+        return clock_for("AAPL", False).trading_date_of(ms)
+
+    def trading_day_start_ms(self, day):
+        from src.data_client.instrument_clock import clock_for
+
+        return clock_for("AAPL", False).trading_day_start_ms(day)
+
 
 class TestTruncatedClosedSeries:
     @pytest.mark.asyncio
@@ -327,6 +343,7 @@ class TestTruncatedClosedSeries:
         svc, cache = _daily_svc
         clock = _ClosedClock()
         monkeypatch.setattr(mod, "clock_for", lambda *a, **k: clock)
+        monkeypatch.setattr(mod, "series_clock", lambda *a, **k: clock)
         key = "ohlcv:600519.XSHG:ohlcv-1d"
         held = [_bar(t, 100.0 + i) for i, t in enumerate(_DAYS) if i != 2]
         env = _build_envelope(
@@ -888,3 +905,182 @@ class TestFallbackFilledSeries:
         assert await svc._basis_transition(
             "600519.SS", "1day", False, "fmp", ref,
         ) == (1, False)
+
+
+# ── The US overnight session ───────────────────────────────────────────────
+#
+# From the session of 2026-12-07 US equities trade 21:00 to 04:00 New York.
+# A series from a publisher whose bars carry it stays open (re-polled at the
+# soft TTL, as in extended hours); one whose bars stop at the regular session
+# settles and waits for the regular open, as an index does.
+
+_MON_NIGHT = dt.datetime(2026, 12, 7, 22, 0, tzinfo=dt.timezone(dt.timedelta(hours=-5)))
+
+
+class _NightDatetime(dt.datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return _MON_NIGHT if tz is None else _MON_NIGHT.astimezone(tz)
+
+
+@pytest.fixture
+def _intraday_night(monkeypatch):
+    from src.data_client import instrument_clock as ic
+    from src.server.services.cache import _ohlcv_envelope as env_mod
+    from src.server.services.cache import intraday_cache_service as ics
+
+    for module in (ic, env_mod, mod):
+        monkeypatch.setattr(module, "datetime", _NightDatetime)
+    ics.IntradayCacheService._instance = None
+    svc = ics.IntradayCacheService.get_instance()
+    cache = _FakeCache()
+    monkeypatch.setattr(ics, "get_cache_client", lambda: cache)
+
+    class _StubProvider:
+        @staticmethod
+        def source_names_for(symbol, capability, **_kw):
+            return []
+
+    async def _provider():
+        return _StubProvider()
+
+    monkeypatch.setattr(ics, "get_market_data_provider", _provider)
+    yield svc, cache
+    ics.IntradayCacheService._instance = None
+
+
+def _night_bars():
+    close = int(dt.datetime(2026, 12, 7, 15, 59, tzinfo=dt.timezone(dt.timedelta(hours=-5))).timestamp() * 1000)
+    return [_bar(close - 60_000, 100.0), _bar(close, 101.0)]
+
+
+class TestOvernightSeries:
+    @pytest.mark.asyncio
+    async def test_an_extended_hours_series_stays_open_overnight(self, _intraday_night):
+        from src.data_client.instrument_clock import clock_for
+        from src.server.services.cache._ohlcv_envelope import _needs_refresh, _parse_envelope
+
+        svc, cache = _intraday_night
+        clock = clock_for("AAPL", False)
+        env = await svc._store_fill(
+            "k", "AAPL", "1min", False, _night_bars(), "langalpha-data", False,
+            phase=clock.market_phase(), base_ttl=90,
+        )
+        assert (env["market_phase"], env["complete"], cache.ttls["k"]) == ("overnight", False, 90)
+        assert env["header"]["latest_trading_date"] == "2026-12-08"
+        parsed = _parse_envelope(env)
+        parsed["fetched_at"] -= 60  # past the soft TTL: a delta refresh is due
+        assert _needs_refresh(parsed, 90, interval="1min", symbol="AAPL", clock=clock) is True
+        parsed["fetched_at"] += 50
+        assert _needs_refresh(parsed, 90, interval="1min", symbol="AAPL", clock=clock) is False
+
+    @pytest.mark.asyncio
+    async def test_a_regular_only_series_settles_until_the_regular_open(self, _intraday_night):
+        from src.data_client.instrument_clock import clock_for
+        from src.server.services.cache._ohlcv_envelope import _needs_refresh, _parse_envelope
+        from src.server.services.cache.intraday_cache_service import _should_discard_envelope
+
+        svc, cache = _intraday_night
+        clock = clock_for("AAPL", False)
+        env = await svc._store_fill(
+            "k", "AAPL", "1min", False, _night_bars(), "fmp", False,
+            phase=clock.market_phase(), base_ttl=90,
+        )
+        assert (env["market_phase"], env["complete"]) == ("closed", True)
+        assert cache.ttls["k"] == int(11.5 * 3600)  # Tuesday's 09:30
+        parsed = _parse_envelope(env)
+        parsed["fetched_at"] -= 3600
+        read_clock = await svc._series_clock("AAPL", "1min", False, "fmp")
+        assert _needs_refresh(parsed, 90, interval="1min", symbol="AAPL", clock=read_clock) is False
+        assert _should_discard_envelope(parsed, interval="1min", clock=read_clock) is False
+        # Read on the listing's own clock it would refetch on every read.
+        assert _needs_refresh(parsed, 90, interval="1min", symbol="AAPL", clock=clock) is True
+
+    @pytest.mark.parametrize("head, complete", [
+        # A stand-in for a head that serves extended hours: the series stays
+        # open, so the retry that hands it back to the head still runs.
+        ("langalpha-data", False),
+        # The publisher heads the chain, or the head stops at the close too.
+        ("fmp", True),
+        ("yfinance", True),
+    ])
+    @pytest.mark.asyncio
+    async def test_a_regular_only_stand_in_keeps_the_listing_clock(self, _intraday_night, monkeypatch, head, complete):
+        from src.data_client.instrument_clock import clock_for
+
+        svc, cache = _intraday_night
+
+        class _Chain:
+            @staticmethod
+            def source_names_for(symbol, capability, **_kw):
+                return [head, "fmp"]
+
+        async def _provider():
+            return _Chain()
+
+        monkeypatch.setattr(svc, "_provider", _provider)
+        clock = clock_for("AAPL", False)
+        env = await svc._store_fill(
+            "k", "AAPL", "1min", False, _night_bars(), "fmp", False,
+            phase=clock.market_phase(), base_ttl=90,
+        )
+        assert env["complete"] is complete
+        judged = await svc._series_clock("AAPL", "1min", False, "fmp")
+        assert judged.regular_only is complete
+
+    @pytest.mark.asyncio
+    async def test_a_series_refilled_under_the_lock_is_judged_on_its_own_publishers_clock(
+        self, _intraday_night, monkeypatch,
+    ):
+        from src.server.services.cache import intraday_cache_service as ics
+
+        svc, _ = _intraday_night
+        stale = {"bars": _night_bars(), "header": {"publisher": "langalpha-data"}, "fetched_at": 0}
+        fresh = {"bars": _night_bars(), "header": {"publisher": "fmp"}, "fetched_at": 0, "complete": True}
+        reads = iter([("k", stale), ("k", fresh)])
+
+        async def _find_cached(*_a, **_kw):
+            return next(reads)
+
+        async def _no_fetch(*_a, **_kw):
+            raise AssertionError("the refilled series should be served")
+
+        monkeypatch.setattr(svc, "_find_cached", _find_cached)
+        monkeypatch.setattr(svc, "_fetch_and_store", _no_fetch)
+        monkeypatch.setattr(ics, "window_covers", lambda *_a, **_kw: True)
+        # The stale series is due a refetch; the refilled one is settled only
+        # on a regular-only clock, which is what its publisher reads on.
+        monkeypatch.setattr(
+            ics, "_should_discard_envelope",
+            lambda envelope, *, clock, **_kw: envelope is stale or not clock.regular_only,
+        )
+        result = await svc.get_stock_intraday("AAPL", "1min", live=True)
+        assert (result.cached, result.header["publisher"]) == (True, "fmp")
+
+
+    @pytest.mark.asyncio
+    async def test_an_index_is_not_polled_overnight(self, _intraday_night):
+        from src.data_client.instrument_clock import clock_for
+
+        svc, cache = _intraday_night
+        clock = clock_for("GSPC", True)
+        env = await svc._store_fill(
+            "k", "GSPC", "1min", True, _night_bars(), "langalpha-data", False,
+            phase=clock.market_phase(), base_ttl=90,
+        )
+        assert (env["market_phase"], env["complete"], cache.ttls["k"]) == ("closed", True, int(11.5 * 3600))
+
+    @pytest.mark.asyncio
+    async def test_daily_keeps_the_listing_clock(self, _daily_svc):
+        svc, _ = _daily_svc
+        clock = await svc._series_clock("AAPL", "1day", False, "fmp")
+        assert clock.regular_only is False
+
+    def test_the_delta_starts_at_the_last_bars_trading_date(self):
+        from src.data_client.instrument_clock import clock_for
+        from src.server.services.cache.intraday_cache_service import IntradayCacheService
+
+        et = dt.timezone(dt.timedelta(hours=-5))
+        night = [_bar(int(dt.datetime(2026, 12, 7, 22, m, tzinfo=et).timestamp() * 1000), 1.0) for m in (0, 1)]
+        start = IntradayCacheService._delta_from(night, night[-1]["time"], clock_for("AAPL", False))
+        assert start == "2026-12-08"

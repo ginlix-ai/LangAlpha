@@ -328,6 +328,7 @@ def _fetch_single_snapshot(sym: str) -> dict[str, Any] | None:
             "market_status": None,
             "early_trading_change_percent": None,
             "late_trading_change_percent": None,
+            "overnight_trading_change_percent": None,
             # regularMarketTime: the regular session's last print, which
             # stands through the extended hours that follow.
             "as_of": printed,
@@ -421,20 +422,9 @@ class YFinanceDataSource:
         self,
         user_id: str | None = None,
     ) -> dict[str, Any]:
-        from src.packs.finance.market_hours import current_market_phase
+        from src.packs.finance.market_hours import us_market_status
 
-        phase = current_market_phase()
-        return {
-            "market": (
-                "open"
-                if phase == "open"
-                else ("extended-hours" if phase in ("pre", "post") else "closed")
-            ),
-            "afterHours": phase == "post",
-            "earlyHours": phase == "pre",
-            "serverTime": datetime.now(_ET).isoformat(),
-            "exchanges": None,
-        }
+        return us_market_status()
 
     async def close(self) -> None:
         pass
