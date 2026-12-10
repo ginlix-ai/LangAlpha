@@ -1,4 +1,4 @@
-"""``python3 -I <internal src>/toolset_runtime converge|status``: see ``cli``."""
+"""``python3 -IS <internal src>/toolset_runtime converge|status``: see ``cli``."""
 
 import importlib
 import sys

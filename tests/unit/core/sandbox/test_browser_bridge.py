@@ -719,7 +719,7 @@ def test_the_uploaded_wrapper_runs_the_uploaded_runtime(tmp_path):
     for local, rel, mode in _internal_package_uploads(_SANDBOX_SRC, provider_class("docker")):
         target = src / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(local.read_bytes())
+        target.write_bytes(local if isinstance(local, bytes) else local.read_bytes())
         if mode is not None:
             target.chmod(mode)
     shipped = src / "la" / "bin" / "agent-browser"
@@ -1791,8 +1791,10 @@ def test_dockerfile_installs_the_toolset_as_the_recipe_does():
     copied = sorted(path.name for source in sources for path in _ROOT.glob(source))
     assert copied == list(step.files)
     assert {(_ROOT / source).parent for source in sources} == {step.source}
-    (command,) = run.commands
-    assert f"\nRUN {command}\n" in _DOCKERFILE
+    # The file's own units, strictly: the Docker image installs no part's wheels,
+    # which a Docker computer gets at its first converge.
+    assert f"\nRUN {run.commands[0]}\n" in _DOCKERFILE
+    assert run.commands[0].endswith(" converge --strict")
     # The browser's pins live in the table now, not beside the Dockerfile.
     assert "AGENT_BROWSER" not in _DOCKERFILE
     assert "chrome_for_testing/policies" not in _DOCKERFILE
@@ -1807,7 +1809,7 @@ def test_the_toolset_step_carries_a_runtime_that_runs(tmp_path):
     for name in step.files:
         shutil.copy2(step.source / name, folder / name)
     result = subprocess.run(
-        [sys.executable, "-I", str(folder), "status", "--root", str(tmp_path / "root")],
+        [sys.executable, "-IS", str(folder), "status", "--root", str(tmp_path / "root")],
         capture_output=True,
         text=True,
         timeout=30,
@@ -1816,7 +1818,7 @@ def test_the_toolset_step_carries_a_runtime_that_runs(tmp_path):
     status = json.loads(result.stdout.strip().splitlines()[-1])
     assert status["target"] == toolset_units.version()
     assert "units.json" in step.files
-    assert run.commands[0].split()[:3] == ["python3", "-I", step.dest]
+    assert run.commands[0].split()[:3] == ["python3", "-IS", step.dest]
 
 
 @pytest.mark.parametrize("kind", ["docker", "ssh"])

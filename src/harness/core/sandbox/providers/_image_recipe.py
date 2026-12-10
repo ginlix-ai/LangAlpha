@@ -9,7 +9,7 @@ hand.
 
 from __future__ import annotations
 
-import functools
+import base64
 import hashlib
 import json
 import re
@@ -29,8 +29,8 @@ from harness.core.sandbox._defaults import (
     SANDBOX_PLAYWRIGHT_VERSION,
     sandbox_thread_env,
 )
+from harness.core.sandbox import toolset_table
 from harness.core.sandbox._shared import TOOLSET_SOURCE_DIR, package_files
-from harness.core.sandbox.toolset_runtime import units as toolset_units
 
 if TYPE_CHECKING:
     from harness.config.core import CoreConfig
@@ -40,6 +40,8 @@ BASE_IMAGE = "ubuntu:24.04"
 # The runtime that installed the image's toolset stays in the image, beside the
 # root it installed into (the runtime's default, /opt/langalpha/toolset).
 _TOOLSET_RUNTIME_DIR = "/opt/langalpha/toolset_runtime"
+# The table with the parts' wheels, beside the runtime's own file.
+_PARTS_TABLE = "/opt/langalpha/toolset_parts.json"
 #: ``<revision>-<version>``: the table's revision and the start of its version.
 _TOOLSET_TAG = re.compile(r"([0-9]+)-[0-9a-f]{8}")
 
@@ -159,12 +161,11 @@ def _tag_revision(tag: str) -> int | None:
     return int(found.group(1)) if found else None
 
 
-@functools.cache
 def toolset_tag() -> str:
-    """The part of an image name that a change to ``units.json`` moves: its
-    revision, which the sibling fallback compares, and its version."""
-    table = toolset_units.load()
-    return f"{table.revision}-{toolset_units.version(table)[:8]}"
+    """The part of an image name that a change to the toolset's table moves:
+    its revision, which the sibling fallback compares, and its version."""
+    table = toolset_table.table()
+    return f"{table.revision}-{table.version[:8]}"
 
 
 def image_name(family: str) -> ImageName:
@@ -172,18 +173,32 @@ def image_name(family: str) -> ImageName:
     return ImageName(family, toolset_tag())
 
 
-@functools.cache
 def toolset_steps() -> tuple[Step, ...]:
-    """Install ``units.json`` at build with the runtime a running computer
-    converges by, so a new computer starts current.
+    """Install the toolset's table at build with the runtime a running
+    computer converges by, so a new computer starts current.
 
-    It copies what the internal-package upload ships of the runtime, so the
-    image runs the same code a converge later does.
+    It copies the runtime's files from the checkout, which are what the
+    internal-package upload ships, so the image runs the same code a converge
+    later does, and installs the file's own units strictly, so a unit of the
+    base that fails fails the build. Where the parts give wheels, the table
+    root's package ships is written beside it and converged without
+    ``--strict``, at the file's revision, so a part's pin that fails leaves
+    the image without that wheel and the computer's own converge retries it.
     """
+    from harness.agent.parts import sandbox_wheels
+
     files = tuple(path.name for path in package_files(TOOLSET_SOURCE_DIR))
+    converge = f"python3 -IS {_TOOLSET_RUNTIME_DIR} converge"
+    parts: tuple[str, ...] = ()
+    if sandbox_wheels():
+        table = dict(toolset_table.package())[toolset_table.TABLE_FILE]
+        parts = (
+            f"echo {base64.b64encode(table).decode('ascii')} | base64 -d > {_PARTS_TABLE}",
+            f"{converge} --units {_PARTS_TABLE}",
+        )
     return (
         Copy(TOOLSET_SOURCE_DIR, files, _TOOLSET_RUNTIME_DIR),
-        Run((f"python3 -I {_TOOLSET_RUNTIME_DIR} converge --strict",)),
+        Run((f"{converge} --strict", *parts)),
     )
 
 

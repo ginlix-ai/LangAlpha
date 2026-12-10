@@ -33,9 +33,9 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 from uuid import uuid4
 
-from harness.core.sandbox._shared import TOOLSET_SOURCE_DIR, package_files
+from harness.core.sandbox import toolset_table
+from harness.core.sandbox._shared import TOOLSET_SOURCE_DIR
 from harness.core.sandbox.root_package import SHIP_TIMEOUT_S, RootPackage
-from harness.core.sandbox.toolset_runtime import units
 
 logger = logging.getLogger(__name__)
 
@@ -76,10 +76,11 @@ CONVERGE_BOUND_S: Final = 2 * CONVERGE_TIMEOUT_S + SHIP_TIMEOUT_S + 60
 #: would be code they could swap before root runs it. Nothing on the machine
 #: replaces the copy it ran from, so a new copy drops the old ones, keeping
 #: two beside this server's: during a deploy the outgoing server runs its own.
+#: Its table is this server's, with the wheels of the parts it runs.
 TOOLSET: Final = RootPackage(
     TOOLSET_SOURCE_DIR,
     "/var/lib/langalpha/toolset",
-    listing=package_files,
+    files=toolset_table.package,
     keep_copies=2,
 )
 
@@ -119,11 +120,10 @@ _ELSEWHERE_RECHECK_S: Final = 60.0
 _CONVERGES: set[asyncio.Task[None]] = set()
 
 
-@functools.cache
 def target() -> str:
     """The version of the tool table this server ships, which a current
     machine answers with."""
-    return units.version(units.load())
+    return toolset_table.table().version
 
 
 @functools.cache

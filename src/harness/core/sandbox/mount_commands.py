@@ -8,6 +8,7 @@ keep apart the code copy, lock and state they run from.
 
 from __future__ import annotations
 
+import functools
 import json
 import shlex
 from collections.abc import Sequence
@@ -47,6 +48,9 @@ class MountOutcome:
 LIVEFS = RootPackage(
     Path(lifecycle.__file__).resolve().parent,
     lifecycle.Paths().private,
+    # Read once: the files are this process's own, which a deploy replaces
+    # with the process.
+    files=functools.cache(lambda: tuple(lifecycle.package_files())),
     name=protocol.PACKAGE_NAME,
 )
 

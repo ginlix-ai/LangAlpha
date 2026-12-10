@@ -326,6 +326,37 @@ class WebTools:
     default_engine: Callable[..., str]
 
 
+@dataclass(frozen=True)
+class WheelRelease:
+    """One platform's wheel: the https address it downloads from, its
+    SHA-256, which the computer checks it against, and its size in bytes,
+    which caps the download where given."""
+
+    url: str
+    sha256: str
+    size: int | None = None
+
+
+@dataclass(frozen=True)
+class SandboxWheel:
+    """A Python wheel a part puts on every computer the toolset serves.
+
+    ``name`` is its unit's name in the toolset table and its folder on the
+    computer: lowercase letters, digits and hyphens, the distribution's own
+    name where it fits, and not ``converging``, a file of the runtime's own.
+    ``linux_x64`` and ``linux_arm64`` are its releases for the two platforms
+    the images run, each https and built for the image's Python (3.12); a
+    pure-Python wheel is the same release on both. A wheel with a module
+    named as one of the standard library's, or as site's ``sitecustomize``
+    or ``usercustomize``, fails to install.
+    """
+
+    name: str
+    version: str
+    linux_x64: WheelRelease
+    linux_arm64: WheelRelease
+
+
 @dataclass(frozen=True, kw_only=True)
 class AgentPart:
     """One product area's additions, named after the area.
@@ -509,6 +540,20 @@ class AgentPart:
     a computer's environment is built, since a value may change while the
     process runs, and returns the same names every time. A name another part
     already settles is refused.
+
+    ``sandbox_wheels`` returns the Python wheels the part puts on every
+    computer the server converges (a Docker, Daytona or E2B one; not an SSH
+    or local machine). It is read once, when the parts are installed, so it
+    returns plain data. Each becomes a unit of the toolset's table
+    (``core/sandbox/toolset_runtime/``), after the table's own units, so a
+    new Daytona or E2B image installs it at build (one that fails there is
+    left to the computer), any other computer at its next converge, and a
+    wheel the part stops giving is taken off. A wheel's
+    folder comes first on the image Python's path, ahead of any copy the
+    image has. Its dependencies are not resolved: the part names every wheel
+    its library needs that the image lacks. The table's revision stays the
+    base's, and only its version moves, so no set of parts is ever newer
+    than another. A name the table or another part already has is refused.
     """
 
     name: str
@@ -540,6 +585,7 @@ class AgentPart:
     bundles: Callable[[], Sequence[str]] | None = None
     features: Callable[[], Sequence[PlacedFeature]] | None = None
     sandbox_env: Callable[[], Mapping[str, str | None]] | None = None
+    sandbox_wheels: Callable[[], Sequence[SandboxWheel]] | None = None
 
 
 V = TypeVar("V")
@@ -666,6 +712,7 @@ def _put_together() -> None:
     from harness.agent.subagents.compiler import server_classes
     from harness.agent.subagents.tool_sets import tool_word_sets
     from harness.agent.tools.command_handoff import job_outbox_takers
+    from harness.core.sandbox.toolset_table import table as toolset_table
     from src.config.features import feature_catalog
 
     tool_word_sets()
@@ -682,6 +729,8 @@ def _put_together() -> None:
     turn_keys()
     feature_catalog()
     sandbox_env()
+    # The parts' wheels, as the toolset's table checks them against its own.
+    toolset_table()
     # A loader of its own: the shared one fixes its session date when first
     # made, which is the first turn's to set.
     PromptLoader().env
@@ -754,6 +803,33 @@ def sandbox_env() -> dict[str, str | None]:
             for part in _installed
             if part.sandbox_env is not None
         ),
+    )
+
+
+def sandbox_wheels() -> dict[str, SandboxWheel]:
+    """The wheels the installed parts put on every computer, by name."""
+    return dict(_wheels_of(_installed))
+
+
+@lru_cache(maxsize=8)
+def _wheels_of(parts: tuple[AgentPart, ...]) -> Mapping[str, SandboxWheel]:
+    """Each part is asked once, so the table and every version taken from it
+    stay put while the process runs."""
+
+    def named(part: AgentPart) -> dict[str, SandboxWheel]:
+        assert part.sandbox_wheels is not None
+        wheels: dict[str, SandboxWheel] = {}
+        for wheel in part.sandbox_wheels():
+            if wheel.name in wheels:
+                raise ValueError(
+                    f"the {part.name!r} agent part gives the sandbox wheel {wheel.name!r} twice"
+                )
+            wheels[wheel.name] = wheel
+        return wheels
+
+    return merge_by_part(
+        "sandbox wheel",
+        ((part.name, named(part)) for part in parts if part.sandbox_wheels is not None),
     )
 
 

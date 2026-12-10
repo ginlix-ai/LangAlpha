@@ -6,8 +6,10 @@ agent adds pages to and the user reads. It shows each place a pack reaches:
 - `pack.py`: the pack, with its routes, what it keeps of a user and its file
   in the profile folder.
 - `agent.py`: the tool, a line of prompt guidance in a slot
-  (`prompts/slots/`), the agent's focus, the plugin bundle it ships, and the
-  outbox records it takes.
+  (`prompts/slots/`), the agent's focus, the plugin bundle it ships, the
+  outbox records it takes, and a Python wheel the skill normalizes addresses
+  with (`rfc3986`, pinned with its digest), which every Docker, Daytona and
+  E2B computer installs through the toolset.
 - `plugins/example_reading/`: that bundle, a skill. A bundle in a pack's own
   `plugins/` folder is the pack's, and the pack's agent part names it.
 - `reading_list.py`: rows in the server's LangGraph store, so the pack needs
