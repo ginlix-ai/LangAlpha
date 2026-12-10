@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from . import care, desktop_host, hold, launch
-from .devtools import DevTools, DevToolsError, in_page, page_id
+from .devtools import DevTools, DevToolsError, in_page, page_id, page_session
 from .host import Host
 from .protocol import locked, state_file, valid_tab, write_state
 
@@ -409,6 +409,32 @@ def close_tab(address: str, target: str) -> bool:
     last, whose close would end the browser, which is the menu's Close."""
     open_pages = pages(address)
     return open_pages is not None and target in open_pages and len(open_pages) > 1 and close(address, target)
+
+
+def go(address: str, target: str, action: str, url: str, timeout: float) -> bool:
+    """Take *target*, the tab the person sees, to *url*, back, forward or to
+    itself again, answering once Chrome commits to the page rather than once
+    it has loaded, which the engine's own command waits for: the page draws as
+    it loads, and a slow one would show the toolbar loading all along. False
+    where Chrome says it could not go, or there is no page that way. Raises as
+    ``DevTools`` does, a timeout included."""
+    with page_session(address, target, timeout) as call:
+        if action == "open":
+            return not call("Page.navigate", {"url": url}).get("errorText")
+        if action == "reload":
+            call("Page.reload")
+            return True
+        history = call("Page.getNavigationHistory")
+        try:
+            index = int(history["currentIndex"]) + (1 if action == "forward" else -1)
+            entries = history["entries"]
+            entry = entries[index]["id"] if 0 <= index < len(entries) else None
+        except (KeyError, TypeError, ValueError, IndexError) as e:
+            raise DevToolsError("no history on the page") from e
+        if entry is None:
+            return False
+        call("Page.navigateToHistoryEntry", {"entryId": entry})
+        return True
 
 
 @dataclass(frozen=True)

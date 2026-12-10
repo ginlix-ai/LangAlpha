@@ -3766,8 +3766,13 @@ def chrome_tabs(engine_runs, monkeypatch):
             chrome["shown"] = next(t for t in open_pages if t != target)
         return True
 
+    def go(address, target, action, url, timeout):
+        asked.append(("go", target, action, url))
+        return True
+
     monkeypatch.setattr(tabs, "show", show)
     monkeypatch.setattr(tabs, "close", close)
+    monkeypatch.setattr(tabs, "go", go)
     monkeypatch.setattr(
         tabs, "align", lambda record, h, address, timeout, wanted=None: asked.append(("align", address)) or tabs.Aligned(wanted or chrome["shown"])
     )
@@ -3855,7 +3860,77 @@ def test_a_page_is_read_over_the_browser_s_own_address(monkeypatch):
 def test_back_anywhere_else_goes_back_in_the_tab(chrome_tabs, engine_runs):
     chrome_tabs.monkeypatch.setattr(tabs, "opener_to_return_to", lambda address, target, pages: None)
     assert machine.navigate("a", "back") == {"done": True}
-    assert [argv[1:] for argv, _ in engine_runs] == [["back"], ["get", "url"]]
+    assert chrome_tabs.asked == [("align", _DEVTOOLS), ("go", "R", "back", "")]
+    # The engine only reads, which sends the stream's viewers the new address.
+    assert [argv[1:] for argv, _ in engine_runs] == [["get", "url"]]
+
+
+@pytest.mark.parametrize("action", ["open", "reload", "forward"])
+def test_the_person_s_navigation_goes_to_the_tab_they_see_and_answers_once_it_commits(chrome_tabs, engine_runs, action):
+    """The engine's own command waits for the page to load, holding the toolbar
+    loading while the page already draws."""
+    assert machine.navigate("a", action, "example.com") == {"done": True}
+    url = "https://example.com" if action == "open" else ""
+    assert chrome_tabs.asked == [("align", _DEVTOOLS), ("go", "R", action, url)]
+    assert [argv[1:] for argv, _ in engine_runs] == [["get", "url"]]
+
+
+@pytest.mark.parametrize(
+    ("went", "answer", "engine"),
+    [
+        (False, {"done": False, "reason": "failed"}, []),
+        (TimeoutError(), {"done": True}, []),
+        (tabs.DevToolsError("refused"), {"done": True}, [["open", "https://example.com"]]),
+    ],
+    ids=["chrome-could-not", "slow-to-commit", "no-devtools"],
+)
+def test_a_navigation_chrome_could_not_make_fails_and_one_devtools_could_not_ask_goes_to_the_engine(
+    chrome_tabs, engine_runs, went, answer, engine
+):
+    def go(address, target, action, url, timeout):
+        if isinstance(went, BaseException):
+            raise went
+        return went
+
+    chrome_tabs.monkeypatch.setattr(tabs, "go", go)
+    assert machine.navigate("a", "open", "example.com") == answer
+    assert [argv[1:] for argv, _ in engine_runs] == engine
+
+
+@pytest.mark.parametrize(
+    ("action", "history", "calls", "went"),
+    [
+        ("open", None, [("Page.navigate", {"url": "https://example.com/"})], True),
+        ("reload", None, [("Page.reload", None)], True),
+        ("back", {"currentIndex": 1, "entries": [{"id": 7}, {"id": 8}]}, [("Page.getNavigationHistory", None), ("Page.navigateToHistoryEntry", {"entryId": 7})], True),
+        ("forward", {"currentIndex": 1, "entries": [{"id": 7}, {"id": 8}]}, [("Page.getNavigationHistory", None)], False),
+    ],
+)
+def test_a_tab_goes_where_the_person_asked_in_its_own_history(monkeypatch, action, history, calls, went):
+    made: list[tuple[str, object]] = []
+
+    @contextlib.contextmanager
+    def session(address, target, timeout):
+        assert (address, target) == (_DEVTOOLS, "T1")
+
+        def call(method, params=None):
+            made.append((method, params))
+            return history if method == "Page.getNavigationHistory" else {}
+
+        yield call
+
+    monkeypatch.setattr(tabs, "page_session", session)
+    assert tabs.go(_DEVTOOLS, "T1", action, "https://example.com/", 5) is went
+    assert made == calls
+
+
+def test_a_page_chrome_could_not_open_is_no_navigation(monkeypatch):
+    @contextlib.contextmanager
+    def session(address, target, timeout):
+        yield lambda method, params=None: {"frameId": "F", "errorText": "net::ERR_NAME_NOT_RESOLVED"}
+
+    monkeypatch.setattr(tabs, "page_session", session)
+    assert tabs.go(_DEVTOOLS, "T1", "open", "https://nowhere.invalid/", 5) is False
 
 
 def test_the_person_shows_and_closes_tabs_and_the_engine_follows(chrome_tabs, engine_runs):

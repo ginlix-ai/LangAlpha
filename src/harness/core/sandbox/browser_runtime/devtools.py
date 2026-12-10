@@ -13,6 +13,8 @@ import json
 import os
 import socket
 import struct
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 from .websocket import CLOSE, PING, PONG, TEXT, accept_key, frame, masked
@@ -149,20 +151,30 @@ class DevTools:
         return head
 
 
-def in_page(
-    address: str, target: str, method: str, timeout: float, params: dict[str, object] | None = None
-) -> dict[str, object]:
-    """*method*'s result in *target*'s page, over the browser's DevTools at
-    *address*: a session attached to the page on that one connection, which
-    ends with it. Chrome also serves each page on an address of its own, but
-    the desktop app's gate serves only the browser's, so every page read goes
-    this way. Raises as ``DevTools`` does."""
+PageCall = Callable[..., dict[str, object]]
+
+
+@contextmanager
+def page_session(address: str, target: str, timeout: float) -> Iterator[PageCall]:
+    """Calls into *target*'s page, over the browser's DevTools at *address*: a
+    session attached to the page on that one connection, which ends with it.
+    Chrome also serves each page on an address of its own, but the desktop
+    app's gate serves only the browser's, so every page call goes this way.
+    Raises as ``DevTools`` does."""
     with DevTools(address, timeout) as browser:
         attached = browser.call("Target.attachToTarget", {"targetId": target, "flatten": True})
         session = attached.get("sessionId")
         if not isinstance(session, str):
             raise DevToolsError("no session on the page")
-        return browser.call(method, params, session=session)
+        yield lambda method, params=None: browser.call(method, params, session=session)
+
+
+def in_page(
+    address: str, target: str, method: str, timeout: float, params: dict[str, object] | None = None
+) -> dict[str, object]:
+    """*method*'s result in *target*'s page (``page_session``)."""
+    with page_session(address, target, timeout) as call:
+        return call(method, params)
 
 
 def page_id(info: object) -> str | None:

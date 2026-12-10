@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import care, choices, daemon, desktop_host, everyday, fit, gate, hold, host, install, launch, proxy, relay, signin, tabs, video, xinput
+from .devtools import DevToolsError
 from .protocol import (
     FOR_PERSON_ENV,
     HOLD_ACTIONS,
@@ -49,6 +50,8 @@ _ENGINE_START_ARGS = ("tab", "list")
 _NAVIGATE_WAIT_S = 30
 # Of that, the most the engine has to move onto the tab the person sees.
 _ALIGN_WAIT_S = 5
+# And for the read that sends the stream's viewers a page's new address.
+_VIEWERS_TOLD_S = 5
 # What the engine is given to close its browser before what is left is ended.
 _CLOSE_WAIT_S = 20.0
 # How long a close waits for the agent's command still running to end, so it
@@ -203,6 +206,7 @@ def navigate(holder: str, action: str, address: str = "") -> dict[str, object]:
     person holding it. The proxy checks the address as it checks any of the
     browser's requests."""
     args = [action]
+    url: str | None = ""
     if action == "open":
         url = page_address(address)
         if url is None:
@@ -216,8 +220,8 @@ def navigate(holder: str, action: str, address: str = "") -> dict[str, object]:
             # Onto the tab the person sees, should the engine be on one Chrome
             # does not show, which would take the navigation out of sight; and
             # for Back, the engine's tab, which is the one shown where Chrome
-            # says every tab is.
-            aligned = _align(launched, seen) if back or tabs.shows_tabs_apart(launched) else None
+            # says every tab is. Which one that is, is where the navigation goes.
+            aligned = _align(launched, seen) if devtools is not None else None
             if back and (way := tabs.way_back(launched, devtools, aligned.shown if aligned else None)) is not None:
                 # The opener shown first, so Chrome picks no other tab to show;
                 # a close that fails shows the tab Back found again, for the
@@ -228,6 +232,11 @@ def navigate(holder: str, action: str, address: str = "") -> dict[str, object]:
                     tabs.show(devtools, way.here)
                 _align(launched, seen, way.opener if done else way.here)
                 return {"done": True} if done else _refused("failed")
+            here = aligned.shown if aligned else None
+            if devtools is not None and here is not None:
+                went = _go(launched, seen, devtools, here, action, url, deadline)
+                if went is not None:
+                    return {"done": True} if went else _refused("failed")
             moved = launched.run(seen.host, *args, timeout=max(deadline - time.monotonic(), 1)) is not None
             if action != "open":
                 # The engine goes back, forward or reloads by running script in the
@@ -248,6 +257,30 @@ def navigate(holder: str, action: str, address: str = "") -> dict[str, object]:
     except OSError:
         return _refused("failed")
     return {"done": True} if moved else _refused("failed")
+
+
+def _go(
+    launched: launch.Launch, seen: care.Look, devtools: str, here: str, action: str, url: str, deadline: float
+) -> bool | None:
+    """Take *here*, the tab the person sees, where they asked over DevTools
+    (``tabs.go``): whether it went, or None where DevTools could not be asked,
+    which leaves it to the engine."""
+    try:
+        went = tabs.go(devtools, here, action, url, max(deadline - time.monotonic(), 1))
+    except TimeoutError:
+        # A page slow to answer is still the page the browser is on.
+        return True
+    except (OSError, DevToolsError):
+        return None
+    if went:
+        # The engine sends its viewers the page's address only with the tab
+        # list that follows one of its commands, so the panel's address follows
+        # this one. Its answer says nothing of the navigation.
+        try:
+            launched.run(seen.host, "get", "url", timeout=min(max(deadline - time.monotonic(), 1), _VIEWERS_TOLD_S))
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return went
 
 
 def act_on_tab(holder: str, action: str, tab: str) -> dict[str, object]:
