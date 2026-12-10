@@ -260,21 +260,20 @@ def test_a_name_one_of_the_servers_parts_and_a_pack_both_declare_is_refused(
         install_agent_runtime()
 
 
-def test_one_of_the_servers_parts_and_a_running_pack_both_taking_the_outbox_are_refused(
-    monkeypatch,
+@pytest.mark.parametrize("runs", [True, False])
+def test_one_of_the_servers_parts_and_a_pack_on_disk_taking_one_outbox_kind_are_refused(
+    monkeypatch, runs
 ):
-    def take():
-        raise AssertionError("a taker is never made to check")
-
     _clashing(
         monkeypatch,
-        ServerPart(command_outbox=take),
-        ServerPart(command_outbox=take),
-        runs=True,
+        ServerPart(command_outbox=lambda: {"tide": object()}),
+        ServerPart(command_outbox=lambda: {"tide": object()}),
+        runs=runs,
     )
 
     with pytest.raises(
-        PackError, match="the part 'server.tides' and the pack 'harbour' both take a command's outbox"
+        PackError,
+        match="the part 'server.tides' and the pack 'harbour' both take the command outbox kind 'tide'",
     ):
         builtin.check_clashes()
 

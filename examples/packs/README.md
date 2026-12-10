@@ -6,7 +6,8 @@ agent adds pages to and the user reads. It shows each place a pack reaches:
 - `pack.py`: the pack, with its routes, what it keeps of a user and its file
   in the profile folder.
 - `agent.py`: the tool, a line of prompt guidance in a slot
-  (`prompts/slots/`), the agent's focus, and the plugin bundle it ships.
+  (`prompts/slots/`), the agent's focus, the plugin bundle it ships, and the
+  outbox records it takes.
 - `plugins/example_reading/`: that bundle, a skill. A bundle in a pack's own
   `plugins/` folder is the pack's, and the pack's agent part names it.
 - `reading_list.py`: rows in the server's LangGraph store, so the pack needs
@@ -16,6 +17,14 @@ agent adds pages to and the user reads. It shows each place a pack reaches:
   `example.reading_list_changed`.
 - `routes.py`: the list's routes. An add past the list's limit is refused
   with the pack's own code, `example.list_full`.
+- `found_pages.py`: a kind of record a job's code publishes to its outbox,
+  `example_page`, a page a script found for the list
+  (`job_outbox.publish("example_page", {...})`). The agent part's
+  `job_outbox` maps the kind to what reads the records back after the call's
+  result, and the server part's `command_outbox` to what puts them in the
+  report of a command that ran past its call (a `StagedReport`, since it
+  stores nothing). The base hands the pack the records of its kind alone,
+  beside finance's chart layers or any other pack's kinds.
 - `credential.py`: a credential kind, `example_reader`, which an operator's
   built-in MCP server names in its `auth` to have the egress relay send each
   user's own token on every call. It lends a token for listing the server's

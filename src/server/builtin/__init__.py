@@ -101,7 +101,9 @@ def check_clashes() -> None:
     base chain's, and only a pack's are held to a chain of their own. The
     credential kinds, argument sources, audience sources and caller values
     are read here as well, so a word two parts declare stops the process
-    before its MCP config names one."""
+    before its MCP config names one, and so are the command outbox kinds the
+    running packs take."""
+    from src.server.services.commands import outbox
     from src.server.services.egress import builtin_parts
 
     for part in BUILTIN:
@@ -116,3 +118,4 @@ def check_clashes() -> None:
     builtin_parts.source_registry()
     builtin_parts.audience_registry()
     builtin_parts.value_registry()
+    outbox.kind_takers()

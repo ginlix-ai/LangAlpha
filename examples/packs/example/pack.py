@@ -15,6 +15,7 @@ if TYPE_CHECKING:
         CallerValue,
         CredentialKind,
     )
+    from src.server.pack_api.commands import CommandOutboxTaker
     from src.server.pack_api.user_data import UserData
 
 
@@ -48,6 +49,12 @@ def _audience_sources() -> Mapping[str, AudienceSource]:
     return {"example_roles": ROLES}
 
 
+def _command_outbox() -> Mapping[str, CommandOutboxTaker]:
+    from src.packs.example.found_pages import KIND, FoundPagesOutbox
+
+    return {KIND: FoundPagesOutbox()}
+
+
 def _caller_values() -> Mapping[str, CallerValue]:
     from src.packs.example.caller import TENANT_NAME
 
@@ -64,6 +71,9 @@ PACK = Pack(
         argument_sources=_argument_sources,
         audience_sources=_audience_sources,
         caller_values=_caller_values,
+        # The pages a handed-off command's job found, for its report; the
+        # agent part reads them back for a call that saw its job end.
+        command_outbox=_command_outbox,
         # ``user_data.READING_LIST_FILE``, spelled out so the pack loads
         # without it.
         profile_files=("reading_list.json",),

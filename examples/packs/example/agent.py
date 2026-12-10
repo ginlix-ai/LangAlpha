@@ -1,5 +1,5 @@
-"""What the sample adds to an agent: its tool, a routing line, a focus and a
-skill."""
+"""What the sample adds to an agent: its tool, a routing line, a focus, a
+skill, and the pages a job's code found."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from harness.agent.parts import AgentPart, PromptBuild, ToolBuild, ToolSet
+from harness.agent.parts import AgentPart, JobOutbox, PromptBuild, ToolBuild, ToolSet
 
 _PROMPTS = Path(__file__).parent / "prompts"
 
@@ -52,6 +52,13 @@ def _bundles() -> tuple[str, ...]:
     return ("example-reading",)
 
 
+def _job_outbox() -> Mapping[str, JobOutbox]:
+    """The pages a job's code found, read back after the call's result."""
+    from src.packs.example.found_pages import KIND, read_pages
+
+    return {KIND: read_pages}
+
+
 AGENT = AgentPart(
     name="example",
     tool_sets=_tool_sets,
@@ -60,4 +67,5 @@ AGENT = AgentPart(
     prompt_templates=_prompt_templates,
     prompt_sources=_prompt_sources,
     bundles=_bundles,
+    job_outbox=_job_outbox,
 )

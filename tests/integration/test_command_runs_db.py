@@ -699,14 +699,16 @@ async def test_a_command_notice_a_week_old_is_closed(thread, test_db_pool):
 
 
 def _layer_outbox(workspace_id: str, layer_id: str = "orb"):
-    """A command's staged chart layer, as finance's outbox taker hands it over."""
+    """A command's staged chart layer, as finance's outbox taker hands it over
+    and the stage joins it: the one part, whose entries the caption draws."""
     from src.packs.finance.command_outbox import StagedLayers
     from src.server.models.chart_layer import ChartRef, CommandOutbox
+    from src.server.services.commands.outbox import JoinedOutbox
     from src.tools.chart_annotation.layers import Staged
 
     ref = ChartRef.of(workspace_id, "SPY", "5min").layer(layer_id)
     body = {"version": 1, "id": layer_id, "title": "Opening range", "symbol": "SPY", "timeframe": "5min"}
-    return StagedLayers(
+    staged = StagedLayers(
         Staged(),
         CommandOutbox(
             rows=[(ref, body)],
@@ -715,6 +717,7 @@ def _layer_outbox(workspace_id: str, layer_id: str = "orb"):
             unsaved_report=f"Chart layer {layer_id!r} NOT published",
         ),
     )
+    return JoinedOutbox((staged,), caption=staged)
 
 
 async def _layer_ids(pool, workspace_id: str) -> list[str]:
@@ -734,7 +737,7 @@ async def test_a_commands_layers_are_stored_once_by_the_finalize_that_ends_it(th
 
     ended = await _end(command_id, QUIET, outbox=outbox)
     assert ended["outbox_report"] == "Published chart layer orb"
-    assert ended["outbox_layers"] == list(outbox.entries)
+    assert ended["outbox_layers"] == list(outbox.caption.entries)
     assert await _layer_ids(test_db_pool, thread.workspace_id) == ["orb"]
 
     async with test_db_pool.connection() as conn:

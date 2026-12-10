@@ -56,7 +56,7 @@ if TYPE_CHECKING:
 
 #: The version of what a pack may rely on (``src/packs/CONTRACT.txt``), raised
 #: by a change that removes or alters a line of that catalog.
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
 
 
 class PackError(RuntimeError):
@@ -266,10 +266,15 @@ class ServerPart:
     thread, which the server deletes with its own once the thread's delete
     has committed, so a thread id made again never finds them.
 
-    ``command_outbox`` takes what a handed-off command's job left in its
-    outbox, which the command's finalize stores with its end
-    (``src.server.services.commands.outbox``). The outbox's lines carry no
-    type to route them by, so one running pack at most may set it.
+    ``command_outbox`` returns, by kind, what takes the records of that kind
+    a handed-off command's job left in its outbox, which the command's
+    finalize stores with its end (``src.server.services.commands.outbox``).
+    The outbox is split by kind as the agent part's ``job_outbox`` splits a
+    call's, and a taker given several kinds is staged once with all of them.
+    A kind two packs on disk take is refused, whether or not they run. The
+    command's row keeps one list of entries for its caption, drawn as chart
+    layers, so only the staging of chartkit's chart-layer kind may give
+    entries; another's are dropped, and its report says so.
 
     ``comment_anchors`` returns how the pack words a comment's anchor of
     each kind it owns, by kind (``src.server.services.artifacts.anchors``).
@@ -342,7 +347,7 @@ class ServerPart:
     settings_changed: Callable[[frozenset[str]], Awaitable[None]] | None = None
     automation_text: Callable[[str, Any], str | None] | None = None
     thread_cache_keys: Callable[[str], tuple[str, ...]] | None = None
-    command_outbox: Callable[[], CommandOutboxTaker] | None = None
+    command_outbox: Callable[[], Mapping[str, CommandOutboxTaker]] | None = None
     comment_anchors: Callable[[], Mapping[str, AnchorRenderer]] | None = None
     chat_context: Callable[[Any], ChatTurnContext | None] | None = None
     chat_context_keys: tuple[str, ...] = ()
@@ -526,8 +531,8 @@ _ONE_OWNER: tuple[tuple[str, str], ...] = (
 
 
 def refuse_clashes(declared_as: Callable[[str], Declared]) -> None:
-    """Refuses a name two parts declare, and a second part taking a command's
-    outbox, over what ``declared_as`` says each field is set to."""
+    """Refuses a name two parts declare, over what ``declared_as`` says each
+    field is set to."""
     for field, what in _ONE_OWNER:
         owner: dict[str, str] = {}
         for name, values in declared_as(field).all:
@@ -537,11 +542,6 @@ def refuse_clashes(declared_as: Callable[[str], Declared]) -> None:
                         f"{owner_words(owner[value], name)} both declare the {what} {value!r}"
                     )
                 owner[value] = name
-    # A job's outbox lines name no part, so a second taker could only guess
-    # which lines are its own.
-    takers = [name for name, _ in declared_as("command_outbox").running]
-    if len(takers) > 1:
-        raise PackError(f"{owner_words(*takers[:2])} both take a command's outbox")
 
 
 def owner_words(*names: str) -> str:

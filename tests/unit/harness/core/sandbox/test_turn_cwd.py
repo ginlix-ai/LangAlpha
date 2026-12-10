@@ -43,6 +43,8 @@ from harness.config.core import (
 from harness.core import paths as core_paths
 from harness.core.paths import SandboxLayout
 from harness.core.project_context import ProjectContext, set_project
+from chartkit.protocol import CHART_FILE_ENV
+from harness.core.sandbox.jobs.job_outbox import OUTBOX_FILE_ENV
 from harness.core.sandbox.jobs.runner import JobContext
 from harness.core.sandbox.livefs_runtime.protocol import CALL_ENV
 from harness.core.sandbox._shared import (
@@ -249,6 +251,9 @@ class TestTheShippedModule:
         # hand the daemon the turn's.
         for name in (TURN_CWD_ENV, WORKSPACE_CONFIG_ENV, ALLOWED_SERVERS_ENV):
             assert {name, PREVIOUS_ENV_NAMES[name]} <= set(caller_only), caller_only
+        # Nor one job's outbox, under the names a server sets it, which a
+        # server the daemon starts would write to.
+        assert {OUTBOX_FILE_ENV, PREVIOUS_ENV_NAMES[CHART_FILE_ENV]} <= set(caller_only)
 
     @pytest.mark.parametrize(
         "name",

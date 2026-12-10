@@ -36,6 +36,7 @@ from typing import (
     get_args,
 )
 
+from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 
 from src.server.database import pool
@@ -45,7 +46,7 @@ from src.server.models.command import CommandStatus, FailureReason, StopMark
 from src.server.utils.pg_sanitize import SafeJson, normalize_uuid, strip_pg_nul_str
 
 if TYPE_CHECKING:
-    from src.server.services.commands.outbox import OutboxStore, StagedOutbox
+    from src.server.services.commands.outbox import JoinedOutbox, OutboxStore, StagedOutbox
 
 logger = logging.getLogger(__name__)
 
@@ -367,7 +368,7 @@ async def finalize(
     *,
     tail: Optional[str] = None,
     trace: Optional[List[Dict[str, Any]]] = None,
-    outbox: Optional[StagedOutbox] = None,
+    outbox: Optional[JoinedOutbox] = None,
     oom_kill_on: Optional[Tuple[str, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """The one move from ``running`` to ``outcome``; None when the row is
@@ -390,8 +391,10 @@ async def finalize(
     only the finalize that wins stores it, once, and a retried or losing one
     stores nothing (what the user deleted meanwhile stays deleted). The
     row keeps its report, which the notice carries, and its entries, which
-    its caption draws; a store that fails leaves the end to commit with the
-    report saying so and no entries. ``oom_kill_on``
+    its caption draws. Each part of it is prepared and stored on its own: one
+    that fails leaves the end and the other parts to commit, its own part of
+    the report saying so, and what was saved goes to the live stream once
+    the move has committed. ``oom_kill_on``
     names the computer's (provider kind, sandbox id) for a job that exited
     137: the kill is counted against
     that sandbox's open usage run inside the move, so a retried finalize,
@@ -399,7 +402,8 @@ async def finalize(
     command_id = str(judged["command_id"])
     mark = judged.get("stopped_by")
     # Prepared before the row is locked: it can take a while.
-    store = await outbox.prepare() if outbox is not None else None
+    prepared = [await _prepare(command_id, part) for part in (outbox.parts if outbox else ())]
+    saved = [ok for ok, _ in prepared]
     async with pool.get_db_connection() as conn:
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:
@@ -426,8 +430,8 @@ async def finalize(
                         outcome.exit_code,
                         outcome.failure_reason,
                         _tail(tail),
-                        strip_pg_nul_str(outbox.report if outbox else None),
-                        SafeJson(list(outbox.entries)) if outbox and outbox.entries else None,
+                        strip_pg_nul_str(outbox.report(saved) if outbox else None),
+                        _entries(outbox, saved),
                         SafeJson(trace) if trace is not None else None,
                         SafeJson(trace) if trace is not None else None,
                         outcome.stopped_by,
@@ -443,8 +447,8 @@ async def finalize(
                 )
                 return None
             row = dict(row)
-            if store is not None:
-                await _store_outbox(conn, row, outbox, store)
+            if outbox is not None:
+                await _store_outbox(conn, row, outbox, prepared, saved)
             if oom_kill_on is not None:
                 await _count_oom_kill(conn, oom_kill_on, command_id)
             if outcome.report != "none":
@@ -454,35 +458,81 @@ async def finalize(
         f"reason={outcome.failure_reason} exit={outcome.exit_code} "
         f"report={outcome.report}"
     )
+    if outbox is not None:
+        outbox.emit(saved)
     return row
 
 
-async def _store_outbox(
-    conn, row: Dict[str, Any], outbox: StagedOutbox, store: OutboxStore
-) -> None:
-    """Store what the job published on the finalize transaction, in a
-    savepoint of its own: a failed store never holds back the command's end,
-    which then commits with the report that says it was not saved (and
-    ``row`` is changed to match)."""
+async def _prepare(
+    command_id: str, part: StagedOutbox
+) -> Tuple[bool, Optional[OutboxStore]]:
+    """Whether ``part`` prepared, and its store (None for nothing to store).
+    One whose prepare raises leaves its own records unsaved."""
     try:
-        async with conn.transaction():
-            await store(conn)
-        return
+        return True, await part.prepare()
     except Exception:
         logger.warning(
-            f"[command_runs] storing the {outbox.label} of {row['command_id']} failed",
+            f"[command_runs] preparing the {part.label} of {command_id} failed",
             exc_info=True,
         )
-    row["outbox_report"] = outbox.unsaved_report
-    row["outbox_layers"] = None
+        return False, None
+
+
+def _entries(outbox: Optional[JoinedOutbox], saved: List[bool]) -> Optional[SafeJson]:
+    entries = outbox.entries(saved) if outbox is not None else None
+    return SafeJson(entries) if entries else None
+
+
+async def _store_outbox(
+    conn,
+    row: Dict[str, Any],
+    outbox: JoinedOutbox,
+    prepared: List[Tuple[bool, Optional[OutboxStore]]],
+    saved: List[bool],
+) -> None:
+    """Store each prepared part of what the job published on the finalize
+    transaction, each in a savepoint of its own: a failed store never holds
+    back the command's end or the other parts, and the end commits with the
+    report saying which were not saved (``saved`` and ``row`` changed to
+    match)."""
+    failed = False
+    for i, (part, (ok, store)) in enumerate(zip(outbox.parts, prepared, strict=True)):
+        if ok and store is not None and not await _stored(conn, row["command_id"], part, store):
+            saved[i] = False
+            failed = True
+    if not failed:
+        return
+    row["outbox_report"] = strip_pg_nul_str(outbox.report(saved))
+    entries = _entries(outbox, saved)
+    if entries is None:
+        row["outbox_layers"] = None
     async with conn.cursor() as cur:
         await cur.execute(
             """
-            UPDATE command_runs SET outbox_report = %s, outbox_layers = NULL
+            UPDATE command_runs SET outbox_report = %s, outbox_layers = %s::jsonb
             WHERE command_id = %s
             """,
-            (strip_pg_nul_str(outbox.unsaved_report), row["command_id"]),
+            (row["outbox_report"], entries, row["command_id"]),
         )
+
+
+async def _stored(conn, command_id: str, part: StagedOutbox, store: OutboxStore) -> bool:
+    """Whether ``store`` ran to its end in a savepoint of its own. A store
+    that caught a database error and returned would leave the savepoint
+    released on an aborted transaction, failing every write after it and
+    the end with them, so it is rolled back as one that raised."""
+    try:
+        async with conn.transaction():
+            await store(conn)
+            if conn.info.transaction_status == TransactionStatus.INERROR:
+                raise RuntimeError("the store returned with its transaction failed")
+        return True
+    except Exception:
+        logger.warning(
+            f"[command_runs] storing the {part.label} of {command_id} failed",
+            exc_info=True,
+        )
+        return False
 
 
 async def _count_oom_kill(conn, oom_kill_on: Tuple[str, str], command_id: str) -> None:

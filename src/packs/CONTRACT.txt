@@ -6,7 +6,7 @@
 # `required` or `implement` member of a class or part already listed. src/packs/UPGRADING.md says what to do.
 
 [version]
-version: 1
+version: 2
 
 [src.packs: the pack contract]
 src.packs.Declared: namedtuple
@@ -30,7 +30,7 @@ src.packs.ServerPart.boot_checks: field tuple[Callable[[], None], ...] = ()
 src.packs.ServerPart.caller_values: field Callable[[], Mapping[str, CallerValue]] | None = None
 src.packs.ServerPart.chat_context: field Callable[[Any], ChatTurnContext | None] | None = None
 src.packs.ServerPart.chat_context_keys: field tuple[str, ...] = ()
-src.packs.ServerPart.command_outbox: field Callable[[], CommandOutboxTaker] | None = None
+src.packs.ServerPart.command_outbox: field Callable[[], Mapping[str, CommandOutboxTaker]] | None = None
 src.packs.ServerPart.comment_anchors: field Callable[[], Mapping[str, AnchorRenderer]] | None = None
 src.packs.ServerPart.connector_families: field Callable[[], tuple[ConnectorFamily, ...]] | None = None
 src.packs.ServerPart.credential_kinds: field Callable[[], Mapping[str, CredentialKind]] | None = None
@@ -83,7 +83,7 @@ harness.agent.parts.AgentPart.direct_tool_guards: field Callable[[DirectToolBuil
 harness.agent.parts.AgentPart.features: field Callable[[], Sequence[PlacedFeature]] | None = None
 harness.agent.parts.AgentPart.file_routes: field Callable[[RouteBuild], Sequence[Any]] | None = None
 harness.agent.parts.AgentPart.forwarded_artifacts: field Callable[[], Mapping[str, tuple[str, ...]]] | None = None
-harness.agent.parts.AgentPart.job_outbox: field JobOutbox | None = None
+harness.agent.parts.AgentPart.job_outbox: field Callable[[], Mapping[str, JobOutbox]] | None = None
 harness.agent.parts.AgentPart.main_middleware: field Callable[[ToolBuild], tuple[Any, ...]] | None = None
 harness.agent.parts.AgentPart.name: required field str
 harness.agent.parts.AgentPart.profile: field Callable[[], ProfilePart] | None = None
@@ -254,6 +254,20 @@ src.server.pack_api.commands: module
 src.server.pack_api.commands.CommandOutboxTaker: protocol
 src.server.pack_api.commands.CommandOutboxTaker.stage: implement method async def (self, outbox: Outbox, workspace_id: str | None) -> StagedOutbox | None
 src.server.pack_api.commands.OutboxStore: alias Callable[[Any], Awaitable[None]]
+src.server.pack_api.commands.StagedOutbox: protocol
+src.server.pack_api.commands.StagedOutbox.emit: implement method def (self) -> None
+src.server.pack_api.commands.StagedOutbox.entries: implement property Sequence[Any] | None
+src.server.pack_api.commands.StagedOutbox.label: implement property str
+src.server.pack_api.commands.StagedOutbox.prepare: implement method async def (self) -> OutboxStore | None
+src.server.pack_api.commands.StagedOutbox.report: implement property str | None
+src.server.pack_api.commands.StagedOutbox.unsaved_report: implement property str | None
+src.server.pack_api.commands.StagedReport: dataclass frozen
+src.server.pack_api.commands.StagedReport.emit: method def (self) -> None
+src.server.pack_api.commands.StagedReport.entries: class constant None = None
+src.server.pack_api.commands.StagedReport.label: field #2 str = ''
+src.server.pack_api.commands.StagedReport.prepare: method async def (self) -> None
+src.server.pack_api.commands.StagedReport.report: required field #1 str | None
+src.server.pack_api.commands.StagedReport.unsaved_report: class constant None = None
 src.server.pack_api.connectors: module
 src.server.pack_api.connectors.ApprovalScheme: protocol
 src.server.pack_api.connectors.ApprovalScheme.approval_map: implement method def (self, stored: object, level: Level) -> dict[str, bool]
