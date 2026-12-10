@@ -151,6 +151,16 @@ def test_yahoo_spells_pairs_its_own_way(symbol, yahoo):
     assert yahoo_symbol(symbol) == yahoo
 
 
+@pytest.mark.parametrize(
+    ("symbol", "is_index"),
+    [("^HSTECH", False), ("^HSTECH", True), ("HSTECH", True), ("hstech", True)],
+)
+def test_the_hang_seng_tech_index_is_asked_for_by_its_yahoo_suffix(symbol, is_index):
+    assert yahoo_symbol(symbol, is_index=is_index) == "HSTECH.HK"
+    # Its siblings keep their caret.
+    assert yahoo_symbol("HSI", is_index=True) == "^HSI"
+
+
 def test_a_daily_bar_keeps_yahoos_date_in_the_instruments_zone():
     """Yahoo stamps an FX day at London midnight, the previous evening in UTC in summer."""
     import pandas as pd

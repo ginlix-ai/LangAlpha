@@ -93,6 +93,8 @@ describe('exchange suffix table', () => {
   it('gives caret-spelled foreign index families their home venue', () => {
     expect(timezoneForSymbol('^HSI')).toBe('Asia/Hong_Kong');
     expect(currencyForSymbol('^HSI')).toBe('HKD');
+    expect(timezoneForSymbol('^HSTECH')).toBe('Asia/Hong_Kong');
+    expect(currencyForSymbol('^HSTECH')).toBe('HKD');
     expect(timezoneForSymbol('^N225')).toBe('Asia/Tokyo');
     expect(currencyForSymbol('^FTSE')).toBe('GBP');
     expect(timezoneForSymbol('^GDAXI')).toBe('Europe/Berlin');

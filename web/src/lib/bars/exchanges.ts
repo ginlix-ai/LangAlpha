@@ -98,6 +98,7 @@ const EXCHANGE_SUFFIXES: Record<string, ExchangeInfo> = {
 const INDEX_FAMILIES: Record<string, ExchangeInfo> = {
   HSI: { currency: 'HKD', foreign: true, tz: 'Asia/Hong_Kong', hours: HK_HOURS },
   HSCE: { currency: 'HKD', foreign: true, tz: 'Asia/Hong_Kong', hours: HK_HOURS },
+  HSTECH: { currency: 'HKD', foreign: true, tz: 'Asia/Hong_Kong', hours: HK_HOURS },
   N225: { currency: 'JPY', foreign: true, tz: 'Asia/Tokyo', hours: TOKYO_HOURS },
   FTSE: { currency: 'GBP', foreign: true, tz: 'Europe/London', hours: LONDON_HOURS },
   GDAXI: { currency: 'EUR', foreign: true, tz: 'Europe/Berlin', hours: EU_HOURS },

@@ -107,6 +107,7 @@ def _get_index_name(symbol: str) -> str:
         "000300.SH": "CSI 300",
         "^HSI": "Hang Seng Index",
         "^HSCE": "Hang Seng China Enterprises",
+        "^HSTECH": "Hang Seng TECH Index",
         "^N225": "Nikkei 225",
         "^FTSE": "FTSE 100",
         "^GDAXI": "DAX",
@@ -185,10 +186,15 @@ async def fetch_sector_performance(
 
 
 # Foreign caret-index baskets derive from the protocol's region table, so
-# adding an index there routes AND appears in its region basket in one touch.
+# adding an index there routes AND appears in its region basket in one touch,
+# unless it is listed here: no configured source serves the Hang Seng TECH
+# Index's daily history, so its row would carry no day change, and no row at
+# all for a past date. It stays named for a caller who asks for it.
+_NOT_IN_BASKETS = frozenset({"^HSTECH"})
 _FOREIGN_BASKETS: Dict[str, List[str]] = {}
 for _sym, _region in CARET_INDEX_REGIONS.items():
-    _FOREIGN_BASKETS.setdefault(_region, []).append(_sym)
+    if _sym not in _NOT_IN_BASKETS:
+        _FOREIGN_BASKETS.setdefault(_region, []).append(_sym)
 
 _REGION_INDEX_BASKETS: Dict[str, List[str]] = {
     "us": ["^GSPC", "^IXIC", "^DJI", "^RUT"],

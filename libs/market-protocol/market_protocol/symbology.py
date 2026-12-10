@@ -216,6 +216,7 @@ _INDEX_FAMILIES: dict[str, _IndexFamily] = {
         _IndexFamily("VIX", "VIX"),
         _IndexFamily("HSI", "HSI", home_mic="XHKG"),
         _IndexFamily("HSCE", "HSCE", home_mic="XHKG"),
+        _IndexFamily("HSTECH", "HSTECH", home_mic="XHKG"),
         _IndexFamily("N225", "N225", home_mic="XTKS"),
         _IndexFamily("FTSE", "FTSE", home_mic="XLON"),
         _IndexFamily("GDAXI", "GDAXI", home_mic="XETR"),

@@ -55,6 +55,11 @@ def _guard_cookie_cache() -> None:
 _guard_cookie_cache()
 
 
+# Index families Yahoo lists under a venue suffix instead of a caret: a
+# ``^HSTECH`` request finds nothing.
+_SUFFIXED_INDEXES = {"^HSTECH": "HSTECH.HK"}
+
+
 def yahoo_symbol(symbol: str, *, is_index: bool = False) -> str:
     """Yahoo's spelling of *symbol*; a bare index gets its caret (``^GSPC``).
 
@@ -64,7 +69,8 @@ def yahoo_symbol(symbol: str, *, is_index: bool = False) -> str:
     """
     s = vendor_spelling(symbol)
     if is_index:
-        return s if s.startswith("^") or "." in s else f"^{s}"
+        s = s if s.startswith("^") or "." in s else f"^{s}"
+        return _SUFFIXED_INDEXES.get(s, s)
     try:
         ref = to_canonical(s)
     except ValueError:
@@ -73,7 +79,7 @@ def yahoo_symbol(symbol: str, *, is_index: bool = False) -> str:
         return f"{ref.symbol.replace('-', '')}=X"
     if ref.asset_class is AssetClass.CRYPTO:
         return ref.symbol
-    return s
+    return _SUFFIXED_INDEXES.get(s, s)
 
 
 def yahoo_ticker(symbol: str) -> yf.Ticker:
