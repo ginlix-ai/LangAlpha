@@ -31,6 +31,25 @@ describe('a Claude plan limit', () => {
     expect(screen.queryByText('Server words.')).toBeNull();
   });
 
+  it('folds to a line saying when it reset, once the reset has come', () => {
+    const reset: StructuredError = {
+      message: 'Server words.',
+      planRefusal: { reason: 'plan_stopped', window: 'five_hour', until: '2026-11-06T18:40:00Z', creditsBilled: false },
+    };
+    renderWithProviders(<TurnErrorCard err={reset} />);
+    expect(screen.queryByText('Claude plan limit reached')).toBeNull();
+    expect(screen.getByText("This turn stopped at your Claude plan's 5-hour limit, which reset at 1:40 PM.")).toBeInTheDocument();
+  });
+
+  it("keeps a refused send's card past the reset, since the refusal says the limit holds", () => {
+    const refused: StructuredError = {
+      message: 'Server words.',
+      planRefusal: { reason: 'plan_limited', window: 'five_hour', until: '2026-11-06T18:40:00Z', creditsBilled: false },
+    };
+    renderWithProviders(<ErrorBanner error={refused} />);
+    expect(screen.getByText('Claude plan limit reached')).toBeInTheDocument();
+  });
+
   it('heads the banner of a send refused before it started', () => {
     const refused: StructuredError = {
       message: 'Server words.',
@@ -66,6 +85,12 @@ describe("a subscription's limit", () => {
     expect(screen.queryByText(/usage_limit_reached/)).toBeNull();
     expect(screen.queryByText(/connected subscription/)).toBeNull();
     expect(screen.queryByRole('listitem')).toBeNull();
+  });
+
+  it('folds once the reset has come', () => {
+    renderWithProviders(<TurnErrorCard err={limited({ plan: 'ChatGPT Plus', window: 'five_hour', until: '2026-11-06T18:40:00Z' })} />);
+    expect(screen.queryByText('ChatGPT Plus plan limit reached')).toBeNull();
+    expect(screen.getByText("This turn stopped at your ChatGPT Plus plan's 5-hour limit, which reset at 1:40 PM.")).toBeInTheDocument();
   });
 
   it('names the reset alone when the window is unknown', () => {
