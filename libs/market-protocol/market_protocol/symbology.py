@@ -297,6 +297,11 @@ def market_home(market: str) -> tuple[str, str] | None:
     return homes.pop() if len(homes) == 1 else None
 
 
+def venue_markets() -> frozenset[str]:
+    """Every market a venue listing routes to: what ``all`` covers among listings."""
+    return frozenset(info.market for mic, info in _MICS.items() if mic != UNKNOWN_MIC)
+
+
 def venue_suffixes(*markets: str) -> frozenset[str]:
     """Every suffix spelling (``SH``, ``SS``, ``SZ`` …) that names a venue in *markets*."""
     return frozenset(s for s, mic in _SUFFIX_TO_MIC.items() if _MICS[mic].market in markets)

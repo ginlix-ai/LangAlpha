@@ -316,6 +316,14 @@ redis:
 #   - name: langalpha-data-bars
 #     markets: [hk]
 #     snapshot_markets: []
+#
+# The agent's sandbox price tool reads a market's daily or intraday bars from
+# the same route wherever this list reads them from this entry first, and
+# reads a symbol's market as the chain does. It reads us and cn on its other
+# paths. The server's LANGALPHA_DATA_BARS_DAILY_MARKETS or
+# LANGALPHA_DATA_BARS_INTRADAY_MARKETS, when set, replaces what the sandbox
+# is given for that kind of bar. A routing ruleset reorders the chain for the
+# cells it measured; the sandbox follows this list.
 market_data:
   providers:
     - name: langalpha-data

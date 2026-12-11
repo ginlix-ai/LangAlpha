@@ -168,6 +168,42 @@ def _entry_markets(provider_configs: list[dict], name: str) -> frozenset[str]:
     )
 
 
+def protocol_bars_markets() -> dict[str, frozenset[str]]:
+    """Per capability (``daily``, ``intraday``), the venue markets the chain
+    reads from langalpha-data-bars first.
+
+    A market counts where the first available entry covering it for that
+    capability is langalpha-data-bars, as the chain orders it when no
+    routing ruleset has a cell for the request. ``all`` and ``non-us`` are
+    spelled out as the venue markets they cover.
+    """
+    from market_protocol import venue_markets
+
+    from src.config.settings import get_market_data_providers
+
+    from .market_data_provider import market_matches
+
+    entries = get_market_data_providers()
+    built = [
+        cfg for cfg in entries
+        if (registered := _registered(cfg["name"], entries)) and registered[0]()
+    ]
+
+    def first(capability: str, market: str) -> str | None:
+        for cfg in built:
+            override = cfg.get(f"{capability}_markets")
+            if market_matches(set(_entry_scope(cfg) if override is None else override), market):
+                return cfg["name"]
+        return None
+
+    return {
+        capability: frozenset(
+            m for m in venue_markets() if first(capability, m) == "langalpha-data-bars"
+        )
+        for capability in ("daily", "intraday")
+    }
+
+
 def _registered(name: str, provider_configs: list[dict]) -> tuple[Any, Any] | None:
     """``(available, build)`` for the source a chain entry names; a
     market-scoped source is built for the markets its entries name."""
