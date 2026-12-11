@@ -41,7 +41,10 @@ RUN pnpm install --frozen-lockfile
 COPY cli/ ./
 RUN pnpm build
 
-FROM python:3.13-slim
+# Debian trixie, named rather than implied: its OpenSSL (3.5) has the
+# post-quantum hybrid key-exchange groups deploy/openssl.cnf asks for, and
+# bookworm's (3.0) does not. The build stops on an older one.
+FROM python:3.13-slim-trixie
 
 ENV PYTHONUNBUFFERED=1
 
@@ -128,6 +131,15 @@ COPY plugins/ plugins/
 COPY workflows/ workflows/
 COPY cli/sandbox/ cli/sandbox/
 COPY --from=cli /cli/dist/la.mjs cli/dist/la.mjs
+
+# TLS key exchange for every OpenSSL 3 client in the image: post-quantum
+# hybrid groups first, P-384 as the classical floor (deploy/openssl.cnf).
+COPY deploy/openssl.cnf /etc/langalpha/openssl.cnf
+ENV OPENSSL_CONF=/etc/langalpha/openssl.cnf
+# Stops the build on an OpenSSL older than 3.5, or on a line of the file
+# OpenSSL cannot apply, which it would otherwise skip silently.
+RUN --mount=type=bind,source=deploy/check_openssl,target=/tmp/check_openssl \
+    sh /tmp/check_openssl
 
 # The commit this image was built from, stamped on every LangSmith run so a
 # regression can be pinned to a deploy. Last, so a new SHA rebuilds only this.
