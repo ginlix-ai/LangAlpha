@@ -308,25 +308,30 @@ class TestSubagent:
 
 
 _PROGRESS_NOTE = (
-    "\n\nCode you expect to take more than about half a minute can show the user a\n"
-    "progress bar: import job_progress, then for item in job_progress.track(items,\n"
-    'label="Download"): ... For several bars, read\n'
-    ".agents/skills/langalpha-doc/references/progress.md"
+    "Import MCP tools: from tools.{server} import {tool}\n\n"
+    "When the code will take more than about half a minute, make it report\n"
+    "progress so the user sees a bar: import job_progress, then for item in\n"
+    'job_progress.track(items, label="Download"): ... For several bars, read\n'
+    ".agents/skills/langalpha-doc/references/progress.md\n\n"
+    "Args:\n"
 )
 
 
 class TestDescription:
+    @pytest.mark.parametrize("hand_off", [True, False])
+    def test_every_agent_is_told_to_report_progress_before_the_args(self, hand_off):
+        assert _PROGRESS_NOTE in code_description(_hand_off() if hand_off else None)
+
     def test_the_main_agent_is_told_a_long_run_moves_to_the_background(self):
         assert code_description(_hand_off()).endswith(
             "Returns:\n"
             "    SUCCESS or ERROR, then what it printed, stdout and stderr together.\n"
-            "    A run still going after 5 minutes moves to the background." + _PROGRESS_NOTE
+            "    A run still going after 5 minutes moves to the background."
         )
 
     def test_a_subagent_is_promised_no_background(self):
         assert code_description(None).endswith(
             "Returns:\n    SUCCESS or ERROR, then what it printed, stdout and stderr together."
-            + _PROGRESS_NOTE
         )
 
 
