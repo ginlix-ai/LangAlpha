@@ -14,7 +14,17 @@ from typing import Optional
 import httpx
 from PIL import Image
 
+from src.utils.guarded_fetch import GuardedAsyncTransport
+
 logger = logging.getLogger(__name__)
+
+
+def _image_client(timeout: int) -> httpx.AsyncClient:
+    """Client for an image URL a search result named: it runs in the backend,
+    so every hop, redirects included, must reach public addresses only."""
+    return httpx.AsyncClient(
+        transport=GuardedAsyncTransport(http2=True), timeout=float(timeout)
+    )
 
 
 def validate_date_format(date_str: Optional[str]) -> Optional[str]:
@@ -80,7 +90,7 @@ async def _check_url_accessible_quick(url: str, timeout: int) -> bool:
         True if accessible with image content type, False otherwise
     """
     try:
-        async with httpx.AsyncClient(http2=True, timeout=float(timeout)) as client:
+        async with _image_client(timeout) as client:
             response = await client.head(url, follow_redirects=True)
             if response.status_code == 200:
                 content_type = response.headers.get('Content-Type', '').lower()
@@ -129,7 +139,7 @@ async def _check_url_downloadable(url: str, timeout: int, retry: bool = True) ->
     async def _attempt_validation() -> bool:
         """Single validation attempt."""
         try:
-            async with httpx.AsyncClient(http2=True, timeout=float(timeout)) as client:
+            async with _image_client(timeout) as client:
                 response = await client.get(url, follow_redirects=True)
 
                 if response.status_code != 200:

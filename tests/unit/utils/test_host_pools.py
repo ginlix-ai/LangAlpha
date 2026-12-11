@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
+from src.utils import guarded_fetch
 from src.utils.egress_guard import PinnedTarget
 from src.utils.host_pools import HostPoolTransport, HostPoolTransport2
 
@@ -278,6 +279,45 @@ async def test_oauth_hops_to_two_hostnames_on_one_address_each_get_a_session(
 @pytest.mark.asyncio
 async def test_oauth_hops_to_one_hostname_share_a_connection(server, trust_test_ca):
     await _oauth_hops(server, [A, A])
+
+    assert server.handshakes == [A]
+
+
+async def _guarded_gets(server, names):
+    answers = []
+    with (
+        patch.object(guarded_fetch, "_resolve", return_value=["127.0.0.1"]),
+        patch.object(guarded_fetch, "_ip_is_blocked", return_value=False),
+    ):
+        async with httpx.AsyncClient(
+            transport=guarded_fetch.GuardedAsyncTransport()
+        ) as client:
+            for name in names:
+                response = await client.get(f"https://{name}:{server.port}/")
+                answers.append((response.status_code, response.json()))
+    return answers
+
+
+@pytest.mark.asyncio
+async def test_guarded_fetches_to_two_hostnames_each_get_a_session(
+    server, trust_test_ca
+):
+    answers = await _guarded_gets(server, [A, B, B, A])
+
+    assert server.handshakes == [A, B]
+    assert [(status, body["sni"]) for status, body in answers] == [
+        (200, A),
+        (200, B),
+        (200, B),
+        (200, A),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_guarded_fetches_to_one_hostname_share_a_connection(
+    server, trust_test_ca
+):
+    await _guarded_gets(server, [A, A])
 
     assert server.handshakes == [A]
 

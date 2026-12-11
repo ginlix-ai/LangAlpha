@@ -26,6 +26,7 @@ __all__ = [
     "EgressBlockedError",
     "EgressResolutionError",
     "MCP_PROTOCOL_HEADERS",
+    "METADATA_ADDRESSES",
     "PinnedTarget",
     "RESERVED_HEADERS",
     "RESERVED_REQUEST_HEADERS",
@@ -170,6 +171,15 @@ NEVER_LISTED = (
     ipaddress.IPv6Network("fe80::/10"),
 )
 
+#: Cloud metadata services that answer outside link-local: AWS's IPv6 one,
+#: Google's IPv6 one and Alibaba's. A list may hold the network around one (a
+#: VPC's ULA range, CGNAT), so these are refused by address, not by the list.
+METADATA_ADDRESSES = frozenset({
+    ipaddress.IPv6Address("fd00:ec2::254"),
+    ipaddress.IPv6Address("fd20:ce::254"),
+    ipaddress.IPv4Address("100.100.100.200"),
+})
+
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -202,8 +212,11 @@ def _carried_ipv4(ip: Address) -> list[ipaddress.IPv4Address]:
 
 
 def never_listed(ip: Address) -> bool:
-    """Whether ``ip`` is in :data:`NEVER_LISTED`, or carries an address that is."""
-    if any(ip in net for net in NEVER_LISTED):
+    """Whether ``ip`` is in :data:`NEVER_LISTED` or :data:`METADATA_ADDRESSES`,
+    or carries an address that is. A scope id does not change which address
+    it is."""
+    ip = type(ip)(int(ip))
+    if ip in METADATA_ADDRESSES or any(ip in net for net in NEVER_LISTED):
         return True
     return any(never_listed(v4) for v4 in _carried_ipv4(ip))
 
@@ -254,8 +267,9 @@ async def resolve_public_ips(
 
     ``allowed_networks`` are networks the operator listed: every address may
     then instead be inside one of them, though never in
-    :data:`NEVER_LISTED`. A name resolving partly inside them and partly
-    outside is refused, as a public and private mix is.
+    :data:`NEVER_LISTED` or :data:`METADATA_ADDRESSES`. A name resolving
+    partly inside them and partly outside is refused, as a public and private
+    mix is.
     """
     candidate = _candidate(host)
     literal = _literal_ips(host, candidate, allow_non_global, allowed_networks)
@@ -307,6 +321,13 @@ def _candidate(host: str) -> str:
     return host.lower().rstrip(".").strip("[]")
 
 
+def _refuse_scope(host: str, address: str) -> None:
+    """No public destination is named with an IPv6 scope id, which sets an
+    address apart from its unscoped self wherever the two are compared."""
+    if "%" in address:
+        raise EgressBlockedError(f"egress to {host!r} is blocked: an address with a scope id")
+
+
 def _literal_ips(
     host: str,
     candidate: str,
@@ -317,6 +338,7 @@ def _literal_ips(
         literal = ipaddress.ip_address(candidate)
     except ValueError:
         return None
+    _refuse_scope(host, str(literal))
     _admitted(host, [literal], allow_non_global, allowed_networks, "is")
     return [str(literal)]
 
@@ -326,6 +348,7 @@ def _checked_ips(
 ) -> list[str]:
     addrs: list[Address] = []
     for _family, _type, _proto, _canon, sockaddr in infos:
+        _refuse_scope(host, str(sockaddr[0]))
         addr = ipaddress.ip_address(sockaddr[0])
         if addr not in addrs:
             addrs.append(addr)
@@ -346,7 +369,7 @@ def _admitted(
     the operator's list."""
     if allowed_networks and any(never_listed(addr) for addr in addrs):
         raise EgressBlockedError(
-            f"egress to {host!r} is blocked: {verb} a link-local address"
+            f"egress to {host!r} is blocked: {verb} a link-local or metadata address"
         )
     listed = [_listed(addr, allowed_networks) for addr in addrs]
     if any(listed) and not all(listed):

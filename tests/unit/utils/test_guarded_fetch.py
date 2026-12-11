@@ -12,6 +12,7 @@ import pytest
 from src.utils.guarded_fetch import (
     BlockedAddressError,
     GuardedAsyncTransport,
+    UnexpectedEncoding,
     UnresolvableHost,
     _ip_is_blocked,
     _resolve,
@@ -246,12 +247,49 @@ class TestFetchCappedRedirects:
             await fetch_capped("https://example.com/a", lambda _body: 100)
 
 
+class TestFetchCappedAnswers:
+    @staticmethod
+    def _serving(monkeypatch, respond):
+        monkeypatch.setattr(guarded_fetch, "GuardedAsyncTransport", lambda: httpx.MockTransport(respond))
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("coding", ["gzip", "br", "zstd", "identity, deflate"])
+    async def test_a_compressed_answer_is_refused(self, monkeypatch, coding):
+        self._serving(monkeypatch, lambda request: httpx.Response(200, headers={"content-encoding": coding}, stream=httpx.ByteStream(b"x")))
+
+        with pytest.raises(UnexpectedEncoding):
+            await fetch_capped("https://example.com/a", lambda _body: 100)
+
+    @pytest.mark.asyncio
+    async def test_a_coding_that_does_not_compress_is_read_as_sent(self, monkeypatch):
+        """Some servers label a plain body with a coding no client decodes;
+        httpx then hands the body over as sent, so nothing expands."""
+        self._serving(monkeypatch, lambda request: httpx.Response(200, headers={"content-encoding": "base64"}, content=b"<urlset/>"))
+
+        assert await fetch_capped("https://example.com/a", lambda _body: 100) == b"<urlset/>"
+
+    @pytest.mark.asyncio
+    async def test_the_user_agent_given_is_sent_on_every_hop(self, monkeypatch):
+        seen: list[str] = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            seen.append(request.headers["user-agent"])
+            if request.url.path == "/a":
+                return httpx.Response(302, headers={"location": "/b"})
+            return httpx.Response(200, content=b"ok")
+
+        self._serving(monkeypatch, respond)
+
+        assert await fetch_capped("https://example.com/a", lambda _body: 100, user_agent="Agent/1.0") == b"ok"
+        assert seen == ["Agent/1.0", "Agent/1.0"]
+
+
 class TestFetchDeadline:
     @pytest.mark.asyncio
     async def test_a_fetch_that_outlasts_the_deadline_times_out(self, monkeypatch):
         """Each read may be quick while the whole answer never ends."""
 
-        async def forever(_url, _cap):
+        async def forever(_url, _cap, _user_agent):
             await asyncio.sleep(60)
 
         monkeypatch.setattr(guarded_fetch, "_fetch_capped", forever)
