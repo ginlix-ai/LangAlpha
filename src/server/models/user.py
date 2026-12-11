@@ -240,10 +240,14 @@ class AlertSettings(BaseModel):
 # =============================================================================
 
 
-class UserBase(BaseModel):
-    """Base user fields."""
+class UserProfileFields(BaseModel):
+    """The profile fields a user may set themselves.
 
-    email: Optional[str] = Field(None, max_length=255, description="User email")
+    Not ``email``: the sign-in identity owns it (``/auth/sync`` copies it from
+    the signed token), and an address is how other people find an account. A
+    body that sends one has it ignored, like any other unknown field.
+    """
+
     name: Optional[str] = Field(None, max_length=255, description="User display name")
     avatar_url: Optional[str] = Field(None, description="URL to user avatar")
     timezone: Optional[str] = Field(
@@ -252,6 +256,12 @@ class UserBase(BaseModel):
     locale: Optional[str] = Field(
         None, max_length=20, description="User locale (e.g., 'en-US')"
     )
+
+
+class UserBase(UserProfileFields):
+    """Base user fields."""
+
+    email: Optional[str] = Field(None, max_length=255, description="User email")
 
 
 class UserCreate(UserBase):
@@ -269,7 +279,7 @@ class UserCreate(UserBase):
 ComputerChoice = Literal["own_machine", "cloud"]
 
 
-class UserUpdate(UserBase):
+class UserUpdate(UserProfileFields):
     """Request model for updating user profile."""
 
     onboarding_completed: Optional[bool] = Field(

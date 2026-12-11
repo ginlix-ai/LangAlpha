@@ -26,17 +26,16 @@ from src.server.database.pool import get_db_connection
 from src.server.dependencies.principal import CurrentPrincipal, ReadUserId
 from src.server.database.user import (
     PreferenceChanged,
+    claim_legacy_user,
     create_user as db_create_user,
     create_user_from_auth,
     delete_user_preferences as db_delete_user_preferences,
-    find_user_by_email,
     get_user as db_get_user,
     get_user_preferences as db_get_user_preferences,
     lock_user_preferences as db_lock_user_preferences,
     get_user_with_preferences,
     invalidate_user_prefs_cache,
     invalidate_user_profile_cache,
-    migrate_user_id,
     update_user as db_update_user,
     upsert_user_preferences,
 )
@@ -65,10 +64,10 @@ from src.server.models.profile_vocabulary import STRUCTURED_PREFERENCES, check_p
 from src.server.models.user import (
     OrganizationResponse,
     PolicyResponse,
-    UserBase,
     UserPreferencesResponse,
     UserPreferencesUpdate,
     UserPreferencesUpdateResponse,
+    UserProfileFields,
     UserResponse,
     UserUpdate,
     UserWithPreferencesResponse,
@@ -90,6 +89,8 @@ router = APIRouter(prefix="/api/v1", tags=["Users"])
 
 
 class AuthSyncRequest(BaseModel):
+    # Accepted and ignored: the account's email is the signed token's, since
+    # anyone can put any address in a body.
     email: Optional[str] = None
     name: Optional[str] = None
     avatar_url: Optional[str] = None
@@ -161,12 +162,15 @@ async def sync_user(
     """
     Sync Supabase user to backend after OAuth/email login.
 
-    Three cases: existing UUID match (backfill auth_provider/timezone), legacy
-    email match (migrate PK to UUID), or new user (create with auth_provider).
+    Three cases: existing UUID match (backfill auth_provider/timezone, refresh
+    email), a pre-sign-in row registered under the token's email (re-keyed to
+    the UUID, ``claim_legacy_user``), or new user (create with auth_provider).
+    The email is always the signed token's, never the body's.
     ``locale`` is never backfilled here — NULL means "no explicit preference".
     """
     user_id = auth_info.user_id
     auth_provider = auth_info.auth_provider
+    email = auth_info.email
 
     # 1. Already exists by UUID?
     existing = await db_get_user(user_id)
@@ -180,6 +184,10 @@ async def sync_user(
             updates["auth_provider"] = auth_provider
         if body.timezone and not existing.get("timezone"):
             updates["timezone"] = body.timezone
+        # The sign-in identity owns the address (no route edits it), so a
+        # change made there arrives here.
+        if email and email != existing.get("email"):
+            updates["email"] = email
 
         # Throttle last_login_at writes — only update if stale (>1 hour)
         last_login = existing.get("last_login_at")
@@ -199,28 +207,23 @@ async def sync_user(
             pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
         return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
 
-    # 2. Legacy email-based user?
-    if body.email:
-        legacy = await find_user_by_email(body.email)
-        if legacy:
-            migrated = await migrate_user_id(legacy["user_id"], user_id)
-            if migrated:
-                logger.info(f"Migrated legacy user {legacy['user_id']} -> {user_id}")
-                result = await get_user_with_preferences(user_id)
-                if not result:
-                    raise_not_found("User")
-                user_resp = UserResponse.model_validate(result["user"])
-                pref_resp = None
-                if result.get("preferences"):
-                    pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
-                return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
+    # 2. A pre-sign-in account registered under the token's email?
+    if email and await claim_legacy_user(email, user_id, auth_provider):
+        result = await get_user_with_preferences(user_id)
+        if not result:
+            raise_not_found("User")
+        user_resp = UserResponse.model_validate(result["user"])
+        pref_resp = None
+        if result.get("preferences"):
+            pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
+        return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
 
     # 3. Brand-new user. `locale` is left NULL — only set when the user
     # explicitly picks a language in Settings. The frontend detector handles
     # browser-locale and English-fallback at render time.
     user = await create_user_from_auth(
         user_id=user_id,
-        email=body.email,
+        email=email,
         name=body.name,
         avatar_url=body.avatar_url,
         auth_provider=auth_provider,
@@ -237,13 +240,15 @@ async def sync_user(
 @router.post("/users", response_model=UserResponse, status_code=201)
 @handle_api_exceptions("create user", logger, conflict_on_value_error=True)
 async def create_user(
-    request: UserBase,
+    request: UserProfileFields,
     user_id: CurrentUserId,
 ):
-    """Create a new user. Raises 409 if user_id already exists."""
+    """Create a new user. Raises 409 if user_id already exists.
+
+    The row has no email until ``/auth/sync`` copies the signed token's.
+    """
     user = await db_create_user(
         user_id=user_id,
-        email=request.email,
         name=request.name,
         avatar_url=request.avatar_url,
         timezone=request.timezone,
@@ -394,7 +399,6 @@ async def update_current_user(
 
     user = await db_update_user(
         user_id=user_id,
-        email=request.email,
         name=request.name,
         avatar_url=request.avatar_url,
         timezone=request.timezone,
