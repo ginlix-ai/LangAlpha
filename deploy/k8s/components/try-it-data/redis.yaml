@@ -21,10 +21,33 @@ spec:
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
+      # The image's redis user, never root.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: redis
           image: redis:7-alpine
-          args: ["redis-server", "--requirepass", "$(REDIS_PASSWORD)", "--save", ""]
+          # The password goes to Redis as config on its standard input, never
+          # on its command line, which any process that lists processes can
+          # read. A here-document rather than a pipe keeps Redis PID 1.
+          command: ["sh", "-c"]
+          args:
+            - |
+              pw=$(printf '%s' "$REDIS_PASSWORD" | sed 's/[\\"]/\\&/g')
+              exec docker-entrypoint.sh redis-server - <<EOF
+              requirepass "$pw"
+              save ""
+              EOF
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           env:
             - name: REDIS_PASSWORD
               valueFrom:
@@ -45,6 +68,12 @@ spec:
               memory: 128Mi
             limits:
               memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

@@ -21,9 +21,24 @@ spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 60
+      # The image's postgres user, never root. fsGroup gives it a new volume;
+      # the image's entrypoint sets the data directory back to 0700 itself.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: postgres
           image: postgres:18
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           # One backend pod of one worker can open about 105 connections
           # (README.md, "Postgres connections"), and a rolling update runs a
           # second pod beside it: 300 holds both, the migrate step and the
@@ -66,6 +81,16 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql
+            # Its socket and lock files, and temporary files.
+            - name: run
+              mountPath: /run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
   volumeClaimTemplates:
     - metadata:
         name: data

@@ -25,20 +25,56 @@ spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 20
+      # As the backend's: the image's own user, a read-only root filesystem.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: ssh-gateway
           image: langalpha-backend
           imagePullPolicy: IfNotPresent
           command: ["/usr/bin/tini", "-s", "--", "/app/scripts/docker_entrypoint.sh"]
           args: ["uv", "run", "python", "-m", "src.server.ssh_gateway"]
-          # The database settings and BYOK_ENCRYPTION_KEY from the Secret
-          # (its keys are kept encrypted in Postgres; nothing on disk), and
-          # its own settings below. Not langalpha-settings, so a change to
-          # the backend's settings never restarts it.
-          envFrom:
-            - secretRef:
-                name: langalpha-env
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # This pod faces the internet, so it gets only the keys of the
+          # Secret it reads: the database settings and BYOK_ENCRYPTION_KEY
+          # (its host keys are kept encrypted in Postgres; nothing on disk).
+          # Not the whole Secret: the model, sandbox and storage keys and the
+          # backend's own tokens stay out of it. Not langalpha-settings, so a
+          # change to the backend's settings never restarts it.
           env:
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef: {name: langalpha-env, key: DB_HOST}
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef: {name: langalpha-env, key: DB_PORT, optional: true}
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef: {name: langalpha-env, key: DB_NAME}
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: {name: langalpha-env, key: DB_USER}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: langalpha-env, key: DB_PASSWORD}
+            - name: DB_SSLMODE
+              valueFrom:
+                secretKeyRef: {name: langalpha-env, key: DB_SSLMODE, optional: true}
+            - name: DB_SSLROOTCERT
+              valueFrom:
+                secretKeyRef: {name: langalpha-env, key: DB_SSLROOTCERT, optional: true}
+            - name: BYOK_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef: {name: langalpha-env, key: BYOK_ENCRYPTION_KEY}
             # The backend's migrations create the gateway's tables.
             - name: SKIP_MIGRATIONS
               value: "true"
@@ -77,6 +113,13 @@ spec:
               memory: 256Mi
             limits:
               memory: 1Gi
+          # The one place it writes (uv's cache, temporary files).
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
