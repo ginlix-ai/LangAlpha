@@ -305,14 +305,15 @@ jobs:
           path: test-results/
 
   # langalpha, the CLI: the same bundle every computer runs and npm ships, on
-  # the Node floor the package declares and on the image's Node.
+  # the Node floor the package declares, on the first Node with post-quantum
+  # TLS key exchange, and on the image's Node.
   cli:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node: [20, 24]
+        node: [20, "22.20.0", 24]
     defaults:
       run:
         working-directory: cli

@@ -3,6 +3,9 @@ import { build } from "esbuild";
 import { readFileSync } from "node:fs";
 
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url)));
+// Imports are hoisted above everything else in an ESM bundle, so the Node
+// check is a banner: it runs before the CLI's own code on a Node too old for it.
+const nodeGuard = readFileSync(new URL("./scripts/node-guard.js", import.meta.url), "utf8");
 
 await build({
   entryPoints: ["src/main.ts"],
@@ -10,8 +13,8 @@ await build({
   bundle: true,
   platform: "node",
   format: "esm",
-  target: "node20",
-  banner: { js: "#!/usr/bin/env node" },
+  target: "node22",
+  banner: { js: `#!/usr/bin/env node\n${nodeGuard}` },
   define: {
     __LA_VERSION__: JSON.stringify(version),
     // The server a bundle talks to when nothing names one. Left unset, a build

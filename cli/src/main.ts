@@ -6,6 +6,7 @@ import { commandHelp, commandLines, help } from "./help.js";
 import { Api, VERSION } from "./http.js";
 import { printable } from "./output.js";
 import { CLI_NAME } from "./name.js";
+import { preferPostQuantumTls } from "./tls.js";
 
 /** No command matched: help when asked or when a group's commands are wanted. */
 function unmatched(words: readonly string[], asked: boolean): number {
@@ -25,6 +26,7 @@ function unmatched(words: readonly string[], asked: boolean): number {
 }
 
 export async function main(argv: string[]): Promise<number> {
+  preferPostQuantumTls();
   let json = argv.includes("--json");
   let command: Command | undefined;
   try {

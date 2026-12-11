@@ -156,7 +156,7 @@ def musl_unsupported() -> str:
 
 # The installed runtime takes about this much of the home's filesystem.
 _DISK_NEEDED_BYTES = 3 * 1024**3
-# The oldest Node the computer's `langalpha` CLI runs on (cli/package.json's
+# The oldest Node major the computer's `langalpha` CLI runs on (cli/package.json's
 # engines). The runtime does not install Node, so the machine's own is used.
 _CLI_NODE_MAJOR = 20
 # What the Computers dialog shows of a machine: its system and its hardware.
@@ -725,12 +725,10 @@ def _node_problem(version: str) -> str | None:
     major = version.removeprefix("v").partition(".")[0]
     if major.isdigit() and int(major) >= _CLI_NODE_MAJOR:
         return None
-    found = (
-        f"Node {version} is too old" if major.isdigit() else "Node is not installed"
-    )
+    found = f"Node {version} is too old" if major.isdigit() else "Node is not installed"
     return (
         f"{found} for the agent's langalpha command line; everything else "
-        f"works. Installing Node {_CLI_NODE_MAJOR} or later turns it on."
+        f"works. Installing Node {_CLI_NODE_MAJOR} or newer turns it on."
     )
 
 

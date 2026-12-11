@@ -15,6 +15,14 @@ cd cli && pnpm install && pnpm build   # dist/la.mjs, one file, no dependencies
 node dist/la.mjs --help
 ```
 
+It needs Node.js 20 or newer. Node 22.20 and 24.5 are the first releases of
+their lines to bundle OpenSSL 3.5, whose default TLS 1.3 key exchange is the
+hybrid post-quantum X25519MLKEM768; on an older Node the CLI works without it
+and, at a terminal, prints one line saying so. Under Electron's Node (the
+desktop app's), whose BoringSSL has the group but does not offer it by default,
+the CLI asks for it first
+(`src/tls.ts`).
+
 Guides for each part of the CLI are in the [CLI docs](https://docs.langalpha.ai/cli/overview/), and each section below links its page.
 
 ## Signing in
@@ -69,6 +77,17 @@ self-hosted server from the npm package, run
 A token passed with `--token` or `LANGALPHA_TOKEN` goes to the same server,
 so with the npm package set `LANGALPHA_URL` beside it to reach a self-hosted
 server.
+
+A token, a sign-in code or a refresh token goes over https, or over plain
+http to this machine (`localhost`, `127.0.0.1`, `::1`) or to a private-network
+host: an address in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10
+or fc00::/7, a name with no dot, or a name ending in `.local`, `.lan`,
+`.internal`, `.home.arpa` or `.ts.net`. Plain http to a private-network host
+prints one warning line on a terminal. Plain http to any other host is
+refused unless `LANGALPHA_ALLOW_HTTP=1` is set. The `base_url` of
+`LANGALPHA_TOKEN_FILE`, the address the server itself gave its computer, is
+not checked. A redirect is followed only within the origin the request
+went to.
 
 ## Commands
 
@@ -163,7 +182,11 @@ memory held to a few parts; a terminal shows progress on stderr. Run the same `p
 again after an interruption and it continues from the parts the Drive holds, and bytes
 the Drive already holds are answered at once. `get` downloads by ranges into a
 hidden `.NAME.la-part` file beside the target, checks the file's SHA-256, then
-renames it into place; run it again to continue an interrupted download. `rm` moves to
+renames it into place, so `--force` replaces a link at the target rather than
+writing through it; run it again to continue an interrupted download. A partial
+file or its state that is a link, or not a plain file of your own, is started
+over rather than reused, and a file the Drive names `..` or with control
+characters needs `-o FILE`. `rm` moves to
 a trash kept 14 days (`drive trash restore` undoes it, emptying it is done only in the
 app), and `put --new` or `--if-match SHA256` exit 5 rather than overwrite a file that
 is there or has changed (the hash is `sha256` in `drive ls --json`). `--rev N` reads
