@@ -141,9 +141,12 @@ ALLOWED_ASYNCSSH_IMPORTS = {
     "src/harness/core/sandbox/providers/ssh_runtime.py",
     "src/harness/core/sandbox/providers/_ssh_transport.py",
     "src/harness/core/sandbox/providers/_ssh_connect.py",
+    "src/harness/core/sandbox/providers/_ssh_connect_errors.py",
+    "src/harness/core/sandbox/providers/_ssh_algorithms.py",
     # The tunnel gateway is an SSH server of its own, run beside the backend.
     "src/server/ssh_gateway/server.py",
     "src/server/ssh_gateway/admission.py",
+    "src/server/ssh_gateway/algorithms.py",
     "src/server/ssh_gateway/relay.py",
 }
 

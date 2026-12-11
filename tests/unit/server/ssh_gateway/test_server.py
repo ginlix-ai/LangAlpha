@@ -18,163 +18,24 @@ import asyncssh
 import pytest
 
 from harness.core.sandbox.providers.ssh import generate_client_key
-from src.server.ssh_gateway import admission, relay, server
 from src.server.services.ssh_tunnels import GatewayAddress
+from src.server.ssh_gateway import admission, relay, server
 from src.server.ssh_gateway.server import Gateway, _Forward
-
-TUNNEL = "0f8fad5b-d9cb-469f-a165-70867728950e"
-
-
-class _Tunnels:
-    """The database module as the gateway uses it, recording each write."""
-
-    HEARTBEAT = timedelta(minutes=1)
-
-    def __init__(self, *, locked_elsewhere: bool = False) -> None:
-        self.locked_elsewhere = locked_elsewhere
-        self.writes: list[tuple[str, ...]] = []
-        self.sweep_gate: asyncio.Event | None = None
-        self.disconnect_gate: asyncio.Event | None = None
-        # "alive", "gone" (the session ended) or "hung" (it never answers).
-        self.lock_session = "alive"
-        self.tunnel_rows: dict[str, dict] = {}
-        self.supersede_fails = False
-
-    async def try_gateway_lock(self, conn: object) -> bool:
-        return not self.locked_elsewhere
-
-    async def check_gateway_lock(self, conn: object) -> None:
-        if self.lock_session == "gone":
-            raise ConnectionError("server closed the connection unexpectedly")
-        if self.lock_session == "hung":
-            await asyncio.Event().wait()
-
-    async def gateway_started(self) -> int:
-        if self.sweep_gate is not None:
-            await self.sweep_gate.wait()
-        self.writes.append(("all down",))
-        return 0
-
-    async def gateway_stopped(self) -> int:
-        self.writes.append(("all down",))
-        return 0
-
-    async def mark_connected(self, tunnel_id: str) -> bool:
-        self.writes.append(("up", tunnel_id))
-        return True
-
-    async def mark_disconnected(self, tunnel_id: str) -> None:
-        if self.disconnect_gate is not None:
-            await self.disconnect_gate.wait()
-        self.writes.append(("down", tunnel_id))
-
-    async def gateway_beat(self, tunnel_ids) -> set[str]:
-        return set(tunnel_ids)
-
-    async def mark_superseded(self, tunnel_id: str) -> None:
-        if self.supersede_fails:
-            raise ConnectionError("server closed the connection unexpectedly")
-        self.writes.append(("superseded", tunnel_id))
-
-    async def get_tunnel(self, tunnel_id: str) -> dict | None:
-        return self.tunnel_rows.get(tunnel_id)
-
-
-class _Conn:
-    def __init__(self, peer: str = "203.0.113.7") -> None:
-        self.closed = False
-        self.aborted = False
-        self.peer = peer
-
-    def get_extra_info(self, name: str, default: object = None) -> object:
-        return (self.peer, 40000) if name == "peername" else default
-
-    def close(self) -> None:
-        self.closed = True
-
-    def abort(self) -> None:
-        self.closed = self.aborted = True
-
-    def data_received(self, data: bytes, datatype: object = None) -> None:
-        pass
-
-    def is_closed(self) -> bool:
-        return self.closed
-
-    async def wait_closed(self) -> None:
-        pass
-
-
-class _Acceptor:
-    def close(self) -> None:
-        pass
-
-
-@pytest.fixture
-def tunnels(monkeypatch: pytest.MonkeyPatch) -> _Tunnels:
-    fake = _Tunnels()
-    monkeypatch.setattr(server, "tunnels_db", fake)
-    return fake
-
-
-def _forward(gateway: Gateway) -> _Forward:
-    return _Forward(gateway, _Conn(), TUNNEL, "langalpha", 22)  # type: ignore[arg-type]
-
-
-async def _settled(gateway: Gateway) -> None:
-    """Let the liveness writes the gateway started land."""
-    while gateway._writes:
-        await asyncio.gather(*gateway._writes)
-
-
-def _serve(gateway: Gateway, stop: asyncio.Event) -> asyncio.Task[bool]:
-    return asyncio.create_task(gateway.serve([_Acceptor()], stop, object()))  # type: ignore[arg-type]
-
-
-@asynccontextmanager
-async def _serving(gateway: Gateway):
-    stop = asyncio.Event()
-    serving = _serve(gateway, stop)
-    await gateway._swept.wait()
-    try:
-        yield
-    finally:
-        stop.set()
-        assert await serving  # a stop asked for, not a lost lock
-
-
-@asynccontextmanager
-async def _machines_address():
-    gateway = Gateway(object())  # type: ignore[arg-type]
-    host_key = asyncssh.generate_private_key("ssh-ed25519")
-    acceptor = await gateway._listen(
-        host_key, GatewayAddress("127.0.0.1", 0), dialer=False
-    )
-    try:
-        yield acceptor.get_port()
-    finally:
-        acceptor.close()
-
-
-async def _stranger(port: int, **options: object) -> None:
-    conn = await asyncssh.connect(
-        "127.0.0.1",
-        port,
-        **{
-            "username": TUNNEL,
-            "known_hosts": None,
-            "client_keys": None,
-            "agent_path": None,
-            "config": None,
-            "connect_timeout": 5,
-            **options,
-        },
-    )
-    conn.close()
-
-
-def _liveness(tunnels: _Tunnels) -> list[tuple[str, ...]]:
-    return [w for w in tunnels.writes if w[0] != "all down"]
+from tests.unit.server.ssh_gateway.gateway_fakes import (
+    TUNNEL,
+    KEX,
+    _Tunnels,
+    _Conn,
+    _Acceptor,
+    _forward,
+    _settled,
+    _serve,
+    _serving,
+    _machines_address,
+    _stranger,
+    _liveness,
+    _Channel,
+)
 
 
 class TestOrdering:
@@ -336,13 +197,13 @@ class TestOneInstance:
     ):
         tunnels.locked_elsewhere = True
 
-        async def listen(self, host_key):
+        async def listen(self, host_key, kex_algs):
             raise AssertionError("a refused gateway bound its address")
 
         monkeypatch.setattr(Gateway, "listen", listen)
 
         with caplog.at_level(logging.ERROR, logger=server.__name__):
-            assert await server._run() == 1
+            assert await server._run(KEX) == 1
 
         assert tunnels.writes == []
         assert "Another tunnel gateway holds this database" in caplog.text
@@ -352,12 +213,12 @@ class TestOneInstance:
     async def test_a_gateway_that_cannot_bind_writes_nothing(
         self, tunnels, process, monkeypatch
     ):
-        async def listen(self, host_key):
+        async def listen(self, host_key, kex_algs):
             raise OSError("address already in use")
 
         monkeypatch.setattr(Gateway, "listen", listen)
 
-        assert await server._run() == 1
+        assert await server._run(KEX) == 1
 
         assert tunnels.writes == []
         assert process.closed
@@ -400,14 +261,14 @@ class TestLostLock:
     async def test_the_process_exits_non_zero(
         self, tunnels, process, monkeypatch, caplog
     ):
-        async def listen(self, host_key):
+        async def listen(self, host_key, kex_algs):
             return [_Acceptor()]
 
         monkeypatch.setattr(Gateway, "listen", listen)
         tunnels.lock_session = "gone"
 
         with caplog.at_level(logging.ERROR, logger=server.__name__):
-            assert await asyncio.wait_for(server._run(), 5) == 1
+            assert await asyncio.wait_for(server._run(KEX), 5) == 1
 
         assert "Lost the tunnel gateway's database lock" in caplog.text
         assert process.closed
@@ -856,347 +717,72 @@ class TestDials:
             assert fwd.conn.closed
 
 
-class _Session(asyncssh.SSHTCPSession):
-    def __init__(self) -> None:
-        self.lost = asyncio.Event()
+class TestTheHeldBytesAreCapped:
+    def test_a_machine_end_that_sends_past_the_cap_is_closed(self, monkeypatch):
+        monkeypatch.setattr(relay, "_MAX_HELD_BYTES", 8)
+        machine = relay._MachineSide()
+        machine.data_received(b"SSH-2.0")
+        machine.data_received(b"-machine\r\n")
 
-    def connection_lost(self, exc: Exception | None) -> None:
-        self.lost.set()
-
-
-@pytest.mark.needs_host("loopback")
-class TestMachinesOverSSH:
-    """The same over a real machine login, as the helper makes it."""
-
-    @pytest.fixture
-    def machine_key(self, tunnels: _Tunnels) -> asyncssh.SSHKey:
-        key = generate_client_key("machine")
-        tunnels.tunnel_rows = {
-            TUNNEL: {"tunnel_id": TUNNEL, "public_key": key.public_key}
-        }
-        return asyncssh.import_private_key(key.private_key)
-
-    @asynccontextmanager
-    async def _tunnel(self, key: asyncssh.SSHKey, session_factory):
-        gateway = Gateway(object())  # type: ignore[arg-type]
-        host_key = asyncssh.generate_private_key("ssh-ed25519")
-        async with _serving(gateway):
-            acceptor = await gateway._listen(
-                host_key, GatewayAddress("127.0.0.1", 0), dialer=False
-            )
-            try:
-                conn = await asyncssh.connect(
-                    "127.0.0.1",
-                    acceptor.get_port(),
-                    username=TUNNEL,
-                    known_hosts=None,
-                    client_keys=[key],
-                    agent_path=None,
-                    config=None,
-                    connect_timeout=5,
-                )
-                async with conn:
-                    await conn.create_server(session_factory, "langalpha", 22)
-                    for _ in range(100):
-                        if any(f.ready for f in gateway._forwards.get(TUNNEL, ())):
-                            break
-                        await asyncio.sleep(0.01)
-                    yield gateway, conn
-            finally:
-                acceptor.close()
-
-    @pytest.mark.enable_socket
-    @pytest.mark.asyncio
-    async def test_a_late_answer_keeps_the_tunnel_and_its_channel_is_closed(
-        self, tunnels, machine_key, monkeypatch
-    ):
-        monkeypatch.setattr(relay, "GATEWAY_CHANNEL_OPEN_TIMEOUT_S", 0.1)
-        answer, sessions = asyncio.Event(), []
-
-        async def accept(orig_host: str, orig_port: int) -> _Session:
-            await answer.wait()
-            sessions.append(_Session())
-            return sessions[-1]
-
-        async with self._tunnel(machine_key, accept) as (gateway, conn):
-            with pytest.raises(asyncssh.ChannelOpenError) as raised:
-                await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
-            assert raised.value.reason == relay.GATEWAY_NO_ANSWER
-
-            answer.set()
-            await asyncio.wait_for(sessions_lost(sessions), 2)
-            assert not conn.is_closed()
-            assert TUNNEL in gateway._forwards
-            assert not gateway._abandoned.pending_for(gateway._forwards[TUNNEL][-1].conn)
-
-    @pytest.mark.enable_socket
-    @pytest.mark.asyncio
-    async def test_a_machine_that_answers_nothing_is_dropped_by_keepalives(
-        self, tunnels, machine_key, monkeypatch
-    ):
-        monkeypatch.setattr(server, "KEEPALIVE_INTERVAL_S", 0.05)
-
-        async def accept(orig_host: str, orig_port: int) -> _Session:
-            return _Session()
-
-        async with self._tunnel(machine_key, accept) as (gateway, conn):
-            assert TUNNEL in gateway._forwards
-            conn._transport.pause_reading()  # asleep: TCP up, nothing answered
-
-            await asyncio.wait_for(_until(lambda: TUNNEL not in gateway._forwards), 2)
-            conn._transport.resume_reading()
-
-    @pytest.mark.enable_socket
-    @pytest.mark.asyncio
-    async def test_a_machine_busy_sending_outlives_its_unanswered_keepalives(
-        self, tunnels, machine_key, monkeypatch
-    ):
-        """Its keepalive replies queue behind its data, and the data is
-        proof enough that it is there."""
-        monkeypatch.setattr(server, "KEEPALIVE_INTERVAL_S", 0.05)
-
-        async def accept(orig_host: str, orig_port: int) -> _Session:
-            return _Session()
-
-        async with self._tunnel(machine_key, accept) as (gateway, conn):
-            conn._process_keepalive_at_openssh_dot_com_global_request = lambda packet: (
-                None
-            )
-            for _ in range(40):  # 0.4s, past interval x (count + 1)
-                conn.send_debug("busy")
-                await asyncio.sleep(0.01)
-            assert TUNNEL in gateway._forwards
-            assert not conn.is_closed()
+        channel = _Channel()
+        worker = relay._WorkerSide(machine)
+        worker.connection_made(channel)  # type: ignore[arg-type]
+        assert channel.data == b"SSH-2.0"
+        assert channel.closed
 
 
-class _Speaker(asyncssh.SSHTCPSession):
-    """A machine's sshd: it speaks first, the moment its channel opens."""
-
-    def connection_made(self, chan) -> None:
-        chan.write(b"SSH-2.0-machine\r\n")
-
-
-class _Channel:
-    """The worker's channel, as the relay's worker end writes to it."""
-
-    def __init__(self) -> None:
-        self.data = b""
-        self.closed = False
-
-    def get_extra_info(self, name, default=None):
-        return default
-
-    def write(self, data: bytes) -> None:
-        self.data += data
-
-    def write_eof(self) -> None:
-        pass
-
-    def close(self) -> None:
-        self.closed = True
-
-
-@pytest.mark.needs_host("loopback")
-class TestTheMachineSpeaksFirst:
-    """The banner reaches the worker however the open and the join interleave."""
-
-    @pytest.mark.enable_socket
-    @pytest.mark.asyncio
-    async def test_a_banner_sent_before_the_worker_end_opens_reaches_it(self, tunnels):
-        key = generate_client_key("machine")
-        tunnels.tunnel_rows = {
-            TUNNEL: {"tunnel_id": TUNNEL, "public_key": key.public_key}
-        }
-        machine = TestMachinesOverSSH()
-        async with machine._tunnel(
-            asyncssh.import_private_key(key.private_key), lambda h, p: _Speaker()
-        ) as (gateway, _conn):
-            worker_end = await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
-            await asyncio.sleep(0.2)  # the banner lands with nobody joined yet
-            channel = _Channel()
-            worker_end.connection_made(channel)  # type: ignore[arg-type]
-            await asyncio.wait_for(
-                _until(lambda: channel.data == b"SSH-2.0-machine\r\n"), 2
-            )
-
-
-class _Sshd(asyncssh.SSHTCPSession):
-    """A machine's sshd: its banner goes out the moment its channel opens,
-    with ``then_eof`` its end of file right behind it, and with
-    ``then_close`` its channel closed after that."""
-
-    def __init__(self, then_eof: bool = False, then_close: bool = False) -> None:
-        self.then_eof = then_eof
-        self.then_close = then_close
-        self.spoke = asyncio.Event()
-        self.lost = asyncio.Event()
-
-    def connection_made(self, chan) -> None:
-        chan.write(b"SSH-2.0-machine\r\n")
-        if self.then_eof:
-            chan.write_eof()
-        if self.then_close:
-            chan.close()
-        self.spoke.set()
-
-    def connection_lost(self, exc: Exception | None) -> None:
-        self.lost.set()
-
-
-@pytest.mark.needs_host("loopback")
-class TestARelayEndToEnd:
-    """A worker's dial over real connections on loopback: the worker logs in
-    as the dialer and opens a channel to the tunnel, the machine answers it
-    through its ``-R`` forward. Pins the relay to asyncssh's real channel
-    order, so an upgrade that changes it fails here rather than in a login."""
+class TestEncryptionKeyAtStart:
+    """The gateway decrypts the backend's columns, so it takes the backend's
+    check of the key: the public fallback is refused on a multi-user server
+    and warned about on a single-user one, whatever address it binds."""
 
     @pytest.fixture
-    def keys(self, tunnels: _Tunnels):
-        dialer, machine = (generate_client_key(c) for c in ("dialer", "machine"))
-        tunnels.tunnel_rows = {
-            TUNNEL: {"tunnel_id": TUNNEL, "public_key": machine.public_key}
-        }
-        return dialer, machine
+    def started(self, monkeypatch):
+        from src.config.encryption import KNOWN_FALLBACK_KEY
 
-    @asynccontextmanager
-    async def _relay(self, keys, session_factory):
-        dialer, machine = keys
-        gateway = Gateway(asyncssh.import_public_key(dialer.public_key))
-        host_key = asyncssh.generate_private_key("ssh-ed25519")
-        options = {"known_hosts": None, "agent_path": None, "config": None}
-        async with _serving(gateway):
-            acceptor = await gateway._listen(host_key, GatewayAddress("127.0.0.1", 0))
-            port = acceptor.get_port()
-            try:
-                async with (
-                    asyncssh.connect(
-                        "127.0.0.1",
-                        port,
-                        username=TUNNEL,
-                        client_keys=[asyncssh.import_private_key(machine.private_key)],
-                        **options,
-                    ) as machine_conn,
-                    asyncssh.connect(
-                        "127.0.0.1",
-                        port,
-                        username="dial",
-                        client_keys=[asyncssh.import_private_key(dialer.private_key)],
-                        **options,
-                    ) as worker,
-                ):
-                    await machine_conn.create_server(session_factory, "langalpha", 22)
-                    await asyncio.wait_for(
-                        _until(
-                            lambda: any(
-                                f.ready for f in gateway._forwards.get(TUNNEL, ())
-                            )
-                        ),
-                        2,
-                    )
-                    yield gateway, machine_conn, worker
-            finally:
-                acceptor.close()
+        monkeypatch.setenv("BYOK_ENCRYPTION_KEY", KNOWN_FALLBACK_KEY)
+        monkeypatch.setenv("SSH_GATEWAY_LISTEN", "0.0.0.0:2022")
+        monkeypatch.delenv("SSH_GATEWAY_DIAL_LISTEN", raising=False)
+        monkeypatch.setattr(server, "configure_logging", lambda: None)
+        monkeypatch.setattr(server, "_raise_open_file_limit", lambda: None)
+        ran = []
 
-    def _join_late(self, monkeypatch, sshds: list[_Sshd]) -> None:
-        """Hand asyncssh the worker's side only once the machine has spoken
-        and its bytes have had time to land: they reach the machine's side
-        with nobody joined to it yet."""
-        opened = server.open_relay
+        async def run(*_: object) -> int:
+            ran.append(True)
+            return 0
 
-        async def open_late(*args):
-            worker_side = await opened(*args)
-            await sshds[-1].spoke.wait()
-            await asyncio.sleep(0.2)
-            return worker_side
+        monkeypatch.setattr(server, "_run", run)
+        return ran
 
-        monkeypatch.setattr(server, "open_relay", open_late)
-
-    @pytest.mark.enable_socket
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("then_eof", "then_close"),
-        [(False, False), (True, False), (True, True)],
-        ids=["banner", "banner-eof", "banner-eof-close"],
-    )
-    async def test_what_the_machine_sends_before_the_join_reaches_the_worker(
-        self, keys, monkeypatch, then_eof, then_close
+    def test_the_fallback_key_on_a_multi_user_server_exits_before_serving(
+        self, started, monkeypatch, caplog
     ):
-        """Its close too: the worker's channel closes behind the banner
-        rather than waiting out its login for a machine already gone."""
-        sshds: list[_Sshd] = []
+        from src.config import settings
 
-        def accept(orig_host: str, orig_port: int) -> _Sshd:
-            sshds.append(_Sshd(then_eof, then_close))
-            return sshds[-1]
+        monkeypatch.setattr(settings, "HOST_MODE", "platform")
 
-        self._join_late(monkeypatch, sshds)
-        async with self._relay(keys, accept) as (_gateway, _machine, worker):
-            reader, writer = await worker.open_connection(TUNNEL, 22)
-            if then_eof:
-                got = await asyncio.wait_for(reader.read(), 2)
-            else:
-                got = await asyncio.wait_for(reader.readline(), 2)
-            assert got == b"SSH-2.0-machine\r\n"
-            if then_close:
-                await asyncio.wait_for(writer.channel.wait_closed(), 2)
-            writer.close()
+        with caplog.at_level(logging.ERROR, logger=server.__name__):
+            with pytest.raises(SystemExit) as exited:
+                server.main()
 
-    @pytest.mark.enable_socket
-    @pytest.mark.asyncio
-    async def test_a_machine_end_nobody_joins_is_let_go(self, keys, monkeypatch):
-        """One gateway serves every user, so neither what a machine sends
-        nor its channel is held for a worker's end that never opens."""
-        monkeypatch.setattr(relay, "_JOIN_TIMEOUT_S", 0.1)
-        sshds: list[_Sshd] = []
+        assert exited.value.code == 1
+        assert started == []
+        assert "public default" in caplog.text
 
-        def accept(orig_host: str, orig_port: int) -> _Sshd:
-            sshds.append(_Sshd())
-            return sshds[-1]
+    def test_the_fallback_key_on_a_single_user_server_is_only_warned_about(
+        self, started, monkeypatch, caplog
+    ):
+        from src.config import settings
 
-        opened = server.open_relay
+        monkeypatch.setattr(settings, "HOST_MODE", "oss")
 
-        async def never_joined(*args):
-            await opened(*args)
-            raise asyncssh.ChannelOpenError(asyncssh.OPEN_CONNECT_FAILED, "gone")
+        with caplog.at_level(logging.WARNING, logger=server.__name__):
+            with pytest.raises(SystemExit) as exited:
+                server.main()
 
-        monkeypatch.setattr(server, "open_relay", never_joined)
-        async with self._relay(keys, accept) as (_gateway, _machine, worker):
-            with pytest.raises(asyncssh.ChannelOpenError):
-                await worker.open_connection(TUNNEL, 22)
-            await asyncio.wait_for(sshds[-1].lost.wait(), 2)
-
-    @pytest.mark.enable_socket
-    @pytest.mark.asyncio
-    async def test_an_abandoned_open_is_closed_when_it_opens(self, keys, monkeypatch):
-        """The worker's dial fails on the timeout, the machine's late answer
-        opens a channel that is closed at once, and both connections stay up
-        for the next dial."""
-        monkeypatch.setattr(relay, "GATEWAY_CHANNEL_OPEN_TIMEOUT_S", 0.1)
-        answer, sshds = asyncio.Event(), []
-
-        async def accept(orig_host: str, orig_port: int) -> _Sshd:
-            await answer.wait()
-            sshds.append(_Sshd())
-            return sshds[-1]
-
-        async with self._relay(keys, accept) as (gateway, machine, worker):
-            with pytest.raises(asyncssh.ChannelOpenError) as raised:
-                await worker.open_connection(TUNNEL, 22)
-            assert raised.value.reason == relay.GATEWAY_NO_ANSWER
-            machine_end = gateway._forwards[TUNNEL][-1].conn
-            assert gateway._abandoned.pending_for(machine_end)
-
-            answer.set()
-            await asyncio.wait_for(_until(lambda: sshds), 2)
-            await asyncio.wait_for(sshds[0].lost.wait(), 2)
-            assert not gateway._abandoned.pending_for(machine_end)
-            assert not machine.is_closed() and not worker.is_closed()
-
-            reader, writer = await worker.open_connection(TUNNEL, 22)
-            assert await asyncio.wait_for(reader.readline(), 2) == (
-                b"SSH-2.0-machine\r\n"
-            )
-            writer.close()
+        assert exited.value.code == 0
+        assert started == [True]
+        assert "publicly known" in caplog.text
 
 
 class TestSupersede:
@@ -1218,6 +804,7 @@ class TestSupersede:
         acceptor = await gateway._listen(
             asyncssh.generate_private_key("ssh-ed25519"),
             GatewayAddress("127.0.0.1", 0),
+            KEX,
             dialer=False,
         )
         try:
@@ -1350,82 +937,3 @@ class TestSupersede:
                 await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
 
             assert raised.value.reason == server.GATEWAY_NOT_CONNECTED
-
-
-async def sessions_lost(sessions: list[_Session]) -> None:
-    while not sessions:
-        await asyncio.sleep(0.01)
-    await sessions[0].lost.wait()
-
-
-async def _until(condition) -> None:
-    while not condition():
-        await asyncio.sleep(0.01)
-
-
-class TestTheHeldBytesAreCapped:
-    def test_a_machine_end_that_sends_past_the_cap_is_closed(self, monkeypatch):
-        monkeypatch.setattr(relay, "_MAX_HELD_BYTES", 8)
-        machine = relay._MachineSide()
-        machine.data_received(b"SSH-2.0")
-        machine.data_received(b"-machine\r\n")
-
-        channel = _Channel()
-        worker = relay._WorkerSide(machine)
-        worker.connection_made(channel)  # type: ignore[arg-type]
-        assert channel.data == b"SSH-2.0"
-        assert channel.closed
-
-
-class TestEncryptionKeyAtStart:
-    """The gateway decrypts the backend's columns, so it takes the backend's
-    check of the key: the public fallback is refused on a multi-user server
-    and warned about on a single-user one, whatever address it binds."""
-
-    @pytest.fixture
-    def started(self, monkeypatch):
-        from src.config.encryption import KNOWN_FALLBACK_KEY
-
-        monkeypatch.setenv("BYOK_ENCRYPTION_KEY", KNOWN_FALLBACK_KEY)
-        monkeypatch.setenv("SSH_GATEWAY_LISTEN", "0.0.0.0:2022")
-        monkeypatch.delenv("SSH_GATEWAY_DIAL_LISTEN", raising=False)
-        monkeypatch.setattr(server, "configure_logging", lambda: None)
-        monkeypatch.setattr(server, "_raise_open_file_limit", lambda: None)
-        ran = []
-
-        async def run(*_: object) -> int:
-            ran.append(True)
-            return 0
-
-        monkeypatch.setattr(server, "_run", run)
-        return ran
-
-    def test_the_fallback_key_on_a_multi_user_server_exits_before_serving(
-        self, started, monkeypatch, caplog
-    ):
-        from src.config import settings
-
-        monkeypatch.setattr(settings, "HOST_MODE", "platform")
-
-        with caplog.at_level(logging.ERROR, logger=server.__name__):
-            with pytest.raises(SystemExit) as exited:
-                server.main()
-
-        assert exited.value.code == 1
-        assert started == []
-        assert "public default" in caplog.text
-
-    def test_the_fallback_key_on_a_single_user_server_is_only_warned_about(
-        self, started, monkeypatch, caplog
-    ):
-        from src.config import settings
-
-        monkeypatch.setattr(settings, "HOST_MODE", "oss")
-
-        with caplog.at_level(logging.WARNING, logger=server.__name__):
-            with pytest.raises(SystemExit) as exited:
-                server.main()
-
-        assert exited.value.code == 0
-        assert started == [True]
-        assert "publicly known" in caplog.text
