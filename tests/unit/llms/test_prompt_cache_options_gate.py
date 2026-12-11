@@ -72,6 +72,9 @@ class TestOpenAIEndpointGate:
     def test_env_redirect_strips_options(self, monkeypatch):
         monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:9000/v1")
         llm = _build_llm("openai", None, {"prompt_cache_options": dict(_OPTIONS)})
+        # Only the deployment's own client follows the environment; one on a
+        # user's key is pinned to the official endpoint (test_env_isolation).
+        llm.api_key_override = None
         client = llm.get_llm()
         assert client.prompt_cache_options is None
 

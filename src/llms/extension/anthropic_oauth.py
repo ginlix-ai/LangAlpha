@@ -35,7 +35,10 @@ class ChatAnthropicOAuth(ChatAnthropic):
 
     @property
     def _client_params(self) -> dict[str, Any]:
-        params = super()._client_params
+        # A copy: the parent caches its dict, and moving the key out of that
+        # one would leave every later read with no token, which the SDK then
+        # fills from ANTHROPIC_AUTH_TOKEN.
+        params = dict(super()._client_params)
         # Move the value from api_key → auth_token so the SDK sends Bearer auth
         token = params.pop("api_key", None)
         params["api_key"] = None
