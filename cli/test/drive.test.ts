@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { Args } from "../src/args.js";
 import { drive } from "../src/commands/drive.js";
 import { by, fromMount } from "../src/commands/driveApi.js";
-import { buffersFor, getFile, maxUpload, pool, writeAll } from "../src/commands/driveTransfer.js";
+import { buffersFor, getFile, localName, maxUpload, pool, writeAll } from "../src/commands/driveTransfer.js";
 import { findSpace } from "../src/commands/driveApi.js";
 import { bind, command, parseFor, select } from "../src/commands/command.js";
 import { Api } from "../src/http.js";
@@ -549,12 +549,114 @@ describe("a download's temporary file", () => {
     expect(existsSync(lock)).toBe(false);
   });
 
+  it.skipIf(process.getuid === undefined)("is not taken from a download another user is running", async () => {
+    const dest = join(tempDir(), "out.bin");
+    const lock = join(dirname(dest), ".out.bin.la-part.lock");
+    writeFileSync(lock, String(process.pid));
+    const uid = process.getuid!();
+    vi.spyOn(process as { getuid(): number }, "getuid").mockReturnValue(uid + 1);
+    route();
+    const err = (await get(dest).catch((e) => e)) as CliError;
+    expect(err.code).toBe(Exit.conflict);
+    expect(readFileSync(lock, "utf8")).toBe(String(process.pid));
+  });
+
   it("is taken over from a download that was killed", async () => {
     const dest = join(tempDir(), "out.bin");
     writeFileSync(join(dirname(dest), ".out.bin.la-part.lock"), String(spawnSync(process.execPath, ["-e", ""]).pid));
     route();
     await get(dest);
     expect([...readFileSync(dest)]).toEqual([4, 5, 6]);
+  });
+});
+
+describe("a download into a directory someone else filled", () => {
+  const bytes = Buffer.from([4, 5, 6]);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const route = (name = "a.bin") =>
+    serve({
+      "GET /content/link": () =>
+        json(200, { url: "/api/v1/drive/personal/content?id=e1&seq=1&download=true", signed: false, size: 3, sha256, name }),
+      "GET /content": () => new Response(bytes, { status: 206 }),
+    });
+  const get = (out: string | undefined, force = false) =>
+    getFile({ api: new Api(credential), base: "/api/v1/drive/personal", path: "a.bin", force, quiet: true, out });
+  /** A file elsewhere that a link at the partial file points at, and that must come through untouched. */
+  const victim = () => localFile("victim", "keep me\n");
+  const untouched = (file: string) => expect(readFileSync(file, "utf8")).toBe("keep me\n");
+
+  it("never writes through a link planted at the partial file or its state file", async () => {
+    const dest = join(tempDir(), "out.bin");
+    const part = victim();
+    const state = victim();
+    symlinkSync(part, join(dirname(dest), ".out.bin.la-part"));
+    symlinkSync(state, join(dirname(dest), ".out.bin.la-part.json"));
+    route();
+    await get(dest);
+    untouched(part);
+    untouched(state);
+    expect([...readFileSync(dest)]).toEqual([4, 5, 6]);
+    expect(lstatSync(dest).isSymbolicLink()).toBe(false);
+  });
+
+  it("does not take a planted link for an earlier attempt to go on with", async () => {
+    const dest = join(tempDir(), "out.bin");
+    const part = localFile("victim", "abc");
+    writeFileSync(join(dirname(dest), ".out.bin.la-part.json"), JSON.stringify({ sha256, size: 3, chunk: 16 * 1024 * 1024, done: [0] }));
+    symlinkSync(part, join(dirname(dest), ".out.bin.la-part"));
+    route();
+    await get(dest);
+    expect(readFileSync(part, "utf8")).toBe("abc");
+    expect([...readFileSync(dest)]).toEqual([4, 5, 6]);
+    expect(sent("GET /content")).toBeDefined();
+  });
+
+  it("still goes on with an earlier attempt of its own", async () => {
+    const dest = join(tempDir(), "out.bin");
+    writeFileSync(join(dirname(dest), ".out.bin.la-part.json"), JSON.stringify({ sha256, size: 3, chunk: 16 * 1024 * 1024, done: [0] }));
+    writeFileSync(join(dirname(dest), ".out.bin.la-part"), bytes);
+    route();
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    await get(dest);
+    expect([...readFileSync(dest)]).toEqual([4, 5, 6]);
+    expect(sent("GET /content")).toBeUndefined();
+  });
+
+  it("counts a link at the target as there, and with --force replaces the link rather than its file", async () => {
+    const dest = join(tempDir(), "out.bin");
+    const target = victim();
+    symlinkSync(join(dirname(target), "nowhere"), dest);
+    route();
+    expect(((await get(dest).catch((e) => e)) as CliError).code).toBe(Exit.conflict);
+    expect(existsSync(join(dirname(target), "nowhere"))).toBe(false);
+    rmSync(dest);
+    symlinkSync(target, dest);
+    await get(dest, true);
+    untouched(target);
+    expect(lstatSync(dest).isSymbolicLink()).toBe(false);
+    expect([...readFileSync(dest)]).toEqual([4, 5, 6]);
+  });
+
+  it("takes over a lock that is a planted link rather than reading who holds it through the link", async () => {
+    const dest = join(tempDir(), "out.bin");
+    const holder = localFile("holder", String(process.pid));
+    symlinkSync(holder, join(dirname(dest), ".out.bin.la-part.lock"));
+    route();
+    await get(dest);
+    expect(readFileSync(holder, "utf8")).toBe(String(process.pid));
+    expect([...readFileSync(dest)]).toEqual([4, 5, 6]);
+  });
+
+  it("saves under the Drive's name only when it is a plain file name", async () => {
+    for (const name of ["..", ".", "", "a\nb", "a\u001b[2Jb", "cod‮gnp.exe"]) {
+      route(name);
+      const err = (await get(undefined).catch((e) => e)) as CliError;
+      expect(err.code, JSON.stringify(name)).toBe(Exit.usage);
+    }
+    expect(localName("report.pdf")).toBe("report.pdf");
+    // The command's own default, from the entry's path, is held to the same.
+    serve({ "GET /entry": () => json(200, { ...entry, path: "_cli/..", is_text: false }) });
+    expect(((await run(["drive", "get", "_cli/x"]).catch((e) => e)) as CliError).message).toContain("pass -o FILE");
   });
 });
 

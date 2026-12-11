@@ -3,7 +3,19 @@
 // the server's relay), so memory stays at a few parts whatever the file size.
 // An interrupted run is finished by running the same command again.
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsc,
+  ftruncateSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  type Stats,
+  statSync,
+  writeSync,
+} from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { CliError, Exit, exitFor } from "../errors.js";
@@ -543,12 +555,87 @@ function alive(pid: number): boolean {
   }
 }
 
+// A download's own files are opened by these, never through a link: the
+// directory may hold names that came from elsewhere (a cloned repository, an
+// unpacked archive), and a link at one name must never be written through.
+// Windows has no such flags, so there ``reopenFile`` looks for a link first.
+const NOFOLLOW = fsc.O_NOFOLLOW ?? 0;
+const NONBLOCK = fsc.O_NONBLOCK ?? 0;
+
+/** Whether ``st`` is a file this user made and no other name reaches: one a run
+ *  may write into again. */
+function ownFile(st: Stats): boolean {
+  return st.isFile() && st.nlink === 1 && (process.getuid === undefined || st.uid === process.getuid());
+}
+
+const CREATE_NEW = fsc.O_RDWR | fsc.O_CREAT | fsc.O_EXCL | NOFOLLOW;
+const REOPEN = fsc.O_RDWR | NOFOLLOW | NONBLOCK;
+
+/** A new, empty file at ``path`` for this run alone, open to read and write.
+ *  Whatever had the name (an earlier attempt's file, a link) is removed first,
+ *  never followed, and the file is made only if the name is still free. */
+async function freshFile(path: string): Promise<FileHandle> {
+  rmSync(path, { force: true });
+  return open(path, CREATE_NEW, 0o666);
+}
+
+/** What opening an earlier run's file fails with when there is none to go on
+ *  with: no file, a link (ELOOP; EMLINK on FreeBSD, EFTYPE on NetBSD), or not a
+ *  plain file one may open. Any other failure, such as running out of file
+ *  descriptors, is not a sign the files are bad, so it stops the command and
+ *  leaves them for the next run. */
+const NOT_REUSABLE = new Set(["ENOENT", "ENOTDIR", "ELOOP", "EMLINK", "EFTYPE", "EISDIR", "ENXIO", "EOPNOTSUPP", "EACCES", "EPERM"]);
+
+/** An earlier run's file at ``path``, opened with ``flags``, or undefined when
+ *  there is none or it is not one of ``ownFile``'s. */
+async function reopenFile(path: string, flags = REOPEN): Promise<FileHandle | undefined> {
+  if (NOFOLLOW === 0 && lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return undefined;
+  const fh = await open(path, flags).catch((e: { code?: string }) => {
+    if (e.code !== undefined && NOT_REUSABLE.has(e.code)) return undefined;
+    throw e;
+  });
+  if (!fh || ownFile(await fh.stat())) return fh;
+  await fh.close();
+  return undefined;
+}
+
+/** What opening a lock file fails with when it is gone or is a link. */
+const NO_LOCK = new Set(["ENOENT", "ENOTDIR", "ELOOP", "EMLINK", "EFTYPE"]);
+
+/** The process id a download's lock file names, or NaN when it names none or
+ *  is not a plain file. Only read, so it may be another user's: a download
+ *  they are running still holds the name, and ``alive`` says so. */
+async function lockOwner(path: string): Promise<number> {
+  if (NOFOLLOW === 0 && lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return NaN;
+  const fh = await open(path, fsc.O_RDONLY | NOFOLLOW | NONBLOCK).catch((e: { code?: string }) => {
+    if (e.code !== undefined && NO_LOCK.has(e.code)) return undefined;
+    throw e;
+  });
+  if (!fh) return NaN;
+  try {
+    if (!(await fh.stat()).isFile()) return NaN;
+    return Number((await fh.readFile("utf8")).trim());
+  } finally {
+    await fh.close();
+  }
+}
+
+/** A name ``la drive get`` may save a file under by default: the Drive's own
+ *  name for it, which must be a plain file name here, one that shows as it is
+ *  (no control characters, no reordering marks that disguise its extension). */
+export function localName(name: string): string {
+  if (name === "" || name === "." || name === ".." || /[/\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/.test(name)) {
+    throw new CliError(`The Drive's name for this file, ${printable(JSON.stringify(name))}, is not one to save under here; pass -o FILE`, Exit.usage);
+  }
+  return name;
+}
+
 /** Own ``path`` until the returned release runs, for one download's temporary
  *  file: two writers on it would publish mixed bytes. The file names its owner,
  *  so one a killed process left behind is taken over, which is what lets the
  *  next run resume. Taking it over renames it first, so of two that find it
  *  stale only one wins. */
-function ownDownload(path: string, out: string): () => void {
+async function ownDownload(path: string, out: string): Promise<() => void> {
   for (let tries = 0; tries < 3; tries++) {
     try {
       const fd = openSync(path, "wx");
@@ -558,7 +645,7 @@ function ownDownload(path: string, out: string): () => void {
     } catch (e) {
       if ((e as { code?: string }).code !== "EEXIST") throw e;
     }
-    const owner = Number(readFileSync(path, "utf8").trim());
+    const owner = await lockOwner(path);
     if (alive(owner)) {
       throw new CliError(`Another \`la drive get\` is already writing ${out}; wait for it to finish.`, Exit.conflict);
     }
@@ -586,26 +673,54 @@ export async function getFile(o: GetOptions): Promise<{ path: string; output: st
   const query = { path: o.path, seq: o.rev };
   const fetchLink = () => api.json<Link>("GET", `${base}/content/link`, { query });
   let link = await fetchLink();
-  const out = o.out ?? basename(link.name);
-  if (!o.force && existsSync(out)) throw new CliError(`${out} already exists; pass --force to overwrite it`, Exit.conflict);
+  const out = o.out ?? localName(basename(link.name));
+  // A link at the target counts as something there: without --force it is
+  // refused, and with it the link itself is replaced, never written through.
+  const taken = () => lstatSync(out, { throwIfNoEntry: false }) !== undefined;
+  if (!o.force && taken()) throw new CliError(`${out} already exists; pass --force to overwrite it`, Exit.conflict);
   const tmp = join(dirname(out), `.${basename(out)}.la-part`);
   const stateFile = `${tmp}.json`;
-  const release = ownDownload(`${tmp}.lock`, out);
+  const release = await ownDownload(`${tmp}.lock`, out);
+  let stateFh: FileHandle | undefined;
   try {
     const size = link.size;
     const chunk = PART_GUESS;
     const count = Math.max(1, Math.ceil(size / chunk));
 
+    // An earlier attempt is gone on with only when both of its files are
+    // plain files of the user's own and agree with this link.
     let state: PartState | undefined;
-    try {
-      const saved = JSON.parse(readFileSync(stateFile, "utf8")) as PartState;
-      if (saved.sha256 === link.sha256 && saved.size === size && saved.chunk === chunk && existsSync(tmp)) state = saved;
-    } catch {
-      // no earlier attempt, or one that cannot be trusted: start over
+    let earlier: FileHandle | undefined;
+    stateFh = await reopenFile(stateFile);
+    if (stateFh) {
+      let saved: PartState | undefined;
+      try {
+        saved = JSON.parse(await stateFh.readFile("utf8")) as PartState;
+      } catch {
+        // no earlier attempt, or one that cannot be trusted: start over
+      }
+      // A failure to open the partial file is not caught here: starting over
+      // would remove it.
+      if (saved?.sha256 === link.sha256 && saved.size === size && saved.chunk === chunk && Array.isArray(saved.done)) {
+        earlier = await reopenFile(tmp);
+        if (earlier && (await earlier.stat()).size === size) state = saved;
+      }
     }
     const resumed = state !== undefined;
+    if (!resumed) {
+      await earlier?.close();
+      // Closing a handle twice is a no-op, so the finally below may close this one again.
+      await stateFh?.close();
+      stateFh = await freshFile(stateFile);
+    }
+    const fh = resumed ? earlier! : await freshFile(tmp);
     state ??= { sha256: link.sha256, size, chunk, done: [] };
-    const fh = await open(tmp, resumed ? "r+" : "w");
+    const saveState = (fd: number) => {
+      const text = Buffer.from(JSON.stringify(state));
+      ftruncateSync(fd, 0);
+      if (writeSync(fd, text, 0, text.length, 0) !== text.length) throw new CliError("The disk accepted no more bytes; is it full?");
+    };
+    const written = await fh.stat();
     const progress = new Progress(`Downloading ${basename(out)}`, size, o.quiet);
     try {
       if (!resumed) await fh.truncate(size);
@@ -682,7 +797,7 @@ export async function getFile(o: GetOptions): Promise<{ path: string; output: st
       await pool(todo, PARALLEL, async (i) => {
         await range(i);
         state!.done.push(i);
-        writeFileSync(stateFile, JSON.stringify(state));
+        saveState(stateFh!.fd);
       });
     } finally {
       await fh.close();
@@ -697,11 +812,19 @@ export async function getFile(o: GetOptions): Promise<{ path: string; output: st
       rmSync(stateFile, { force: true });
       throw new CliError("The downloaded bytes did not match the file's hash, so nothing was saved. Run the command again.");
     }
-    if (!o.force && existsSync(out)) throw new CliError(`${out} already exists; pass --force to overwrite it`, Exit.conflict);
+    if (!o.force && taken()) throw new CliError(`${out} already exists; pass --force to overwrite it`, Exit.conflict);
+    // What goes into place is the file this run wrote and checked, not
+    // something put at its name meanwhile.
+    const now = lstatSync(tmp, { throwIfNoEntry: false });
+    if (!now || now.ino !== written.ino || now.dev !== written.dev) {
+      throw new CliError(`${tmp} was replaced while the download ran, so nothing was saved. Run the command again.`);
+    }
+    // A rename replaces whatever is at the target, a link included, rather than writing through it.
     renameSync(tmp, out);
     rmSync(stateFile, { force: true });
     return { path: o.path, output: out, size };
   } finally {
+    await stateFh?.close();
     release();
   }
 }
