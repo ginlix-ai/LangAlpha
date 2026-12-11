@@ -50,7 +50,11 @@ from src.server.app.workspace_files.crud import (
     read_workspace_file,
 )
 from src.server.utils.http_headers import content_disposition
-from src.server.app.workspace_files.serve import _owner_visible, serve_workspace_file
+from src.server.app.workspace_files.serve import (
+    _owner_visible,
+    serve_workspace_file,
+    serve_workspace_file_endpoint,
+)
 from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
 from harness.core.sandbox.runtime import SandboxTransientError
 
@@ -1631,3 +1635,63 @@ async def test_a_file_the_warm_read_sends_whole_is_not_ranged_again(tree) -> Non
     assert VAULT_SECRET.encode() not in response.body
     assert events == ["released"]
     assert len(_ranged_commands(tree.sandbox)) == 1
+
+
+# --- spellings a case-insensitive disk opens as the gated folders ----------
+
+
+@pytest.mark.asyncio
+async def test_shared_serve_refuses_a_case_variant_of_the_agents_folder(tree) -> None:
+    """A Mac's disk opens ``.AGENTS/`` as ``.agents/``; the file here stands in
+    for what it would read."""
+    profile = Path(tree.root, ".AGENTS", "user", "profile")
+    profile.mkdir(parents=True)
+    (profile / "portfolio.json").write_bytes(b'{"holdings": []}')
+    with (
+        patch(_SHARE_THREAD, AsyncMock(return_value=_shared_thread())),
+        patch(_SHARE_DBWS, AsyncMock(return_value=_workspace())),
+        patch(_SHARE_WD, return_value=tree.root),
+        patch(_SERVE_WD, return_value=tree.root),
+        patch(_RECHECK, AsyncMock(return_value=_workspace())),
+        patch(_SERVE_WSMGR) as mgr,
+        patch(_SERVE_VAULT, AsyncMock(return_value=[])),
+        patch(_SERVE_FP) as fp,
+    ):
+        _warm(mgr, tree.sandbox)
+        fp.get_file_content = AsyncMock(return_value=None)
+        with pytest.raises(HTTPException) as exc:
+            await serve_shared_file(
+                _json_request(), "tok", path=".AGENTS/user/profile/portfolio.json"
+            )
+    assert exc.value.status_code == 404
+    assert tree.sandbox.reads == []
+
+
+_WSF = "src.server.app.workspace_files.serve"
+
+
+@pytest.mark.asyncio
+async def test_a_members_grant_judges_the_thread_folders_on_the_path_it_reads(
+    tree,
+) -> None:
+    """An absolute spelling names no thread folder until it is folded into
+    the workspace's, so the gate is asked about both."""
+    asked = f"{tree.root}/.agents/threads/abcdef12/notes.md"
+    paths = MagicMock()
+    paths.refuse = AsyncMock(side_effect=HTTPException(status_code=404))
+    with (
+        patch(f"{_WSF}.verify_grant_viewer", AsyncMock(return_value=(WS_ID, "m-1"))),
+        patch(f"{_WSF}.db_get_workspace", AsyncMock(return_value=_workspace())),
+        patch(f"{_WSF}.member_or_404", AsyncMock()),
+        patch(f"{_WSF}.workspace_access", MagicMock()),
+        patch(f"{_WSF}.work_dir_for", return_value=tree.root),
+        patch(f"{_WSF}.RoutePaths.of", return_value=paths),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await serve_workspace_file_endpoint(
+                grant="g", path=asked, inject=None, format=None
+            )
+    assert exc.value.status_code == 404
+    paths.refuse.assert_awaited_once_with(
+        asked, ".agents/threads/abcdef12/notes.md", detail="Not found"
+    )

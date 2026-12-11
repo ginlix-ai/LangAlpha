@@ -21,7 +21,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from harness.core.paths import WorkspaceLayout
+from harness.core.paths import WorkspaceLayout, name_fold
 from src.server.database.conversation import thread_reach
 from src.server.database.shared_workspaces import is_holder
 
@@ -31,17 +31,17 @@ THREAD_FOLDER_ROOTS: tuple[str, ...] = (
     WorkspaceLayout.LARGE_TOOL_RESULTS_DIR,
 )
 # Folded, since a machine with a case-insensitive disk opens ``.Agents/Threads``
-# as the same folder.
-_FOLDED_ROOTS = tuple(f"{root.lower()}/" for root in THREAD_FOLDER_ROOTS)
+# as the same folder, and so any spelling ``name_fold`` takes to it.
+_FOLDED_ROOTS = tuple(f"{name_fold(root)}/" for root in THREAD_FOLDER_ROOTS)
 _THREAD_PREFIX = re.compile(r"[0-9a-f]{8}")
 
 
 def thread_folder_name(client_path: str) -> str | None:
     """The per-thread folder a workspace-relative path is in or names, folded
-    to lower case; None for a path outside those roots."""
+    as ``name_fold`` does; None for a path outside those roots."""
     if not client_path:
         return None
-    folded = posixpath.normpath(f"/{client_path}").lstrip("/").lower()
+    folded = name_fold(posixpath.normpath(f"/{client_path}").lstrip("/"))
     for root in _FOLDED_ROOTS:
         if folded.startswith(root):
             return folded[len(root) :].split("/", 1)[0]
