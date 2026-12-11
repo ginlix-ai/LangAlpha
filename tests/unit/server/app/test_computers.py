@@ -2381,6 +2381,37 @@ async def test_only_the_app_moves_home_off_the_primary(pat_client, mock_computer
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("computer_token", [False, True], ids=["pat", "computer-token"])
+async def test_only_the_app_renames_a_computer(computer_token, computer):
+    """A computer's name is what an approval shows of who asks and what it
+    would act on, so a token cannot rename one, its own or another."""
+    from src.server.app.computers import router
+    from src.server.dependencies.principal import Principal, get_principal
+
+    # A computer's token authenticates as its own class, as get_principal reads it.
+    auth = "computer" if computer_token else "pat"
+    app = create_test_app(router)
+    app.dependency_overrides[get_principal] = lambda: Principal(
+        "test-user-123",
+        auth,
+        scopes=("computer:write", "computer:read"),
+        computer_id=OTHER_COMPUTER_ID if computer_token else None,
+    )
+    with (
+        patch("src.server.app.computers.get_computer", AsyncMock(return_value=computer)),
+        patch(
+            "src.server.app.computers.db_rename_computer",
+            AsyncMock(return_value={**computer, "name": "Laptop"}),
+        ) as rename,
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            resp = await c.patch(f"/api/v1/computers/{COMPUTER_ID}", json={"name": "Laptop"})
+
+    assert resp.status_code == 403
+    rename.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_only_the_app_asks_a_new_computer_to_be_primary(pat_client):
     with patch("src.server.app.computers._computer_manager") as manager:
         resp = await pat_client.post(

@@ -162,6 +162,7 @@ _FILES_BACKUP_REQUIRED = (
     "File backup can only be turned off on a computer you brought yourself."
 )
 _PRIMARY_IN_THE_APP = "Choosing your primary computer is done in the app."
+_RENAME_IN_THE_APP = "Renaming a computer is done in the app."
 _PRIMARY_BACKUP_REQUIRED = (
     "File backup stays on for your primary computer, since Home lives on it. "
     "Make another computer primary first."
@@ -788,10 +789,16 @@ async def get_computer_details(computer_id: str, x_user_id: ReadUserId):
 async def rename_computer(
     computer_id: str,
     request: ComputerRenameRequest,
-    x_user_id: ComputerWriteUserId,
+    principal: ComputerWritePrincipal,
 ):
     """A name another of the user's live computers has is a 409 ``name_taken``;
-    the computer's own name in another case is a rename like any other."""
+    the computer's own name in another case is a rename like any other.
+
+    Only a person renames a computer: its name is what the app shows the
+    user about which computer asks."""
+    if not principal.unlimited:
+        raise HTTPException(status_code=403, detail=_RENAME_IN_THE_APP)
+    x_user_id = principal.user_id
     async with _computer_action_errors("rename", computer_id):
         await _owned_computer(computer_id, x_user_id)
         # Under the lock a create holds from its last name check to its insert.
