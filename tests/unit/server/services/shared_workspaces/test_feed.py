@@ -45,8 +45,10 @@ class _Reaches:
         self.deleted: set[str] = set()
         #: Accounts taken out of a workspace before it was deleted.
         self.removed: set[str] = set()
+        self.reads = 0
 
     async def __call__(self, user_id: str, **_: object) -> Optional[Reach]:
+        self.reads += 1
         if self.fail:
             raise RuntimeError("database unavailable")
         return self.by_user.get(user_id)
@@ -264,6 +266,74 @@ async def test_reconcile_tells_a_lost_workspace_once(reaches):
 
     assert await lee.reconcile() == [{"v": 1, "type": ACCESS_ENDED_EVENT, "workspace_id": W}]
     assert await lee.reconcile() == []
+
+
+# ---------------------------------------------------------------------------
+# Progress events, which come every second, read the reach less often
+# ---------------------------------------------------------------------------
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch) -> _Clock:
+    c = _Clock()
+    monkeypatch.setattr(feed.time, "monotonic", c)
+    return c
+
+
+def _progress(workspace_id: str = W) -> dict:
+    return {**_thread_event(workspace_id), "type": "command_progress", "records": []}
+
+
+async def test_progress_events_read_the_reach_at_most_every_few_seconds(reaches, clock):
+    lee = await _open(reaches, LEE, W)
+    reaches.reads = 0
+
+    assert len(await lee.on_event(_progress())) == 1
+    clock.now += feed.PROGRESS_REACH_S - 1
+    assert len(await lee.on_event(_progress())) == 1
+    assert reaches.reads == 1
+
+    # Every other event still reads it, and so renews it for progress.
+    await lee.on_event(_thread_event())
+    await lee.on_event(_thread_event())
+    assert reaches.reads == 3
+    clock.now += feed.PROGRESS_REACH_S - 1
+    await lee.on_event(_progress())
+    assert reaches.reads == 3
+
+    clock.now += 1
+    await lee.on_event(_progress())
+    assert reaches.reads == 4
+
+
+async def test_a_member_removed_stops_hearing_progress_once_the_reach_is_read_again(reaches, clock):
+    lee = await _open(reaches, LEE, W)
+    await lee.on_event(_progress())
+    reaches.by_user[LEE] = Reach(ORG, frozenset())
+
+    # Within the pace, the reach this connection holds still passes it.
+    assert [f["type"] for f in await lee.on_event(_progress())] == ["command_progress"]
+    clock.now += feed.PROGRESS_REACH_S
+    assert await lee.on_event(_progress()) == [
+        {"v": 1, "type": ACCESS_ENDED_EVENT, "workspace_id": W}
+    ]
+    assert await lee.on_event(_progress()) == []
+
+
+async def test_a_reconcile_renews_the_reach_progress_is_passed_on_by(reaches, clock):
+    lee = await _open(reaches, LEE, W)
+    reaches.reads = 0
+    await lee.reconcile()
+    await lee.on_event(_progress())
+    assert reaches.reads == 1
 
 
 # ---------------------------------------------------------------------------

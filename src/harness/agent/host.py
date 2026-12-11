@@ -65,6 +65,42 @@ class CommandLedger(Protocol):
         computer."""
 
 
+@dataclass(frozen=True)
+class JobAddress:
+    """A running job, and who is shown its live progress: the thread,
+    workspace and user its call ran for, the call itself, and the lane it
+    ran on (``main``, or ``task:<id>`` for a subagent's). ``job_ref`` is
+    opaque to the application: the job layer's own record of where the
+    job's files are on the computer, which only the job layer reads back."""
+
+    command_id: str
+    computer_id: str
+    job_ref: dict[str, Any]
+    thread_id: str | None = None
+    workspace_id: str | None = None
+    user_id: str | None = None
+    tool_call_id: str | None = None
+    agent: str = "main"
+    run_id: str | None = None
+
+
+@runtime_checkable
+class JobProgress(Protocol):
+    """Who watches running jobs' live progress (``LIVE_PROGRESS.md``): one
+    follower a computer reads every watched job's progress file there and
+    shows it to whoever may read the job's thread. A Bash or ExecuteCode call
+    watches its job as it launches and unwatches it when the job ends inside
+    the call; a job handed off stays watched until the application settles
+    it. Without one, nothing is read."""
+
+    async def watch(self, address: JobAddress) -> None:
+        """Start showing a job's progress."""
+
+    async def unwatch(self, address: JobAddress) -> None:
+        """Stop showing the progress of a job that ended, and close it where
+        it is shown."""
+
+
 @runtime_checkable
 class ProvenanceStore(Protocol):
     """Where the sources a turn shows are kept: the content-addressed bodies
@@ -219,6 +255,7 @@ class Host:
     None where it lends none."""
 
     commands: CommandLedger | None = None
+    progress: JobProgress | None = None
     provenance: ProvenanceStore | None = None
     store_lock: StoreLock | None = None
     reports_pending: ReportsPending | None = None

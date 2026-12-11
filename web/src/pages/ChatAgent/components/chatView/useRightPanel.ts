@@ -17,7 +17,7 @@ import { packTabView } from '../filePanel/tabViews';
 import type { PreviewData } from '../../hooks/utils/types';
 import { readArtifactCommentReply, type ArtifactCommentRef } from '../artifactComments/artifactCommentReply';
 import { useDriveCommentOpener } from '../artifactComments/driveCommentOpener';
-import { NO_TRANSCRIPTS, useToolCallLookup, type TranscriptMessage } from './toolCallLookup';
+import { NO_TRANSCRIPTS, useToolCallLookup, type LaneTranscript, type TranscriptMessage } from './toolCallLookup';
 import { useTranscriptReader } from '../filePanel/transcriptStore';
 import { DEFAULT_PANEL_WIDTH, detailPanelWidth } from '../filePanel/detailWidth';
 import { panelWidthFor, panelWidthKind, readKeptWidths, saveKeptWidths, withKeptWidth, type PanelTabKind } from '../filePanel/panelWidths';
@@ -71,8 +71,8 @@ export function useRightPanel({
   /** The cross-workspace override the panel shows (usePanelFiles). */
   filePanelWorkspaceId?: string | null;
   messages: readonly TranscriptMessage[];
-  /** Each subagent's own messages, so a tool row clicked in its transcript resolves too. */
-  subagentTranscripts?: readonly (readonly TranscriptMessage[])[];
+  /** Each subagent's own messages and lane, so a tool row clicked in its transcript resolves too. */
+  subagentTranscripts?: readonly LaneTranscript[];
   /** A market watch is running, so a watch call's row opens its live Status tab. */
   watching?: boolean;
 }) {

@@ -1,5 +1,6 @@
 """A thread's background commands: the Bash and ExecuteCode jobs handed off
-past the tool's wait, running or ended, and the user's stop."""
+past the tool's wait, running or ended, and the user's stop; and the live
+progress of every job of the thread still followed."""
 
 from typing import List, Optional
 
@@ -11,7 +12,10 @@ from src.server.models.command import (
     CommandsResponse,
     CommandStatus,
     CommandStopResponse,
+    ThreadProgressResponse,
 )
+from src.server.services import job_progress
+from src.server.services.job_progress.registry import ProgressUnavailable
 from src.server.services.commands import control
 from src.server.dependencies.principal import ReadUserId, RunUserId
 from src.server.services.shared_workspaces.access import thread_access
@@ -34,6 +38,25 @@ async def list_commands(
     return CommandsResponse(
         thread_id=thread_id, commands=[CommandOut.model_validate(r) for r in rows]
     )
+
+
+@router.get(
+    "/{thread_id}/progress",
+    response_model=ThreadProgressResponse,
+    response_model_exclude_none=True,
+    responses={503: {"description": "The progress registry could not be read"}},
+)
+async def thread_progress(thread_id: str, x_user_id: ReadUserId):
+    """Every job of the thread whose live progress is followed, running in a
+    call (the main agent's or a subagent's) or handed off, with each slot's
+    latest record and its age. 503 when the registry cannot be read, never
+    an empty list, which a page would take as every job ended."""
+    await thread_access(thread_id, x_user_id)
+    try:
+        jobs = await job_progress.thread_progress(thread_id)
+    except ProgressUnavailable as e:
+        raise HTTPException(status_code=503, detail="Live progress is unavailable") from e
+    return ThreadProgressResponse(jobs=jobs)
 
 
 @router.post(

@@ -11,7 +11,7 @@ import { Activity, AlarmClock, Folder, Terminal } from 'lucide-react';
 import chatViewParts from 'virtual:packs/chatView';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
-import { integer } from '@/lib/format';
+import { integer, percent } from '@/lib/format';
 import { KeyOwners } from '@/packs/merge';
 import { BUILD_PACKS, ownerOffered, type OfferedPacks } from '@/packs/offered';
 import type { PackTrayChip } from '@/packs/slots/chatView';
@@ -77,11 +77,22 @@ export function useFaceContext(): FaceContext {
   return { t, locale, now, readings };
 }
 
+/**
+ * What base's own faces read beyond a pack's: how far along the one command
+ * running is, in whole percent, when it says. The tray's line reads it from
+ * the job progress store itself, so a tick re-renders that line and not the
+ * chat the tray's contents are built in.
+ */
+export interface BaseFaceContext extends FaceContext {
+  commandPercent?: number | null;
+}
+
 export type FaceOf<K extends TrayChipId> = (value: NonNullable<TrayContents[K]>, density: TrayDensity, ctx: FaceContext) => ChipFace;
 
 type BaseChipId = Exclude<TrayChipId, PackChipId>;
+type BaseFaceOf<K extends BaseChipId> = (value: NonNullable<TrayContents[K]>, density: TrayDensity, ctx: BaseFaceContext) => ChipFace;
 
-const BASE_FACES: { [K in BaseChipId]: FaceOf<K> } = {
+const BASE_FACES: { [K in BaseChipId]: BaseFaceOf<K> } = {
   plan: planFace,
   wakeups: wakeupsFace,
   commands: commandsFace,
@@ -123,7 +134,7 @@ export function packChipControl(id: TrayChipId): PackTrayChip<PackChipId>['Chip'
 }
 
 /** A chip's face at `density`. Only for a chip the row draws (`drawsChip`). */
-export function chipFace<K extends TrayChipId>(id: K, value: NonNullable<TrayContents[K]>, density: TrayDensity, ctx: FaceContext): ChipFace {
+export function chipFace<K extends TrayChipId>(id: K, value: NonNullable<TrayContents[K]>, density: TrayDensity, ctx: BaseFaceContext): ChipFace {
   if (isPackChip(id)) {
     const chip = PACK_CHIPS[id];
     if (!chip) throw new Error(`no pack draws the "${id}" chip`);
@@ -286,13 +297,24 @@ function wakeupsFace(list: WakeupList, density: TrayDensity, { t, locale, now, r
   });
 }
 
-/** The commands still running in the background. */
-function commandsFace(rows: CommandRun[], density: TrayDensity, { t, locale }: FaceContext): ChipFace {
+/** The commands still running in the background, and how far along one is when it runs alone and says. */
+function commandsFace(rows: CommandRun[], density: TrayDensity, { t, locale, commandPercent }: BaseFaceContext): ChipFace {
+  const icon = <Terminal aria-hidden="true" className="h-3 w-3 shrink-0" />;
+  const count = rows.length;
+  if (count === 1 && commandPercent != null) {
+    const shown = percent(commandPercent / 100, locale);
+    return listFace({
+      label: density === 'tight' ? shown : t('chat.tray.commandsPercent', { count, percent: shown }),
+      name: t('chat.commands.chipPercent', { count, percent: shown }),
+      icon: density === 'tight' && icon,
+      working: true,
+    });
+  }
   return countListFace({
-    count: rows.length,
-    label: t('chat.tray.commands', { count: rows.length }),
-    name: t('chat.commands.chip', { count: rows.length }),
-    icon: <Terminal aria-hidden="true" className="h-3 w-3 shrink-0" />,
+    count,
+    label: t('chat.tray.commands', { count }),
+    name: t('chat.commands.chip', { count }),
+    icon,
     working: true,
   }, density, locale);
 }

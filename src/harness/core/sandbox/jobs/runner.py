@@ -61,6 +61,12 @@ from harness.core.sandbox.jobs.protocol import (
     unended_jobs_script,
     wait_script,
 )
+from harness.core.sandbox.jobs.progress import (
+    ProgressFrom,
+    ProgressRead,
+    parse_progress_reply,
+    progress_script,
+)
 from harness.core.sandbox.runtime import ExecResult
 
 logger = structlog.get_logger("harness.core.sandbox.jobs")
@@ -180,6 +186,10 @@ class JobContext:
     #: What the turn adds to the environment (the user's chart views); a name
     #: the job sets itself wins over it.
     env: Mapping[str, str] = field(default_factory=dict)
+    #: Called with each job's ref as it is about to launch (a code run's
+    #: rerun is a job of its own), so its live progress is followed from its
+    #: start. It must not raise.
+    on_launch: Callable[[JobRef], Awaitable[None]] | None = None
 
 
 @dataclass(frozen=True)
@@ -589,6 +599,45 @@ async def read_job_states(
     missing = JobState(found=False, exit_code=None, vanished=False, tail="")
     return {ref.command_id: states.get(ref.command_id, missing) for ref in refs}
 
+
+
+async def read_progress(
+    exec_fn: ExecFn,
+    jobs: Sequence[tuple[JobRef, ProgressFrom]],
+    *,
+    hold_s: float = 0,
+    tick_s: int = 1,
+    admit: Callable[[], Awaitable[None]] | None = None,
+) -> dict[str, ProgressRead]:
+    """What each job's progress file holds past its reader's place, in one
+    exec, keyed by command id; only the jobs whose file held more.
+    ``hold_s`` keeps the exec until one does, looked at every ``tick_s``
+    whole seconds, up to that long (at most a chunk). A tick longer than the
+    hold is waited out here instead, then the files read at once: the exec's
+    deadline is its hold and a margin. ``admit`` is awaited after that wait,
+    just before the exec starts, for a caller that paces exec starts. Reads
+    nothing else and writes nothing, so an exec given up leaves nothing to
+    release."""
+    if not jobs:
+        return {}
+    nonce = _nonce()
+    hold, tick = _chunk(hold_s), max(1, int(tick_s))
+    if hold and tick > hold:
+        await asyncio.sleep(tick)
+        hold = 0
+    if admit is not None:
+        await admit()
+    return await _ask(
+        exec_fn,
+        progress_script(
+            [(ref.command_id, ref.state_dir, read_from) for ref, read_from in jobs],
+            nonce,
+            hold_s=hold,
+            tick_s=tick,
+        ),
+        hold + EXEC_MARGIN_S,
+        lambda r: parse_progress_reply(r, nonce),
+    )
 
 async def _stop(
     exec_fn: ExecFn,

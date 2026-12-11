@@ -76,5 +76,10 @@ def outcome(
 
 
 def tool_call(name: str, call_id: str = "call-1", **args: Any) -> dict[str, Any]:
-    """A model's tool call, which the main agent's tools need to read their id."""
+    """A model's tool call, which the command tools need to read their id."""
     return {"type": "tool_call", "id": call_id, "name": name, "args": args}
+
+
+async def invoked(tool: Any, **args: Any) -> str:
+    """What a tool answers a model's call with, as text."""
+    return (await tool.ainvoke(tool_call(tool.name, **args))).content

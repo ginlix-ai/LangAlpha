@@ -1,5 +1,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { authSessionCheck } from '@/lib/authResets';
 import { queryKeys } from '@/lib/queryKeys';
+import { syncThreadCommands } from '@/lib/jobProgress/store';
 import type { CommandRun, CommandsResponse } from '@/types/commands';
 import { fetchCommands, stopCommand } from '../utils/api';
 import { isValidUuid } from '../utils/uuid';
@@ -17,6 +19,18 @@ function anyRunning(data: CommandsResponse | undefined): boolean {
 }
 
 /**
+ * The listing, which tells the job progress store of the commands that ended,
+ * unless the account signed out or switched while it was out: the store was
+ * reset then, and the last account's commands must not return to it.
+ */
+async function readThreadCommands(threadId: string): Promise<CommandsResponse> {
+  const sameSession = authSessionCheck();
+  const listing = await fetchCommands(threadId);
+  if (sameSession()) syncThreadCommands(listing.commands);
+  return listing;
+}
+
+/**
  * The listing's read, which the host's query and every tool card's observer
  * both spread: an observer's options become the query's, so one that set its
  * own would change how the host's refetch runs.
@@ -24,7 +38,7 @@ function anyRunning(data: CommandsResponse | undefined): boolean {
 export function threadCommandsQuery(threadId: string) {
   return queryOptions({
     queryKey: queryKeys.threads.commands(threadId),
-    queryFn: () => fetchCommands(threadId),
+    queryFn: () => readThreadCommands(threadId),
     staleTime: 0,
     // An older server has no listing; every chat reads it, so a failure
     // leaves what was shown rather than retrying.
@@ -63,7 +77,8 @@ export function invalidateThreadCommands(queryClient: QueryClient, threadId: str
 /**
  * Stops a command and shows the row the answer carries, or reads the listing
  * again when it carries none. Rejects when the request fails, for the caller
- * to say so.
+ * to say so. An answer that lands after a sign-out or an account switch is
+ * dropped, as a listing's is.
  */
 export function useStopCommand(threadId: string | null | undefined) {
   const queryClient = useQueryClient();
@@ -72,12 +87,17 @@ export function useStopCommand(threadId: string | null | undefined) {
       if (!isValidUuid(threadId)) return Promise.reject(new Error('No thread to stop the command in'));
       return stopCommand(threadId, commandId);
     },
-    onSuccess: ({ command }) => patchListingAfterMutation<CommandsResponse>(
-      queryClient,
-      queryKeys.threads.commands(threadId ?? ''),
-      command
-        ? (prev) => ({ ...prev, commands: prev.commands.map((row) => (row.command_id === command.command_id ? command : row)) })
-        : null,
-    ),
+    onMutate: () => authSessionCheck(),
+    onSuccess: ({ command }, _commandId, sameSession) => {
+      if (!sameSession?.()) return;
+      if (command) syncThreadCommands([command]);
+      return patchListingAfterMutation<CommandsResponse>(
+        queryClient,
+        queryKeys.threads.commands(threadId ?? ''),
+        command
+          ? (prev) => ({ ...prev, commands: prev.commands.map((row) => (row.command_id === command.command_id ? command : row)) })
+          : null,
+      );
+    },
   });
 }

@@ -65,6 +65,8 @@ _SANDBOX_INTERNAL_PACKAGES: dict[str, str] = {
     "chartkit": "chartkit",
     # What a job's code publishes records to the server through, by kind.
     "job_outbox": "harness.core.sandbox.jobs.job_outbox",
+    # What a job's code shows its live progress through, read while it runs.
+    "job_progress": "harness.core.sandbox.jobs.job_progress",
     # The EDGAR engine the fundamentals server's ownership tools read through
     # when no LangAlpha Data is configured (13F portfolios, Form 144 notices).
     "edgar_engine": "edgar_engine",

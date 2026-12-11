@@ -72,6 +72,21 @@ describe('useSteadyStep', () => {
     expect(result.current).toBe('Thinking');
   });
 
+  it('keeps the call a step names with the step, so its progress changes with its text', () => {
+    type Named = { text: string; toolCallId?: string; agent?: string };
+    const hook = renderHook((p: Named) => useSteadyStep(p, true), {
+      initialProps: { text: 'Running a command', toolCallId: 'call_a', agent: 'task:1' } as Named,
+    });
+    hook.rerender({ text: 'Fetching', toolCallId: 'call_b', agent: 'task:1' });
+    expect(hook.result.current).toEqual({ text: 'Running a command', toolCallId: 'call_a', agent: 'task:1' });
+    act(() => { vi.advanceTimersByTime(SUBAGENT_STEP_DWELL_MS); });
+    expect(hook.result.current).toEqual({ text: 'Fetching', toolCallId: 'call_b', agent: 'task:1' });
+    // A newer call under the same words changes nothing on the line: its
+    // progress is drawn at once.
+    hook.rerender({ text: 'Fetching', toolCallId: 'call_c', agent: 'task:1' });
+    expect(hook.result.current).toEqual({ text: 'Fetching', toolCallId: 'call_c', agent: 'task:1' });
+  });
+
   it('never shows a quick turn between two calls', () => {
     const { result, rerender } = render('Searching');
     act(() => { vi.advanceTimersByTime(SUBAGENT_STEP_DWELL_MS); });

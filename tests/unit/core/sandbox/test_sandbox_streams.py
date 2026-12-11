@@ -459,13 +459,17 @@ async def test_daytona_stops_reading_once_the_stream_failed(monkeypatch, no_reat
 
 
 @pytest.mark.asyncio
-async def test_daytona_counts_an_open_stream_as_activity():
+@pytest.mark.parametrize("keep_awake", [True, False])
+async def test_daytona_counts_an_open_stream_as_activity_unless_told_not_to(keep_awake):
     runtime, process = _daytona([[("err", MARK), None]])
     process.get_session_command = AsyncMock(return_value=SimpleNamespace(exit_code=None))
     runtime.raw.auto_stop_interval = 0.02
-    stream = await runtime.open_stream("cat")
+    stream = await runtime.open_stream("cat", keep_awake=keep_awake)
     await asyncio.sleep(0.75)
-    assert runtime.raw.refresh_activity.await_count >= 2
+    if keep_awake:
+        assert runtime.raw.refresh_activity.await_count >= 2
+    else:
+        runtime.raw.refresh_activity.assert_not_awaited()
     process.get_session_command.return_value = SimpleNamespace(exit_code=137)
     await stream.close()
 
@@ -846,14 +850,21 @@ async def test_e2b_stops_keeping_the_sandbox_up_once_the_process_ends(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_e2b_keeps_a_short_idle_window_renewed(monkeypatch):
+@pytest.mark.parametrize("keep_awake", [True, False])
+async def test_e2b_keeps_a_short_idle_window_renewed_unless_told_not_to(monkeypatch, keep_awake):
     runtime, _, started = _e2b(monkeypatch, None)
     runtime._window_s = 0.4
     runtime.note_activity = AsyncMock()
-    stream = await runtime.open_stream("cmd")
+    runtime._keep_alive = AsyncMock()
+    stream = await runtime.open_stream("cmd", keep_awake=keep_awake)
     started["on_stderr"](MARK)
     await asyncio.sleep(0.35)
-    assert runtime.note_activity.await_count >= 2
+    if keep_awake:
+        assert runtime.note_activity.await_count >= 2
+        runtime._keep_alive.assert_awaited()  # the attach pushed the deadline too
+    else:
+        runtime.note_activity.assert_not_awaited()
+        runtime._keep_alive.assert_not_awaited()
     await stream.close()
 
 

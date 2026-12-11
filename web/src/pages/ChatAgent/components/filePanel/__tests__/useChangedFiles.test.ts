@@ -26,7 +26,7 @@ describe('the write log', () => {
     const store = createTranscriptStore({ messages, collectWrites });
     store.reader.writeLog();
     // A streaming subagent publishes a new source every frame around the same messages.
-    store.publish({ messages, subagentTranscripts: [[]], collectWrites });
+    store.publish({ messages, subagentTranscripts: [{ agent: 'task:a', messages: [] }], collectWrites });
     store.reader.writeLog();
     expect(reads).toBe(1);
   });

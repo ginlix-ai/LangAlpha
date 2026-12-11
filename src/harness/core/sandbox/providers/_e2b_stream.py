@@ -101,8 +101,17 @@ async def _run_plain(sandbox: AsyncSandbox, command: str, timeout: float) -> Exe
     return ExecResult(stdout="", stderr="", exit_code=result.exit_code)
 
 
-async def open_e2b_stream(runtime: E2BRuntime, command: str) -> StreamProcess:
-    sandbox = await runtime.connected_sandbox()
+async def open_e2b_stream(
+    runtime: E2BRuntime, command: str, *, keep_awake: bool = True
+) -> StreamProcess:
+    # Without keep_awake, no renewal: nothing here or in the stream's life
+    # calls set_timeout, so an open stream is no activity to E2B. Attaching
+    # can still move the deadline once: a runtime not yet attached connects
+    # with the window as its timeout, and E2B's connect raises a running
+    # sandbox's deadline to that when it is later, never lowers it (e2b
+    # 2.53.1, ``AsyncSandbox.connect``). A 152 s follow on E2B left the
+    # sandbox's end time where it was, its deadline already past that.
+    sandbox = await (runtime.connected_sandbox() if keep_awake else runtime._handle())
     stream: E2BStream | None = None
 
     # The handle calls these from a task of its own, which cannot run before
@@ -123,14 +132,14 @@ async def open_e2b_stream(runtime: E2BRuntime, command: str) -> StreamProcess:
     handle = await _start_plain_bash(
         sandbox, pid_marked(command, pid_file), on_stdout=on_stdout, on_stderr=on_stderr
     )
-    stream = E2BStream(runtime, pid_file, sandbox, handle)
+    stream = E2BStream(runtime, pid_file, sandbox, handle, keep_awake=keep_awake)
     return stream
 
 
 class E2BStream(FedStream):
     """E2B's deadline counts no use it cannot see, and a stream can sit idle
     for as long as a tool runs, so the stream keeps the sandbox up until it
-    ends. A dropped event stream fails the stream and kills the process:
+    ends, unless opened without ``keep_awake``. A dropped event stream fails the stream and kills the process:
     envd replays nothing, so a reattach would lose what the process wrote in
     between, and a lost message leaves both ends waiting on each other. A
     signal goes through the same plain bash the stream starts in, since
@@ -139,13 +148,20 @@ class E2BStream(FedStream):
     """
 
     def __init__(
-        self, runtime: E2BRuntime, pid_file: str, sandbox: AsyncSandbox, handle: AsyncCommandHandle
+        self,
+        runtime: E2BRuntime,
+        pid_file: str,
+        sandbox: AsyncSandbox,
+        handle: AsyncCommandHandle,
+        *,
+        keep_awake: bool = True,
     ) -> None:
         super().__init__(runtime, pid_file)
         self._sandbox = sandbox
         self._handle = handle
         self._spawn(self._follow())
-        self._spawn(self._keep_up())
+        if keep_awake:
+            self._spawn(self._keep_up())
 
     async def _follow(self) -> None:
         try:

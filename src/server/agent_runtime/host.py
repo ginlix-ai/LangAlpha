@@ -11,7 +11,7 @@ from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Any
 
-from harness.agent.host import Host
+from harness.agent.host import Host, JobAddress
 from harness.agent.provenance.trace import RelayBatch
 
 
@@ -42,6 +42,23 @@ class _CommandLedger:
         except ValueError:
             # No provider knows its kind, so the sweep never stops it.
             return True
+
+
+class _JobProgress:
+    """Running jobs' live progress, followed one computer at a time by the
+    worker holding its lease (``services.job_progress``)."""
+
+    async def watch(self, address: JobAddress) -> None:
+        from src.server.services.job_progress import registry
+        from src.server.services.job_progress.manager import ProgressFollowers
+
+        if await registry.follow(address):
+            ProgressFollowers.get_instance().poke(address.computer_id)
+
+    async def unwatch(self, address: JobAddress) -> None:
+        from src.server.services.job_progress import end_job
+
+        await end_job(address)
 
 
 class _ProvenanceStore:
@@ -184,6 +201,7 @@ class _McpDiscovery:
 
 HOST = Host(
     commands=_CommandLedger(),
+    progress=_JobProgress(),
     provenance=_ProvenanceStore(),
     store_lock=_StoreLock(),
     reports_pending=_ReportsPending(),

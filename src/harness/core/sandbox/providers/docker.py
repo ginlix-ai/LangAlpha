@@ -370,7 +370,8 @@ class DockerRuntime(ExecSessionRuntime):
     ) -> ExecResult:
         return await self._exec(command, timeout, user="root", env=env)
 
-    async def open_stream(self, command: str) -> StreamProcess:
+    async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
+        # Docker never stops on idle, so there is nothing to keep awake.
         return await open_docker_stream(self, command)
 
     async def _exec(

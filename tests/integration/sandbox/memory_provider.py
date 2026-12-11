@@ -196,7 +196,7 @@ class MemoryRuntime(SandboxRuntime):
         except Exception as e:
             return ExecResult(stdout="", stderr=str(e), exit_code=-1)
 
-    async def open_stream(self, command: str) -> StreamProcess:
+    async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
         self._check_running()
         proc = await asyncio.create_subprocess_exec(
             "bash",

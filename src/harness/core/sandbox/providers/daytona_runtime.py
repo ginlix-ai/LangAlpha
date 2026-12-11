@@ -212,8 +212,8 @@ class DaytonaRuntime(SandboxRuntime):
         exit_code = getattr(result, "exit_code", 0)
         return ExecResult(stdout=stdout, stderr="", exit_code=exit_code)
 
-    async def open_stream(self, command: str) -> StreamProcess:
-        return await open_daytona_stream(self, command)
+    async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
+        return await open_daytona_stream(self, command, keep_awake=keep_awake)
 
     # -- File I/O --
 

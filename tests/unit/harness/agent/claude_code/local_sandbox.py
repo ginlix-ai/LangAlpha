@@ -99,7 +99,7 @@ class LocalSandboxRuntime:
             Path(dest).write_bytes(data)
             self.uploads.append(dest)
 
-    async def open_stream(self, command: str) -> LocalStream:
+    async def open_stream(self, command: str, *, keep_awake: bool = True) -> LocalStream:
         pipe = asyncio.subprocess.PIPE
         proc = await asyncio.create_subprocess_exec(
             "bash", "-c", command, cwd=self.root, env=self.env, stdin=pipe, stdout=pipe,

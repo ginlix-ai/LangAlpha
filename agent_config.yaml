@@ -31,6 +31,9 @@ sandbox:
   # the default. Each needs its credentials, and a computer keeps its provider.
   # "ssh" is offered only this way: it lets users add their own Linux or macOS machine.
   # offered_providers: ["e2b", "ssh"]
+  # progress_exec_budget: 20 # held reads a second each server worker may spend on running jobs' live progress where it is not streamed; past it every reader's tick stretches to fit
+  # progress_followers_max: 64 # computers one server worker follows live progress on at once
+  # Each provider section below takes progress_stream (default true: stream live progress where the provider can) and progress_tick_s (default 1, at least 1: seconds between held reads where it is not streamed)
 
   # Daytona cloud sandbox configuration
   daytona:

@@ -22,6 +22,9 @@ PACK = Pack(
             # computers up while covered; claims on each command's row in Postgres
             # dedup it across workers.
             singleton("CommandWatcher", "src.server.services.commands.watcher"),
+            # Follows running jobs' live progress, one computer at a time
+            # under a Redis lease, so each computer is read by one worker.
+            singleton("ProgressFollowers", "src.server.services.job_progress.manager"),
         ),
     ),
 )

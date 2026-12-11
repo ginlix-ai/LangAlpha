@@ -28,7 +28,7 @@ from harness.agent.tools.code_execution import create_execute_code_tool
 from harness.agent.tools.command_handoff import HandOff
 from harness.core.sandbox.livefs_mount import CallContext
 from src.server.services.automations.file import AutomationFile, FilePlan
-from tests.unit.harness.agent.job_fakes import outcome, tool_call
+from tests.unit.harness.agent.job_fakes import invoked, outcome, tool_call
 
 ROOT = "/home/workspace"
 FILE_NAME = "morning-brief.json"
@@ -147,7 +147,7 @@ class TestShellGuards:
     async def test_bash_refuses_the_path(self, command):
         tool = create_execute_bash_tool(_Untouchable())
 
-        result = await tool.ainvoke({"command": command})
+        result = await invoked(tool, command=command)
 
         assert result.startswith("ERROR")
         assert ".agents/user/automations/** is kept on the server" in result
@@ -156,9 +156,7 @@ class TestShellGuards:
     async def test_execute_code_refuses_the_path(self):
         tool = create_execute_code_tool(_Untouchable(), None)
 
-        result = await tool.ainvoke(
-            {"code": f"import json\njson.load(open('.agents/user/automations/{FILE_NAME}'))"}
-        )
+        result = await invoked(tool, code=f"import json\njson.load(open('.agents/user/automations/{FILE_NAME}'))")
 
         assert result.startswith("ERROR")
         assert ".agents/user/automations/** is kept on the server" in result
@@ -249,7 +247,7 @@ class TestWithTheMount:
         backend = _Mounted()
         tool = create_execute_code_tool(backend, None, call_context=CONTEXT)
 
-        await tool.ainvoke({"code": f"print(open({FILE_PATH!r}).read())"})
+        await invoked(tool, code=f"print(open({FILE_PATH!r}).read())")
 
         (_, call_id, context), run, report = backend.mount.events
         assert call_id and context == replace(CONTEXT, agent="main")

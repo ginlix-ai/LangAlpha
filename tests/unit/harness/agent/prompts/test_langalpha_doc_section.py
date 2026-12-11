@@ -4,7 +4,8 @@
 each, so the main agent's prompt names every page there and nowhere else. A
 turn without the skill (skills off for the build, or the user switched the
 skill off) has no page to read, so its prompt names none. A subagent's prompt
-has no such section and keeps the pointer each of its sections carries.
+has no such section and keeps the pointer each of its sections carries. A
+page about one tool's runs is named by that tool's description instead.
 """
 
 from unittest.mock import MagicMock, patch
@@ -109,6 +110,10 @@ def test_the_section_names_every_page_and_nothing_else_does(guidance, role):
     for page in PAGES:
         assert f"`{PREFIX}{page}`" in section
         assert prompt.count(PREFIX + page) == 1
+
+
+def test_the_progress_page_is_left_to_the_tools_that_run_the_job():
+    assert PREFIX + "references/progress.md" not in _prompt(langalpha_doc_enabled=True, **ALL_ON)
 
 
 @pytest.mark.parametrize("page", ["references/drive.md", "references/chat.md"])

@@ -75,6 +75,14 @@ class ResourceTieredConfig(BaseModel):
     resource_tiers: dict[str, ResourceTier] = Field(
         default_factory=_default_resource_tiers, validate_default=True
     )
+    # Whether running jobs' live progress is streamed from this kind of
+    # computer (one long-lived ``tail -F`` a computer) where its runtime can
+    # stream a process; else, or when off, it is read by held reads.
+    progress_stream: bool = True
+    # How often, in seconds, a held read looks for progress on this kind of
+    # computer: at most one exec a tick for all its followed jobs while they
+    # write (``jobs/LIVE_PROGRESS.md``).
+    progress_tick_s: float = Field(default=1.0, ge=1.0)
 
     @field_validator("resource_tiers")
     @classmethod
@@ -224,7 +232,6 @@ class E2BConfig(CredentialedSandboxConfig):
     resource_tiers: dict[str, ResourceTier] = Field(
         default_factory=_e2b_resource_tiers, validate_default=True
     )
-
     domain: str = ""
     api_url: str = ""
     sandbox_url: str = ""
@@ -1207,6 +1214,13 @@ class SandboxConfig(BaseModel):
     ssh: SSHConfig = Field(default_factory=SSHConfig)
     local: LocalConfig = Field(default_factory=LocalConfig)
     platform_secrets: tuple[PlatformSecretDefinition, ...] = ()
+    # Held progress reads a second each server worker may spend across the
+    # computers it follows; past it every such follower's tick stretches to
+    # fit (``jobs/LIVE_PROGRESS.md``). A streamed computer costs none.
+    progress_exec_budget: float = Field(default=20.0, gt=0)
+    # The most computers one server worker follows progress on at once; the
+    # rest wait for a worker with room.
+    progress_followers_max: int = Field(default=64, ge=1)
 
     def creatable_providers(self) -> tuple[str, ...]:
         """The kinds a new computer may be created on, the default first.

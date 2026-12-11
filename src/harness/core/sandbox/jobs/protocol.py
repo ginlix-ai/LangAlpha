@@ -35,10 +35,12 @@ import shlex
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
+from pydantic import BaseModel, ConfigDict
 
+from harness.core.sandbox.jobs.job_progress import PROGRESS_KIND
 from harness.core.sandbox.providers._proc_sh import (
     EXEC_MARK,
     HOLD_AWAKE_SH,
@@ -93,6 +95,10 @@ OUTBOX_FILE = "outbox"
 #: loop must not fill the reply; past this the reply says how large it was and
 #: the caller reports the records cut off.
 OUTBOX_READ_MAX = 4 * 1024 * 1024
+#: A file in the job's state directory its code writes live progress to
+#: (``job_progress``), one snapshot a line, which a follower on the server
+#: reads while the job runs (``progress``; ``LIVE_PROGRESS.md`` is the design).
+PROGRESS_FILE = "progress"
 # Free space under this, in KiB, where a launch could not write reads as a
 # full disk.
 _DISK_FULL_KIB = 1024
@@ -123,6 +129,39 @@ class JobState:
     def running(self) -> bool:
         """Running, or still launching: found, with no exit and not vanished."""
         return self.found and self.exit_code is None and not self.vanished
+
+
+class ProgressRecord(BaseModel):
+    """One slot of a job's live progress as its last line left it, every
+    field checked by the reader (``progress.parse_line``): ``kind`` and
+    ``id`` name the slot, ``state`` is ``running``, ``done`` or ``error``,
+    and ``data`` is a pack kind's own payload. A pack's kind is
+    ``<pack>.<name>``, lowercase letters, digits and ``_``. A field the line
+    did not give is None, and dumped with ``exclude_none`` it is absent."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: str = PROGRESS_KIND
+    id: str = ""
+    label: str | None = None
+    done: int | float | None = None
+    total: int | float | None = None
+    percent: int | float | None = None
+    message: str | None = None
+    state: str | None = None
+    data: dict[str, Any] | None = None
+
+    @property
+    def slot(self) -> tuple[str, str]:
+        return (self.kind, self.id)
+
+    @property
+    def ended(self) -> bool:
+        return self.state in ("done", "error")
+
+    def wire(self) -> dict[str, Any]:
+        """The record as the feed and the snapshot carry it: given fields only."""
+        return self.model_dump(exclude_none=True)
 
 
 @dataclass(frozen=True)

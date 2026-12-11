@@ -650,6 +650,8 @@ harness.agent.host.ArtifactRecords
 harness.agent.host.CommandLedger
 harness.agent.host.CredentialPending
 harness.agent.host.Host
+harness.agent.host.JobAddress
+harness.agent.host.JobProgress
 harness.agent.host.LentHeaders
 harness.agent.host.McpDiscovery
 harness.agent.host.McpWords
@@ -908,6 +910,7 @@ harness.core.sandbox.jobs.protocol.ForegroundReply
 harness.core.sandbox.jobs.protocol.JobReplyError
 harness.core.sandbox.jobs.protocol.JobState
 harness.core.sandbox.jobs.protocol.Outbox
+harness.core.sandbox.jobs.protocol.ProgressRecord
 harness.core.sandbox.jobs.protocol.StoppedJob
 harness.core.sandbox.jobs.protocol.UnendedJob
 harness.core.sandbox.jobs.protocol.WaitReply
@@ -1090,6 +1093,8 @@ web.slot.chat.userDecks: optional field
 web.slot.chat.wakeups: optional field
 web.slot.chatPanels: ChatPanelsPart from slots/chat.ts
 web.slot.chatPanels.panels: required field
+web.slot.chatProgress: ChatProgressPart from slots/chat.ts
+web.slot.chatProgress.kinds: required field
 web.slot.chatStatus: ChatStatusPart from slots/chatStatus.ts
 web.slot.chatStatus.sections: required field
 web.slot.chatStream: ChatStreamPart from slots/chatStream.ts

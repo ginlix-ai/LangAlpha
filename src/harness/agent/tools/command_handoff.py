@@ -25,9 +25,9 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -51,6 +51,9 @@ from harness.core.sandbox.jobs.runner import (
     until_arrived,
 )
 from src.utils.durations import format_duration
+
+if TYPE_CHECKING:
+    from harness.agent.tools.job_following import ProgressWatch
 
 logger = structlog.get_logger(__name__)
 
@@ -146,6 +149,13 @@ class CommandCall:
     def computer_id(self) -> str | None:
         computer_id = getattr(self.session, "computer_id", None)
         return str(computer_id) if computer_id else None
+
+    @cached_property
+    def progress(self) -> ProgressWatch:
+        """The watch on this call's job's live progress (``job_following``)."""
+        from harness.agent.tools.job_following import ProgressWatch
+
+        return ProgressWatch(self)
 
 
 def turn_job_env(config: Mapping[str, Any] | None) -> Mapping[str, str]:
@@ -253,17 +263,22 @@ async def run_command(
     handed off. ``wake`` ends a wait early when something arrives for the
     agent (see the module doc).
     """
-    result, outbox = await _drive(
-        backend,
-        call,
-        launch,
-        _marking_running_reads(render),
-        hand_off=hand_off,
-        first_wait=first_wait,
-        background=background,
-        slot=slot,
-        wake=wake,
-    )
+    try:
+        result, outbox = await _drive(
+            backend,
+            call,
+            launch,
+            _marking_running_reads(render),
+            hand_off=hand_off,
+            first_wait=first_wait,
+            background=background,
+            slot=slot,
+            wake=wake,
+        )
+    finally:
+        # Its job ended in the call, or was stopped; the watch of one the
+        # ledger or the shelf keeps went with it.
+        await asyncio.shield(call.progress.ended())
     return await _published(result, outbox, call)
 
 
@@ -419,6 +434,7 @@ async def _after_main_wait(
     the thread. One whose row could not be written is waited on to the call's
     clock, whatever arrives."""
     if await held.hand_over(call, hand_off):
+        # The ledger's now, with its watch: its settle ends it.
         log = hand_off.log_path(outcome.ref)
         after = await _after_turn(call.computer_id(), wakeups=hand_off.wakeups)
         if background:
@@ -460,9 +476,9 @@ async def _after_subagent_wait(
             return await stop_running(backend, outcome, render, log)
     shelf = current_shelf.get()
     assert shelf is not None, "a subagent's wait is cut short only in a run with a shelf"
-    shelf.keep(backend, call, held.let_go(), render, log)
+    shelf.keep(backend, call, held.let_go(), render, log, call.progress.hand_over())
     # Its MCP calls ride the result of the call that waits on it again.
-    return (set_aside_result(outcome, log), {"mcp_trace": []}), Outbox()
+    return (set_aside_result(outcome, log), still_running(outcome)), Outbox()
 
 
 async def _wait_on(
@@ -487,6 +503,14 @@ async def _wait_on(
     return held.hold(await backend.continue_job(outcome, left, until=until))
 
 
+def still_running(outcome: Running) -> dict[str, Any]:
+    """The artifact of a subagent's call that returns with its command still
+    running, set aside: it names the command, as a hand-off's does, so the app
+    does not read the result as the command's end, and says it was set aside,
+    since no row in the thread's commands stands for it."""
+    return {"mcp_trace": [], "command_id": outcome.ref.command_id, "set_aside": True}
+
+
 async def wait_again(command_id: str, config: Mapping[str, Any] | None, wake: Wake | None) -> Result:
     """A subagent's ``wait_for``: wait again on a command it set aside, until
     it ends, something else arrives, or the run's clock runs out, which
@@ -508,7 +532,7 @@ async def wait_again(command_id: str, config: Mapping[str, Any] | None, wake: Wa
         if watch is not None:
             watch.cancel()
     if not aside.follow.done() and watch is not None and watch.done():
-        return set_aside_again_result(aside.running, aside.log), {"mcp_trace": []}
+        return set_aside_again_result(aside.running, aside.log), still_running(aside.running)
     # Ended or out of time: this call ends it, unless another call has.
     if shelf.take(command_id) is not aside:
         return not_set_aside_result(command_id), {"mcp_trace": []}
@@ -547,11 +571,14 @@ async def _end_aside(
     this fails or is cancelled on goes back on the shelf for the run's end."""
     try:
         if aside.follow.done():
-            return await _collect(aside)
-        return await _stop_aside(aside, said)
+            result = await _collect(aside)
+        else:
+            result = await _stop_aside(aside, said)
     except BaseException:
         shelf.restore(aside)
         raise
+    await aside.progress.ended()
+    return result
 
 
 async def _collect(aside: Aside) -> Result:
@@ -575,25 +602,46 @@ async def _close_aside(aside: Aside) -> None:
     try:
         # A stop reaps nothing, so an ended one's log stays too.
         stopped = await asyncio.shield(aside.backend.stop_job_with_trace(aside.running))
-        if stopped.outbox:
-            await take_job_outbox(stopped.outbox, aside.call)
     except asyncio.CancelledError:
         raise
     except Exception as e:  # noqa: BLE001 - a later launch prunes its state
+        # Its progress stays watched: the job may still run, and the
+        # follower's reaper ends the watch once its computer says it ended.
         logger.warning(
             "Could not stop a set-aside command at its run's end",
             command_id=command_id,
             error=str(e),
         )
+        return
+    try:
+        if stopped.outbox:
+            await take_job_outbox(stopped.outbox, aside.call)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:  # noqa: BLE001 - its output is already in its log
+        logger.warning(
+            "Could not take a set-aside command's outbox at its run's end",
+            command_id=command_id,
+            error=str(e),
+        )
+    finally:
+        # Closed once the stop is done, not before it: the shelf has already
+        # let the command go, so a cancel while its progress closes would
+        # leave it running with nothing left to stop it.
+        await asyncio.shield(aside.progress.ended())
 
 
 class _Held:
-    """The job a call holds, until it ends or the ledger owns it."""
+    """The job a call holds, until it ends or the ledger owns it. While its
+    row is written, the job's progress watch is held here too, so whatever
+    learns how the write ended settles the watch with the job: kept for the
+    ledger's settle, or ended with the stop."""
 
     def __init__(self, backend: Any) -> None:
         self._backend = backend
         self.running: Running | None = None
         self._write: asyncio.Future[bool] | None = None
+        self._watch: ProgressWatch | None = None
 
     def hold(self, outcome: JobOutcome) -> JobOutcome:
         self.running = outcome if isinstance(outcome, Running) else None
@@ -624,11 +672,16 @@ class _Held:
                 command_id=running.ref.command_id,
             )
             return False
+        # Out of the call before the wait: a cancel ends the call, and the
+        # call's own end must not unwatch a job whose row then lands.
+        watch = self._watch = call.progress.hand_over()
         self._write = asyncio.ensure_future(_write_row(hand_off, call, running, computer_id))
         recorded = await asyncio.shield(self._write)
-        self._write = None
+        self._write = self._watch = None
         if recorded:
             self.running = None
+        else:
+            call.progress.take_back(watch)
         return recorded
 
     async def stop(self) -> None:
@@ -640,13 +693,16 @@ class _Held:
     async def release(self) -> None:
         """On a cancel: stop the held job unless the ledger owns it. A row
         still being written decides after the call is gone: a job with no row
-        has nothing to follow it, and one with a row is the watcher's."""
+        has nothing to follow it, and one with a row is the watcher's, its
+        progress watch with it."""
         running, self.running = self.running, None
         if running is None:
             return
-        if self._write is not None:
+        if self._write is not None and self._watch is not None:
             task = asyncio.ensure_future(
-                _stop_unless_recorded(self._write, lambda: self._stop(running), running)
+                _stop_unless_recorded(
+                    self._write, lambda: self._stop(running), running, self._watch
+                )
             )
             _after_cancel.add(task)
             task.add_done_callback(_after_cancel.discard)
@@ -662,23 +718,32 @@ class _Held:
 
 
 async def _stop_unless_recorded(
-    write: asyncio.Future[bool], stop: Callable[[], Awaitable[Any]], running: Running
+    write: asyncio.Future[bool],
+    stop: Callable[[], Awaitable[Any]],
+    running: Running,
+    watch: ProgressWatch,
 ) -> None:
+    """A job with a row is the ledger's, its watch left for the settle; one
+    with none is stopped, and its progress closes once the stop got through."""
     try:
         # Shielded: a cancel of this task must not cut the write it decides on.
         if await asyncio.shield(write):
             return
         await stop()
-        logger.info(
-            "Stopped a job whose call was cancelled before its row was written",
-            command_id=running.ref.command_id,
-        )
     except Exception as e:  # noqa: BLE001 - a later launch prunes its state
+        # Its progress stays watched: the job may still run, and the
+        # follower's reaper ends the watch once its computer says it ended.
         logger.warning(
             "Could not stop a job whose call was cancelled before its row was written",
             command_id=running.ref.command_id,
             error=str(e),
         )
+        return
+    logger.info(
+        "Stopped a job whose call was cancelled before its row was written",
+        command_id=running.ref.command_id,
+    )
+    await watch.ended()
 
 
 async def _write_row(

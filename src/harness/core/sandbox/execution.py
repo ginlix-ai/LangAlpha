@@ -26,6 +26,7 @@ from src.observability import (
 
 from harness.core.sandbox.jobs import protocol as _job_protocol
 from harness.core.sandbox.jobs.job_outbox import OUTBOX_FILE_ENV
+from harness.core.sandbox.jobs.job_progress import PROGRESS_FILE_ENV
 from harness.core.sandbox.jobs import runner as _jobs
 from harness.core.sandbox import mcp_setup
 from chartkit.protocol import CHART_FILE_ENV, SNAPSHOT_DIR_ENV
@@ -283,6 +284,9 @@ def _job_env(
         **context.env,
         "MCP_TRACE_FILE": ref.trace_path,
         OUTBOX_FILE_ENV: f"{ref.state_dir}/{_job_protocol.OUTBOX_FILE}",
+        # Live progress, which a follower reads while the job runs
+        # (``job_progress``).
+        PROGRESS_FILE_ENV: f"{ref.state_dir}/{_job_protocol.PROGRESS_FILE}",
         # The same file under the name chartkit reads.
         CHART_FILE_ENV: f"{ref.state_dir}/{_job_protocol.OUTBOX_FILE}",
         WORKSPACE_CONFIG_ENV: sandbox.workspace().mcp_client_config,
@@ -483,6 +487,8 @@ async def start_bash_job(
     )
     exec_fn = _JobExec(sandbox)
     handle = _jobs.JobHandle(ref, datetime.now(UTC))
+    if context.on_launch is not None:
+        await context.on_launch(ref)
     try:
         outcome = await _launch(
             sandbox,
@@ -654,6 +660,8 @@ async def _run_code(
     )
     exec_fn = _JobExec(sandbox)
     handle = _jobs.JobHandle(ref, datetime.now(UTC), carried, kind="code")
+    if context.on_launch is not None:
+        await context.on_launch(ref)
     try:
         outcome = await _launch(
             sandbox,

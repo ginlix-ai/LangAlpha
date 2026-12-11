@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from harness.agent.tools import code_admission
-from tests.unit.harness.agent.job_fakes import COMMAND_ID, outcome, tool_call
+from tests.unit.harness.agent.job_fakes import COMMAND_ID, invoked, outcome, tool_call
 from harness.agent.tools.code_admission import (
     code_run_key,
     code_run_slot,
@@ -353,7 +353,7 @@ class TestExecuteCodeTool:
             self._backend(redis, seen, outcome(output="ok")), None, session=session
         )
 
-        out = await tool.ainvoke({"code": "print(1)"})
+        out = await invoked(tool, code="print(1)")
 
         assert out.startswith("SUCCESS")
         assert len(seen) == 1 and len(seen[0]) == 1
@@ -396,7 +396,7 @@ class TestExecuteCodeTool:
         seen: list = []
         backend = self._backend(redis, seen, outcome(output="ok"))
         tool = create_execute_code_tool(backend, None)
-        out = await tool.ainvoke({"code": "print(1)"})
+        out = await invoked(tool, code="print(1)")
 
         assert out.startswith("SUCCESS")
         assert redis.zsets == {}

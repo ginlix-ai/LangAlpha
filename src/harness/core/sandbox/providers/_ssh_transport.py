@@ -41,12 +41,15 @@ from harness.core.sandbox.providers._ssh_shell import (
     BOOT,
     HELLO,
     OUTPUT_CAP,
+    PIPED_BOOT,
     TERM_GRACE_S,
     FramedResult,
 )
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 
 logger = structlog.get_logger(__name__)
+
+T = TypeVar("T")
 
 # sshd's MaxSessions defaults to 10 per connection. Commands take 6 and the
 # SFTP channel one. Our own short scripts (state reads, starts, stops) keep one
@@ -76,6 +79,11 @@ _UPLOAD_CHUNK = 4 * 1024 * 1024
 # Opening the SFTP channel, so a machine whose sftp-server hangs (a home on
 # a stalled NFS mount, say) fails file calls rather than holding them.
 _SFTP_OPEN_S = 30
+# How long a stream's open waits for a command slot and its channel. A
+# stream may be opened again and again for as long as a job runs, so on a
+# connection whose long commands hold every slot it fails, and its caller
+# reads another way, rather than waiting with no end.
+STREAM_OPEN_S = 10
 
 TRANSPORT_ERRORS: tuple[type[BaseException], ...] = (
     asyncssh.DisconnectError,
@@ -390,6 +398,50 @@ class Link:
         """
         if slot is not None and slot is not self.slots:
             return await self._start_here(script, root=root, cap=cap, slot=slot)
+
+        async def here(link: Link) -> _Run:
+            run = await link._start_here(script, root=root, cap=cap, slot=None)
+            if link is not self:
+                link._in_use_until_closed(run.process)
+            return run
+
+        return await self._with_room(here)
+
+    async def open_stream(self, script: str) -> Any:
+        """Open a channel running *script*, its stdin left open for the
+        command the script starts, placed as ``start`` places a command.
+
+        The channel counts as a call on its connection until it closes, so
+        neither a drain nor the idle sweep closes the connection under it.
+        An open cut short leaves no slot or channel taken (``_open``).
+
+        Raises:
+            SlotWaitTimeout: No command slot freed, or the channel did not
+                open, within ``STREAM_OPEN_S``.
+        """
+
+        async def here(link: Link) -> Any:
+            process = await link.open_process(PIPED_BOOT)
+            try:
+                process.stdin.write(script.encode() + b"\0")
+            except BaseException:
+                process.close()
+                raise
+            link._in_use_until_closed(process)
+            return process
+
+        bound = asyncio.timeout(STREAM_OPEN_S)
+        try:
+            async with bound:
+                return await self._with_room(here)
+        except TimeoutError:
+            if not bound.expired():
+                raise
+            raise SlotWaitTimeout("command") from None
+
+    async def _with_room(self, open_here: Callable[[Link], Awaitable[T]]) -> T:
+        """*open_here* on a connection of the login with a command slot free:
+        this one, another one (``spill``), or whichever frees one first."""
         failed = 0
         while self.slots.locked() and failed < REFUSALS_REPLACED:
             other = await self._room_for_command()
@@ -400,9 +452,7 @@ class Link:
                 continue
             try:
                 async with other.in_use():
-                    run = await other._start_here(script, root=root, cap=cap, slot=None)
-                    other._in_use_until_closed(run.process)
-                return run
+                    return await open_here(other)
             except TRANSPORT_ERRORS as e:
                 # Lost or refusing, it is passed over from here on and
                 # replaced at the next dial (``spill``).
@@ -411,7 +461,7 @@ class Link:
                     "SSH connection for more commands failed a command, trying again",
                     target=self.target.label, error=str(e) or type(e).__name__,
                 )
-        return await self._start_here(script, root=root, cap=cap, slot=None)
+        return await open_here(self)
 
     def _peer_with_room(self) -> Link | None:
         for link in self.peers():

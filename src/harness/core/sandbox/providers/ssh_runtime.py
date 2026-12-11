@@ -17,6 +17,7 @@ from typing import Any
 import asyncssh
 import structlog
 
+from harness.core.sandbox.providers._framed_stream import FramedStream
 from harness.core.sandbox.providers._machine_folder import (
     LIST_MAX_ENTRIES,
     SHORT_S,
@@ -36,12 +37,15 @@ from harness.core.sandbox.providers._ssh_shell import (
     hold_awake_script,
     stop_script,
 )
+from harness.core.sandbox.providers._ssh_stream import SSHStream
 from harness.core.sandbox.providers._ssh_transport import (
     TRANSPORT_ERRORS,
     FramedResult,
     Link,
+    STREAM_OPEN_S,
     ScriptLost,
     ScriptResult,
+    SlotWaitTimeout,
     run_framed,
     write_atomic,
 )
@@ -357,6 +361,21 @@ class SSHRuntime(MachineFolderRuntime[Link]):
                 f"sudo for {self._target.username}, which is not set up."
             )
         return await self._exec(command, timeout, env=env, root=True)
+
+    async def _spawn_framed(self, link: Link, script: str) -> FramedStream:
+        """On a channel of its own, which holds a command slot until the
+        stream is closed. A connection too busy to open one in time is a
+        transient failure, the connection left as it is."""
+        try:
+            process = await link.open_stream(script)
+        except SlotWaitTimeout as e:
+            raise SandboxTransientError(
+                f"No channel to {self._target.host} opened for a stream within "
+                f"{STREAM_OPEN_S} seconds: other commands hold every one, or the machine did not answer"
+            ) from e
+        except TRANSPORT_ERRORS as e:
+            raise self._lost(link, e) from e
+        return SSHStream(self, process, host=link.host, kill_link=self.link)
 
     async def _has_sudo(self, link: Link) -> bool:
         facts = link.facts

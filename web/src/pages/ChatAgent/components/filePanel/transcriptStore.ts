@@ -1,13 +1,13 @@
 import { useLayoutEffect, useState } from 'react';
 import type { ProvenanceRecord } from '@/types/chat';
 import type { WriteEvent } from '../../utils/fileRefResolver';
-import { findInTranscripts, NO_TRANSCRIPTS, type TranscriptMessage } from '../chatView/toolCallLookup';
+import { findInTranscripts, NO_TRANSCRIPTS, type LaneTranscript, type TranscriptMessage } from '../chatView/toolCallLookup';
 import type { TranscriptReader } from './useTranscript';
 
 /** What a transcript store reads from; published again whenever any of it changes. */
 export interface TranscriptSource {
   messages: readonly TranscriptMessage[];
-  subagentTranscripts?: readonly (readonly TranscriptMessage[])[];
+  subagentTranscripts?: readonly LaneTranscript[];
   /** The thread's Write/Edit log off `messages`, newest first. */
   collectWrites?: ((messages: readonly TranscriptMessage[]) => WriteEvent[]) | null;
 }
@@ -84,7 +84,7 @@ export function createTranscriptStore(initial: TranscriptSource) {
  */
 export function useTranscriptReader(
   messages: readonly TranscriptMessage[],
-  subagentTranscripts: readonly (readonly TranscriptMessage[])[] = NO_TRANSCRIPTS,
+  subagentTranscripts: readonly LaneTranscript[] = NO_TRANSCRIPTS,
   collectWrites: TranscriptSource['collectWrites'] = null,
 ): TranscriptReader {
   const [store] = useState(() => createTranscriptStore({ messages, subagentTranscripts, collectWrites }));

@@ -20,6 +20,7 @@ import {
 import type { SubagentInfo } from '../types';
 import { memberElapsed, type SubagentRowView } from './model';
 import { RunModelPart } from '../RunModelPart';
+import { ToolCallProgress } from '@/components/jobProgress/JobProgressSlots';
 import { useSteadyStep } from './useSteadyStep';
 
 /** Where a subagent row stands, leading the line under its title. The done
@@ -62,6 +63,7 @@ export function SubagentRow({
   const statusId = useId();
   const modelId = useId();
   const elapsedId = useId();
+  const progressId = useId();
   const elapsed = memberElapsed(view, now);
   // How long it took is part of what a settled row says; a clock still
   // ticking is left out, as `ElapsedClock` leaves it, or it would be heard
@@ -73,7 +75,9 @@ export function SubagentRow({
   // A working run's step is steadied, so its calls read as steps; whatever
   // else the line says (a result, a reason) is shown as it comes.
   const working = view.kind === 'working' || view.kind === 'pausing';
-  const { text: detail, between } = useSteadyStep(view.detail, working);
+  // The call whose progress is drawn is the one the line names, so the two
+  // change together.
+  const { text: detail, between, toolCallId, agent } = useSteadyStep(view.detail, working);
   // The calls running beside the newest, counted live while the line names a
   // call, even one still giving way to the newest, so a swap never blinks it.
   const more = working && !between ? view.detail.others ?? 0 : 0;
@@ -124,6 +128,10 @@ export function SubagentRow({
             </span>
           )}
         </span>
+        {/* The live progress of the job the named call runs, on the subagent's
+            lane: the row stands in the main transcript. Generic lines only:
+            the row may be a button, and a pack's renderer may draw a control. */}
+        {agent && <ToolCallProgress id={progressId} toolCallId={toolCallId} agent={agent} density="compact" className="mt-1" plain />}
       </span>
       {elapsed != null && (
         <span id={elapsedId} data-testid="subagent-row-elapsed" className={RUN_CLOCK}>{formatClock(elapsed)}</span>
@@ -143,6 +151,9 @@ export function SubagentRow({
         statusId,
         model ? modelId : null,
         detail ? detailId : null,
+        // Heard on focus, never announced: a name with nothing drawn under it
+        // (no progress, or none yet) is passed over.
+        agent ? progressId : null,
         spokenElapsed ? elapsedId : null,
       ].filter(Boolean).join(' ')}
       onClick={open}

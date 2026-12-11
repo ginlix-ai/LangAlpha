@@ -13,17 +13,21 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from harness.core.sandbox.providers import _ssh_transport
 from harness.core.sandbox.providers._script_run import reported_group
 from harness.core.sandbox.providers._ssh_shell import FRAME_PGID
 from harness.core.sandbox.providers._ssh_transport import (
     _COMMAND_SLOTS,
     Link,
+    SlotWaitTimeout,
     run_framed,
 )
+from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
+from harness.core.sandbox.runtime import SandboxTransientError
 
 
 class _Stream:
@@ -163,6 +167,64 @@ async def test_a_channel_whose_open_was_cancelled_is_closed_once_it_opens():
     assert conn.processes[0]._closed.is_set()
     for _ in range(_COMMAND_SLOTS):
         await asyncio.wait_for(link.slots.acquire(), timeout=1)
+
+
+@pytest.fixture
+def short_stream_open(monkeypatch):
+    monkeypatch.setattr(_ssh_transport, "STREAM_OPEN_S", 0.05)
+
+
+@pytest.mark.asyncio
+async def test_a_stream_gives_up_in_time_when_every_slot_is_held(short_stream_open):
+    """A progress reader reopens its stream for as long as a job runs, so a
+    connection that long commands fill must fail the open, not hold it."""
+    conn = _Conn()
+    link = Link(SimpleNamespace(label="u@m", host="m"), conn)
+    await _full(link)
+
+    async with asyncio.timeout(2):
+        with pytest.raises(SlotWaitTimeout):
+            await link.open_stream("tail -F progress")
+
+    assert link.slots._value == 0
+    assert link.active == 0
+    assert not conn.processes
+    link.slots.release()
+    assert not link.slots.locked()
+
+
+@pytest.mark.asyncio
+async def test_a_stream_whose_channel_never_opens_in_time_gives_its_slot_back(short_stream_open):
+    conn = _SlowOpen()
+    link = Link(SimpleNamespace(label="u@m"), conn)
+
+    async with asyncio.timeout(2):
+        with pytest.raises(SlotWaitTimeout):
+            await link.open_stream("tail -F progress")
+    conn.opened.set()
+    async with asyncio.timeout(5):
+        while link._tasks:
+            await asyncio.sleep(0)
+
+    assert conn.processes[0]._closed.is_set()
+    assert link.slots._value == _COMMAND_SLOTS
+
+
+@pytest.mark.asyncio
+async def test_an_ssh_stream_that_found_no_slot_is_a_transient_failure(short_stream_open):
+    link = Link(SimpleNamespace(label="u@m", host="m"), _Conn())
+    await _full(link)
+    runtime = SSHRuntime(
+        target=SimpleNamespace(host="m", label="u@m"),
+        sandbox_id="c1",
+        working_dir="/root",
+        load_key=AsyncMock(),
+        bootstrap_timeout=60,
+    )
+
+    with pytest.raises(SandboxTransientError, match="within"):
+        await runtime._spawn_framed(link, "tail -F progress")
+    assert not link.retired
 
 
 @pytest.mark.asyncio

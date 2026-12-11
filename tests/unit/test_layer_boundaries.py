@@ -107,7 +107,7 @@ HARNESS_INTERNAL_IMPORTS: Counter[tuple[str, str]] = Counter({
     ("server", "core.mcp_sanitize"): 15,
     ("server", "core.mcp_schema"): 1,
     ("server", "core.path_fold"): 4,
-    ("server", "core.sandbox"): 106,
+    ("server", "core.sandbox"): 103,
     ("tools", "agent.backends"): 2,
     ("tools", "agent.limits"): 1,
     ("tools", "agent.middleware"): 11,

@@ -166,6 +166,26 @@ async def private_to(thread_id: str, *, conn=None) -> Optional[str]:
     return row[0] if row else None
 
 
+async def thread_audience(thread_id: str, *, conn=None) -> tuple[bool, Optional[str]]:
+    """Whether the thread is there, and ``private_to``'s answer for it. For
+    an event that must go to nobody once its thread is gone, where
+    ``private_to``'s None would pass it to everyone in the workspace."""
+    thread_id = normalize_uuid(thread_id)
+    if thread_id is None:
+        return False, None
+    async with pool.get_db_connection(conn) as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "SELECT created_by, workspace_shared_at FROM conversation_threads"
+                " WHERE conversation_thread_id = %s",
+                (thread_id,),
+            )
+            row = await cur.fetchone()
+    if row is None:
+        return False, None
+    return True, (row[0] if row[1] is None else None)
+
+
 @dataclass(frozen=True)
 class Visibility:
     created_by: Optional[str]

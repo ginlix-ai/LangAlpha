@@ -793,11 +793,20 @@ class TestDescription:
             "timeout: Milliseconds to wait (default: 300000, max: 600000). A command\n"
             "        still running then moves to the background instead of being killed."
         ) in text
-        assert text.endswith(
+        assert (
             "Returns:\n"
             "    Combined stdout and stderr, or an ERROR message.\n\n"
-            "Write a job that may run for hours so it saves its progress as it goes and a\n"
-            "rerun resumes where it stopped."
+            "Write a job that may run for hours so it saves its work as it goes and a\n"
+            "rerun resumes where it stopped.\n\n"
+        ) in text
+
+    @pytest.mark.parametrize("main", [True, False])
+    def test_every_agent_is_told_how_a_command_shows_progress(self, main):
+        text = bash_description(_hand_off() if main else None)
+        assert text.endswith(
+            "A command you expect to take more than about half a minute can show the user\n"
+            'a progress bar: echo "3/20 fetching AAPL" >> "$LANGALPHA_PROGRESS_FILE". For\n'
+            "several bars or Python, read .agents/skills/langalpha-doc/references/progress.md"
         )
 
     def test_without_wakeups_no_wakeup_is_promised(self):
@@ -810,13 +819,13 @@ class TestDescription:
         for word in ("timeout", "run_in_background", "background", "notified", "ThreadStatus"):
             assert word not in text
         # A server it starts with & outlives the call, which returns at once.
-        assert text.endswith(
+        assert (
             "The call waits until the command ends, which can take hours; if your own\n"
             "time limit runs out first, the command is stopped. A message sent to you\n"
             "meanwhile may set the command aside, still running, so you can read it. To\n"
             "leave a server running, end the command with & and send its output to a\n"
-            "file, as in nohup python -m http.server 8050 > server.log 2>&1 &"
-        )
+            "file, as in nohup python -m http.server 8050 > server.log 2>&1 &\n\n"
+        ) in text
 
 
 def test_a_hand_off_names_the_log_alone_on_the_turns_own_computer():

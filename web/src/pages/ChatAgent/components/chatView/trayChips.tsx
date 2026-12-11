@@ -20,7 +20,7 @@ import { useThreadStatus, workSection, type StatusSectionId, type ThreadStatus }
 import type { TrayDensity } from './trayDensity';
 import { CHIP } from './chipStyle';
 import { FaceButton } from './FaceButton';
-import { chipFace, openStatusFace, packChipControl, type ChipFace, type FaceContext } from './trayFaces';
+import { chipFace, openStatusFace, packChipControl, type BaseFaceContext, type ChipFace, type FaceContext } from './trayFaces';
 import type { RosterAnalyst } from './useAnalystRoster';
 import type { PackChipId, TrayChipId, TrayContents, TrayEntry } from './useTrayContents';
 
@@ -46,7 +46,7 @@ export function TrayChip<K extends TrayChipId>({ entry, density, status, ctx }: 
   entry: TrayEntry<K>;
   density: TrayDensity;
   status: ThreadStatus;
-  ctx: FaceContext;
+  ctx: BaseFaceContext;
 }) {
   const face = chipFace(entry.id, entry.value, density, ctx);
   const Chip = (packChipControl(entry.id) ?? CHIPS[entry.id as Exclude<TrayChipId, PackChipId>]) as ComponentType<ChipProps<K>> | undefined;

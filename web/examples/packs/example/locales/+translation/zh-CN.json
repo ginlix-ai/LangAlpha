@@ -4,6 +4,8 @@
   },
   "readingList": {
     "full": "阅读清单已满。删除一项后才能再添加。",
-    "fullAt": "阅读清单已满，最多 {{limit}} 项。删除一项后才能再添加。"
+    "fullAt": "阅读清单已满，最多 {{limit}} 项。删除一项后才能再添加。",
+    "fetched_one": "已抓取 {{count}} 个页面",
+    "fetched_other": "已抓取 {{count}} 个页面"
   }
 }

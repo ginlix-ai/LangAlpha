@@ -48,6 +48,8 @@ LIFECYCLE_TYPES = {
     "automation_waiting_ended",
     # A settle the push executor judged news, which the desktop app shows.
     "notification",
+    # A running job's live progress, from its computer's follower.
+    "command_progress",
 }
 
 

@@ -307,17 +307,26 @@ class TestSubagent:
         assert msg.artifact["mcp_trace"] == own
 
 
+_PROGRESS_NOTE = (
+    "\n\nCode you expect to take more than about half a minute can show the user a\n"
+    "progress bar: import job_progress, then for item in job_progress.track(items,\n"
+    'label="Download"): ... For several bars, read\n'
+    ".agents/skills/langalpha-doc/references/progress.md"
+)
+
+
 class TestDescription:
     def test_the_main_agent_is_told_a_long_run_moves_to_the_background(self):
         assert code_description(_hand_off()).endswith(
             "Returns:\n"
             "    SUCCESS or ERROR, then what it printed, stdout and stderr together.\n"
-            "    A run still going after 5 minutes moves to the background."
+            "    A run still going after 5 minutes moves to the background." + _PROGRESS_NOTE
         )
 
     def test_a_subagent_is_promised_no_background(self):
         assert code_description(None).endswith(
             "Returns:\n    SUCCESS or ERROR, then what it printed, stdout and stderr together."
+            + _PROGRESS_NOTE
         )
 
 
