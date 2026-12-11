@@ -25,20 +25,29 @@ router = APIRouter(prefix="/api/v1/calendar", tags=["Calendar"])
 
 _earnings_cache = EarningsCacheService()
 
+# The dashboard's calendar asks for at most a month; a quarter leaves room for
+# an app's wider view while keeping each range one cache entry of bounded size.
+_MAX_RANGE_DAYS = 92
+
 
 def _default_dates(
     from_date: Optional[str], to_date: Optional[str]
 ) -> tuple[str, str]:
     """Fill in missing dates with today and the week after the start; a date given
-    must be an ISO day, and the range must not end before it starts."""
+    must be an ISO day, and the range must not end before it starts or span
+    more than _MAX_RANGE_DAYS days."""
     try:
         first = date.fromisoformat(from_date) if from_date else date.today()
         last = date.fromisoformat(to_date) if to_date else first + timedelta(days=7)
-    except ValueError:
+    except (ValueError, OverflowError):
         raise HTTPException(status_code=422, detail="from and to must be YYYY-MM-DD") from None
     from_date, to_date = first.isoformat(), last.isoformat()
     if first > last:
         raise HTTPException(status_code=422, detail="from is after to")
+    if (last - first).days + 1 > _MAX_RANGE_DAYS:
+        raise HTTPException(
+            status_code=422, detail=f"The range spans at most {_MAX_RANGE_DAYS} days"
+        )
     return from_date, to_date
 
 

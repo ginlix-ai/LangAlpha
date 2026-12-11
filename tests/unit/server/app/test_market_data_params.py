@@ -40,6 +40,82 @@ def _intraday_service(**result):
     return service
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/market-data/intraday/stocks/AAPL?from=yesterday",
+        "/api/v1/market-data/intraday/stocks/AAPL?to=2025-1-1",
+        "/api/v1/market-data/intraday/stocks/AAPL?from=2025-02-30",
+        "/api/v1/market-data/intraday/stocks/AAPL?from=0001-01-01",
+        "/api/v1/market-data/intraday/stocks/AAPL?from=2025-03-01&to=2025-02-01",
+        "/api/v1/market-data/intraday/indexes/GSPC?from=x",
+        "/api/v1/market-data/daily/stocks/AAPL?to=2025-01-01T00:00:00",
+        "/api/v1/market-data/daily/indexes/GSPC?from=%E0%A5%A8025-01-01",
+        "/api/v1/market-data/intraday/stocks/" + "A" * 40,
+    ],
+)
+async def test_free_form_windows_are_refused_before_the_cache(client, path):
+    service = _intraday_service()
+    with (
+        patch(
+            "src.server.app.market_data.IntradayCacheService.get_instance",
+            return_value=service,
+        ),
+        patch("src.server.app.market_data.DailyCacheService.get_instance") as daily,
+    ):
+        resp = await client.get(path)
+
+    assert resp.status_code == 422
+    service.get_stock_intraday.assert_not_awaited()
+    daily.assert_not_called()
+
+
+async def test_a_valid_window_reaches_the_cache_unchanged(client):
+    service = _intraday_service()
+    with patch(
+        "src.server.app.market_data.IntradayCacheService.get_instance", return_value=service
+    ):
+        resp = await client.get(
+            "/api/v1/market-data/intraday/stocks/AAPL?interval=5min&from=2025-01-02&to=2025-01-03"
+        )
+
+    assert resp.status_code == 200
+    kwargs = service.get_stock_intraday.await_args.kwargs
+    assert (kwargs["from_date"], kwargs["to_date"]) == ("2025-01-02", "2025-01-03")
+
+
+async def test_batch_window_is_validated(client):
+    service = _intraday_service()
+    with patch(
+        "src.server.app.market_data.IntradayCacheService.get_instance", return_value=service
+    ):
+        resp = await client.post(
+            "/api/v1/market-data/intraday/stocks",
+            json={"symbols": ["AAPL"], "interval": "1min", "from": "soon"},
+        )
+
+    assert resp.status_code == 422
+    service.get_batch_stocks.assert_not_awaited()
+
+
+async def test_search_query_is_bounded(client):
+    with patch("src.server.services.symbol_search.search_symbols", AsyncMock()) as search:
+        resp = await client.get("/api/v1/market-data/search/stocks?query=" + "a" * 101)
+        too_many = await client.get(
+            "/api/v1/market-data/search/stocks?query=a&"
+            + "&".join(f"exchange=E{i}" for i in range(21))
+        )
+
+    assert resp.status_code == 422
+    assert too_many.status_code == 422
+    search.assert_not_awaited()
+
+
+async def test_snapshot_symbol_list_is_bounded(client):
+    resp = await client.get("/api/v1/market-data/snapshots/stocks?symbols=" + "A," * 5000)
+    assert resp.status_code == 422
+
+
 async def test_upstream_error_text_stays_in_the_log(client):
     service = _intraday_service(error=_UPSTREAM_ERROR)
     with patch(
