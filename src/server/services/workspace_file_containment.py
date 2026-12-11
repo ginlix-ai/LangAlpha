@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from harness.core.paths import SANDBOX_ROOTS, SandboxLayout, strip_previous_dir_name
 from harness.core.sandbox.file_version import FileStamp, line_size, version_line
-from harness.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.runtime import SandboxRuntime, SandboxTransientError
 from src.utils.error_text import single_line
 
 logger = logging.getLogger(__name__)
@@ -49,13 +49,15 @@ _EXEC_READ_HEADROOM = 64 * 1024
 
 
 def _exec_read_max(runtime: Any) -> int:
-    """The largest file a whole read prints within ``runtime``'s exec output.
+    """The largest file a whole read prints within ``runtime``'s read output.
 
     An SSH exec keeps its first 32 MiB, so a file between that and
     ``EXEC_READ_MAX_BYTES`` would arrive cut, fail to decode and answer as
     missing. ``base64`` prints 4 characters per 3 bytes, 76 to a line.
     """
-    cap = getattr(runtime, "exec_output_cap", None)
+    cap = getattr(runtime, "read_output_cap", None)
+    if not isinstance(cap, int):
+        cap = getattr(runtime, "exec_output_cap", None)
     if not isinstance(cap, int):
         return EXEC_READ_MAX_BYTES
     fits = (cap - _EXEC_READ_HEADROOM) * 3 * 76 // (4 * 77)
@@ -514,8 +516,11 @@ async def _contained_read(
     roots = serving_roots(sandbox, work_dir=work_dir)
     filesystem = getattr(getattr(sandbox, "config", None), "filesystem", None)
     denied_roots = tuple(getattr(filesystem, "denied_directories", ()) or ())
+    # The read bounds what it prints by the file's size (``read_max``), so it
+    # runs under the runtime's read cap rather than a command's.
+    run = runtime.exec_read if isinstance(runtime, SandboxRuntime) else runtime.exec
     try:
-        result = await runtime.exec(
+        result = await run(
             contained_read_command(
                 absolute_path,
                 roots=roots,
@@ -537,6 +542,13 @@ async def _contained_read(
     exit_code = getattr(result, "exit_code", None)
     if exit_code in (READ_MISSING, READ_CONTAINMENT):
         return None
+    if getattr(result, "stdout_truncated", False) is True:
+        # The file grew past the size check, and a cut prefix can still decode.
+        logger.warning(
+            "read of %r passed the read cap: the file grew after its size check",
+            absolute_path,
+        )
+        raise SandboxTransientError("Contained file read passed the read cap")
     stopped = READ_TOO_LARGE if byte_range is None else READ_UNSATISFIABLE
     if exit_code not in (0, stopped) and not (
         versioned and exit_code == READ_NOT_MODIFIED

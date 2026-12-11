@@ -20,9 +20,13 @@ from harness.core.paths import (
     WorkspaceLayout,
 )
 from harness.core.sandbox.providers import _ssh_bootstrap as bootstrap
+from harness.core.sandbox.providers._output_cap import truncation_notice
 from harness.core.sandbox.providers._proc_sh import EXEC_MARK, PROC_SH, ps_start_sh
 from harness.core.sandbox.providers._ssh_root import CLAIM_HOLD, ROOT_MARKER
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+# Past the cap the rest of a command's output is read and dropped, so the
+# command is never blocked writing.
+from harness.core.sandbox.runtime import OUTPUT_CAP
 
 # The login shell parses only this line. Its quoted part holds no ' or \, which
 # every shell takes literally, and the script it evals arrives on stdin.
@@ -42,11 +46,6 @@ FRAME_STOPPED = FRAME_MARK + b"stopped"
 
 # After a TERM, how long a group has to exit before it gets a KILL.
 TERM_GRACE_S = 3
-
-# Kept from a command's output, so one runaway command cannot take the
-# server's memory. Past it the rest is read and dropped, so the command is
-# never blocked writing.
-OUTPUT_CAP = 32 * 1024 * 1024
 
 # The last field is where the machine sees the connection come from, the
 # address sshd matched the key's from= against.
@@ -629,10 +628,7 @@ class FramedResult:
         """The command's output, saying so when ``OUTPUT_CAP`` cut it."""
         text = self.stdout.decode(errors="replace")
         if self.stdout_bytes > OUTPUT_CAP:
-            text += (
-                f"\n[output truncated: kept the first {OUTPUT_CAP // (1024 * 1024)} MiB "
-                f"of {self.stdout_bytes} bytes]"
-            )
+            text += truncation_notice(self.stdout_bytes)
         return text
 
     def outcome(self, *, timeout: float, what: str) -> tuple[str, str, int]:

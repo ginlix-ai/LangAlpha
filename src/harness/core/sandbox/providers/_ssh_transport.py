@@ -40,12 +40,12 @@ from harness.core.sandbox.providers._ssh_connect import SSHTarget
 from harness.core.sandbox.providers._ssh_shell import (
     BOOT,
     HELLO,
-    OUTPUT_CAP,
     PIPED_BOOT,
     TERM_GRACE_S,
     FramedResult,
 )
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.core.sandbox.runtime import OUTPUT_CAP
 
 logger = structlog.get_logger(__name__)
 

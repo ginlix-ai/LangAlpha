@@ -5,6 +5,7 @@ import base64
 import shlex
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -264,6 +265,15 @@ STREAM_CHUNK_BYTES = 8 * 1024 * 1024
 # (RELAY_MAX_BYTES). A machine of the person's own is held to it, and a call's
 # deadline takes a download of unknown size to be this large.
 DOWNLOAD_MAX_BYTES = 256 * 1024 * 1024
+# The most of a command's output one ``exec`` brings back, so one runaway
+# command cannot take the server's memory (``providers/_output_cap.py``).
+OUTPUT_CAP = 32 * 1024 * 1024
+# The most of its output an ``exec_read`` brings back: a command that prints a
+# file it has already sized, whole, as base64, or a Glob's or Grep's entries,
+# about a million paths (``search_found``). Room for a 64 MiB file
+# (``workspace_file_containment.EXEC_READ_MAX_BYTES``) and its framing, and
+# under the ~128 MiB a Daytona exec fails at.
+READ_OUTPUT_CAP = 96 * 1024 * 1024
 # The deadline of a sandbox call whose arguments say nothing longer.
 CALL_DEADLINE_S = 120.0
 
@@ -408,9 +418,12 @@ class SandboxRuntime(ABC):
     # cannot, the env is fixed for the sandbox's life.
     updates_env: ClassVar[bool] = False
 
-    # The stdout one ``exec`` keeps before cutting the rest, where the provider
-    # cuts it; a read that prints a file has to fit under it.
-    exec_output_cap: ClassVar[int | None] = None
+    # The stdout one ``exec`` keeps before cutting the rest.
+    exec_output_cap: ClassVar[int] = OUTPUT_CAP
+    # The stdout one ``exec_read`` keeps; a read that prints a file has to fit
+    # under it. A runtime that cannot keep more than ``exec_output_cap`` leaves
+    # both the same.
+    read_output_cap: ClassVar[int] = OUTPUT_CAP
 
     async def update_env(
         self, env: dict[str, str], *, unset: Sequence[str] = ()
@@ -503,6 +516,14 @@ class SandboxRuntime(ABC):
         keeps this default."""
         return await self.exec(command, timeout, env=env)
 
+    async def exec_read(self, command: str, timeout: int = 60) -> ExecResult:
+        """``exec`` for a command whose output the server reads whole as data,
+        such as a file printed whole after a check of its size, or a search's
+        paths or matches (``search_found``), kept up to ``read_output_cap``
+        rather than ``exec_output_cap``. A runtime with no larger cap keeps
+        this default."""
+        return await self.exec(command, timeout)
+
     async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
         """Start ``bash -c command`` as the user ``exec`` runs as, its pipes
         streaming both ways until it ends.
@@ -560,10 +581,22 @@ class SandboxRuntime(ABC):
         """
         ...
 
-    @abstractmethod
     async def download_file(self, path: str) -> bytes:
-        """Download a file from the sandbox."""
-        ...
+        """A whole file from the sandbox, read through ``download_file_stream``
+        and refused once it passes ``DOWNLOAD_MAX_BYTES``.
+
+        Raises:
+            ValueError: The file is larger than ``DOWNLOAD_MAX_BYTES``.
+        """
+        data = bytearray()
+        async with aclosing(self.download_file_stream(path)) as stream:
+            async for chunk in stream:
+                data += chunk
+                if len(data) > DOWNLOAD_MAX_BYTES:
+                    raise ValueError(
+                        f"{path} is larger than the {DOWNLOAD_MAX_BYTES} bytes a download holds"
+                    )
+        return bytes(data)
 
     async def download_file_stream(self, path: str) -> AsyncIterator[bytes]:
         """Yield a file's bytes in order without ever holding the whole file.
