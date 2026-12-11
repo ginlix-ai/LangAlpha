@@ -152,9 +152,12 @@ module_log_levels:
   src.tools: INFO
   src.deep_research: INFO
 
-# CORS Settings
-allowed_origins:
-  - "*"
+# CORS: the origins whose pages may read this server's responses. Empty is the
+# app's own (SERVER_BASE_URL and PUBLIC_APP_URL); list others only where the web
+# app is served from an origin of its own. "*" lets any page read them, never
+# with credentials, and an open-source server refuses other pages' requests
+# whatever this says.
+allowed_origins: []
 
 # Packs: the product areas this deployment runs, each a folder with a pack.py
 # in src/packs/ or in a pack root below, loaded in this order. A deployment

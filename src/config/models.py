@@ -807,7 +807,11 @@ class InfrastructureConfig(BaseModel):
 
     # CORS Settings
     allowed_origins: List[str] = Field(
-        default_factory=lambda: ["*"], description="Allowed CORS origins"
+        default_factory=list,
+        description=(
+            "Allowed CORS origins; empty is the app's own (SERVER_BASE_URL, "
+            "PUBLIC_APP_URL), and '*' any page's, never with credentials"
+        ),
     )
 
     # Background Execution

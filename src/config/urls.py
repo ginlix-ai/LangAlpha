@@ -33,11 +33,14 @@ _REQUIRED_WHEN_MANAGED = (
     "AUTOMATION_WEBHOOK_URL",
 )
 
-_CONTAINER_ALIASES = {"host.docker.internal", "host.containers.internal"}
+#: The names a container dials its host machine at (Docker's, Podman's).
+CONTAINER_ALIASES = frozenset({"host.docker.internal", "host.containers.internal"})
 _NUMERIC_HOST = re.compile(r"^(0x[0-9a-f]+|[0-9]+)(\.(0x[0-9a-f]+|[0-9]+)){0,3}$")
 #: What a host name, an IPv4 address or an IPv6 one with its zone can hold.
 _HOST_CHARS = re.compile(r"[A-Za-z0-9._%:-]+")
 _KNOWN_SCHEMES = {"http", "https", "ws", "wss", "ftp", "file"}
+#: The port an origin leaves out because its scheme implies it.
+_DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
 #: Settings that name a whole endpoint rather than a base paths are appended to.
 _ENDPOINTS = {"AUTOMATION_WEBHOOK_URL"}
 
@@ -57,6 +60,26 @@ def _split(url: str) -> SplitResult | None:
     return parts
 
 
+def hostname_of(url_or_host: str) -> str | None:
+    """The host a URL, or a Host header's ``host[:port]``, names: lower-cased,
+    without its port or one trailing dot (``example.com.`` is ``example.com``
+    to DNS), or None when it names none or does not parse."""
+    try:
+        host = urlsplit(url_or_host if "//" in url_or_host else f"//{url_or_host}").hostname
+    except ValueError:
+        return None
+    if not host:
+        return None
+    host = host.removesuffix(".")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host or None
+    # One spelling per address, so two that name the same one compare equal; an
+    # IPv4 address carried in an IPv6 one is that IPv4 address.
+    return str(getattr(ip, "ipv4_mapped", None) or ip)
+
+
 def is_loopback_name(host: str | None) -> bool:
     """Whether *host*, as :func:`hostname_of` gives it, names this machine:
     ``localhost``, a ``*.localhost`` name, or a loopback address. An unspecified
@@ -70,6 +93,48 @@ def is_loopback_name(host: str | None) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+def _ipv6_text(address: str) -> str:
+    """An IPv6 address as a browser writes it in a URL: lower-case hex pieces,
+    the first longest run of two or more zero pieces as ``::``, and no dotted
+    tail (Python writes an IPv4-mapped one with one). One with a zone, which a
+    browser does not take, or that does not parse is kept as given."""
+    try:
+        ip = ipaddress.IPv6Address(address)
+    except ValueError:
+        return address
+    if ip.scope_id:
+        return address
+    pieces = [f"{int(ip) >> shift & 0xFFFF:x}" for shift in range(112, -1, -16)]
+    start, length, run = 0, 0, 0
+    for i, piece in enumerate(pieces):
+        run = run + 1 if piece == "0" else 0
+        if run > length:
+            start, length = i - run + 1, run
+    if length < 2:
+        return ":".join(pieces)
+    return ":".join(pieces[:start]) + "::" + ":".join(pieces[start + length :])
+
+
+def origin_of(url: str) -> str | None:
+    """``scheme://host[:port]`` of *url* as a browser writes the Origin it sends
+    (lower case, an IPv6 address in its short form, no default port), or None
+    when it has no scheme or host, carries a user, or does not parse (an IPv6
+    host that is not one, a port that is not a number)."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if not parts.scheme or not parts.hostname or "@" in parts.netloc:
+        return None
+    host = parts.hostname
+    if ":" in host:
+        host = f"[{_ipv6_text(host)}]"
+    if port is not None and port != _DEFAULT_PORTS.get(parts.scheme):
+        host = f"{host}:{port}"
+    return f"{parts.scheme}://{host}"
 
 
 def host_class(url: str) -> str:
@@ -87,7 +152,7 @@ def host_class(url: str) -> str:
         return "none"
     if is_loopback_name(host):
         return "loopback"
-    if host in _CONTAINER_ALIASES:
+    if host in CONTAINER_ALIASES:
         return "container"
     if _NUMERIC_HOST.match(host):
         try:

@@ -171,19 +171,37 @@ class _CORSMiddleware(CORSMiddleware):
 
 
 def _install_loopback_guard(app: FastAPI) -> None:
-    """Ahead of CORS, whose configured list may allow every origin."""
-    from harness.core.sandbox.providers.local import local_computer_allowed
+    """On an open-source server, which takes a request with no token for its
+    owner, ahead of CORS, whose configured list may allow every origin. Its
+    settings stay on ``app.state`` for the lifespan to log once logging is
+    configured: an INFO line logged while the app is built is dropped."""
+    from src.server.app.loopback_guard import GuardConfig, LoopbackOriginGuard
 
-    if not local_computer_allowed():
+    config = GuardConfig.from_env()
+    app.state.loopback_guard = config
+    if config is None:
         return
-    from src.config.env import PUBLIC_APP_URL, SERVER_BASE_URL
-    from src.server.app.loopback_guard import LoopbackOriginGuard
-
     app.add_middleware(
         LoopbackOriginGuard,
-        app_origins=(SERVER_BASE_URL, PUBLIC_APP_URL),
+        config=config,
         opaque_origin_routes=_URL_CREDENTIAL_ROUTES,
     )
+
+
+def cors_options(origins: list[str]) -> dict:
+    """The app's CORS origins, and whether a response may carry credentials.
+
+    A listed ``*`` lets any page read responses, so it never comes with
+    credentials: with them Starlette echoes each page's own origin back, which
+    a browser then sends cookies to. An empty list is the app's own origins.
+    """
+    from src.config import env
+    from src.config.urls import origin_of
+
+    if not origins:
+        own = map(origin_of, (env.SERVER_BASE_URL, env.PUBLIC_APP_URL))
+        origins = list(dict.fromkeys(filter(None, own)))
+    return {"allow_origins": origins, "allow_credentials": "*" not in origins}
 
 
 def install_middleware(app: FastAPI) -> None:
@@ -220,13 +238,13 @@ def install_middleware(app: FastAPI) -> None:
     # Add CORS middleware LAST (will be executed FIRST)
     # This ensures CORS headers are properly set for all requests including OPTIONS preflight
     # Allowed origins loaded from config.yaml
-    allowed_origins = get_allowed_origins()
-    logger.info(f"Allowed origins: {allowed_origins}")
+    cors = cors_options(get_allowed_origins())
+    # Logged by the lifespan: an INFO line logged while the app is built is dropped.
+    app.state.cors_origins = cors["allow_origins"]
 
     app.add_middleware(
         _CORSMiddleware,
-        allow_origins=allowed_origins,  # Restrict to specific origins
-        allow_credentials=True,
+        **cors,
         allow_methods=[
             "GET",
             "POST",

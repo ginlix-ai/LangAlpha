@@ -349,6 +349,18 @@ async def _lifespan(
 
     check_at_boot()
 
+    # What the open-source server's guard accepts, built with the app.
+    if (loopback_guard := getattr(app.state, "loopback_guard", None)) is not None:
+        logger.info(loopback_guard.describe())
+    # Which pages' requests CORS answers, so a preflight answered 400
+    # ("Disallowed CORS origin") can be read against it.
+    if (cors_origins := getattr(app.state, "cors_origins", None)) is not None:
+        logger.info(
+            "CORS: answering pages at %s (allowed_origins in config.yaml; empty is "
+            "SERVER_BASE_URL and PUBLIC_APP_URL)",
+            cors_origins,
+        )
+
     # Security warnings (one-time, startup only)
     from src.config.env import HOST_MODE
 
