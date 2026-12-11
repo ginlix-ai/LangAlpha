@@ -78,6 +78,26 @@ def pid_marked(command: str, pid_file: str) -> str:
     )
 
 
+def group_kill_command(name: str, pid: int | None, pid_file: str) -> str:
+    """Shell that sends signal *name* (TERM, KILL) to the process group of a
+    ``pid_marked`` command: by *pid* when the command's pid line arrived,
+    else by the group id in *pid_file*, which exits 1 for a command that
+    already ended and ``_BAD_PID_FILE`` for a file naming no group."""
+    if pid is not None:
+        return f"kill -{name} -- -{pid}"
+    # The group's id is read from the file, which the shell writes a moment
+    # after the command starts. One still missing after that is a command
+    # that already ended.
+    file = shlex.quote(pid_file)
+    return (
+        f"for _ in 1 2 3 4 5 6 7 8 9 10; do pgid=$(cat {file} 2>/dev/null); "
+        '[ -n "$pgid" ] && break; sleep 0.1; done; [ -n "$pgid" ] || exit 1; '
+        f'case "$pgid" in *[!0-9]*) exit {_BAD_PID_FILE};; esac; '
+        f'[ "$pgid" -gt 1 ] 2>/dev/null || exit {_BAD_PID_FILE}; '
+        f'kill -{name} -- -"$pgid"'
+    )
+
+
 def _cancelling() -> bool:
     """Whether the running task is being cancelled, not just handed a
     CancelledError from a send that teardown cancelled."""
@@ -275,20 +295,7 @@ class FedStream(StreamProcess):
         except TimeoutError:
             pass
         pid = self._pid_line.pid
-        if pid is None:
-            # Its pid line never came, so the group's id is read from the file,
-            # which the shell writes a moment after the command starts. One
-            # still missing after that is a command that already ended.
-            file = shlex.quote(self._pid_file)
-            kill = (
-                f"for _ in 1 2 3 4 5 6 7 8 9 10; do pgid=$(cat {file} 2>/dev/null); "
-                '[ -n "$pgid" ] && break; sleep 0.1; done; [ -n "$pgid" ] || exit 1; '
-                f'case "$pgid" in *[!0-9]*) exit {_BAD_PID_FILE};; esac; '
-                f'[ "$pgid" -gt 1 ] 2>/dev/null || exit {_BAD_PID_FILE}; '
-                f'kill -{name} -- -"$pgid"'
-            )
-        else:
-            kill = f"kill -{name} -- -{pid}"
+        kill = group_kill_command(name, pid, self._pid_file)
         try:
             async with asyncio.timeout(_KILL_WAIT_S):
                 result = await self._run_kill(kill)

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import asyncio
 import io
-import itertools
 import os
 import re
 import shlex
@@ -40,6 +39,7 @@ from harness.config.core import (
 from harness.core.sandbox._shared import TOOLSET_SOURCE_DIR, package_files
 from harness.core.sandbox.providers import _docker_image as docker_image
 from harness.core.sandbox.providers import docker as docker_provider
+from harness.core.sandbox.providers._streams import PID_MARK
 from harness.core.sandbox.providers._tiers import parse_memory
 from harness.core.sandbox.providers.docker import (
     DockerProvider,
@@ -53,127 +53,18 @@ from harness.core.sandbox.runtime import (
     SandboxTransientError,
     SessionState,
 )
+from tests.unit.core.sandbox.docker_fakes import (
+    Forwarders,
+    exec_command,
+    make_exec_mock,
+    make_mock_container,
+    stub_sandbox_network,
+)
 
 
-# ---------------------------------------------------------------------------
-# Helpers for building mock aiodocker objects
-# ---------------------------------------------------------------------------
-
-
-def _make_mock_container(
-    *,
-    status: str = "running",
-    container_id: str = "abc123",
-    mounts: list | None = None,
-) -> MagicMock:
-    """Build a mock aiodocker DockerContainer."""
-    container = MagicMock()
-    container.start = AsyncMock()
-    container.stop = AsyncMock()
-    container.delete = AsyncMock()
-    container.put_archive = AsyncMock()
-
-    # show() returns container info dict
-    container_info = {
-        "State": {"Status": status},
-        "Id": container_id,
-        "Config": {"WorkingDir": "/home/workspace", "Env": []},
-        "Mounts": mounts or [],
-    }
-    container._container = container_info
-    container.show = AsyncMock(return_value=container_info)
-
-    return container
-
-
-def _make_exec_mock(output: str = "", exit_code: int = 0) -> MagicMock:
-    """Build a mock exec object matching the aiodocker exec API."""
-    msg = MagicMock()
-    msg.data = output.encode("utf-8")
-    # The output then end-of-stream, again on every exec: one mock often
-    # answers several execs.
-    reads = itertools.cycle([msg, None])
-
-    stream = AsyncMock()
-    stream.read_out = AsyncMock(side_effect=lambda: next(reads))
-
-    exec_obj = MagicMock()
-    # exec_obj.start() returns an async context manager
-    ctx_mgr = AsyncMock()
-    ctx_mgr.__aenter__ = AsyncMock(return_value=stream)
-    ctx_mgr.__aexit__ = AsyncMock(return_value=False)
-    exec_obj.start = MagicMock(return_value=ctx_mgr)
-    exec_obj.inspect = AsyncMock(return_value={"ExitCode": exit_code})
-
-    return exec_obj
-
-
-def _exec_command(*args, **kwargs) -> str:
-    cmd = kwargs.get("cmd", args[0] if args else None)
-    return cmd[-1] if isinstance(cmd, list) else str(cmd)
-
-
-class _Forwarders:
-    """A container's preview forwarders, answering the runtime's execs.
-
-    ``listening`` maps a port to the target its forwarder serves (None for a
-    listener that is no forwarder), ``starting`` a port with a forwarder not
-    yet listening to that forwarder's target; one in ``comes_up`` listens once
-    a probe waits for it. A started forwarder listens for its target unless
-    ``stolen`` names the port: another setup's forwarder then binds it first.
-    """
-
-    def __init__(
-        self,
-        listening=None,
-        starting=None,
-        stolen=None,
-        never_listens=False,
-        comes_up=(),
-    ):
-        self.listening: dict[int, int | None] = dict(listening or {})
-        self.starting: dict[int, int | None] = dict(starting or {})
-        self.stolen: dict[int, int] = dict(stolen or {})
-        self.never_listens = never_listens
-        self.comes_up = set(comes_up)
-        self.commands: list[str] = []
-        self.started: list[tuple[int, int]] = []
-
-    async def exec(self, *args, **kwargs):
-        cmd = _exec_command(*args, **kwargs)
-        self.commands.append(cmd)
-        # A real exec yields, which is where concurrent setups interleave.
-        await asyncio.sleep(0)
-        if cmd.startswith("python3 ") and "/proc/net/tcp" in cmd:
-            words = shlex.split(cmd)
-            args = words[words.index("-c") + 2 :]
-            if args[:1] == ["--wait"]:
-                waited = int(args[1])
-                if waited in self.comes_up and waited in self.starting:
-                    self.listening[waited] = self.starting.pop(waited)
-                args = args[2:]
-            ports = [int(a) for a in args]
-            rows = []
-            for port in ports:
-                if port in self.listening:
-                    target = self.listening[port]
-                    rows.append(f"{port} listen {'-' if target is None else target}")
-                elif port in self.starting:
-                    target = self.starting[port]
-                    rows.append(f"{port} starting {'-' if target is None else target}")
-                else:
-                    rows.append(f"{port} free -")
-            return _make_exec_mock("\n".join(rows) + "\n")
-        if "nohup" in cmd:
-            port = int(cmd.split("TCP-LISTEN:")[1].split(",")[0])
-            target = int(cmd.split("TCP:localhost:")[1].split()[0])
-            self.started.append((port, target))
-            if port in self.stolen:
-                self.listening[port] = self.stolen[port]
-            elif not self.never_listens:
-                self.listening[port] = target
-            return _make_exec_mock("12345\n")
-        return _make_exec_mock("")
+@pytest.fixture(autouse=True)
+def _sandbox_network_exists(monkeypatch):
+    stub_sandbox_network(monkeypatch)
 
 
 # ---------------------------------------------------------------------------
@@ -258,7 +149,7 @@ class TestDockerRuntimeStateMapping:
 class TestDockerRuntimeProperties:
     @pytest.fixture
     def container(self):
-        return _make_mock_container()
+        return make_mock_container()
 
     @pytest.fixture
     def runtime(self, container):
@@ -353,7 +244,7 @@ class TestDockerRuntimeProperties:
 class TestDockerRuntimeLifecycle:
     @pytest.fixture
     def container(self):
-        return _make_mock_container()
+        return make_mock_container()
 
     @pytest.fixture
     def runtime(self, container):
@@ -458,7 +349,7 @@ async def test_the_client_bounds_connect_and_reads_but_not_whole_requests():
 class TestDockerRuntimeExec:
     @pytest.fixture
     def container(self):
-        return _make_mock_container()
+        return make_mock_container()
 
     @pytest.fixture
     def runtime(self, container):
@@ -470,7 +361,7 @@ class TestDockerRuntimeExec:
 
     @pytest.mark.asyncio
     async def test_exec_returns_result(self, runtime, container):
-        exec_mock = _make_exec_mock("hello world\n", exit_code=0)
+        exec_mock = make_exec_mock("hello world\n", exit_code=0)
         container.exec = AsyncMock(return_value=exec_mock)
 
         result = await runtime.exec("echo hello world")
@@ -481,31 +372,35 @@ class TestDockerRuntimeExec:
 
     @pytest.mark.asyncio
     async def test_exec_passes_workdir(self, runtime, container):
-        exec_mock = _make_exec_mock("", exit_code=0)
+        exec_mock = make_exec_mock("", exit_code=0)
         container.exec = AsyncMock(return_value=exec_mock)
 
         await runtime.exec("ls")
-        container.exec.assert_called_once_with(
-            cmd=["bash", "-c", "ls"],
-            workdir="/home/workspace",
-            user="",
-            environment=None,
+        container.exec.assert_called_once()
+        kwargs = container.exec.call_args.kwargs
+        assert kwargs["cmd"][:2] == ["bash", "-c"]
+        # The command runs as a process group of its own, in the same shell.
+        assert exec_command(**kwargs) == "ls"
+        assert (kwargs["workdir"], kwargs["user"], kwargs["environment"]) == (
+            "/home/workspace",
+            "",
+            None,
         )
 
     @pytest.mark.asyncio
     async def test_exec_as_root_overrides_the_image_user(self, runtime, container):
-        exec_mock = _make_exec_mock("", exit_code=0)
+        exec_mock = make_exec_mock("", exit_code=0)
         container.exec = AsyncMock(return_value=exec_mock)
 
         await runtime.exec_as_root("id -u", env={"SECRET": "x"})
         assert container.exec.call_args.kwargs["user"] == "root"
         # The secret rides the exec's environment, never its command line.
         assert container.exec.call_args.kwargs["environment"] == {"SECRET": "x"}
-        assert "x" not in container.exec.call_args.kwargs["cmd"][-1]
+        assert "x" not in exec_command(**container.exec.call_args.kwargs)
 
     @pytest.mark.asyncio
     async def test_exec_nonzero_exit_code(self, runtime, container):
-        exec_mock = _make_exec_mock("", exit_code=1)
+        exec_mock = make_exec_mock("", exit_code=1)
         container.exec = AsyncMock(return_value=exec_mock)
 
         result = await runtime.exec("false")
@@ -514,7 +409,7 @@ class TestDockerRuntimeExec:
     @pytest.mark.asyncio
     async def test_exec_timeout_returns_error(self, runtime, container):
         """A command that runs to its own limit answers as one that failed."""
-        exec_mock = _make_exec_mock()
+        exec_mock = make_exec_mock()
 
         async def never():
             await asyncio.Event().wait()
@@ -549,7 +444,7 @@ class TestDockerRuntimeExec:
     async def test_a_lost_daemon_connection_mid_read_is_raised(self, runtime, container):
         import aiohttp
 
-        exec_mock = _make_exec_mock()
+        exec_mock = make_exec_mock()
         exec_mock.start.return_value.__aenter__.return_value.read_out = AsyncMock(
             side_effect=aiohttp.ServerDisconnectedError()
         )
@@ -575,6 +470,31 @@ class TestDockerRuntimeExec:
         assert result.exit_code == -1
         assert "something unexpected" in result.stderr
 
+    @pytest.mark.asyncio
+    async def test_a_cut_listing_keeps_its_whole_names_whatever_the_exit_code(self, runtime):
+        """Docker answers -1 for a command still running when the stream was
+        cut: the whole lines before the notice are the listing."""
+        runtime.exec = AsyncMock(
+            return_value=ExecResult(
+                "a\tf\nsub\td\npart"
+                "\n[output truncated: kept the first 32 MiB; the rest was not read]",
+                "",
+                -1,
+                stdout_truncated=True,
+            )
+        )
+
+        assert await runtime.list_files("/home/workspace") == [
+            {"name": "a", "is_dir": False},
+            {"name": "sub", "is_dir": True},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_listing_that_failed_uncut_is_empty(self, runtime):
+        runtime.exec = AsyncMock(return_value=ExecResult("a\tf\n", "", 2))
+
+        assert await runtime.list_files("/home/workspace") == []
+
 
 # ---------------------------------------------------------------------------
 # DockerRuntime — tar upload
@@ -584,9 +504,9 @@ class TestDockerRuntimeExec:
 class TestDockerRuntimeTarUpload:
     @pytest.fixture
     def container(self):
-        c = _make_mock_container()
+        c = make_mock_container()
         # exec is needed for mkdir -p in _tar_upload
-        exec_mock = _make_exec_mock("", exit_code=0)
+        exec_mock = make_exec_mock("", exit_code=0)
         c.exec = AsyncMock(return_value=exec_mock)
         return c
 
@@ -632,7 +552,7 @@ class TestDockerRuntimeTarUpload:
         The container runs as its own non-root user, and a file that user does
         not own can be read but never chmod'd or utime'd — which is what
         placing a restored workspace file has to do."""
-        container.exec = AsyncMock(side_effect=lambda **kw: _make_exec_mock("1001\n1001\n"))
+        container.exec = AsyncMock(side_effect=lambda **kw: make_exec_mock("1001\n1001\n"))
         await runtime.upload_file(b"x", "/home/workspace/a.txt")
         await runtime.upload_files([(b"y", "/home/workspace/b.txt")])
         for call in container.put_archive.call_args_list:
@@ -664,7 +584,7 @@ class TestDockerRuntimeTarUpload:
     @pytest.mark.asyncio
     async def test_an_unreadable_uid_falls_back_to_root(self, runtime, container):
         """Losing the lookup must not lose the upload; root is what it was before."""
-        container.exec = AsyncMock(side_effect=lambda **kw: _make_exec_mock(""))
+        container.exec = AsyncMock(side_effect=lambda **kw: make_exec_mock(""))
         await runtime.upload_file(b"x", "/home/workspace/a.txt")
         tar_data = container.put_archive.call_args[0][1]
         with tarfile.open(fileobj=io.BytesIO(tar_data), mode="r") as tar:
@@ -679,7 +599,7 @@ class TestDockerRuntimeTarUpload:
 class TestDockerRuntimeDownload:
     @pytest.fixture
     def container(self):
-        return _make_mock_container()
+        return make_mock_container()
 
     @pytest.fixture
     def runtime(self, container):
@@ -698,7 +618,7 @@ class TestDockerRuntimeDownload:
         content = b"downloaded content"
         encoded = b64.b64encode(content).decode() + "\n"
 
-        exec_mock = _make_exec_mock(output=encoded, exit_code=0)
+        exec_mock = make_exec_mock(output=encoded, exit_code=0)
         container.exec = AsyncMock(return_value=exec_mock)
 
         result = await runtime.download_file("/home/workspace/file.txt")
@@ -707,7 +627,7 @@ class TestDockerRuntimeDownload:
     @pytest.mark.asyncio
     async def test_download_file_not_found(self, runtime, container):
         """download_file raises FileNotFoundError for missing files."""
-        exec_mock = _make_exec_mock(output="", exit_code=1)
+        exec_mock = make_exec_mock(output="", exit_code=1)
         container.exec = AsyncMock(return_value=exec_mock)
 
         with pytest.raises(FileNotFoundError):
@@ -732,7 +652,7 @@ class TestDockerRuntimeDownload:
 class TestDockerRuntimeBindMount:
     @pytest.fixture
     def container(self):
-        return _make_mock_container()
+        return make_mock_container()
 
     @pytest.fixture
     def runtime(self, container, tmp_path):
@@ -790,7 +710,7 @@ class TestDockerProvider:
     def mock_client(self):
         client = MagicMock()
         # containers.create returns a DockerContainer directly
-        mock_container = _make_mock_container(container_id="container-id-abc")
+        mock_container = make_mock_container(container_id="container-id-abc")
         client.containers.create = AsyncMock(return_value=mock_container)
         # containers.get returns a DockerContainer for reconnecting
         client.containers.get = AsyncMock(return_value=mock_container)
@@ -1084,12 +1004,39 @@ class TestDockerProvider:
         )
         p._client = mock_client
 
-        await p.create()
-        call_kwargs = mock_client.containers.create.call_args
-        config = call_kwargs.kwargs.get("config") or call_kwargs[1].get("config")
-        host_config = config["HostConfig"]
-        assert "Binds" in host_config
-        assert any("/home/workspace" in b for b in host_config["Binds"])
+        first = await p.create()
+        second = await p.create()
+        binds = [
+            call.kwargs["config"]["HostConfig"]["Binds"]
+            for call in mock_client.containers.create.call_args_list
+        ]
+        # A folder of its own per container, never the shared one.
+        assert binds == [
+            [f"{host_dir}/{first.id}:/home/workspace"],
+            [f"{host_dir}/{second.id}:/home/workspace"],
+        ]
+        assert first._host_work_dir == f"{host_dir}/{first.id}"
+        assert os.path.isdir(f"{host_dir}/{first.id}")
+
+    @pytest.mark.asyncio
+    async def test_a_new_host_folder_takes_its_parents_permissions(self, mock_client, tmp_path):
+        """The image's user is not the server's, so a parent the operator made
+        writable for others gives the same to the folder made under it."""
+        host_dir = tmp_path / "host_sandbox"
+        host_dir.mkdir()
+        host_dir.chmod(0o777)
+        p = DockerProvider(
+            DockerConfig(image="test-sandbox:latest", dev_mode=True, host_work_dir=str(host_dir)),
+            working_dir="/home/workspace",
+        )
+        p._client = mock_client
+
+        old = os.umask(0o022)
+        try:
+            runtime = await p.create()
+        finally:
+            os.umask(old)
+        assert (host_dir / runtime.id).stat().st_mode & 0o777 == 0o777
 
     @pytest.mark.asyncio
     async def test_create_without_bind_mount_no_binds(self, provider, mock_client):
@@ -1101,10 +1048,19 @@ class TestDockerProvider:
         assert "Binds" not in host_config
 
     @pytest.mark.asyncio
+    async def test_containers_gain_no_privileges_and_have_a_process_limit(
+        self, provider, mock_client
+    ):
+        await provider.create()
+        host_config = mock_client.containers.create.call_args.kwargs["config"]["HostConfig"]
+        assert "no-new-privileges:true" in host_config["SecurityOpt"]
+        assert host_config["PidsLimit"] == 4096
+
+    @pytest.mark.asyncio
     async def test_create_installs_mcp_packages(self, provider, mock_client):
         """create() should run npm install -g for each MCP package."""
         mock_container = mock_client.containers.create.return_value
-        exec_mock = _make_exec_mock("added 1 package\n", exit_code=0)
+        exec_mock = make_exec_mock("added 1 package\n", exit_code=0)
         mock_container.exec = AsyncMock(return_value=exec_mock)
 
         runtime = await provider.create(mcp_packages=["@tavily/mcp-server"])
@@ -1147,8 +1103,15 @@ class TestDockerProvider:
         assert runtime.id == "docker-abc123"
 
     @pytest.mark.asyncio
-    async def test_get_detects_bind_mount(self, provider, mock_client):
-        """get() should detect dev_mode from existing bind mounts."""
+    @pytest.mark.parametrize("dev_mode", [True, False])
+    async def test_get_detects_bind_mount_while_dev_mode_runs(self, mock_client, dev_mode):
+        """get() detects dev_mode from an existing bind mount, while the config
+        still runs it; otherwise the files go through the daemon."""
+        provider = DockerProvider(
+            DockerConfig(image="test-sandbox:latest", dev_mode=dev_mode),
+            working_dir="/home/workspace",
+        )
+        provider._client = mock_client
         mock_container = mock_client.containers.get.return_value
         mock_container.show = AsyncMock(return_value={
             "State": {"Status": "running"},
@@ -1162,8 +1125,8 @@ class TestDockerProvider:
             ],
         })
         runtime = await provider.get("docker-xyz")
-        assert runtime._dev_mode is True
-        assert runtime._host_work_dir == "/host/path/work"
+        assert runtime._dev_mode is dev_mode
+        assert runtime._host_work_dir == ("/host/path/work" if dev_mode else None)
 
     @pytest.mark.asyncio
     async def test_get_container_not_found_raises(self, provider, mock_client):
@@ -1248,7 +1211,7 @@ class TestDockerProviderTransientErrors:
         from harness.core.sandbox.retry import RetryPolicy, async_retry_with_backoff
 
         runtime = DockerRuntime(
-            _make_mock_container(),
+            make_mock_container(),
             runtime_id="docker-test123",
             working_dir="/home/workspace",
             proxy_ports=[13000],
@@ -1334,7 +1297,7 @@ class TestParseProxyPortRange:
 class TestDockerRuntimePreviewUrl:
     @pytest.fixture
     def container(self):
-        return _make_mock_container()
+        return make_mock_container()
 
     @pytest.fixture
     def runtime(self, container):
@@ -1347,7 +1310,7 @@ class TestDockerRuntimePreviewUrl:
 
     @staticmethod
     def _serve(runtime, forwarders=None):
-        forwarders = forwarders or _Forwarders()
+        forwarders = forwarders or Forwarders()
         runtime._container.exec = AsyncMock(side_effect=forwarders.exec)
         return forwarders
 
@@ -1475,7 +1438,7 @@ class TestDockerRuntimePreviewUrl:
     async def test_adopts_a_forwarder_another_worker_started(self, runtime):
         """A worker that has never seen the target's forwarder takes the one
         the container already runs, starting none and killing none."""
-        forwarders = self._serve(runtime, _Forwarders(listening={13001: 8080}))
+        forwarders = self._serve(runtime, Forwarders(listening={13001: 8080}))
         info = await runtime.get_preview_url(8080)
         assert info.url == "http://localhost:13001"
         assert runtime._port_map == {8080: 13001}
@@ -1487,7 +1450,7 @@ class TestDockerRuntimePreviewUrl:
         """A port listening for another target, or whose forwarder is still
         starting, is left alone: it may be another worker's."""
         forwarders = self._serve(
-            runtime, _Forwarders(listening={13000: 3000}, starting={13001: 3000})
+            runtime, Forwarders(listening={13000: 3000}, starting={13001: 3000})
         )
         info = await runtime.get_preview_url(8080)
         assert info.url == "http://localhost:13002"
@@ -1497,7 +1460,7 @@ class TestDockerRuntimePreviewUrl:
     @pytest.mark.asyncio
     async def test_no_port_free_in_the_container_raises(self, runtime):
         self._serve(
-            runtime, _Forwarders(listening={13000: 3000, 13001: None, 13002: 4000})
+            runtime, Forwarders(listening={13000: 3000, 13001: None, 13002: 4000})
         )
         with pytest.raises(RuntimeError, match="No free proxy ports"):
             await runtime.get_preview_url(8080)
@@ -1508,7 +1471,7 @@ class TestDockerRuntimePreviewUrl:
         """Two setups race to one free port and the other's forwarder binds it:
         the port listens, but not for this target, so the setup frees its
         reservation and takes the next free port, leaving the winner alone."""
-        forwarders = self._serve(runtime, _Forwarders(stolen={13000: 3000}))
+        forwarders = self._serve(runtime, Forwarders(stolen={13000: 3000}))
         info = await runtime.get_preview_url(8080)
         assert info.url == "http://localhost:13001"
         assert forwarders.started == [(13000, 8080), (13001, 8080)]
@@ -1520,7 +1483,7 @@ class TestDockerRuntimePreviewUrl:
     @pytest.mark.asyncio
     async def test_losing_every_picked_port_gives_up_after_three(self, runtime):
         forwarders = self._serve(
-            runtime, _Forwarders(stolen={13000: 3000, 13001: 3001, 13002: 3002})
+            runtime, Forwarders(stolen={13000: 3000, 13001: 3001, 13002: 3002})
         )
         with pytest.raises(SandboxTransientError, match="taken by another forwarder") as caught:
             await runtime.get_preview_url(8080)
@@ -1533,7 +1496,7 @@ class TestDockerRuntimePreviewUrl:
     @pytest.mark.asyncio
     async def test_a_forwarder_that_never_listens_releases_its_port(self, runtime):
         """A forwarder that never listens raises and frees its reservation."""
-        self._serve(runtime, _Forwarders(never_listens=True))
+        self._serve(runtime, Forwarders(never_listens=True))
         with pytest.raises(RuntimeError, match="did not start listening"):
             await runtime._allocate_proxy_port(8080)
         assert 8080 not in runtime._port_map
@@ -1541,7 +1504,7 @@ class TestDockerRuntimePreviewUrl:
 
     @pytest.mark.asyncio
     async def test_an_unreadable_container_raises_before_reserving(self, runtime):
-        runtime._container.exec = AsyncMock(return_value=_make_exec_mock("12345\n"))
+        runtime._container.exec = AsyncMock(return_value=make_exec_mock("12345\n"))
         with pytest.raises(RuntimeError, match="Could not read the preview forwarders"):
             await runtime._allocate_proxy_port(8080)
         assert runtime._port_map == {}
@@ -1562,10 +1525,10 @@ class TestDockerRuntimePreviewUrl:
     @pytest.mark.asyncio
     async def test_allocate_proxy_port_rolls_back_on_failure(self, runtime):
         """Port reservation is rolled back if exec raises a transient error."""
-        forwarders = _Forwarders()
+        forwarders = Forwarders()
 
         async def fake_exec(*args, **kwargs):
-            if "nohup" in _exec_command(*args, **kwargs):
+            if "nohup" in exec_command(*args, **kwargs):
                 # "no such container" triggers SandboxTransientError
                 raise RuntimeError("no such container")
             return await forwarders.exec(*args, **kwargs)
@@ -1580,10 +1543,10 @@ class TestDockerRuntimePreviewUrl:
     @staticmethod
     def _hang_at_start(runtime, started):
         """Answer probes, and hang the forwarder's start until cancelled."""
-        forwarders = _Forwarders()
+        forwarders = Forwarders()
 
         async def fake_exec(*args, **kwargs):
-            if "nohup" in _exec_command(*args, **kwargs):
+            if "nohup" in exec_command(*args, **kwargs):
                 started.set()
                 await asyncio.Event().wait()
             return await forwarders.exec(*args, **kwargs)
@@ -1652,9 +1615,9 @@ class TestDockerRuntimePreviewUrl:
     ):
         """The probe runs in the workspace, where a file named like a stdlib
         module would otherwise be imported in its place."""
-        runtime._container.exec = AsyncMock(return_value=_make_exec_mock("13000 free -\n"))
+        runtime._container.exec = AsyncMock(return_value=make_exec_mock("13000 free -\n"))
         await runtime._probe_forwarders([13000])
-        probe = _exec_command(*runtime._container.exec.call_args.args,
+        probe = exec_command(*runtime._container.exec.call_args.args,
                               **runtime._container.exec.call_args.kwargs)
         (tmp_path / "re.py").write_text("raise SystemExit('shadowed by the workspace')\n")
         done = subprocess.run(
@@ -1671,7 +1634,7 @@ class TestDockerRuntimePreviewUrl:
     ):
         """A start mid-read restarted the forwarders the read saw, so a
         listener it found for the target is not taken."""
-        forwarders = _Forwarders(listening={13000: 8080})
+        forwarders = Forwarders(listening={13000: 8080})
 
         async def fake_exec(*args, **kwargs):
             if not forwarders.commands:
@@ -1689,11 +1652,11 @@ class TestDockerRuntimePreviewUrl:
     @pytest.mark.asyncio
     async def test_a_start_during_the_check_fails_the_setup(self, runtime, container):
         """A forwarder checked across a start served the container before it."""
-        forwarders = _Forwarders()
+        forwarders = Forwarders()
         launched_before_restart: list[tuple[int, int]] = []
 
         async def fake_exec(*args, **kwargs):
-            cmd = _exec_command(*args, **kwargs)
+            cmd = exec_command(*args, **kwargs)
             words = shlex.split(cmd)
             # The probe's flag sits after its script; the script itself names
             # "--wait" too, so the whole command would match the first probe.
@@ -1719,7 +1682,7 @@ class TestDockerRuntimePreviewUrl:
         runtime._port_pending[8080] = pending
         waiter = asyncio.create_task(runtime._allocate_proxy_port(8080))
         await asyncio.sleep(0)
-        forwarders = self._serve(runtime, _Forwarders(listening={13000: 3000}))
+        forwarders = self._serve(runtime, Forwarders(listening={13000: 3000}))
         container.show = AsyncMock(return_value={"NetworkSettings": {"Ports": {}}})
         pending.set_result(13000)
         await runtime.start()
@@ -1748,7 +1711,7 @@ class TestDockerRuntimePreviewUrl:
         """Another worker's forwarder for this target, not yet listening, is
         waited for and taken, rather than a second one started beside it."""
         forwarders = self._serve(
-            runtime, _Forwarders(starting={13001: 8080}, comes_up={13001})
+            runtime, Forwarders(starting={13001: 8080}, comes_up={13001})
         )
         assert await runtime._allocate_proxy_port(8080) == 13001
         assert forwarders.started == []
@@ -1760,7 +1723,7 @@ class TestDockerRuntimePreviewUrl:
     ):
         """A second forwarder beside one still starting would hold its own port
         once the first listens, so the setup fails as transient instead."""
-        forwarders = self._serve(runtime, _Forwarders(starting={13001: 8080}))
+        forwarders = self._serve(runtime, Forwarders(starting={13001: 8080}))
         with pytest.raises(SandboxTransientError, match="still starting") as caught:
             await runtime._allocate_proxy_port(8080)
         assert forwarders.started == []
@@ -1785,7 +1748,7 @@ class TestDockerRuntimePreviewUrl:
     async def test_a_second_ask_waits_for_the_first_setups_verdict(self, runtime):
         """A second ask for a target mid-setup is not handed the reservation,
         which is not yet a port that serves: it gets the setup's failure."""
-        forwarders = self._serve(runtime, _Forwarders(never_listens=True))
+        forwarders = self._serve(runtime, Forwarders(never_listens=True))
         first, second = await asyncio.gather(
             runtime._allocate_proxy_port(8080),
             runtime._allocate_proxy_port(8080),
@@ -1846,7 +1809,7 @@ class TestDockerRuntimePreviewUrl:
     async def test_a_failure_no_one_waited_for_logs_nothing(self, runtime):
         import gc
 
-        self._serve(runtime, _Forwarders(never_listens=True))
+        self._serve(runtime, Forwarders(never_listens=True))
         seen: list[dict] = []
         loop = asyncio.get_running_loop()
         loop.set_exception_handler(lambda _loop, context: seen.append(context))
@@ -1873,7 +1836,7 @@ class TestDockerRuntimePreviewUrl:
 class TestDockerRuntimeSessions:
     @pytest.fixture
     def container(self):
-        return _make_mock_container()
+        return make_mock_container()
 
     @pytest.fixture
     def runtime(self, container):
@@ -1886,7 +1849,7 @@ class TestDockerRuntimeSessions:
     @pytest.mark.asyncio
     async def test_create_session(self, runtime):
         """create_session creates the session directory in one exec."""
-        runtime._container.exec = AsyncMock(return_value=_make_exec_mock(exit_code=0))
+        runtime._container.exec = AsyncMock(return_value=make_exec_mock(exit_code=0))
         await runtime.create_session("preview-8080")
         assert runtime._container.exec.call_count == 1
 
@@ -1894,7 +1857,7 @@ class TestDockerRuntimeSessions:
     async def test_create_session_already_exists(self, runtime):
         """create_session raises when session dir already exists."""
         runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(exit_code=3)  # dir exists
+            return_value=make_exec_mock(exit_code=3)  # dir exists
         )
         with pytest.raises(RuntimeError, match="Session already exists"):
             await runtime.create_session("preview-8080")
@@ -1903,7 +1866,7 @@ class TestDockerRuntimeSessions:
     async def test_create_session_that_fails_raises(self, runtime):
         """A launch into a directory that was never made would fail later and
         less clearly."""
-        runtime._container.exec = AsyncMock(return_value=_make_exec_mock(exit_code=1))
+        runtime._container.exec = AsyncMock(return_value=make_exec_mock(exit_code=1))
         with pytest.raises(RuntimeError, match="Could not create session"):
             await runtime.create_session("preview-8080")
 
@@ -1917,7 +1880,7 @@ class TestDockerRuntimeSessions:
     async def test_session_execute_async(self, runtime):
         """session_execute starts the command in the background and returns its id."""
         runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="99999\n")
+            return_value=make_exec_mock(output="99999\n")
         )
         cmd_id = await runtime.session_execute("preview-8080", "python -m http.server 8080")
         assert cmd_id  # non-empty
@@ -1931,10 +1894,10 @@ class TestDockerRuntimeSessions:
     @pytest.mark.asyncio
     async def test_session_command_logs_finished(self, runtime):
         """session_command_logs returns exit code when process finished."""
-        # Single exec returns stdout, stderr, exit code separated by null bytes
+        # Single exec returns exit code, stdout, stderr separated by null bytes
         runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(
-                output="output data\n\x00error data\n\x000\n", exit_code=0
+            return_value=make_exec_mock(
+                output="0\x00output data\n\x00error data\n", exit_code=0
             ),
         )
         result = await runtime.session_command_logs("preview-8080", "abc12345")
@@ -1948,7 +1911,7 @@ class TestDockerRuntimeSessions:
         """session_command_logs returns None exit_code when process still running."""
         # Exit file doesn't exist yet, so the exit segment is empty
         runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="\x00\x00", exit_code=0),
+            return_value=make_exec_mock(output="\x00\x00", exit_code=0),
         )
         result = await runtime.session_command_logs("preview-8080", "abc12345")
         assert result.exit_code is None
@@ -1962,14 +1925,14 @@ class TestDockerRuntimeSessions:
     @pytest.mark.asyncio
     async def test_delete_missing_session_raises_not_found(self, runtime):
         """A stop tells "no such command" from a failed delete by this."""
-        runtime._container.exec = AsyncMock(return_value=_make_exec_mock(exit_code=3))
+        runtime._container.exec = AsyncMock(return_value=make_exec_mock(exit_code=3))
         with pytest.raises(FileNotFoundError):
             await runtime.delete_session("bg-0123456789ab")
 
     @pytest.mark.asyncio
     async def test_delete_that_did_not_finish_raises(self, runtime):
         """exec reports a timeout as -1, and the command may still be running."""
-        runtime._container.exec = AsyncMock(return_value=_make_exec_mock(exit_code=-1))
+        runtime._container.exec = AsyncMock(return_value=make_exec_mock(exit_code=-1))
         with pytest.raises(RuntimeError, match="Could not delete session"):
             await runtime.delete_session("bg-0123456789ab")
 
@@ -2088,7 +2051,7 @@ class TestDockerSessionsAcrossRestartsAndPidReuse:
             (session / "c0ffee00.pid").write_text(f"{pid} {start}\n")
 
         runtime = DockerRuntime(
-            _make_mock_container(), runtime_id="docker-test", working_dir="/home/workspace"
+            make_mock_container(), runtime_id="docker-test", working_dir="/home/workspace"
         )
         runtime.exec = local_exec
         victim = subprocess.Popen(["sleep", "30"], start_new_session=True)
@@ -2197,7 +2160,7 @@ class TestDockerProviderPreviewConfig:
         config = DockerConfig()
         provider = DockerProvider(config, working_dir="/home/workspace")
 
-        mock_container = _make_mock_container()
+        mock_container = make_mock_container()
         mock_container.show.side_effect = RuntimeError("inspect unavailable")
         mock_client = MagicMock()
         mock_client.containers = MagicMock()
@@ -2215,15 +2178,15 @@ class TestDockerProviderPreviewConfig:
     @pytest.mark.asyncio
     async def test_a_host_without_fuse_runs_the_sandbox_without_the_mount(self):
         provider = DockerProvider(DockerConfig(), working_dir="/home/workspace")
-        refused = _make_mock_container()
+        refused = make_mock_container()
         refused.start.side_effect = RuntimeError(
             'error gathering device information while adding custom device "/dev/fuse"'
         )
-        started = _make_mock_container()
-        sent: list[set[str]] = []
+        started = make_mock_container()
+        sent: list[dict] = []
 
         async def create(*, config, name):
-            sent.append(set(config["HostConfig"]))
+            sent.append(dict(config["HostConfig"]))
             return refused if len(sent) == 1 else started
 
         mock_client = MagicMock()
@@ -2233,9 +2196,13 @@ class TestDockerProviderPreviewConfig:
 
         await provider.create()
 
-        fuse = {"Devices", "CapAdd", "SecurityOpt"}
-        assert fuse <= sent[0]
-        assert not fuse & sent[1]
+        fuse = {"Devices", "CapAdd"}
+        assert fuse <= set(sent[0])
+        assert not fuse & set(sent[1])
+        assert sent[0]["SecurityOpt"] == ["no-new-privileges:true", "apparmor=unconfined"]
+        # Unconfined only for the mount; the rest holds without it.
+        assert sent[1]["SecurityOpt"] == ["no-new-privileges:true"]
+        assert sent[1]["PidsLimit"] == sent[0]["PidsLimit"] > 0
         refused.delete.assert_awaited_once_with(force=True)
         started.start.assert_awaited_once()
 
@@ -2245,7 +2212,7 @@ class TestDockerProviderPreviewConfig:
         config = DockerConfig(preview_proxy_ports="13000-13002")
         provider = DockerProvider(config, working_dir="/home/workspace")
 
-        mock_container = _make_mock_container()
+        mock_container = make_mock_container()
         mock_client = MagicMock()
         mock_client.containers = MagicMock()
         mock_client.containers.create = AsyncMock(return_value=mock_container)
@@ -2261,10 +2228,13 @@ class TestDockerProviderPreviewConfig:
 
         assert "PortBindings" in host_config
         assert "13000/tcp" in host_config["PortBindings"]
-        # Verify dynamic host ports (empty string = Docker picks)
-        assert host_config["PortBindings"]["13000/tcp"] == [{"HostPort": ""}]
-        assert host_config["PortBindings"]["13001/tcp"] == [{"HostPort": ""}]
-        assert host_config["PortBindings"]["13002/tcp"] == [{"HostPort": ""}]
+        # Dynamic host ports (empty string = Docker picks), on loopback only,
+        # so neither the machine's network nor a container through the
+        # host's gateway reaches a sandbox's dev server.
+        loopback = [{"HostIp": "127.0.0.1", "HostPort": ""}]
+        assert host_config["PortBindings"]["13000/tcp"] == loopback
+        assert host_config["PortBindings"]["13001/tcp"] == loopback
+        assert host_config["PortBindings"]["13002/tcp"] == loopback
 
         assert "ExposedPorts" in container_config
         assert "13000/tcp" in container_config["ExposedPorts"]
@@ -2275,7 +2245,7 @@ class TestDockerProviderPreviewConfig:
         config = DockerConfig()
         provider = DockerProvider(config, working_dir="/home/workspace")
 
-        mock_container = _make_mock_container()
+        mock_container = make_mock_container()
         mock_client = MagicMock()
         mock_client.containers = MagicMock()
         mock_client.containers.create = AsyncMock(return_value=mock_container)
@@ -2295,7 +2265,7 @@ class TestDockerProviderPreviewConfig:
         config = DockerConfig(preview_proxy_ports="13000-13002")
         provider = DockerProvider(config, working_dir="/home/workspace")
 
-        mock_container = _make_mock_container()
+        mock_container = make_mock_container()
         mock_client = MagicMock()
         mock_client.containers = MagicMock()
         mock_client.containers.create = AsyncMock(return_value=mock_container)
@@ -2312,7 +2282,7 @@ class TestDockerProviderPreviewConfig:
         config = DockerConfig(preview_base_url="http://10.0.0.1")
         provider = DockerProvider(config, working_dir="/home/workspace")
 
-        mock_container = _make_mock_container()
+        mock_container = make_mock_container()
         mock_client = MagicMock()
         mock_client.containers = MagicMock()
         mock_client.containers.create = AsyncMock(return_value=mock_container)
@@ -2329,7 +2299,7 @@ class TestDockerProviderPreviewConfig:
         config = DockerConfig(preview_proxy_ports="13000-13004")
         provider = DockerProvider(config, working_dir="/home/workspace")
 
-        mock_container = _make_mock_container()
+        mock_container = make_mock_container()
         mock_client = MagicMock()
         mock_client.containers = MagicMock()
         mock_client.containers.get = AsyncMock(return_value=mock_container)
@@ -2345,7 +2315,7 @@ class TestDockerProviderPreviewConfig:
         config = DockerConfig(preview_proxy_ports="13000-13001")
         provider = DockerProvider(config, working_dir="/home/workspace")
 
-        mock_container = _make_mock_container()
+        mock_container = make_mock_container()
         # After start, show() returns port mappings with dynamic host ports
         mock_container.show = AsyncMock(return_value={
             "State": {"Status": "running"},
@@ -2369,7 +2339,7 @@ class TestDockerProviderPreviewConfig:
     @pytest.mark.asyncio
     async def test_preview_url_uses_dynamic_host_port(self):
         """Preview URL uses the host port, not the container port."""
-        container = _make_mock_container()
+        container = make_mock_container()
         runtime = DockerRuntime(
             container,
             runtime_id="docker-test",
@@ -2377,7 +2347,7 @@ class TestDockerProviderPreviewConfig:
             proxy_ports=[13000, 13001],
             host_port_map={13000: 49152, 13001: 49153},
         )
-        runtime._container.exec = AsyncMock(side_effect=_Forwarders().exec)
+        runtime._container.exec = AsyncMock(side_effect=Forwarders().exec)
         info = await runtime.get_preview_url(8080)
         assert info.url == "http://localhost:49152"
 
@@ -2387,7 +2357,7 @@ class TestDockerProviderPreviewConfig:
         config = DockerConfig(preview_proxy_ports="13000-13001")
         provider = DockerProvider(config, working_dir="/home/workspace")
 
-        mock_container = _make_mock_container()
+        mock_container = make_mock_container()
         mock_container.show = AsyncMock(return_value={
             "State": {"Status": "running"},
             "Mounts": [],
@@ -2424,7 +2394,7 @@ def _make_tier_client(
     That echo is what the elevated-tier check reads, so overriding it is how a
     daemon that drops a limit is simulated.
     """
-    container = _make_mock_container()
+    container = make_mock_container()
     client = MagicMock()
     client.images = MagicMock()
     client.images.inspect = AsyncMock()
@@ -2823,3 +2793,135 @@ class TestReconnectResourceRepair:
         with pytest.raises(RuntimeError):
             await provider.prepare_reconnect(SimpleNamespace(_container=container, id="existing"), tier="max")
         container.delete.assert_not_awaited()
+
+
+class TestAnExecThatReturnsEarlyEndsItsCommand:
+    """A call that returns before its command ended (cut at the cap, timed
+    out, cancelled) ends the command's whole process group first."""
+
+    PID = 4242
+
+    @staticmethod
+    def _message(stream: int, data: bytes) -> MagicMock:
+        msg = MagicMock()
+        msg.stream = stream
+        msg.data = data
+        return msg
+
+    def _runtime(self, chunks: list[bytes], *, hangs: bool, running: bool):
+        """A container whose first exec writes the pid line and *chunks*,
+        then ends or hangs; any later exec is a kill, recorded in ``kills``."""
+        container = make_mock_container()
+        kills: list[str] = []
+        messages = [self._message(2, f"{PID_MARK} {self.PID}\n".encode())]
+        messages += [self._message(1, c) for c in chunks]
+
+        async def read_out():
+            if messages:
+                return messages.pop(0)
+            if hangs:
+                await asyncio.Event().wait()
+            return None
+
+        main = make_exec_mock()
+        main.start.return_value.__aenter__.return_value.read_out = AsyncMock(side_effect=read_out)
+        main.inspect = AsyncMock(return_value={"Running": running, "ExitCode": 0})
+        calls = []
+
+        async def exec_(**kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                return main
+            kills.append(kwargs["cmd"][-1])
+            return make_exec_mock()
+
+        container.exec = AsyncMock(side_effect=exec_)
+        runtime = DockerRuntime(container, runtime_id="docker-x", working_dir="/home/workspace")
+        return runtime, kills
+
+    @pytest.mark.asyncio
+    async def test_the_cap_ends_the_group_once(self):
+        runtime, kills = self._runtime([b"x" * 100], hangs=True, running=True)
+        result = await runtime._exec("yes", 5, cap=10)
+        assert result.stdout_truncated
+        assert result.stdout.startswith("x" * 10)
+        assert PID_MARK not in result.stdout
+        assert kills == [f"kill -KILL -- -{self.PID}"]
+
+    @pytest.mark.asyncio
+    async def test_a_timeout_ends_the_group_once(self):
+        runtime, kills = self._runtime([b"partial"], hangs=True, running=True)
+        result = await runtime.exec("sleep 99", timeout=0.1)
+        assert (result.exit_code, result.stderr) == (-1, "timeout")
+        assert kills == [f"kill -KILL -- -{self.PID}"]
+
+    @pytest.mark.asyncio
+    async def test_a_cancelled_call_ends_the_group_once(self):
+        runtime, kills = self._runtime([b"partial"], hangs=True, running=True)
+        task = asyncio.ensure_future(runtime.exec("sleep 99", timeout=30))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert kills == [f"kill -KILL -- -{self.PID}"]
+
+    @pytest.mark.asyncio
+    async def test_a_command_that_ended_is_not_killed(self):
+        runtime, kills = self._runtime([b"done\n"], hangs=False, running=False)
+        result = await runtime.exec("echo done")
+        assert (result.stdout, result.exit_code) == ("done\n", 0)
+        assert kills == []
+
+    @pytest.mark.asyncio
+    async def test_a_kill_that_fails_changes_nothing_the_caller_sees(self):
+        runtime, kills = self._runtime([b"partial"], hangs=True, running=True)
+        first = runtime._container.exec.side_effect
+
+        async def failing(**kwargs):
+            if kwargs["cmd"][-1].startswith("kill"):
+                raise aiohttp.ClientError("daemon gone")
+            return await first(**kwargs)
+
+        runtime._container.exec.side_effect = failing
+        result = await runtime.exec("sleep 99", timeout=0.1)
+        assert result.stderr == "timeout"
+
+
+class TestPublishAddressWarning:
+    """Previews published on loopback reach no other machine; a server that
+    serves other machines is told which setting changes that."""
+
+    @staticmethod
+    def _warnings(config: DockerConfig, monkeypatch, *, many_users: bool) -> list[dict]:
+        from structlog.testing import capture_logs
+
+        monkeypatch.setattr(docker_provider, "multi_user", lambda: many_users)
+        monkeypatch.setattr(docker_provider, "_LOOPBACK_PREVIEWS_TOLD", set())
+        with capture_logs() as logs:
+            DockerProvider(config, working_dir="/home/workspace")
+            # A provider is built for every sandbox: the second says nothing.
+            DockerProvider(config, working_dir="/home/workspace")
+        return [e for e in logs if e["log_level"] == "warning"]
+
+    def test_a_multi_user_server_on_loopback_is_told(self, monkeypatch):
+        warned = self._warnings(DockerConfig(), monkeypatch, many_users=True)
+        assert len(warned) == 1
+        assert "docker.publish_address" in warned[0]["event"]
+
+    def test_a_preview_url_on_another_host_is_told(self, monkeypatch):
+        config = DockerConfig(preview_base_url="https://previews.example.com")
+        warned = self._warnings(config, monkeypatch, many_users=False)
+        assert len(warned) == 1
+        assert "docker.publish_address" in warned[0]["event"]
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            DockerConfig(),
+            DockerConfig(preview_base_url="http://localhost:8000"),
+            DockerConfig(publish_address="0.0.0.0", preview_base_url="https://p.example.com"),
+        ],
+        ids=["plain local", "loopback url", "published for others"],
+    )
+    def test_a_plain_local_setup_is_not(self, config, monkeypatch):
+        assert self._warnings(config, monkeypatch, many_users=False) == []

@@ -6,7 +6,10 @@ supported:
 * **tar mode** (default) -- files are transferred via the Docker
   ``put_archive`` / ``get_archive`` API.
 * **bind-mount mode** (``dev_mode=True``) -- a host directory is mounted
-  into the container so the host filesystem can be used directly.
+  into the container so the host filesystem can be used directly. Each
+  container gets a folder of its own under ``host_work_dir``, and the server
+  never follows a link the sandbox made out of it. Only an open-source server
+  runs it: a sandbox shares that folder with the server's own host.
 """
 
 from __future__ import annotations
@@ -22,15 +25,36 @@ import uuid
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 import structlog
 
+from src.config.settings import multi_user
+
 from harness.config.core import DockerConfig, PlatformSecretDefinition
 from harness.core.sandbox._defaults import sandbox_thread_env
+from harness.core.sandbox.providers._docker_host_files import (
+    _host_open,
+    _host_write,
+    make_work_folder,
+)
 from harness.core.sandbox.providers._docker_image import ensure_image
+from harness.core.sandbox.providers._docker_network import (
+    _ensure_sandbox_network,
+    _is_loopback,
+    _port_maps,
+    _server_gateway,
+)
 from harness.core.sandbox.providers._docker_stream import open_docker_stream
 from harness.core.sandbox.providers._exec_sessions import ExecSessionRuntime
+from harness.core.sandbox.providers._output_cap import CappedOutput, whole_lines
+from harness.core.sandbox.providers._streams import (
+    PidLine,
+    group_kill_command,
+    pid_marked,
+    stream_pid_file,
+)
 from harness.core.sandbox.providers._tiers import (
     TierSizing,
     applied_cpus,
@@ -40,6 +64,7 @@ from harness.core.sandbox.providers._tiers import (
 from harness.core.sandbox.runtime import (
     ExecResult,
     PreviewInfo,
+    READ_OUTPUT_CAP,
     RuntimeState,
     SandboxProvider,
     SandboxGoneError,
@@ -77,6 +102,11 @@ _CLIENT_SOCK_READ_S = 300
 # period plus this; a forced delete removes the container's files first.
 _STOP_MARGIN_S = 30
 _DELETE_TIMEOUT_S = 120
+# How long ending an exec's process group may take once the call is over.
+_END_GROUP_WAIT_S = 10
+# The settings the loopback-preview warning was already logged for: a provider
+# is built for every sandbox, and the warning is the process's, not each one's.
+_LOOPBACK_PREVIEWS_TOLD: set[tuple[str, str | None]] = set()
 
 # Preview forwarders live in the container, so the container, not a worker's
 # memory, says which proxy port forwards which target: every worker may set
@@ -219,8 +249,20 @@ _FUSE_HOST_CONFIG: dict[str, Any] = {
         }
     ],
     "CapAdd": ["SYS_ADMIN", "SYS_PTRACE"],
-    "SecurityOpt": ["apparmor=unconfined"],
 }
+_FUSE_SECURITY_OPT = ["apparmor=unconfined"]
+# Every container, with or without the mount: nothing in it gains privileges
+# through a setuid or file-capability binary. The product's root work, its own
+# mounts included, runs as root execs and needs none; the image's setuid
+# ``fusermount3`` does, so a FUSE mount the user's own code makes fails here.
+# A fork bomb ends at its own process count rather than the host's; threads
+# count too, which a browser has hundreds of.
+_SECURITY_OPT = ["no-new-privileges:true"]
+_PIDS_LIMIT = 4096
+
+
+class DockerDevModeNotAllowed(ValueError):
+    """``dev_mode`` asked of a server that holds more than one user's data."""
 
 
 async def _remove_quietly(container: Any, name: str) -> None:
@@ -255,19 +297,10 @@ def _gone_if_removed(sandbox_id: str) -> Iterator[None]:
         raise
 
 
-def _published_ports(info: dict[str, Any], proxy_ports: list[int]) -> dict[int, int]:
-    """The host ports Docker picked for *proxy_ports*, from an inspect; none while stopped."""
-    bindings = info.get("NetworkSettings", {}).get("Ports") or {}
-    published: dict[int, int] = {}
-    for port in proxy_ports:
-        bound = bindings.get(f"{port}/tcp") or []
-        if bound and bound[0].get("HostPort"):
-            published[port] = int(bound[0]["HostPort"])
-    return published
-
-
 class DockerRuntime(ExecSessionRuntime):
     """Runtime that wraps a single Docker container."""
+
+    read_output_cap = READ_OUTPUT_CAP
 
     def __init__(
         self,
@@ -280,6 +313,8 @@ class DockerRuntime(ExecSessionRuntime):
         proxy_ports: list[int] | None = None,
         host_port_map: dict[int, int] | None = None,
         preview_base_url: str | None = None,
+        server_address: str | None = None,
+        server_port_map: dict[int, int] | None = None,
     ) -> None:
         self._container = container
         self._id = runtime_id
@@ -290,6 +325,11 @@ class DockerRuntime(ExecSessionRuntime):
         self._proxy_ports: list[int] = proxy_ports or []
         # container port → host port (for dynamic port publishing)
         self._host_port_map: dict[int, int] = host_port_map or {}
+        # The second binding the server dials, on the bridge gateway it
+        # reaches the host by (``_server_gateway``); empty where there is none,
+        # or the container was made before it.
+        self._server_address = server_address
+        self._server_port_map: dict[int, int] = server_port_map or {}
         self._port_map: dict[int, int] = {}  # agent port → container proxy port
         self._forwarder_pids: dict[int, str] = {}  # container proxy port → socat PID
         # agent port → its setup in flight, so a second ask for the target
@@ -326,7 +366,9 @@ class DockerRuntime(ExecSessionRuntime):
         # A start picks new dynamic host ports, and a runtime made while the
         # container was stopped read none. Its forwarders died with the stop too.
         info = await self._container.show()
-        self._host_port_map = _published_ports(info, self._proxy_ports)
+        self._host_port_map, self._server_port_map = _port_maps(
+            info, self._proxy_ports, self._server_address
+        )
         self._port_map.clear()
         self._forwarder_pids.clear()
         self._port_pending.clear()
@@ -370,6 +412,9 @@ class DockerRuntime(ExecSessionRuntime):
     ) -> ExecResult:
         return await self._exec(command, timeout, user="root", env=env)
 
+    async def exec_read(self, command: str, timeout: int = 60) -> ExecResult:
+        return await self._exec(command, timeout, cap=READ_OUTPUT_CAP)
+
     async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
         # Docker never stops on idle, so there is nothing to keep awake.
         return await open_docker_stream(self, command)
@@ -381,33 +426,52 @@ class DockerRuntime(ExecSessionRuntime):
         user: str = "",
         env: dict[str, str] | None = None,
         workdir: str | None = None,
+        cap: int | None = None,
+        group: bool = True,
     ) -> ExecResult:
+        # The command runs as a process group of its own, named on stderr and
+        # in a file, so that a call which returns before it ended (cut at the
+        # cap, timed out, cancelled) can end the whole group.
+        pid_file = stream_pid_file()
+        pid_line = PidLine()
+        running = False
         cut = asyncio.timeout(timeout)
         try:
             exec_obj = await self._container.exec(
-                cmd=["bash", "-c", command],
+                cmd=["bash", "-c", pid_marked(command, pid_file) if group else command],
                 workdir=workdir or self._working_dir,
                 user=user,
                 environment=env,
             )
-            # Read all output from the multiplexed stream
-            stdout_parts: list[str] = []
+            # Both streams, in the order written, up to the cap. Past it the
+            # stream is closed and its command ended: the rest is never read.
+            output = CappedOutput() if cap is None else CappedOutput(cap)
 
             async with cut:
                 async with exec_obj.start() as stream:
+                    running = group
                     while True:
                         msg = await stream.read_out()
                         if msg is None:
+                            if group:
+                                output.add(pid_line.flush())
                             break
-                        stdout_parts.append(msg.data.decode("utf-8", errors="replace"))
+                        data = msg.data
+                        if group and msg.stream == 2 and not pid_line.done:
+                            data = pid_line.feed(data)
+                        if output.add(data):
+                            break
 
-            combined = "".join(stdout_parts)
-
-            # Get exit code
             inspect = await exec_obj.inspect()
-            exit_code = inspect.get("ExitCode", -1)
+            running = bool(inspect.get("Running")) and group
+            exit_code = -1 if inspect.get("Running") else inspect.get("ExitCode", -1)
 
-            return ExecResult(stdout=combined, stderr="", exit_code=exit_code)
+            return ExecResult(
+                stdout=output.text(),
+                stderr="",
+                exit_code=exit_code,
+                stdout_truncated=output.over,
+            )
         except Exception as e:
             if isinstance(e, TimeoutError) and cut.expired():
                 # The command ran to its own limit.
@@ -420,12 +484,47 @@ class DockerRuntime(ExecSessionRuntime):
             if isinstance(e, (aiohttp.ClientError, OSError, TimeoutError)):
                 raise
             return ExecResult(stdout="", stderr=str(e), exit_code=-1)
+        finally:
+            if running:
+                await self._end_group(user, pid_line.pid, pid_file)
+
+    async def _end_group(self, user: str, pid: int | None, pid_file: str) -> None:
+        """Kill the process group of an exec the caller stopped waiting for,
+        within ``_END_GROUP_WAIT_S`` and whether or not the caller is
+        cancelled meanwhile. A kill that fails is logged, not raised: the
+        caller's result or error is the one that counts."""
+
+        async def kill() -> None:
+            try:
+                async with asyncio.timeout(_END_GROUP_WAIT_S):
+                    result = await self._exec(
+                        group_kill_command("KILL", pid, pid_file),
+                        _END_GROUP_WAIT_S,
+                        user=user,
+                        workdir="/",
+                        group=False,
+                    )
+                # Kill's own 1 is a group already gone.
+                if result.exit_code < 0:
+                    logger.warning(
+                        "Could not kill a Docker exec",
+                        sandbox_id=self._id,
+                        error=result.stderr or "the kill exec did not run",
+                    )
+            except Exception as exc:  # noqa: BLE001 - the caller's outcome stands
+                logger.warning(
+                    "Could not kill a Docker exec",
+                    sandbox_id=self._id,
+                    error=str(exc) or type(exc).__name__,
+                )
+
+        await asyncio.shield(asyncio.ensure_future(kill()))
 
     # -- File I/O --
 
     async def upload_file(self, content: bytes, dest_path: str) -> None:
         if self._dev_mode and self._host_work_dir:
-            self._host_write(dest_path, content)
+            _host_write(self._host_work_dir, self._working_dir, dest_path, content)
         else:
             await self._tar_upload(dest_path, content)
 
@@ -433,7 +532,7 @@ class DockerRuntime(ExecSessionRuntime):
         if self._dev_mode and self._host_work_dir:
             for source, dest in files:
                 data = _read_source(source)
-                self._host_write(dest, data)
+                _host_write(self._host_work_dir, self._working_dir, dest, data)
             return
 
         # Tar mode: batch all files into a single tar + one put_archive call.
@@ -460,18 +559,13 @@ class DockerRuntime(ExecSessionRuntime):
         uid, gid = await self._owner_ids()
         await self._container.put_archive("/", _upload_tar(prepared, uid, gid))
 
-    async def download_file(self, path: str) -> bytes:
-        if self._dev_mode and self._host_work_dir:
-            return self._host_read(path)
-        return await self._exec_download(path)
-
     async def download_file_stream(self, path: str) -> AsyncIterator[bytes]:
         if not (self._dev_mode and self._host_work_dir):
             async for chunk in super().download_file_stream(path):
                 yield chunk
             return
-        host_path = self._host_resolve(path)
-        with open(host_path, "rb") as f:
+        fd = _host_open(self._host_work_dir, self._working_dir, path, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as f:
             while chunk := await asyncio.to_thread(f.read, STREAM_CHUNK_BYTES):
                 yield chunk
 
@@ -482,10 +576,16 @@ class DockerRuntime(ExecSessionRuntime):
             f"ls -1 {shlex.quote(resolved)} 2>/dev/null",
             timeout=15,
         )
+        # Names past the output cap are cut off, the exit code with them: the
+        # whole names stand, as an SSH listing stops at its most entries.
+        cut = result.stdout_truncated
+        listed = (whole_lines(result.stdout) if cut else result.stdout).strip()
         entries: list[dict[str, Any]] = []
-        if result.exit_code != 0 or not result.stdout.strip():
+        if (result.exit_code != 0 and not cut) or not listed:
             return entries
-        for line in result.stdout.strip().split("\n"):
+        if cut:
+            logger.warning("Docker directory listing cut short", sandbox_id=self._id)
+        for line in listed.split("\n"):
             if "\t" in line:
                 name, ftype = line.split("\t", 1)
                 entries.append({"name": name, "is_dir": ftype == "d"})
@@ -736,11 +836,17 @@ class DockerRuntime(ExecSessionRuntime):
         return PreviewInfo(url=f"{base}:{host_port}", token="")
 
     async def get_preview_link(self, port: int) -> PreviewInfo:
+        # Server-side, for health checks (may differ from the browser's URL):
+        # the port's gateway binding where it has one, else its host port at
+        # whatever reaches the host from here.
         proxy_port = await self._allocate_proxy_port(port)
-        host_port = self._host_port_for(proxy_port)
-        # Server-side: resolve host for health checks (may differ from browser URL)
-        base = (self._preview_base_url or await self._resolve_server_side_host()).rstrip("/")
-        return PreviewInfo(url=f"{base}:{host_port}", token="")
+        if self._preview_base_url is None and proxy_port in self._server_port_map:
+            base = f"http://{self._server_address}"
+            host_port = self._server_port_map[proxy_port]
+        else:
+            base = self._preview_base_url or await self._resolve_server_side_host()
+            host_port = self._host_port_for(proxy_port)
+        return PreviewInfo(url=f"{base.rstrip('/')}:{host_port}", token="")
 
     _server_side_host: str | None = None  # class-level cache
 
@@ -836,40 +942,8 @@ class DockerRuntime(ExecSessionRuntime):
             "/", _upload_tar([(content, dest_path)], uid, gid)
         )
 
-    async def _exec_download(self, path: str) -> bytes:
-        """Download a file via exec + base64 (avoids Docker archive API issues)."""
-        result = await self.exec(
-            f"test -f {shlex.quote(path)} && base64 {shlex.quote(path)}", timeout=60,
-        )
-        if result.exit_code != 0:
-            raise FileNotFoundError(f"File not found or unreadable: {path}")
-        return base64.b64decode(result.stdout)
-
     # -- Internal: bind-mount file I/O --
 
-    def _host_resolve(self, sandbox_path: str) -> str:
-        """Map a sandbox path to a host filesystem path."""
-        assert self._host_work_dir is not None
-        if sandbox_path.startswith(self._working_dir + "/"):
-            relative = sandbox_path[len(self._working_dir) + 1 :]
-        elif sandbox_path.startswith(self._working_dir):
-            relative = sandbox_path[len(self._working_dir) :]
-        else:
-            relative = sandbox_path.lstrip("/")
-        return os.path.join(self._host_work_dir, relative)
-
-    def _host_write(self, sandbox_path: str, content: bytes) -> None:
-        host_path = self._host_resolve(sandbox_path)
-        os.makedirs(os.path.dirname(host_path), exist_ok=True)
-        with open(host_path, "wb") as f:
-            f.write(content)
-
-    def _host_read(self, sandbox_path: str) -> bytes:
-        host_path = self._host_resolve(sandbox_path)
-        if not os.path.exists(host_path):
-            raise FileNotFoundError(f"File not found: {sandbox_path}")
-        with open(host_path, "rb") as f:
-            return f.read()
 
 
 # ---------------------------------------------------------------------------
@@ -902,12 +976,54 @@ class DockerProvider(SandboxProvider):
         # A container holds no platform Secrets, so the catalog is not needed.
         platform_secrets: Sequence[PlatformSecretDefinition] = (),
     ) -> None:
+        if config.dev_mode and multi_user():
+            # The bind mount hands every user's sandbox a folder on the
+            # server's own host, which the server reads and writes as itself.
+            raise DockerDevModeNotAllowed(
+                "docker.dev_mode runs only on an open-source server (HOST_MODE=oss)"
+            )
         self._config = config
+        self._warn_if_previews_stay_on_loopback()
         # filesystem.working_directory is the single source of truth;
         # fall back to DockerConfig.working_dir only if not provided.
         self._working_dir = working_dir or config.working_dir
         self._client: Any | None = None  # aiodocker.Docker (lazy)
         self._storage_quota_notice_shown = False
+        # ``_server_address``'s answer, once found: it holds for the process.
+        self._server_route: tuple[str | None] | None = None
+
+    def _warn_if_previews_stay_on_loopback(self) -> None:
+        """Say, once for the process, where previews published on loopback
+        will not be reached from the machines that open them."""
+        config = self._config
+        told = (config.publish_address, config.preview_base_url)
+        if told in _LOOPBACK_PREVIEWS_TOLD or not _is_loopback(config.publish_address):
+            return
+        host = urlsplit(config.preview_base_url).hostname if config.preview_base_url else None
+        if multi_user() or (host is not None and not _is_loopback(host)):
+            _LOOPBACK_PREVIEWS_TOLD.add(told)
+            logger.warning(
+                "Docker preview ports are published on loopback, so previews will not be "
+                "reachable from other machines until docker.publish_address is set",
+                publish_address=config.publish_address,
+                preview_base_url=config.preview_base_url,
+            )
+
+    async def _server_address(self, client: Any) -> str | None:
+        """The address a second binding of each preview port goes on, so this
+        server can dial it: the bridge gateway it reaches the host by, when the
+        ports are published on loopback and that does not reach them.
+
+        Never on a server holding more than one user's data: any container on
+        the host reaches a port on a gateway, another user's sandbox included,
+        so there an operator picks ``publish_address`` knowingly.
+        """
+        if self._server_route is None:
+            gateway = None
+            if _is_loopback(self._config.publish_address) and not multi_user():
+                gateway = await _server_gateway(client)
+            self._server_route = (gateway,)
+        return self._server_route[0]
 
     async def _get_client(self) -> Any:
         """Return the aiodocker client, creating it lazily."""
@@ -1039,13 +1155,19 @@ class DockerProvider(SandboxProvider):
 
         sizing = self._resolve_tier(tier)
 
+        network_mode = self._config.network_mode
+        if network_mode == "bridge":
+            network_mode = await _ensure_sandbox_network(client)
+
         # Build container config
         host_config: dict[str, Any] = {
             "Memory": sizing.memory_bytes,
             "NanoCpus": int(sizing.cpus * 1e9),
-            "NetworkMode": self._config.network_mode,
+            "NetworkMode": network_mode,
             "AutoRemove": False,  # We manage removal ourselves
             "Init": True,  # tini as PID 1 for zombie reaping
+            "PidsLimit": _PIDS_LIMIT,
+            "SecurityOpt": [*_SECURITY_OPT, *_FUSE_SECURITY_OPT],
             **_FUSE_HOST_CONFIG,
         }
         self._apply_disk_quota(host_config, sizing)
@@ -1056,20 +1178,28 @@ class DockerProvider(SandboxProvider):
         if self._config.network_mode != "none":
             host_config["ExtraHosts"] = ["host.docker.internal:host-gateway"]
 
-        # Publish proxy ports so preview URLs are reachable from the host.
+        # Publish proxy ports so preview URLs are reachable from the host, on
+        # the configured address (loopback unless set otherwise), and on the
+        # bridge gateway too when this server reaches the host only by that.
         # Use dynamic host ports (HostPort: "") so multiple containers can
         # coexist without port conflicts.
+        server_address = await self._server_address(client) if proxy_ports else None
         if proxy_ports:
+            addresses = [self._config.publish_address]
+            if server_address:
+                addresses.append(server_address)
             host_config["PortBindings"] = {
-                f"{p}/tcp": [{"HostPort": ""}] for p in proxy_ports
+                f"{p}/tcp": [{"HostIp": a, "HostPort": ""} for a in addresses]
+                for p in proxy_ports
             }
 
         binds: list[str] = list(self._config.volumes)  # extra user-defined mounts
         host_work_dir: str | None = None
 
         if self._config.dev_mode and self._config.host_work_dir:
-            host_work_dir = self._config.host_work_dir
-            os.makedirs(host_work_dir, exist_ok=True)
+            # A folder of its own: one container's files, and the links its
+            # code makes, never reach another's.
+            host_work_dir = make_work_folder(self._config.host_work_dir, runtime_id)
             binds.append(f"{host_work_dir}:{self._working_dir}")
 
         if binds:
@@ -1108,6 +1238,7 @@ class DockerProvider(SandboxProvider):
             )
             for key in _FUSE_HOST_CONFIG:
                 del host_config[key]
+            host_config["SecurityOpt"] = list(_SECURITY_OPT)
             container_obj = await self._start_new(
                 client, container_config, container_name, sizing
             )
@@ -1117,7 +1248,7 @@ class DockerProvider(SandboxProvider):
                 await self._verify_tier_applied(container_obj, info, sizing)
 
             # Read actual host port mappings (dynamic ports picked by Docker)
-            host_port_map = _published_ports(info, proxy_ports)
+            host_port_map, server_port_map = _port_maps(info, proxy_ports, server_address)
         except BaseException:
             # No runtime/provider reference exists yet, so this method is the
             # only owner capable of removing a container that started but could
@@ -1134,6 +1265,7 @@ class DockerProvider(SandboxProvider):
             cpus=sizing.cpus,
             memory_bytes=sizing.memory_bytes,
             host_port_map=host_port_map or None,
+            server_port_map=server_port_map or None,
         )
 
         runtime = DockerRuntime(
@@ -1145,6 +1277,8 @@ class DockerProvider(SandboxProvider):
             proxy_ports=proxy_ports,
             host_port_map=host_port_map,
             preview_base_url=self._config.preview_base_url,
+            server_address=server_address,
+            server_port_map=server_port_map,
         )
 
         # Install MCP npm packages if needed (mirrors Daytona snapshot behavior)
@@ -1182,18 +1316,22 @@ class DockerProvider(SandboxProvider):
         info = await container_obj.show()
         mounts = info.get("Mounts", [])
 
-        # Detect dev_mode from existing bind mounts
+        # Detect dev_mode from existing bind mounts, while the config still
+        # runs it; otherwise the container's files go through the daemon.
         dev_mode = False
         host_work_dir = None
         for mount in mounts:
-            if mount.get("Destination") == self._working_dir:
+            if self._config.dev_mode and mount.get("Destination") == self._working_dir:
                 dev_mode = True
                 host_work_dir = mount.get("Source")
                 break
 
-        # Read actual host port mappings from running container
+        # Read actual host port mappings from running container. One created
+        # before the gateway binding existed has none there, and the server
+        # dials its loopback port as before.
         proxy_ports = _parse_proxy_port_range(self._config.preview_proxy_ports)
-        host_port_map = _published_ports(info, proxy_ports)
+        server_address = await self._server_address(client) if proxy_ports else None
+        host_port_map, server_port_map = _port_maps(info, proxy_ports, server_address)
 
         return DockerRuntime(
             container_obj,
@@ -1204,6 +1342,8 @@ class DockerProvider(SandboxProvider):
             proxy_ports=proxy_ports,
             host_port_map=host_port_map,
             preview_base_url=self._config.preview_base_url,
+            server_address=server_address,
+            server_port_map=server_port_map,
         )
 
     async def prepare_reconnect(
