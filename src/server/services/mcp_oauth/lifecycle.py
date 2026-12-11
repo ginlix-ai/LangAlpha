@@ -34,8 +34,10 @@ from src.server.database.mcp_oauth import (
     ConnectionSummary,
     RefreshBundle,
     Secrets,
+    Unreadable,
     commit_refresh,
     get_connection_by_id,
+    get_refresh_bundle_by_id,
     mark_needs_reauth,
     mark_status,
     mark_status_if_generation,
@@ -43,6 +45,8 @@ from src.server.database.mcp_oauth import (
 from src.server.database.egress_grants import revoke_grants_for_connection
 from src.server.database.sql_fences import advisory_key
 from src.server.services.mcp_config import same_consented_url
+from src.server.services.mcp_oauth.resource import resource_indicator
+from src.server.services.mcp_oauth.revocation import revoke_at_server
 from src.server.services.mcp_oauth.tokens import (
     TokenExchangeError,
     TokenFailure,
@@ -344,9 +348,10 @@ async def _do_refresh(
         "refresh_token": row.refresh_token,
         "client_id": client_info.client_id,
     }
-    resource = (row.resource_metadata or {}).get("resource")
-    if resource:
-        grant["resource"] = str(resource)
+    # The resource the connect asked for, rebuilt from the same two inputs: a
+    # refresh naming another one is refused, or re-scoped, by an authorization
+    # server that bound the grant to the first.
+    grant["resource"] = resource_indicator(row.server_url, row.resource_metadata)
 
     try:
         token = await exchange_token(
@@ -424,12 +429,55 @@ async def _do_refresh(
     )
 
 
-async def disconnect_server(user_id: str, server_name: str) -> bool:
+async def settled_bundle(connection_id: str, *, conn) -> RefreshBundle | None:
+    """The full bundle as a refresh in flight leaves it.
+
+    Takes the refresh election's key for the rest of the caller's transaction:
+    a winner mid-refresh is waited out, so a rotated refresh token is what gets
+    read (and revoked), and one that starts later finds the row revoked under
+    the lock and spends nothing.
+
+    None for no row, and for one whose credentials do not decrypt under the
+    current key (written under an earlier one): they cannot be revoked
+    anywhere, so the row is marked revoked here, in the caller's transaction,
+    which drops them; they must not stop the caller dropping or replacing
+    the connection.
+    """
+    async with conn.cursor() as cur:
+        await cur.execute(
+            "SELECT pg_advisory_xact_lock(%s)",
+            (advisory_key("mcp_oauth_refresh", connection_id),),
+        )
+    bundle = await get_refresh_bundle_by_id(connection_id, conn=conn)
+    if not isinstance(bundle, Unreadable):
+        return bundle
+    logger.warning(
+        "[mcp_oauth] connection=%s server=%s issuer=%s: stored credentials do "
+        "not decrypt under the current key; marking it revoked, which drops "
+        "them, with no revocation at the vendor",
+        connection_id,
+        bundle.summary.server_name,
+        bundle.summary.as_metadata.get("issuer"),
+    )
+    await mark_status(connection_id, ConnectionStatus.REVOKED, conn=conn)
+    return None
+
+
+async def disconnect_server(
+    user_id: str, server_name: str, *, revoke_at_vendor: bool = True
+) -> bool:
     """Disconnect: revoke the connection + its grants, drop schemas, fan out.
 
     Revocation is instant — the relay checks grant/connection status per
-    request, so no sandbox convergence is needed. Vendor-side revocation lives
-    in the vendor's own connected-apps page; we only drop our copy.
+    request, so no sandbox convergence is needed. The row keeps no credential
+    past it (``mark_status``), and once that has committed the tokens are
+    revoked at the vendor too where its metadata names a revocation endpoint
+    (RFC 7009), best effort and bounded: a vendor that does not answer leaves
+    its grant to expire, and the disconnect stands either way.
+
+    ``revoke_at_vendor=False`` is for a connection the vendor has already
+    dropped, where a revocation could only reach a newer grant of the same
+    client.
     """
     from src.server.database.mcp_oauth import get_connection
     from src.server.database.mcp_tool_schemas import (
@@ -448,6 +496,7 @@ async def disconnect_server(user_id: str, server_name: str) -> bool:
     # explicit transaction() — not merely sharing a connection — is the bind.
     async with get_db_connection() as conn:
         async with conn.transaction():
+            bundle = await settled_bundle(row.connection_id, conn=conn)
             await mark_status(
                 row.connection_id, ConnectionStatus.REVOKED, conn=conn
             )
@@ -475,6 +524,10 @@ async def disconnect_server(user_id: str, server_name: str) -> bool:
         "[mcp_oauth] disconnected user=%s server=%s connection=%s",
         user_id, server_name, row.connection_id,
     )
+    if revoke_at_vendor and bundle is not None:
+        # After the commit and off the pooled connection: our copy is already
+        # gone, so nothing here can leave the row live.
+        await revoke_at_server(bundle)
     return True
 
 
