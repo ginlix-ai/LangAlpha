@@ -44,6 +44,18 @@ describe('useWorkspaceFiles', () => {
     expect(mockListFiles).toHaveBeenCalledWith('ws-1', '.', { autoStart: false, includeSystem: false });
   });
 
+  it('exposes whether the listing was cut', async () => {
+    mockListFiles.mockResolvedValue({ files: ['a.md'], truncated: true });
+    const cut = renderHookWithProviders(() => useWorkspaceFiles('ws-1'));
+    await waitFor(() => expect(cut.result.current.loading).toBe(false));
+    expect(cut.result.current.truncated).toBe(true);
+
+    mockListFiles.mockResolvedValue({ files: ['a.md'] });
+    const whole = renderHookWithProviders(() => useWorkspaceFiles('ws-2'));
+    await waitFor(() => expect(whole.result.current.loading).toBe(false));
+    expect(whole.result.current.truncated).toBe(false);
+  });
+
   it('refresh calls listWorkspaceFiles with autoStart: true', async () => {
     mockListFiles.mockResolvedValue({ files: ['file1.txt'] });
 

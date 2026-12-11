@@ -32,6 +32,7 @@ export function usePanelFiles({ isHome, workspaceId, workspaceName = null, inclu
     /** The workspace the panel lists. */
     shownWorkspaceId: shownId,
     files: shown.files,
+    truncated: shown.truncated,
     loading: shown.loading,
     error: shown.error,
     refresh: shown.refresh,

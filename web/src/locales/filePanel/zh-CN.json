@@ -265,6 +265,7 @@
   "noSearchMatches": "没有匹配的文件",
   "refNotFound": "在此工作区中找不到 {{path}}。",
   "refAmbiguous": "有多个文件与 {{path}} 匹配，请在下方选择。",
+  "listingTruncated": "仅显示前 {{count}} 个文件，此文件夹还有更多。",
   "restoreIncomplete": "仍在从此工作区的备份恢复文件。下次启动会继续重试，在此之前部分文件可能缺失。",
   "focusLine": "第 {{line}} 行",
   "focusLines": "第 {{start}}–{{end}} 行",

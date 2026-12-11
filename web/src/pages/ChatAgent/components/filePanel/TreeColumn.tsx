@@ -61,6 +61,8 @@ export interface TreeColumnProps {
   workspaceName?: string;
   /** The backup restore did not finish, so the listing may be short. */
   filesRestoreIncomplete: boolean;
+  /** Set when the listing was cut (the folder holds more files than one listing brings back): the number of files it did bring. */
+  truncatedAt: number | null;
 
   /** Under a narrow panel the column floats over the viewer instead of beside it. */
   overlay: boolean;
@@ -449,6 +451,11 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
             ))
           )}
         </div>
+        {showList && props.truncatedAt != null && props.truncatedAt > 0 && (
+          <p className="file-panel-truncated-note px-2 py-1.5 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+            {t('filePanel:listingTruncated', { count: props.truncatedAt })}
+          </p>
+        )}
        </div>
       </motion.aside>
     </>

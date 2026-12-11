@@ -19,6 +19,8 @@ export type FilesSource = ReadFrom | { kind: 'failed'; unreachable: string };
 
 interface UseWorkspaceFilesResult {
   files: string[];
+  /** The folder holds more files than the listing brought back. */
+  truncated: boolean;
   loading: boolean;
   error: string | null;
   /** Null while nothing is listed and the computer did not refuse. */
@@ -127,6 +129,7 @@ export function useWorkspaceFiles(
 
   return {
     files: data?.files || NO_FILES,
+    truncated: data?.truncated === true,
     loading: isLoading,
     error: error ? filesErrorText(error) : null,
     source,
