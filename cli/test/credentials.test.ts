@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { auth } from "../src/commands/auth.js";
-import { resolveCredential } from "../src/credentials.js";
+import { exchange, requireSecretSafe, resetPlainHttpWarning, resolveCredential, secretSafe } from "../src/credentials.js";
 import { Api } from "../src/http.js";
+import { browserLogin } from "../src/login.js";
 import { forgetLogin, type OAuthLogin, readStore, saveLogin, selectServer } from "../src/store.js";
 
 let dir: string;
@@ -67,6 +68,212 @@ describe("resolveCredential", () => {
   });
 });
 
+describe("a token over plain http", () => {
+  it("goes to this machine and to a private network", () => {
+    for (const url of ["https://la.example.test", "http://localhost:8000", "http://127.0.0.1:8000", "http://127.1", "http://[::1]:8000", "http://app.localhost"]) {
+      expect(secretSafe(url, {}), url).toBe(true);
+    }
+    for (const url of ["http://lan.test:8000", "http://localhost.evil.test", "http://127.0.0.1.evil.test", "http://[::2]", "ftp://x.test", "not a url"]) {
+      expect(secretSafe(url, {}), url).toBe(false);
+    }
+  });
+
+  it("goes to a private-network host and no other", () => {
+    const allowed = [
+      "http://10.0.0.1",
+      "http://10.255.255.255:8000",
+      "http://172.16.0.1",
+      "http://172.31.255.255",
+      "http://192.168.1.5:8000",
+      "http://100.64.0.1",
+      "http://100.127.255.255",
+      "http://myserver",
+      "http://myserver:8000",
+      "http://backend:8000",
+      "http://foo.local",
+      "http://nas.lan",
+      "http://db.internal",
+      "http://box.home.arpa",
+      "http://foo.ts.net",
+      "http://FOO.TS.NET",
+      "http://[fd00::1]",
+      "http://[fc00::1]:8000",
+      "http://[fdab:cd::1]",
+    ];
+    for (const url of allowed) expect(secretSafe(url, {}), url).toBe(true);
+    const refused = [
+      "http://172.15.0.1",
+      "http://172.32.0.1",
+      "http://100.63.0.1",
+      "http://100.128.0.1",
+      "http://192.169.0.1",
+      "http://11.0.0.1",
+      "http://169.254.169.254",
+      "http://8.8.8.8",
+      "http://example.com",
+      "http://example.com.local.evil.test",
+      "http://notlocal.example",
+      "http://[fe80::1]",
+      "http://[fe00::1]",
+      "http://[2001:db8::1]",
+      "http://[::ffff:10.0.0.1]",
+    ];
+    for (const url of refused) expect(secretSafe(url, {}), url).toBe(false);
+  });
+
+  it("goes to any host when LANGALPHA_ALLOW_HTTP is 1 or true", () => {
+    for (const value of ["1", "true"]) expect(secretSafe("http://example.com", { LANGALPHA_ALLOW_HTTP: value })).toBe(true);
+    for (const value of ["", "0", "false", "yes"]) expect(secretSafe("http://example.com", { LANGALPHA_ALLOW_HTTP: value })).toBe(false);
+    expect(secretSafe("ftp://example.com", { LANGALPHA_ALLOW_HTTP: "1" })).toBe(false);
+  });
+
+  describe("the warning", () => {
+    const stderr = (tty: boolean) => {
+      const write = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      process.stderr.isTTY = tty;
+      return write;
+    };
+    const wasTTY = process.stderr.isTTY;
+    beforeEach(() => resetPlainHttpWarning());
+    afterEach(() => {
+      vi.restoreAllMocks();
+      process.stderr.isTTY = wasTTY;
+    });
+
+    it("is written once, to a terminal, for a host that is not this machine", () => {
+      const write = stderr(true);
+      requireSecretSafe("http://192.168.1.5:8000/api");
+      requireSecretSafe("http://myserver:8000");
+      expect(write.mock.calls).toEqual([["http://192.168.1.5:8000 is plain http: your login crosses the network unencrypted.\n"]]);
+    });
+
+    it("is not written when stderr is not a terminal, nor for loopback or https", () => {
+      let write = stderr(false);
+      requireSecretSafe("http://192.168.1.5:8000");
+      expect(write).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+      write = stderr(true);
+      requireSecretSafe("http://localhost:8000");
+      requireSecretSafe("https://la.example.test");
+      expect(write).not.toHaveBeenCalled();
+    });
+  });
+
+  it("goes to a public host only with LANGALPHA_ALLOW_HTTP, and the refusal says so", async () => {
+    await expect(resolveCredential({ server: "http://example.com", token: "t", env: {} }).token()).rejects.toThrow(
+      /Use the https address \(https:\/\/example.com\), or set LANGALPHA_ALLOW_HTTP=1 to send it anyway/,
+    );
+    const prev = process.env.LANGALPHA_ALLOW_HTTP;
+    process.env.LANGALPHA_ALLOW_HTTP = "1";
+    try {
+      expect(await resolveCredential({ server: "http://example.com", token: "t", env: {} }).token()).toBe("t");
+    } finally {
+      if (prev === undefined) delete process.env.LANGALPHA_ALLOW_HTTP;
+      else process.env.LANGALPHA_ALLOW_HTTP = prev;
+    }
+  });
+
+  it("goes to a loopback address however the URL writes it", () => {
+    // URL rewrites the host first: [0:0::1] to [::1], 0x7f.1 to 127.0.0.1, [::ffff:127.0.0.1] to [::ffff:7f00:1].
+    const loopback = [
+      "http://LOCALHOST:8000",
+      "http://[0:0::1]",
+      "http://[0:0:0:0:0:0:0:1]:8000",
+      "http://0x7f.1",
+      "http://2130706433",
+      "http://127.255.255.254",
+      "http://[::ffff:127.0.0.1]:8000",
+      "http://[::ffff:7f00:1]",
+      "http://[::ffff:7fff:fffe]",
+    ];
+    for (const url of loopback) expect(secretSafe(url), url).toBe(true);
+    const elsewhere = [
+      "http://[::ffff:10.0.0.1]",
+      "http://[::ffff:8000:1]",
+      "http://[::127.0.0.1]",
+      "http://[64:ff9b::7f00:1]",
+      "http://[fe80::1]",
+      "http://[fe80::1%25lo0]",
+      "http://[::]",
+      "http://0.0.0.0",
+      "http://::1:8000",
+      "http://localhost.",
+      "http://[::1].evil.test",
+    ];
+    for (const url of elsewhere) expect(secretSafe(url), url).toBe(false);
+  });
+
+  it("is refused for a public host given by a flag, an env token or a saved sign-in, though the server can still be signed out of", async () => {
+    await expect(resolveCredential({ server: "http://lan.test:8000", token: "t", env: {} }).token()).rejects.toThrow(/plain http to a host outside your private network/);
+    await expect(resolveCredential({ env: { LANGALPHA_URL: "http://lan.test:8000", LANGALPHA_TOKEN: "t" } }).token()).rejects.toThrow(/plain http to a host outside your private network/);
+    await saveLogin("http://lan.test:8000", { kind: "pat", token: "la_pat_lan" }, { select: true });
+    const saved = resolveCredential({ env: {} });
+    expect(saved.baseUrl).toBe("http://lan.test:8000");
+    await expect(saved.token()).rejects.toThrow(/plain http to a host outside your private network/);
+    expect(await forgetLogin("http://lan.test:8000")).toBe(true);
+    expect(await resolveCredential({ server: "http://localhost:8000", token: "t", env: {} }).token()).toBe("t");
+  });
+
+  it("is still sent to the address a computer's token file names", async () => {
+    const file = join(dir, "t.json");
+    writeFileSync(file, JSON.stringify({ token: "lac1.file", base_url: "http://backend.internal:8000" }));
+    expect(await resolveCredential({ env: { LANGALPHA_TOKEN_FILE: file } }).token()).toBe("lac1.file");
+  });
+
+  it("is never asked for by login", async () => {
+    const login = auth.find((c) => c.words[0] === "login")!;
+    const fetch = vi.fn(async () => Response.json({ auth_required: true, issuer: null, client_id: null, personal_access_tokens: true }));
+    vi.stubGlobal("fetch", fetch);
+    const credential = { baseUrl: "http://lan.test:8000", token: async () => undefined, renew: async () => false };
+    await expect(login.run({ api: new Api(credential), args: { has: () => false } as never, json: false })).rejects.toThrow(/plain http to a host outside your private network/);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the stored sign-ins", () => {
+  it("are written owner-only to a new file, never through a link at its temporary name", async () => {
+    const victim = join(dir, "victim");
+    writeFileSync(victim, "keep me\n", { mode: 0o644 });
+    mkdirSync(join(dir, "langalpha"), { recursive: true });
+    symlinkSync(victim, join(dir, "langalpha", `credentials.json.${process.pid}.tmp`));
+    await saveLogin("https://la.test", { kind: "pat", token: "la_pat_x" }, { select: true });
+    expect(readFileSync(victim, "utf8")).toBe("keep me\n");
+    expect(statSync(victim).mode & 0o777).toBe(0o644);
+    const path = join(dir, "langalpha", "credentials.json");
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(statSync(join(dir, "langalpha")).mode & 0o777).toBe(0o700);
+    expect(readStore().servers["https://la.test"]).toEqual({ kind: "pat", token: "la_pat_x" });
+  });
+});
+
+describe("the plain-http refusal", () => {
+  it("names the https address and does not talk of sign-in", () => {
+    expect(() => requireSecretSafe("http://lan.test:8000/api")).toThrow(
+      "http://lan.test:8000/api is plain http to a host outside your private network, so the saved login is not sent to it. Use the https address (https://lan.test:8000), or set LANGALPHA_ALLOW_HTTP=1 to send it anyway.",
+    );
+  });
+});
+
+describe("sign-in discovery behind a redirect", () => {
+  it("says where the server redirected, not that the settings are unreadable", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 302, headers: { location: "https://www.issuer.test/x?y=1" } })));
+    await expect(browserLogin("https://issuer.test", { issuer: "https://issuer.test", clientId: "cli" }, false)).rejects.toThrow(
+      "The server at https://issuer.test redirected to https://www.issuer.test. If that is the right address, run the command again with it.",
+    );
+  });
+});
+
+describe("the token exchange", () => {
+  it("sends no code or refresh token in the clear, nor after a redirect to another host", async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 307, headers: { location: "https://elsewhere.test/token" } }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(exchange("http://issuer.test/token", "cli", { grant_type: "refresh_token", refresh_token: "r" })).rejects.toThrow(/plain http to a host outside your private network/);
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(exchange("https://issuer.test/token", "cli", { grant_type: "refresh_token", refresh_token: "r" })).rejects.toThrow(/redirected to https:\/\/elsewhere.test\./);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the default server", () => {
   const HOSTED = "https://hosted.example.test";
 
@@ -88,7 +295,7 @@ describe("the default server", () => {
 
   it("yields to --server, then LANGALPHA_URL, then a saved sign-in", async () => {
     vi.stubGlobal("__LA_DEFAULT_SERVER__", HOSTED);
-    await saveLogin("http://saved.test", { kind: "pat", token: "la_pat_saved" }, { select: true });
+    await saveLogin("https://saved.test", { kind: "pat", token: "la_pat_saved" }, { select: true });
     const env = { LANGALPHA_URL: "http://env.test" };
     const flag = resolveCredential({ server: "http://flag.test", env });
     expect(flag.baseUrl).toBe("http://flag.test");
@@ -97,10 +304,10 @@ describe("the default server", () => {
     expect(fromEnv.baseUrl).toBe("http://env.test");
     expect(fromEnv.fromDefault).toBe(false);
     const saved = resolveCredential({ env: {} });
-    expect(saved.baseUrl).toBe("http://saved.test");
+    expect(saved.baseUrl).toBe("https://saved.test");
     expect(saved.fromDefault).toBeFalsy();
     expect(await saved.token()).toBe("la_pat_saved");
-    expect(resolveCredential({ env: { LANGALPHA_URL: "" } }).baseUrl).toBe("http://saved.test");
+    expect(resolveCredential({ env: { LANGALPHA_URL: "" } }).baseUrl).toBe("https://saved.test");
   });
 
   it("is used again once the sign-in is forgotten", async () => {
@@ -161,13 +368,13 @@ describe("an unreadable store", () => {
 });
 
 describe("refreshing a stored sign-in", () => {
-  const SERVER = "http://la.test";
+  const SERVER = "https://la.test";
   const expired = (): OAuthLogin => ({
     kind: "oauth",
     access_token: "a0",
     refresh_token: "r0",
     expires_at: Date.now() - 1000,
-    token_endpoint: "http://issuer.test/token",
+    token_endpoint: "https://issuer.test/token",
     client_id: "cli",
   });
 

@@ -36,6 +36,58 @@ export interface ApprovalClock {
   sleep(ms: number): Promise<void>;
 }
 
+/** Redirects followed within one origin before the request is given up on. */
+const MAX_REDIRECTS = 5;
+
+/** A redirect to another origin, refused. Carries origins only: the target's
+ *  path and query may hold a one-time value and are no use to the reader. */
+export class RedirectRefused extends CliError {
+  constructor(
+    readonly from: string,
+    readonly to: string,
+    status: number,
+  ) {
+    super(RedirectRefused.describe(from, to), Exit.error, { status });
+  }
+
+  private static describe(from: string, to: string): string {
+    const a = new URL(from);
+    const b = new URL(to);
+    // The first request already went out in the clear, so it is not followed; the user retries with https.
+    if (a.protocol === "http:" && b.protocol === "https:" && a.hostname === b.hostname) {
+      return `The server at ${from} wants https. Run the command again with ${to}.`;
+    }
+    return `The server at ${from} redirected to ${to}. If that is the right address, run the command again with it.`;
+  }
+}
+
+/** ``fetch`` that follows a redirect only within the origin the request was
+ *  sent to. A request may carry a token, an authorization code or a refresh
+ *  token, and a redirect to another host would hand it to one nobody named. */
+export async function fetchSameOrigin(url: string | URL, init: RequestInit = {}): Promise<Response> {
+  let at = new URL(url);
+  let req = init;
+  for (let hops = 0; ; hops++) {
+    const res = await fetch(at, { ...req, redirect: "manual" });
+    const location = res.headers.get("location");
+    if (res.status < 300 || res.status > 399 || location === null) return res;
+    await res.body?.cancel();
+    const next = new URL(location, at);
+    if (next.origin !== at.origin) {
+      throw new RedirectRefused(at.origin, next.origin, res.status);
+    }
+    if (hops >= MAX_REDIRECTS) throw new CliError(`${at.origin} redirected the request too many times`, Exit.error, { status: res.status });
+    // As fetch itself would: a 303, or a 301 or 302 after a POST, is asked again by GET, without the body.
+    const method = (req.method ?? "GET").toUpperCase();
+    if (res.status === 303 ? method !== "HEAD" : (res.status === 301 || res.status === 302) && method === "POST") {
+      const headers = new Headers(req.headers);
+      headers.delete("content-type");
+      req = { ...req, method: "GET", body: undefined, headers };
+    }
+    at = next;
+  }
+}
+
 const realClock: ApprovalClock = { now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
 /** A pending answer faster than this means the server is not holding the request. */
 const FAST_PENDING_MS = 2_000;
@@ -121,6 +173,11 @@ export class Api {
     extra: Record<string, string>,
   ): Promise<Response> {
     const url = new URL(`${this.baseUrl}${path}`);
+    // A path the server handed back (a download's own route) is joined to the
+    // server's address as text, and must not turn it into another host's.
+    if (url.origin !== new URL(this.baseUrl).origin) {
+      throw new CliError(`Refusing to send a request for ${this.baseUrl} to ${url.origin}`, Exit.error);
+    }
     for (const [k, v] of Object.entries(opts.query ?? {})) {
       if (v !== undefined) url.searchParams.set(k, String(v));
     }
@@ -140,12 +197,13 @@ export class Api {
     try {
       // Bytes go by node:http, which sends the caller's buffer as it is.
       if (raw) return await rawResponse(url, { method, headers, body: opts.body as Uint8Array });
-      return await fetch(url, {
+      return await fetchSameOrigin(url, {
         method,
         headers,
         body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
       });
     } catch (e) {
+      if (e instanceof CliError) throw e;
       throw unreachable(this.baseUrl, e);
     }
   }
