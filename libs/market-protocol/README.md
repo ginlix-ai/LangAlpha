@@ -42,6 +42,10 @@ named.
   window, so a daily bar carries 00:00 of its trade date in the instrument's
   time zone (UTC for crypto and FX). `Series.to_wire()` is the wire form; it
   writes field aliases such as `schema`. Non-finite prices are rejected.
+- **Dated records** (`market_protocol.dated`): `CorporateActions`, a header
+  and a list of records dated by `YYYY-MM-DD` trade dates. Every model is an
+  immutable value, its mappings included. See
+  [Corporate actions](#corporate-actions).
 - **Series builder** (`market_protocol.series`): `build_series` turns a
   provider's rows into a `Series` sorted by time with one bar per timestamp
   (the last row wins). Rows arrive in the venue's quote unit; pence on XLON
@@ -49,9 +53,10 @@ named.
   `adjusted_price` and `raw_price` move a price between treatments with a
   series' adjustment factors (below).
 - **Lineage enums** (`market_protocol.enums`): `AssetClass`, `MarketPhase`,
-  `TradeStatus`, `PriceTreatment`, `Tier`, `FeedScope` and the canonical
-  interval schemas. Named phase groups sit beside `MarketPhase`:
-  `PRE_OPEN_PHASES` (overnight, pre), `EXTENDED_PHASES` and `TRADING_PHASES`.
+  `TradeStatus`, `PriceTreatment`, `Tier`, `FeedScope`, `CorporateActionKind`,
+  `DividendType` and the canonical interval schemas. Named phase groups sit
+  beside `MarketPhase`: `PRE_OPEN_PHASES` (overnight, pre), `EXTENDED_PHASES`
+  and `TRADING_PHASES`.
 - **Interval helpers** (`market_protocol.intervals`): canonical bar schemas
   (`ohlcv-1m`) and conversions from the bare (`1m`) and legacy (`1min`)
   spellings.
@@ -99,6 +104,39 @@ that step and `raw_price(price, bar, header)` the reverse, both on the
 header's basis; each returns `None` when a factor it needs is missing. A raw
 series carries no basis, so on one the ratio of two bars' factors moves a
 price between their dates.
+
+## Corporate actions
+
+`CorporateActions` holds one publisher's cash dividends, splits and rights
+issues for one instrument. A record is one event, dated by its ex-date, so
+two events on one ex-date are two records. A split record stands for every
+share-count event, consolidations and bonus issues included. A rights
+record's value is its price adjustment factor, in (0, 1], and a split or
+rights value of exactly 1 is allowed. A cash dividend listed in several
+currencies is still one record, in the instrument's price currency where the
+source gives one, else in USD, always in a major unit. An `event_id`, where
+given, is non-empty and unique within an answer.
+
+The header states, per kind, the ex-dates over which the publisher lists
+every event, through no later than the UTC date of its `asof`. That is how a
+reader tells an empty answer from one that was not supplied: a kind absent
+from the coverage is not supplied, and a record of such a kind is refused. A
+kind's coverage may list `gaps`, ex-date ranges inside it on which the
+publisher does not vouch that every event is listed. Outside every gap an
+empty answer is the truth. Inside one an event may be missing, and a record
+whose ex-date lies there is still a valid record.
+
+A reader skips a record or a coverage entry whose kind it does not know, so
+a newer publisher's kind reads as not supplied. This holds on read only;
+[Compatibility](#compatibility) names the entry points that read. A
+misspelling of a known kind (`CASH_DIV`) is refused on read too.
+
+The producer owes the rest. An ex-date is a session of the instrument's
+exchange. An uncertainty bounded inside a kind's coverage is listed as a gap,
+sorted and merged with its neighbours, and `since` or `through` move only for
+one open at that end. A dividend's amount is never converted. A new kind
+never takes events out of an existing kind's coverage, or a reader that
+skips it would miss them.
 
 ## Trade status
 
@@ -170,7 +208,13 @@ on what they mean.
   key carries no asset class: an unseeded fund reparses from its key as an
   equity. Send the asset class alongside the key when the reader needs it.
 - **Enums are closed.** A reader rejects a value it does not know, so every
-  reader's pin has to move before any producer emits a new value.
+  reader's pin has to move before any producer emits a new value. The one
+  exception is `CorporateActionKind`, which a reader skips (see
+  [Corporate actions](#corporate-actions)), so a producer can add a kind
+  without waiting for readers. Only `model_validate` and
+  `model_validate_json` on a dated model read that way. The constructor,
+  `model_validate_strings`, a `TypeAdapter` and a model of your own that
+  holds an answer as a field all build, and refuse an unknown value.
 - **Fields are additive.** A reader ignores a field it does not know, so a
   new optional field needs no `SCHEMA_VERSION` bump. A field added since the
   first version is left off the wire while null (`_added_field` in

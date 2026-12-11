@@ -6,7 +6,8 @@ milliseconds UTC; a bar is anchored at the OPEN of its aggregate window, so a
 daily bar is stamped 00:00 of its trade date in ``InstrumentRef.tz`` (UTC for
 crypto and FX), not at the session's open. Evolution is additive (``schema_version``): a reader ignores a field it does
 not know, but enums are closed, so a reader's pin must move before a producer
-emits a new enum value. The wire form is ``Series.to_wire()``, or
+emits a new enum value (``CorporateActionKind`` excepted: see ``dated``).
+The wire form is ``Series.to_wire()``, or
 ``model_dump(by_alias=True, mode="json")`` for a model without one; a bare
 ``model_dump_json()`` writes the header's ``schema`` as ``schema_id``.
 """
@@ -16,9 +17,17 @@ from __future__ import annotations
 from datetime import date
 from functools import partial
 from operator import is_
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, computed_field, field_validator
+from pydantic import (
+    AfterValidator,
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_validator,
+)
 
 from .enums import AssetClass, FeedScope, PriceTreatment, Tier, TradeStatus
 from .intervals import to_schema
@@ -36,6 +45,23 @@ def _added_field(**constraints: Any) -> Any:
     # the bytes it did before they existed, and a reader takes a missing one
     # as null.
     return Field(default=None, exclude_if=_is_none, **constraints)
+
+
+def _iso_date(value: str) -> str:
+    # fromisoformat alone also reads 20240105 and 2024-W01-5; the round
+    # trip keeps the one spelling a reader can compare as a string.
+    try:
+        ok = date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ValueError(f"{value!r} is not YYYY-MM-DD")
+    return value
+
+
+# A calendar date on the wire. Dates are compared and ordered as strings,
+# which only this one spelling makes safe.
+IsoDate = Annotated[str, AfterValidator(_iso_date)]
 
 
 def _factor() -> Any:
@@ -160,7 +186,7 @@ class SeriesHeader(BaseModel):
     # may two that both carry a null one and were fetched on different days:
     # a reader that stored the older one rescales or reloads it instead of
     # merging, and a null basis never shows that two histories can be merged.
-    price_basis_date: str | None = _added_field()
+    price_basis_date: IsoDate | None = _added_field()
     basis_factor: float | None = _factor()
 
     @field_validator("schema_id", mode="before")
@@ -169,20 +195,6 @@ class SeriesHeader(BaseModel):
         # Here rather than in a builder, so a header from any producer or off
         # the wire carries the canonical id (1min is ohlcv-1m) or fails.
         return to_schema(value) if isinstance(value, str) else value
-
-    @field_validator("price_basis_date")
-    @classmethod
-    def _iso_date(cls, value: str | None) -> str | None:
-        # fromisoformat alone also reads 20240105 and 2024-W01-5; the round
-        # trip keeps the one spelling a reader can compare as a string.
-        if value is not None:
-            try:
-                ok = date.fromisoformat(value).isoformat() == value
-            except ValueError:
-                ok = False
-            if not ok:
-                raise ValueError(f"price_basis_date {value!r} is not YYYY-MM-DD")
-        return value
 
 
 class Series(BaseModel):
