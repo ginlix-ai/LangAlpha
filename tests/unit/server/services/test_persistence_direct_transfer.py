@@ -25,6 +25,7 @@ import pytest
 from harness.core.paths import SandboxLayout
 from harness.core.sandbox.files import FileOverCap
 from harness.core.sandbox.runtime import ExecResult
+from src.server.database.blob_keys import INLINE_MAX_BYTES
 from src.server.database.workspace_file import datetime_to_micros, micros_to_datetime
 from src.server.services.persistence import backup, blobs, resolve, restore
 from src.server.services.persistence import runtime_call as rc
@@ -101,7 +102,20 @@ def _sandbox(provider="daytona"):
     sb.adownload_file_bytes = AsyncMock(
         side_effect=lambda path: None if path.endswith(SYNC_MARKER_NAME) else b"abc"
     )
+    sb.adownload_file_bytes_capped = _capped(sb)
     return sb
+
+
+def _capped(sb):
+    """A capped read: the plain read, refused past the cap it is given."""
+
+    async def read(path, cap):
+        data = await sb.adownload_file_bytes(path)
+        if data is not None and len(data) > cap(data):
+            raise FileOverCap(cap(data))
+        return data
+
+    return read
 
 
 CLOCK = datetime(2026, 9, 3, 12, 0, 0, tzinfo=timezone.utc)
@@ -231,6 +245,24 @@ async def test_unreachable_store_falls_back_to_relay_in_the_same_pass(db):
     db["store"].assert_awaited_once_with(USER, A, b"\x00" * 3)
     assert _rows(db)["a.txt"]["blob_sha256"] == A
     assert result.errors == 0
+
+
+@pytest.mark.asyncio
+async def test_relay_holds_no_more_of_a_file_than_its_scan_saw(db):
+    """The budget holds the scan's size, and a file can grow after its scan,
+    so the read stops there instead of holding whatever the sandbox sends."""
+    db["scan"].return_value = _scan(_entry("a.txt", A, size=3))
+    db["push"].return_value = {A: {"status": "unreachable"}}
+    sb = _sandbox()
+    sb.adownload_file_bytes_capped = AsyncMock(side_effect=FileOverCap(3))
+
+    result = await backup.sync_to_db(WS, sb, layout=LAYOUT)
+
+    path, cap = sb.adownload_file_bytes_capped.await_args.args
+    assert path == f"{LAYOUT.workspace}/a.txt"
+    assert cap(b"") == 3
+    db["store"].assert_not_awaited()
+    assert result.errors == 1
 
 
 @pytest.mark.asyncio
@@ -420,6 +452,20 @@ async def test_storage_off_says_why_a_file_went_unsaved(db):
     with patch.object(backup, "is_storage_enabled", return_value=False):
         result = await backup.sync_to_db(WS, sb, layout=LAYOUT)
     assert {(f.path, f.reason) for f in result.unsaved} == {("gone.txt", "changed"), ("broken.txt", "failed")}
+    assert result.synced == 0
+
+
+@pytest.mark.asyncio
+async def test_storage_off_reads_no_more_of_a_file_than_a_row_holds(db):
+    """The scan held the file to the inline limit, but it can grow after."""
+    db["scan"].return_value = _scan(_entry("grown.log", A))
+    sb = _sandbox()
+    sb.adownload_file_bytes_capped = AsyncMock(side_effect=FileOverCap(INLINE_MAX_BYTES))
+    with patch.object(backup, "is_storage_enabled", return_value=False):
+        result = await backup.sync_to_db(WS, sb, layout=LAYOUT)
+    _, cap = sb.adownload_file_bytes_capped.await_args.args
+    assert cap(b"") == INLINE_MAX_BYTES
+    assert [(f.path, f.reason) for f in result.unsaved] == [("grown.log", "failed")]
     assert result.synced == 0
 
 

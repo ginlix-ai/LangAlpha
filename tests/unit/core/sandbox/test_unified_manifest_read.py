@@ -11,12 +11,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from harness.core.sandbox.assets import _read_unified_manifest
-from tests.unit.sandbox_call_fakes import with_call_helpers
 
 
 def _sandbox(manifest):
-    sandbox = with_call_helpers(MagicMock())
-    sandbox._runtime_call = AsyncMock(return_value=json.dumps(manifest).encode())
+    sandbox = MagicMock()
+    sandbox.adownload_file_bytes = AsyncMock(return_value=json.dumps(manifest).encode())
     return sandbox
 
 

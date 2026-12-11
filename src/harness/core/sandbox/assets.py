@@ -537,10 +537,7 @@ async def _read_unified_manifest(sandbox: "Sandbox") -> dict[str, Any] | None:
     """
     assert sandbox.runtime is not None
     try:
-        raw = await sandbox._download_call(
-            sandbox._unified_manifest_path,
-            retry_policy=RetryPolicy.SAFE,
-        )
+        raw = await sandbox.adownload_file_bytes(sandbox._unified_manifest_path)
         if raw:
             text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
             parsed = json.loads(text)
@@ -1311,10 +1308,7 @@ async def _download_skills_lock(sandbox: "Sandbox") -> dict[str, Any] | None:
     lock_path = f"{sandbox.layout.skills}/{LOCK_FILENAME}"
     assert sandbox.runtime is not None
     try:
-        raw = await sandbox._download_call(
-            lock_path,
-            retry_policy=RetryPolicy.SAFE,
-        )
+        raw = await sandbox.adownload_file_bytes(lock_path)
         if raw:
             text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
             return parse_skills_lock(text)

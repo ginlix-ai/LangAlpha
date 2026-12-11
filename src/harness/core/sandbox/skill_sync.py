@@ -58,6 +58,7 @@ from harness.agent.middleware.skills.lock import (
 )
 
 from ..paths import SandboxLayout
+from .files import FileOverCap
 from .retry import RetryPolicy
 from .tree_upload import upload_tree
 
@@ -1084,16 +1085,23 @@ async def download_tree(
         retry_policy=RetryPolicy.SAFE,
     )
     assert sandbox.runtime is not None
-    raw = await sandbox._download_call(out, retry_policy=RetryPolicy.SAFE)
+    # Counted as the archive arrives: the script that bounded it ran in the
+    # sandbox, whose word it is.
+    ceiling = max_total_bytes + 1_048_576
+    over = False
+    try:
+        raw = await sandbox.adownload_file_bytes_capped(out, lambda _: ceiling)
+    except FileOverCap:
+        raw, over = None, True
     await sandbox._exec_call(
         f"rm -f {shlex.quote(out)}",
         retry_policy=RetryPolicy.SAFE,
     )
+    if over:
+        raise SkillSyncError("downloaded archive exceeds the transfer ceiling")
     if raw is None:
         raise SkillSyncError("download produced no bytes")
     data = raw if isinstance(raw, bytes) else raw.encode()
-    if len(data) > max_total_bytes + 1_048_576:
-        raise SkillSyncError("downloaded archive exceeds the transfer ceiling")
     return data, payload["treeHash"]
 
 

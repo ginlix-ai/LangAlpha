@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from harness.core.paths import SandboxLayout
+from harness.core.sandbox.files import FileOverCap
 from harness.core.sandbox import wsfiles_transfer_runtime as rt
 from src.server.services.persistence import backup, blobs, resolve, restore
 from src.server.services.persistence.resolve import resolve_file_bytes
@@ -87,7 +88,20 @@ def _sandbox(provider="daytona"):
     sb.adownload_file_bytes = AsyncMock(
         side_effect=lambda path: None if path.endswith(SYNC_MARKER_NAME) else A + B
     )
+    sb.adownload_file_bytes_capped = _capped(sb)
     return sb
+
+
+def _capped(sb):
+    """A capped read: the plain read, refused past the cap it is given."""
+
+    async def read(path, cap):
+        data = await sb.adownload_file_bytes(path)
+        if data is not None and len(data) > cap(data):
+            raise FileOverCap(cap(data))
+        return data
+
+    return read
 
 
 def _chunk(members):

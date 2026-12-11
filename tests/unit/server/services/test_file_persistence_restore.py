@@ -134,12 +134,13 @@ def _mock_sandbox(manifest: dict | None = None) -> MagicMock:
     sandbox.acreate_directories = AsyncMock(return_value=True)
     sandbox.acreate_directory = AsyncMock(return_value=True)
     sandbox.aupload_file_bytes = AsyncMock(return_value=True)
+    raw = None if manifest is None else json.dumps(manifest).encode()
     # No sync marker: the folder is unrestored, as a restore finds it.
-    sandbox.adownload_file_bytes = AsyncMock(return_value=None)
-    # Through the real reader: the lookup sees only what it lets through.
-    sandbox._runtime_call = AsyncMock(
-        return_value=None if manifest is None else json.dumps(manifest).encode()
+    sandbox.adownload_file_bytes = AsyncMock(
+        side_effect=lambda path: raw if path is sandbox._unified_manifest_path else None
     )
+    # Through the real reader: the lookup sees only what it lets through.
+    sandbox._runtime_call = AsyncMock(return_value=raw)
     sandbox._read_unified_manifest = lambda: _read_unified_manifest(sandbox)
     return sandbox
 

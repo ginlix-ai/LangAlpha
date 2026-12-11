@@ -15,6 +15,7 @@ from typing import Any
 from harness.core.paths import WorkspaceLayout
 from src.server.database.blob_keys import (
     BLOB_CONTENT_TYPE,
+    INLINE_MAX_BYTES,
     RELAY_MAX_BYTES,
     blob_key,
 )
@@ -572,8 +573,10 @@ async def _relay_blobs(
             return
         async with budget.hold(entry.size):
             try:
-                content = await sandbox.adownload_file_bytes(
-                    _entry_abs_path(entry, layout)
+                # No more than the scan's size, which is what the budget holds:
+                # the file can grow after its scan, past any bound checked on it.
+                content = await sandbox.adownload_file_bytes_capped(
+                    _entry_abs_path(entry, layout), lambda _: entry.size
                 )
                 if content is None:
                     changed.add(sha)
@@ -842,8 +845,10 @@ async def _persist_inline(
 
     async def _one(entry: ScanEntry) -> dict[str, Any] | UnsavedFile:
         try:
-            content = await sandbox.adownload_file_bytes(
-                _entry_abs_path(entry, layout)
+            # The scan held the file to INLINE_MAX_BYTES, but it can grow
+            # after the scan.
+            content = await sandbox.adownload_file_bytes_capped(
+                _entry_abs_path(entry, layout), lambda _: INLINE_MAX_BYTES
             )
             if content is None:
                 return UnsavedFile(entry.path, "changed", entry.size)
