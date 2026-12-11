@@ -5,8 +5,18 @@ node_modules/
 .git/
 .worktrees/
 .worktree/
-.env
-.env.production
+# Env files anywhere in the tree (.env, .env.local, web/.env.production, a
+# filled-in deploy/k8s secret.env): no image is built from a developer's
+# credentials or local settings. The web build takes its VITE_* values as
+# build arguments.
+**/.env
+**/.env.*
+**/*.env
+# A local config overlay (APP_ENV=<name>, gitignored) is deployment
+# configuration: a deployment mounts its own (the Kubernetes kit's
+# langalpha-config-files ConfigMap), and a developer's never ships.
+agent_config.*.yaml
+config.*.yaml
 **/__pycache__/
 **/*.pyc
 # A host build of chartkit's render page: the images build their own, and stale

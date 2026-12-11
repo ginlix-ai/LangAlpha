@@ -36,11 +36,25 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
-    command: redis-server --requirepass ${REDIS_PASSWORD:-redis}
+    # The password goes to Redis as config on its standard input (`-`), never
+    # on its command line, where `ps` and `docker inspect` would show it. The
+    # sed escapes backslashes and double quotes for the config's quoting. A
+    # here-document rather than a pipe, so that Redis replaces the shell as
+    # PID 1 and gets the stop signal (and saves). `$$` keeps Compose from
+    # expanding the shell's own variables.
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-redis}"
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        pw=$$(printf '%s' "$$REDIS_PASSWORD" | sed 's/[\\"]/\\&/g')
+        exec docker-entrypoint.sh redis-server - <<EOF
+        requirepass "$$pw"
+        EOF
     volumes:
       - langalpha-redis-data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-redis}", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -74,6 +88,8 @@ services:
     depends_on:
       cli:
         condition: service_completed_successfully
+    # Also how the Docker provider finds the bridge gateway it publishes
+    # preview ports on for this container to dial, on a Linux host.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     init: true
