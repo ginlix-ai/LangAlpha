@@ -4,6 +4,8 @@
   },
   "readingList": {
     "full": "Your reading list is full. Remove one to add another.",
-    "fullAt": "Your reading list is full at {{limit}} pages. Remove one to add another."
+    "fullAt": "Your reading list is full at {{limit}} pages. Remove one to add another.",
+    "fetched_one": "{{count}} page fetched",
+    "fetched_other": "{{count}} pages fetched"
   }
 }
