@@ -31,6 +31,7 @@ import gzip
 import io
 import lzma
 import stat
+import struct
 import tarfile
 import zipfile
 from collections.abc import Collection, Iterator
@@ -322,10 +323,65 @@ def _inflate(zf: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:
         ) from e
 
 
+def _zip_lists_over(raw: bytes, cap: int) -> bool:
+    """Whether the zip's central directory holds more than ``cap`` records.
+
+    The directory is counted before ``zipfile.ZipFile`` builds an object per
+    member, so the member limit holds before any memory is spent. The end
+    record's entry count is no guard: zipfile never reads it, and walks the directory by its
+    byte size instead. This walks the same records the same way, reading only
+    their lengths, and stops one past the cap. The end record is found with
+    zipfile's own locator, zip64 included, so both read the same directory;
+    one zipfile cannot read is left for its constructor to refuse.
+    """
+    try:
+        endrec = zipfile._EndRecData(io.BytesIO(raw))
+    except (OSError, ValueError, zipfile.BadZipFile):
+        return False
+    if not endrec:
+        return False
+    size = endrec[zipfile._ECD_SIZE]
+    location = endrec[zipfile._ECD_LOCATION]
+    # Where zipfile starts reading: the directory ends where the end records
+    # begin, whatever offset the archive wrote. Newer zipfile releases put a
+    # zip64 archive's location at its zip64 end record; older ones leave it at
+    # the classic one and step back over the zip64 records when they read.
+    start = location - size
+    if (
+        endrec[zipfile._ECD_SIGNATURE] == zipfile.stringEndArchive64
+        and raw[location:location + 4] == zipfile.stringEndArchive
+    ):
+        start -= zipfile.sizeEndCentDir64 + zipfile.sizeEndCentDir64Locator
+    if start < 0:
+        return False
+    end = min(start + size, len(raw))
+    pos = start
+    for _ in range(cap + 1):
+        if pos >= start + size:
+            return False
+        if (
+            pos + zipfile.sizeCentralDir > end
+            or raw[pos:pos + 4] != zipfile.stringCentralDir
+        ):
+            return False
+        # File name, extra field and comment lengths.
+        name, extra, comment = struct.unpack_from("<3H", raw, pos + 28)
+        pos += zipfile.sizeCentralDir + name + extra + comment
+    return True
+
+
 def _extract_zip(raw: bytes) -> tuple[dict[str, bytes], dict[str, str]]:
+    if _zip_lists_over(raw, MAX_MEMBERS):
+        raise _fatal(
+            f"archive has more than {MAX_MEMBERS} members",
+            code="too_many_members",
+        )
     try:
         zf = zipfile.ZipFile(io.BytesIO(raw))
-    except zipfile.BadZipFile as e:
+    except (zipfile.BadZipFile, NotImplementedError, ValueError) as e:
+        # NotImplementedError for a record claiming a newer zip version, and
+        # UnicodeDecodeError (a ValueError) for a name flagged UTF-8 that is
+        # not: both are the archive's fault, like any unreadable one.
         raise _fatal(f"not a valid zip archive: {e}", code="unreadable") from e
 
     files: dict[str, bytes] = {}
@@ -346,6 +402,15 @@ def _extract_zip(raw: bytes) -> tuple[dict[str, bytes], dict[str, str]]:
                 raise _fatal(
                     f"encrypted member {info.filename!r} is not supported",
                     code="encrypted_member",
+                    target=info.filename,
+                )
+            # Only these inflate in bounded steps. bzip2 and LZMA are refused
+            # because zipfile cannot bound their output per step.
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise _fatal(
+                    f"member {info.filename!r} uses an unsupported compression "
+                    "method (only stored and deflate are accepted)",
+                    code="unsupported_compression",
                     target=info.filename,
                 )
             # Only the type nibble matters; many writers store bare permission
@@ -456,6 +521,17 @@ class _CappedReader:
         )
 
     def seek(self, offset: int, whence: int = 0) -> int:
+        # tarfile seeks past the data of a member it skips, to an offset its
+        # header declares, and a compressed stream gets there by inflating
+        # everything in between. A target past the budget is refused before
+        # the stream moves, as reading there would be.
+        target = offset + (self._inner.tell() if whence == 1 else 0)
+        if whence in (0, 1) and target > self._limit:
+            raise _fatal(
+                "archive exceeds the uncompressed size limit "
+                f"({self._limit // (1024 * 1024)} MiB)",
+                code="too_large",
+            )
         return self._inner.seek(offset, whence)
 
     def tell(self) -> int:
