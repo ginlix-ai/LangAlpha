@@ -25,6 +25,7 @@ from deepagents.backends.protocol import (
 from harness.agent.backends.sandbox import SandboxBackend
 from harness.core.paths import WorkspaceLayout
 from harness.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.search_found import GlobListing, GrepFound
 
 
 # ---------------------------------------------------------------------------
@@ -54,8 +55,8 @@ def _make_sandbox(working_dir: str = "/home/workspace") -> MagicMock:
     sandbox.aread_file_text = AsyncMock(return_value=None)
     sandbox.awrite_file_text = AsyncMock(return_value=True)
     sandbox.aedit_file_text = AsyncMock(return_value={"success": True, "occurrences": 1})
-    sandbox.agrep_content = AsyncMock(return_value=[])
-    sandbox.aglob_files = AsyncMock(return_value=[])
+    sandbox.agrep_content = AsyncMock(return_value=GrepFound())
+    sandbox.aglob_files = AsyncMock(return_value=GlobListing())
     sandbox.adownload_file_bytes = AsyncMock(return_value=None)
     sandbox.aupload_file_bytes = AsyncMock(return_value=True)
     sandbox.execute_bash_command = AsyncMock(
@@ -405,9 +406,9 @@ class TestAdownloadAupload:
 class TestAgrep:
     @pytest.mark.asyncio
     async def test_matches_parsed_into_GrepResult(self, sandbox, backend):
-        sandbox.agrep_content.return_value = [
+        sandbox.agrep_content.return_value = GrepFound([
             {"path": "/home/workspace/a.py", "line": 5, "text": "hit"},
-        ]
+        ])
         result = await backend.agrep("pattern", path="/home/workspace")
         assert isinstance(result, GrepResult)
         assert result.error is None
@@ -417,7 +418,7 @@ class TestAgrep:
 
     @pytest.mark.asyncio
     async def test_empty_matches_returns_empty_list(self, sandbox, backend):
-        sandbox.agrep_content.return_value = []
+        sandbox.agrep_content.return_value = GrepFound()
         result = await backend.agrep("nope")
         assert result.error is None
         assert result.matches == []
@@ -433,7 +434,9 @@ class TestAgrep:
 class TestAglob:
     @pytest.mark.asyncio
     async def test_paths_wrapped_in_GlobResult(self, sandbox, backend):
-        sandbox.aglob_files.return_value = ["/home/workspace/a.py", "/home/workspace/b.py"]
+        sandbox.aglob_files.return_value = GlobListing(
+            ["/home/workspace/a.py", "/home/workspace/b.py"]
+        )
         result = await backend.aglob("*.py", "/home/workspace")
         assert isinstance(result, GlobResult)
         assert len(result.matches) == 2
@@ -444,6 +447,60 @@ class TestAglob:
         sandbox.aglob_files.side_effect = RuntimeError("rg gone")
         result = await backend.aglob("*.py")
         assert result.error is not None
+
+
+class TestCutSearches:
+    """A search the read cap cut answers its whole entries with a note saying
+    how many came and what to do; a whole one is the plain list it was."""
+
+    @pytest.mark.asyncio
+    async def test_a_cut_glob_says_where_its_listing_stopped(self, sandbox, backend):
+        paths = ["/home/workspace/a.py", "/home/workspace/b.py"]
+        sandbox.aglob_files.return_value = GlobListing(paths, cut=True)
+
+        found = await backend.aglob_paths("**/*.py", "/home/workspace")
+
+        assert found == paths and found.cut
+        assert found.notes == (
+            "[The listing stopped after 2 files: the search printed more than one "
+            "search brings back, so more files match than these. Narrow the "
+            "pattern or pass a subdirectory path.]",
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_whole_glob_is_the_listing_itself(self, sandbox, backend):
+        paths = ["/home/workspace/a.py"]
+        sandbox.aglob_files.return_value = GlobListing(paths)
+
+        assert await backend.aglob_paths("**/*.py", "/home/workspace") is paths
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("output_mode", "said"),
+        [
+            ("content", "[Only the first 7 lines of matches came back"),
+            ("files_with_matches", "[The search stopped after 7 files"),
+            ("count", "[Counts for the first 7 files only"),
+        ],
+    )
+    async def test_a_cut_grep_says_how_much_came_and_how_to_narrow(
+        self, sandbox, backend, output_mode, said
+    ):
+        sandbox.agrep_content.return_value = GrepFound(["e1", "e2"], cut_after=7)
+
+        found = await backend.agrep_rich("x", "/home/workspace", output_mode=output_mode)
+
+        assert found == ["e1", "e2"] and found.cut
+        (note,) = found.notes
+        assert note.startswith(said)
+        assert "Narrow the" in note and "glob or type filter" in note
+
+    @pytest.mark.asyncio
+    async def test_a_whole_grep_is_its_entries_themselves(self, sandbox, backend):
+        entries = ["/home/workspace/a.py"]
+        sandbox.agrep_content.return_value = GrepFound(entries)
+
+        assert await backend.agrep_rich("x", "/home/workspace") is entries
 
 
 class TestAexecute:
@@ -467,6 +524,29 @@ class TestAexecute:
         assert isinstance(result, ExecuteResponse)
         assert result.exit_code == 1
         assert "sandbox down" in result.output
+
+    @pytest.mark.asyncio
+    async def test_output_the_exec_cut_is_marked_truncated(self, sandbox, backend):
+        """A result whose stdout the exec's cap cut comes back truncated."""
+        sandbox.execute_bash_command.return_value = {
+            "success": True,
+            "stdout": "head\n[output truncated: kept the first 32 MiB; the rest was not read]",
+            "stderr": "",
+            "exit_code": 0,
+            "stdout_truncated": True,
+        }
+        result = await backend.aexecute("yes")
+        assert result.truncated is True
+
+    @pytest.mark.asyncio
+    async def test_whole_output_is_not_marked_truncated(self, sandbox, backend):
+        sandbox.execute_bash_command.return_value = {
+            "success": True,
+            "stdout": "ok\n",
+            "stderr": "",
+            "exit_code": 0,
+        }
+        assert (await backend.aexecute("echo ok")).truncated is False
 
 
 # ---------------------------------------------------------------------------

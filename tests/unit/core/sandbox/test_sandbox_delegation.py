@@ -113,7 +113,7 @@ class TestSandboxDelegation:
 
     @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
-    async def test_adownload_file_bytes_routes_to_runtime(
+    async def test_adownload_file_bytes_streams_from_runtime(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         from harness.core.sandbox.sandbox import Sandbox
@@ -122,8 +122,14 @@ class TestSandboxDelegation:
         sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
 
-        await sandbox.adownload_file_bytes("/test/file.txt")
-        mock_runtime.download_file.assert_called()
+        async def stream(path):
+            yield b"da"
+            yield b"ta"
+
+        mock_runtime.download_file_stream = stream
+
+        assert await sandbox.adownload_file_bytes("/test/file.txt") == b"data"
+        mock_runtime.download_file.assert_not_called()
 
     @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
@@ -648,9 +654,23 @@ class TestCallDeadlines:
 
     @pytest.mark.asyncio
     async def test_a_download_is_allowed_the_largest_file(self, mock_provider):
-        runtime, func, deadline = await self._call(mock_provider, "_download_call", "/w/f")
-        assert func == runtime.download_file
-        assert deadline == runtime.transfer_deadline_s(None)
+        from harness.core.sandbox import sandbox as sandbox_module
+
+        seen: dict = {}
+
+        async def retry(func, *args, total_timeout, **kwargs):
+            seen["deadline"] = total_timeout
+            return b""
+
+        with (
+            patch.object(sandbox_module, "create_provider", return_value=mock_provider),
+            patch.object(sandbox_module, "async_retry_with_backoff", retry),
+        ):
+            sandbox = sandbox_module.Sandbox(config=_make_config())
+            sandbox.runtime = _ssh_runtime()
+            sandbox._wait_ready = AsyncMock()
+            await sandbox.adownload_file_bytes("/w/f")
+        assert seen["deadline"] == sandbox.runtime.transfer_deadline_s(None)
 
     @pytest.mark.asyncio
     async def test_a_named_deadline_wins(self, mock_provider):

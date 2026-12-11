@@ -15,22 +15,35 @@ import pytest
 from harness.core.paths import grep_working_dir
 from harness.core.path_fold import resolve_agent_path
 from harness.core.sandbox import files
-from harness.core.sandbox.files import agrep_content
+from harness.core.sandbox.providers._output_cap import CappedOutput
+from harness.core.sandbox.runtime import READ_OUTPUT_CAP, ExecResult
 from tests.unit.sandbox_call_fakes import with_call_helpers
+
+
+async def agrep_content(*args, **kwargs) -> list:
+    """The entries of a grep that came back whole."""
+    found = await files.agrep_content(*args, **kwargs)
+    assert found.cut_after is None
+    return found.entries
 
 
 class _LocalRuntime:
     """Runs a command from the runtime's own working directory, the computer
     root, finding ``rg`` in ``bin_dir`` first when one is given. Its errors
-    land in the output, as the sandbox's exec folds them in."""
+    land in the output, as the sandbox's exec folds them in, held to ``cap``
+    as a provider's exec holds it; ``printed`` is all it printed."""
 
-    def __init__(self, root: Path, bin_dir: Path | None = None) -> None:
+    def __init__(
+        self, root: Path, bin_dir: Path | None = None, cap: int = READ_OUTPUT_CAP
+    ) -> None:
         self.root = root
+        self.cap = cap
+        self.printed = ""
         self._env = None
         if bin_dir is not None:
             self._env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
 
-    async def exec(self, command: str, timeout: int = 60):
+    async def exec_read(self, command: str, timeout: int = 60):
         done = subprocess.run(
             ["/bin/sh", "-c", command],
             stdout=subprocess.PIPE,
@@ -39,11 +52,22 @@ class _LocalRuntime:
             cwd=self.root,
             env=self._env,
         )
-        return SimpleNamespace(stdout=done.stdout, stderr="", exit_code=done.returncode)
+        self.printed = done.stdout
+        output = CappedOutput(self.cap)
+        output.add(done.stdout.encode())
+        return ExecResult(
+            stdout=output.text(),
+            stderr="",
+            exit_code=done.returncode,
+            stdout_truncated=output.over,
+        )
+
+    def exec_deadline_s(self, timeout: float) -> float:
+        return 2 * timeout + 60
 
 
 def _sandbox(runtime: _LocalRuntime, folder: Path) -> SimpleNamespace:
-    async def _call(fn, *args, retry_policy=None, **kwargs):
+    async def _call(fn, *args, retry_policy=None, total_timeout=None, **kwargs):
         return await fn(*args, **kwargs)
 
     def _normalize_search_path(path: str) -> str:
@@ -242,3 +266,105 @@ async def test_a_filter_matches_a_computer_tier_file_as_grep_prints_it(tmp_path)
     assert await grep(".agents/user/channels/*", ".agents/user") == [
         str(root / ".agents" / "user" / "channels" / "c.md")
     ]
+
+
+def _hay(folder: Path, lines: int) -> Path:
+    """A file of ``lines`` lines that each match ``needle``."""
+    folder.mkdir(parents=True)
+    hay = folder / "hay.txt"
+    hay.write_text("".join(f"needle {i:06d} {'z' * 60}\n" for i in range(lines)))
+    return hay
+
+
+@pytest.mark.skipif(shutil.which("rg") is None, reason="needs ripgrep")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("output_mode", ["content", "files_with_matches", "count"])
+async def test_output_past_the_read_cap_keeps_only_whole_entries(tmp_path, output_mode):
+    """rg's JSON event or line the cap cut through, and the notice after it,
+    are never read as matches; what comes before them stands, and the cut
+    says how many entries came."""
+    folder = tmp_path / "root" / "Home"
+    if output_mode == "content":
+        hay = _hay(folder, 400)
+        cap = 30_000
+    else:
+        folder.mkdir(parents=True)
+        for i in range(400):
+            (folder / f"note-{i:04d}-{'p' * 40}.txt").write_text("needle\n")
+        hay, cap = None, 6_000
+    runtime = _LocalRuntime(folder.parent, cap=cap)
+
+    found = await files.agrep_content(
+        _sandbox(runtime, folder), "needle", str(folder), output_mode
+    )
+
+    assert found.cut_after == len(found.entries)
+    assert 0 < len(found.entries) < 400
+    text = "\n".join(map(str, found.entries))
+    assert "output truncated" not in text and '{"type' not in text
+    if output_mode == "content":
+        assert hay is not None
+        expected = hay.read_text().splitlines()
+        assert found.entries == [
+            f"{hay}:{n}:{line}" for n, line in enumerate(expected[: len(found.entries)], 1)
+        ]
+    elif output_mode == "count":
+        assert all(count == 1 for _, count in found.entries)
+    else:
+        assert all(Path(path).is_file() for path in found.entries)
+
+
+@pytest.mark.skipif(shutil.which("rg") is None, reason="needs ripgrep")
+@pytest.mark.asyncio
+async def test_a_page_full_before_the_cut_is_whole(tmp_path):
+    folder = tmp_path / "root" / "Home"
+    _hay(folder, 400)
+    runtime = _LocalRuntime(folder.parent, cap=30_000)
+    sandbox = _sandbox(runtime, folder)
+
+    page = await files.agrep_content(
+        sandbox, "needle", str(folder), "content", head_limit=10, offset=5
+    )
+    past = await files.agrep_content(
+        sandbox, "needle", str(folder), "content", head_limit=1000
+    )
+
+    assert len(page.entries) == 10 and page.cut_after is None
+    assert past.cut_after == len(past.entries) < 400
+
+
+@pytest.mark.skipif(shutil.which("rg") is None, reason="needs ripgrep")
+@pytest.mark.asyncio
+async def test_output_within_the_read_cap_renders_as_it_always_did(tmp_path):
+    folder = tmp_path / "root" / "Home"
+    hay = _hay(folder, 400)
+    runtime = _LocalRuntime(folder.parent)
+
+    found = await files.agrep_content(
+        _sandbox(runtime, folder), "needle", str(folder), "files_with_matches"
+    )
+    assert found.cut_after is None
+    assert found.entries == runtime.printed.strip().split("\n") == [str(hay)]
+
+    counted = await files.agrep_content(
+        _sandbox(runtime, folder), "needle", str(folder), "count"
+    )
+    assert counted.cut_after is None
+    assert counted.entries == [(str(hay), 400)]
+
+
+@pytest.mark.skipif(shutil.which("rg") is None, reason="needs ripgrep")
+@pytest.mark.asyncio
+async def test_a_cut_inside_the_first_match_is_no_match_found_but_a_cut(tmp_path):
+    """One line longer than the cap: nothing whole came, which is not the
+    same as nothing matching."""
+    folder = tmp_path / "root" / "Home"
+    folder.mkdir(parents=True)
+    (folder / "one.json").write_text("needle " + "z" * 5_000 + "\n")
+    runtime = _LocalRuntime(folder.parent, cap=1_000)
+
+    found = await files.agrep_content(
+        _sandbox(runtime, folder), "needle", str(folder), "content"
+    )
+
+    assert found.entries == [] and found.cut_after == 0

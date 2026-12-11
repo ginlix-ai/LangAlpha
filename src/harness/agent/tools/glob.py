@@ -21,10 +21,12 @@ logger = structlog.get_logger(__name__)
 GLOB_MATCH_LIMIT = 1000
 
 
-def glob_cut_note(shown: int, total: int) -> str:
-    """What a listing cut short ends with, after a blank line."""
+def glob_cut_note(shown: int, total: int, *, at_least: bool = False) -> str:
+    """What a listing cut short ends with, after a blank line; ``at_least``
+    when ``total`` is itself a floor."""
+    of = f"at least {total}" if at_least else f"{total}"
     return (
-        f"\n\n[showing first {shown} of {total} matches — narrow "
+        f"\n\n[showing first {shown} of {of} matches — narrow "
         f"the pattern or pass a subdirectory path to see the rest]"
     )
 
@@ -90,15 +92,23 @@ def create_glob_tool(backend: FilesystemBackend) -> BaseTool:
 
             # Cap the number of paths returned to the model (see GLOB_MATCH_LIMIT),
             # virtualizing only the shown slice so a pathological match set doesn't pay
-            # full virtualization cost before truncation. The header keeps the true total.
+            # full virtualization cost before truncation. The header keeps the true
+            # total, or its floor where the search itself was cut (its note says so).
             total = len(matches)
             truncated = total > GLOB_MATCH_LIMIT
             shown = [backend.virtualize_path(m) for m in matches[:GLOB_MATCH_LIMIT]]
+            at_least = "at least " if getattr(matches, "cut", False) else ""
 
-            lines = [f"Found {total} file(s) matching '{pattern}':", *shown]
+            # Line breaks in the pattern are shown escaped, so the header stays one line.
+            shown_pattern = pattern.replace("\r", "\\r").replace("\n", "\\n")
+            lines = [f"Found {at_least}{total} file(s) matching '{shown_pattern}':", *shown]
             result = (
                 "\n".join(lines)
-                + (glob_cut_note(GLOB_MATCH_LIMIT, total) if truncated else "")
+                + (
+                    glob_cut_note(GLOB_MATCH_LIMIT, total, at_least=bool(at_least))
+                    if truncated
+                    else ""
+                )
                 + notes
             )
 

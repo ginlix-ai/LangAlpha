@@ -25,6 +25,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
+from harness.core.sandbox.search_found import GlobListing
+
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 ORG, TEAM = "org-matrix", "team-semis"
@@ -199,7 +201,9 @@ def files(monkeypatch):
     sandbox.is_ready.return_value = True
     sandbox.validate_path.return_value = True
     sandbox.virtualize_path = lambda p: p
-    sandbox.aglob_files = AsyncMock(side_effect=lambda *a, **k: [f"{ROOT}/{p}" for p in stored])
+    sandbox.aglob_files = AsyncMock(
+        side_effect=lambda *a, **k: GlobListing([f"{ROOT}/{p}" for p in stored])
+    )
 
     @asynccontextmanager
     async def acquire(workspace_id, _caller):

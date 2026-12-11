@@ -2,28 +2,52 @@
 
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from harness.core.sandbox.files import aglob_files
+from harness.core.sandbox import files
+from harness.core.sandbox.providers._output_cap import CappedOutput
+from harness.core.sandbox.runtime import READ_OUTPUT_CAP, ExecResult
 from tests.unit.sandbox_call_fakes import with_call_helpers
 
 
-class _LocalRuntime:
-    """Runs the shipped glob script with this interpreter."""
+async def aglob_files(*args, **kwargs) -> list[str]:
+    """The paths of a glob that came back whole."""
+    listing = await files.aglob_files(*args, **kwargs)
+    assert not listing.cut
+    return listing.paths
 
-    async def exec(self, command: str, timeout: int = 60):
+
+class _LocalRuntime:
+    """Runs the shipped glob script with this interpreter, its output held to
+    ``cap`` as a provider's exec holds it; ``printed`` is all it printed."""
+
+    def __init__(self, cap: int = READ_OUTPUT_CAP) -> None:
+        self.cap = cap
+        self.printed = ""
+
+    async def exec_read(self, command: str, timeout: int = 60):
         command = command.replace("python3", sys.executable, 1)
         done = subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True)
-        return SimpleNamespace(
-            stdout=done.stdout, stderr=done.stderr, exit_code=done.returncode
+        self.printed = done.stdout
+        output = CappedOutput(self.cap)
+        output.add(done.stdout.encode())
+        return ExecResult(
+            stdout=output.text(),
+            stderr=done.stderr,
+            exit_code=done.returncode,
+            stdout_truncated=output.over,
         )
 
+    def exec_deadline_s(self, timeout: float) -> float:
+        return 2 * timeout + 60
 
-def _sandbox() -> SimpleNamespace:
-    async def _call(fn, *args, retry_policy=None, **kwargs):
+
+def _sandbox(runtime: _LocalRuntime | None = None) -> SimpleNamespace:
+    async def _call(fn, *args, retry_policy=None, total_timeout=None, **kwargs):
         return await fn(*args, **kwargs)
 
     return with_call_helpers(SimpleNamespace(
@@ -32,7 +56,7 @@ def _sandbox() -> SimpleNamespace:
             filesystem=SimpleNamespace(enable_path_validation=False)
         ),
         _normalize_search_path=lambda path: path,
-        runtime=_LocalRuntime(),
+        runtime=runtime or _LocalRuntime(),
         _runtime_call=_call,
     ))
 
@@ -135,3 +159,38 @@ async def test_a_link_reaching_the_mount_another_way_is_still_the_mount(
     found = await aglob_files(_sandbox(), "*/*.csv", str(workspace))
 
     assert found == [str(workspace / "data" / "a.csv")]
+
+
+def _reports(folder: Path, count: int) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for i in range(count):
+        (folder / f"report-{i:04d}.csv").write_text("x")
+
+
+@pytest.mark.asyncio
+async def test_a_listing_past_the_read_cap_keeps_only_its_whole_paths(tmp_path):
+    """The path the cap cut through and the notice after it are no paths:
+    what comes back is the head of the whole listing, said to be cut."""
+    _reports(tmp_path / "w", 200)
+    whole = await files.aglob_files(_sandbox(), "*.csv", str(tmp_path / "w"))
+
+    listing = await files.aglob_files(
+        _sandbox(_LocalRuntime(cap=4000)), "*.csv", str(tmp_path / "w")
+    )
+
+    assert listing.cut
+    assert 0 < len(listing.paths) < 200
+    assert listing.paths == whole.paths[: len(listing.paths)]
+    assert all(Path(path).is_file() for path in listing.paths)
+
+
+@pytest.mark.asyncio
+async def test_a_listing_within_the_read_cap_is_what_the_walk_printed(tmp_path):
+    _reports(tmp_path / "w", 200)
+    runtime = _LocalRuntime()
+
+    listing = await files.aglob_files(_sandbox(runtime), "*.csv", str(tmp_path / "w"))
+
+    assert not listing.cut
+    assert "\n".join(listing.paths) == runtime.printed.strip()
+    assert len(listing.paths) == 200

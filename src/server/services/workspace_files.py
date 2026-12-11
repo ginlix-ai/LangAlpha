@@ -395,6 +395,14 @@ def to_client_path(
     return virtual_path
 
 
+def listing_marks(cut: bool) -> dict[str, bool]:
+    """What an answer built from a sandbox listing its read cap cut carries:
+    ``truncated``, so a client shows its files as the first of more, never
+    as all of them, as a line-range read's ``truncated`` says the file goes
+    on. A whole listing carries nothing."""
+    return {"truncated": True} if cut else {}
+
+
 def previous_dir_names_of(workspace: Mapping[str, Any] | None) -> tuple[str, ...]:
     """The folders a rename moved this workspace out of, for folding old spellings.
 

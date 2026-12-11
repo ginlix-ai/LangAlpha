@@ -508,6 +508,23 @@ class TestGrepWalksAsRg:
         assert _computer_routes_read(route_greps) == []
 
 
+class TestAGrepCutAtTheReadCapSaysSo:
+    @pytest.mark.asyncio
+    async def test_a_page_filled_by_a_route_still_carries_the_cut(self, files, sandbox):
+        """What the cut lost would have come before a route's files, so a page
+        the routes fill is not the head of the answer."""
+        sandbox.agrep_rich.return_value = GrepAnswer(
+            [ON_DISK, f"{ON_DISK}.bak"], ["[stopped at the read cap]"], cut=True
+        )
+
+        answer = await _grep(files, "Home notes", head_limit=3)
+
+        assert WORKSPACE_MEMORY in answer
+        assert len(answer) == 3
+        assert answer.cut is True
+        assert "[stopped at the read cap]" in answer.notes
+
+
 class TestGrepSearchesTheFoldersMemoryByDefault:
     """A Grep from the folder searches the folder's own memory,
     ``.agents/memory/``, as though ``path`` named it beside the folder, so
@@ -1707,6 +1724,11 @@ class _LocalRuntime:
                 code = 1
         return SimpleNamespace(stdout=out.getvalue(), stderr=err.getvalue(), exit_code=code)
 
+    exec_read = exec
+
+    def exec_deadline_s(self, timeout: float) -> float:
+        return 2 * timeout + 60
+
 
 def _agents_glob(runtime_call):
     """The agent's Glob in the sandbox (``SandboxBackend.aglob_paths``),
@@ -1730,7 +1752,7 @@ async def _disk_glob(pattern: str, path: str) -> list[str]:
     """The sandbox's own Glob, run here over the disk at ``path``, with the
     folders it drops and its history rule."""
 
-    async def call(fn, *args, retry_policy=None, **kwargs):
+    async def call(fn, *args, retry_policy=None, total_timeout=None, **kwargs):
         return await fn(*args, **kwargs)
 
     return await _agents_glob(call)(pattern, path)

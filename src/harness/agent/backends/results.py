@@ -35,13 +35,17 @@ class WriteTextResult(TypedDict, total=False):
 
 
 class GrepAnswer(list):
-    """A Grep answer with ``notes`` for whoever reads it, each saying what the
-    search left out, such as files a route stopped before. A plain list
-    answer has none."""
+    """A Glob or Grep answer with ``notes`` for whoever reads it, each saying
+    what the search left out, such as files a route stopped before. ``cut``:
+    a search in it stopped before its end, so a count of its entries is a
+    floor. A plain list answer has neither."""
 
-    def __init__(self, entries: Iterable[Any] = (), notes: Iterable[str] = ()) -> None:
+    def __init__(
+        self, entries: Iterable[Any] = (), notes: Iterable[str] = (), *, cut: bool = False
+    ) -> None:
         super().__init__(entries)
         self.notes = tuple(notes)
+        self.cut = cut
 
 
 class RouteRefused(Exception):

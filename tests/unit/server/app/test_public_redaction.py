@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from harness.core.sandbox.search_found import GlobListing
 from src.server.preview_proxy.page_bridge import bridge_for
 from src.server.utils.secret_redactor import SecretRedactor
 
@@ -789,6 +790,7 @@ def _warm_manager(
     *,
     resolves: str = "/home/workspace/data/x.txt",
     listing: list[str] | None = None,
+    cut: bool = False,
 ):
     """A WorkspaceManager holding a ready session whose sandbox serves ``content``.
 
@@ -803,7 +805,7 @@ def _warm_manager(
     sandbox.validate_and_normalize_path.return_value = (resolves, None)
     sandbox.virtualize_path.return_value = "data/x.txt"
     sandbox.adownload_file_bytes = AsyncMock(return_value=content)
-    sandbox.aglob_files = AsyncMock(return_value=listing or [])
+    sandbox.aglob_files = AsyncMock(return_value=GlobListing(listing or [], cut))
     sandbox.config.filesystem.allowed_directories = ["/home/workspace"]
 
     async def exec_result(command, **_kwargs):
@@ -889,8 +891,12 @@ class TestPublicSharedBytesPrecedence:
         assert resp.content == b"live copy"
         file_svc.assert_not_awaited()
 
-    async def test_list_serves_the_live_tree_over_the_manifest(self, public_client):
-        """The live tree wins, and the gate runs on what it actually returned."""
+    @pytest.mark.parametrize("cut", [True, False])
+    async def test_list_serves_the_live_tree_over_the_manifest(
+        self, public_client, cut
+    ):
+        """The live tree wins, and the gate runs on what it actually returned. A
+        listing past the sandbox's read cap is marked truncated; a whole one is not."""
         file_tree = AsyncMock(return_value=[{"path": "data/gone.txt"}])
         holder = _warm_manager(
             resolves="/home/workspace",
@@ -898,6 +904,7 @@ class TestPublicSharedBytesPrecedence:
                 "/home/workspace/data/x.txt",
                 "/home/workspace/.agents/user/memory/memory.md",
             ],
+            cut=cut,
         )
         with (
             patch(_THREAD_BY_TOKEN, AsyncMock(return_value=_make_thread())),
@@ -919,6 +926,7 @@ class TestPublicSharedBytesPrecedence:
         assert resp.status_code == 200
         assert resp.json()["source"] == "sandbox"
         assert resp.json()["files"] == ["data/x.txt"]
+        assert resp.json().get("truncated") is (True if cut else None)
         file_tree.assert_not_awaited()
 
     async def test_read_stops_at_a_warm_sandbox_that_has_no_such_file(

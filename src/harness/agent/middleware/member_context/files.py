@@ -683,17 +683,27 @@ def _listing_capped(listing: str) -> str:
     if len(listing) <= MEMORY_READ_CHARS:
         return listing
     header, _, rest = listing.partition("\n")
-    total = int(m.group(1)) if (m := re.match(r"Found (\d+) ", header)) else 0
-    # The tool's own note, if it cut the listing too, is written again.
-    paths = [line for line in rest.split("\n") if line and not line.startswith("[showing first ")]
-    room = MEMORY_READ_CHARS - len(header) - len(glob_cut_note(len(paths), max(total, len(paths))))
+    m = re.match(r"Found (at least )?(\d+) ", header)
+    total, at_least = (int(m.group(2)), bool(m.group(1))) if m else (0, False)
+    # The paths end at the first blank line; the notes after it follow the
+    # rebuilt footer, except the tool's own cut note, which is written again.
+    body, _, tail = rest.partition("\n\n")
+    paths = [line for line in body.split("\n") if line]
+    notes = "".join(
+        f"\n\n{note}" for note in tail.split("\n\n") if note and not note.startswith("[showing first ")
+    )
+
+    def footer(shown: int) -> str:
+        return glob_cut_note(shown, max(total, len(paths)), at_least=at_least) + notes
+
+    room = MEMORY_READ_CHARS - len(header) - len(footer(len(paths)))
     kept: list[str] = []
     for path in paths:
         room -= len(path) + 1
         if room < 0:
             break
         kept.append(path)
-    return "\n".join([header, *kept]) + glob_cut_note(len(kept), max(total, len(paths)))
+    return "\n".join([header, *kept]) + footer(len(kept))
 
 
 def _read_capped(text: str, args: Mapping[str, Any]) -> str:
