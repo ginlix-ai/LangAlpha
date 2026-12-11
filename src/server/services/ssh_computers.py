@@ -16,7 +16,6 @@ import binascii
 import hashlib
 import logging
 import posixpath
-import re
 from dataclasses import asdict, dataclass, field
 from typing import (
     Any,
@@ -33,7 +32,6 @@ from typing import (
 
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers import ssh as ssh_provider
-from harness.core.sandbox.providers._ssh_authorized_key import authorized_key_line
 from harness.core.sandbox.providers._ssh_connect import not_connected_error
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
 from src.server.database.computer import (
@@ -42,6 +40,7 @@ from src.server.database.computer import (
     get_computers_for_user,
 )
 from src.config.encryption import encryption_configured
+from src.server.database.ssh_key_line import KEY_LINE_NOTE, record_key_line_note
 from src.server.database.ssh_keys import (
     get_user_ssh_private_key,
     get_user_ssh_public_key,
@@ -61,6 +60,7 @@ from src.server.models.computer import (
     ROOT_DIR_MAX,
 )
 from src.server.services.ssh_dial_budget import spend_dials
+from src.server.services.ssh_key_install import key_line_refused
 from src.server.services.ssh_tunnels import tunnels_enabled
 
 logger = logging.getLogger(__name__)
@@ -70,9 +70,6 @@ SSH_KIND = "ssh"
 # is better told the machine is slow to answer than kept waiting.
 PROBE_TIMEOUT_S = 20.0
 _KEY_COMMENT = "langalpha"
-# A key line's characters: the key's base64, its type and comment, and the
-# options' address list, whose double quotes the command escapes.
-_QUOTABLE_LINE = re.compile(r'[A-Za-z0-9+/=@._ ,:"-]+')
 
 
 class SSHUnavailable(RuntimeError):
@@ -111,34 +108,6 @@ def _require_encryption() -> None:
             "SSH computers need encryption at rest, which this server has not "
             "configured. Set BYOK_ENCRYPTION_KEY to enable them."
         )
-
-
-def authorized_keys_command(line: str) -> str:
-    """Adds the key's line to the login account once, however often it is run.
-
-    A file whose last line has no newline gets one first, or the line would
-    be appended to that one and both keys stop working. It runs under
-    ``sh -c`` so a fish or csh login shell runs it as well, which is why the
-    line, ours, must hold nothing either shell would read as quoting but the
-    double quotes escaped here, which neither reads inside single quotes. An
-    older line for the key is left; the computer's next start replaces it.
-    """
-    if not _QUOTABLE_LINE.fullmatch(line):
-        raise ValueError("The key line holds characters the command cannot quote.")
-    quoted = line.replace('"', '\\"')
-    return (
-        f'sh -c \'k="{quoted}"; f=~/.ssh/authorized_keys; '
-        "mkdir -p ~/.ssh && chmod 700 ~/.ssh && "
-        '{ grep -qxF "$k" "$f" 2>/dev/null || '
-        '{ [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ] && echo >> "$f"; '
-        'echo "$k" >> "$f"; }; } && chmod 600 "$f"\''
-    )
-
-
-def key_install(key: Dict[str, str], settings: SSHConfig) -> Dict[str, str]:
-    """``key``, from :func:`ensure_client_key`, with the command that installs it."""
-    line = authorized_key_line(key["public_key"], settings.login_from)
-    return {**key, "authorized_keys_command": authorized_keys_command(line)}
 
 
 async def ensure_client_key(user_id: str) -> Dict[str, str]:
@@ -197,13 +166,26 @@ async def client_key(user_id: str) -> str:
     return await load_client_key(user_id)
 
 
+async def _record_key_line_note(target: Any, note: Optional[str]) -> None:
+    await record_key_line_note(
+        target.key_owner,
+        host=target.host,
+        port=target.port,
+        username=target.username,
+        tunnel=target.tunnel or "",
+        note=note,
+    )
+
+
 def install_client_key_loader() -> None:
-    """Give the provider its key loader in this worker.
+    """Give the provider its key loader in this worker, and where a start
+    keeps what the owner is told of the key's line on the machine.
 
     Every worker runs this from the lifespan, since a computer's start can land
     on any of them.
     """
     ssh_provider.set_client_key_loader(load_client_key)
+    ssh_provider.set_key_line_noticer(_record_key_line_note)
 
 
 async def probe(
@@ -236,7 +218,8 @@ async def probe(
         SSHConnectError: The machine refused, could not be reached, presented
             a host key other than ``host_key``, is at an address *settings*
             do not allow, did not answer in time, or cannot give the login
-            user ``root_dir`` (code ``root_dir``).
+            user ``root_dir`` (code ``root_dir``). A refused key on an sshd
+            that cannot take the key's line is ``key_line_refused``.
     """
     try:
         async with asyncio.timeout(PROBE_TIMEOUT_S):
@@ -259,6 +242,18 @@ async def probe(
             "timeout",
             f"{host} did not finish answering within {int(PROBE_TIMEOUT_S)} seconds.",
         ) from None
+    except SSHConnectError as e:
+        if e.code == "auth_failed":
+            refused = key_line_refused(
+                e,
+                ssh_provider.public_key_of(private_key),
+                settings.login_from,
+                username=username,
+                host=host,
+            )
+            if refused is not None:
+                raise refused from e
+        raise
 
 
 def probe_response(
@@ -988,5 +983,6 @@ def ssh_info(
         helper=bool(config.get("helper")),
         os=config.get("os") or None,
         model=shown.get("model") or None,
+        key_line_note=shown.get(KEY_LINE_NOTE) or None,
         **{k: machine.get(k) for k in ("distro", "arch", "cpu", "cores", "memory_bytes")},
     )

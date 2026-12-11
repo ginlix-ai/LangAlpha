@@ -1,18 +1,33 @@
 """The line that lets the deployment log in to a machine its owner adds.
 
 The client key authorizes the deployment on every machine the user adds, so
-its line narrows what the key can do to what the deployment does with it: no
-agent or X11 forwarding, and, once the deployment names the addresses its
-connections come from (``SSHConfig.login_from``), logins only from those and
-from the machine itself, which is where a tunnel delivers them. A copy of the
-key taken from the deployment's database is then no use from anywhere else.
+its line narrows what the key can do to what the deployment does with it:
+commands and SFTP, and local forwarding only to the machine's own
+127.0.0.1, which is how a preview reaches a port there; no terminal, agent
+or X11 forwarding, and no ``~/.ssh/rc``. Remote forwarding stays open, since
+``port-forwarding`` turns both kinds on and limiting it takes OpenSSH 7.8;
+the key runs commands as the user anyway. Once the deployment names the
+addresses its connections come from (``SSHConfig.login_from``), logins come
+only from those and from the machine itself, which is where a tunnel
+delivers them. Logins to a dialed machine are then admitted only from those
+sources.
 
-The line is written by whatever installs the key (the pairing script, the
-command the user runs by hand), which add it when absent. Each start brings
-the machine's lines for the key to the current one (``converge_script``), so
-a change to ``login_from`` reaches the machines already added, and a
-removal takes them away again (``remove_script``) when no other computer of
-the owner's logs in to the machine as that user.
+``restrict`` and ``port-forwarding`` need OpenSSH 7.2 or later, and Dropbear
+has no ``port-forwarding``: either refuses the whole line, and with it the
+key. A machine whose sshd names itself as one of those gets the older line
+instead, which turns off only agent and X11 forwarding (:func:`line_for`).
+Dropbear has no ``from=`` either, so with ``login_from`` set it has no line
+at all that keeps it.
+
+The line is written by whatever installs the key: the pairing script, which
+makes it the only line for the key (``converge_script``) and, on an sshd
+that refuses it, puts the older one in its place, or the command the user
+runs by hand, which adds it when absent. Each create and start brings the
+machine's lines for the key to the one its sshd takes (:func:`converged_line`),
+so a change to ``login_from`` or to the line reaches the machines already
+added, and a removal takes them away again (``remove_script``) when no other
+computer of the owner's logs in to the machine as that user. A line the owner
+changed by hand is theirs, and is never replaced by a broader one.
 """
 
 from __future__ import annotations
@@ -25,12 +40,27 @@ from collections.abc import Sequence
 # Where a tunnel's connections reach sshd: the machine's own ssh client
 # forwards them to localhost.
 LOOPBACK = ("127.0.0.1", "::1")
-_OPTIONS = "no-agent-forwarding,no-X11-forwarding"
+# Everything off, then forwarding back on to 127.0.0.1 at any port, the one
+# host the server forwards to (``Link.forward``). sshd matches the host as
+# written, with no lookup, so "localhost" would not pass.
+_OPTIONS = 'restrict,port-forwarding,permitopen="127.0.0.1:*"'
+# The line before ``restrict``, which an sshd that predates it still gets.
+_LEGACY_OPTIONS = "no-agent-forwarding,no-X11-forwarding"
+# How Dropbear names itself in its handshake ("SSH-2.0-dropbear_2022.83").
+_DROPBEAR = "SSH-2.0-dropbear"
+# How an OpenSSH sshd names itself in its handshake ("SSH-2.0-OpenSSH_9.6p1",
+# "SSH-2.0-OpenSSH_for_Windows_8.1").
+_OPENSSH = re.compile(r"SSH-2\.0-OpenSSH_(?:for_Windows_)?(\d+)\.(\d+)")
 _KEY = re.compile(r"^[A-Za-z0-9@.-]+ [A-Za-z0-9+/=]+( [A-Za-z0-9@._-]+)?$")
 
 
-def authorized_key_line(public_key: str, login_from: Sequence[str] = ()) -> str:
+def authorized_key_line(
+    public_key: str, login_from: Sequence[str] = (), *, restrict: bool = True
+) -> str:
     """The line for ``public_key`` ("ssh-ed25519 AAAA... comment").
+
+    ``restrict`` False is the older line, for an sshd :func:`restricts` says
+    would refuse the current one (:func:`line_for`).
 
     Raises:
         ValueError: The key is not one line of the shape a generated key has,
@@ -42,10 +72,89 @@ def authorized_key_line(public_key: str, login_from: Sequence[str] = ()) -> str:
         raise ValueError("The public key is not a single OpenSSH key line.")
     for source in login_from:
         ipaddress.ip_network(source, strict=False)
-    options = _OPTIONS
+    options = _OPTIONS if restrict else _LEGACY_OPTIONS
     if login_from:
         options = f'from="{",".join([*login_from, *LOOPBACK])}",{options}'
     return f"{options} {key}"
+
+
+def restricts(server_version: str) -> bool:
+    """Whether the server that sent ``server_version`` in its handshake takes
+    the current line: anything but an OpenSSH older than 7.2 or a Dropbear.
+
+    LangAlpha's helper keeps the line in its own folder and reads only the
+    key from it, so it takes either.
+    """
+    if is_dropbear(server_version):
+        return False
+    found = _openssh(server_version)
+    return found is None or found >= (7, 2)
+
+
+def known_to_restrict(server_version: str) -> bool:
+    """Whether the server is an OpenSSH known to take the current line (7.2 or
+    later). Any other may refuse it, so a pairing that finds the key refused
+    there tries the older line before it gives up."""
+    found = _openssh(server_version)
+    return found is not None and found >= (7, 2)
+
+
+def may_take_older(login_from: Sequence[str], server_version: str) -> bool:
+    """Whether a server that turned the current line away may take the older
+    one: any that answered but an OpenSSH known to take the current, and
+    Dropbear only while no ``login_from`` asks for ``from=``."""
+    if not server_version or known_to_restrict(server_version):
+        return False
+    return not (login_from and is_dropbear(server_version))
+
+
+def is_dropbear(server_version: str) -> bool:
+    """Whether ``server_version`` is a Dropbear sshd's handshake."""
+    return server_version.startswith(_DROPBEAR)
+
+
+def _openssh(server_version: str) -> tuple[int, int] | None:
+    found = _OPENSSH.match(server_version)
+    return None if found is None else (int(found[1]), int(found[2]))
+
+
+def line_for(
+    public_key: str, login_from: Sequence[str], server_version: str
+) -> str | None:
+    """The line for ``public_key`` that the sshd which sent ``server_version``
+    takes, None when no line it takes keeps ``login_from``.
+
+    Dropbear refuses a line holding any option it does not know, and knows
+    no ``from=`` (``svr-authpubkeyoptions.c``), so with ``login_from`` set
+    it gets no line: the one it has stays as it is rather than be rewritten
+    into one it would refuse, or one that drops the addresses.
+
+    Raises:
+        ValueError: As for :func:`authorized_key_line`.
+    """
+    if restricts(server_version):
+        return authorized_key_line(public_key, login_from)
+    if login_from and is_dropbear(server_version):
+        return None
+    return authorized_key_line(public_key, login_from, restrict=False)
+
+
+def converged_line(
+    public_key: str, login_from: Sequence[str], server_version: str
+) -> str | None:
+    """The line a create or start makes the machine's lines for the key, None
+    to leave them as they are.
+
+    :func:`line_for`, on the sshds whose options are known: OpenSSH and
+    Dropbear. Any other server took the line it has, and a rewrite to one it
+    may not take would lock the deployment out of it.
+
+    Raises:
+        ValueError: As for :func:`authorized_key_line`.
+    """
+    if _openssh(server_version) is None and not is_dropbear(server_version):
+        return None
+    return line_for(public_key, login_from, server_version)
 
 
 def admits(login_from: Sequence[str], address: str) -> bool:
@@ -76,12 +185,14 @@ def converge_script(line: str) -> str:
     file, which is left alone) or ``skipped``: a link, a file this account
     does not own (as a managed one is), or a line for the key the owner
     changed, by commenting it out or giving it options of their own, which
-    is theirs to keep. Only a line as this module writes it, or the key
-    bare, is ours to replace. The file is replaced whole, and only when the
-    new one holds every other line byte for byte, so a failure part way, or
-    a grep that reads the file as binary, leaves it as it was. Rewrites on one
-    login take turns, and one that finds the file changed since it read it
-    leaves it alone.
+    is theirs to keep. Only a line as this module writes it, current or
+    older (``restrict`` False, or from before ``restrict``), or the key
+    bare, is ours to replace, and one with ``from=`` only by a line with
+    ``from=`` too: an owner narrows ours by putting a ``from=`` before it.
+    The file is replaced whole, and only when the new one holds every other
+    line byte for byte, so a failure part way, or a grep that reads the file
+    as binary, leaves it as it was. Rewrites on one login take turns, and
+    one that finds the file changed since it read it leaves it alone.
     """
     # Options, key type, key, comment: the options hold no spaces.
     _, key_type, blob, *_ = line.split()
@@ -107,6 +218,9 @@ def remove_script(public_key: str) -> str:
 def _rewrite_script(key_type: str, blob: str, line: str | None) -> str:
     """The file with no line for the key but ``line``, when one is given."""
     keep = line is not None
+    # Set when ``line`` admits any address, which never replaces a line
+    # with from=; a removal takes such a line all the same.
+    wide = "1" if keep and not line.startswith("from=") else ""
     k = f"k={shlex.quote(line)}\n" if keep else ""
     current = (
         'if [ "$m" = 1 ] && grep -aqxF -- "$k" "$f"; then echo current; exit 0; fi\n'
@@ -123,6 +237,8 @@ f="$HOME/.ssh/authorized_keys"
 {k}y={shlex.quote(key_type)}
 b={shlex.quote(blob)}
 o={shlex.quote(_OPTIONS)}
+p={shlex.quote(_LEGACY_OPTIONS)}
+w={wide}
 if [ -L "$f" ] || [ ! -f "$f" ] || [ ! -O "$f" ]; then echo skipped; exit 0; fi
 LC_ALL=C; export LC_ALL
 umask 077
@@ -150,16 +266,18 @@ s=$(cksum < "$f")
 m=$(grep -acF -- "$b" "$f")
 [ $? -le 1 ] || {{ echo "Could not read $f" >&2; exit 1; }}
 [ "$m" -gt 0 ] || {{ echo absent; exit 0; }}
-# Ours: the key bare, or with the options authorized_key_line writes.
+# Ours: the key bare, or with either set of options authorized_key_line
+# writes. The options are matched as written: the current ones hold a "*".
 grep -aF -- "$b" "$f" | (
   set -f
   while IFS= read -r l; do
     set -- $l
     case $1 in
       "$y") [ "$2" = "$b" ] || exit 3 ;;
-      "$o") [ "$2 $3" = "$y $b" ] || exit 3 ;;
-      from=\\"*\\","$o")
-        a=${{1#from=\\"}}; a=${{a%\\",$o}}
+      "$o"|"$p") [ "$2 $3" = "$y $b" ] || exit 3 ;;
+      from=\\"*\\","$o"|from=\\"*\\","$p")
+        [ -z "$w" ] || exit 3
+        a=${{1#from=\\"}}; a=${{a%\\","$o"}}; a=${{a%\\","$p"}}
         case $a in *\\"*) exit 3 ;; esac
         [ "$2 $3" = "$y $b" ] || exit 3 ;;
       *) exit 3 ;;
