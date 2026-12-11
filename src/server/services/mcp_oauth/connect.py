@@ -48,12 +48,21 @@ from mcp.shared.auth import (
     ProtectedResourceMetadata,
 )
 
+from src.config.encryption import encryption_configured
 from src.config.env import MCP_CLIENT_METADATA_URL
 from src.config.product import get_product
 from src.server.database.egress_grants import apply_consent_to_active_grants
 from src.server.database.mcp_config_version import bump_user_workspaces_mcp_version
 from src.server.database.mcp_descriptions import drop_descriptions
-from src.server.database.mcp_oauth import Secrets, get_connection, upsert_connection
+from src.server.database.mcp_oauth import (
+    RefreshBundle,
+    Unreadable,
+    get_connection,
+    get_refresh_bundle,
+    open_texts,
+    seal_texts,
+    upsert_connection,
+)
 from src.server.database.mcp_servers import (
     get_catalog_server,
     list_catalog_servers,
@@ -91,6 +100,9 @@ from src.server.services.mcp_oauth.redirects import (
     sanitize_return_to,
     sanitize_web_origin,
 )
+from src.server.services.mcp_oauth.lifecycle import settled_bundle
+from src.server.services.mcp_oauth.resource import resource_indicator
+from src.server.services.mcp_oauth.revocation import revoke_replaced
 from src.server.services.mcp_oauth.tokens import (
     PROTOCOL_VERSION,
     TokenExchangeError,
@@ -210,6 +222,46 @@ class ConnectState(BaseModel):
     # ``services.mcp_saves``). A build without the field reads such a record as
     # a reconnect, finds no row, and answers SERVER_CHANGED, writing nothing.
     pending: bool = False
+    # ``code_verifier`` and a non-empty ``client_secret`` are held encrypted
+    # with the at-rest key (``seal_texts``) and opened by the claim, so Redis
+    # never holds either in the clear. False reads a record from a build that
+    # parked them plain, which a connect across a deploy still finishes.
+    sealed: bool = False
+
+
+async def _seal(record: ConnectState) -> ConnectState:
+    """``record`` as it is parked: its verifier and a non-empty secret sealed.
+    An empty secret (a public client) stays empty: it is the record's "no
+    secret", and there is nothing in it to hide."""
+    secret = record.client_secret
+    verifier, *sealed_secret = await seal_texts(
+        [record.code_verifier, secret] if secret else [record.code_verifier]
+    )
+    return record.model_copy(
+        update={
+            "code_verifier": verifier,
+            "client_secret": sealed_secret[0] if sealed_secret else "",
+            "sealed": True,
+        }
+    )
+
+
+async def _open(record: ConnectState) -> ConnectState:
+    """:func:`_seal` undone; a record an earlier build parked plain, as it is.
+    Raises for one that will not open."""
+    if not record.sealed:
+        return record
+    sealed = [record.code_verifier]
+    if record.client_secret:
+        sealed.append(record.client_secret)
+    verifier, *secret = await open_texts(sealed)
+    return record.model_copy(
+        update={
+            "code_verifier": verifier,
+            "client_secret": secret[0] if secret else "",
+            "sealed": False,
+        }
+    )
 
 
 def _cache_client():
@@ -470,11 +522,52 @@ class _Registration(NamedTuple):
     authorize_scope: str | None = None
 
 
+# What a stored registration was made against, besides the server: the issuer
+# string, and the endpoints it was registered at and is spent at. The issuer
+# alone is a name the metadata document chooses (unchecked against anything on
+# the legacy discovery path), so matching it is no evidence the client and its
+# secret belong to the authorization server answering now.
+_REGISTRATION_BINDING = (
+    "issuer",
+    "registration_endpoint",
+    "authorization_endpoint",
+    "token_endpoint",
+)
+
+# A registration answered with one of these needs its secret at the token
+# endpoint; ``none`` and an unstated method do not say.
+_SECRET_AUTH_METHODS = frozenset({"client_secret_basic", "client_secret_post"})
+
+
+def _registered_elsewhere(
+    existing, server_url: str, as_metadata: OAuthMetadata
+) -> str | None:
+    """What differs between a stored registration's binding and this connect's,
+    or None when all of it matches. A value the row does not record differs:
+    a binding that cannot be compared is not reused.
+
+    The one exception is a registration endpoint the server no longer
+    advertises: it has closed registration, so a new client cannot be made,
+    and the stored one's secret still goes only where the issuer and the other
+    two endpoints, which must still match, say."""
+    if not existing.server_url or existing.server_url != server_url:
+        return "server URL"
+    current = as_metadata.model_dump(mode="json", exclude_none=True)
+    for field in _REGISTRATION_BINDING:
+        if field == "registration_endpoint" and not current.get(field):
+            continue
+        stored = existing.as_metadata.get(field)
+        if not stored or stored != current.get(field):
+            return field
+    return None
+
+
 async def _register_client(
     client,
     *,
     user_id: str,
     server_name: str,
+    server_url: str,
     as_metadata: OAuthMetadata,
     client_metadata: OAuthClientMetadata,
     auth_base_url: str,
@@ -486,11 +579,15 @@ async def _register_client(
     registration to reuse, and a client_id left over from DCR against a server
     that has since advertised CIMD is precisely what must not be reused.
 
-    The DCR path reuses a stored registration when it still fits: same issuer,
-    and it already covers the redirect_uris we are about to send. That second
-    half matters after a SERVER_BASE_URL change, where the stored registration
-    carries the old callback and the AS rejects every authorize request with no
-    path back in-product.
+    The DCR path reuses a stored registration when it still fits: made for the
+    same server URL against the same issuer and endpoints
+    (``_registered_elsewhere``), its secret still held if it needs one, and it
+    already covers the redirect_uris we are about to send. Reusing one that
+    does not fit hands its client_id, and its secret, to whatever token
+    endpoint the current metadata names. The redirect half matters after a
+    SERVER_BASE_URL change, where the stored registration carries the old
+    callback and the AS rejects every authorize request with no path back
+    in-product.
     """
     metadata_url = _client_metadata_url()
     if should_use_client_metadata_url(as_metadata, metadata_url):
@@ -504,7 +601,16 @@ async def _register_client(
                 redirect_uris=client_metadata.redirect_uris,
             )
         )
-    existing = await get_connection(user_id, server_name, secrets=Secrets.FULL)
+    existing = await get_refresh_bundle(user_id, server_name)
+    if isinstance(existing, Unreadable):
+        # Stored under an earlier key: its secret is lost, so the client is no
+        # use, and a new registration lets the reconnect replace the row.
+        logger.warning(
+            "[mcp_oauth] re-registering %s for user=%s: the stored credentials "
+            "do not decrypt under the current key",
+            server_name, user_id,
+        )
+        existing = None
     if existing and existing.client_info:
         try:
             stored = OAuthClientInformationFull.model_validate(existing.client_info)
@@ -514,9 +620,27 @@ async def _register_client(
                     "metadata document and this server is asking for DCR",
                     server_name,
                 )
-            elif stored.client_id and existing.as_metadata.get("issuer") == str(
-                as_metadata.issuer
+            elif (
+                moved := _registered_elsewhere(existing, server_url, as_metadata)
+            ) is not None:
+                logger.info(
+                    "[mcp_oauth] re-registering %s: the stored registration was "
+                    "made against a different %s",
+                    server_name,
+                    moved,
+                )
+            elif (
+                stored.token_endpoint_auth_method in _SECRET_AUTH_METHODS
+                and not existing.client_secret
             ):
+                # A disconnect drops the secret, and the client is no use
+                # without it: its token exchange would be refused.
+                logger.info(
+                    "[mcp_oauth] re-registering %s: the stored registration's "
+                    "client secret is gone",
+                    server_name,
+                )
+            elif stored.client_id:
                 wanted = {str(u) for u in (client_metadata.redirect_uris or [])}
                 registered = {str(u) for u in (stored.redirect_uris or [])}
                 # A stored registration's scope overrides the one we just
@@ -742,8 +866,9 @@ async def _supersede_inflight(user_id: str, scope: str, state: str) -> None:
     once -- two tabs, or a browser tab and the desktop window -- and both would
     finish: each exchanged its own code, and the connection row kept whichever
     landed last. The row itself was fine, but the losing flow had by then been
-    granted real access that we then held no record of, and we do not revoke at
-    the vendor (see ``disconnect_server``). It stayed live on the brokerage
+    granted real access that we then held no record of, so nothing could revoke
+    it at the vendor (``disconnect_server`` revokes only what a row holds). It
+    stayed live on the brokerage
     account, absent from every screen we show, until it expired on its own. A
     vendor that allows one connected AI platform per account made it worse: the
     second grant displaced the first, so one connection cost the user their
@@ -850,7 +975,9 @@ async def _drop_what_the_vendor_displaced(
         connection = await get_connection(user_id, name)
         if connection is None or connection.status == ConnectionStatus.REVOKED:
             continue
-        await disconnect_server(user_id, name)
+        # The vendor dropped this grant already; revoking it there could only
+        # reach the one that displaced it.
+        await disconnect_server(user_id, name, revoke_at_vendor=False)
         logger.info(
             "[mcp_oauth] disconnected user=%s server=%s: %s displaced it at %s",
             user_id, name, server_name, vendor.name,
@@ -1062,25 +1189,38 @@ async def start_sign_in(
             as_metadata=as_metadata,
             auth_server_url=auth_server_url,
         )
+
+        # Everything that can refuse this connect for good is asked before the
+        # registration below, which creates a client at the vendor that nothing
+        # keeps unless the connect gets as far as parking its state.
+        #
+        # The authorize URL is opened by the user's browser, not by us — but it
+        # must still be a public HTTPS endpoint, or the flow becomes an open
+        # redirector into private address space.
+        from src.utils.egress_guard import pin_public_url
+
+        authorize_endpoint = str(as_metadata.authorization_endpoint)
+        try:
+            await pin_public_url(authorize_endpoint, require_https=True)
+        except Exception as e:
+            raise McpOAuthError(f"Refusing authorization endpoint: {e}")
+        # The state record's secrets are sealed with the at-rest key, and the
+        # connection is stored under it.
+        if not encryption_configured():
+            raise McpOAuthError(
+                f"{_SIGN_IN_NOT_SET_UP}: this deployment has no at-rest "
+                "encryption key (BYOK_ENCRYPTION_KEY) to store it under."
+            )
+
         client_info, authorize_scope = await _register_client(
             client,
             user_id=user_id,
             server_name=server_name,
+            server_url=server_url,
             as_metadata=as_metadata,
             client_metadata=client_metadata,
             auth_base_url=context.get_authorization_base_url(server_url),
         )
-
-    # The authorize URL is opened by the user's browser, not by us — but it
-    # must still be a public HTTPS endpoint, or the flow becomes an open
-    # redirector into private address space.
-    from src.utils.egress_guard import pin_public_url
-
-    authorize_endpoint = str(as_metadata.authorization_endpoint)
-    try:
-        await pin_public_url(authorize_endpoint, require_https=True)
-    except Exception as e:
-        raise McpOAuthError(f"Refusing authorization endpoint: {e}")
 
     pkce = PKCEParameters.generate()
     state = secrets.token_urlsafe(32)
@@ -1107,7 +1247,8 @@ async def start_sign_in(
         context.protocol_version
     )
     if include_resource:
-        params["resource"] = context.get_resource_url()
+        # Rebuilt from the row by every refresh (``lifecycle._do_refresh``).
+        params["resource"] = resource_indicator(server_url, prm)
     effective_scope = authorize_scope or client_info.scope or scope
     if effective_scope:
         params["scope"] = effective_scope
@@ -1116,7 +1257,7 @@ async def start_sign_in(
         if "offline_access" in effective_scope.split():
             params["prompt"] = "consent"
 
-    record = ConnectState(
+    record = await _seal(ConnectState(
         user_id=user_id,
         server_name=server_name,
         server_url=server_url,
@@ -1143,7 +1284,7 @@ async def start_sign_in(
         client_secret=client_info.client_secret or "",
         granted_capabilities=consented,
         pending=pending is not None,
-    )
+    ))
     if pending is not None:
         # Before the state record, so no callback can claim a state whose
         # payload is not there yet.
@@ -1204,7 +1345,7 @@ async def _claim_state(state: str) -> ConnectState | None:
     if not raw:
         return None
     try:
-        return ConnectState.model_validate_json(raw)
+        record = ConnectState.model_validate_json(raw)
     except ValidationError as e:
         # The key is already consumed, so an unusable record is spent — same
         # outcome as an expired one, and the caller must not leak the shape.
@@ -1216,6 +1357,15 @@ async def _claim_state(state: str) -> ConnectState | None:
             ", ".join(
                 ".".join(str(part) for part in err["loc"]) for err in e.errors()
             ),
+        )
+        return None
+    try:
+        return await _open(record)
+    except Exception as e:
+        # Spent like an unusable record. The type only: the error can quote
+        # the statement's parameters, which include the key.
+        logger.warning(
+            "[mcp_oauth] state record could not be opened: %s", type(e).__name__
         )
         return None
 
@@ -1536,8 +1686,20 @@ async def complete_callback(
         # already succeeded and the user authorizes again. That is the
         # recoverable half of the trade; a withdrawn permission left live is
         # not.
+        replaced: RefreshBundle | None = None
+
         async def store() -> None:
+            nonlocal replaced
+            # The bundle this write replaces, revoked at the vendor once it has
+            # committed (``revoke_replaced``). Read under the refresh key, so a
+            # refresh in flight lands first and its rotated token is the one
+            # read, and one starting later waits for this write.
+            before = await get_connection(record.user_id, server_name)
             async with get_db_connection() as db, db.transaction():
+                if before is not None:
+                    # An unreadable bundle is revoked by this read, before the
+                    # write below could keep its old refresh token.
+                    replaced = await settled_bundle(before.connection_id, conn=db)
                 connection_id = await upsert_connection(
                     record.user_id,
                     server_name,
@@ -1579,6 +1741,14 @@ async def complete_callback(
         except CallbackFailed as e:
             return _fail(e.reason, e.detail)
         _record_sign_in(record, server_name, org=connector_id is not None)
+        # Best effort, like everything below: the new connection stands.
+        try:
+            await revoke_replaced(replaced, record, token)
+        except Exception:
+            logger.warning(
+                "[mcp_oauth] could not revoke the replaced tokens for %s",
+                server_name, exc_info=True,
+            )
 
         # The connection is stored, and a save's row with it. Every step from
         # here only makes it show up sooner, so each is best effort and none
