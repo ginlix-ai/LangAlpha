@@ -14,8 +14,10 @@
 #   /assets/*        content-hashed, cached for a year; a missing one is a
 #                    404 that is never cached, so a stale tab learns it is stale
 #   /version.json    a 404 on a miss, never cached
-#   /frame-host.html served as itself, with no policy but frame-ancestors
-#   index.html       revalidated on every load, so a deploy reaches open tabs
+#   /frame-host.html served as itself by the last handle, with no policy but
+#                    frame-ancestors
+#   index.html       revalidated on every load, so a deploy reaches open tabs,
+#                    framed by the app's own origin only
 #
 # Every handle below but the last has a named matcher, so they are tried in
 # the order written; the last has none and takes what is left.
@@ -108,6 +110,19 @@
 :8080 {
 	root * /srv
 
+	# On every response, the backend's included; where the backend sets one
+	# of these itself, its value stands (the leading ?). One directive each:
+	# Caddy 2.10 drops a ? field written inside a header block from a proxied
+	# response.
+	header ?X-Content-Type-Options nosniff
+	header ?Referrer-Policy strict-origin-when-cross-origin
+	# Sent always, acted on only over HTTPS: a browser ignores it on a
+	# response that came over plain HTTP (RFC 6797), as a port-forward to
+	# this server is. Behind an edge that serves the app's host over HTTPS, it
+	# keeps browsers there. This host alone: the sandbox and preview hosts may
+	# be its subdomains, and are the edge's to cover.
+	header ?Strict-Transport-Security "max-age=31536000"
+
 	# The API with its streams and the file mount, the egress relay,
 	# websockets and health.
 	@backend path /api /api/* /v1/egress/* /ws/* /health
@@ -150,14 +165,13 @@
 		file_server
 	}
 
-	@frame_host path /frame-host.html
-	handle @frame_host {
-		header Content-Security-Policy "frame-ancestors 'self'"
-		header Cache-Control "no-cache"
-		file_server
-	}
-
+	# The app itself may be framed by its own pages only. Nothing frames it
+	# from another origin; the frames it holds (previews, published pages) are
+	# served by the backend under policies of their own. /frame-host.html is
+	# served here as itself and takes no other policy: one in a header would
+	# intersect with the one the app writes into it.
 	handle {
+		header Content-Security-Policy "frame-ancestors 'self'"
 		header Cache-Control "no-cache"
 		try_files {path} /index.html
 		encode zstd gzip
