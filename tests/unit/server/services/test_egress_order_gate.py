@@ -399,3 +399,83 @@ async def test_a_frame_the_vendor_answered_with_a_question_hands_its_dispatch_ba
         await prepared.governed.reopen()
 
     reopen.assert_awaited_once_with(ATTEMPT_ID)
+
+
+# -- what a family's connection forwards at all --------------------------------
+
+
+def _frame(method: str, params: dict | None = None, *, notification: bool = False) -> bytes:
+    frame: dict = {"jsonrpc": "2.0", "method": method}
+    if not notification:
+        frame["id"] = 9
+    if params is not None:
+        frame["params"] = params
+    return json.dumps(frame).encode()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        _frame("resources/read", {"uri": "file:///orders"}),
+        _frame("prompts/get", {"name": "place"}),
+        _frame("completion/complete", {}),
+        _frame("logging/setLevel", {"level": "debug"}),
+    ],
+    ids=["resources/read", "prompts/get", "completion/complete", "logging/setLevel"],
+)
+async def test_a_method_not_offered_on_a_governed_connection_is_refused(body):
+    with pytest.raises(RelayRejection) as excinfo:
+        await _prepare(body=body)
+    assert (excinfo.value.status, excinfo.value.code) == (403, RelayError.METHOD_BLOCKED)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        _frame("tools/list"),
+        _frame("server/discover", {}),
+        _frame("ping"),
+        _frame("notifications/initialized", notification=True),
+        _frame("notifications/cancelled", {"requestId": 7}, notification=True),
+    ],
+    ids=["tools/list", "server/discover", "ping", "initialized", "cancelled"],
+)
+async def test_the_handshake_and_the_tool_list_pass(body):
+    prepared, _ = await _prepare(body=body)
+    assert prepared.governed is None
+
+
+@pytest.mark.asyncio
+async def test_a_tool_call_with_no_id_is_refused_on_a_governed_connection():
+    body = _frame(
+        "tools/call", {"name": READ_TOOL, "arguments": {}}, notification=True
+    )
+    with pytest.raises(RelayRejection) as excinfo:
+        await _prepare(body=body)
+    assert (excinfo.value.status, excinfo.value.code) == (400, RelayError.BAD_REQUEST)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {**ORDER_ARGS, "QTY": 100},
+        {**ORDER_ARGS, "Price": 1.0},
+        {**ORDER_ARGS, "trd-side": "SELL"},
+        {**ORDER_ARGS, "legs": [{"qty": 1, "Qty": 2}]},
+    ],
+    ids=["upper", "title", "separator", "nested"],
+)
+async def test_an_order_with_two_spellings_of_one_key_is_refused(arguments):
+    """The card reads one spelling and a lenient vendor may read the other, so
+    the frame never reaches the order gate, whatever token it carries."""
+    sha = (hash_args(arguments) or {})["sha256"]
+    with pytest.raises(RelayRejection) as excinfo:
+        await _prepare(
+            body=_body(arguments=arguments),
+            headers={EXECUTION_HEADER: _token(args_sha256=sha)},
+            attempt=_attempt(args_sha256=sha),
+        )
+    assert (excinfo.value.status, excinfo.value.code) == (400, RelayError.BAD_REQUEST)

@@ -320,11 +320,11 @@ class TestReply:
 
     def test_a_platform_server_is_offered_no_answer(self):
         from src.server.services.egress.errors import RelayError, RelayRejection
-        from src.server.services.egress.relay import _check_platform_frame
+        from src.server.services.egress.relay import _PLATFORM_METHODS, _check_frame
 
         answer = canonicalize_request(_body({"jsonrpc": "2.0", "id": 0, "result": {}}))
         with pytest.raises(RelayRejection) as e:
-            _check_platform_frame(answer)
+            _check_frame(answer, _PLATFORM_METHODS, "server")
         assert e.value.code == RelayError.METHOD_BLOCKED
 
 

@@ -18,10 +18,15 @@ from typing import Any
 import pytest
 from langchain_core.messages import ToolMessage
 
-from src.packs.finance.order_governance import RECEIPT_KEY, Settled
+from src.packs.finance.order_governance import RECEIPT_KEY, Refusal, Settled
 from src.packs.finance.database.order_attempts import CONFIRM_TOKEN_KEY
 from src.server.models.orders import attempt_row_to_response, receipt_from_attempt
-from src.server.services.brokerage_orders import BrokerOrder, OrderOutcome, adapter_for
+from src.server.services.brokerage_orders import (
+    REFUSAL_PREFIX,
+    BrokerOrder,
+    OrderOutcome,
+    adapter_for,
+)
 from src.server.services.brokerage_orders.models import TERMINAL_STATUSES
 from src.server.services.egress import order_ledger as module
 from src.server.services.egress.order_ledger import OrderAttemptLedger
@@ -347,6 +352,34 @@ async def test_a_refusal_receipts_with_the_policy_failure(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_an_execution_refused_before_approval_names_the_reason_once(
+    monkeypatch,
+):
+    # The row keeps the reason as the model was told it, prefix and all; the
+    # governance layer puts its own prefix in front of whatever this returns.
+    reason = "'limit_price' is not a parameter of this tool. The order was not sent."
+    row = _fake_db(
+        monkeypatch,
+        _row(
+            status="refused",
+            failure={"kind": "policy", "message": f"{REFUSAL_PREFIX} {reason}"},
+        ),
+    )
+
+    async def consume_attempt(attempt_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(module, "consume_attempt", consume_attempt)
+    ledger = OrderAttemptLedger(user_id="u1", thread_id="t1")
+
+    refusal = await ledger.consume(row["attempt_id"])
+
+    assert isinstance(refusal, Refusal)
+    assert refusal.reason == reason
+    assert refusal.receipt is not None
+
+
+@pytest.mark.asyncio
 async def test_an_attempt_that_is_not_there_settles_nothing(monkeypatch):
     _fake_db(monkeypatch, _row())
     ledger = OrderAttemptLedger(user_id="u1", thread_id="t1")
@@ -667,6 +700,8 @@ async def _call(
         "vendor": vendor,
         "approval": False,
         "order": {"action": action, "mode": "live"},
+        # The binder names an order tool's declared parameters.
+        "parameters": sorted(args),
     }
     proposed = await ledger.propose(
         f"msg-{len(db.rows)}", f"call-{len(db.rows)}", tool, stamp, args

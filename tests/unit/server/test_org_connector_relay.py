@@ -60,7 +60,7 @@ def _grant(connector=CRM, **overrides) -> dict:
 
 
 def _canonical(tool="lookup"):
-    return SimpleNamespace(method="tools/call", tool_name=tool)
+    return SimpleNamespace(method="tools/call", tool_name=tool, frame=None)
 
 
 def _listed(value):
@@ -448,7 +448,9 @@ async def test_a_vendor_refusing_a_members_sign_in_asks_for_that_sign_in():
     prepared = PreparedRelay(
         claims=SimpleNamespace(workspace_id="ws"),
         grant=_grant(WIKI, connection_id="conn-9", connection_status="connected"),
-        canonical=SimpleNamespace(method="tools/call", tool_name="lookup", body=b"{}"),
+        canonical=SimpleNamespace(
+            method="tools/call", tool_name="lookup", body=b"{}", frame=None
+        ),
         credential=VendorCredential(
             headers={"authorization": "Bearer member-tok"},
             token=AccessToken("member-tok", "Bearer", 1),
