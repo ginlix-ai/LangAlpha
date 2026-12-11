@@ -34,6 +34,9 @@ export interface RowDetail {
   between?: true;
   /** Calls running beside the one `text` names. */
   others?: number;
+  /** The call `text` names, whose job's live progress the row draws, and its lane. */
+  toolCallId?: string;
+  agent?: string;
 }
 
 export interface SubagentRowView {
@@ -129,7 +132,12 @@ function memberDetail(
       const call = telemetry?.currentToolCall;
       if (call) {
         const others = (telemetry.runningCalls ?? 1) - 1;
-        return { text: getActiveLabel(call.toolName, { args: call.args }, t, root), ...(others ? { others } : {}) };
+        return {
+          text: getActiveLabel(call.toolName, { args: call.args }, t, root),
+          ...(others ? { others } : {}),
+          ...(call.id ? { toolCallId: call.id } : {}),
+          ...(call.id && call.agent ? { agent: call.agent } : {}),
+        };
       }
       const between = telemetry?.between;
       if (!between) return { text: '' };

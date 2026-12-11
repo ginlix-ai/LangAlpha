@@ -31,6 +31,7 @@ import { kindOf } from '@/lib/artifactKind';
 import { ALL, refreshArtifactComments, refreshArtifactRecord, refreshArtifactThreads, refreshEveryArtifact } from '@/lib/artifactCache';
 import { threadFieldMutationKey } from '@/lib/threadFieldMutations';
 import { createEmitter } from '@/lib/emitter';
+import { applyCommandProgressFrame } from '@/lib/jobProgress/events';
 import { dropThreadFromViews, patchThreadTitle, threadRowsOf } from '@/lib/threadListCache';
 import { isArchivedThreadsKey, patchThreadRows } from '@/lib/threadRowActions';
 import {
@@ -554,6 +555,10 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       else refreshArtifactRecord(qc, ref);
       return;
     }
+    case 'command_progress':
+      // A job's live progress, in its call or handed off, and its end.
+      applyCommandProgressFrame(raw);
+      return;
     default:
       // A pack's own event, or one no handler knows, which is ignored.
       if (typeof evt.type === 'string') runPackFeedEvent(evt.type, raw);

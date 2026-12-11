@@ -108,7 +108,8 @@ import { useFocusTurn } from './chatView/useFocusTurn';
 import { PaletteSearchButton } from '@/components/nav/PaletteSearchButton';
 import { OlderHistorySkeleton } from './chatView/OlderHistorySkeleton';
 import { useThreadCommands } from '../hooks/useCommands';
-import { ThreadCommandsContext } from './commands/threadCommandsContext';
+import { useThreadProgress } from '@/lib/jobProgress/threadProgress';
+import { AgentLaneContext, ThreadCommandsContext } from './commands/threadCommandsContext';
 import { ChatCommentSendsProvider, useChatCommentSends, whenTaken } from './artifactComments/useChatCommentSends';
 import { DockableComposer } from './chatView/composerDock';
 import { ComposerDockContext } from './chatView/useComposerDock';
@@ -298,9 +299,13 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   } = useCardState();
 
   // Every subagent's own messages, so a tool row clicked in one of their
-  // transcripts resolves to its live record the way a main-thread row does.
+  // transcripts resolves to its live record the way a main-thread row does,
+  // with the subagent's lane (its card is `subagent-<lane>`), which finds the
+  // call's job.
   const subagentTranscripts = useMemo(
-    () => Object.values(cards).flatMap((card) => (card.subagentData?.messages ? [card.subagentData.messages] : [])),
+    () => Object.entries(cards).flatMap(([cardId, card]) => (
+      card.subagentData?.messages ? [{ agent: cardId.replace('subagent-', ''), messages: card.subagentData.messages }] : []
+    )),
     [cards],
   );
 
@@ -1157,6 +1162,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // The thread's background commands, read once here for the tray and the
   // tool cards, which watch this read in the cache.
   const commands = useThreadCommands(panelThreadId, isActive);
+  useThreadProgress(panelThreadId, { active: isActive, turnRunning: isLoading, subagentsRunning: hasActiveSubagents, commands });
   // On a phone the file panel covers the chat, so it gives way to the end of
   // the chat it would otherwise scroll out of sight.
   const jumpToLatest = () => {
@@ -1997,13 +2003,13 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                             {/* Keyed per agent: which folds are open is one
                                 transcript's state, and every subagent numbers
                                 its turns from 0. */}
-                            <DispatchStatusProvider key={activeAgentId}>
+                            <DispatchStatusProvider key={activeAgentId}><AgentLaneContext value={activeAgentId}>
                               <MessageList
                                 messages={activeAgent.messages as MessageRecord[]}
                                 isSubagentView={true}
                                 isLoading={subagentTurnLive}
                               />
-                            </DispatchStatusProvider>
+                            </AgentLaneContext></DispatchStatusProvider>
                           </MessageActionsProvider>
                         </div>
                       )}

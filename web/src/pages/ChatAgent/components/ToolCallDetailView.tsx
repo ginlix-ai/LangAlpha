@@ -18,6 +18,7 @@ import { parseDisplayableResults, buildRichResultMap, resolveSnippet } from './w
 import { isDirectToolName } from '../utils/directTools';
 import { DirectToolDetail } from './mcp/DirectToolDetail';
 import { ToolCallCommandState } from './commands/CommandState';
+import { ToolCallProgress } from '@/components/jobProgress/JobProgressSlots';
 import { isCommandTool } from './commands/commandWords';
 
 // --- Public types ---
@@ -45,6 +46,8 @@ export interface ToolCallProcessRecord {
   isComplete?: boolean;
   isFailed?: boolean;
   _subagentStatus?: string | null;
+  /** The lane of the subagent transcript the record was found in (`task:<id>`); absent for the main transcript's. */
+  _agent?: string;
   [key: string]: unknown;
 }
 
@@ -294,8 +297,10 @@ function CodeToolDisplay({ toolName, toolCallProcess, rawContent }: CodeToolDisp
   return (
     <div className="space-y-4">
       {/* The output of a call that moved to the background says only that
-          it did; where its command stands now leads the card. */}
+          it did; where its command stands now leads the card, with its job's
+          live progress under it. */}
       {isCommandTool(toolName) && toolCallId && <ToolCallCommandState toolCallId={toolCallId} className="px-1" />}
+      {isCommandTool(toolName) && <ToolCallProgress toolCallId={toolCallId} agent={toolCallProcess._agent ?? 'main'} density="regular" className="px-1" />}
       {input && (
         <div>
           <button

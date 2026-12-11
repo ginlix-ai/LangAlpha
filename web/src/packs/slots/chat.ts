@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next';
 import type { LucideIcon } from 'lucide-react';
 import type { ToolApprovalState, UserMessage, WakeupArrival } from '@/types/chat';
 import type { WakeNotice } from '@/types/wakeups';
+import type { ProgressData, ProgressDensity, ProgressRecord } from '@/lib/jobProgress/records';
 import type { InlineCardProps, PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import type { ContentSegmentRecord, MessageRecord, ToolCallProcessRecord } from '@/pages/ChatAgent/components/messageList/types';
 import type { ProjectedMessage } from '@/pages/ChatAgent/components/messageList/turnProjection';
@@ -135,6 +136,33 @@ export interface IssueCategory {
   key: string;
 }
 
+/** What a pack's renderer gets for one progress slot of its kind. */
+export interface ProgressRenderProps {
+  /**
+   * The slot's latest record, cleaned and clamped; its generic fields are the
+   * job's own words. Its payload is `data` alone, never `record.data`.
+   */
+  record: ProgressRecord;
+  /**
+   * The slot's last `data`, which a record without one keeps: untrusted JSON
+   * from the job's code, drawn as text and never as markup.
+   */
+  data: ProgressData | undefined;
+  /** No line for a minute: draw it muted, without a live mark. */
+  stale: boolean;
+  /**
+   * How much room it has: `compact` in the tray and the Status panel. A
+   * subagent's row, a button, draws the generic line instead, so a renderer
+   * may draw a control of its own.
+   */
+  density: ProgressDensity;
+}
+
+/** How a pack draws its own kind of progress slot (`<pack>.<name>`). */
+export interface ProgressKind {
+  Render: ComponentType<ProgressRenderProps>;
+}
+
 /**
  * What a pack adds to the transcript's cards, from
  * `src/packs/<name>/slots/chat.ts(x)`. Read where the cards are, so its
@@ -219,4 +247,15 @@ export interface ToolDisplayEntry {
  */
 export interface ChatToolsPart {
   tools: Readonly<Record<string, ToolDisplayEntry>>;
+}
+
+/**
+ * How a pack draws the progress slots of its own kinds, by kind
+ * (`<pack>.<name>`), from `src/packs/<name>/slots/chatProgress.tsx`. Apart
+ * from the cards, since the tray, the Status panel, a call's detail and a
+ * pack's panel draw a job's progress and no card. A kind no build carries
+ * draws as the generic line.
+ */
+export interface ChatProgressPart {
+  kinds: Readonly<Record<string, ProgressKind>>;
 }

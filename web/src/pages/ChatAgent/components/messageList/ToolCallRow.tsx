@@ -12,6 +12,7 @@ import { RunningTitle, RowIcon, FailedIconBadge, MoreInFlight } from './Activity
 import { SwapCell } from '@/components/ui/crossfade';
 import type { ToolActivityItem, PreparingCall } from './activityTypes';
 import { ToolCallCommandState } from '../commands/CommandState';
+import { ToolCallProgress } from '@/components/jobProgress/JobProgressSlots';
 import { isCommandTool } from '../commands/commandWords';
 import { useLaNames } from '../../hooks/useLaNames';
 
@@ -151,6 +152,9 @@ export const ToolCallRow = memo(function ToolCallRow({ item, onClick, running = 
             </>
           )}
         </SwapCell>
+        {/* The job's live progress, under the line while the call runs and
+            once it is handed off, until the job ends. */}
+        {isCommandTool(toolName) && <ToolCallProgress toolCallId={item.toolCallId} density="regular" />}
       </div>
     </div>
   );

@@ -66,6 +66,7 @@ import { applySideChannelArtifact, applyCommandReport } from './sideChannelArtif
 import { pinCapturedImages } from './capturedImages';
 import { noteAccountSuspended } from '@/lib/accountSuspension';
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
+import { syncToolCallResult } from '@/lib/jobProgress/store';
 
 /** The tools whose result is when the chip and the Status panel re-read what
  *  the call changed, rather than at turn end: base's, then each pack's. */
@@ -244,6 +245,8 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
     // and (critically) from the main reconnect cursor: task-lane frames
     // carry per-task seqs that must never clobber lastEventIdRef.
     const isSubagent = isSubagentEvent(event);
+    // Every call's result, a subagent's too, may end the job it ran in its lane.
+    if (eventType === 'tool_call_result') syncToolCallResult({ threadId: rt.threadIdRef.current, agent: event.agent ?? 'main', toolCallId: event.tool_call_id }, event.artifact);
 
     // Track last event ID for reconnection (main lane only)
     if (event._eventId != null && !isSubagent) {
@@ -1177,11 +1180,11 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         const agentId = `task:${event.artifact.task_id}`;
         rt.subagentHistory.toolCalls.set(toolCallId, agentId);
       }
-      // A call that moved its command to the background, or started one
-      // there, names it on its artifact. Its end can start a turn of its own,
-      // which the report-back watch attaches in place, so the watch is armed
-      // too; it owes nothing the tray names, since the command's row is there.
-      if (event.artifact?.command_id) {
+      // A call that handed its command to the background names it on its
+      // artifact; its end can start a turn the report-back watch attaches, so
+      // the watch is armed too, owing nothing the tray names (the row is
+      // there). A subagent's set-aside job has no row and reports to nobody.
+      if (event.artifact?.command_id && event.artifact.set_aside !== true) {
         deps.refreshCommands();
         deps.armReportBack(null);
       }

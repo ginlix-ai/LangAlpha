@@ -179,12 +179,14 @@ export function useSubagentTabs({
   // closure means MessageList never touches the cards or the toolCallId map
   // directly.
   const resolveSubagentTelemetry = useCallback((subagentId: string) => {
-    const card = cards[`subagent-${resolveSubagentIdToAgentId(subagentId)}`];
+    const agentId = resolveSubagentIdToAgentId(subagentId);
+    const card = cards[`subagent-${agentId}`];
     const sd = card?.subagentData as SubagentDataLike | undefined;
     const history = getSubagentHistory?.(subagentId) as SubagentHistoryLike | undefined;
     // The segment's id is the Task call it stands for, which names the run
-    // its row draws when the task was resumed.
-    return resolveSubagentTelemetryPure(sd, history, getTaskRuns?.(subagentId) ?? [], subagentId);
+    // its row draws when the task was resumed. The card's lane is where its
+    // current call runs.
+    return resolveSubagentTelemetryPure(sd, history, getTaskRuns?.(subagentId) ?? [], subagentId, card ? agentId : undefined);
   }, [cards, resolveSubagentIdToAgentId, getSubagentHistory, getTaskRuns]);
 
   // Same closure shape for workflow-run progress: the inline WorkflowRunCard

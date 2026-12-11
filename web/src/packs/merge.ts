@@ -53,23 +53,28 @@ export function mergeLookup<T>(
 /**
  * Each pack's entries of a table base keeps none of, keyed `<pack>.<name>`.
  * A key outside the declaring pack's own names is a `PackClash`, so a pack can
- * take neither a name base reads nor another pack's. These tables load with
- * the app shell, where a throw would blank the whole app for one pack's slip,
- * so a production build drops that entry and reports it; a development build
- * or a test throws, as `mergeFields` does.
+ * take neither a name base reads nor another pack's, and so is a `<name>`
+ * that `name` refuses, where something else (the server) only takes some.
+ * These tables load with the app shell, where a throw would blank the whole
+ * app for one pack's slip, so a production build drops that entry and reports
+ * it; a development build or a test throws, as `mergeFields` does.
  */
 export function mergeNamespaced<T>(
   table: string,
   packs: readonly { pack: string; entries: Readonly<Record<string, T>> | undefined }[],
+  name?: RegExp,
 ): Readonly<Record<string, T>> {
   const own = packs.map(({ pack, entries }) => {
     const kept: Record<string, T> = {};
     for (const [key, entry] of Object.entries(entries ?? {})) {
-      if (key.startsWith(`${pack}.`) && key.length > pack.length + 1) {
+      const ours = key.startsWith(`${pack}.`) && key.length > pack.length + 1;
+      if (ours && (!name || name.test(key.slice(pack.length + 1)))) {
         kept[key] = entry;
         continue;
       }
-      const clash = new PackClash(`${table}: ${pack} declares "${key}", which is not one of its own "${pack}.<name>" keys`);
+      const clash = new PackClash(ours
+        ? `${table}: ${pack} declares "${key}", whose name does not match ${name}`
+        : `${table}: ${pack} declares "${key}", which is not one of its own "${pack}.<name>" keys`);
       if (import.meta.env.DEV) throw clash;
       console.error(clash);
       reportCaughtError(clash, { pack, pack_table: table });

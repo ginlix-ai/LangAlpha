@@ -1332,12 +1332,16 @@
       "tasksHeading": "此对话的子 Agent",
       "commands_one": "{{count}} 个命令",
       "commands_other": "{{count}} 个命令",
+      "commandsPercent_one": "{{count}} 个命令 · {{percent}}",
+      "commandsPercent_other": "{{count}} 个命令 · {{percent}}",
       "commandsHeading": "后台运行中",
       "show": "显示此对话的工作"
     },
     "commands": {
       "chip_one": "{{count}} 个命令运行中",
       "chip_other": "{{count}} 个命令运行中",
+      "chipPercent_one": "{{count}} 个命令运行中 · {{percent}}",
+      "chipPercent_other": "{{count}} 个命令运行中 · {{percent}}",
       "pickedUp_one": "运行结束后，Agent 会接着处理。",
       "pickedUp_other": "每个运行结束后，Agent 都会接着处理。",
       "inBackground": "后台运行 {{duration}}",
@@ -1351,6 +1355,13 @@
       "stoppedEarly": "已提前停止",
       "stopLabel": "停止{{name}}",
       "stopFailed": "未能停止，请重试。"
+    },
+    "progress": {
+      "stale": "{{duration}}无更新",
+      "more_one": "还有 {{count}} 项",
+      "more_other": "还有 {{count}} 项",
+      "done": "已完成",
+      "failed": "失败"
     },
     "provenance": {
       "fromChiefOfStaff": "来自 CoS Agent",

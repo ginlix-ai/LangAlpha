@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useNow } from '@/hooks/useNow';
+import { CommandProgress } from '@/components/jobProgress/JobProgressSlots';
 import { cn } from '@/lib/utils';
 import type { CommandRun } from '@/types/commands';
 import { COMMAND_TICK_MS } from '../../hooks/useCommands';
@@ -11,8 +12,9 @@ import { commandName, commandRunningFor } from './commandWords';
 /**
  * The tray's list of the commands the agent left running in the background:
  * what each does, how long it has run, and a Stop. A row opens the tool card
- * its command started from. The agent hears of each one when it ends, which
- * the list says, so nobody has to watch it.
+ * its command started from, and its live progress, if it writes any, sits
+ * under it. The agent hears of each one when it ends, which the list says,
+ * so nobody has to watch it.
  */
 export function CommandListRows({ rows, limit, onOpen }: {
   rows: readonly CommandRun[];
@@ -42,17 +44,21 @@ export function CommandListRows({ rows, limit, onOpen }: {
           </>
         );
         return (
-          <li key={row.command_id} className="flex min-w-0 items-center gap-1.5 pr-1.5">
-            {toolCallId ? (
-              <RowClose>
-                <button type="button" className={cn(TRAY_ROW, 'min-w-0 flex-1')} onClick={() => onOpen(toolCallId)}>
-                  {body}
-                </button>
-              </RowClose>
-            ) : (
-              <div className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5">{body}</div>
-            )}
-            <CommandStopButton command={row} />
+          <li key={row.command_id} className="min-w-0">
+            <div className="flex min-w-0 items-center gap-1.5 pr-1.5">
+              {toolCallId ? (
+                <RowClose>
+                  <button type="button" className={cn(TRAY_ROW, 'min-w-0 flex-1')} onClick={() => onOpen(toolCallId)}>
+                    {body}
+                  </button>
+                </RowClose>
+              ) : (
+                <div className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5">{body}</div>
+              )}
+              <CommandStopButton command={row} />
+            </div>
+            {/* Under the name, in from the glyph. */}
+            <CommandProgress commandId={row.command_id} density="compact" className="pr-2 pb-1 pl-7.5" />
           </li>
         );
       })}

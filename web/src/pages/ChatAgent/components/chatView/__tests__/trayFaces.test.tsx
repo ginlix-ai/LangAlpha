@@ -160,6 +160,17 @@ describe('the delegated work faces', () => {
     expect(analysts.name).toBe('2 Analysts · 1 running');
   });
 
+  it("show how far along a lone command is when it says, and the count otherwise", () => {
+    const withPercent = { ...ctx(), commandPercent: 42 };
+    const full = chipFace('commands', [COMMAND], 'full', withPercent);
+    expect(shown(full)).toMatch(/1 command · 42%$/);
+    expect(full.name).toBe('1 command running · 42%');
+    expect(tightCount(chipFace('commands', [COMMAND], 'tight', withPercent))).toBe('42%');
+    // Two running: the chip counts them, whatever one of them says.
+    expect(shown(chipFace('commands', [COMMAND, { ...COMMAND, command_id: 'bg-2' }], 'full', withPercent))).toMatch(/2 commands$/);
+    expect(shown(chipFace('commands', [COMMAND], 'full', { ...ctx(), commandPercent: null }))).toMatch(/1 command$/);
+  });
+
   it('say which control they need: a line, the one thing they name, or a list', () => {
     const tasks = (rows: RosterTask[], unnamedRunning = false) => chipFace('tasks', { rows, unnamedRunning }, 'full', ctx()).kind;
     expect(tasks([], true)).toBe('status');

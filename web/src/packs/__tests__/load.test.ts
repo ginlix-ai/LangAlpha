@@ -37,7 +37,7 @@ import type { RefusalsPart } from '../slots/refusals';
  */
 
 const SLOTS = [
-  'shell', 'settingsMeta', 'settings', 'plugins', 'brokerages', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools',
+  'shell', 'settingsMeta', 'settings', 'plugins', 'brokerages', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools', 'chatProgress',
   'filePanel', 'chatView', 'chatStream', 'commentAnchors', 'commandReports', 'chatStatus', 'wakeups', 'paletteKinds', 'palette',
   'menubar', 'desktopSettings', 'automationTriggers', 'automationForms', 'automations', 'automationCards', 'introMarks',
   'bridgeProtocol', 'bridge', 'refusals',
@@ -103,8 +103,9 @@ describe('the selected packs', () => {
         import('@/pages/ChatAgent/components/thumbDownCategories'),
         import('@/lib/threadLifecycle/feedClient'),
         import('@/api/refusals/words'),
+        import('@/components/jobProgress/progressKinds'),
       ]),
-    ).resolves.toHaveLength(51);
+    ).resolves.toHaveLength(52);
   });
 
   it('register a scene for every intro step', async () => {
@@ -173,6 +174,12 @@ describe('mergeNamespaced', () => {
       expect(() => mergeNamespaced('t', [{ pack: 'p', entries: { [key]: 1 } }]))
         .toThrow(`t: p declares "${key}", which is not one of its own "p.<name>" keys`);
     }
+  });
+
+  it('refuses a name its rule does not take', () => {
+    expect(mergeNamespaced('t', [{ pack: 'p', entries: { 'p.ok_1': 1 } }], /^[a-z][a-z0-9_]*$/)).toEqual({ 'p.ok_1': 1 });
+    expect(() => mergeNamespaced('t', [{ pack: 'p', entries: { 'p.fetchPages': 1 } }], /^[a-z][a-z0-9_]*$/))
+      .toThrow('t: p declares "p.fetchPages", whose name does not match /^[a-z][a-z0-9_]*$/');
   });
 
   it('drops such a key in a production build and reports it, keeping the rest', async () => {

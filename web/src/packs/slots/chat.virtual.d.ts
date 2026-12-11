@@ -22,3 +22,11 @@ declare module 'virtual:packs/chatTools' {
   const parts: readonly PackEntry<ChatToolsPart>[];
   export default parts;
 }
+
+declare module 'virtual:packs/chatProgress' {
+  import type { PackEntry } from '@/packs/types';
+  import type { ChatProgressPart } from '@/packs/slots/chat';
+
+  const parts: readonly PackEntry<ChatProgressPart>[];
+  export default parts;
+}

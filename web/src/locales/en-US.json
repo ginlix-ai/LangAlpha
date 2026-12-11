@@ -1345,12 +1345,16 @@
       "tasksHeading": "Subagents in this thread",
       "commands_one": "{{count}} command",
       "commands_other": "{{count}} commands",
+      "commandsPercent_one": "{{count}} command · {{percent}}",
+      "commandsPercent_other": "{{count}} commands · {{percent}}",
       "commandsHeading": "Running in the background",
       "show": "Show this thread's work"
     },
     "commands": {
       "chip_one": "{{count}} command running",
       "chip_other": "{{count}} commands running",
+      "chipPercent_one": "{{count}} command running · {{percent}}",
+      "chipPercent_other": "{{count}} commands running · {{percent}}",
       "pickedUp_one": "The Agent picks this up when it finishes.",
       "pickedUp_other": "The Agent picks each one up when it finishes.",
       "inBackground": "In background {{duration}}",
@@ -1364,6 +1368,13 @@
       "stoppedEarly": "Stopped early",
       "stopLabel": "Stop {{name}}",
       "stopFailed": "Couldn't stop it. Try again."
+    },
+    "progress": {
+      "stale": "no update for {{duration}}",
+      "more_one": "+{{count}} more",
+      "more_other": "+{{count}} more",
+      "done": "done",
+      "failed": "failed"
     },
     "provenance": {
       "fromChiefOfStaff": "From Chief of Staff",
