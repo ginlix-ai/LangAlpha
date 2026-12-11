@@ -74,5 +74,44 @@
     "notRevealedRetry": "无法显示值，请重试。"
   },
   "deletedElsewhere": "此密钥已在别处删除，保存会重新添加。",
-  "notStored": "还没有存储名为 <name>{{name}}</name> 的密钥，保存会添加它。"
+  "notStored": "还没有存储名为 <name>{{name}}</name> 的密钥，保存会添加它。",
+  "import": {
+    "button": "导入 .env",
+    "title": "导入 .env 文件",
+    "lead": "选择文件或粘贴其内容。写入前，你可以挑选要保存的密钥。",
+    "chooseFile": "选择文件…",
+    "pasteLabel": "或粘贴文件内容",
+    "pastePlaceholder": "API_KEY=…",
+    "continue": "继续",
+    "back": "返回",
+    "previewTitle_other": "导入 {{count}} 个密钥？",
+    "fromFile": "来自“{{file}}”，不会显示值。",
+    "fromPaste": "来自粘贴的内容，不会显示值。",
+    "submit_other": "导入 {{count}} 个密钥",
+    "replaces": "会替换已保存的值",
+    "new": "新增",
+    "notImported": "未导入：{{list}}",
+    "skippedItem": "{{name}}（{{reason}}）",
+    "reason": {
+      "invalidName": "名称无效",
+      "noValue": "没有值",
+      "tooLong": "值过长",
+      "nullByte": "含有空字符",
+      "notInFile": "文件中没有",
+      "unparsed": "无法解析",
+      "reservedName": "保留名称",
+      "alreadySaved": "已保存"
+    },
+    "line": "第 {{line}} 行",
+    "more": "另有 {{count}} 项",
+    "noRoom_other": "密钥只能再新增 {{count}} 个，请取消勾选部分新增的密钥。",
+    "noRoomAtAll": "密钥已存满，只能替换已保存的密钥。请取消勾选新增的密钥。",
+    "tooLarge": "内容超过 256 KB，单次最多导入 256 KB。",
+    "nothingFound": "这个文件里没有找到密钥。",
+    "invalid": "无法作为 .env 文件读取。请确认它是文本文件，且不超过 256 KB。",
+    "failed": "未导入：{{reason}}",
+    "failedRetry": "未导入，请重试。",
+    "done_other": "已导入 {{count}} 个密钥",
+    "takenMeanwhile_other": "在此期间，{{names}} 已在别处保存，现在导入会替换已保存的值。"
+  }
 }

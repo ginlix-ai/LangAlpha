@@ -23,10 +23,10 @@ from .quote_format import (
 from src.data_client import fallbacks, get_financial_data_provider
 from src.data_client.base import MoverRow
 from src.data_client.freshness import is_live
-from src.data_client.ginlix_data.directory import fill_quote_names
-from src.data_client.ginlix_data.option_snapshots import feed_lag, snapshot_row
+from src.data_client.langalpha_data.directory import fill_quote_names
+from src.data_client.langalpha_data.option_snapshots import feed_lag, snapshot_row
 from src.data_client.normalize import listing_currency
-from src.data_client.ginlix_data.pagination import follow_cursor
+from src.data_client.langalpha_data.pagination import follow_cursor
 from src.data_client.market_data_provider import snapshot_key
 from src.observability import stamp_tool_provider
 from src.server.services.cache.quote_cache_service import QuoteCacheService

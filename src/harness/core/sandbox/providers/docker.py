@@ -78,6 +78,115 @@ _CLIENT_SOCK_READ_S = 300
 _STOP_MARGIN_S = 30
 _DELETE_TIMEOUT_S = 120
 
+# Preview forwarders live in the container, so the container, not a worker's
+# memory, says which proxy port forwards which target: every worker may set
+# one up. This probe prints "<port> <state> <target>" for each port it is
+# given, state being listen, starting (a forwarder process, nothing listening
+# yet) or free, and target the forwarder's, read off its command line, or "-"
+# when what listens is not a forwarder this runtime starts. The listener is
+# matched to its process by socket inode, so a forwarder that lost the bind is
+# never taken for it. "--wait <port>" first waits for that port to listen.
+# Python, since the image has no ss, fuser or lsof; run isolated (-I), since
+# it runs in the workspace, whose files would otherwise shadow the stdlib.
+_FORWARDER_WAIT_S = 5.0
+_FORWARDER_PROBE = r"""
+import os, re, sys, time
+args = sys.argv[1:]
+wait = None
+if args[:1] == ["--wait"]:
+    wait, args = int(args[1]), args[2:]
+ports = {int(a) for a in args}
+
+def forwarder(argv):
+    if len(argv) >= 3 and os.path.basename(argv[0]) == "socat":
+        a = re.fullmatch(r"TCP-LISTEN:(\d+),fork,reuseaddr", argv[1])
+        b = re.fullmatch(r"TCP:localhost:(\d+)", argv[2])
+        if a and b:
+            return int(a.group(1)), int(b.group(1))
+    if len(argv) >= 2 and os.path.basename(argv[0]).startswith("python"):
+        m = re.fullmatch(r"/tmp/\.proxy_(\d+)(?:_(\d+))?\.py", argv[1])
+        if m and m.group(2):
+            return int(m.group(1)), int(m.group(2))
+        if m:
+            try:
+                t = re.search(r"connect\(\('127\.0\.0\.1',(\d+)\)\)", open(argv[1]).read())
+            except OSError:
+                t = None
+            if t:
+                return int(m.group(1)), int(t.group(1))
+    return None
+
+def scan():
+    listening = {}
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = open(path).read().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            c = line.split()
+            port = int(c[1].rsplit(":", 1)[1], 16)
+            if c[3] == "0A" and port in ports:
+                listening[c[9]] = port
+    owner, starting = {}, {}
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            argv = open(f"/proc/{pid}/cmdline", "rb").read().decode(errors="replace").split("\0")
+        except OSError:
+            continue
+        found = forwarder(argv)
+        if not found or found[0] not in ports:
+            continue
+        port, target = found
+        # Two forwarders starting for one port with different targets name none.
+        starting[port] = target if starting.get(port, target) == target else "-"
+        try:
+            fds = os.listdir(f"/proc/{pid}/fd")
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                link = os.readlink(f"/proc/{pid}/fd/{fd}")
+            except OSError:
+                continue
+            if link.startswith("socket:[") and listening.get(link[8:-1]) == port:
+                owner[port] = target
+    rows = {}
+    for port in ports:
+        if port in listening.values():
+            rows[port] = ("listen", owner.get(port, "-"))
+        elif port in starting:
+            rows[port] = ("starting", starting[port])
+        else:
+            rows[port] = ("free", "-")
+    return rows
+
+deadline = time.monotonic() + __WAIT_S__
+rows = scan()
+while wait is not None and rows[wait][0] != "listen" and time.monotonic() < deadline:
+    time.sleep(0.1)
+    rows = scan()
+for port in sorted(rows):
+    print(port, *rows[port])
+""".replace("__WAIT_S__", str(_FORWARDER_WAIT_S))
+
+# Setups that lose their picked port to another worker's forwarder before one
+# gives up: each loss reads the container again, so it ends quickly unless the
+# workers keep colliding.
+_PORT_TAKEN_ATTEMPTS = 3
+
+
+class _SetupRetryError(SandboxTransientError):
+    """A preview setup the next attempt can finish: a start reset the
+    forwarders mid-setup, or a forwarder for the target is still starting.
+    Classified transient, so a waking preview call retries it."""
+
+
+class _PortTakenError(RuntimeError):
+    """Another forwarder bound the port this setup picked."""
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -183,7 +292,10 @@ class DockerRuntime(ExecSessionRuntime):
         self._host_port_map: dict[int, int] = host_port_map or {}
         self._port_map: dict[int, int] = {}  # agent port → container proxy port
         self._forwarder_pids: dict[int, str] = {}  # container proxy port → socat PID
-        # Counts the starts that reset those two maps, so a setup that outlived
+        # agent port → its setup in flight, so a second ask for the target
+        # waits for that setup's verdict instead of taking its reservation.
+        self._port_pending: dict[int, asyncio.Future[int]] = {}
+        # Counts the starts that reset those maps, so a setup that outlived
         # one knows its reservation is gone, whatever took the port since.
         self._ports_generation = 0
         self._owner_id_cache: tuple[int, int] | None = None  # uid/gid inside the container
@@ -217,6 +329,7 @@ class DockerRuntime(ExecSessionRuntime):
         self._host_port_map = _published_ports(info, self._proxy_ports)
         self._port_map.clear()
         self._forwarder_pids.clear()
+        self._port_pending.clear()
         self._ports_generation += 1
 
     async def stop(self, timeout: int = 60, *, force: bool = False) -> None:
@@ -381,13 +494,145 @@ class DockerRuntime(ExecSessionRuntime):
 
     # -- Preview URLs --
 
+    async def _probe_forwarders(
+        self, ports: Sequence[int], *, wait_for: int | None = None
+    ) -> dict[int, tuple[str, int | None]]:
+        """Each port's state and forwarded target, read in the container."""
+        args = [str(p) for p in ports]
+        if wait_for is not None:
+            args = ["--wait", str(wait_for), *args]
+        result = await self.exec(
+            f"python3 -I -c {shlex.quote(_FORWARDER_PROBE)} {' '.join(args)}",
+            timeout=int(_FORWARDER_WAIT_S) + 10,
+        )
+        rows: dict[int, tuple[str, int | None]] = {}
+        for line in result.stdout.splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[0].isdigit():
+                target = int(parts[2]) if parts[2].isdigit() else None
+                rows[int(parts[0])] = (parts[1], target)
+        if result.exit_code != 0 or any(p not in rows for p in ports):
+            raise RuntimeError(
+                f"Could not read the preview forwarders: {result.stderr or result.stdout}"
+            )
+        return rows
+
     async def _allocate_proxy_port(self, target_port: int) -> int:
-        """Allocate a proxy port and start socat forwarding to the target port."""
+        """The proxy port forwarding to the target port, set up if none does.
+
+        One setup per target runs at a time on this worker: a second ask waits
+        for its verdict, since its reservation is not yet a port that serves.
+        """
+        while (pending := self._port_pending.get(target_port)) is not None:
+            generation = self._ports_generation
+            try:
+                port = await asyncio.shield(pending)
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if not pending.cancelled() or (task is not None and task.cancelling()):
+                    raise
+                # Only that setup's own caller gave up; this one sets up instead.
+                continue
+            except Exception:
+                if self._ports_generation == generation:
+                    raise
+                # Like a port, that failure was the container's before the start.
+                continue
+            if self._ports_generation == generation:
+                return port
+            # A start reset the maps after that verdict, so its port served
+            # the container before the start; set up again.
+
         if target_port in self._port_map:
             return self._port_map[target_port]
 
+        future: asyncio.Future[int] = asyncio.Future()
+        self._port_pending[target_port] = future
+        try:
+            port = await self._set_up_with_retries(target_port)
+        except BaseException as e:
+            if self._port_pending.get(target_port) is future:
+                del self._port_pending[target_port]
+            if isinstance(e, asyncio.CancelledError):
+                future.cancel()
+            else:
+                future.set_exception(e)
+                # Read it, so a verdict no other ask waited for logs nothing.
+                future.exception()
+            raise
+        if self._port_pending.get(target_port) is future:
+            del self._port_pending[target_port]
+        future.set_result(port)
+        return port
+
+    def _check_generation(self, generation: int) -> None:
+        # A start since the setup began restarted the container's forwarders,
+        # so what the setup read or set up belongs to the container before it.
+        if self._ports_generation != generation:
+            raise _SetupRetryError(
+                "The sandbox restarted while its preview port was being set up"
+            )
+
+    async def _set_up_with_retries(self, target_port: int) -> int:
+        for attempt in range(1, _PORT_TAKEN_ATTEMPTS + 1):
+            try:
+                return await self._set_up_proxy_port(target_port)
+            except _PortTakenError:
+                # The reservation is released and the winner left alone; the
+                # next read adopts it if it serves this target, else picks
+                # another free port.
+                if attempt == _PORT_TAKEN_ATTEMPTS:
+                    # Contention, not a fault: a waking call's next attempt
+                    # reads the container afresh.
+                    raise _SetupRetryError(
+                        f"Every port picked for {target_port} was taken by another forwarder"
+                    ) from None
+        raise AssertionError("unreachable")
+
+    async def _set_up_proxy_port(self, target_port: int) -> int:
+        """Another worker may hold a forwarder this one has never seen, so the
+        container is read first: a forwarder already listening for the target
+        is taken as it is, one starting for it is waited for (and left to the
+        next attempt if it is starting still), and a new one
+        goes only on a port nothing listens on or is starting to. Nothing is
+        killed: a forwarder listening on a port may be another worker's,
+        serving its connections. A forwarder a cancelled setup launched needs
+        no kill either: once it listens it is taken for its target or skipped,
+        and one that wins a port from a newer setup fails that setup's check.
+        """
+        generation = self._ports_generation
+        rows = await self._probe_forwarders(self._proxy_ports)
+        self._check_generation(generation)
         used = set(self._port_map.values())
-        free = [p for p in self._proxy_ports if p not in used]
+        starting = [
+            port
+            for port, (state, target) in rows.items()
+            if state == "starting" and target == target_port and port not in used
+        ]
+        if starting:
+            # Another worker is setting this target up; a second forwarder
+            # would hold a port of its own until the container restarts.
+            rows = await self._probe_forwarders(self._proxy_ports, wait_for=starting[0])
+            self._check_generation(generation)
+            used = set(self._port_map.values())
+        for port, (state, target) in rows.items():
+            if state == "listen" and target == target_port and port not in used:
+                self._port_map[target_port] = port
+                self._forwarder_pids[port] = ""
+                logger.info(
+                    "Proxy port adopted", target_port=target_port, proxy_port=port
+                )
+                return port
+        if starting and rows[starting[0]] == ("starting", target_port):
+            # Still not listening after the wait. A forwarder on another port
+            # would leave both held once it listens; the next attempt adopts it.
+            raise _SetupRetryError(
+                f"A forwarder for port {target_port} is still starting"
+            )
+
+        free = [
+            p for p in self._proxy_ports if p not in used and rows[p][0] == "free"
+        ]
         if not free:
             raise RuntimeError(
                 f"No free proxy ports. All {len(self._proxy_ports)} ports in use. "
@@ -399,7 +644,6 @@ class DockerRuntime(ExecSessionRuntime):
         # the same proxy port (multiple awaits follow).
         self._port_map[target_port] = proxy_port
         self._forwarder_pids[proxy_port] = ""  # mark in-progress
-        generation = self._ports_generation
 
         try:
             # Write a minimal Python TCP proxy as fallback when socat is unavailable
@@ -416,45 +660,45 @@ class DockerRuntime(ExecSessionRuntime):
                 f"s=S.socket();s.setsockopt(S.SOL_SOCKET,S.SO_REUSEADDR,1)\n"
                 f"s.bind(('0.0.0.0',{proxy_port}));s.listen(5)\n"
                 f"while True:\n"
-                f" c,_=s.accept();d=S.socket();d.connect(('127.0.0.1',{target_port}))\n"
+                f" c,_=s.accept();d=S.socket()\n"
+                f" try:d.connect(('127.0.0.1',{target_port}))\n"
+                f" except OSError:c.close();d.close();continue\n"
                 f" T.Thread(target=f,args=(c,d),daemon=True).start()\n"
                 f" T.Thread(target=f,args=(d,c),daemon=True).start()\n"
             )
             encoded_script = base64.b64encode(proxy_script.encode()).decode("ascii")
-            proxy_path = f"/tmp/.proxy_{proxy_port}.py"
-            await self.exec(
-                f"echo {encoded_script} | base64 -d > {proxy_path}", timeout=5
-            )
+            # Named for its target too, so the probe reads the target off the
+            # command line and two setups racing for one port write apart.
+            proxy_path = f"/tmp/.proxy_{proxy_port}_{target_port}.py"
 
-            # Kill any stale forwarder on this proxy port: one a cancelled setup
-            # launched, or one from before a Python-side reconnect. By command
-            # line, since the image has no fuser; the bracket keeps the pattern
-            # from matching this shell's own.
-            await self.exec(
-                f"pkill -f 'TCP-LISTE[N]:{proxy_port},'; "
-                f"pkill -f '/tmp/\\.proxy_{proxy_port}\\.p[y]'; true",
-                timeout=5,
-            )
-
-            # Start socat forwarder; fall back to Python proxy if socat is not installed
+            # socat first; the fallback script is written only when socat
+            # fails, so a full or read-only /tmp never keeps socat from
+            # starting. Base64 has no quote, so it sits inside the quotes.
             result = await self.exec(
                 f"nohup bash -c 'socat TCP-LISTEN:{proxy_port},fork,reuseaddr "
                 f"TCP:localhost:{target_port} 2>/dev/null "
-                f"|| python3 {proxy_path}' > /dev/null 2>&1 & echo $!",
+                f"|| {{ echo {encoded_script} | base64 -d > {proxy_path} "
+                f"&& python3 {proxy_path}; }}' > /dev/null 2>&1 & echo $!",
                 timeout=10,
             )
             pid = result.stdout.strip()
 
-            # Verify the forwarder is actually listening
-            check = await self.exec(
-                f"sleep 0.2 && fuser {proxy_port}/tcp >/dev/null 2>&1", timeout=5
-            )
-            if check.exit_code != 0:
-                logger.warning(
-                    "Proxy forwarder may not have started",
-                    proxy_port=proxy_port,
-                    target_port=target_port,
-                    pid=pid,
+            # Wait for the port to listen, then check the listener is this
+            # target's forwarder: a setup elsewhere may have taken the port
+            # first, and this forwarder then fails to bind while the port
+            # listens all the same. Raise either way so the reservation is
+            # released below: a port kept with nothing listening, or forwarding
+            # elsewhere, would be handed to every later ask.
+            rows = await self._probe_forwarders([proxy_port], wait_for=proxy_port)
+            self._check_generation(generation)
+            state, target = rows[proxy_port]
+            if state != "listen":
+                raise RuntimeError(
+                    f"Preview forwarder on port {proxy_port} did not start listening"
+                )
+            if target != target_port:
+                raise _PortTakenError(
+                    f"Preview port {proxy_port} was taken by another forwarder"
                 )
 
             self._forwarder_pids[proxy_port] = pid
@@ -1024,7 +1268,10 @@ class DockerProvider(SandboxProvider):
     def is_transient_error(self, exc: Exception) -> bool:
         # By type first: a bare TimeoutError (a bound on a daemon call) or a
         # lost connection to the daemon carries no words to match.
-        if isinstance(exc, (TimeoutError, ConnectionError, aiohttp.ClientConnectionError)):
+        if isinstance(
+            exc,
+            (_SetupRetryError, TimeoutError, ConnectionError, aiohttp.ClientConnectionError),
+        ):
             return True
         msg = str(exc).lower()
         transient_markers = (

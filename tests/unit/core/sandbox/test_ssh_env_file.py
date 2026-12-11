@@ -18,9 +18,9 @@ from harness.core.sandbox.providers._ssh_shell import env_file
 ROOT = "/home/u/langalpha"
 
 
-def _token_file(script: str) -> str:
+def _token_file(script: str, name: str = "LANGALPHA_DATA_TOKEN_FILE") -> str:
     out = subprocess.run(
-        ["bash", "-c", f'{script}printf %s "$GINLIX_TOKEN_FILE"'],
+        ["bash", "-c", f'{script}printf %s "${name}"'],
         capture_output=True,
         text=True,
         check=True,
@@ -31,11 +31,18 @@ def _token_file(script: str) -> str:
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
 @pytest.mark.parametrize(
     "env",
-    [{}, {"GINLIX_TOKEN_FILE": "/elsewhere/.mcp_tokens.json", "A": "1"}],
-    ids=["empty env", "stale value"],
+    [
+        {},
+        {"LANGALPHA_DATA_TOKEN_FILE": "/elsewhere/.mcp_tokens.json", "A": "1"},
+        {"GINLIX_TOKEN_FILE": "/elsewhere/.mcp_tokens.json", "A": "1"},
+    ],
+    ids=["empty env", "stale value", "stale value under the former name"],
 )
 def test_the_token_file_follows_the_root(env):
     script = env_file(env, "/home/u", ROOT)
 
     assert _token_file(script) == SandboxLayout(ROOT).mcp_tokens
+    assert script.count("LANGALPHA_DATA_TOKEN_FILE=") == 1
+    # A client synced before the rename reads the former name.
+    assert _token_file(script, "GINLIX_TOKEN_FILE") == SandboxLayout(ROOT).mcp_tokens
     assert script.count("GINLIX_TOKEN_FILE=") == 1

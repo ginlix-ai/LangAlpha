@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import asyncio
 import io
+import itertools
 import os
+import re
 import shlex
 import subprocess
 import tarfile
@@ -88,9 +90,12 @@ def _make_exec_mock(output: str = "", exit_code: int = 0) -> MagicMock:
     """Build a mock exec object matching the aiodocker exec API."""
     msg = MagicMock()
     msg.data = output.encode("utf-8")
+    # The output then end-of-stream, again on every exec: one mock often
+    # answers several execs.
+    reads = itertools.cycle([msg, None])
 
     stream = AsyncMock()
-    stream.read_out = AsyncMock(side_effect=[msg, None])
+    stream.read_out = AsyncMock(side_effect=lambda: next(reads))
 
     exec_obj = MagicMock()
     # exec_obj.start() returns an async context manager
@@ -101,6 +106,74 @@ def _make_exec_mock(output: str = "", exit_code: int = 0) -> MagicMock:
     exec_obj.inspect = AsyncMock(return_value={"ExitCode": exit_code})
 
     return exec_obj
+
+
+def _exec_command(*args, **kwargs) -> str:
+    cmd = kwargs.get("cmd", args[0] if args else None)
+    return cmd[-1] if isinstance(cmd, list) else str(cmd)
+
+
+class _Forwarders:
+    """A container's preview forwarders, answering the runtime's execs.
+
+    ``listening`` maps a port to the target its forwarder serves (None for a
+    listener that is no forwarder), ``starting`` a port with a forwarder not
+    yet listening to that forwarder's target; one in ``comes_up`` listens once
+    a probe waits for it. A started forwarder listens for its target unless
+    ``stolen`` names the port: another setup's forwarder then binds it first.
+    """
+
+    def __init__(
+        self,
+        listening=None,
+        starting=None,
+        stolen=None,
+        never_listens=False,
+        comes_up=(),
+    ):
+        self.listening: dict[int, int | None] = dict(listening or {})
+        self.starting: dict[int, int | None] = dict(starting or {})
+        self.stolen: dict[int, int] = dict(stolen or {})
+        self.never_listens = never_listens
+        self.comes_up = set(comes_up)
+        self.commands: list[str] = []
+        self.started: list[tuple[int, int]] = []
+
+    async def exec(self, *args, **kwargs):
+        cmd = _exec_command(*args, **kwargs)
+        self.commands.append(cmd)
+        # A real exec yields, which is where concurrent setups interleave.
+        await asyncio.sleep(0)
+        if cmd.startswith("python3 ") and "/proc/net/tcp" in cmd:
+            words = shlex.split(cmd)
+            args = words[words.index("-c") + 2 :]
+            if args[:1] == ["--wait"]:
+                waited = int(args[1])
+                if waited in self.comes_up and waited in self.starting:
+                    self.listening[waited] = self.starting.pop(waited)
+                args = args[2:]
+            ports = [int(a) for a in args]
+            rows = []
+            for port in ports:
+                if port in self.listening:
+                    target = self.listening[port]
+                    rows.append(f"{port} listen {'-' if target is None else target}")
+                elif port in self.starting:
+                    target = self.starting[port]
+                    rows.append(f"{port} starting {'-' if target is None else target}")
+                else:
+                    rows.append(f"{port} free -")
+            return _make_exec_mock("\n".join(rows) + "\n")
+        if "nohup" in cmd:
+            port = int(cmd.split("TCP-LISTEN:")[1].split(",")[0])
+            target = int(cmd.split("TCP:localhost:")[1].split()[0])
+            self.started.append((port, target))
+            if port in self.stolen:
+                self.listening[port] = self.stolen[port]
+            elif not self.never_listens:
+                self.listening[port] = target
+            return _make_exec_mock("12345\n")
+        return _make_exec_mock("")
 
 
 # ---------------------------------------------------------------------------
@@ -1168,6 +1241,33 @@ class TestDockerProviderTransientErrors:
         assert provider.is_transient_error(TimeoutError())
         assert provider.is_transient_error(ConnectionResetError())
 
+    @pytest.mark.asyncio
+    async def test_a_restart_mid_preview_setup_is_retried(self, provider):
+        """The restart verdict says the next setup can succeed, so a waking
+        preview call retries it rather than failing the request."""
+        from harness.core.sandbox.retry import RetryPolicy, async_retry_with_backoff
+
+        runtime = DockerRuntime(
+            _make_mock_container(),
+            runtime_id="docker-test123",
+            working_dir="/home/workspace",
+            proxy_ports=[13000],
+        )
+        runtime._ports_generation = 1
+        with pytest.raises(SandboxTransientError) as caught:
+            runtime._check_generation(0)
+        assert provider.is_transient_error(caught.value)
+
+        calls = AsyncMock(side_effect=[caught.value, "ok"])
+        result = await async_retry_with_backoff(
+            calls,
+            retry_policy=RetryPolicy.SAFE,
+            is_transient=provider.is_transient_error,
+            initial_delay_s=0,
+        )
+        assert result == "ok"
+        assert calls.await_count == 2
+
     def test_non_transient_value_error(self, provider):
         assert not provider.is_transient_error(ValueError("bad argument"))
 
@@ -1245,23 +1345,27 @@ class TestDockerRuntimePreviewUrl:
             proxy_ports=[13000, 13001, 13002],
         )
 
+    @staticmethod
+    def _serve(runtime, forwarders=None):
+        forwarders = forwarders or _Forwarders()
+        runtime._container.exec = AsyncMock(side_effect=forwarders.exec)
+        return forwarders
+
     @pytest.mark.asyncio
     async def test_allocates_proxy_port(self, runtime):
         """get_preview_url allocates a proxy port and starts socat."""
-        runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="12345\n")
-        )
+        forwarders = self._serve(runtime)
         info = await runtime.get_preview_url(8080)
         assert info.url == "http://localhost:13000"
         assert info.token == ""
         assert runtime._port_map[8080] == 13000
+        assert runtime._forwarder_pids[13000] == "12345"
+        assert forwarders.started == [(13000, 8080)]
 
     @pytest.mark.asyncio
     async def test_reuses_existing_mapping(self, runtime):
         """Same target port returns same proxy port without re-allocating."""
-        runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="12345\n")
-        )
+        self._serve(runtime)
         info1 = await runtime.get_preview_url(8080)
         call_count_after_first = runtime._container.exec.call_count
         info2 = await runtime.get_preview_url(8080)
@@ -1272,9 +1376,7 @@ class TestDockerRuntimePreviewUrl:
     @pytest.mark.asyncio
     async def test_multiple_ports_different_proxies(self, runtime):
         """Different target ports get different proxy ports."""
-        runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="12345\n")
-        )
+        self._serve(runtime)
         info1 = await runtime.get_preview_url(8080)
         info2 = await runtime.get_preview_url(3000)
         assert info1.url == "http://localhost:13000"
@@ -1283,9 +1385,7 @@ class TestDockerRuntimePreviewUrl:
     @pytest.mark.asyncio
     async def test_exhausted_pool_raises(self, runtime):
         """RuntimeError when all proxy ports are allocated."""
-        runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="12345\n")
-        )
+        self._serve(runtime)
         await runtime.get_preview_url(8080)
         await runtime.get_preview_url(8081)
         await runtime.get_preview_url(8082)
@@ -1302,18 +1402,14 @@ class TestDockerRuntimePreviewUrl:
             proxy_ports=[13000],
             preview_base_url="http://192.168.1.100",
         )
-        runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="12345\n")
-        )
+        self._serve(runtime)
         info = await runtime.get_preview_url(8080)
         assert info.url == "http://192.168.1.100:13000"
 
     @pytest.mark.asyncio
     async def test_get_preview_link_reuses_proxy_port(self, runtime):
         """get_preview_link allocates the same proxy port as get_preview_url."""
-        runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="12345\n")
-        )
+        self._serve(runtime)
         # Seed the host cache — get_preview_link otherwise resolves
         # host.docker.internal via live DNS (order-dependent under the
         # socket tripwire; the host is irrelevant to this assertion).
@@ -1329,9 +1425,7 @@ class TestDockerRuntimePreviewUrl:
     @pytest.mark.asyncio
     async def test_preview_link_uses_docker_internal_when_available(self, runtime):
         """get_preview_link uses host.docker.internal when DNS resolves."""
-        runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="12345\n")
-        )
+        self._serve(runtime)
         DockerRuntime._server_side_host = None  # clear class cache
         mock_loop = AsyncMock()
         mock_loop.getaddrinfo = AsyncMock(return_value=[("", "", 0, "", ("127.0.0.1", 0))])
@@ -1343,9 +1437,7 @@ class TestDockerRuntimePreviewUrl:
     @pytest.mark.asyncio
     async def test_preview_link_falls_back_to_localhost(self, runtime):
         """get_preview_link falls back to localhost when not in Docker."""
-        runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="12345\n")
-        )
+        self._serve(runtime)
         DockerRuntime._server_side_host = None  # clear class cache
         mock_loop = AsyncMock()
         mock_loop.getaddrinfo = AsyncMock(side_effect=OSError)
@@ -1368,46 +1460,98 @@ class TestDockerRuntimePreviewUrl:
 
     @pytest.mark.asyncio
     async def test_socat_exec_command(self, runtime):
-        """Verify the exec calls include the stale-forwarder kill, socat start, and fuser check."""
-        runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="12345\n")
-        )
+        """The setup reads the container, starts socat, then checks the listener."""
+        forwarders = self._serve(runtime)
         await runtime.get_preview_url(8080)
-        # Collect all exec commands (write proxy script, pkill, socat nohup, fuser check)
-        all_cmds = []
-        for call in runtime._container.exec.call_args_list:
-            cmd = call[1].get("cmd", call[0][0] if call[0] else None)
-            cmd_str = cmd[-1] if isinstance(cmd, list) else str(cmd)
-            all_cmds.append(cmd_str)
-        # Should have: base64 write, pkill, socat nohup, fuser verify
-        assert any("pkill" in c and "TCP-LISTE[N]:13000," in c for c in all_cmds)
-        assert any("socat" in c and "13000" in c and "8080" in c for c in all_cmds)
-        assert any("fuser" in c and "13000" in c and "-k" not in c for c in all_cmds)
+        probe, start, check = forwarders.commands
+        assert probe.startswith("python3 -I -c ") and "13000 13001 13002" in probe
+        assert "socat TCP-LISTEN:13000,fork,reuseaddr TCP:localhost:8080" in start
+        assert "/tmp/.proxy_13000_8080.py" in start
+        assert check.startswith("python3 -I -c ")
+        assert check.endswith("--wait 13000 13000")
+        assert not any("fuser" in c or "pkill" in c for c in forwarders.commands)
 
     @pytest.mark.asyncio
-    async def test_kills_stale_forwarder_before_allocating(self, runtime):
-        """_allocate_proxy_port kills existing listeners before starting socat."""
-        exec_calls = []
-        async def capture_exec(*args, **kwargs):
-            cmd = kwargs.get("cmd", args[0] if args else None)
-            cmd_str = cmd[-1] if isinstance(cmd, list) else str(cmd)
-            exec_calls.append(cmd_str)
-            return _make_exec_mock(output="12345\n")
-        runtime._container.exec = AsyncMock(side_effect=capture_exec)
-        await runtime.get_preview_url(8080)
-        # The kill must come before the socat nohup
-        kill_idx = next(i for i, c in enumerate(exec_calls) if "pkill" in c)
-        socat_idx = next(i for i, c in enumerate(exec_calls) if "socat" in c)
-        assert kill_idx < socat_idx
+    async def test_adopts_a_forwarder_another_worker_started(self, runtime):
+        """A worker that has never seen the target's forwarder takes the one
+        the container already runs, starting none and killing none."""
+        forwarders = self._serve(runtime, _Forwarders(listening={13001: 8080}))
+        info = await runtime.get_preview_url(8080)
+        assert info.url == "http://localhost:13001"
+        assert runtime._port_map == {8080: 13001}
+        assert forwarders.started == []
+        assert len(forwarders.commands) == 1
+
+    @pytest.mark.asyncio
+    async def test_skips_ports_another_forwarder_holds(self, runtime):
+        """A port listening for another target, or whose forwarder is still
+        starting, is left alone: it may be another worker's."""
+        forwarders = self._serve(
+            runtime, _Forwarders(listening={13000: 3000}, starting={13001: 3000})
+        )
+        info = await runtime.get_preview_url(8080)
+        assert info.url == "http://localhost:13002"
+        assert forwarders.started == [(13002, 8080)]
+        assert not any("pkill" in c for c in forwarders.commands)
+
+    @pytest.mark.asyncio
+    async def test_no_port_free_in_the_container_raises(self, runtime):
+        self._serve(
+            runtime, _Forwarders(listening={13000: 3000, 13001: None, 13002: 4000})
+        )
+        with pytest.raises(RuntimeError, match="No free proxy ports"):
+            await runtime.get_preview_url(8080)
+        assert runtime._port_map == {}
+
+    @pytest.mark.asyncio
+    async def test_a_port_another_setup_won_releases_its_reservation(self, runtime):
+        """Two setups race to one free port and the other's forwarder binds it:
+        the port listens, but not for this target, so the setup frees its
+        reservation and takes the next free port, leaving the winner alone."""
+        forwarders = self._serve(runtime, _Forwarders(stolen={13000: 3000}))
+        info = await runtime.get_preview_url(8080)
+        assert info.url == "http://localhost:13001"
+        assert forwarders.started == [(13000, 8080), (13001, 8080)]
+        assert forwarders.listening == {13000: 3000, 13001: 8080}
+        assert runtime._port_map == {8080: 13001}
+        assert 13000 not in runtime._forwarder_pids
+        assert not any("pkill" in c or "kill " in c for c in forwarders.commands)
+
+    @pytest.mark.asyncio
+    async def test_losing_every_picked_port_gives_up_after_three(self, runtime):
+        forwarders = self._serve(
+            runtime, _Forwarders(stolen={13000: 3000, 13001: 3001, 13002: 3002})
+        )
+        with pytest.raises(SandboxTransientError, match="taken by another forwarder") as caught:
+            await runtime.get_preview_url(8080)
+        # Contention a later attempt can win, so a waking call retries it.
+        assert DockerProvider(DockerConfig()).is_transient_error(caught.value)
+        assert len(forwarders.started) == 3
+        assert runtime._port_map == {}
+        assert runtime._forwarder_pids == {}
+
+    @pytest.mark.asyncio
+    async def test_a_forwarder_that_never_listens_releases_its_port(self, runtime):
+        """A forwarder that never listens raises and frees its reservation."""
+        self._serve(runtime, _Forwarders(never_listens=True))
+        with pytest.raises(RuntimeError, match="did not start listening"):
+            await runtime._allocate_proxy_port(8080)
+        assert 8080 not in runtime._port_map
+        assert 13000 not in runtime._forwarder_pids
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_container_raises_before_reserving(self, runtime):
+        runtime._container.exec = AsyncMock(return_value=_make_exec_mock("12345\n"))
+        with pytest.raises(RuntimeError, match="Could not read the preview forwarders"):
+            await runtime._allocate_proxy_port(8080)
+        assert runtime._port_map == {}
 
     @pytest.mark.asyncio
     async def test_concurrent_allocations_get_different_ports(self, runtime):
         """Two concurrent _allocate_proxy_port calls get different proxy ports."""
         import asyncio
 
-        runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="12345\n")
-        )
+        self._serve(runtime)
         p1, p2 = await asyncio.gather(
             runtime._allocate_proxy_port(8080),
             runtime._allocate_proxy_port(9090),
@@ -1418,15 +1562,33 @@ class TestDockerRuntimePreviewUrl:
     @pytest.mark.asyncio
     async def test_allocate_proxy_port_rolls_back_on_failure(self, runtime):
         """Port reservation is rolled back if exec raises a transient error."""
-        # "no such container" triggers SandboxTransientError (re-raised by exec)
-        runtime._container.exec = AsyncMock(
-            side_effect=RuntimeError("no such container")
-        )
+        forwarders = _Forwarders()
+
+        async def fake_exec(*args, **kwargs):
+            if "nohup" in _exec_command(*args, **kwargs):
+                # "no such container" triggers SandboxTransientError
+                raise RuntimeError("no such container")
+            return await forwarders.exec(*args, **kwargs)
+
+        runtime._container.exec = AsyncMock(side_effect=fake_exec)
         with pytest.raises(SandboxTransientError):
             await runtime._allocate_proxy_port(8080)
         # Port should be released for retry
         assert 8080 not in runtime._port_map
         assert 13000 not in runtime._forwarder_pids
+
+    @staticmethod
+    def _hang_at_start(runtime, started):
+        """Answer probes, and hang the forwarder's start until cancelled."""
+        forwarders = _Forwarders()
+
+        async def fake_exec(*args, **kwargs):
+            if "nohup" in _exec_command(*args, **kwargs):
+                started.set()
+                await asyncio.Event().wait()
+            return await forwarders.exec(*args, **kwargs)
+
+        runtime._container.exec = AsyncMock(side_effect=fake_exec)
 
     @pytest.mark.asyncio
     async def test_a_cancelled_allocation_sets_the_forwarder_up_on_retry(
@@ -1437,27 +1599,20 @@ class TestDockerRuntimePreviewUrl:
         import asyncio
 
         started = asyncio.Event()
-
-        async def _hang(*_a, **_k):
-            started.set()
-            await asyncio.Event().wait()
-
-        runtime._container.exec = AsyncMock(side_effect=_hang)
+        self._hang_at_start(runtime, started)
         task = asyncio.create_task(runtime.get_preview_url(8080))
         await started.wait()
+        assert runtime._port_map == {8080: 13000}
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
         assert 8080 not in runtime._port_map
         assert 13000 not in runtime._forwarder_pids
 
-        runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="12345\n")
-        )
+        forwarders = self._serve(runtime)
         info = await runtime.get_preview_url(8080)
         assert info.url == "http://localhost:13000"
-        commands = [str(c) for c in runtime._container.exec.call_args_list]
-        assert any("socat" in c for c in commands)
+        assert forwarders.started == [(13000, 8080)]
 
     @pytest.mark.asyncio
     async def test_a_cancel_after_a_start_leaves_the_newer_reservation(
@@ -1469,12 +1624,7 @@ class TestDockerRuntimePreviewUrl:
         import asyncio
 
         started = asyncio.Event()
-
-        async def _hang(*_a, **_k):
-            started.set()
-            await asyncio.Event().wait()
-
-        runtime._container.exec = AsyncMock(side_effect=_hang)
+        self._hang_at_start(runtime, started)
         old = asyncio.create_task(runtime._allocate_proxy_port(8080))
         await started.wait()
         container.show = AsyncMock(return_value={"NetworkSettings": {"Ports": {}}})
@@ -1492,6 +1642,227 @@ class TestDockerRuntimePreviewUrl:
         newer.cancel()
         with pytest.raises(asyncio.CancelledError):
             await newer
+
+    @pytest.mark.asyncio
+    @pytest.mark.skipif(
+        not os.path.exists("/proc/net/tcp"), reason="the probe reads Linux's /proc"
+    )
+    async def test_the_probe_ignores_python_files_in_the_workspace(
+        self, runtime, tmp_path
+    ):
+        """The probe runs in the workspace, where a file named like a stdlib
+        module would otherwise be imported in its place."""
+        runtime._container.exec = AsyncMock(return_value=_make_exec_mock("13000 free -\n"))
+        await runtime._probe_forwarders([13000])
+        probe = _exec_command(*runtime._container.exec.call_args.args,
+                              **runtime._container.exec.call_args.kwargs)
+        (tmp_path / "re.py").write_text("raise SystemExit('shadowed by the workspace')\n")
+        done = subprocess.run(
+            ["bash", "-c", probe], cwd=tmp_path, capture_output=True, text=True
+        )
+        assert "shadowed by the workspace" not in done.stdout + done.stderr
+        # The probe ran to its end on this host's port table, whatever 13000's state.
+        assert done.returncode == 0, done.stderr
+        assert re.fullmatch(r"13000 (free|starting|listen) \S+\n", done.stdout)
+
+    @pytest.mark.asyncio
+    async def test_a_start_during_the_first_read_adopts_nothing(
+        self, runtime, container
+    ):
+        """A start mid-read restarted the forwarders the read saw, so a
+        listener it found for the target is not taken."""
+        forwarders = _Forwarders(listening={13000: 8080})
+
+        async def fake_exec(*args, **kwargs):
+            if not forwarders.commands:
+                container.show = AsyncMock(return_value={"NetworkSettings": {"Ports": {}}})
+                await runtime.start()
+            return await forwarders.exec(*args, **kwargs)
+
+        runtime._container.exec = AsyncMock(side_effect=fake_exec)
+        with pytest.raises(SandboxTransientError, match="restarted"):
+            await runtime._allocate_proxy_port(8080)
+        assert runtime._port_map == {}
+        assert runtime._port_pending == {}
+        assert forwarders.started == []
+
+    @pytest.mark.asyncio
+    async def test_a_start_during_the_check_fails_the_setup(self, runtime, container):
+        """A forwarder checked across a start served the container before it."""
+        forwarders = _Forwarders()
+        launched_before_restart: list[tuple[int, int]] = []
+
+        async def fake_exec(*args, **kwargs):
+            cmd = _exec_command(*args, **kwargs)
+            words = shlex.split(cmd)
+            # The probe's flag sits after its script; the script itself names
+            # "--wait" too, so the whole command would match the first probe.
+            if words[:3] == ["python3", "-I", "-c"] and "--wait" in words[4:]:
+                launched_before_restart.extend(forwarders.started)
+                container.show = AsyncMock(return_value={"NetworkSettings": {"Ports": {}}})
+                await runtime.start()
+            return await forwarders.exec(*args, **kwargs)
+
+        runtime._container.exec = AsyncMock(side_effect=fake_exec)
+        with pytest.raises(SandboxTransientError, match="restarted"):
+            await runtime._allocate_proxy_port(8080)
+        assert launched_before_restart == [(13000, 8080)]
+        assert runtime._port_map == {}
+
+    @pytest.mark.asyncio
+    async def test_a_waiter_resuming_after_a_start_sets_up_again(
+        self, runtime, container
+    ):
+        """A setup's verdict that a start overtook before its waiter resumed
+        names a port of the container before the start, so it is not returned."""
+        pending: asyncio.Future[int] = asyncio.Future()
+        runtime._port_pending[8080] = pending
+        waiter = asyncio.create_task(runtime._allocate_proxy_port(8080))
+        await asyncio.sleep(0)
+        forwarders = self._serve(runtime, _Forwarders(listening={13000: 3000}))
+        container.show = AsyncMock(return_value={"NetworkSettings": {"Ports": {}}})
+        pending.set_result(13000)
+        await runtime.start()
+        assert await waiter == 13001
+        assert forwarders.started == [(13001, 8080)]
+
+    @pytest.mark.asyncio
+    async def test_a_waiter_resuming_after_a_start_retries_a_failed_setup(
+        self, runtime, container
+    ):
+        """A setup's failure that a start overtook read the container before
+        the start, so its waiter sets up again rather than raising it."""
+        pending: asyncio.Future[int] = asyncio.Future()
+        runtime._port_pending[8080] = pending
+        waiter = asyncio.create_task(runtime._allocate_proxy_port(8080))
+        await asyncio.sleep(0)
+        forwarders = self._serve(runtime)
+        container.show = AsyncMock(return_value={"NetworkSettings": {"Ports": {}}})
+        pending.set_exception(RuntimeError("No free proxy ports"))
+        await runtime.start()
+        assert await waiter == 13000
+        assert forwarders.started == [(13000, 8080)]
+
+    @pytest.mark.asyncio
+    async def test_a_forwarder_starting_for_the_target_is_waited_for(self, runtime):
+        """Another worker's forwarder for this target, not yet listening, is
+        waited for and taken, rather than a second one started beside it."""
+        forwarders = self._serve(
+            runtime, _Forwarders(starting={13001: 8080}, comes_up={13001})
+        )
+        assert await runtime._allocate_proxy_port(8080) == 13001
+        assert forwarders.started == []
+        assert forwarders.commands[1].endswith("--wait 13001 13000 13001 13002")
+
+    @pytest.mark.asyncio
+    async def test_a_starting_forwarder_that_never_listens_is_left_to_a_retry(
+        self, runtime
+    ):
+        """A second forwarder beside one still starting would hold its own port
+        once the first listens, so the setup fails as transient instead."""
+        forwarders = self._serve(runtime, _Forwarders(starting={13001: 8080}))
+        with pytest.raises(SandboxTransientError, match="still starting") as caught:
+            await runtime._allocate_proxy_port(8080)
+        assert forwarders.started == []
+        assert runtime._port_map == {}
+        assert DockerProvider(DockerConfig()).is_transient_error(caught.value)
+
+    @pytest.mark.asyncio
+    async def test_socat_starts_before_the_fallback_script_is_written(self, runtime):
+        """The fallback script is written only when socat fails, so a full or
+        read-only /tmp never keeps socat from starting."""
+        forwarders = self._serve(runtime)
+        await runtime.get_preview_url(8080)
+        start = forwarders.commands[1]
+        assert "exit 1" not in start
+        words = shlex.split(start)
+        assert words[:3] == ["nohup", "bash", "-c"]
+        inner = words[3]
+        assert inner.startswith("socat TCP-LISTEN:13000,")
+        assert inner.index("base64 -d > /tmp/.proxy_13000_8080.py") > inner.index("||")
+
+    @pytest.mark.asyncio
+    async def test_a_second_ask_waits_for_the_first_setups_verdict(self, runtime):
+        """A second ask for a target mid-setup is not handed the reservation,
+        which is not yet a port that serves: it gets the setup's failure."""
+        forwarders = self._serve(runtime, _Forwarders(never_listens=True))
+        first, second = await asyncio.gather(
+            runtime._allocate_proxy_port(8080),
+            runtime._allocate_proxy_port(8080),
+            return_exceptions=True,
+        )
+        assert isinstance(first, RuntimeError)
+        assert isinstance(second, RuntimeError)
+        assert "did not start listening" in str(second)
+        assert forwarders.started == [(13000, 8080)]
+        assert runtime._port_map == {}
+        assert runtime._port_pending == {}
+
+    @pytest.mark.asyncio
+    async def test_concurrent_asks_for_one_target_share_one_setup(self, runtime):
+        forwarders = self._serve(runtime)
+        ports = await asyncio.gather(
+            runtime._allocate_proxy_port(8080), runtime._allocate_proxy_port(8080)
+        )
+        assert ports == [13000, 13000]
+        assert forwarders.started == [(13000, 8080)]
+        assert runtime._port_pending == {}
+
+    @pytest.mark.asyncio
+    async def test_an_ask_waiting_on_a_cancelled_setup_sets_up_itself(self, runtime):
+        started = asyncio.Event()
+        self._hang_at_start(runtime, started)
+        owner = asyncio.create_task(runtime._allocate_proxy_port(8080))
+        await started.wait()
+        waiter = asyncio.create_task(runtime._allocate_proxy_port(8080))
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert not waiter.done()
+        forwarders = self._serve(runtime)
+        owner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await owner
+        assert await waiter == 13000
+        assert forwarders.started == [(13000, 8080)]
+
+    @pytest.mark.asyncio
+    async def test_a_cancelled_waiter_leaves_the_setup_running(self, runtime):
+        started = asyncio.Event()
+        self._hang_at_start(runtime, started)
+        owner = asyncio.create_task(runtime._allocate_proxy_port(8080))
+        await started.wait()
+        waiter = asyncio.create_task(runtime._allocate_proxy_port(8080))
+        await asyncio.sleep(0)
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        assert not owner.done()
+        assert not runtime._port_pending[8080].done()
+        owner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await owner
+
+    @pytest.mark.asyncio
+    async def test_a_failure_no_one_waited_for_logs_nothing(self, runtime):
+        import gc
+
+        self._serve(runtime, _Forwarders(never_listens=True))
+        seen: list[dict] = []
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(lambda _loop, context: seen.append(context))
+
+        async def ask():
+            try:
+                await runtime._allocate_proxy_port(8080)
+            except RuntimeError:
+                pass
+
+        try:
+            await ask()
+            gc.collect()
+        finally:
+            loop.set_exception_handler(None)
+        assert not seen
 
 
 # ---------------------------------------------------------------------------
@@ -2006,9 +2377,7 @@ class TestDockerProviderPreviewConfig:
             proxy_ports=[13000, 13001],
             host_port_map={13000: 49152, 13001: 49153},
         )
-        runtime._container.exec = AsyncMock(
-            return_value=_make_exec_mock(output="12345\n")
-        )
+        runtime._container.exec = AsyncMock(side_effect=_Forwarders().exec)
         info = await runtime.get_preview_url(8080)
         assert info.url == "http://localhost:49152"
 

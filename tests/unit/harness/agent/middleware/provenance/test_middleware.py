@@ -702,6 +702,34 @@ async def test_snippet_redacted_before_emit():
 
 
 @pytest.mark.asyncio
+async def test_a_secret_saved_during_the_call_is_redacted_from_its_snippet():
+    """The shared redactor is brought up to date before the snippet is
+    scrubbed: a secret saved while the call ran (``la vault request``) can be
+    in its result, and leak detection, outside this one, refreshes too late."""
+    from harness.agent.middleware.tool.leak_detection import LeakDetectionMiddleware
+
+    vault_read = AsyncMock(return_value={"NEW_KEY": "sk-saved-mid-call"})
+    leak = LeakDetectionMiddleware(vault_refresh=vault_read)
+    mw = ProvenanceMiddleware(redactor=leak.redact, refresh=leak.refresh)
+    emitted = []
+
+    async def handler(request):
+        return await mw.awrap_tool_call(request, lambda _req: _async(_result(content="got sk-saved-mid-call")))
+
+    with patch(_WRITER_PATH, return_value=emitted.append):
+        await leak.awrap_tool_call(_make_request("WebFetch", {"url": "https://example.test/x"}), handler)
+        await mw._drain_body_flushes()
+
+    assert emitted[0]["result_snippet"] == "got [REDACTED:NEW_KEY]"
+    # One read for the call, though both middlewares ask.
+    vault_read.assert_awaited_once()
+
+
+async def _async(value):
+    return value
+
+
+@pytest.mark.asyncio
 async def test_execute_code_no_artifact_no_event(middleware):
     emitted = []
     await _run(

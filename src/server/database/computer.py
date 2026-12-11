@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from collections.abc import Mapping
 from typing import Any, Dict, List, Optional, Sequence
 
+from psycopg import sql
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
@@ -1040,6 +1041,41 @@ async def create_computer(
     return row
 
 
+async def hold_stopped_computer_failure(
+    computer_id: str,
+    failure: Dict[str, Any],
+    *,
+    guard: sql.Composable | None = None,
+    conn=None,
+) -> bool:
+    """Keep why a stopped computer may not be used, stamped on the database
+    clock, for a writer that holds no start's claim and moves no status.
+
+    Only on a stopped row: a starting one is its start's, which records its
+    own failure in the write that hands the claim back, and a running one
+    has none. ``guard`` is one more condition over the row (aliased ``c``),
+    as for :func:`update_computer_status`, so a failure a start recorded
+    after the writer's read is not written over. Leaves ``updated_at`` and
+    ``stopped_at`` alone.
+    """
+    async with _computer_cursor(conn) as cur:
+        guard_clause = ""
+        if guard is not None:
+            rendered = guard.as_string(cur).replace("%", "%%")
+            guard_clause = f"\n              AND ({rendered})"
+        await cur.execute(
+            f"""
+            UPDATE computers c
+            SET start_failure = %s::jsonb || jsonb_build_object('at', NOW())
+            WHERE c.computer_id = %s
+              AND c.{FENCE_NOT_DELETED}
+              AND c.status = 'stopped'{guard_clause}
+            """,
+            (Json(failure), computer_id),
+        )
+        return cur.rowcount > 0
+
+
 async def update_computer_status(
     computer_id: str,
     status: str,
@@ -1055,6 +1091,7 @@ async def update_computer_status(
     merge_config: dict[str, Any] | None = None,
     start_claim: Optional[StartClaim] = None,
     start_failure: dict[str, Any] | None = None,
+    guard: sql.Composable | None = None,
     conn=None,
 ) -> Optional[Dict[str, Any]]:
     """Only try_bind_computer_provider_ref may change the durable machine binding.
@@ -1073,7 +1110,12 @@ async def update_computer_status(
     nothing behind. A start writes on its own claim with start_claim in place
     of expected (``start_claim_fence``), and start_failure records why it
     failed in the same write, so a start the reaper took over can neither
-    move the next start's row nor leave its failure on it.
+    move the next start's row nor leave its failure on it; a stop that says
+    why the machine could not be used lands its failure the same way. guard
+    is one more condition over the row (aliased ``c``), rechecked inside the
+    UPDATE, for a writer whose decision rests on more than the status it
+    read; built with psycopg's ``sql`` module, so a value in it is quoted
+    rather than spliced.
     """
     if status not in COMPUTER_STATUSES:
         raise ValueError(f"Not a computer status: {status!r}")
@@ -1113,7 +1155,7 @@ async def update_computer_status(
     )
     # Running is a start that succeeded, which ends any host outage and the
     # last start's failure; a revert to stopped after a refused start keeps
-    # the clock going and the failure shown.
+    # the clock going and the failure shown, or says why it stopped.
     running_clause = (
         ", host_unavailable_since = NULL, start_failure = NULL"
         if status == "running"
@@ -1141,6 +1183,11 @@ async def update_computer_status(
         "failure": Json(start_failure) if start_failure is not None else None,
     }
     async with _computer_cursor(conn) as cur:
+        if guard is not None:
+            # Into a statement that binds parameters, where a bare percent
+            # sign would read as one.
+            rendered = guard.as_string(cur).replace("%", "%%")
+            expected_clause += f"\n                  AND ({rendered})"
         await cur.execute(
             shadowed_write(
                 authority="computer",
@@ -1171,6 +1218,7 @@ async def try_claim_computer_for_start(
     from_status: str = "stopped",
     expected_provider_ref: Optional[str] = None,
     require_provider_ref: bool = False,
+    guard: sql.Composable | None = None,
     conn=None,
 ) -> Optional[Dict[str, Any]]:
     """Commit the claim before publishing so subscribers cannot read the pre-claim row.
@@ -1179,7 +1227,9 @@ async def try_claim_computer_for_start(
     require_provider_ref is separate because None is a valid expected identity for
     a never-provisioned computer. The row carries ``start_claim_id``, a fresh
     id the start's own writes fence on (``start_claim_fence``); no other read
-    returns it, since only the start that took it may act on it.
+    returns it, since only the start that took it may act on it. ``guard``
+    is a predicate on the computer ``c`` the claim also requires, for a start
+    that holds only while the row still calls for it.
     """
     if from_status not in COMPUTER_STATUSES:
         raise ValueError(f"Not a computer status: {from_status!r}")
@@ -1197,6 +1247,11 @@ async def try_claim_computer_for_start(
         "expected_ref": expected_provider_ref,
     }
     async with _computer_cursor(conn) as cur:
+        if guard is not None:
+            # As update_computer_status renders it: a bare percent sign would
+            # read as a parameter.
+            rendered = guard.as_string(cur).replace("%", "%%")
+            ref_guard += f"\n                  AND ({rendered})"
         await cur.execute(
             shadowed_write(
                 authority="computer",
@@ -1759,6 +1814,26 @@ async def touch_computer_starting(
         return cur.rowcount > 0
 
 
+async def set_claimed_computer_resource_tier(
+    computer_id: str,
+    tier: str,
+    *,
+    start_claim: StartClaim,
+) -> bool:
+    """Write the tier only while the start's claim is the row's, renewing it.
+
+    One transaction: the renewal's row lock holds the claim until the tier
+    lands, so a claim lost meanwhile writes neither."""
+    async with get_db_connection() as conn:
+        async with conn.transaction():
+            if not await touch_computer_starting(
+                computer_id, start_claim=start_claim, conn=conn
+            ):
+                return False
+            await set_computer_resource_tier(computer_id, tier, conn=conn)
+    return True
+
+
 async def stamp_computer_layout_version(
     computer_id: str,
     version: int,
@@ -1949,7 +2024,8 @@ async def _note_usage(
 async def _publish_shadowed(row: Dict[str, Any], status: str) -> None:
     """Keep workspace-channel fan-out for old deployment readers and rollback.
 
-    The computer channel reaches all machine subscribers; missed wakes fall back to polling.
+    The computer channel reaches all machine subscribers and the owner's feed;
+    missed wakes fall back to polling.
     """
     from src.server.ports.workspace_status_pubsub import (
         publish_computer_status_change,
@@ -1958,6 +2034,11 @@ async def _publish_shadowed(row: Dict[str, Any], status: str) -> None:
 
     computer_id = row.get("computer_id")
     if computer_id:
-        await publish_computer_status_change(str(computer_id), status)
+        await publish_computer_status_change(
+            str(computer_id),
+            status,
+            owner=str(row.get("user_id") or "") or None,
+            stopped_at=row.get("stopped_at"),
+        )
     for workspace_id in row.get("shadowed_workspace_ids") or ():
         await publish_status_change(str(workspace_id), status)

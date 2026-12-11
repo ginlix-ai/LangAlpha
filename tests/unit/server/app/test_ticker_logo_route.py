@@ -83,10 +83,10 @@ async def test_the_logo_fetch_sends_no_service_credential():
     with (
         patch.dict("os.environ", {"INTERNAL_SERVICE_TOKEN": "secret"}),
         patch("src.config.settings.LANGALPHA_DATA_URL", "http://data.test/"),
-        patch("src.data_client.ginlix_data.logos._http", None),
-        patch("src.data_client.ginlix_data.logos.httpx.AsyncClient", partial(httpx.AsyncClient, transport=transport)),
+        patch("src.data_client.langalpha_data.logos._http", None),
+        patch("src.data_client.langalpha_data.logos.httpx.AsyncClient", partial(httpx.AsyncClient, transport=transport)),
     ):
-        from src.data_client.ginlix_data.logos import fetch_logo
+        from src.data_client.langalpha_data.logos import fetch_logo
 
         await fetch_logo("BRK.B", size=128, format=None, if_none_match=None)
     (req,) = seen

@@ -17,8 +17,8 @@ import pytest
 
 from chartkit import Chart, ChartError, analysis, bars, ta
 from chartkit._util import tz_for_symbol
-from chartkit.protocol import CHART_FILE_ENV, PREVIOUS_NAMES
-from chartkit.schema import parse_layer
+from chartkit.protocol import CHART_FILE_ENV, OUTBOX_KIND, PREVIOUS_NAMES
+from chartkit.schema import LayerRejected, parse_layer
 
 
 def _daily(n: int = 60, start: str = "2026-01-02") -> pd.DataFrame:
@@ -529,6 +529,20 @@ def test_publish_reads_the_file_under_either_name(tmp_path, monkeypatch, name):
     c.level(1)
     layer = c.publish()
     assert [json.loads(x) for x in path.read_text().splitlines()] == [layer]
+
+
+def test_a_line_reads_as_one_layer_with_its_kind_or_without(chart_file):
+    """Chart.publish writes a layer naming no kind, which every server reads as a layer; one
+    published with job_outbox names its kind and reads the same. Any other kind does not."""
+    c = Chart(_daily(), "NVDA", title="x")
+    c.level(1)
+    c.publish()
+    bare = chart_file.read_text().splitlines()[0]
+    assert "kind" not in json.loads(bare)
+    typed = json.dumps({"kind": OUTBOX_KIND, **json.loads(bare)})
+    assert parse_layer(typed) == parse_layer(bare)
+    with pytest.raises(LayerRejected):
+        parse_layer(json.dumps({"kind": "other", **json.loads(bare)}))
 
 
 def test_publish_without_the_env_var_explains_where_it_works(monkeypatch):

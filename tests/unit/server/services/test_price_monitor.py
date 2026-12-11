@@ -699,7 +699,7 @@ class TestPollSnapshots:
 
 class TestSnapshotAuthAttribution:
     """Regression: background REST snapshot calls must carry the service-account
-    X-User-Id. ginlix-data rejects service-token calls without a non-empty user_id
+    X-User-Id. LangAlpha Data rejects service-token calls without a non-empty user_id
     (401), which silently breaks reference prices and the poll fallback. See
     market_data_feed.py for the matching WS-path principal.
     """

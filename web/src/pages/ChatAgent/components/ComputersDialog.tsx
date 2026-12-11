@@ -74,8 +74,7 @@ import { apiErrorObject, apiErrorReason, apiErrorStatus } from '../utils/api';
 import { denialMessage } from '../utils/denialMessage';
 import { folderMarkedOwner } from '../utils/sshLimit';
 import { computerNameTakenMessage } from '../utils/computerName';
-import { liveComputers, tunnelDown } from '../utils/computerStatus';
-import { pairedElsewhere } from './startFailure';
+import { liveComputers, ownMachineOffline } from '../utils/computerStatus';
 import { withCopy } from '@/i18n';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -156,7 +155,6 @@ function ComputersPanel({
   const [backupOffTargetId, setBackupOffTargetId] = useState<string | null>(null);
   const [reinstallTargetId, setReinstallTargetId] = useState<string | null>(null);
   const [reconnectTargetId, setReconnectTargetId] = useState<string | null>(null);
-  const [reconnectAfterStopId, setReconnectAfterStopId] = useState<string | null>(null);
   // The machine whose Claude Code token a sheet adds or replaces, or a
   // confirmation removes.
   const [claudeCodeDialog, setClaudeCodeDialog] = useState<ClaudeCodeDialog | null>(null);
@@ -189,13 +187,6 @@ function ComputersPanel({
   const backupOffTarget = find(backupOffTargetId);
   const reinstallTarget = find(reinstallTargetId);
   const reconnectTarget = find(reconnectTargetId);
-  // A stop another caller already holds answers stopping. Reconnect opens
-  // once the row reads stopped, and gives up on any other status.
-  const stoppingForReconnect = find(reconnectAfterStopId);
-  if (reconnectAfterStopId && stoppingForReconnect?.status !== 'stopping') {
-    if (stoppingForReconnect?.status === 'stopped') setReconnectTargetId(reconnectAfterStopId);
-    setReconnectAfterStopId(null);
-  }
   const claudeCodeComputer = find(claudeCodeDialog?.computerId ?? null);
   const claudeCodeTarget = claudeCodeComputer && computerTokenTarget(claudeCodeComputer);
   const { data: providerData, isLoading: providersLoading } = useComputerProviders({ enabled: true });
@@ -274,9 +265,9 @@ function ComputersPanel({
     : null;
   // A machine that can't be reached can't hand its files over, so Home comes
   // from its last backup. Home's placement says so as of its last read; the
-  // row's tunnel flag is only as fresh as the list.
+  // row's status is only as fresh as the list.
   const homeFromBackup = !!removeTarget && (
-    placement?.computer_id === removeTarget.computer_id ? placement.unreachable : tunnelDown(removeTarget)
+    placement?.computer_id === removeTarget.computer_id ? placement.unreachable : ownMachineOffline(removeTarget)
   );
 
   const actionsFor = (computer: Computer): MachineActions => {
@@ -305,22 +296,11 @@ function ComputersPanel({
         reinstall.reset();
         setReinstallTargetId(computerId);
       },
+      // A machine that paired with another account has lost its connection,
+      // which the server reads as disconnected, so the dialog opens at once.
       reconnect: () => {
         reconnect.reset();
-        // A computer whose machine paired with another account runs on
-        // nothing. The reconnect takes only a stopped one, so the dialog
-        // opens once it stopped, and a stop that failed says so here.
-        if (computer.status !== 'running' || !pairedElsewhere(computer)) {
-          setReconnectTargetId(computerId);
-          return;
-        }
-        power.mutate(
-          { computerId, action: 'stop' },
-          {
-            onSuccess: (res) =>
-              res.status === 'stopped' ? setReconnectTargetId(computerId) : setReconnectAfterStopId(computerId),
-          },
-        );
+        setReconnectTargetId(computerId);
       },
       movingHome: homeMoving?.target_computer_id === computerId,
       // One move at a time per user, and Home's is the one this button starts.
@@ -437,6 +417,10 @@ function ComputersPanel({
         onClose={onClose}
         width="wide"
         density="form"
+        // The details change height as a machine changes state; held from the
+        // top, the panel grows and shrinks below its header rather than
+        // sliding up and down to stay centred.
+        anchor="top"
         stacked={stacked}
         covered={
           covered ||

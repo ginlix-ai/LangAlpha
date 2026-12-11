@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { usePrefetchDriveList } from '@/hooks/useDrive';
+import { refOfLink, usePrefetchDriveList } from '@/hooks/useDrive';
 import { showsPane, type DriveLocation } from '@/lib/driveLinks';
 import { markDriveLaidOut, motionBetween, runDriveMotion } from './driveMotion';
 import { drivePathKey, parentOf } from './drivePaths';
@@ -62,8 +62,11 @@ export function useDriveMove({ space, at, mobile }: { space: string | null; at: 
       land();
       return;
     }
+    // A place in another space (a toast's way to where a file went) names a
+    // folder of that space: this one's folder of the same name is another.
+    const where = to.space === undefined ? space : refOfLink(to.space);
     const hold = new Promise<void>((resolve) => setTimeout(resolve, FOLDER_HOLD_MS));
-    void Promise.race([prefetchList(space, folder), hold]).then(() => {
+    void Promise.race([prefetchList(where, folder), hold]).then(() => {
       if (latest.current === seq) land();
     });
   };

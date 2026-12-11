@@ -25,6 +25,7 @@ from src.observability import (
 )
 
 from harness.core.sandbox.jobs import protocol as _job_protocol
+from harness.core.sandbox.jobs.job_outbox import OUTBOX_FILE_ENV
 from harness.core.sandbox.jobs import runner as _jobs
 from harness.core.sandbox import mcp_setup
 from chartkit.protocol import CHART_FILE_ENV, SNAPSHOT_DIR_ENV
@@ -272,14 +273,17 @@ def _job_env(
 ) -> dict[str, str]:
     """The environment every job starts with: its MCP trace file and the
     workspace's client config, so a script that imports the MCP wrappers
-    records its calls, its outbox, which chartkit publishes chart layers to
-    and its end's report reads back, and the call it runs for.
+    records its calls, its outbox, which its code publishes records to
+    (``job_outbox``) and its end's report reads back, and the call it runs
+    for.
 
     Chart snapshots go to the thread's folder rather than the job's state,
     which is dropped when the job ends, so the agent can still read them."""
     env = {
         **context.env,
         "MCP_TRACE_FILE": ref.trace_path,
+        OUTBOX_FILE_ENV: f"{ref.state_dir}/{_job_protocol.OUTBOX_FILE}",
+        # The same file under the name chartkit reads.
         CHART_FILE_ENV: f"{ref.state_dir}/{_job_protocol.OUTBOX_FILE}",
         WORKSPACE_CONFIG_ENV: sandbox.workspace().mcp_client_config,
         # A script's prints reach the log as they happen.

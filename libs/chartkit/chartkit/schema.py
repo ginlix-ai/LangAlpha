@@ -32,6 +32,8 @@ from pydantic import (
     model_validator,
 )
 
+from .protocol import OUTBOX_KIND
+
 LAYER_VERSION = 1
 
 # Intervals a chart can exist on: the chart instance is SYMBOL:timeframe.
@@ -611,7 +613,8 @@ class LayerRejected(ValueError):
 
 
 def parse_layer(line: str) -> ChartLayer:
-    """One published JSON line as a validated layer; raises ``LayerRejected``."""
+    """One published JSON line as a validated layer, with its kind or without; raises
+    ``LayerRejected``."""
     size = len(line.encode("utf-8"))
     if size > MAX_LAYER_BYTES:
         raise LayerRejected(
@@ -630,6 +633,9 @@ def parse_layer(line: str) -> ChartLayer:
         raise LayerRejected([f"the line is not valid JSON ({e})"], _sniff_id(line)) from None
     if not isinstance(raw, dict):
         raise LayerRejected([f"a layer must be a JSON object, got {type(raw).__name__}"])
+    # The kind an outbox line written with ``job_outbox.publish`` names; ``Chart.publish`` names none.
+    if raw.get("kind") == OUTBOX_KIND:
+        del raw["kind"]
     # Named in the rejection only as an id could be: agent code wrote it.
     layer_id = raw.get("id") if isinstance(raw.get("id"), str) else None
     if layer_id is not None and not _LAYER_ID_RE.fullmatch(layer_id):

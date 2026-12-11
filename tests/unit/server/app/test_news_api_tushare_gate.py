@@ -270,7 +270,7 @@ async def test_db_locale_wins_over_accept_language(client):
 async def test_tushare_article_by_id_is_gated(client, pack):
     """A ts- id reaches only eligible users; everyone else gets the unknown-id
     404 before any cache or source read, so the gate doesn't confirm the id."""
-    # A flash has no link; ginlix-data sends "" because the full shape needs a str.
+    # A flash has no link; LangAlpha Data sends "" because the full shape needs a str.
     article = {**CN_ARTICLE, "article_url": ""}
     cache = AsyncMock()
     cache.get_article_by_id = AsyncMock(return_value=article)

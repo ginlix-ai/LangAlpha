@@ -515,6 +515,7 @@ class TestWhatALoginMayHold:
 
         assert not self._connected(gateway, machines=False)[1].aborted
 
+    @pytest.mark.needs_host("loopback")
     @pytest.mark.enable_socket  # a loopback listener, nothing beyond it
     @pytest.mark.asyncio
     async def test_a_stranger_cannot_pick_a_costly_key_exchange(self, tunnels):
@@ -533,6 +534,7 @@ class TestWhatALoginMayHold:
             with pytest.raises(asyncssh.PermissionDenied):
                 await _stranger(port, kex_algs=["curve25519-sha256@libssh.org"])
 
+    @pytest.mark.needs_host("loopback")
     @pytest.mark.enable_socket
     @pytest.mark.asyncio
     async def test_what_a_stranger_sends_before_logging_in_is_capped(
@@ -546,6 +548,7 @@ class TestWhatALoginMayHold:
             with pytest.raises((asyncssh.ConnectionLost, ConnectionError)):
                 await _stranger(port)
 
+    @pytest.mark.needs_host("loopback")
     @pytest.mark.enable_socket
     @pytest.mark.asyncio
     async def test_a_certificate_is_refused_without_checking_its_signature(
@@ -861,6 +864,7 @@ class _Session(asyncssh.SSHTCPSession):
         self.lost.set()
 
 
+@pytest.mark.needs_host("loopback")
 class TestMachinesOverSSH:
     """The same over a real machine login, as the helper makes it."""
 
@@ -992,6 +996,7 @@ class _Channel:
         self.closed = True
 
 
+@pytest.mark.needs_host("loopback")
 class TestTheMachineSpeaksFirst:
     """The banner reaches the worker however the open and the join interleave."""
 
@@ -1038,6 +1043,7 @@ class _Sshd(asyncssh.SSHTCPSession):
         self.lost.set()
 
 
+@pytest.mark.needs_host("loopback")
 class TestARelayEndToEnd:
     """A worker's dial over real connections on loopback: the worker logs in
     as the dialer and opens a channel to the tunnel, the machine answers it
@@ -1229,6 +1235,7 @@ class TestSupersede:
         finally:
             acceptor.close()
 
+    @pytest.mark.needs_host("loopback")
     @pytest.mark.asyncio
     @pytest.mark.enable_socket  # a loopback listener, nothing beyond it
     async def test_a_machine_says_its_tunnel_was_superseded(self, tunnels, machine):
@@ -1238,6 +1245,7 @@ class TestSupersede:
         assert ran.exit_status == 0
         assert tunnels.writes == [("superseded", TUNNEL)]
 
+    @pytest.mark.needs_host("loopback")
     @pytest.mark.asyncio
     @pytest.mark.enable_socket
     async def test_a_machine_may_run_nothing_else(self, tunnels, machine):
@@ -1247,6 +1255,7 @@ class TestSupersede:
 
         assert tunnels.writes == []
 
+    @pytest.mark.needs_host("loopback")
     @pytest.mark.asyncio
     @pytest.mark.enable_socket
     async def test_a_login_says_it_once(self, tunnels, machine):
@@ -1271,6 +1280,7 @@ class TestSupersede:
             assert superseding.session_requested()
             assert superseding.server_requested("langalpha", 22) is False
 
+    @pytest.mark.needs_host("loopback")
     @pytest.mark.asyncio
     @pytest.mark.enable_socket
     async def test_a_write_that_failed_answers_so(self, tunnels, machine):

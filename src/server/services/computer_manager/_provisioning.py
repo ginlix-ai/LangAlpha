@@ -63,8 +63,10 @@ from src.server.ports.workspace_layout import (
 )
 from src.server.services.user_skills import sandbox_skill_sync_params
 
+from src.server.services.computer_manager import _lifecycle
 from src.server.services.computer_manager._attach_only import refuse_start
 from src.server.services.computer_manager._folder_hold import held_workspace_layout
+from src.server.services.computer_manager._machines import settle_claim
 from src.server.services.computer_manager._sync_turn import sync_turn
 from src.server.contracts.computer_errors import WorkspaceNotFound
 from src.server.services.computer_manager._types import (
@@ -82,9 +84,18 @@ _SIBLING_RESTORES_AT_ONCE = 3
 # session path retries an unanswering machine for minutes, and nothing is
 # billed while it waits, so the removal stops waiting first.
 _OWNER_MACHINE_CLEANUP_S = 30
-
 # An attach record this worker never made, which no files_epoch equals.
 _UNSEEN = object()
+
+
+async def _settle_migration_claim(binding: ComputerBinding, status: str) -> None:
+    """Move a migration's own claim to ``status``, fenced on it, as it exits."""
+    await settle_claim(
+        update_computer_status(
+            binding.computer_id, status, start_claim=binding.start_claim
+        ),
+        what=f"set computer {binding.computer_id}'s migration claim {status}",
+    )
 
 
 class ProvisioningMixin:
@@ -1592,63 +1603,81 @@ class ProvisioningMixin:
                 return None
             # Its release, revert and the new sandbox's bind are this claim's.
             binding = replace(binding, start_claim=claimed["start_claim_id"])
-
-        # A sibling can enter while the strict backup is running. Once this
-        # claim lands, new admissions are blocked; recheck before deleting the
-        # shared runtime and release our running->starting claim if work won the
-        # race.
-        if await self._machine_has_active_tasks(
-            binding.computer_id, workspace_id=workspace_id
-        ):
-            logger.info(
-                f"Deferring sandbox migration for computer {binding.computer_id}: "
-                "a bound workspace became active during backup"
-            )
-            if owns_claim:
-                await update_computer_status(
-                    binding.computer_id,
-                    ComputerStatus.RUNNING,
-                    start_claim=binding.start_claim,
-                )
-            return None
-
-        # After claiming, every failure must release starting; new starts can claim
-        # only stopped, so an uncompensated exit strands the workspace.
-        try:
-            # Before the cleanup, which deletes the sandbox and Daytona's
-            # metric history with it.
-            await self._fold_usage_before_delete(binding.computer_id)
-            self._drop_session(binding.computer_id)
+        # The rebuild restores the whole backup, which can outlast the stuck
+        # start threshold; a claim this migration took is renewed meanwhile, as
+        # a restart's is.
+        heartbeat = (
+            self._computer_start_heartbeat(binding.computer_id, binding.start_claim)
+            if owns_claim
+            else nullcontext()
+        )
+        # A claim this migration took is renewed, so the reaper no longer
+        # bounds it: cap it as a restart is capped, from the recheck on.
+        deadline = asyncio.timeout(_lifecycle._START_DEADLINE_S if owns_claim else None)
+        async with heartbeat, deadline:
+            # A sibling can enter while the strict backup is running. Once this
+            # claim lands, new admissions are blocked; recheck before deleting the
+            # shared runtime and release our running->starting claim if work won the
+            # race.
             try:
-                await SessionManager.cleanup_session(binding.computer_id)
-            except Exception as e:
-                # Cleanup may fail before removing its cache entry; force eviction so
-                # recovery cannot reuse the stale session.
-                SessionManager.remove_session(binding.computer_id)
-                if isinstance(e, SandboxGoneError) or self._is_sandbox_gone(e, binding):
-                    logger.warning(
-                        f"Old sandbox {old_sandbox_id} for {workspace_id} is "
-                        f"already gone ({e}); continuing migration"
-                    )
-                else:
-                    raise
-            await self._end_replaced_usage_run(binding.computer_id, old_sandbox_id)
-
-            core_config = self._core_config_for(binding)
-            with computer_cause("rebuild"):
-                new_session = await self._recover_sandbox(binding, user_id, core_config)
-        except (Exception, asyncio.CancelledError):
-            # stopped permits recovery from the backup; error would block starts.
-            # Catch CancelledError explicitly: it is a BaseException and would otherwise
-            # strand starting on disconnect or shutdown. A restart's claim is
-            # the restart's to release, with the failure on the row.
-            if owns_claim:
-                await update_computer_status(
-                    binding.computer_id,
-                    ComputerStatus.STOPPED,
-                    start_claim=binding.start_claim,
+                busy = await self._machine_has_active_tasks(
+                    binding.computer_id, workspace_id=workspace_id
                 )
-            raise
+            except BaseException:
+                # Nothing is deleted yet, so the claim goes back to running.
+                if owns_claim:
+                    await _settle_migration_claim(binding, ComputerStatus.RUNNING)
+                raise
+            if busy:
+                logger.info(
+                    f"Deferring sandbox migration for computer {binding.computer_id}: "
+                    "a bound workspace became active during backup"
+                )
+                if owns_claim:
+                    await _settle_migration_claim(binding, ComputerStatus.RUNNING)
+                return None
 
-        logger.info(f"Migration complete for workspace {workspace_id}")
-        return new_session
+            # After claiming, every failure must release starting; new starts can claim
+            # only stopped, so an uncompensated exit strands the workspace.
+            try:
+                # Before the cleanup, which deletes the sandbox and Daytona's
+                # metric history with it.
+                await self._fold_usage_before_delete(binding.computer_id)
+                self._drop_session(binding.computer_id)
+                stale = SessionManager.get_cached_session(binding.computer_id)
+                try:
+                    await SessionManager.cleanup_session(binding.computer_id)
+                except asyncio.CancelledError:
+                    # The teardown may have cleared the sandbox already, and a
+                    # session left cached on it would be the next start's.
+                    # Only this one: a replacement is not this migration's.
+                    if SessionManager.get_cached_session(binding.computer_id) is stale:
+                        SessionManager.remove_session(binding.computer_id)
+                    raise
+                except Exception as e:
+                    # Cleanup may fail before removing its cache entry; force eviction so
+                    # recovery cannot reuse the stale session.
+                    SessionManager.remove_session(binding.computer_id)
+                    if isinstance(e, SandboxGoneError) or self._is_sandbox_gone(e, binding):
+                        logger.warning(
+                            f"Old sandbox {old_sandbox_id} for {workspace_id} is "
+                            f"already gone ({e}); continuing migration"
+                        )
+                    else:
+                        raise
+                await self._end_replaced_usage_run(binding.computer_id, old_sandbox_id)
+
+                core_config = self._core_config_for(binding)
+                with computer_cause("rebuild"):
+                    new_session = await self._recover_sandbox(binding, user_id, core_config)
+            except (Exception, asyncio.CancelledError):
+                # stopped permits recovery from the backup; error would block starts.
+                # Catch CancelledError explicitly: it is a BaseException and would otherwise
+                # strand starting on disconnect or shutdown. A restart's claim is
+                # the restart's to release, with the failure on the row.
+                if owns_claim:
+                    await _settle_migration_claim(binding, ComputerStatus.STOPPED)
+                raise
+
+            logger.info(f"Migration complete for workspace {workspace_id}")
+            return new_session

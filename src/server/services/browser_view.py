@@ -346,15 +346,27 @@ async def browser_fit(
 
 
 async def browser_navigate(
-    sandbox: Any, *, holder: str, action: NavigateAction, address: str | None
+    sandbox: Any,
+    *,
+    holder: str,
+    action: NavigateAction,
+    address: str | None,
+    tab: str | None = None,
 ) -> NavigateRefusal | None:
     """Take the page where *holder*, who holds it, asked; why nothing was done,
     or None once it was."""
     if action == "open":
-        address = protocol.typed_address(address or "")
-        if address is None:
+        typed = protocol.typed_address(address or "")
+        if typed is None:
             return "bad_address"
-    command = ("navigate", holder, action, *([address] if action == "open" else []))
+        named = [typed]
+    elif action in protocol.TAB_ACTIONS:
+        if not protocol.valid_tab(tab):
+            return "failed"
+        named = [tab]
+    else:
+        named = []
+    command = ("navigate", holder, action, *named)
     try:
         answer = await _ask(sandbox, *command, timeout=_NAVIGATE_TIMEOUT_S)
     except Exception as e:

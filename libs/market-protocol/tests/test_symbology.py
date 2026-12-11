@@ -71,6 +71,7 @@ class TestSpellingCollapse:
             (["000001.SS", "000001.SH", "^000001.SS", "000001.XSHG"], "000001.XSHG"),
             (["430047.BJ", "430047.BJSE"], "430047.BJSE"),
             (["^HSI", "HSI", "HSI.INDEX"], "HSI.INDEX"),
+            (["^HSTECH", "HSTECH", "HSTECH.INDEX", "I:HSTECH", "^HSTECH.HK", "hstech"], "HSTECH.INDEX"),
             # A venue whose codes do not separate indexes cannot key one.
             (["^FTSE", "FTSE", "FTSE.INDEX", "^FTSE.L"], "FTSE.INDEX"),
             # Yahoo names a USD-based rate by its quote alone.
@@ -759,6 +760,36 @@ class TestCnVenueInstruments:
         assert from_instrument_key(ref.instrument_key) == ref
 
 
+class TestHkRmbCounters:
+    """HKEX's RMB counters change only the currency: the key is the code's,
+    pinned here as it resolved before they carried renminbi."""
+
+    @pytest.mark.parametrize(
+        ("spelling", "key", "currency"),
+        [
+            # HKEX's dual counters: the RMB counter is the HKD code led by 8.
+            ("0700.HK", "0700.XHKG", "HKD"),
+            ("80700.HK", "80700.XHKG", "CNY"),
+            ("80737.HK", "80737.XHKG", "CNY"),
+            ("82318.HK", "82318.XHKG", "CNY"),
+            ("89988.HK", "89988.XHKG", "CNY"),
+            ("80700.XHKG", "80700.XHKG", "CNY"),
+            ("080700.HK", "80700.XHKG", "CNY"),
+            # A four-digit 8xxx is a GEM stock in HKD, padded or not.
+            ("8083.HK", "8083.XHKG", "HKD"),
+            ("08083.HK", "8083.XHKG", "HKD"),
+            ("8000.HK", "8000.XHKG", "HKD"),
+        ],
+    )
+    def test_hk_rmb_counters_carry_renminbi(self, spelling, key, currency):
+        ref = to_canonical(spelling)
+        assert (ref.instrument_key, ref.mic, ref.calendar_id) == (key, "XHKG", "XHKG")
+        assert ref.asset_class is AssetClass.EQUITY
+        assert (ref.currency, ref.price_currency) == (currency, currency)
+        assert to_canonical(ref.instrument_key) == ref
+        assert to_legacy_api(ref) == key.replace(".XHKG", ".HK")
+
+
 class TestIndexHomeVenue:
     """Foreign index families carry their home venue's calendar, tz, currency."""
 
@@ -767,6 +798,10 @@ class TestIndexHomeVenue:
         [
             ("^GSPC", "XNYS", "America/New_York", "USD"),
             ("^HSI", "XHKG", "Asia/Hong_Kong", "HKD"),
+            ("^HSCE", "XHKG", "Asia/Hong_Kong", "HKD"),
+            ("^HSTECH", "XHKG", "Asia/Hong_Kong", "HKD"),
+            ("HSTECH", "XHKG", "Asia/Hong_Kong", "HKD"),
+            ("HSTECH.INDEX", "XHKG", "Asia/Hong_Kong", "HKD"),
             ("^N225", "XTKS", "Asia/Tokyo", "JPY"),
             ("^FTSE", "XLON", "Europe/London", "GBP"),
             ("^GDAXI", "XETR", "Europe/Berlin", "EUR"),
@@ -781,6 +816,18 @@ class TestIndexHomeVenue:
         ref = to_canonical(spelling)
         assert ref.asset_class is AssetClass.INDEX and ref.mic == "INDEX"
         assert (ref.calendar_id, ref.tz, ref.currency) == (calendar_id, tz, currency)
+
+    def test_hang_seng_tech_routes_and_spells_like_its_siblings(self):
+        """The Hang Seng TECH Index is HKEX's, like the HSI and HSCE: a bare
+        HSTECH is the index, not a New York listing, and it routes to hk."""
+        ref = to_canonical("HSTECH")
+        assert (ref.instrument_key, ref.price_currency) == ("HSTECH.INDEX", "HKD")
+        assert market_of(ref) == "hk" and has_home_venue(ref)
+        assert (to_display(ref), to_legacy_api(ref), to_request_spelling(ref)) == (
+            "HSTECH", "HSTECH", "^HSTECH",
+        )
+        # The equity hint the stock endpoints pass still reaches a ticker.
+        assert to_canonical("HSTECH", asset_class=AssetClass.EQUITY).instrument_key == "HSTECH.XNYS"
 
     def test_a_bare_us_ticker_is_not_taken_for_a_foreign_index(self):
         """STI is a Nasdaq listing as well as Singapore's index, so the index
@@ -841,7 +888,7 @@ class TestVenueHelpers:
 
     def test_caret_index_regions_name_only_foreign_families(self):
         assert CARET_INDEX_REGIONS == {
-            "^HSI": "hk", "^HSCE": "hk", "^N225": "jp", "^FTSE": "uk",
+            "^HSI": "hk", "^HSCE": "hk", "^HSTECH": "hk", "^N225": "jp", "^FTSE": "uk",
             "^GDAXI": "eu", "^FCHI": "eu", "^STOXX50E": "eu",
             "^TWII": "tw", "^KS11": "kr", "^NSEI": "in", "^BSESN": "in",
             "^AXJO": "au",
@@ -849,9 +896,9 @@ class TestVenueHelpers:
 
     def test_index_families_cover_every_family(self):
         refs = index_families()
-        assert len(refs) == 18
+        assert len(refs) == 19
         assert {ref.index_family for ref in refs} == {
-            "SPX", "DJI", "COMP", "NDX", "RUT", "VIX", "HSI", "HSCE",
+            "SPX", "DJI", "COMP", "NDX", "RUT", "VIX", "HSI", "HSCE", "HSTECH",
             "N225", "FTSE", "GDAXI", "FCHI", "STOXX50E",
             "TWII", "KS11", "NSEI", "BSESN", "AXJO",
         }

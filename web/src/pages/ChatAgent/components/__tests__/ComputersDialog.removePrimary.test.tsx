@@ -224,7 +224,8 @@ describe('ComputersDialog: removing a primary the user brought', () => {
       computer_id: 'c-asleep',
       name: 'Laptop',
       kind: 'ssh',
-      status: 'running',
+      // Its status is its connection, which the server writes as stopped.
+      status: 'stopped',
       provider_ref: 'ssh-1',
       files_backup: true,
       ssh: { host: 'laptop', port: 22, username: 'dev', fingerprint: 'SHA256:y', tunnel: true, tunnel_connected: false, helper: true },

@@ -1,11 +1,18 @@
 /**
- * The computer-status vocabulary: one table and the predicates over it.
+ * The computer-status vocabulary: the tables and the predicates over them.
  *
  * A machine's lifecycle is its own vocabulary, shorter than the provider's
  * sandbox states and longer than a task's, so it gets its own table rather
  * than an override on someone else's. Every surface that shows whether a
  * machine is up reads this file, so the ladder is stated once; the renderer
  * is `ComputerStatusIndicator`.
+ *
+ * One status, two sets of words. A hosted machine runs or stops because
+ * someone started or stopped it. A machine the user brings over SSH is never
+ * started or stopped by the app: the server writes its status from the
+ * connection, so the same values read as connected and disconnected there.
+ * Surfaces pass the computer, not its status, so none can word one in the
+ * other's terms.
  */
 import { AlertCircle, CircleSlash } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -13,7 +20,7 @@ import type { useTranslation } from 'react-i18next';
 
 import type { Computer, ComputerStatus } from '@/types/api';
 
-import { providerManagesSpec } from '../components/providerUi';
+import { providerConnects, providerManagesSpec } from '../components/providerUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -84,6 +91,99 @@ export const COMPUTER_STATUS_UI: Record<ComputerStatus, ComputerStatusUi> = {
   },
 };
 
+/**
+ * The same statuses for a machine whose status is its connection
+ * ({@link statusIsConnection}). Shapes match the hosted table, so a dot means
+ * the machine can be used in either.
+ */
+export const OWN_MACHINE_STATUS_UI: Record<ComputerStatus, ComputerStatusUi> = {
+  creating: {
+    labelKey: 'computer.statusSettingUp',
+    fallback: 'Setting up',
+    shape: 'live',
+    color: 'var(--color-accent-primary)',
+  },
+  starting: {
+    labelKey: 'computer.statusConnecting',
+    fallback: 'Connecting',
+    shape: 'live',
+    color: 'var(--color-accent-primary)',
+  },
+  running: {
+    labelKey: 'computer.statusConnected',
+    fallback: 'Connected',
+    shape: 'dot',
+    color: 'var(--color-profit)',
+  },
+  stopping: {
+    labelKey: 'computer.statusDisconnecting',
+    fallback: 'Disconnecting',
+    shape: 'live',
+    color: 'var(--color-accent-primary)',
+  },
+  stopped: {
+    labelKey: 'computer.statusDisconnected',
+    fallback: 'Disconnected',
+    shape: 'hollow',
+    color: 'var(--color-text-tertiary)',
+  },
+  error: COMPUTER_STATUS_UI.error,
+  deleted: COMPUTER_STATUS_UI.deleted,
+};
+
+/** What a computer's status is read with: the kind picks the words, and `provider_ref` tells a first build apart. */
+export type StatusSubject = Pick<Computer, 'kind' | 'status' | 'provider_ref'>;
+
+/**
+ * Whether this computer's status is its connection: a machine the user
+ * brings over SSH (a Mac under Remote control included), which the app never
+ * starts or stops, so nothing offers Start or Stop for it.
+ */
+export function statusIsConnection(computer: Pick<Computer, 'kind'>): boolean {
+  return providerConnects(computer.kind);
+}
+
+/**
+ * The failed starts a machine's connection explains: it did not answer, or
+ * its tunnel or the service's gateway was down. The server brings a machine
+ * stopped with one back once it connects (`RETURNS_WITH_CONNECTION`), so its
+ * connection line says all there is.
+ */
+const CONNECTION_FAILURES: ReadonlySet<string> = new Set(['unreachable', 'timeout', 'not_connected', 'gateway_unreachable']);
+
+/** Whether a failed start is one the machine's connection explains. */
+export function connectionExplains(code: string): boolean {
+  return CONNECTION_FAILURES.has(code);
+}
+
+/**
+ * Whether a machine whose status is its connection is held stopped by a
+ * failure its connection does not explain (a repair it needs, a use refused,
+ * a start that reached it and failed there): connected or not, it stays
+ * stopped until work starts it, so it is not offline and its failure, not a
+ * connection line, says why.
+ */
+export function heldStopped(computer: Pick<Computer, 'kind' | 'status'> & { start_failure?: Computer['start_failure'] }): boolean {
+  const code = computer.start_failure?.code;
+  return statusIsConnection(computer) && computer.status === 'stopped' && !!code && !connectionExplains(code);
+}
+
+/**
+ * Whether a machine shows its connection line (`ConnectionNote`), which then
+ * announces the connection for its surface: settled or moving, unless held
+ * stopped, since a failure its connection does not explain is its line.
+ */
+export function connectionLineShows(computer: Pick<Computer, 'kind' | 'status'> & { start_failure?: Computer['start_failure'] }): boolean {
+  return statusIsConnection(computer)
+    && !heldStopped(computer)
+    && ['running', 'stopped', 'starting', 'stopping'].includes(computer.status);
+}
+
+/** The table a kind's statuses are worded from. */
+export function statusTableFor(computer: Pick<Computer, 'kind'>): Record<ComputerStatus, ComputerStatusUi> {
+  return statusIsConnection(computer) ? OWN_MACHINE_STATUS_UI : COMPUTER_STATUS_UI;
+}
+
 const UNKNOWN: ComputerStatusUi = {
   labelKey: 'computer.statusUpdating',
   fallback: 'Updating',
@@ -95,8 +195,14 @@ function isKnownStatus(status: string): status is ComputerStatus {
   return status in COMPUTER_STATUS_UI;
 }
 
-export function computerStatusUi(status: string | undefined | null): ComputerStatusUi {
-  return status && isKnownStatus(status) ? COMPUTER_STATUS_UI[status] : UNKNOWN;
+/**
+ * How a computer's state is drawn and worded: its first build as one state,
+ * else its status in its kind's words. No computer reads as moving.
+ */
+export function computerStatusUi(computer: StatusSubject | null | undefined): ComputerStatusUi {
+  if (!computer) return UNKNOWN;
+  if (isComputerPreparing(computer)) return statusIsConnection(computer) ? OWN_MACHINE_STATUS_UI.creating : PREPARING_UI;
+  return isKnownStatus(computer.status) ? statusTableFor(computer)[computer.status] : UNKNOWN;
 }
 
 /** Statuses the backend's status stream closes on. */
@@ -156,18 +262,26 @@ export function takesWorkspaces(computer: Pick<Computer, 'status' | 'provider_re
 }
 
 /**
- * A machine the user brought whose tunnel is down: asleep or offline, so
- * nothing can be laid on it, Home included, until it connects again.
+ * A machine the user brings through a tunnel that is not connected now:
+ * disconnected, or on its way in or out. Nothing can be laid on it, Home
+ * included, until it connects again. A machine the server dials directly is
+ * never offline here: its status is only the last dial's, and the server
+ * dials it again for whatever is asked of it. A held machine's status stays
+ * stopped whatever its tunnel does, so its tunnel's own state is read instead.
  */
-export function tunnelDown(computer: Pick<Computer, 'ssh'>): boolean {
-  return computer.ssh?.tunnel_connected === false;
+export function ownMachineOffline(
+  computer: Pick<Computer, 'kind' | 'status' | 'ssh'> & { start_failure?: Computer['start_failure'] },
+): boolean {
+  if (!statusIsConnection(computer) || !computer.ssh?.tunnel) return false;
+  if (heldStopped(computer)) return computer.ssh.tunnel_connected !== true;
+  return ['stopped', 'starting', 'stopping'].includes(computer.status);
 }
 
 /**
  * Whether a computer can hold Home now, as every surface that offers it Home
  * reads it (Make primary, and where Home goes when its computer is removed).
- * `held` is what the user can only wait out: a machine whose tunnel is down
- * has nowhere for Home's files to land, and one that can't take workspaces
+ * `held` is what the user can only wait out: a tunneled machine that is not
+ * connected has nowhere for Home's files to land, and one that can't take workspaces
  * has none either; unreachable is named first, whatever else holds it.
  * `backupOff` is what the user can change: Home would live only on that disk,
  * which Make primary offers to fix by turning backup on first.
@@ -180,9 +294,9 @@ export interface HomeEligibility {
 }
 
 export function homeEligibility(
-  computer: Pick<Computer, 'status' | 'provider_ref' | 'ssh' | 'files_backup'>,
+  computer: Pick<Computer, 'kind' | 'status' | 'provider_ref' | 'ssh' | 'files_backup'> & { start_failure?: Computer['start_failure'] },
 ): HomeEligibility {
-  const held = tunnelDown(computer) ? 'unreachable' : takesWorkspaces(computer) ? null : 'notReady';
+  const held = ownMachineOffline(computer) ? 'unreachable' : takesWorkspaces(computer) ? null : 'notReady';
   // Only a machine the user brings can turn backup off.
   const backupOff = computer.files_backup === false;
   return { held, backupOff, ok: !held && !backupOff };

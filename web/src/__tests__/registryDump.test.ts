@@ -419,7 +419,7 @@ vi.mock('@/lib/desktopNotifications/DesktopNotifier', async (importOriginal) => 
 vi.mock('@/pages/MarketView/hooks/useMarketDataWS', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/pages/MarketView/hooks/useMarketDataWS')>();
   const idle = {
-    prices: new Map(), connectionStatus: 'disabled' as const, dataLevel: null, ginlixDataEnabled: false,
+    prices: new Map(), connectionStatus: 'disabled' as const, dataLevel: null, langalphaDataEnabled: false,
     subscribe: () => {}, unsubscribe: () => {},
   };
   return { ...original, default: () => (menubarProbe.on ? idle : original.default()) };
@@ -2507,10 +2507,10 @@ async function wakeupRowTables() {
   } finally {
     vi.useRealTimers();
   }
-  const checks = Object.entries(NOTICES).map(([name, n], i) => ({ name, check: { turnIndex: i, startedAt: STATUS_NOW - i * 3_600_000, notices: [n], status: `ok ${name}` } }));
+  const checks = Object.entries(NOTICES).map(([name, n], i) => ({ name, check: { turnIndex: i, startedAt: STATUS_NOW - i * 3_600_000, notices: [n], end: { kind: 'quiet' as const, status: `ok ${name}` } } }));
   const quiet = Object.fromEntries(checks.map(({ name, check }) => [name, quietEntryText(check, t, 'en-US', STATUS_NOW, 'America/New_York')]));
   quiet['<header>'] = quietHeaderText(checks.map(({ check }) => check), t, 'en-US', STATUS_NOW);
-  quiet['<all in one>'] = quietEntryText({ turnIndex: 0, notices: Object.values(NOTICES), status: 'all' }, t, 'zh-CN', STATUS_NOW, 'UTC');
+  quiet['<all in one>'] = quietEntryText({ turnIndex: 0, notices: Object.values(NOTICES), end: { kind: 'quiet', status: 'all' } }, t, 'zh-CN', STATUS_NOW, 'UTC');
   return { rows, quiet };
 }
 

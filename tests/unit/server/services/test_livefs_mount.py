@@ -212,7 +212,7 @@ async def test_serve_runs_the_code_this_host_ships_and_links_nothing(server):
     assert "start" in argv and "--link" not in argv
     # Root runs the host's own boot text, never the shipped package.
     boot = argv.index("-c")
-    assert argv[boot - 1] == "-I" and "PYTHONPATH" not in sandbox.commands[-1]
+    assert argv[boot - 1] == "-IS" and "PYTHONPATH" not in sandbox.commands[-1]
     assert argv[boot + 4] == lifecycle.code_version()
     assert json.loads(argv[boot + 5]) == lifecycle.code_manifest()
     assert state.mounted and state.started

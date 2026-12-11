@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
-from chartkit.protocol import CHART_VIEWS_ENV
+from chartkit.protocol import CHART_VIEWS_ENV, OUTBOX_KIND
 
 from src.packs import HttpPart, Pack, ServerPart, TurnIds
 from src.packs.finance.agent import AGENT
@@ -89,7 +89,7 @@ async def _logo_client() -> AsyncIterator[None]:
         yield
     finally:
         try:
-            from src.data_client.ginlix_data.logos import close_logo_client
+            from src.data_client.langalpha_data.logos import close_logo_client
 
             await close_logo_client()
         except Exception as e:
@@ -536,11 +536,11 @@ def _thread_cache_keys(thread_id: str) -> tuple[str, ...]:
     return (watch_key(thread_id),)
 
 
-def _command_outbox() -> CommandOutboxTaker:
+def _command_outbox() -> Mapping[str, CommandOutboxTaker]:
     """The chart layers a handed-off command's code drew, stored with its end."""
     from src.packs.finance.command_outbox import ChartLayerOutbox
 
-    return ChartLayerOutbox()
+    return {OUTBOX_KIND: ChartLayerOutbox()}
 
 
 def _comment_anchors() -> Mapping[str, AnchorRenderer]:

@@ -255,7 +255,7 @@ class TestTushareFeed:
 class TestStart:
     @pytest.mark.asyncio
     async def test_unavailable_named_feed_is_dropped_once_at_start(self, monkeypatch, caplog):
-        """Without ginlix-data the CN feed cannot be built; it is skipped with one
+        """Without LangAlpha Data the CN feed cannot be built; it is skipped with one
         INFO line instead of an ERROR traceback every interval."""
         from src.config.models import NewsPollConfig
         from src.server.services import news_refresh_service as mod

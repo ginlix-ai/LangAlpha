@@ -32,10 +32,12 @@ from src.server.dependencies.principal import (
 from src.server.models.automation import AutomationCreate, AutomationUpdate
 from src.server.models.chat import ChatRequest
 from src.server.models.computer import ComputerRemoveRequest
+from src.server.models.vault import CliEnvImport, SecretAsk
 from src.server.models.workflow import RetryRequest
 from src.server.models.workspace import WorkspaceCreate
 from src.server.services.automations.lifecycle import AutomationRefusal
 from src.server.services import cli_approvals as store
+from src.server.services import vault_import
 from src.server.services.cli_tokens import SCOPES
 from tests.unit.server.dependencies.test_principal_shared_reach import (
     FOREIGN_THREAD,
@@ -1615,3 +1617,234 @@ def test_only_a_computers_token_is_held_for_approval():
     assert cli_approval.held_for_approval(TOKEN)
     assert not cli_approval.held_for_approval(SESSION)
     assert not cli_approval.held_for_approval(PAT)
+
+
+# -- the vault ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def vault(monkeypatch) -> set[str]:
+    """The names the user's vault holds; ``stamps`` maps a name to its last write."""
+
+    class Held(set):
+        stamps: dict[str, str]
+
+    names = Held()
+    names.stamps = {}
+
+    async def read(user_id):
+        return set(names)
+
+    async def meta(user_id):
+        return [{"name": n, "updated_at": names.stamps.get(n, "t0")} for n in sorted(names)]
+
+    monkeypatch.setattr(cli_approval, "get_user_secret_names", read)
+    monkeypatch.setattr(cli_approval, "get_user_secret_meta", meta)
+    return names
+
+
+@pytest.mark.asyncio
+async def test_a_secret_request_shows_whether_it_replaces_one_but_asks_once_either_way(
+    built, vault
+):
+    body = SecretAsk(description="GitHub PAT", reason="To push the tag")
+    await cli_approval.secret_request(_request(), TOKEN, "GITHUB_TOKEN", body)
+    vault.add("GITHUB_TOKEN")
+    await cli_approval.secret_request(_request(), TOKEN, "GITHUB_TOKEN", body)
+
+    new, held = built
+    assert new.action == "secret_request"
+    assert (new.target, held.target) == (
+        {"name": "GITHUB_TOKEN", "exists": False},
+        {"name": "GITHUB_TOKEN", "exists": True},
+    )
+    assert new.details == {"description": "GitHub PAT", "reason": "To push the tag"}
+    assert new.digest == held.digest
+
+
+@pytest.mark.asyncio
+async def test_a_secret_request_into_a_full_vault_is_refused_before_anything_is_asked(
+    scripted, requester, vault
+):
+    from src.server.database.user_vault_secrets import MAX_SECRETS_PER_USER, SecretLimitReached
+
+    vault.update(f"KEY_{i}" for i in range(MAX_SECRETS_PER_USER))
+
+    with pytest.raises(SecretLimitReached) as caught:
+        await cli_approval.secret_request(_request(), TOKEN, "NEW_KEY", SecretAsk())
+
+    assert caught.value.remaining == 0
+    assert scripted.asked == []
+    # A name it already holds is only replaced, so it still asks.
+    scripted.answers = [store.Found(store.TAKEN, APPROVAL)]
+    await cli_approval.secret_request(_request(), TOKEN, "KEY_0", SecretAsk())
+    assert len(scripted.asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_secret_delete_always_asks_and_binds_the_ok_to_its_last_write(built, vault):
+    vault.add("OLD_KEY")
+    approved = await cli_approval.secret_delete(_request(), TOKEN, "OLD_KEY")
+    await cli_approval.secret_delete(_request(), TOKEN, "OLD_KEY")
+    vault.stamps["OLD_KEY"] = "t1"  # saved again while an approval waits untaken
+    resaved_at = await cli_approval.secret_delete(_request(), TOKEN, "OLD_KEY")
+
+    # The route deletes only the write the OK was for.
+    assert approved != resaved_at == "t1"
+
+    first, again, resaved = built
+    assert (first.action, first.target) == ("secret_delete", {"name": "OLD_KEY"})
+    assert first.digest == again.digest
+    assert first.digest != resaved.digest
+
+
+async def _told(surface, *args, header=None) -> dict:
+    """What a computer's ``la`` is told when it sends ``surface`` and the store
+    answers ``answers``."""
+    with pytest.raises(HTTPException) as caught:
+        await surface(_request(header=header), TOKEN, *args)
+    return caught.value.detail
+
+
+@pytest.mark.asyncio
+async def test_a_secret_request_waits_and_is_declined_in_terms_of_entering_it(
+    scripted, requester, vault
+):
+    scripted.answers = [store.Found(store.ABSENT), store.Found(store.CREATED, APPROVAL)]
+    scripted.waits = [_approval()]
+    pending = await _told(
+        cli_approval.secret_request, "GITHUB_TOKEN", SecretAsk()
+    )
+    assert pending["type"] == "approval_pending"
+    assert pending["message"] == "Waiting for the user to enter GITHUB_TOKEN in the LangAlpha app"
+
+    scripted.answers = [store.Found(store.REJECTED, APPROVAL)]
+    declined = await _told(
+        cli_approval.secret_request, "GITHUB_TOKEN", SecretAsk(), header=APPROVAL
+    )
+    assert declined == {
+        "type": "approval_rejected",
+        "message": "The user declined entering GITHUB_TOKEN in the app; nothing was done",
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_secret_delete_of_a_name_not_held_asks_nothing(built, vault):
+    with pytest.raises(HTTPException) as caught:
+        await cli_approval.secret_delete(_request(), TOKEN, "NOPE")
+
+    assert caught.value.status_code == 404
+    assert built == []
+
+
+@pytest.mark.asyncio
+async def test_a_secret_gone_by_the_ok_is_not_found_so_a_later_namesake_is_never_deleted(
+    scripted, requester, vault, monkeypatch
+):
+    vault.add("OLD_KEY")
+
+    async def taken_as_it_went(*args, **kwargs):
+        vault.discard("OLD_KEY")  # deleted in the app while the OK was given
+        return store.Found(store.TAKEN, APPROVAL)
+
+    monkeypatch.setattr(store, "ask", taken_as_it_went)
+
+    with pytest.raises(HTTPException) as caught:
+        await cli_approval.secret_delete(_request(header=APPROVAL), TOKEN, "OLD_KEY")
+
+    assert caught.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_secret_delete_is_declined_in_terms_of_deleting_it(scripted, requester, vault):
+    vault.add("OLD_KEY")
+    scripted.answers = [store.Found(store.REJECTED, APPROVAL)]
+
+    declined = await _told(cli_approval.secret_delete, "OLD_KEY", header=APPROVAL)
+
+    assert declined["message"] == "The user declined deleting OLD_KEY in the app; nothing was done"
+
+
+@pytest.mark.asyncio
+async def test_an_import_waits_for_approval_and_is_declined_by_its_file_name(
+    scripted, requester, vault, byok_key
+):
+    body, plan = _import("A=1\n")
+    scripted.answers = [store.Found(store.ABSENT), store.Found(store.CREATED, APPROVAL)]
+    scripted.waits = [_approval()]
+    pending = await _told(cli_approval.secret_import, body, plan)
+    assert pending["message"] == "Waiting for the user to approve the import in the LangAlpha app"
+
+    scripted.answers = [store.Found(store.REJECTED, APPROVAL)]
+    declined = await _told(cli_approval.secret_import, body, plan, header=APPROVAL)
+    assert declined["message"] == "The user declined importing .env in the app; nothing was done"
+
+
+# -- a .env import -----------------------------------------------------------------
+
+
+def _import(content: str, **kw) -> tuple[CliEnvImport, vault_import.EnvPlan]:
+    body = CliEnvImport(content=content, source="/home/u/.env", reason="deploy", **kw)
+    return body, vault_import.plan_import(body)
+
+
+@pytest.fixture
+def byok_key(monkeypatch):
+    monkeypatch.setenv("BYOK_ENCRYPTION_KEY", "test-key")
+
+
+@pytest.mark.asyncio
+async def test_a_secret_import_shows_names_and_replacements_never_a_value(
+    built, vault, byok_key
+):
+    vault.add("B")
+    body, plan = _import("B=hunter2-b\nA=hunter2-a\nEMPTY=\n")
+
+    await cli_approval.secret_import(_request(), TOKEN, body, plan)
+
+    (ask,) = built
+    assert ask.action == "secret_import"
+    assert ask.target == {
+        "secrets": [{"name": "A", "exists": False}, {"name": "B", "exists": True}]
+    }
+    assert ask.details == {
+        "source": "/home/u/.env",
+        "reason": "deploy",
+        "skipped": [{"name": "EMPTY", "reason": "no_value"}],
+    }
+    assert "hunter2" not in repr(ask)
+
+
+@pytest.mark.asyncio
+async def test_the_same_import_asks_the_same_request_and_another_value_another(
+    built, vault, byok_key
+):
+    for content in ("A=one\n", "A=one\n", "A=two\n"):
+        body, plan = _import(content)
+        await cli_approval.secret_import(_request(), TOKEN, body, plan)
+
+    first, again, changed = built
+    assert first.digest == again.digest
+    assert first.digest != changed.digest
+
+
+@pytest.mark.asyncio
+async def test_an_import_the_vault_cannot_take_is_refused_before_anything_is_asked(
+    scripted, requester, vault, byok_key
+):
+    from src.server.database.user_vault_secrets import MAX_SECRETS_PER_USER, SecretLimitReached
+
+    vault.update(f"KEY_{i}" for i in range(MAX_SECRETS_PER_USER))
+    body, plan = _import("NEW_KEY=x\n")
+
+    with pytest.raises(SecretLimitReached) as caught:
+        await cli_approval.secret_import(_request(), TOKEN, body, plan)
+
+    assert caught.value.remaining == 0
+    assert scripted.asked == []
+
+    # Replacing only held names still asks.
+    scripted.answers = [store.Found(store.TAKEN, APPROVAL)]
+    body, plan = _import("KEY_0=x\n")
+    await cli_approval.secret_import(_request(), TOKEN, body, plan)
+    assert len(scripted.asked) == 1

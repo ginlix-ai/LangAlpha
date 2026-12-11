@@ -11,6 +11,7 @@ Endpoints:
 - PUT    /api/v1/mcp/vault/secrets/{name}
 - GET    /api/v1/mcp/vault/secrets/{name}/reveal
 - DELETE /api/v1/mcp/vault/secrets/{name}
+- POST   /api/v1/mcp/vault/import
 """
 
 from __future__ import annotations
@@ -25,13 +26,16 @@ from src.server.database.user_vault_secrets import (
     MAX_SECRETS_PER_USER,
     SecretExists,
     SecretLimitReached,
+    VaultRefusal,
     create_user_secret,
-    delete_user_secret,
+    get_user_secret_names,
     get_user_secrets,
     reveal_user_secret,
     update_user_secret,
 )
-from src.server.models.vault import CreateSecretRequest, UpdateSecretRequest
+from src.server.app.errors import SECRET_BODY
+from src.server.models.vault import AppEnvImport, CreateSecretRequest, UpdateSecretRequest
+from src.server.services import vault_import, vault_writes
 from src.server.services.vault_invalidation import after_secret_change
 from src.server.utils.api import CurrentUserId, handle_api_exceptions
 
@@ -134,7 +138,7 @@ async def list_blueprints(user_id: CurrentUserId):
     return {"blueprints": blueprints, "remaining_slots": remaining_slots}
 
 
-@router.post("/vault/secrets", status_code=201)
+@router.post("/vault/secrets", status_code=201, openapi_extra=SECRET_BODY)
 @handle_api_exceptions("create user vault secret", logger)
 async def create_secret(body: CreateSecretRequest, user_id: CurrentUserId):
     try:
@@ -145,14 +149,7 @@ async def create_secret(body: CreateSecretRequest, user_id: CurrentUserId):
             detail={"code": "secret_exists", "message": str(e), "name": body.name},
         ) from e
     except SecretLimitReached as e:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "secret_limit",
-                "message": str(e),
-                "max": MAX_SECRETS_PER_USER,
-            },
-        ) from e
+        raise _refused(e) from e
 
     await after_secret_change(user_id, body.name)
     activity.record(
@@ -162,7 +159,7 @@ async def create_secret(body: CreateSecretRequest, user_id: CurrentUserId):
     return {"name": body.name}
 
 
-@router.put("/vault/secrets/{name}")
+@router.put("/vault/secrets/{name}", openapi_extra=SECRET_BODY)
 @handle_api_exceptions("update user vault secret", logger)
 async def update_secret(name: str, body: UpdateSecretRequest, user_id: CurrentUserId):
     found = await update_user_secret(
@@ -192,13 +189,32 @@ async def reveal_secret(name: str, user_id: CurrentUserId):
 @router.delete("/vault/secrets/{name}")
 @handle_api_exceptions("delete user vault secret", logger)
 async def delete_secret(name: str, user_id: CurrentUserId):
-    found = await delete_user_secret(user_id, name)
-    if not found:
+    if not await vault_writes.delete(user_id, name):
         raise HTTPException(status_code=404, detail="Secret not found")
-
-    await after_secret_change(user_id, name)
-    activity.record(
-        user_id, Action.SECRET_DELETED, resource=("vault_secret", name),
-        detail={"name": name},
-    )
     return {"ok": True}
+
+
+@router.post("/vault/import", openapi_extra=SECRET_BODY)
+@handle_api_exceptions("import user vault secrets", logger)
+async def import_secrets(body: AppEnvImport, user_id: CurrentUserId):
+    """A .env file's variables saved as secrets; ``dry_run`` answers with
+    what would be saved, which names replace a saved value, and the room left,
+    so the user can pick fewer when the vault can't take them all. ``replacing``
+    holds the import to the replacements that preview showed (``secret_taken``)."""
+    try:
+        plan = vault_import.plan_import(body)
+        if body.dry_run:
+            held = await get_user_secret_names(user_id)
+            return {
+                "secrets": vault_import.preview(held, plan),
+                "skipped": plan.skipped,
+                "remaining_slots": max(0, MAX_SECRETS_PER_USER - len(held)),
+            }
+        saved = await vault_writes.save(user_id, plan.secrets, may_replace=body.replacing)
+    except VaultRefusal as e:
+        raise _refused(e) from e
+    return {**saved, "skipped": plan.skipped}
+
+
+def _refused(e: VaultRefusal) -> HTTPException:
+    return HTTPException(status_code=e.status, detail={"code": e.kind, **e.detail()})

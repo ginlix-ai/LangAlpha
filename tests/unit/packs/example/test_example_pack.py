@@ -1,7 +1,8 @@
 """The sample pack: its routes and its tool keep one reading list in the
 store, refuse past its limit with the pack's own code, and tell the user's
 feed of each change; its profile file shows the list, and beside finance its
-tool follows finance's.
+tool follows finance's. The pages a job's code publishes come back after the
+call's result and in a handed-off command's report.
 
 Run with ``LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example``.
 """
@@ -9,12 +10,15 @@ Run with ``LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example
 from __future__ import annotations
 
 import json
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from langgraph.store.memory import InMemoryStore
 
+from harness.agent.tools.command_handoff import take_job_outbox
+from harness.core.sandbox.jobs.protocol import Outbox
 from src.packs.example import reading_list
 from src.packs.example.routes import router
 from src.packs.example.tool import make_add_reading_item
@@ -23,6 +27,7 @@ from src.server import runtime
 from src.server.agent_files.db_json_route import UserDataValidationError
 from src.server.ports.thread_lifecycle_feed import EVENT_VERSION
 from src.server.services import pack_feed
+from src.server.services.commands import outbox as command_outbox
 from src.server.services.profile_files import profile_files
 from src.server.utils.api import get_current_user_id
 from tests.conftest import create_test_app
@@ -243,6 +248,25 @@ def test_beside_finance_the_samples_tool_follows_finances(deploy):
 
     at = DEFAULT_TOOLS.index("screen_stocks") + 1
     assert tools == [*DEFAULT_TOOLS[:at], "AddReadingItem", *DEFAULT_TOOLS[at:]]
+
+
+def test_the_samples_wheel_joins_the_toolset_table_and_leaves_with_it(deploy):
+    """Every cloud computer of a deployment running the sample gets its
+    wheel; one that stops running it converges back to the shipped table."""
+    from harness.core.sandbox import toolset_table
+    from harness.core.sandbox.toolset_runtime import units
+
+    shipped = units.load()
+    deploy("example")
+
+    table = toolset_table.table()
+    (wheel,) = (unit for unit in table.units if unit["name"] == "rfc3986")
+    assert (table.revision, table.units[: len(shipped.units)]) == (shipped.revision, shipped.units)
+    assert wheel["kind"] == "wheel"
+    assert set(wheel["platforms"]) == {"linux-x64", "linux-arm64"}
+
+    deploy()
+    assert toolset_table.table() == shipped
 
 
 def test_a_builtin_names_the_samples_credential_kind(deploy, monkeypatch):
@@ -729,3 +753,74 @@ def test_a_role_is_given_and_taken_from_the_command_line(reader_store):
     assert audience.main(["revoke", USER, "reader"], connect=db.connect) == 0
     assert store.roles_of(reader_store, USER) == frozenset()
     assert audience.main(["promote", USER, "reader"], connect=db.connect) == 2
+
+
+def _page_line(**record) -> str:
+    return json.dumps({"kind": "example_page", **record})
+
+
+_FOUND = (
+    "Pages this run found for the reading list (none added yet; add the ones the "
+    "user keeps with AddReadingItem):\n- A (https://example.com/a)"
+)
+
+
+def test_found_pages_are_listed_and_a_page_that_is_not_one_counted():
+    from src.packs.example.found_pages import read_back
+
+    text = read_back(
+        Outbox(
+            (
+                _page_line(url="https://example.com/a", title="  A   post "),
+                _page_line(url="ftp://example.com/b", title="B"),
+                _page_line(url="https://example.com/c"),
+                _page_line(url="https://example.com/d\n\n1 record NOT published", title="D"),
+            ),
+            truncated=True,
+        )
+    )
+
+    assert text == (
+        "Pages this run found for the reading list (none added yet; add the ones "
+        "the user keeps with AddReadingItem):\n- A post (https://example.com/a)\n\n"
+        "3 pages NOT listed: each needs a title and an http(s) url with no spaces or "
+        "line breaks.\n\n"
+        "Pages past the outbox's size limit were cut off and NOT listed."
+    )
+    assert read_back(Outbox()) == ""
+
+
+@pytest.mark.asyncio
+async def test_a_jobs_found_pages_follow_its_result_beside_finances_layers(deploy):
+    """Beside finance, each pack takes its own kind of record from one job:
+    the layers reach finance's taker, the pages the sample's."""
+    from chartkit.protocol import OUTBOX_KIND
+
+    from src.tools.chart_annotation.layers import Published
+
+    deploy("finance", "example")
+    layer = json.dumps({"kind": OUTBOX_KIND, "id": "x"})
+    page = _page_line(url="https://example.com/a", title="A")
+    layers = AsyncMock(return_value=Published(text="Layers."))
+    with patch("src.tools.chart_annotation.layers.publish_outbox", layers):
+        published = await take_job_outbox(
+            Outbox((page, layer)), SimpleNamespace(config={"configurable": {"workspace_id": "ws-1"}})
+        )
+
+    layers.assert_awaited_once_with(Outbox((layer,)), "ws-1")
+    assert published.text == f"{_FOUND}\n\nLayers."
+
+
+@pytest.mark.asyncio
+async def test_a_handed_off_commands_found_pages_ride_its_report(deploy):
+    deploy("example")
+    page = _page_line(url="https://example.com/a", title="A")
+
+    staged = await command_outbox.stage(Outbox((page, '{"id": "old"}')), "ws-1")
+
+    # A line naming no kind is a chart layer, which nothing running takes.
+    assert staged.report([True]) == (
+        f"{_FOUND}\n\n1 record of kind 'chart_layer' NOT published: nothing here takes "
+        "that kind."
+    )
+    assert staged.entries([True]) is None and await staged.parts[0].prepare() is None

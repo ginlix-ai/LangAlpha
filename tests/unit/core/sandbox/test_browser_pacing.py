@@ -302,3 +302,15 @@ async def test_an_engine_that_never_answers_the_upgrade_is_closed_with_the_viewe
     await asyncio.wait_for(task, 2)
     assert await asyncio.wait_for(viewer[0].read(), 2) == b""
     assert await asyncio.wait_for(engine[0].read(), 2) == b""
+
+
+def test_the_engine_s_tab_list_carries_the_tabs_closed_for_room():
+    """So a viewer on the frames hears of them as one on the video does."""
+    said = lambda: {"closedForRoom": 2}  # noqa: E731
+    tabs_message = json.dumps({"type": "tabs", "tabs": [{"targetId": "A", "active": True}]}).encode()
+    assert json.loads(pacing._with(tabs_message, said)) == {
+        "type": "tabs", "tabs": [{"targetId": "A", "active": True}], "closedForRoom": 2,
+    }
+    # Anything else goes as the engine sent it.
+    for other in (b'{"type":"status","tabs":"x"}', b'{"type":"tabs"', b'["tabs"]', b'{"type":"url"}'):
+        assert pacing._with(other, said) == other

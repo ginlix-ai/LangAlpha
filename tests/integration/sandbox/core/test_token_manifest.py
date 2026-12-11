@@ -12,7 +12,7 @@ def _payload(token: str, iat_ms: int, expires_at: str) -> dict[str, str | int]:
         "access_token": token,
         "iat_ms": iat_ms,
         "expires_at": expires_at,
-        "ginlix_data_url": "https://data.example",
+        "langalpha_data_url": "https://data.example",
     }
 
 

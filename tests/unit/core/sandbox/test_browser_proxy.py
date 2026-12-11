@@ -143,6 +143,7 @@ async def test_a_name_refused_at_any_of_its_addresses_is_refused():
     assert all(ipaddress.ip_address(a).is_loopback for a in found)
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket  # loopback listeners, nothing beyond them
 @pytest.mark.asyncio
 async def test_requests_through_the_proxy_reach_an_app_and_not_a_service(monkeypatch):
@@ -199,6 +200,7 @@ async def test_requests_through_the_proxy_reach_an_app_and_not_a_service(monkeyp
         assert dialed == []
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket  # loopback listeners, nothing beyond them
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tunnel", [False, True], ids=["plain", "connect"])

@@ -53,6 +53,7 @@ def _gone(pid: int, timeout: float = 5.0) -> bool:
     return False
 
 
+@pytest.mark.needs_host("ps")
 def test_a_supervisor_in_its_own_session_ends_with_its_computer(tmp_path):
     src = tmp_path / "src"
     (src / "supervisor").mkdir(parents=True)
@@ -109,6 +110,7 @@ def _kill(pid: int) -> None:
         pass
 
 
+@pytest.mark.needs_host("ps")
 def test_what_a_finished_command_left_running_ends_with_the_stop(tmp_path):
     """Its leader gone, the command's group is known by its mark, which what
     the command started inherits."""

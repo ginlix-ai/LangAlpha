@@ -353,7 +353,7 @@ export function HeaderButton({
       className={cn(
         // Every variant takes the secondary's 1px edge, unpainted where it
         // draws none, so mixed variants in one row stand the same height.
-        'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-transparent transition-colors',
+        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-1.5 text-xs rounded-md border border-transparent transition-colors',
         HEADER_BUTTON[variant],
         className,
       )}

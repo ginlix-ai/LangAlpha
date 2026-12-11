@@ -23,6 +23,7 @@ from src.server.models.computer import (
 from src.server.services import ssh_computer_repair as repair
 from src.server.contracts.computer_errors import ComputerRepairRefused
 from src.server.services.computer_manager import _repair as manager_repair
+from src.server.services.computer_manager._lifecycle import ComputerHasWork
 
 COMPUTER_ID = "11111111-1111-4111-8111-111111111111"
 SIBLING_ID = "33333333-3333-4333-8333-333333333333"
@@ -523,10 +524,14 @@ async def test_a_reconnect_never_takes_over_the_owners_own_computer(machine):
 
 
 class _Manager(manager_repair.ComputerRepairMixin):
-    def __init__(self, locked=True):
+    def __init__(self, locked=True, working=False):
         self.locked = locked
+        self.working = working
         self.retired = []
         self.revoked = []
+
+    async def _machine_has_active_tasks(self, computer_id, *, workspace_id=None):
+        return self.working
 
     @asynccontextmanager
     async def _machine_decision_lock(self, computer_id):
@@ -562,8 +567,9 @@ def rows(monkeypatch):
     ("overrides", "code", "status"),
     [
         ({"kind": "daytona"}, "not_ssh", 400),
-        ({"status": "running"}, "not_stopped", 409),
+        ({"status": "stopping"}, "not_stopped", 409),
         ({"status": "starting"}, "not_stopped", 409),
+        ({"config": {"retire_when_empty": True}}, "not_stopped", 409),
         (
             {
                 "spec_change": {
@@ -589,6 +595,155 @@ async def test_a_repair_is_refused_unless_the_ssh_computer_is_down(
         )
 
     assert (refused.value.code, refused.value.status) == (code, status)
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_machine_still_working_is_not_repaired(rows, monkeypatch):
+    """Its connection stops it without ending its turns, which would go on in
+    the folder a repair moves."""
+    rows["row"] = _computer(status="stopped")
+    monkeypatch.setattr(manager_repair, "folder_owner", AsyncMock(return_value=None))
+
+    with pytest.raises(ComputerRepairRefused) as refused:
+        await _Manager(working=True).reinstall_computer(
+            COMPUTER_ID, folder="take_back", root_dir=None, settings=SETTINGS
+        )
+
+    assert refused.value.code == "busy"
+    assert str(refused.value) == repair.WORK_RUNNING
+
+
+class _StoppingManager(_Manager):
+    """A manager whose stop settles the row as the real one would."""
+
+    def __init__(self, rows, *, settles_to="stopped", raises=None):
+        super().__init__()
+        self.rows = rows
+        self.settles_to = settles_to
+        self.raises = raises
+        self.stops = []
+
+    async def stop_computer(self, computer_id):
+        from src.server.services.computer_usage.causes import current_cause
+
+        self.stops.append((computer_id, current_cause().name))
+        if self.raises is not None:
+            raise self.raises
+        self.rows["row"] = {**self.rows["row"], "status": self.settles_to}
+
+
+@pytest.mark.asyncio
+async def test_a_running_own_machine_is_stopped_under_the_lock_then_repaired(
+    rows, monkeypatch
+):
+    """An own machine has no stop of its own (its status is its connection's),
+    so a repair that finds it up stops it itself, under the decision lock."""
+    rows["row"] = _computer(status="running")
+    monkeypatch.setattr(manager_repair, "folder_owner", AsyncMock(return_value=None))
+    manager = _StoppingManager(rows)
+
+    await manager.reinstall_computer(
+        COMPUTER_ID, folder="take_back", root_dir=None, settings=SETTINGS
+    )
+
+    assert manager.stops == [(COMPUTER_ID, "repair")]
+    manager_repair.clear_computer_start_failure.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_an_errored_own_machine_is_moved_to_stopped_for_its_repair(
+    rows, monkeypatch
+):
+    rows["row"] = _computer(status="error")
+    monkeypatch.setattr(manager_repair, "folder_owner", AsyncMock(return_value=None))
+
+    async def settle(computer_id, *, expected, cause):
+        assert (expected, cause) == ("error", "repair")
+        rows["row"] = {**rows["row"], "status": "stopped"}
+        return rows["row"]
+
+    monkeypatch.setattr(manager_repair, "mark_away", AsyncMock(side_effect=settle))
+    manager = _StoppingManager(rows)
+
+    await manager.reinstall_computer(
+        COMPUTER_ID, folder="take_back", root_dir=None, settings=SETTINGS
+    )
+
+    assert manager.stops == []
+    manager_repair.mark_away.assert_awaited_once()
+    manager_repair.clear_computer_start_failure.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "manager_kwargs",
+    [
+        {"raises": ComputerHasWork("Cannot stop a computer that still has work running")},
+        {"settles_to": "running"},
+    ],
+    ids=["stop-refused", "stop-left-it-up"],
+)
+async def test_a_machine_its_stop_leaves_up_is_not_repaired(
+    rows, monkeypatch, manager_kwargs
+):
+    rows["row"] = _computer(status="running")
+    monkeypatch.setattr(manager_repair, "folder_owner", AsyncMock(return_value=None))
+    take_back = AsyncMock()
+    monkeypatch.setattr(manager_repair, "take_back_folder", take_back)
+
+    with pytest.raises(ComputerRepairRefused) as refused:
+        await _StoppingManager(rows, **manager_kwargs).reinstall_computer(
+            COMPUTER_ID, folder="take_back", root_dir=None, settings=SETTINGS
+        )
+
+    assert refused.value.code == "busy"
+    assert "work running" in str(refused.value)
+    manager_repair.clear_computer_start_failure.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_stop_that_fails_otherwise_is_not_read_as_work_running(rows, monkeypatch):
+    rows["row"] = _computer(status="running")
+    monkeypatch.setattr(manager_repair, "folder_owner", AsyncMock(return_value=None))
+    failure = RuntimeError("provider refused the stop")
+
+    with pytest.raises(RuntimeError) as raised:
+        await _StoppingManager(rows, raises=failure).reinstall_computer(
+            COMPUTER_ID, folder="take_back", root_dir=None, settings=SETTINGS
+        )
+
+    assert raised.value is failure
+    manager_repair.clear_computer_start_failure.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_reconnect_of_a_running_machine_repoints_it_only_once_stopped(
+    rows, monkeypatch
+):
+    rows["row"] = _computer(status="running")
+    monkeypatch.setattr(
+        manager_repair,
+        "plan_reconnect",
+        AsyncMock(return_value=repair.ReconnectPlan(provider_config={"host": "new"}, tunnel_id=None)),
+    )
+    monkeypatch.setattr(manager_repair, "renew_reconnect_tunnel", AsyncMock())
+    seen = []
+
+    async def repoint(computer_id, **kwargs):
+        seen.append(rows["row"]["status"])
+        return {**rows["row"], "provider_config": kwargs["provider_config"]}
+
+    monkeypatch.setattr(manager_repair, "repoint_computer_machine", repoint)
+    manager = _StoppingManager(rows)
+
+    updated, before = await manager.reconnect_computer(
+        COMPUTER_ID, _target(), settings=SETTINGS
+    )
+
+    assert manager.stops == [(COMPUTER_ID, "repair")]
+    assert seen == ["stopped"]
+    assert before["status"] == "stopped"
+    assert updated["provider_config"] == {"host": "new"}
 
 
 @pytest.mark.asyncio

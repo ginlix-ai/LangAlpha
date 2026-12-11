@@ -23,7 +23,7 @@ from typing import Any, Literal
 
 from src.config.core import get_infrastructure_config
 from src.server.database.blob_keys import blob_key
-from src.server.database.drive import memos, reads, retention, writes
+from src.server.database.drive import copies, memos, reads, retention, writes
 from src.server.database.drive import spaces as space_rows
 from src.server.database.drive import trash as trash_rows
 from src.server.database.drive.keys import normalize
@@ -79,6 +79,7 @@ __all__ = [
     "changes",
     "content",
     "content_by_sha",
+    "copy",
     "cursor",
     "enabled",
     "folder_shown",
@@ -89,6 +90,7 @@ __all__ = [
     "list_dir",
     "mkdir",
     "move",
+    "move_between",
     "open",
     "purge",
     "reach",
@@ -200,6 +202,16 @@ async def _allowance_of(
         held = await space_rows.org_bytes(space.org_id)
     others = sum(live for space_id, live in held.items() if space_id != space.space_id)
     return _config().max_organization_bytes, others
+
+
+def _share_allowance(one: Space, other: Space) -> bool:
+    """Whether two spaces count against one allowance, as ``_allowance_of``
+    reads it for each."""
+    return (
+        is_storage_enabled()
+        and "personal" not in (one.kind, other.kind)
+        and one.org_id == other.org_id
+    )
 
 
 def history_rule() -> HistoryRule:
@@ -566,7 +578,28 @@ async def changing(space: Space, bounds: Limits | None = None) -> AsyncIterator[
     it (a save, a rename, a restore, an undo)."""
     async with writes.locked(space.space_id, bounds or await limits(space)) as tx:
         yield tx
-    await feed.announce(space.space_id)
+    await _handed_on(space, tx)
+
+
+@asynccontextmanager
+async def _changing_both(space: Space, to: Space) -> AsyncIterator[tuple[writes.Tx, writes.Tx]]:
+    """``changing`` for a change that reads ``space`` and writes ``to``:
+    one transaction under both locks, the same one twice when they are one
+    space."""
+    spaces = {space.space_id: space, to.space_id: to}
+    bounds = {space_id: await limits(each) for space_id, each in spaces.items()}
+    async with writes.locked_all(bounds, pooled=_share_allowance(space, to)) as txs:
+        yield txs[space.space_id], txs[to.space_id]
+    for space_id, tx in txs.items():
+        await _handed_on(spaces[space_id], tx)
+
+
+async def _handed_on(space: Space, tx: writes.Tx) -> None:
+    """What follows a commit: a ``changes`` call waiting on the space wakes
+    when the change shows there, and each file given a new head is handed
+    on."""
+    if tx.changed:
+        await feed.announce(space.space_id)
     for entry in tx.heads:
         extract.after_write(space, entry)
 
@@ -726,6 +759,73 @@ async def move(space: Space, src: str, dst: str) -> Entry:
     """Rename or move ``src`` to ``dst``; a folder takes everything under it."""
     async with changing(space) as tx:
         return await tx.move(normalize(src), normalize(dst))
+
+
+#: Times a copy between spaces runs: once to learn which of the store's
+#: bytes its destination lacks, then again each time its source gained more
+#: while those were copied.
+_LANDING_PASSES = 4
+
+
+async def copy(
+    space: Space, src: str, to: Space, dst: str, *, actor: Actor, keep_both: bool = False
+) -> Entry:
+    """Copy the entry at ``src`` in ``space``, with everything under a
+    folder, to ``dst`` in ``to``, the same space or another: each file as it
+    stands, a new file by ``actor``, and a memo still a memo. A name taken
+    at ``dst`` refuses it (``exists``) unless ``keep_both``, which puts the
+    copy beside under a numbered name."""
+    src, dst = normalize(src), normalize(dst)
+    landed = await _landing(
+        space,
+        to,
+        lambda a, b: copies.copy(
+            a, b, src, dst, actor, owner=to.bytes_owner, keep_both=keep_both
+        ),
+    )
+    return landed.entry
+
+
+async def move_between(
+    space: Space, src: str, to: Space, dst: str, *, actor: Actor
+) -> copies.Moved:
+    """Move the entry at ``src`` in ``space`` to ``dst`` in another space,
+    ``to``: copied there as ``copy`` does, each file keeping who last saved
+    it and when, and the original into ``space``'s trash (``trash_id``), at
+    once or not at all. Its earlier versions and a memo's record stay with
+    the original, which the members of ``space`` can restore."""
+    if to.space_id == space.space_id:
+        raise DriveError("invalid_path", "to_space names the space the entry is in")
+    src, dst = normalize(src), normalize(dst)
+    return await _landing(
+        space, to, lambda a, b: copies.move(a, b, src, dst, actor, owner=to.bytes_owner)
+    )
+
+
+async def _landing[T: copies.Landed](
+    space: Space, to: Space, land: Callable[[writes.Tx, writes.Tx], Awaitable[T]]
+) -> T:
+    """Commit what ``land`` writes from ``space`` into ``to``, once ``to``'s
+    owner holds every byte of the store's that it names. A pass that finds
+    some missing is rolled back, they are copied inside the store with no
+    lock held, and it runs again."""
+    held: set[str] = set()
+    lacking: list[copies.Blob] = []
+    for _ in range(_LANDING_PASSES):
+        if lacking:
+            await _bytes.hold_copies(to.bytes_owner, lacking)
+            held.update(blob.sha256 for blob in lacking)
+        try:
+            async with _changing_both(space, to) as (a, b):
+                landed = await land(a, b)
+                lacking = [blob for blob in landed.blobs if blob.sha256 not in held]
+                # Rolled back only once the commit's checks pass, so its own
+                # refusals (no room, a name taken) come before any byte is copied.
+                b.trial = bool(lacking)
+            return landed
+        except writes.Trial:
+            pass
+    raise DriveBusy()
 
 
 async def rename(

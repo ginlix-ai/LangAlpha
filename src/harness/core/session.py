@@ -377,14 +377,24 @@ class Session:
         """Clean up session resources."""
         logger.info("Cleaning up session", session=self.session_label)
 
-        if self.sandbox:
-            await self.sandbox.cleanup()
+        sandbox = self.sandbox
+        if sandbox:
+            await sandbox.cleanup()
+            if self.sandbox is not None and self.sandbox is not sandbox:
+                # A stop and restart put a newer sandbox on this session during
+                # the teardown, and the rest of the state is that start's now.
+                logger.info(
+                    "Session cleaned up (newer sandbox retained)",
+                    session=self.session_label,
+                )
+                return
             self.sandbox = None
 
         # Disconnect the BUILTIN registry (never the composite — it has no live
         # subprocesses). mcp_registry may have been swapped to a composite.
-        if self._builtin_mcp_registry and self._owns_mcp_registry:
-            await self._builtin_mcp_registry.disconnect_all()
+        # The state is cleared before that await, so a start that
+        # reinitializes this session meanwhile keeps what it installs.
+        registry = self._builtin_mcp_registry if self._owns_mcp_registry else None
         self.mcp_registry = None
         self._builtin_mcp_registry = None
         self._owns_mcp_registry = False
@@ -399,6 +409,8 @@ class Session:
         self.egress_binding = None
 
         self._initialized = False
+        if registry:
+            await registry.disconnect_all()
 
         logger.info("Session cleaned up", session=self.session_label)
 
@@ -603,8 +615,9 @@ class SessionManager:
         await session.cleanup()
         # Identity-guarded pop: if a concurrent request replaced the entry
         # with a fresh session while we were awaiting cleanup(), leave the
-        # replacement in place instead of evicting it.
-        if cls._sessions.get(session_key) is session:
+        # replacement in place instead of evicting it. A restart can also
+        # reuse this very session, putting a newer sandbox on it.
+        if cls._sessions.get(session_key) is session and session.sandbox is None:
             cls._sessions.pop(session_key, None)
             logger.info("Session removed", session_key=session_key)
         else:

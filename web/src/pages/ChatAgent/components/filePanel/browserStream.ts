@@ -19,9 +19,11 @@ import {
   type BrowserDoing,
   type BrowserInput,
   type BrowserRelease,
+  type BrowserTab,
 } from './browserProtocol';
 import { NativeSurface, type NativeView } from './browserNativeSurface';
 import { StreamSurface } from './browserStreamSurface';
+import { landed } from './browserTabs';
 import type { PageSurface } from './browserSurface';
 
 /**
@@ -93,12 +95,26 @@ const CAPTION_MAX_MS = 60000;
 /** How long a visit waits for someone to watch: a panel opening for it watches
  *  within a moment, and one remounting watches again as fast. */
 const WATCH_WAIT_MS = 10000;
+/** How long a tab switch or close the computer did stays shown as on its way,
+ *  waiting for the stream to list the tabs so: the two reach the app apart. */
+const LAND_WAIT_MS = 2000;
 
 /** What the panel shows of the browser. It outlives a watch, as what was on screen does. */
 export interface BrowserViewState {
   phase: BrowserPhase;
   /** The page the browser is on, as the stream or the app last said. */
   pageUrl: string | null;
+  /** The page shown is loading, as the stream last said: a click that opens a
+   *  page shows nothing new until it draws, which a far site holds back. */
+  pageLoading: boolean;
+  /** The browser's tabs, as the stream last listed them. */
+  tabs: BrowserTab[];
+  /** How many tabs the computer has closed to leave room for new ones, as the
+   *  stream last said; it only rises while one browser stays open. */
+  closedForRoom: number | null;
+  /** The person's navigations on their way to the computer, oldest first, which
+   *  the panel shows as taken before the page says so. */
+  pending: BrowserNavigation[];
   control: BrowserControl;
   /** The frame on the canvas; input is mapped through it. */
   frame: FrameGeometry | null;
@@ -162,13 +178,14 @@ type Ask = 'look' | 'start' | 'recheck' | 'chrome';
 
 /** How a take ended; `gone` is a take its watch, or the hold's state, moved past. */
 type Take = 'held' | 'refused' | 'failed' | 'gone';
+type TabNavigation = Extract<BrowserNavigation, { action: 'show_tab' | 'close_tab' }>;
 
 export class BrowserViewSession {
   /** Whose hold this view's is, for its whole life: a renewal or a release from
    *  it never touches a hold another viewer took. */
   readonly holder = randomUUID();
   private state: BrowserViewState = {
-    phase: 'checking', pageUrl: null, control: 'none', frame: null, agent: null, visiting: null, native: null,
+    phase: 'checking', pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, pending: [], control: 'none', frame: null, agent: null, visiting: null, native: null,
   };
   private readonly listeners = new Set<() => void>();
   /** What a visit waits on, rechecked on every change. */
@@ -244,10 +261,7 @@ export class BrowserViewSession {
     },
     holdFor: async () => {
       const server = this.server;
-      if (!server) return false;
-      if (this.state.control === 'held') return true;
-      if (this.state.control !== 'none') return false;
-      return (await this.take(server)) === 'held';
+      return server !== null && (await this.held(server)) === 'held';
     },
   });
 
@@ -433,7 +447,7 @@ export class BrowserViewSession {
       // As any answer with no browser running (``land``): the next one may
       // start in this run of the app, whichever run hosted the last.
       this.nativeElsewhere = null;
-      this.update({ phase: 'idle', frame: null, pageUrl: null, ...this.showOn(this.stream) });
+      this.update({ phase: 'idle', frame: null, pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, ...this.showOn(this.stream) });
     } else if (!this.stream.dialed && this.timer === null) {
       this.check();
     }
@@ -442,7 +456,45 @@ export class BrowserViewSession {
 
   /** Take the page to an address, or back or forward, while the person holds it.
    *  Resolves to why nothing was done, or null; a hold that lapsed is let go here too. */
-  async navigate(navigation: BrowserNavigation): Promise<BrowserNavigateRefusal | null> {
+  navigate(navigation: BrowserNavigation): Promise<BrowserNavigateRefusal | null> {
+    return this.pend(navigation, () => this.go(navigation));
+  }
+
+  /** Show or close one of the browser's tabs for the person, taking the page
+   *  on the way as going to an address does: the row of tabs is where they ask
+   *  for it, with no reason to look for the hold first. Resolves to why
+   *  nothing was done, or null. */
+  async actOnTab(navigation: TabNavigation): Promise<BrowserNavigateRefusal | null> {
+    const server = this.server;
+    if (!server || this.state.phase !== 'live') return 'not_running';
+    return this.pend(navigation, async () => {
+      const taken = await this.held(server);
+      // The person handed back or took again while it was out: theirs is the last word.
+      if (taken === 'gone' || this.server !== server) return null;
+      return taken === 'held' ? this.go(navigation) : 'failed';
+    });
+  }
+
+  /** Shows *navigation* as on its way for as long as *work* runs. A switch
+   *  that went through retires those asked before it: each waits to see its own
+   *  tab shown, which one overtaken never is. */
+  private async pend<T>(navigation: BrowserNavigation, work: () => Promise<T>): Promise<T> {
+    this.update({ pending: [...this.state.pending, navigation] });
+    let done = false;
+    try {
+      const result = await work();
+      done = result === null;
+      return result;
+    } finally {
+      const at = this.state.pending.indexOf(navigation);
+      const overtakes = done && navigation.action === 'show_tab';
+      this.update({
+        pending: this.state.pending.filter((one, i) => one !== navigation && !(overtakes && i < at && one.action === 'show_tab')),
+      });
+    }
+  }
+
+  private async go(navigation: BrowserNavigation): Promise<BrowserNavigateRefusal | null> {
     const server = this.server;
     if (!server || this.state.control !== 'held') return 'not_held';
     this.idleRenewals = 0;
@@ -455,6 +507,7 @@ export class BrowserViewSession {
       .catch(() => 'failed' as const);
     this.going = going;
     const refusal = await going;
+    if (refusal === null) await this.until(() => (this.server !== server || landed(navigation, this.state.tabs) ? true : undefined), LAND_WAIT_MS);
     if (refusal === 'not_held' && ours()) this.update({ control: 'none' });
     return refusal;
   }
@@ -520,7 +573,7 @@ export class BrowserViewSession {
     await this.going;
     if (!carried()) return 'unwatched';
     if (this.state.control !== 'held') {
-      const taken = await this.take(server);
+      const taken = await this.held(server);
       if (!carried()) return 'unwatched';
       // Every viewer gets a hold of its own, so a take that came back empty, or
       // never came back, is a computer that did not answer.
@@ -542,6 +595,16 @@ export class BrowserViewSession {
     const server = this.server;
     if (!server || this.state.control !== 'none') return;
     void this.take(server);
+  }
+
+  /** The page held by this view: at once if it is, once a take on its way
+   *  lands, or taken now. */
+  private held(server: BrowserServer): Promise<Take> {
+    const { control } = this.state;
+    if (control === 'held') return Promise.resolve('held');
+    if (control === 'none') return this.take(server);
+    return this.until<Take>(() => (this.state.control === 'held' ? 'held' : this.state.control === 'none' ? 'refused' : undefined))
+      .then((taken) => taken ?? 'gone');
   }
 
   /** A take waits out this view's own hand-back still on its way, which would
@@ -699,7 +762,7 @@ export class BrowserViewSession {
     // No browser to hold, and the hold went with it. The next one may start in
     // this run of the app, whichever run hosted the last.
     this.nativeElsewhere = null;
-    this.update({ phase: answer.state, frame: null, pageUrl: null, control: 'none', ...this.showOn(this.stream) });
+    this.update({ phase: answer.state, frame: null, pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, control: 'none', ...this.showOn(this.stream) });
     // A download takes minutes, and nothing else says when it ends.
     if (answer.state === 'installing') {
       this.redial = null;

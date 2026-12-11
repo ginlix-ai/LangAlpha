@@ -1,6 +1,7 @@
 """Protocol model invariants: aliases, nullability, wire shape."""
 
 import copy
+import json
 import math
 
 import pytest
@@ -16,6 +17,7 @@ from market_protocol import (
     Series,
     SeriesHeader,
     Tier,
+    TradeStatus,
 )
 
 NON_FINITE = [math.nan, math.inf, -math.inf]
@@ -103,6 +105,40 @@ class TestOhlcvBar:
             setattr(bar, field, bad)
         assert math.isfinite(getattr(bar, field))
 
+    def test_adjustment_factors_default_to_absent(self):
+        bar = _bar()
+        assert (bar.adj_factor, bar.split_factor) == (None, None)  # not supplied, never 1.0
+
+    def test_adjustment_factors_carried(self):
+        bar = _bar(adj_factor=70.937, split_factor=56)
+        assert (bar.adj_factor, bar.split_factor) == (70.937, 56.0)
+
+    @pytest.mark.parametrize("field", ["adj_factor", "split_factor"])
+    @pytest.mark.parametrize("bad", [0, -1.0, *NON_FINITE])
+    def test_a_factor_must_be_finite_and_positive(self, field, bad):
+        with pytest.raises(ValidationError):
+            _bar(**{field: bad})
+        bar = _bar()
+        with pytest.raises(ValidationError):
+            setattr(bar, field, bad)
+        assert getattr(bar, field) is None
+
+    def test_amount_defaults_to_absent(self):
+        assert _bar().amount is None  # not supplied; zero is a reported value
+
+    def test_amount_carried_including_zero(self):
+        assert _bar(amount=123_456.5).amount == 123_456.5
+        assert _bar(volume=0.0, amount=0).amount == 0.0
+
+    @pytest.mark.parametrize("bad", [-1.0, *NON_FINITE])
+    def test_amount_must_be_finite_and_non_negative(self, bad):
+        with pytest.raises(ValidationError):
+            _bar(amount=bad)
+        bar = _bar()
+        with pytest.raises(ValidationError):
+            bar.amount = bad
+        assert bar.amount is None
+
 
 class TestSeriesHeader:
     def test_schema_wire_name(self):
@@ -144,6 +180,33 @@ class TestSeriesHeader:
             payload.pop(missing)
             assert getattr(SeriesHeader.model_validate(payload), missing) is None
 
+    def test_share_basis_carried(self):
+        header = _header(price_basis_date="2024-06-10", basis_factor=224)
+        assert (header.price_basis_date, header.basis_factor) == ("2024-06-10", 224.0)
+        assert (_header().price_basis_date, _header().basis_factor) == (None, None)
+
+    @pytest.mark.parametrize(
+        "spelling", ["20240610", "2024-6-10", "2024-W24-1", "2024-02-30", "2024-06-10T00:00", ""]
+    )
+    def test_price_basis_date_is_iso_calendar_date(self, spelling):
+        with pytest.raises(ValidationError, match="YYYY-MM-DD"):
+            _header(price_basis_date=spelling)
+
+    @pytest.mark.parametrize("bad", [0, -1.0, *NON_FINITE])
+    def test_basis_factor_must_be_finite_and_positive(self, bad):
+        with pytest.raises(ValidationError):
+            _header(basis_factor=bad)
+
+    def test_assignment_meets_the_same_rules(self):
+        header = _header(price_basis_date="2024-06-10", basis_factor=224)
+        with pytest.raises(ValidationError):
+            header.basis_factor = 0
+        with pytest.raises(ValidationError, match="YYYY-MM-DD"):
+            header.price_basis_date = "garbage"
+        assert (header.price_basis_date, header.basis_factor) == ("2024-06-10", 224.0)
+        header.schema_id = "1min"
+        assert header.schema_id == "ohlcv-1m"
+
     def test_defaults(self):
         header = _header()
         assert header.feed_scope == FeedScope.COMPOSITE
@@ -156,6 +219,96 @@ class TestSeriesHeader:
 def _wire():
     header = _header(coverage=COVERAGE_WIRE)
     return Series(header=header, records=[_bar(vwap=1.2, trades=3, is_final=True)]).to_wire()
+
+
+# Today's wire for a series that carries none of the optional fields, written out so a
+# new field, a reordering or a changed null fails here rather than downstream.
+LEGACY_WIRE = (
+    '{"header":{"instrument_key":"XYZ.XNYS","schema":"ohlcv-1d",'
+    '"price_treatment":"split_adjusted","publisher":"test","tier":"eod",'
+    '"feed_scope":"composite","price_currency":"USD","display_decimals":2,'
+    '"display_unit":null,"ts_unit":"ms","latest_trading_date":null,"revision":0,'
+    '"asof":1750000000000,"coverage":{"requested_start":null,"requested_end":null,'
+    '"returned_start":null,"returned_end":null,"truncated":false,'
+    '"is_complete":false,"gaps":[]},"fetched_at":1750000000000,'
+    '"watermark":1750000000000,"schema_version":1},'
+    '"records":[{"ts_event":1750000000000,"open":1.0,"high":2.0,"low":0.5,'
+    '"close":1.5,"volume":null,"vwap":null,"trades":null,"is_final":true,'
+    '"time":1750000000000}]}'
+)
+
+
+def _legacy_series(**header_extra):
+    header = _header(
+        instrument_key="XYZ.XNYS", schema="ohlcv-1d", publisher="test", tier=Tier.EOD,
+        watermark=1_750_000_000_000, **header_extra,
+    )
+    return Series(header=header, records=[_bar(volume=None, is_final=True)])
+
+
+class TestOptionalFieldWire:
+    def test_a_series_without_factors_keeps_todays_wire(self):
+        series = _legacy_series()
+        assert json.dumps(series.to_wire(), separators=(",", ":")) == LEGACY_WIRE
+        # Every other way a model is written omits the absent fields too.
+        assert series.model_dump_json() == LEGACY_WIRE.replace('"schema":', '"schema_id":', 1)
+        assert "adj_factor" not in series.records[0].model_dump()
+        assert "amount" not in series.records[0].model_dump()
+        assert "basis_factor" not in series.header.model_dump(exclude={"coverage"})
+        assert "trade_status" not in series.records[0].model_dump()
+
+    def test_only_the_new_fields_are_omitted_when_null(self):
+        wire = _legacy_series().to_wire()
+        assert wire["header"]["display_unit"] is None  # older nullable fields still write null
+        assert wire["records"][0]["vwap"] is None
+
+    def test_supplied_fields_are_written_and_round_trip(self):
+        series = _legacy_series(price_basis_date="2024-06-10", basis_factor=224.0)
+        series.records[0].adj_factor = 70.937
+        series.records[0].amount = 0.0
+        series.records[0].split_factor = 56.0
+        series.records[0].trade_status = TradeStatus.SUSPENDED
+        wire = series.to_wire()
+        assert (wire["header"]["price_basis_date"], wire["header"]["basis_factor"]) == ("2024-06-10", 224.0)
+        assert wire["records"][0]["amount"] == 0.0
+        assert (wire["records"][0]["adj_factor"], wire["records"][0]["split_factor"]) == (70.937, 56.0)
+        assert wire["records"][0]["trade_status"] == "suspended"
+        again = Series.model_validate(wire)
+        assert again == series
+        assert again.to_wire() == wire
+        assert Series.model_validate_json(series.model_dump_json()) == series
+
+    def test_one_factor_without_the_other(self):
+        bar = _bar(split_factor=4.0)
+        dumped = bar.model_dump(mode="json")
+        assert dumped["split_factor"] == 4.0 and "adj_factor" not in dumped
+        assert OhlcvBar.model_validate(dumped) == bar
+
+    def test_an_explicit_null_reads_as_absent(self):
+        wire = _legacy_series().to_wire()
+        wire["header"]["price_basis_date"] = None
+        wire["records"][0]["amount"] = None
+        wire["records"][0]["adj_factor"] = None
+        wire["records"][0]["trade_status"] = None
+        assert json.dumps(Series.model_validate(wire).to_wire(), separators=(",", ":")) == LEGACY_WIRE
+
+    def test_a_nested_exclude_keeps_supplied_factors(self):
+        # Shaped like the exclude a bars route trims its response with.
+        series = _legacy_series(basis_factor=224.0)
+        series.records.append(_bar(ts_event=1_750_000_000_001, split_factor=56.0, amount=150.0))
+        wire = series.model_dump(by_alias=True, mode="json", exclude={
+            "header": {"schema_version": True, "coverage": {"gaps", "is_complete"}},
+            "records": {"__all__": {"vwap", "trades"}},
+        })
+        header, (bare, factored) = wire["header"], wire["records"]
+        assert "schema_version" not in header and set(header["coverage"]) == {
+            "requested_start", "requested_end", "returned_start", "returned_end", "truncated",
+        }
+        assert header["basis_factor"] == 224.0 and "price_basis_date" not in header
+        assert not {"vwap", "trades", "adj_factor", "split_factor", "amount"} & set(bare)
+        assert factored["split_factor"] == 56.0 and "adj_factor" not in factored
+        assert factored["amount"] == 150.0
+        assert not {"vwap", "trades"} & set(factored)
 
 
 class TestSeries:
@@ -257,3 +410,35 @@ class TestQuote:
         wire = _quote().model_dump(by_alias=True, mode="json")
         again = Quote.model_validate({**wire, "added_later": 1})
         assert again.model_dump(by_alias=True, mode="json") == wire
+
+
+class TestTradeStatus:
+    def test_defaults_to_absent(self):
+        assert _bar().trade_status is None
+
+    @pytest.mark.parametrize("status", ["trading", "halted", "suspended"])
+    def test_reads_its_wire_value(self, status):
+        assert _bar(trade_status=status).trade_status is TradeStatus(status)
+
+    @pytest.mark.parametrize("bad", ["closed", "Suspended", "", 1])
+    def test_an_unknown_value_is_refused(self, bad):
+        with pytest.raises(ValidationError):
+            _bar(trade_status=bad)
+        bar = _bar()
+        with pytest.raises(ValidationError):
+            bar.trade_status = bad
+        assert bar.trade_status is None
+
+    def test_a_suspended_bar_is_not_checked_against_its_prices(self):
+        # The expected shape is documented, not enforced: a source may report
+        # volume on a session it also marks suspended.
+        bar = _bar(trade_status="suspended", volume=100.0, vwap=1.2)
+        assert (bar.trade_status, bar.volume) == (TradeStatus.SUSPENDED, 100.0)
+
+    def test_a_nested_exclude_keeps_a_supplied_status(self):
+        series = _legacy_series()
+        series.records.append(_bar(ts_event=1_750_000_000_001, trade_status="halted"))
+        wire = series.model_dump(by_alias=True, mode="json", exclude={"records": {"__all__": {"vwap"}}})
+        bare, halted = wire["records"]
+        assert "trade_status" not in bare
+        assert halted["trade_status"] == "halted" and "vwap" not in halted

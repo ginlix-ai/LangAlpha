@@ -594,3 +594,56 @@ async def test_a_body_that_is_no_json_is_a_422_not_a_500(body):
     assert error["loc"] == ["body"]
     assert len(error["input"]) <= 2000
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method, path, body",
+    [
+        ("POST", "/api/v1/mcp/vault/secrets", {"name": "K", "value": "hunter2-" + "x" * 300_000}),
+        ("PUT", "/api/v1/mcp/vault/secrets/K", {"value": "hunter2-" + "x" * 300_000}),
+        ("POST", "/api/v1/mcp/vault/import", {"content": "A=hunter2\n" * 40_000}),
+        ("POST", "/api/v1/cli/vault/import", {"content": "A=hunter2\n" * 40_000}),
+        ("POST", "/api/v1/cli/approvals/00000000-0000-0000-0000-00000000000a/secret",
+         {"value": ["hunter2"]}),
+    ],
+)
+async def test_a_422_from_a_secret_route_quotes_no_input(method, path, body):
+    """A refused secret must not come back in the error."""
+    from fastapi.exceptions import RequestValidationError
+    from httpx import ASGITransport, AsyncClient
+
+    from src.server.app import cli_approvals, cli_vault, user_vault
+    from src.server.app.errors import _request_validation_handler
+    from tests.conftest import create_test_app
+    from tests.unit.server.dependencies.reach_world import act_as_computer
+
+    app = create_test_app(user_vault.router, cli_vault.router, cli_approvals.router)
+    app.add_exception_handler(RequestValidationError, _request_validation_handler)
+    act_as_computer(app)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        resp = await c.request(method, path, json=body)
+    assert resp.status_code == 422, resp.text
+    assert "hunter2" not in resp.text
+    assert all("input" not in error for error in resp.json()["detail"])
+
+
+@pytest.mark.asyncio
+async def test_other_routes_still_quote_input_cut_short():
+    from fastapi.exceptions import RequestValidationError
+    from httpx import ASGITransport, AsyncClient
+
+    from src.server.app.artifacts import router
+    from src.server.app.errors import _request_validation_handler
+    from tests.conftest import create_test_app
+
+    app = create_test_app(router)
+    app.add_exception_handler(RequestValidationError, _request_validation_handler)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        resp = await c.post(
+            "/api/v1/artifacts/00000000-0000-0000-0000-00000000000a/comments",
+            content=b"x" * 5000,
+            headers={"content-type": "text/plain"},
+        )
+    (error,) = resp.json()["detail"]
+    assert error["input"] == "x" * 2000

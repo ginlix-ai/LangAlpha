@@ -5,17 +5,23 @@ import { revealError } from './secretErrors';
 
 export type RevealCache = ReturnType<typeof useRevealCache>;
 
+interface Revealed {
+  value: string;
+  at: string;
+}
+
 /**
  * Revealed values, by key name, fetched on demand. A value is dropped when its
- * key leaves the list, settled in render like the open form, so a key added
- * again under the name never shows the old one.
+ * key leaves the list or is saved again, settled in render like the open
+ * form, so the row never shows a value the vault no longer holds.
  */
 export function useRevealCache(
   onReveal: (name: string) => Promise<string>,
   secrets: readonly UserVaultSecret[],
 ) {
   const { t } = useTranslation();
-  const [revealed, setRevealed] = useState<Readonly<Record<string, string>>>({});
+  // Each value with the write it was read under (`updated_at`).
+  const [shown, setShown] = useState<Readonly<Record<string, Revealed>>>({});
   const [revealing, setRevealing] = useState<string | null>(null);
   // A failed reveal is said under its own row, and only the latest one.
   const [failure, setFailure] = useState<{ name: string; message: string } | null>(null);
@@ -23,26 +29,34 @@ export function useRevealCache(
   // discards its value instead of caching it.
   const epoch = useRef(0);
 
-  const listed = new Set(secrets.map((s) => s.name));
-  if (Object.keys(revealed).some((name) => !listed.has(name))) {
-    setRevealed(Object.fromEntries(Object.entries(revealed).filter(([name]) => listed.has(name))));
+  // A value goes once its secret is gone or saved again, from anywhere: an
+  // import, another tab, a computer's request answered in the app.
+  const written = new Map(secrets.map((s) => [s.name, s.updated_at]));
+  if (Object.entries(shown).some(([name, r]) => written.get(name) !== r.at)) {
+    setShown(Object.fromEntries(Object.entries(shown).filter(([name, r]) => written.get(name) === r.at)));
   }
+  const revealed: Readonly<Record<string, string>> = Object.fromEntries(
+    Object.entries(shown).map(([name, r]) => [name, r.value]),
+  );
 
   function forget(name: string) {
-    setRevealed((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== name)));
+    setShown((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== name)));
   }
 
   async function toggle(name: string) {
-    if (revealed[name] !== undefined) {
+    if (shown[name] !== undefined) {
       forget(name);
       return;
     }
     setRevealing(name);
     setFailure(null);
     const at = epoch.current;
+    const write = written.get(name);
     try {
       const value = await onReveal(name);
-      if (epoch.current === at) setRevealed((prev) => ({ ...prev, [name]: value }));
+      if (epoch.current === at && write !== undefined) {
+        setShown((prev) => ({ ...prev, [name]: { value, at: write } }));
+      }
     } catch (err) {
       setFailure({ name, message: revealError(err, t) });
     }

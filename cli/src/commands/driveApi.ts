@@ -56,6 +56,7 @@ export interface Version {
 }
 
 export const SPACE: Flag = { type: "string", value: "SPACE", help: "the Drive space: its folder name under .agents/drive/ or its id (default: personal); `la drive spaces` lists them" };
+export const TO_SPACE: Flag = { type: "string", value: "SPACE", help: "the space <to> is in, where it is not the source's" };
 export const NOTE: Flag = {
   type: "string",
   value: "WHY",
@@ -65,10 +66,10 @@ export const NOTE: Flag = {
 export const base = (ctx: Pick<Ctx, "api" | "args">) => p`/api/v1/drive/${ctx.args.str("space") ?? "personal"}`;
 
 /** The `--space` a command this one prints must carry to act in the same space: nothing for the personal one. */
-export function spaceFlag(ctx: Pick<Ctx, "args">): string {
-  const space = ctx.args.str("space");
-  return space === undefined || space === "personal" ? "" : ` --space ${sh(space)}`;
-}
+export const spaceFlag = (ctx: Pick<Ctx, "args">) => spaceFlagFor(ctx.args.str("space"));
+
+/** The `--space` a printed command carries to act in ``space``: nothing for the personal one. */
+export const spaceFlagFor = (space?: string) => (space === undefined || space === "personal" ? "" : ` --space ${sh(space)}`);
 
 export async function stat(ctx: Pick<Ctx, "api" | "args">, path: string): Promise<Entry> {
   return ctx.api.json<Entry>("GET", `${base(ctx)}/entry`, { query: { path } });
@@ -134,47 +135,74 @@ const MOUNT_FOLDER = "mount folder";
 /** A space's folder name under `.agents/drive/`, as against its id. */
 const isFolderName = (s: string) => s === "personal" || s === "org" || s.startsWith("team-");
 
-const twoSpaces = (a: string, b: string) =>
+/** What names the two sides of a refusal: a command that acts in one space points at the two that take two. */
+const twoSpaces = (a: string, b: string, side?: "source" | "destination") =>
   new CliError(
-    `This command names two Drive spaces, ${a} and ${b}, and acts in one. To move a file between spaces, use \`mv\` in Bash where it reaches the Drive, or \`la drive get\` the file, \`la drive put\` it with \`--space ${b}\`, then \`la drive rm\` it with \`--space ${a}\`.`,
+    side === "source"
+      ? `The source path is in ${b} but --space names ${a}. Name the source's space once; --to-space names where it goes.`
+      : side === "destination"
+        ? `The destination path is in ${b} but --to-space names ${a}. Name the destination's space once.`
+        : `This command names two Drive spaces, ${a} and ${b}, and acts in one. To move or copy a file between spaces, use \`la drive mv\` or \`la drive cp\`.`,
     Exit.usage,
   );
 
+/** Like ``MOUNT_FOLDER``, for the folder of a destination mount path beside a `--to-space` that is an id. */
+const TO_MOUNT_FOLDER = "to mount folder";
+
+/** The space flag a Drive path answers to, and where its mount folder is kept for ``sameSpace``. A
+ *  one-space command has one side; `mv` and `cp` have two, `<from>`'s and `<to>`'s, which a refusal
+ *  names by ``label``. */
+interface Side {
+  flag: "space" | "to-space";
+  mount: string;
+  label?: "source" | "destination";
+}
+const ONE: Side = { flag: "space", mount: MOUNT_FOLDER };
+const SOURCE: Side = { ...ONE, label: "source" };
+const DESTINATION: Side = { flag: "to-space", mount: TO_MOUNT_FOLDER, label: "destination" };
+
 /** ``parsed`` with each Drive path in the mount's form as the Drive path it stands for, and the space it
- *  names as `--space` when none was given. A command acts in one space, so paths that name two, or one
- *  that names another than `--space`, are refused here: left as typed, the server would take the second
+ *  names as its side's flag when none was given. A side acts in one space, so paths that name two, or one
+ *  that names another than its flag, are refused here: left as typed, the server would take the second
  *  for a path inside the first space and move the file into folders of that name. Two different folder
- *  names are two spaces; a `--space` that is an id is compared with the folder in ``driveCommand``. */
-export function fromMount(parsed: Parsed, operands: readonly string[]): Parsed {
+ *  names are two spaces; a flag that is an id is compared with the folder in ``sameSpace``. */
+export function fromMount(parsed: Parsed, operands: readonly string[], sideOf: (operand: string) => Side = () => ONE): Parsed {
   const words = [...parsed.operands];
-  let space = parsed.values.get("space");
-  let folder: string | undefined;
-  let pending = false;
+  const sides = new Map<Side, { space?: string | number | true; folder?: string; pending: boolean }>();
   operands.forEach((spec, i) => {
-    const m = DRIVE_PATHS.includes(operandSpec(spec).name) && words[i] !== undefined ? MOUNT_FORM.exec(words[i]!) : null;
+    const name = operandSpec(spec).name;
+    const m = DRIVE_PATHS.includes(name) && words[i] !== undefined ? MOUNT_FORM.exec(words[i]!) : null;
     if (!m) return;
-    if (folder !== undefined && folder !== m[1]) throw twoSpaces(folder, m[1]!);
-    if (typeof space === "string" && space !== m[1]) {
-      if (isFolderName(space)) throw twoSpaces(space, m[1]!);
-      pending = true;
+    const side = sideOf(name);
+    const at = sides.get(side) ?? { space: parsed.values.get(side.flag), pending: false };
+    sides.set(side, at);
+    if (at.folder !== undefined && at.folder !== m[1]) throw twoSpaces(at.folder, m[1]!, side.label);
+    if (typeof at.space === "string" && at.space !== m[1]) {
+      if (isFolderName(at.space)) throw twoSpaces(at.space, m[1]!, side.label);
+      at.pending = true;
     }
-    folder = m[1];
-    space ??= m[1];
+    at.folder = m[1];
+    at.space ??= m[1];
     words[i] = m[2]!;
   });
-  const values = space === undefined ? parsed.values : new Map(parsed.values).set("space", space);
-  return { operands: words, values: pending && folder !== undefined ? new Map(values).set(MOUNT_FOLDER, folder) : values };
+  const values = new Map(parsed.values);
+  for (const [side, at] of sides) {
+    if (at.space !== undefined) values.set(side.flag, at.space);
+    if (at.pending) values.set(side.mount, at.folder!);
+  }
+  return { operands: words, values };
 }
 
-/** Refuses a command whose `--space` (an id) and mount path name different spaces; the same space by two names runs. */
-async function sameSpace(ctx: Pick<Ctx, "api" | "args">): Promise<void> {
-  const folder = ctx.args.str(MOUNT_FOLDER);
-  const space = ctx.args.str("space");
+/** Refuses a side whose flag (an id) and mount path name different spaces; the same space by two names
+ *  runs. ``spaces`` is the list when the caller has it already. */
+async function sameSpace(ctx: Pick<Ctx, "api" | "args">, side: Side, spaces?: readonly Space[]): Promise<void> {
+  const folder = ctx.args.str(side.mount);
+  const space = ctx.args.str(side.flag);
   if (folder === undefined || space === undefined) return;
   // Both must name a space: the folder is already off the path, so one that names none (a team left or
   // renamed) would otherwise run the command on the same path in the other.
-  const spaces = await spacesOf(ctx.api);
-  if (spaceNamed(spaces, space).id !== spaceNamed(spaces, folder).id) throw twoSpaces(space, folder);
+  spaces ??= await spacesOf(ctx.api);
+  if (spaceNamed(spaces, space).id !== spaceNamed(spaces, folder).id) throw twoSpaces(space, folder, side.label);
 }
 
 /** A list the server answers a page at a time, read on until ``limit`` items or its end: `items` and
@@ -194,16 +222,40 @@ export async function paged<T>(
   return { items, next };
 }
 
-/** A `la drive` command: ``command``, taking its Drive paths in the mount's form too. */
+/** A `la drive` command: ``command``, taking its Drive paths in the mount's form too. One that declares
+ *  `--to-space` (`mv`, `cp`) has two sides; its own ``prepare`` reads the operands after the mount's. */
 export function driveCommand<const O extends readonly string[] = [], F extends Flags = {}>(c: Command<O, F>): Command<O, F> {
+  const between = c.flags !== undefined && "to-space" in c.flags;
+  const sideOf = (operand: string) => (!between ? ONE : operand === "to" ? DESTINATION : SOURCE);
   return command({
     ...c,
-    prepare: (parsed) => fromMount(parsed, c.operands ?? []),
+    prepare: (parsed) => {
+      const read = fromMount(parsed, c.operands ?? [], sideOf);
+      return c.prepare?.(read) ?? read;
+    },
     run: async (ctx) => {
-      await sameSpace(ctx);
+      await sameSpace(ctx, sideOf("from"));
       return c.run(ctx);
     },
   });
+}
+
+/** Where `mv` or `cp` puts its file: undefined when that is the source's own space, else the destination
+ *  to send as `to_space` and both spaces' folders, for the lines that say where things are. A folder name
+ *  and an id of one space are one space, which only the spaces list can tell, so it is asked only when the
+ *  two names differ and one is an id. Its destination side is checked here, not in ``driveCommand``, so
+ *  the list is asked for once. */
+export async function destination(ctx: Pick<Ctx, "api" | "args">): Promise<{ to: string; toFolder: string; fromFolder: string } | undefined> {
+  const from = ctx.args.str("space") ?? "personal";
+  const to = ctx.args.str("to-space");
+  // A mount folder is kept only beside a `--to-space` that is an id, which ``sameSpace`` has to compare.
+  if (to === undefined || (to === from && ctx.args.str(DESTINATION.mount) === undefined)) return undefined;
+  if (isFolderName(from) && isFolderName(to)) return { to, toFolder: to, fromFolder: from };
+  const spaces = await spacesOf(ctx.api);
+  await sameSpace(ctx, DESTINATION, spaces);
+  const dest = spaceNamed(spaces, to);
+  const source = spaceNamed(spaces, from);
+  return source.id === dest.id ? undefined : { to, toFolder: dest.folder, fromFolder: source.folder };
 }
 
 export interface Space {

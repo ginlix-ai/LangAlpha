@@ -22,53 +22,44 @@ STALE_CODE: Final = "stale_code"
 SHIP_TIMEOUT_S: Final = 30
 
 
-def python_files(folder: Path) -> list[Path]:
-    """A package's own modules, sorted: what the file mount's daemon ships."""
-    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix == ".py")
-
-
 class RootPackage:
-    """*package_dir*'s files as *listing* picks them, the same list the asset
-    sync ships, shipped as *name* (the folder's own name unless given) and run
-    by root from a copy under *private*. With
-    *keep_copies*, a new copy drops all but that many copies of other code;
-    without, the package's own code owns that, as the file mount's daemon
-    does when it replaces itself."""
+    """The package in *package_dir*, shipped as *name* (the folder's own name
+    unless given) and run by root from a copy under *private*. *files* is
+    what a machine is shipped, by name, the same files the asset sync
+    uploads; it is asked each time, so it may follow what the process runs.
+    With *keep_copies*, a new copy drops all but that many copies of other
+    code; without, the package's own code owns that, as the file mount's
+    daemon does when it replaces itself."""
 
     def __init__(
         self,
         package_dir: Path,
         private: str,
         *,
+        files: Callable[[], tuple[tuple[str, bytes], ...]],
         name: str | None = None,
-        listing: Callable[[Path], list[Path]] = python_files,
         keep_copies: int | None = None,
     ) -> None:
         self.package_dir = package_dir
         self.private = private
         self.name = name or package_dir.name
-        self.listing = listing
+        self._files = files
         self.keep_copies = keep_copies
 
-    @functools.cached_property
+    @property
     def files(self) -> tuple[tuple[str, bytes], ...]:
         """What a machine is shipped, by name."""
-        return tuple((path.name, path.read_bytes()) for path in self.listing(self.package_dir))
+        return self._files()
 
-    @functools.cached_property
+    @property
     def code(self) -> str:
         """The version root's copy is kept under."""
-        digest = hashlib.sha256()
-        for name, data in self.files:
-            digest.update(name.encode() + b"\0" + data)
-        return digest.hexdigest()[:16]
+        return _code(self.files)
 
-    @functools.cached_property
+    @property
     def manifest(self) -> str:
         """Each file's digest, which ``boot`` checks the shipped files against."""
-        return json.dumps(
-            {name: hashlib.sha256(data).hexdigest() for name, data in self.files}, sort_keys=True
-        )
+        return _manifest(self.files)
 
     @functools.cached_property
     def _boot(self) -> tuple[str, str]:
@@ -85,16 +76,22 @@ class RootPackage:
         mount's code from a directory of its own."""
         script, keep_flag = self._boot
         keep = () if self.keep_copies is None else (f"{keep_flag}{self.keep_copies}",)
+        # One read, so the copy's name and the digests it is checked against
+        # are of the same files.
+        files = self.files
         argv = (
             script,
             private or self.private,
             self.shipped_dir(internal_src),
-            self.code,
-            self.manifest,
+            _code(files),
+            _manifest(files),
             *keep,
             *args,
         )
-        return "cd / && python3 -I -c " + " ".join(shlex.quote(a) for a in argv)
+        # -S as well as -I: site would read the image's .pth files, a toolset
+        # wheel's among them, which put folders ahead of the standard library
+        # on the path. The packages root runs import nothing else.
+        return "cd / && python3 -IS -c " + " ".join(shlex.quote(a) for a in argv)
 
     async def ship(self, runtime: Any, internal_src: str) -> None:
         """Put the files where the asset sync would, so the next sync finds
@@ -122,6 +119,17 @@ class RootPackage:
         self, runtime: Any, internal_src: str, args: tuple[str, ...], timeout: float
     ) -> dict[str, Any] | None:
         return parse(await runtime.exec_as_root(self.command(internal_src, *args), timeout))
+
+
+def _code(files: tuple[tuple[str, bytes], ...]) -> str:
+    digest = hashlib.sha256()
+    for name, data in files:
+        digest.update(name.encode() + b"\0" + data)
+    return digest.hexdigest()[:16]
+
+
+def _manifest(files: tuple[tuple[str, bytes], ...]) -> str:
+    return json.dumps({name: hashlib.sha256(data).hexdigest() for name, data in files}, sort_keys=True)
 
 
 def parse(result: Any) -> dict[str, Any] | None:

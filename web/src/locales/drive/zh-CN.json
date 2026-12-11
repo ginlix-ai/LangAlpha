@@ -43,7 +43,8 @@
     "uploadFolder": "上传文件夹",
     "edit": "编辑",
     "rename": "重命名",
-    "move": "移动到文件夹",
+    "move": "移动到…",
+    "copy": "复制到…",
     "download": "下载",
     "trash": "移到回收站",
     "more": "{{name}} 的更多操作",
@@ -274,7 +275,24 @@
     "folders": "文件夹",
     "here": "当前位置",
     "submit": "移到这里",
-    "moving": "正在移动…"
+    "moving": "正在移动…",
+    "done": "已移动到 {{place}}"
+  },
+  "copy": {
+    "title": "复制 {{name}}",
+    "description": "选一个文件夹来放副本。",
+    "submit": "复制到这里",
+    "copying": "正在复制…",
+    "done": "已复制到 {{place}}"
+  },
+  "place": {
+    "space": "空间",
+    "team": "{{name}} 的所有成员都能在那里打开和修改它。",
+    "org": "{{name}} 的所有成员都能在那里打开和修改它。",
+    "personal": "在那里只有你能打开它。",
+    "toTrash": "原文件会连同之前的版本一起移到 {{from}} 的回收站。",
+    "open": "打开",
+    "within": "{{space}} 的 {{folder}}"
   },
   "saveCopy": {
     "title": "将 {{name}} 保存到 Drive",
@@ -336,6 +354,8 @@
     "trashFailed": "无法移到回收站",
     "restoreFailed": "无法恢复 {{name}}",
     "moveFailed": "移动失败",
+    "moveUnsaved": "它有未保存的修改。请先保存或放弃修改，再移动。",
+    "copyFailed": "复制失败",
     "folderFailed": "无法新建文件夹",
     "purgeFailed": "无法彻底删除",
     "downloadFailed": "下载失败",

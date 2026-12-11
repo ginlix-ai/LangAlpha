@@ -13,7 +13,23 @@ from src.server.app import oauth as oauth_app
 from src.server.app.oauth import ClaudeCallbackRequest
 from src.server.services import claude_oauth
 
-_TODAY = datetime.now(timezone.utc).date()
+from src.server.models import oauth as oauth_models
+
+# One fixed day, for the cases and for the status's own clock alike: read from
+# the wall clock at collection, a run that crossed midnight UTC judged the
+# ``_TODAY`` cases a day late and called an ending sign-in legacy.
+_TODAY = date(2026, 6, 15)
+
+
+class _Frozen(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 6, 15, 12, tzinfo=tz or timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _frozen_clock(monkeypatch):
+    monkeypatch.setattr(oauth_models, "datetime", _Frozen)
 
 
 @pytest.fixture

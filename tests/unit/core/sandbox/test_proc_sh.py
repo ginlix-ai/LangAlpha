@@ -124,6 +124,7 @@ def test_the_grace_kills_only_a_group_still_led_by_the_process_it_found(
         group.wait()
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.parametrize("shell", _shells(), ids=os.path.basename)
 def test_a_time_zone_change_leaves_a_recorded_process_its_own(shell, tmp_path):
     """With no /proc the start is ps's, which prints local time: a Mac that
@@ -152,6 +153,7 @@ def test_a_time_zone_change_leaves_a_recorded_process_its_own(shell, tmp_path):
         victim.wait()
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.parametrize("shell", _shells(), ids=os.path.basename)
 def test_an_older_local_time_record_is_never_matched_in_utc(shell, tmp_path):
     """A record from before starts were kept in UTC is compared in local time

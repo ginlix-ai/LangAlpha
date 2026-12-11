@@ -62,7 +62,12 @@ function ComputerCard({ computer, place, thisMac, showProvider, actions, onOpenD
       <div className="computer-card-body" {...rail.content}>
         <span className="computer-card-name truncate">{computer.name}</span>
         <ComputerFacts computer={computer} showProvider={showProvider} />
-        <ComputerNotes computer={computer} thisMac={thisMac} />
+        {/* One note, at the same height in every state: a note coming or going
+            would resize the card, and the dialog with it, under the pointer.
+            How a machine of the user's own is connected is said in its details. */}
+        <div className="computer-card-notes">
+          <ComputerNotes computer={computer} thisMac={thisMac} variant="card" />
+        </div>
 
         <ComputerSpecRows computer={computer}>
           <div>

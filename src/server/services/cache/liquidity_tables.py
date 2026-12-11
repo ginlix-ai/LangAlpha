@@ -1,6 +1,6 @@
-"""How much each listing trades, from ginlix-data's daily liquidity tables.
+"""How much each listing trades, from LangAlpha Data's daily liquidity tables.
 
-ginlix-data builds one table per market after each session: every listing's
+LangAlpha Data builds one table per market after each session: every listing's
 average daily traded value over its last twenty sessions. The tables change
 once a day, so they are cached hard:
 
@@ -13,7 +13,7 @@ once a day, so they are cached hard:
 - A failed fetch, or a market with no table (404), is remembered for five
   minutes, in Redis and in memory, so the route is not asked again on every
   search.
-- A table whose ``as_of`` is more than ten days old is not used: ginlix-data
+- A table whose ``as_of`` is more than ten days old is not used: LangAlpha Data
   has stopped building it, and its figures no longer say what trades now.
 
 One fetch per market runs at a time in a worker; workers do not coordinate
@@ -31,12 +31,12 @@ from typing import Any, Awaitable, Callable, Mapping
 
 from market_protocol import InstrumentRef, InvalidSymbol, parse_instrument_key
 
-from src.data_client.ginlix_data import get_ginlix_data_client
+from src.data_client.langalpha_data import get_langalpha_data_client
 from src.utils.cache.redis_cache import RedisCacheClient, get_cache_client
 
 logger = logging.getLogger(__name__)
 
-#: Markets ginlix-data builds a table for.
+#: Markets LangAlpha Data builds a table for.
 COVERED_MARKETS = frozenset({"us", "cn"})
 
 REFRESH_S = 6 * 3600
@@ -72,7 +72,7 @@ class LiquidityTable:
     market: str
     currency: str
     as_of: str
-    #: When it was fetched from ginlix-data (epoch seconds).
+    #: When it was fetched from LangAlpha Data (epoch seconds).
     fetched_at: float
     #: Average daily traded value, in ``currency``, by ``instrument_key``.
     adv: Mapping[str, float]
@@ -159,7 +159,7 @@ class LiquidityTables:
     async def table(self, market: str) -> LiquidityTable | None:
         """The market's table, or None when there is none fit to rank by.
 
-        Waits on ginlix-data only when no copy is held anywhere; a copy that is
+        Waits on LangAlpha Data only when no copy is held anywhere; a copy that is
         due is answered while a fetch replaces it.
         """
         if market not in COVERED_MARKETS:
@@ -234,11 +234,11 @@ _tables: LiquidityTables | None = None
 
 
 def get_liquidity_tables() -> LiquidityTables:
-    """The process's reader of ginlix-data's tables (a cache of Redis, never the truth)."""
+    """The process's reader of LangAlpha Data's tables (a cache of Redis, never the truth)."""
     global _tables
     if _tables is None:
         async def fetch(market: str) -> dict[str, Any] | None:
-            return await (await get_ginlix_data_client()).get_liquidity_v2(market)
+            return await (await get_langalpha_data_client()).get_liquidity_v2(market)
 
         _tables = LiquidityTables(fetch)
     return _tables

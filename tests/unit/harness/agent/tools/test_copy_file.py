@@ -433,6 +433,7 @@ async def test_an_agents_folder_copied_on_its_own_leaves_out_what_the_server_kee
     assert sorted(_tree(b / "ws2/.agents")) == ["skills", "skills/s.md"]
 
 
+@pytest.mark.needs_host("unix_socket")
 @pytest.mark.asyncio
 async def test_a_socket_in_a_folder_is_left_out(machines, tmpdir_env):
     import socket
@@ -851,7 +852,9 @@ async def test_a_users_own_file_named_like_a_copys_is_copied(machines, tmpdir_en
     assert sorted(_tree(b / "ws")) == [".data.langalpha-copy-notahexx", "report.langalpha-copy-deadbeef"]
 
 
-@pytest.mark.parametrize("mode", ["0", "4", "40", "644", "4755"])
+@pytest.mark.parametrize(
+    "mode", ["0", "4", "40", "644", pytest.param("4755", marks=pytest.mark.needs_host("setuid"))]
+)
 def test_every_mode_stat_prints_is_taken(tmp_path, mode):
     assert cf._MODE.match(mode)
     staging, landing = tmp_path / "staging", tmp_path / "landing"

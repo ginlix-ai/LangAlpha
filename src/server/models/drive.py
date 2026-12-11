@@ -211,6 +211,26 @@ class MoveIn(BaseModel):
     dst: str = Field(alias="to", min_length=1, max_length=2048)
 
 
+class MoveBetweenIn(MoveIn):
+    #: The space ``to`` is in, another than the entry's, as any route names
+    #: one.
+    to_space: str = Field(min_length=1, max_length=255)
+
+
+class CopyIn(MoveIn):
+    #: The space ``to`` is in, as any route names one; the entry's own when
+    #: left out.
+    to_space: str | None = Field(None, min_length=1, max_length=255)
+    #: Put the copy beside a file or folder that has its name, under a
+    #: numbered one, where it is otherwise refused.
+    keep_both: bool = False
+
+
+class MovedOut(EntryOut):
+    #: The trash item the original went to, in the space it left.
+    trash_id: str | None = None
+
+
 class TrashIdIn(BaseModel):
     trash_id: str
 

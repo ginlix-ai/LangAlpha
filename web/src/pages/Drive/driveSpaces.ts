@@ -26,6 +26,11 @@ export function spaceName(t: TFunction, space: DriveSpace): string {
   return space.name?.trim() || space.folder;
 }
 
+/** What a space is called on the page: by name among `several`, though the person's own alone is just the Drive. */
+export function spaceTitle(t: TFunction, space: DriveSpace, several: boolean): string {
+  return space.kind === 'personal' && !several ? t('drive:title') : spaceName(t, space);
+}
+
 /** The space in view, and what every part of the page says or offers by it. */
 export interface SpaceInView {
   /** As its routes and query keys address it: `personal`, or a shared space's id; null until the list is read. */
@@ -56,7 +61,7 @@ export function spaceInView(t: TFunction, spaces: readonly DriveSpace[] | undefi
     space,
     spaces,
     several,
-    title: space && several ? spaceName(t, space) : t('drive:title'),
+    title: space ? spaceTitle(t, space, several) : t('drive:title'),
     orgName: spaces?.find((s) => s.kind === 'org')?.name?.trim() || t('drive:spaces.organization'),
     manages: !!space?.manager,
     sharesAllowance: space?.usage.pool_bytes != null,

@@ -93,6 +93,8 @@ _WS_COLUMNS: tuple[str, ...] = (
     "mcp_config_version",
     "files_restore_offered_at",
     "files_backed_up_at",
+    "files_backup_failed_at",
+    "files_backup_error",
 )
 
 # The restore flag is read as a boolean, never as its column: the timestamp is
@@ -286,6 +288,7 @@ async def workspace_status(workspace_id: str) -> Optional[str]:
 _WORKSPACE_READ = f"""
     SELECT {_ws_cols("w")}, c.root_dir AS computer_root_dir,
            c.name AS computer_name,
+           c.files_backup AS computer_files_backup,
            c.kind AS computer_kind,
            c.provider_config AS computer_provider_config
     FROM workspaces w
@@ -1162,10 +1165,12 @@ async def get_workspaces_for_user(
             # ambiguous.
             await cur.execute(
                 f"""
-                SELECT {_WS_COLS}, c.computer_root_dir, c.computer_name
+                SELECT {_WS_COLS}, c.computer_root_dir, c.computer_name,
+                       c.computer_files_backup
                 FROM workspaces
                 LEFT JOIN LATERAL (
-                    SELECT root_dir AS computer_root_dir, name AS computer_name
+                    SELECT root_dir AS computer_root_dir, name AS computer_name,
+                           files_backup AS computer_files_backup
                     FROM computers
                     WHERE computers.computer_id = workspaces.computer_id
                 ) c ON TRUE

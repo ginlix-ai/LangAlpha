@@ -13,6 +13,16 @@
   min-height: 0;
 }
 
+/* Along the page's top edge while it loads, over the frame and taking no input. */
+.browser-viewer-loading {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  border-radius: 0;
+  pointer-events: none;
+}
+
 /* While the person holds the page: the agent is kept out, which nothing on the
    page itself shows. */
 .browser-viewer-strip {

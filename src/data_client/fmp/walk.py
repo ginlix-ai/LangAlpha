@@ -9,7 +9,7 @@ from typing import Any, Awaitable, Callable, Dict, Union
 # ``treasury-rates`` and both calendars answer at most the 90 days ending at
 # ``to``, clamping a longer range without a word, and an earnings answer at
 # most 4,000 rows, newest first, the rest a ``page`` away. A range is read
-# back in those windows and pages, up to a call cap per read, as ginlix-data's
+# back in those windows and pages, up to a call cap per read, as LangAlpha Data's
 # FMP vendor reads it, so both serve the same rows.
 RANGE_WINDOW_DAYS = 90
 EARNINGS_PAGE_ROWS = 4000
@@ -26,7 +26,7 @@ RANGE_MAX_CALLS = 8
 # days in earlier measurements. A read asks a decade first and takes the span
 # that answer held as its window (a span inside it is answered whole), or 91
 # days when it held nothing. The window cap counts requests; four years with
-# no row is where the series begins. ginlix-data's FMP vendor walks the same
+# no row is where the series begins. LangAlpha Data's FMP vendor walks the same
 # windows with the same caps, so both serve the same rows.
 INDICATOR_PROBE_DAYS = 3653
 INDICATOR_WINDOW_DAYS = 91
@@ -36,7 +36,7 @@ INDICATOR_MAX_BATCH = 8
 
 # A ``historical-price-eod/full`` answer holds at most 5,000 bars, the newest of
 # its range, and an intraday answer at most this many calendar days ending at
-# ``to``, whole (both measured live by ginlix-data's FMP vendor, which reads a
+# ``to``, whole (both measured live by LangAlpha Data's FMP vendor, which reads a
 # longer range back a span at a time). Past either, FMP leaves the oldest bars
 # out without a word, so a read that reaches a cap says so.
 EOD_RECORDS = 5000
@@ -45,7 +45,7 @@ INTRADAY_SPAN_DAYS = {"1min": 3, "5min": 10, "15min": 45, "30min": 30, "1hour": 
 # A walk is many calls, and a refusal at any of them fails the read, so a call
 # FMP refuses with a 429 is asked again: after its ``Retry-After`` when FMP
 # sends one, else after a doubling backoff, at most twice and never past the
-# total wait below for that call, after which the refusal stands. ginlix-data's FMP vendor
+# total wait below for that call, after which the refusal stands. LangAlpha Data's FMP vendor
 # retries its walks the same way.
 RATE_RETRIES = 2
 RATE_BACKOFF_S = 1.0
@@ -75,7 +75,7 @@ class Walk(list):
 
     ``truncated`` when a cap (FMP's answer size, or the call cap of a read
     over several calls) cut one end of the range: the oldest rows, or a
-    calendar's latest dates (ginlix-data's ``Walk``).
+    calendar's latest dates (LangAlpha Data's ``Walk``).
     """
 
     truncated = False

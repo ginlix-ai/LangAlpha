@@ -33,9 +33,6 @@ from .units import Unit
 
 STATE = "state.json"
 LOCK = ".lock"
-#: The pid of the converge holding the lock, and when that process started, for
-#: readers who may not take it.
-CONVERGING = "converging"
 #: What each unit's answer is when it did not fail.
 CURRENT, INSTALLED, ADOPTED = "current", "installed", "adopted"
 _CURRENT_LINK = "current"
@@ -57,6 +54,12 @@ _LOCK_WAIT_S = 480
 _LOCK_POLL_S = 0.5
 #: The state file's and the marker's: root writes them, anyone may read them.
 _READABLE = 0o644
+#: The names a wheel may not import as: its folder comes first on every
+#: path of a Python that reads the ``.pth`` files, so one would replace the
+#: standard library's module there, or be the hook site imports at every
+#: start. The standard library's are empty before Python 3.10, which cannot
+#: list them.
+_STDLIB = frozenset(getattr(sys, "stdlib_module_names", ())) | {"sitecustomize", "usercustomize"}
 
 
 class Failed(Exception):
@@ -196,7 +199,7 @@ def _converge(root: str, table: units.Table) -> Answer:
             units.plain_name(entry)
             and entry not in named
             and entry not in record["exposed"]
-            and entry not in (STATE, LOCK, CONVERGING)
+            and entry not in (STATE, LOCK, units.CONVERGING)
         ):
             _drop_unit(os.path.join(root, entry))
     record["units"] = {name: v for name, v in record["units"].items() if name in named}
@@ -622,6 +625,9 @@ def _unpack(wheel: str, site: str) -> None:
                 ):
                     raise Failed("wheel", f"{member.filename} is outside the wheel")
                 parts = _library_parts(member.filename, parts)
+                shadowed = _importable_name(parts)
+                if shadowed in _STDLIB:
+                    raise Failed("wheel", f"{member.filename} would shadow {shadowed}, which the standard library or site imports")
                 target = os.path.join(site, *parts)
                 if member.is_dir() or not parts[-1]:
                     _make_dirs(target)
@@ -644,6 +650,18 @@ def _unpack(wheel: str, site: str) -> None:
         # an unknown compression, an encrypted member), and any of them is this
         # unit's failure, not the run's.
         raise Failed("wheel", f"{wheel}: {exc}") from exc
+
+
+def _importable_name(parts: list[str]) -> str | None:
+    """The top-level name a member landing at *parts* under ``site`` is
+    imported by, None for one nothing imports (metadata, a stray file)."""
+    top = parts[0]
+    if not top or top.endswith((".dist-info", ".data")):
+        return None
+    if len(parts) > 1:
+        return top
+    name, _, suffix = top.partition(".")
+    return name if suffix == "py" or suffix.endswith(("so", "pyd", "pyc")) else None
 
 
 def _library_parts(name: str, parts: list[str]) -> list[str]:
@@ -973,7 +991,7 @@ def _write_readable(path: str, data: bytes) -> None:
 
 @contextlib.contextmanager
 def _locked(root: str) -> Iterator[None]:
-    """Hold the root's lock for the block, announced in ``CONVERGING``; waits
+    """Hold the root's lock for the block, announced in ``units.CONVERGING``; waits
     for a run already holding it, which leaves this one little or nothing to do,
     and raises ``TimeoutError`` past ``_LOCK_WAIT_S``.
 
@@ -981,7 +999,7 @@ def _locked(root: str) -> Iterator[None]:
     converge, so who else needs to know one is under way reads the marker. The
     marker goes while the lock is still held, so it is never the next run's."""
     fd = os.open(os.path.join(root, LOCK), os.O_RDWR | os.O_CREAT, 0o600)
-    marker = os.path.join(root, CONVERGING)
+    marker = os.path.join(root, units.CONVERGING)
     try:
         # Whatever an earlier run's umask left.
         with contextlib.suppress(OSError):
@@ -1013,7 +1031,7 @@ def converging(root: str) -> bool:
     since one killed leaves its marker and a container hands its pid on
     quickly. One that died left it for the next run to replace."""
     try:
-        with open(os.path.join(root, CONVERGING)) as f:
+        with open(os.path.join(root, units.CONVERGING)) as f:
             pid_text, _, started = f.read().strip().partition(" ")
         pid = int(pid_text)
     except (OSError, ValueError):

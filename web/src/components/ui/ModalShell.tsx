@@ -93,6 +93,7 @@ export function ModalShell({
   density = 'form',
   covered = false,
   stacked = false,
+  anchor = 'center',
   fixedHeight,
   footer,
   children,
@@ -127,6 +128,12 @@ export function ModalShell({
    * outside, but paints nothing, since the shell underneath already dims.
    */
   stacked?: boolean;
+  /**
+   * Where the panel sits on a desktop screen. `top` holds its top edge in
+   * place, so a body that changes height as what it shows changes moves only
+   * the panel's bottom; centred, every change slides the whole panel.
+   */
+  anchor?: 'center' | 'top';
   /**
    * Hold the panel at this many pixels, the viewport permitting, whatever the
    * body holds. For a form whose body changes shape at the user's pick: the
@@ -208,7 +215,10 @@ export function ModalShell({
 
   return (
     <motion.div
-      className={cn('fixed inset-0 flex justify-center', isMobile ? 'items-end' : 'items-center p-4')}
+      className={cn(
+        'fixed inset-0 flex justify-center',
+        isMobile ? 'items-end' : anchor === 'top' ? 'items-start p-4 pt-[min(10vh,96px)]' : 'items-center p-4',
+      )}
       style={{ backgroundColor: stacked ? 'transparent' : 'var(--color-bg-overlay-strong)', zIndex: layer }}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}

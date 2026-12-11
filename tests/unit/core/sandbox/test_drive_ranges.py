@@ -10,7 +10,7 @@ import pytest
 
 from harness.core.sandbox.livefs_runtime import drive_ranges
 
-pytestmark = pytest.mark.enable_socket
+pytestmark = [pytest.mark.enable_socket, pytest.mark.needs_host("loopback")]
 
 DATA = bytes(range(256)) * 64
 

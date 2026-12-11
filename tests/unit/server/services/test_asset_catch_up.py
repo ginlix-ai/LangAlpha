@@ -318,24 +318,23 @@ class TestAnAcquireThatWaitedOrRetriedIsStillItsTurns(_Base):
     """A turn that met another caller's start or stop comes back through the
     same acquire, which hands its sync over as the first try would have."""
 
-    async def test_after_another_callers_start_the_attach_keeps_the_turns_flag(self):
+    async def test_after_another_callers_start_the_acquire_keeps_the_turns_flag(self):
         manager = _make_manager()
         session = _session()
         manager._wait_for_start_completion = AsyncMock(return_value={"status": "running"})
-        manager._attach_running_session = AsyncMock(return_value=(session, True))
+        manager._acquire_session = AsyncMock(return_value=session)
 
         got = await manager._await_in_flight_start(
             _current_binding(),
             user_id="user-1",
             workspace_user_id="user-1",
             on_state_observed=None,
-            mark=lambda _phase: None,
             attempt=0,
             assets_later=True,
         )
 
         assert got is session
-        assert manager._attach_running_session.await_args.kwargs["assets_later"] is True
+        assert manager._acquire_session.await_args.kwargs["assets_later"] is True
 
     async def test_after_a_start_that_failed_the_retry_keeps_the_turns_flag(self):
         manager = _make_manager()
@@ -348,7 +347,6 @@ class TestAnAcquireThatWaitedOrRetriedIsStillItsTurns(_Base):
             user_id="user-1",
             workspace_user_id="user-1",
             on_state_observed=None,
-            mark=lambda _phase: None,
             attempt=0,
             assets_later=True,
         )

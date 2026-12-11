@@ -251,6 +251,9 @@ def _payload(minted: Minted) -> dict[str, Any]:
             "%Y-%m-%dT%H:%M:%SZ"
         ),
         # Sandboxes are remote, so they reach LangAlpha Data at its sandbox address.
+        "langalpha_data_url": LANGALPHA_DATA_SANDBOX_URL,
+        # The same under its former key, for a sandbox still running a data
+        # client synced before the rename, until its next acquire syncs it.
         "ginlix_data_url": LANGALPHA_DATA_SANDBOX_URL,
     }
 

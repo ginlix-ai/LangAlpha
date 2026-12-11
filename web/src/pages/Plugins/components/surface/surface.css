@@ -7,6 +7,10 @@
 .surface-section-head {
   position: relative;
   display: flex;
+  /* In a narrow column the actions take the next line rather than squeezing
+     every label in the row onto two. */
+  flex-wrap: wrap;
+  row-gap: 6px;
   align-items: center;
   gap: 8px;
   min-height: 30px;
@@ -28,6 +32,7 @@
   letter-spacing: 0;
 }
 .surface-count {
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 0.71875rem;
   color: var(--color-text-quaternary);

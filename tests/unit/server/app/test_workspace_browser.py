@@ -168,7 +168,7 @@ async def test_a_running_computer_is_acted_on_where_it_runs():
     assert held.json() == {"held": True}
     assert went.json() == {"done": False, "reason": "not_held"}
     assert control.await_args.args[0] is SANDBOX
-    assert navigate.await_args.kwargs == {"holder": "view-1", "action": "back", "address": None}
+    assert navigate.await_args.kwargs == {"holder": "view-1", "action": "back", "address": None, "tab": None}
     acquire.assert_not_awaited()
 
 

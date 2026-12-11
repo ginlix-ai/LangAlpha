@@ -553,7 +553,12 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
             self._set_state(RuntimeState.STOPPED)
             raise self._not_running()
         stdout, stderr, exit_code = result.outcome(timeout=timeout, what="command")
-        return ExecResult(stdout=stdout, stderr=stderr, exit_code=exit_code)
+        return ExecResult(
+            stdout=stdout,
+            stderr=stderr,
+            exit_code=exit_code,
+            stdout_truncated=result.stdout_bytes > OUTPUT_CAP,
+        )
 
     # -- File I/O --
 

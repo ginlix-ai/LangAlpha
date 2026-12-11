@@ -83,10 +83,11 @@ RAISED_FILE = "raised"
 # The most of it a reply carries: a module name is far shorter.
 _RAISED_READ_MAX = 4 * 1024
 #: A file in the job's state directory that sandbox code hands the server
-#: records through, one JSON line each, for the server to act on when the job
-#: ends (chart layers, ``chartkit``'s ``Chart.publish``, are the one kind so
-#: far). It rides the end's reply in a section of its own, so it reaches the
-#: server on every provider through the exec alone.
+#: records through, one JSON object a line naming its kind, which the job's
+#: code writes with ``job_outbox.publish``, for the part that takes the kind
+#: to act on when the job ends (``outbox_routes``). It rides the end's reply
+#: in a section of its own, so it reaches the server on every provider
+#: through the exec alone.
 OUTBOX_FILE = "outbox"
 #: The most of it a reply carries. Agent code writes the file, so a runaway
 #: loop must not fill the reply; past this the reply says how large it was and

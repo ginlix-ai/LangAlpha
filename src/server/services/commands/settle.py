@@ -210,16 +210,17 @@ async def settle(
     The log stays: it is the agent's.
 
     The outbox is published as the job's call would have published it had
-    the job ended there: checked here by the pack that takes it
+    the job ended there: checked here by the packs that take its kinds
     (``outbox.stage``, which never raises), and stored by the guarded
     finalize, in its transaction, so it is stored once, by the settle that
     ends the command, with the report and the entries that ride its notice.
     A settle that loses the finalize (a stopper and the watcher racing, a
     retry of one that committed) stores nothing, so what was deleted since
     never comes back.
-    The live events go out after the commit, and reach only a turn whose
-    own call settles it (a stop from ThreadStatus); from the watcher there
-    is no stream, and the notice's card and the row are what show it."""
+    The finalize streams what it stored once it has committed, which
+    reaches only a turn whose own call settles it (a stop from
+    ThreadStatus); from the watcher there is no stream, and the notice's
+    card and the row are what show it."""
     found = runtime is not None and state is not GONE and state.found
     ref = jobs.JobRef.from_dict(row["job_ref"])
     trace, staged = None, None
@@ -238,8 +239,6 @@ async def settle(
     )
     if ended is None:
         return None
-    if staged is not None and ended.get("outbox_layers"):
-        staged.emit()
     if found:
         try:
             await jobs.discard_jobs(runtime.exec, [ref])

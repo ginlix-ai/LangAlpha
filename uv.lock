@@ -2527,11 +2527,7 @@ test = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "pytest-rerunfailures" },
-    { name = "pytest-socket" },
-    { name = "pytest-xdist" },
+    { name = "langalpha-core", extra = ["claude-code", "test"] },
     { name = "ruff" },
 ]
 
@@ -2605,7 +2601,7 @@ requires-dist = [
     { name = "pytest-rerunfailures", marker = "extra == 'test'", specifier = ">=16.7,<17" },
     { name = "pytest-socket", marker = "extra == 'test'", specifier = ">=0.7.0" },
     { name = "pytest-xdist", marker = "extra == 'test'", specifier = ">=3.8.0" },
-    { name = "python-dotenv", specifier = ">=1.0.1" },
+    { name = "python-dotenv", specifier = ">=1.2.0" },
     { name = "quickjs-rs", specifier = ">=0.2.4,<0.3.0" },
     { name = "redis", specifier = ">=5.0.0" },
     { name = "referencing", specifier = ">=0.30" },
@@ -2636,11 +2632,7 @@ provides-extras = ["dev", "test", "observability", "pdf", "claude-code"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "pytest", specifier = ">=9.0.1" },
-    { name = "pytest-asyncio", specifier = ">=1.3.0" },
-    { name = "pytest-rerunfailures", specifier = ">=16.7,<17" },
-    { name = "pytest-socket", specifier = ">=0.7.0" },
-    { name = "pytest-xdist", specifier = ">=3.8.0" },
+    { name = "langalpha-core", extras = ["test", "claude-code"] },
     { name = "ruff" },
 ]
 
@@ -2681,7 +2673,7 @@ dependencies = [
 requires-dist = [
     { name = "exchange-calendars", specifier = ">=4.13.2,<5" },
     { name = "pandas", specifier = ">=2.2.2" },
-    { name = "pydantic", specifier = ">=2" },
+    { name = "pydantic", specifier = ">=2.12" },
     { name = "pyyaml", specifier = ">=6.0.0" },
 ]
 

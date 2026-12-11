@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -976,14 +977,18 @@ _OUTBOX = Outbox(('{"layer": 1}',))
 
 
 @pytest.mark.asyncio
-async def test_with_no_part_installed_an_ended_jobs_result_is_unchanged(installing):
+async def test_with_no_part_installed_an_ended_jobs_records_are_reported_untaken(installing):
     installing(())
     artifact = {"mcp_trace": []}
 
     content, after = await _published(("ok\n", artifact), _OUTBOX, _CALL)
 
-    assert (content, after) == ("ok\n", artifact)
+    # A line naming no kind is a chart layer, from before lines named kinds.
+    assert content == (
+        "ok\n\n1 record of kind 'chart_layer' NOT published: nothing here takes that kind."
+    )
     assert after is artifact
+    assert await _published(("ok\n", artifact), Outbox(), _CALL) == ("ok\n", artifact)
 
 
 @finance
@@ -1005,13 +1010,126 @@ async def test_finance_adds_the_layers_a_job_drew_to_its_result():
     assert artifact == {"mcp_trace": [], "chart_layers": layers}
 
 
-def test_two_parts_cannot_both_take_a_jobs_outbox(installing):
-    probe = AgentPart(
-        name="probe", job_outbox=AsyncMock(return_value=OutboxPublished())
+def test_a_part_cannot_take_finances_chart_layers(installing):
+    from chartkit.protocol import OUTBOX_KIND
+
+    probe = AgentPart(name="probe", job_outbox=lambda: {OUTBOX_KIND: _taker()})
+
+    with pytest.raises(ValueError, match="'probe'.*'chart_layer'.*'finance'"):
+        installing((FINANCE, probe))
+
+
+def _kind_line(kind: str, **record: Any) -> str:
+    return json.dumps({"kind": kind, **record})
+
+
+def _taker(text: str = "", **artifact: Any) -> AsyncMock:
+    return AsyncMock(return_value=OutboxPublished(text=text, artifact=artifact))
+
+
+@pytest.mark.asyncio
+async def test_each_part_takes_the_records_of_its_own_kinds(installing):
+    """Two parts each get their kinds' lines alone, in the order written;
+    their texts follow the result in the order of their first lines, then a
+    line for what nothing took, and their artifact entries join, the first
+    standing on a key both give."""
+    notes = _taker("2 notes.", notes=["n"], shared="from notes")
+    cards = _taker("1 card.", cards=["c"], shared="from cards")
+    installing((
+        AgentPart(name="notes", job_outbox=lambda: {"note": notes}),
+        AgentPart(name="cards", job_outbox=lambda: {"card": cards, "deck": cards}),
+    ))
+    lines = (
+        _kind_line("card", n=1),
+        _kind_line("note", n=2),
+        _kind_line("deck", n=3),
+        _kind_line("note", n=4),
+        _kind_line("zz"),
     )
 
-    with pytest.raises(ValueError, match="'finance'.*'probe'"):
-        installing((FINANCE, probe))
+    content, artifact = await _published(("ok\n", {"mcp_trace": []}), Outbox(lines), _CALL)
+
+    cards.assert_awaited_once_with(Outbox((lines[0], lines[2])), "ws-1")
+    notes.assert_awaited_once_with(Outbox((lines[1], lines[3])), "ws-1")
+    assert content == (
+        "ok\n\n1 card.\n\n2 notes.\n\n"
+        "1 record of kind 'zz' NOT published: nothing here takes that kind."
+    )
+    assert artifact == {"mcp_trace": [], "cards": ["c"], "shared": "from cards", "notes": ["n"]}
+
+
+@pytest.mark.asyncio
+async def test_a_takers_text_carrying_a_lone_surrogate_follows_the_result_replaced(installing):
+    """A record's JSON can name an unpaired surrogate, which a taker's text
+    can carry on; the result, which the checkpoint and the stream encode,
+    carries it replaced."""
+    installing((AgentPart(name="pages", job_outbox=lambda: {"page": _taker("a\ud800b")}),))
+
+    content, _ = await _published(("ok", {}), Outbox((_kind_line("page"),)), _CALL)
+
+    assert content == "ok\n\na\ufffdb"
+
+
+@pytest.mark.asyncio
+async def test_a_taker_that_fails_costs_its_own_records_alone(installing):
+    broken = AsyncMock(side_effect=RuntimeError("bug"))
+    installing((
+        AgentPart(name="broken", job_outbox=lambda: {"bad": broken}),
+        AgentPart(name="fine", job_outbox=lambda: {"good": _taker("Good.", good=1)}),
+    ))
+    outbox = Outbox((_kind_line("bad"), _kind_line("good")), truncated=True)
+
+    content, artifact = await _published(("ok", {}), outbox, _CALL)
+
+    assert content == (
+        "ok\n\n1 record of kind 'bad' NOT published: they could not be processed. "
+        "Publish them again in a moment. Records past the first 4 MB this run "
+        "published were cut off and NOT published.\n\nGood."
+    )
+    assert artifact == {"good": 1}
+    # The cut reaches each taker that got lines, which says so itself.
+    assert broken.await_args.args[0].truncated
+
+
+def test_a_part_giving_the_one_taker_of_contract_1_is_refused(installing):
+    async def take(outbox, workspace_id):
+        raise AssertionError("never called")
+
+    with pytest.raises(ValueError, match="'old'.*job_outbox as one taker.*contract 2"):
+        installing((AgentPart(name="old", job_outbox=take),))
+
+
+def test_two_parts_cannot_take_one_kind(installing):
+    first = AgentPart(name="first", job_outbox=lambda: {"note": _taker()})
+    second = AgentPart(name="second", job_outbox=lambda: {"note": _taker()})
+
+    with pytest.raises(ValueError, match="'second'.*job outbox kind 'note'.*'first'"):
+        installing((first, second))
+
+
+@finance
+@pytest.mark.asyncio
+async def test_finance_takes_its_layers_typed_or_not_beside_another_parts_kind(installing):
+    """A layer published with its kind, and one chartkit wrote naming none,
+    reach finance's taker in one call, in the order written; another part's
+    kind reaches that part alone."""
+    from chartkit.protocol import OUTBOX_KIND
+
+    from src.tools.chart_annotation.layers import Published
+
+    pages = _taker("1 page.")
+    installing((FINANCE, AgentPart(name="pages", job_outbox=lambda: {"page": pages})))
+    typed, untyped = _kind_line(OUTBOX_KIND, id="a"), '{"id": "b"}'
+    publish = AsyncMock(return_value=Published(text="Layers.", layers=[{"id": "a"}]))
+    with patch("src.tools.chart_annotation.layers.publish_outbox", publish):
+        content, artifact = await _published(
+            ("ok", {}), Outbox((typed, _kind_line("page"), untyped)), _CALL
+        )
+
+    publish.assert_awaited_once_with(Outbox((typed, untyped)), "ws-1")
+    pages.assert_awaited_once_with(Outbox((_kind_line("page"),)), "ws-1")
+    assert content == "ok\n\nLayers.\n\n1 page."
+    assert artifact == {"chart_layers": [{"id": "a"}]}
 
 
 def _direct_tool(name: str, *, order: bool) -> Any:

@@ -488,6 +488,160 @@ async def test_a_running_workspace_whose_machine_is_away_lists_its_backup(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("backup_ok", [True, False], ids=["shows-backup", "edits"])
+@pytest.mark.parametrize("has_backup", [True, False], ids=["backup-kept", "no-backup"])
+@pytest.mark.parametrize(
+    ("tunnel", "recorded", "code"),
+    [
+        ("tun-1", None, "not_connected"),
+        (None, "timeout", "timeout"),
+        (None, "unreachable", "unreachable"),
+    ],
+    ids=["tunnel-down", "dialed-timed-out", "dialed-unanswered"],
+)
+async def test_a_stopped_own_machine_is_away_not_stopped(
+    backup_ok, has_backup, tunnel, recorded, code
+):
+    """Its computer reads stopped because it went away, so its backup is
+    answered only to a client that shows it read-only, marked with the code
+    a dial would get, and without one the dial's failure stands. Never with
+    a dial: the read does not start it."""
+    from fastapi import HTTPException
+
+    row = {**_mac_row("ws-away", tunnel=tunnel), "status": "stopped"}
+    computer = {
+        "computer_id": "comp-mac",
+        "kind": "ssh",
+        "status": "stopped",
+        "user_id": "user-1",
+        "start_failure": {"code": recorded, "message": "m"} if recorded else None,
+    }
+    manager = _away_machine_manager()
+    with (
+        patch(
+            "src.server.services.own_machine_status.computer_tunnel_down",
+            AsyncMock(return_value=True),
+        ),
+        patch(
+            "src.server.services.own_machine_status.get_computer",
+            AsyncMock(return_value=computer),
+        ),
+        patch(_DATA_FILES, new=AsyncMock(return_value=[])),
+        patch(
+            "src.server.app.workspace_files.crud.db_get_workspace",
+            AsyncMock(return_value=row),
+        ),
+        patch(
+            "src.server.app.workspace_files._shared.owner_work_dir",
+            return_value="/Users/me/langalpha/ws",
+        ),
+        patch("src.server.services.workspace_files.WorkspaceManager", manager),
+        patch(
+            "src.server.services.workspace_files.computer_backs_up_files",
+            AsyncMock(return_value=True),
+        ),
+        patch(
+            "src.server.services.workspace_files.workspace_has_backup",
+            AsyncMock(return_value=has_backup),
+        ),
+        patch(
+            "src.server.app.workspace_files.backup_reads.FilePersistenceService.get_file_tree",
+            AsyncMock(return_value=[{"path": "notes.md"}]),
+        ),
+    ):
+        call = list_workspace_files(
+            workspace_id="ws-away",
+            x_user_id="user-1",
+            path=".",
+            include_system=False,
+            pattern="**/*",
+            wait_for_sandbox=False,
+            auto_start=False,
+            backup_ok=backup_ok,
+        )
+        if backup_ok and has_backup:
+            result = await call
+        else:
+            with pytest.raises(HTTPException) as refused:
+                await call
+
+    manager.get_instance.return_value.get_session_for_workspace.assert_not_awaited()
+    if backup_ok and has_backup:
+        assert result["files"] == ["notes.md"]
+        assert (result["source"], result["unreachable"]) == ("database", code)
+    else:
+        assert refused.value.status_code == 503
+        assert refused.value.headers == {"X-Computer-Unreachable": code}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backup_ok", [True, False], ids=["shows-backup", "edits"])
+@pytest.mark.parametrize(
+    ("tunnel", "recorded"),
+    [
+        ("tun-1", None),
+        ("tun-1", "start_failed"),
+        ("tun-1", "folder_marked"),
+        (None, None),
+        (None, "auth_failed"),
+    ],
+    ids=["tunnel-up", "tunnel-up-failed-there", "tunnel-up-repair", "dialed-stopped", "dialed-repair"],
+)
+async def test_a_stopped_own_machine_not_judged_away_reads_as_stopped(backup_ok, tunnel, recorded):
+    """One held for a repair, stopped by a start that reached it, or stopped
+    with nothing to say it went away is answered from its backup as any
+    stopped workspace is, to every client; the read never dials or starts it."""
+    row = {**_mac_row("ws-held", tunnel=tunnel), "status": "stopped"}
+    computer = {
+        "computer_id": "comp-mac",
+        "kind": "ssh",
+        "status": "stopped",
+        "user_id": "user-1",
+        "start_failure": {"code": recorded, "message": "m"} if recorded else None,
+    }
+    manager = _away_machine_manager()
+    with (
+        patch(
+            "src.server.services.own_machine_status.computer_tunnel_down",
+            AsyncMock(return_value=False),
+        ),
+        patch(
+            "src.server.services.own_machine_status.get_computer",
+            AsyncMock(return_value=computer),
+        ),
+        patch(_DATA_FILES, new=AsyncMock(return_value=[])),
+        patch(
+            "src.server.app.workspace_files.crud.db_get_workspace",
+            AsyncMock(return_value=row),
+        ),
+        patch(
+            "src.server.app.workspace_files._shared.owner_work_dir",
+            return_value="/Users/me/langalpha/ws",
+        ),
+        patch("src.server.services.workspace_files.WorkspaceManager", manager),
+        patch(
+            "src.server.app.workspace_files.backup_reads.FilePersistenceService.get_file_tree",
+            AsyncMock(return_value=[{"path": "notes.md"}]),
+        ),
+    ):
+        result = await list_workspace_files(
+            workspace_id="ws-held",
+            x_user_id="user-1",
+            path=".",
+            include_system=False,
+            pattern="**/*",
+            wait_for_sandbox=False,
+            auto_start=False,
+            backup_ok=backup_ok,
+        )
+
+    manager.get_instance.return_value.get_session_for_workspace.assert_not_awaited()
+    assert result["files"] == ["notes.md"]
+    assert result["source"] == "database"
+    assert "unreachable" not in result
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("tunnel", ["tun-1", None], ids=["tunneled", "dialed"])
 async def test_a_client_that_has_not_said_it_shows_a_backup_gets_the_away_machine(tunnel):
     """An older client ignores the marks and edits what a read answers, and a

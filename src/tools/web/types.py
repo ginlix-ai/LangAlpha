@@ -118,6 +118,11 @@ class WebError:
 # The in-house crawler's native kind for its breaker on a single host.
 _HOST_CIRCUIT_OPEN = "host_circuit_open"
 
+# The native kind of a call the provider refused for the caller's own
+# arguments (a malformed URL, an invalid path pattern). The message then names
+# each argument at fault by the tool's own name, so the tool can quote it.
+BAD_ARGUMENTS = "bad_arguments"
+
 
 class WebToolError(Exception):
     """Exception wrapper for a call-level failure carrying a normalized WebError.

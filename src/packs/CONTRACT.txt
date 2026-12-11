@@ -6,7 +6,7 @@
 # `required` or `implement` member of a class or part already listed. src/packs/UPGRADING.md says what to do.
 
 [version]
-version: 1
+version: 2
 
 [src.packs: the pack contract]
 src.packs.Declared: namedtuple
@@ -30,7 +30,7 @@ src.packs.ServerPart.boot_checks: field tuple[Callable[[], None], ...] = ()
 src.packs.ServerPart.caller_values: field Callable[[], Mapping[str, CallerValue]] | None = None
 src.packs.ServerPart.chat_context: field Callable[[Any], ChatTurnContext | None] | None = None
 src.packs.ServerPart.chat_context_keys: field tuple[str, ...] = ()
-src.packs.ServerPart.command_outbox: field Callable[[], CommandOutboxTaker] | None = None
+src.packs.ServerPart.command_outbox: field Callable[[], Mapping[str, CommandOutboxTaker]] | None = None
 src.packs.ServerPart.comment_anchors: field Callable[[], Mapping[str, AnchorRenderer]] | None = None
 src.packs.ServerPart.connector_families: field Callable[[], tuple[ConnectorFamily, ...]] | None = None
 src.packs.ServerPart.credential_kinds: field Callable[[], Mapping[str, CredentialKind]] | None = None
@@ -83,7 +83,7 @@ harness.agent.parts.AgentPart.direct_tool_guards: field Callable[[DirectToolBuil
 harness.agent.parts.AgentPart.features: field Callable[[], Sequence[PlacedFeature]] | None = None
 harness.agent.parts.AgentPart.file_routes: field Callable[[RouteBuild], Sequence[Any]] | None = None
 harness.agent.parts.AgentPart.forwarded_artifacts: field Callable[[], Mapping[str, tuple[str, ...]]] | None = None
-harness.agent.parts.AgentPart.job_outbox: field JobOutbox | None = None
+harness.agent.parts.AgentPart.job_outbox: field Callable[[], Mapping[str, JobOutbox]] | None = None
 harness.agent.parts.AgentPart.main_middleware: field Callable[[ToolBuild], tuple[Any, ...]] | None = None
 harness.agent.parts.AgentPart.name: required field str
 harness.agent.parts.AgentPart.profile: field Callable[[], ProfilePart] | None = None
@@ -94,6 +94,7 @@ harness.agent.parts.AgentPart.prompt_vars: field Callable[[PromptBuild], Mapping
 harness.agent.parts.AgentPart.provenance_extractors: field Callable[[], Mapping[str, ProvenanceExtractor]] | None = None
 harness.agent.parts.AgentPart.row_writers: field Callable[[RowBuild], tuple[Any, ...]] | None = None
 harness.agent.parts.AgentPart.sandbox_env: field Callable[[], Mapping[str, str | None]] | None = None
+harness.agent.parts.AgentPart.sandbox_wheels: field Callable[[], Sequence[SandboxWheel]] | None = None
 harness.agent.parts.AgentPart.server_classes: field Callable[[], Mapping[str, Callable[[str | None], bool]]] | None = None
 harness.agent.parts.AgentPart.skills: field Callable[[], tuple[PlacedSkill, ...]] | None = None
 harness.agent.parts.AgentPart.subagents: field Callable[[], tuple[SubagentDefinition, ...]] | None = None
@@ -154,6 +155,11 @@ harness.agent.parts.RouteBuild.user_id: required field #2 str | None
 harness.agent.parts.RowBuild: dataclass frozen
 harness.agent.parts.RowBuild.feature_enabled: required field #1 FeatureEnabled
 harness.agent.parts.RowBuild.guidance: required field #2 str
+harness.agent.parts.SandboxWheel: dataclass frozen
+harness.agent.parts.SandboxWheel.linux_arm64: required field #4 WheelRelease
+harness.agent.parts.SandboxWheel.linux_x64: required field #3 WheelRelease
+harness.agent.parts.SandboxWheel.name: required field #1 str
+harness.agent.parts.SandboxWheel.version: required field #2 str
 harness.agent.parts.SkillBuild: dataclass frozen
 harness.agent.parts.SkillBuild.direct_tools: required field #1 tuple[Any, ...]
 harness.agent.parts.ToolBuild: dataclass frozen
@@ -186,6 +192,10 @@ harness.agent.parts.WebTools.crawl: required field #3 Callable[[Any], Sequence[A
 harness.agent.parts.WebTools.default_engine: required field #4 Callable[..., str]
 harness.agent.parts.WebTools.fetch: required field #2 Callable[[], Any]
 harness.agent.parts.WebTools.search: required field #1 Callable[..., Any]
+harness.agent.parts.WheelRelease: dataclass frozen
+harness.agent.parts.WheelRelease.sha256: required field #2 str
+harness.agent.parts.WheelRelease.size: field #3 int | None = None
+harness.agent.parts.WheelRelease.url: required field #1 str
 harness.agent.roles.AgentRole: alias Literal['analyst', 'chief_of_staff']
 harness.agent.subagents.definition.SubagentDefinition: dataclass
 harness.agent.subagents.definition.SubagentDefinition.brokerages: field #16 BrokerageAccess = 'on'
@@ -254,6 +264,20 @@ src.server.pack_api.commands: module
 src.server.pack_api.commands.CommandOutboxTaker: protocol
 src.server.pack_api.commands.CommandOutboxTaker.stage: implement method async def (self, outbox: Outbox, workspace_id: str | None) -> StagedOutbox | None
 src.server.pack_api.commands.OutboxStore: alias Callable[[Any], Awaitable[None]]
+src.server.pack_api.commands.StagedOutbox: protocol
+src.server.pack_api.commands.StagedOutbox.emit: implement method def (self) -> None
+src.server.pack_api.commands.StagedOutbox.entries: implement property Sequence[Any] | None
+src.server.pack_api.commands.StagedOutbox.label: implement property str
+src.server.pack_api.commands.StagedOutbox.prepare: implement method async def (self) -> OutboxStore | None
+src.server.pack_api.commands.StagedOutbox.report: implement property str | None
+src.server.pack_api.commands.StagedOutbox.unsaved_report: implement property str | None
+src.server.pack_api.commands.StagedReport: dataclass frozen
+src.server.pack_api.commands.StagedReport.emit: method def (self) -> None
+src.server.pack_api.commands.StagedReport.entries: class constant None = None
+src.server.pack_api.commands.StagedReport.label: field #2 str = ''
+src.server.pack_api.commands.StagedReport.prepare: method async def (self) -> None
+src.server.pack_api.commands.StagedReport.report: required field #1 str | None
+src.server.pack_api.commands.StagedReport.unsaved_report: class constant None = None
 src.server.pack_api.connectors: module
 src.server.pack_api.connectors.ApprovalScheme: protocol
 src.server.pack_api.connectors.ApprovalScheme.approval_map: implement method def (self, stored: object, level: Level) -> dict[str, bool]
@@ -645,17 +669,20 @@ harness.agent.parts.ProfilePart
 harness.agent.parts.PromptBuild
 harness.agent.parts.RouteBuild
 harness.agent.parts.RowBuild
+harness.agent.parts.SandboxWheel
 harness.agent.parts.SkillBuild
 harness.agent.parts.ToolBuild
 harness.agent.parts.ToolSet
 harness.agent.parts.TurnCalendar
 harness.agent.parts.WebTools
+harness.agent.parts.WheelRelease
 harness.agent.parts.absent
 harness.agent.parts.install
 harness.agent.parts.installed
 harness.agent.parts.merge_by_part
 harness.agent.parts.place_by_anchor
 harness.agent.parts.sandbox_env
+harness.agent.parts.sandbox_wheels
 harness.agent.parts.web_tools
 harness.agent.roles: module
 harness.agent.subagents.definition: module
@@ -872,6 +899,7 @@ harness.core.sandbox.browser_runtime.protocol.release_commands
 harness.core.sandbox.browser_runtime.protocol.state_file
 harness.core.sandbox.browser_runtime.protocol.toolset_seen
 harness.core.sandbox.browser_runtime.protocol.typed_address
+harness.core.sandbox.browser_runtime.protocol.valid_tab
 harness.core.sandbox.browser_runtime.protocol.write_record
 harness.core.sandbox.browser_runtime.protocol.write_state
 harness.core.sandbox.jobs.protocol: module

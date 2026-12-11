@@ -23,6 +23,7 @@ from chartkit.protocol import (
     CHART_VIEWS_ENV,
     SNAPSHOT_DIR_ENV,
 )
+from harness.core.sandbox.jobs.job_outbox import OUTBOX_FILE_ENV
 from harness.core.sandbox.jobs.protocol import OUTBOX_FILE
 from harness.core.sandbox.jobs.runner import JobContext, JobRef
 from tests.unit.harness.agent.job_fakes import outcome, tool_call
@@ -58,6 +59,7 @@ class TestJobEnv:
         assert env[_EARLIER[CHART_VIEWS_ENV]] == _VIEWS
         assert env["MCP_TRACE_FILE"] == "/root/.jobs/c1/trace"
         assert env[_EARLIER[CHART_FILE_ENV]] == f"/root/.jobs/c1/{OUTBOX_FILE}"
+        assert env[OUTBOX_FILE_ENV] == f"/root/.jobs/c1/{OUTBOX_FILE}"
         assert env[_EARLIER[SNAPSHOT_DIR_ENV]] == "/root/ws/.agents/threads/t1/charts"
         assert env[_EARLIER[WORKSPACE_CONFIG_ENV]] == "/root/ws/.mcp.json"
         assert not set(PREVIOUS_ENV_NAMES) & set(env)

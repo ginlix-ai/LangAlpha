@@ -211,7 +211,7 @@ class TestClaimingTheStart(_Base):
                 _binding(ws_id), from_status="stopped"
             )
 
-        machine_claim.assert_awaited_once_with(COMPUTER_ID, from_status="stopped")
+        machine_claim.assert_awaited_once_with(COMPUTER_ID, from_status="stopped", guard=None)
         assert claimed is row
         # The binding carries the claim the machine's row was given.
         assert claimed_binding.start_claim == "claim-1"
@@ -234,7 +234,7 @@ class TestClaimingTheStart(_Base):
                 _binding(ws_id), from_status="creating"
             )
 
-        machine_claim.assert_awaited_once_with(COMPUTER_ID, from_status="creating")
+        machine_claim.assert_awaited_once_with(COMPUTER_ID, from_status="creating", guard=None)
 
     @pytest.mark.asyncio
     async def test_a_lost_claim_reads_nothing_back(self):
@@ -252,6 +252,190 @@ class TestClaimingTheStart(_Base):
 
         assert claimed is None
         read_back.assert_not_awaited()
+
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "failure", [asyncio.CancelledError, RuntimeError], ids=["cancelled", "error"]
+    )
+    async def test_a_read_back_that_fails_releases_the_claim(self, failure):
+        """Nothing else can release the claim until this hands it back, so an
+        exit here would hold the row in 'starting' until the reaper."""
+        manager = self._manager()
+        manager._release_start = AsyncMock()
+        ws_id = str(uuid.uuid4())
+        _bind, claim, _read = _patch_statements(
+            computer_row={
+                **_computer(shadowed=[ws_id], status="starting"),
+                "start_claim_id": "claim-1",
+            },
+            workspace_row=None,
+        )
+        with claim, cm_patch("db_get_workspace", AsyncMock(side_effect=failure())):
+            with pytest.raises(failure):
+                await manager._claim_machine_for_start(
+                    _binding(ws_id), from_status="stopped"
+                )
+
+        manager._release_start.assert_awaited_once()
+        assert manager._release_start.await_args.args == (COMPUTER_ID, "claim-1")
+
+    @pytest.mark.asyncio
+    async def test_a_claim_with_no_project_left_is_released(self):
+        manager = self._manager()
+        manager._release_start = AsyncMock()
+        ws_id = str(uuid.uuid4())
+        _bind, claim, read = _patch_statements(
+            computer_row={
+                **_computer(shadowed=[ws_id], status="starting"),
+                "start_claim_id": "claim-1",
+            },
+            workspace_row=None,
+        )
+        with claim, read:
+            claimed = await manager._claim_machine_for_start(
+                _binding(ws_id), from_status="stopped"
+            )
+
+        assert claimed is None
+        manager._release_start.assert_awaited_once_with(COMPUTER_ID, "claim-1")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("read", ["gone", "error"])
+    async def test_a_cancel_during_the_release_lands_it_and_stays_a_cancel(
+        self, read
+    ):
+        """The release keeps running under the shield, and the caller's cancel
+        reaches it as a cancel, never as the read's error."""
+        manager = self._manager()
+        started, gate = asyncio.Event(), asyncio.Event()
+        landed: list[tuple] = []
+
+        async def release(*args, **_kwargs):
+            started.set()
+            await gate.wait()
+            landed.append(args)
+
+        manager._release_start = release
+        ws_id = str(uuid.uuid4())
+        _bind, claim, read_back = _patch_statements(
+            computer_row={
+                **_computer(shadowed=[ws_id], status="starting"),
+                "start_claim_id": "claim-1",
+            },
+            workspace_row=None,
+        )
+        if read == "error":
+            read_back = cm_patch(
+                "db_get_workspace", AsyncMock(side_effect=RuntimeError("read"))
+            )
+        with claim, read_back:
+            task = asyncio.create_task(
+                manager._claim_machine_for_start(_binding(ws_id), from_status="stopped")
+            )
+            checkpoint = asyncio.create_task(started.wait())
+            try:
+                done, _ = await asyncio.wait(
+                    {task, checkpoint}, timeout=1, return_when=asyncio.FIRST_COMPLETED
+                )
+                if checkpoint not in done:
+                    # The claim ended without its release; show how.
+                    assert task in done, "neither the release nor the claim finished"
+                    pytest.fail(f"returned without releasing: {task.result()!r}")
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            finally:
+                gate.set()
+                checkpoint.cancel()
+                task.cancel()
+                await asyncio.gather(task, checkpoint, return_exceptions=True)
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+        assert landed == [(COMPUTER_ID, "claim-1")]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("read", ["gone", "error"])
+    async def test_a_release_stuck_on_a_row_lock_is_waited_on_only_so_long(
+        self, read
+    ):
+        """The caller holds the machine lock, so a release stuck behind a row
+        lock must not hold it past the bound; the release still lands."""
+        manager = self._manager()
+        gate, released = asyncio.Event(), asyncio.Event()
+        landed: list[tuple] = []
+
+        async def release(*args, **_kwargs):
+            await gate.wait()
+            landed.append(args)
+            released.set()
+
+        manager._release_start = release
+        ws_id = str(uuid.uuid4())
+        _bind, claim, read_back = _patch_statements(
+            computer_row={
+                **_computer(shadowed=[ws_id], status="starting"),
+                "start_claim_id": "claim-1",
+            },
+            workspace_row=None,
+        )
+        if read == "error":
+            read_back = cm_patch(
+                "db_get_workspace", AsyncMock(side_effect=RuntimeError("read"))
+            )
+        with claim, read_back, patch(f"{_MACHINES}._CLAIM_SETTLE_S", 0.05):
+            task = asyncio.create_task(
+                manager._claim_machine_for_start(_binding(ws_id), from_status="stopped")
+            )
+            try:
+                done, _ = await asyncio.wait({task}, timeout=1)
+                assert task in done
+                if read == "error":
+                    with pytest.raises(RuntimeError, match="read"):
+                        task.result()
+                else:
+                    assert task.result() is None
+            finally:
+                # Whatever failed above, the shielded release must not stay
+                # parked on the gate past the test.
+                gate.set()
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            await asyncio.wait_for(released.wait(), timeout=1)
+
+        assert landed == [(COMPUTER_ID, "claim-1")]
+
+
+class TestSettleClaim:
+    @pytest.mark.asyncio
+    async def test_a_write_that_lands_as_the_bound_expires_returns_its_result(self):
+        """With no time to wait, the write still lands before the caller
+        resumes; the caller gets its result, never a TimeoutError that would
+        replace the error it is about to re-raise."""
+        from src.server.services.computer_manager._machines import settle_claim
+
+        async def write():
+            return "released"
+
+        assert await settle_claim(write(), what="release", timeout=0) == "released"
+
+    @pytest.mark.asyncio
+    async def test_a_write_still_pending_at_the_bound_gives_none_and_lands_later(self):
+        from src.server.services.computer_manager._machines import settle_claim
+
+        gate, landed = asyncio.Event(), asyncio.Event()
+
+        async def write():
+            await gate.wait()
+            landed.set()
+            return "released"
+
+        try:
+            assert await settle_claim(write(), what="release", timeout=0.01) is None
+        finally:
+            gate.set()
+        await asyncio.wait_for(landed.wait(), timeout=1)
 
 
 class TestStoppingAMachineWithWorkOnIt(_Base):
@@ -671,16 +855,125 @@ class TestStartHeartbeatSpansTheRestart(_Base):
         assert isinstance(manager._release_start.await_args.kwargs["failure"], TimeoutError)
 
 
+def _correction_heartbeat(held):
+    """The exclusive stop heartbeat a correction takes, answering ``held``."""
+    entered: list[dict] = []
+
+    @asynccontextmanager
+    async def _heartbeat(computer_id, **kwargs):
+        entered.append({"computer_id": computer_id, **kwargs})
+        yield held
+
+    return patch(f"{_LIFECYCLE}.computer_stop_heartbeat", _heartbeat), entered
+
+
 class TestStopOwnershipFence(_Base):
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "held,age_s,reconciles",
+        [
+            (False, "past", False),
+            (True, "past", True),
+            (True, 10, True),
+            (None, "past", True),
+            (None, 10, False),
+            (None, 600, False),
+        ],
+        ids=[
+            "held-elsewhere",
+            "acquired",
+            "acquired-recent",
+            "redis-down",
+            "redis-down-recent",
+            "redis-down-mid-backup",
+        ],
+    )
+    async def test_a_correction_holds_the_row_as_its_live_stopper(
+        self, held, age_s, reconciles
+    ):
+        """A peer that saw no heartbeat may already be correcting: past its
+        hold it revokes every token keyed by the computer, so a second
+        correction beside it would revoke what a newer start minted. Whoever
+        holds the heartbeat corrects; Redis down leaves it to the stamp fence
+        and the claim's age, since the read that saw no heartbeat may have come
+        just before a real stopper set its own."""
+        from datetime import timedelta
+
+        from src.server.services.computer_manager import _lifecycle
+
+        if age_s == "past":
+            age_s = _lifecycle._STOPPING_CLAIM_LIVE_S + 1
+        manager = self._manager()
+        manager._reconcile_provider_stop = AsyncMock()
+        computer = _computer(shadowed=[], status="stopping")
+        computer["updated_at"] = datetime.now(timezone.utc) - timedelta(seconds=age_s)
+        heartbeat, entered = _correction_heartbeat(held)
+        with (
+            heartbeat,
+            patch(
+                f"{_LIFECYCLE}.computer_stop_heartbeat_present",
+                AsyncMock(return_value=False),
+            ),
+            patch(f"{_LIFECYCLE}.get_computer", AsyncMock(return_value=computer)),
+        ):
+            await manager._correct_stuck_stopping(_binding("ws-1"))
+
+        assert entered == [
+            {"computer_id": COMPUTER_ID, "max_hold_s": ANY, "exclusive": True}
+        ]
+        if reconciles:
+            manager._reconcile_provider_stop.assert_awaited_once()
+        else:
+            manager._reconcile_provider_stop.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_correction_ends_inside_its_heartbeats_hold(self):
+        """Past the hold the heartbeat lapses and a peer may correct and a
+        start mint tokens, so a correction still running then must already
+        have been stopped rather than go on to revoke them."""
+        from datetime import timedelta
+
+        manager = self._manager()
+        reached: list[str] = []
+
+        async def wedged(*_args, **_kwargs):
+            await asyncio.sleep(3600)
+            reached.append("revoked")
+
+        manager._reconcile_provider_stop = wedged
+        computer = _computer(shadowed=[], status="stopping")
+        computer["updated_at"] = datetime.now(timezone.utc) - timedelta(seconds=600)
+        heartbeat, entered = _correction_heartbeat(True)
+        with (
+            heartbeat,
+            patch(f"{_LIFECYCLE}._STOP_DEADLINE_S", 0.05),
+            patch(
+                f"{_LIFECYCLE}.computer_stop_heartbeat_present",
+                AsyncMock(return_value=False),
+            ),
+            patch(f"{_LIFECYCLE}.get_computer", AsyncMock(return_value=computer)),
+        ):
+            await asyncio.wait_for(
+                manager._correct_stuck_stopping(_binding("ws-1")), timeout=2
+            )
+
+        assert reached == []
+        assert entered[0]["max_hold_s"] > 0.05
+
     @pytest.mark.asyncio
     async def test_a_live_heartbeat_prevents_stopping_recovery(self):
         manager = self._manager()
         manager._settle_machine_stop = AsyncMock()
         manager._detached_runtime = MagicMock()
+        computer = _computer(shadowed=[], status="stopping")
+        computer["updated_at"] = datetime.now(timezone.utc)
 
-        with patch(
-            f"{_LIFECYCLE}.computer_stop_heartbeat_present",
-            AsyncMock(return_value=True),
+        with (
+            patch(
+                f"{_LIFECYCLE}.computer_stop_heartbeat_present",
+                AsyncMock(return_value=True),
+            ),
+            patch(f"{_LIFECYCLE}.get_computer", AsyncMock(return_value=computer)),
         ):
             await manager._correct_stuck_stopping(_binding("ws-1"))
 
@@ -688,17 +981,32 @@ class TestStopOwnershipFence(_Base):
         manager._settle_machine_stop.assert_not_awaited()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("age,reconciles", [(10, False), (181, True)])
+    @pytest.mark.parametrize(
+        "age,reconciles",
+        [(10, False), (181, False), ("lifetime", False), ("past", True)],
+    )
     async def test_redisless_recovery_uses_the_durable_claim_age(
         self, age, reconciles
     ):
+        """With Redis down a stop's claim is all there is to go on, and a stop
+        holds its row for its whole deadline and grace, a backup included: one
+        minutes into its backup is still live, and only one past that bound is
+        taken for abandoned."""
         from datetime import datetime, timedelta, timezone
 
+        from src.server.services.computer_manager import _lifecycle
+
+        age = {
+            "lifetime": _lifecycle._STOP_HEARTBEAT_MAX_S,
+            "past": _lifecycle._STOPPING_CLAIM_LIVE_S + 1,
+        }.get(age, age)
         manager = self._manager()
         manager._reconcile_provider_stop = AsyncMock()
         computer = _computer(shadowed=[], status="stopping")
         computer["updated_at"] = datetime.now(timezone.utc) - timedelta(seconds=age)
+        heartbeat, _entered = _correction_heartbeat(None)
         with (
+            heartbeat,
             patch(
                 f"{_LIFECYCLE}.computer_stop_heartbeat_present",
                 AsyncMock(return_value=None),
@@ -739,12 +1047,83 @@ class TestStopOwnershipFence(_Base):
         if settles:
             await manager._reconcile_provider_stop(_binding("ws-1"))
             manager._settle_machine_stop.assert_awaited_once_with(
-                COMPUTER_ID, "stopped"
+                COMPUTER_ID, "stopped", observed=None
             )
         else:
             with pytest.raises(RuntimeError, match="transient state"):
                 await manager._reconcile_provider_stop(_binding("ws-1"))
             manager._settle_machine_stop.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("state", ["stopped", "running"])
+    @pytest.mark.parametrize("peer", [True, False], ids=["newer-stop", "alone"])
+    async def test_a_correction_never_settles_a_newer_stop_on_the_same_sandbox(
+        self, state, peer
+    ):
+        """A peer corrects the abandoned stop, the machine runs again on the
+        same sandbox and a new stop claims it, all while this correction holds
+        its probe. The new stop is not this correction's to settle or revoke."""
+        from datetime import timedelta
+
+        manager = self._manager()
+        manager._revoke_computer_tokens = AsyncMock()
+        manager._revoke_livefs = AsyncMock()
+        observed_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+        row = _computer(shadowed=[], status="stopping")
+        row["updated_at"] = observed_at
+        writes = []
+
+        async def _status(computer_id, status, *, expected=None, **fence):
+            # The statement's guard: the expected status and, when given, a
+            # stamp no later than the fence.
+            if row["status"] not in ([expected] if isinstance(expected, str) else expected):
+                return None
+            before = fence.get("updated_before")
+            if before is not None and row["updated_at"] > before:
+                return None
+            writes.append(status)
+            row.update(status=status, updated_at=datetime.now(timezone.utc))
+            return dict(row)
+
+        async def _probe():
+            if peer:
+                # The peer's correction, a start, and a new stop's claim.
+                row.update(status="stopping", updated_at=datetime.now(timezone.utc))
+            return RuntimeState(state)
+
+        @asynccontextmanager
+        async def _runtime(*_args, **_kwargs):
+            yield SimpleNamespace(get_state=_probe)
+
+        manager._detached_runtime = _runtime
+        heartbeat, _entered = _correction_heartbeat(True)
+        with (
+            heartbeat,
+            patch(
+                f"{_LIFECYCLE}.computer_stop_heartbeat_present",
+                AsyncMock(return_value=False),
+            ),
+            patch(f"{_LIFECYCLE}.get_computer", AsyncMock(side_effect=lambda _: dict(row))),
+            patch(f"{_MACHINES}.update_computer_status", _status),
+            patch(f"{_LIFECYCLE}.update_computer_activity", AsyncMock()) as activity,
+        ):
+            await manager._correct_stuck_stopping(_binding("ws-1"))
+
+        if peer:
+            assert row["status"] == "stopping"
+            assert writes == []
+            manager._revoke_computer_tokens.assert_not_awaited()
+            manager._revoke_livefs.assert_not_awaited()
+            activity.assert_not_awaited()
+        elif state == "stopped":
+            # Revoked between the hold and the settle, while it read 'stopping'.
+            assert writes == ["stopping", "stopped"]
+            manager._revoke_computer_tokens.assert_awaited_once()
+            manager._revoke_livefs.assert_awaited_once()
+        else:
+            assert writes == ["running"]
+            manager._revoke_computer_tokens.assert_not_awaited()
+            activity.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_lost_postgres_fence_aborts_the_provider_stop(self):
@@ -857,7 +1236,9 @@ class TestStopOnAMachineItsOwnerBrought(_Base):
 
         assert await manager._reconcile_provider_stop(_ssh_binding()) is True
 
-        manager._settle_machine_stop.assert_awaited_once_with(COMPUTER_ID, "stopped")
+        manager._settle_machine_stop.assert_awaited_once_with(
+            COMPUTER_ID, "stopped", observed=None
+        )
         manager._retire_session.assert_awaited_once()
         assert manager._retire_session.await_args.args[:2] == (COMPUTER_ID, session)
 
@@ -872,7 +1253,9 @@ class TestStopOnAMachineItsOwnerBrought(_Base):
         with patch(f"{_LIFECYCLE}.update_computer_activity", AsyncMock()):
             assert await manager._reconcile_provider_stop(_ssh_binding()) is False
 
-        manager._settle_machine_stop.assert_awaited_once_with(COMPUTER_ID, "running")
+        manager._settle_machine_stop.assert_awaited_once_with(
+            COMPUTER_ID, "running", observed=None
+        )
 
     @pytest.mark.asyncio
     async def test_a_failure_that_is_not_the_machines_absence_is_not_swallowed(self):
@@ -898,7 +1281,9 @@ class TestStopOnAMachineItsOwnerBrought(_Base):
 
         assert result == {"status": "stopped"}
         manager._backup_machine_files_to_db.assert_not_awaited()
-        manager._settle_machine_stop.assert_awaited_once_with(COMPUTER_ID, "stopped")
+        manager._settle_machine_stop.assert_awaited_once_with(
+            COMPUTER_ID, "stopped", observed=None
+        )
 
     @pytest.mark.asyncio
     async def test_a_recreatable_kind_keeps_reading_state_through_a_detached_runtime(
@@ -920,7 +1305,9 @@ class TestStopOnAMachineItsOwnerBrought(_Base):
         assert await manager._reconcile_provider_stop(_binding("ws-1")) is False
 
         manager._owner_machine_state.assert_not_awaited()
-        manager._settle_machine_stop.assert_awaited_once_with(COMPUTER_ID, "stopped")
+        manager._settle_machine_stop.assert_awaited_once_with(
+            COMPUTER_ID, "stopped", observed=None
+        )
 
 
 class TestStopMirrorsEveryProjectOnTheMachine(_Base):

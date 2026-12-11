@@ -14,7 +14,7 @@ import type { Computer } from '@/types/api';
 
 import { ComputerBadge } from '../ComputerBadge';
 import { ComputerStatusIndicator } from '../computerStatusUi';
-import { PREPARING_UI, computerStatusUi, isComputerPreparing } from '../../utils/computerStatus';
+import { computerStatusUi, isComputerPreparing } from '../../utils/computerStatus';
 import { DiskPercent } from './DiskPercent';
 
 interface ComputerChipProps extends Omit<ComponentPropsWithRef<'button'>, 'children'> {
@@ -26,7 +26,7 @@ export function ComputerChip({ computer, isThisMac, ...button }: ComputerChipPro
   const { t } = useTranslation();
   const preparing = isComputerPreparing(computer);
   const running = computer.status === 'running' && !preparing;
-  const stateUi = preparing ? PREPARING_UI : computerStatusUi(computer.status);
+  const stateUi = computerStatusUi(computer);
 
   return (
     <button
@@ -35,7 +35,7 @@ export function ComputerChip({ computer, isThisMac, ...button }: ComputerChipPro
       {...button}
     >
       {/* The glyph names the state for a screen reader; the word after is for the eye. */}
-      <ComputerStatusIndicator status={computer.status} preparing={preparing} glyphSize={10} glyphOnly className="shrink-0" />
+      <ComputerStatusIndicator computer={computer} glyphSize={10} glyphOnly className="shrink-0" />
       <span className="min-w-0 truncate">{computer.name}</span>
       {/* A phone's line is shared with sort: the name is what says which
           machine, so the badge gives way there rather than the name. */}

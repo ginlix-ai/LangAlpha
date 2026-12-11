@@ -56,7 +56,8 @@ from src.server.models.computer import ComputerStatus
 from src.server.services.account import ACCOUNT_SUSPENDED
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.services.persistence.ship import StoreUnreachable, ship_via_store
-from src.server.services.persistence.transfer import TransferRuntimeError, transfer_mode
+from src.server.services.persistence.runtime_call import TransferRuntimeError
+from src.server.services.persistence.transfer import transfer_mode
 from src.server.services.policy import OWN_MACHINES, POLICY_DENIED
 from src.tools.messaging.tools import ATTACH_MAX_BYTES, SEND_MAX_BYTES
 from src.tools.secretary.utils import spoken_computer_name

@@ -612,6 +612,7 @@ class _RawServer:
         await self.server.wait_closed()
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket  # a loopback listener, nothing beyond it
 @pytest.mark.asyncio
 async def test_on_the_bytes_sent_each_identity_header_is_there_once(env, client, warehouse):

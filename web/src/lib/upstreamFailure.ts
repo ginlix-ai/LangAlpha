@@ -1,6 +1,6 @@
 import type { ClaudeCodePlanLimit, PlanRefusal } from '@/api/model';
 import type { StructuredError } from '@/utils/rateLimitError';
-import { isPlanTime, isPlanWindow, planRefusalText, planTime, type PlanClock } from '@/lib/claudeCodePlan';
+import { isPlanTime, isPlanWindow, planRefusalText, planTime, refusalSettled, resetPassed, type PlanClock } from '@/lib/claudeCodePlan';
 
 /** The i18n key for each hint the server puts under an upstream failure
  *  (``_upstream_hints`` in ``stream_errors.py``). A hint not listed here is
@@ -93,22 +93,31 @@ export const isReportable = (err: StructuredError): boolean =>
 
 /**
  * A plan stop's headline and sentence, the reset in the reader's zone and
- * language. A subscription's sentence says as much as the provider did: the
- * window and the reset, the reset alone, or neither. Its window names are
- * this card's own, since Claude's name the Claude plan in Chinese.
+ * language, and whether that reset has come (`settled`): the card stays in
+ * the thread after it, so it then folds to a line saying when it reset. A
+ * subscription's sentence says as much as the provider did: the window and
+ * the reset, the reset alone, or neither. Its window names are this card's
+ * own, since Claude's name the Claude plan in Chinese.
  */
-export function planStopCopy(t: Translate, stop: PlanStop, clock: PlanClock): { title: string; text: string } {
+export function planStopCopy(t: Translate, stop: PlanStop, clock: PlanClock): { title: string; text: string; settled: boolean } {
   if (stop.kind === 'claude') {
-    return { title: t('claudeCodePlan.limitTitle'), text: planRefusalText(t, stop.refusal, clock) };
+    const { refusal } = stop;
+    return {
+      title: t('claudeCodePlan.limitTitle'),
+      text: planRefusalText(t, refusal, clock),
+      settled: refusalSettled(refusal, clock),
+    };
   }
   const { plan, window, until } = stop.limit;
   const title = t('chat.planLimitTitle', { plan });
-  if (!until) return { title, text: t('chat.planLimitUnknown', { plan }) };
+  if (!until) return { title, text: t('chat.planLimitUnknown', { plan }), settled: false };
   const time = planTime(until, clock);
+  const settled = resetPassed(until, clock);
+  const past = settled ? 'Past' : '';
   const text = window
-    ? t('chat.planLimitWindowReset', { plan, window: t(`chat.planLimitWindow.${window}`), time })
-    : t('chat.planLimitReset', { plan, time });
-  return { title, text };
+    ? t(`chat.planLimitWindowReset${past}`, { plan, window: t(`chat.planLimitWindow.${window}`), time })
+    : t(`chat.planLimitReset${past}`, { plan, time });
+  return { title, text, settled };
 }
 
 export interface UpstreamFailureCopy {

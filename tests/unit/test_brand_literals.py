@@ -39,14 +39,15 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
         ("LangAlpha", "You are LangAlpha Agent, created by Ginlix AI."),
         "the default name and first sentence themselves",
     ),
-    "src/data_client/ginlix_data/cn_source.py": (("LangAlpha Data served",), _DATA_SERVICE),
-    "src/data_client/ginlix_data/mcp_client.py": (
+    "src/data_client/langalpha_data/cn_source.py": (("LangAlpha Data served",), _DATA_SERVICE),
+    "src/data_client/langalpha_data/mcp_client.py": (
         (
             "LangAlpha Data client not initialized",
             "LangAlpha Data client not configured",
             *[_NOT_CONFIGURED.format("Options")] * 3,
             _NOT_CONFIGURED.format("Short"),
             "LangAlpha Data error (",
+            "LangAlpha Data fetch failed for %s",
         ),
         _DATA_SERVICE,
     ),
@@ -59,11 +60,80 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
         _DATA_SERVICE,
     ),
     "plugins/langalpha_market_data/options_mcp_server.py": (
-        ("LangAlpha Data request failed", *[_NOT_CONFIGURED.format("Options")] * 3),
+        (
+            "LangAlpha Data request failed",
+            *[_NOT_CONFIGURED.format("Options")] * 3,
+            "Contract error envelope from a LangAlpha Data client error dict.",
+        ),
         _DATA_SERVICE,
     ),
     "plugins/langalpha_market_data/price_data_mcp_server.py": (
-        (_NOT_CONFIGURED.format("Short"), "LangAlpha Data request failed"),
+        (
+            _NOT_CONFIGURED.format("Short"),
+            "LangAlpha Data request failed",
+            "Fetch stock OHLCV: LangAlpha Data (CN daily, then US) → FMP fallback (global).",
+            "Bars from LangAlpha Data's US tier, else FMP, in the shape of ``_fetch_stock_bars``.",
+            "LangAlpha Data refused the credential for %s: %s",
+            "LangAlpha Data CN daily unavailable for %s: %s",
+            "LangAlpha Data CN daily failed for %s",
+        ),
+        _DATA_SERVICE,
+    ),
+    "plugins/langalpha_market_data/fundamentals_mcp_server.py": (
+        (
+            "CN fundamentals (vendor: Tushare) served by LangAlpha Data, for CN symbols.",
+            "and a configured LangAlpha Data, envelope a tushare hit with",
+            "LangAlpha Data %s unavailable for %s: %s",
+            "LangAlpha Data %s failed for %s",
+        ),
+        _DATA_SERVICE,
+    ),
+    "src/data_client/langalpha_data/data_source.py": (
+        (
+            "LangAlpha Data requires from/to — supply sensible defaults.",
+            "Normalize a LangAlpha Data bar to the standard OHLCV shape.",
+            "Normalize a LangAlpha Data snapshot to the unified snapshot shape.",
+        ),
+        _DATA_SERVICE,
+    ),
+    "src/data_client/langalpha_data/market_intel_source.py": (
+        ("A LangAlpha Data movers row as a :class:`MoverRow`.",),
+        _DATA_SERVICE,
+    ),
+    "src/data_client/langalpha_data/sec_filings.py": (
+        (
+            "Warns once per skew when LangAlpha Data holds what under another engine or edgartools version than this process,",
+            "LangAlpha Data holds %s under %s, not %s: its engine differs from this process's, so these reads miss and are computed here",
+        ),
+        _DATA_SERVICE,
+    ),
+    "src/data_client/langalpha_data/v2_routes.py": (
+        ("LangAlpha Data returned a non-JSON response (",),
+        _DATA_SERVICE,
+    ),
+    "src/tools/market_data/company.py": (
+        ("session (LangAlpha Data's US rows) is labeled, and only when that session",),
+        _DATA_SERVICE,
+    ),
+    "src/tools/sec/edgar.py": (
+        (
+            "store(), and LangAlpha Data's parsed filings behind it when LangAlpha Data is configured. cik names the filer of the",
+            "store(), and LangAlpha Data's parsed filings behind it when LangAlpha Data is configured. cik names the filer of the",
+            "filings read through it, which LangAlpha Data's parsed reads take.",
+            "The company with its fiscal labels and filing calendar, all asked of LangAlpha Data at once. Labels and a",
+            "company facts (LangAlpha Data's, else EDGAR's).",
+        ),
+        _DATA_SERVICE,
+    ),
+    "src/tools/sec/indexed.py": (
+        (
+            "LangAlpha Data was found unreachable earlier in this call.",
+            "One tool call: after a read finds LangAlpha Data unreachable, the reads after it inside the scope skip it.",
+            "fn over LangAlpha Data, or None when it is not configured, is unreachable in this call, does not have it, answers",
+            "The filer's fiscal labels, when LangAlpha Data computed them with this process's engine.",
+            "The filer's fiscal labels, computed here from LangAlpha Data's company facts.",
+            "sec_filing: could not read %s from LangAlpha Data",
+        ),
         _DATA_SERVICE,
     ),
     "src/harness/core/sandbox/browser_runtime/desktop_host.py": (

@@ -57,6 +57,9 @@ RUN extras=""; \
     if [ "$INSTALL_OBSERVABILITY" = "true" ]; then extras="$extras --extra observability"; fi; \
     if [ "$INSTALL_CLAUDE_CODE" = "true" ]; then extras="$extras --extra claude-code"; fi; \
     uv sync --frozen --no-dev $extras
+# Every later `uv run` syncs the project first; without this it adds the dev
+# group back, and with it the Claude Code SDK the build argument above left out.
+ENV UV_NO_DEV=1
 
 # Install browsers for Scrapling crawling (--with-deps pulls OS libraries)
 # patchright: Chromium for DynamicFetcher (Tier 2)

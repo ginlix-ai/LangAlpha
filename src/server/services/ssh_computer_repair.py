@@ -24,6 +24,7 @@ from src.server.database.computer import get_computers_for_user
 from src.server.database.ssh_tunnels import get_user_tunnel, renew_tunnel
 from src.server.models.computer import (
     CLAIMABLE_FOR_START,
+    ComputerStatus,
     ROOT_DIR_MAX,
     ComputerSSHPinnedTarget,
     normal_root_dir,
@@ -514,20 +515,32 @@ def require_ssh(computer: Dict[str, Any]) -> None:
         )
 
 
+# A machine of the user's own has no stop to ask for: its status follows its
+# connection. So a repair takes it up as well, running or errored, and the
+# manager stops it under the computer's decision lock before changing it.
+_UP_FOR_REPAIR = (ComputerStatus.RUNNING, ComputerStatus.ERROR)
+
+#: Why a repair of a machine that is up waits: the stop it needs first is
+#: refused while work runs there.
+WORK_RUNNING = "This computer has work running. Try again once it ends."
+
+
 def check_repairable(computer: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Refuse a repair of a computer that is not an ssh one, not down, or mid
-    spec change. ValueError when it is gone, which the routes answer 404."""
+    """Refuse a repair of a computer that is not an ssh one, mid start or
+    stop, being retired, or mid spec change. ValueError when it is gone,
+    which the routes answer 404."""
     if computer is None or computer.get("status") == "deleted":
         raise ValueError("Computer not found")
     require_ssh(computer)
     running = spec_change_from_row(computer)
     if running is not None and running.state == "in_progress":
         raise ComputerRepairRefused("spec_in_progress", SPEC_CHANGE_IN_PROGRESS)
-    if (
-        computer.get("status") not in CLAIMABLE_FOR_START
-        or (computer.get("config") or {}).get("retire_when_empty")
-    ):
+    if (computer.get("config") or {}).get("retire_when_empty"):
+        raise ComputerRepairRefused("not_stopped", "This computer is being removed.")
+    status = computer.get("status")
+    if status not in CLAIMABLE_FOR_START and status not in _UP_FOR_REPAIR:
         raise ComputerRepairRefused(
-            "not_stopped", "Stop the computer before you repair it."
+            "not_stopped",
+            "This computer is starting or stopping. Try again in a moment.",
         )
     return computer

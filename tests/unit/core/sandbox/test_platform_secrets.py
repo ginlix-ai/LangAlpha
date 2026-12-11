@@ -464,7 +464,7 @@ def test_hosted_daytona_env_excludes_plaintext_and_mounts_secret(monkeypatch):
         ("GITHUB_TOKEN", True),
         ("DB_PASSWORD", True),
         ("LANGALPHA_DATA_URL", False),
-        ("GINLIX_TOKEN_FILE", False),
+        ("LANGALPHA_DATA_TOKEN_FILE", False),
         ("MAX_TOKENS", False),
         ("PUBLIC_KEY_PATH", False),
     ],

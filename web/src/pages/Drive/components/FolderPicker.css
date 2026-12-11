@@ -23,3 +23,18 @@
 .folder-picker-row.is-picked { background-color: var(--color-bg-hover); font-weight: 500; }
 .folder-picker-here { margin-left: auto; font-size: 0.6875rem; color: var(--color-text-tertiary); }
 .folder-picker-note { padding: 6px 8px; font-size: 0.75rem; color: var(--color-text-tertiary); }
+/* The move and copy dialog's space choice, above the picker and as wide. */
+.drive-place-space {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  color: var(--color-text-primary);
+}
+.drive-place-space:hover,
+.drive-place-space[data-state='open'] { background-color: var(--color-bg-hover); }

@@ -1,19 +1,21 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ExternalLink, Hand, RotateCw, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Loader } from '@/components/ui/loader';
+import { toast } from '@/components/ui/use-toast';
 import type { Computer } from '@/types/api';
 import type { BrowserNavigation } from '../../utils/api/sandbox';
 import { BrowserAddressField } from './BrowserAddressField';
 import { showAddress } from './browserAddress';
 import { BrowserMoreMenu } from './BrowserMoreMenu';
+import { BrowserTabStrip } from './BrowserTabStrip';
 import { canVisit, isBlankPage, isTransient } from './browserPhase';
 import { toastBrowserCloseRefusal, toastBrowserRefusal, visitFor } from './browserRefusal';
 import type { BrowserViewSession } from './browserStream';
 import { useBrowserViewState } from './useBrowserView';
 
-type Step = Exclude<BrowserNavigation['action'], 'open'>;
+type Step = Extract<BrowserNavigation, { action: 'back' | 'forward' | 'reload' }>['action'];
 
 const STEPS: readonly { action: Step; labelKey: string; label: string; Icon: LucideIcon }[] = [
   { action: 'back', labelKey: 'filePanel:browser.back', label: 'Back', Icon: ArrowLeft },
@@ -36,7 +38,16 @@ export function BrowserCrumbs({
   computer: Computer | null;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const { phase, pageUrl, control, native } = useBrowserViewState(view);
+  const { phase, pageUrl, control, native, tabs, pending, closedForRoom } = useBrowserViewState(view);
+  // The computer closes the tabs shown least lately once too many are open;
+  // the count only rises while one browser stays open, so a rise is news.
+  const closedBefore = useRef(closedForRoom);
+  useEffect(() => {
+    const before = closedBefore.current;
+    closedBefore.current = closedForRoom;
+    if (before === null || closedForRoom === null || closedForRoom <= before) return;
+    toast({ title: t('filePanel:browser.closedForRoom', { count: closedForRoom - before }) });
+  }, [closedForRoom, t]);
   const working = isTransient(phase);
   const holding = control === 'held';
   const [stepping, setStepping] = useState(false);
@@ -48,6 +59,10 @@ export function BrowserCrumbs({
     const refusal = await view.navigate(navigation);
     if (refusal !== null) toastBrowserRefusal(t, refusal);
     return refusal === null;
+  };
+  const onTab = async (navigation: Extract<BrowserNavigation, { action: 'show_tab' | 'close_tab' }>) => {
+    const refusal = await view.actOnTab(navigation);
+    if (refusal !== null) toastBrowserRefusal(t, refusal);
   };
   const close = async () => {
     const refusal = await view.closeBrowser();
@@ -65,6 +80,7 @@ export function BrowserCrumbs({
   const outside = !!address && !address.local;
   const openOutside = t('filePanel:browser.openOutside', 'Open in your browser');
   return (
+    <>
     <div className="file-panel-crumbs">
       {STEPS.map(({ action, labelKey, label, Icon }) => (
         <button
@@ -96,7 +112,9 @@ export function BrowserCrumbs({
           disabled={control === 'taking'}
           onClick={() => (holding ? view.releaseControl() : view.takeControl())}
         >
-          {!holding && <Hand className="h-3 w-3" aria-hidden="true" />}
+          {control === 'taking'
+            ? <Loader size={12} className="text-current" />
+            : !holding && <Hand className="h-3 w-3" aria-hidden="true" />}
           {t(holding ? 'filePanel:browser.releaseControl' : 'filePanel:browser.takeControl')}
         </Button>
       )}
@@ -122,5 +140,15 @@ export function BrowserCrumbs({
         onClose={phase === 'live' || phase === 'reconnecting' ? () => void close() : null}
       />
     </div>
+    {phase === 'live' && !native && (
+      <BrowserTabStrip
+        tabs={tabs}
+        pending={pending}
+        held={holding}
+        onShow={(tab) => void onTab({ action: 'show_tab', tab })}
+        onClose={(tab) => void onTab({ action: 'close_tab', tab })}
+      />
+    )}
+    </>
   );
 }

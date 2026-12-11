@@ -5,6 +5,7 @@ import { refreshDriveComments } from '@/lib/artifactCache';
 import { ApiError } from '@/api/client';
 import {
   clearHistory,
+  copyEntry,
   driveErrorType,
   explainVersion,
   getAttribution,
@@ -48,6 +49,11 @@ export function spaceRef(space: Pick<DriveSpace, 'id' | 'kind'>): string {
 /** How a link names a space: the personal one by leaving it out, any other by its id. */
 export function spaceLink(space: Pick<DriveSpace, 'id' | 'kind'>): string | null {
   return space.kind === 'personal' ? null : space.id;
+}
+
+/** The ref of the space a link names (`spaceLink`): null is the person's own. */
+export function refOfLink(link: string | null): string {
+  return link ?? PERSONAL_SPACE;
 }
 
 export function useDriveSpaces() {
@@ -355,10 +361,35 @@ export function useDriveMutations(space: string | null) {
     refreshDriveComments(queryClient);
   };
   const mkdir = useSpaceMutation(space, makeFolder, { settled: settle });
+  // `toSpace` names another space only when it is one: the same space is the move or copy it always was.
+  const elsewhere = (at: string, toSpace?: string) => (toSpace && toSpace !== at ? toSpace : undefined);
+  /** Settles the other space a move or copy reached; answers it, or undefined when it stayed in `at`. */
+  const settleElsewhere = (at: string, toSpace?: string) => {
+    const other = elsewhere(at, toSpace);
+    if (other) settle(other);
+    return other;
+  };
   const move = useSpaceMutation(
     space,
-    (at, { from, to }: { from: string; to: string }) => moveEntry(at, from, to),
-    { settled: (at, { from }, failed) => settleGone(at, from, failed) },
+    (at, { from, to, toSpace }: { from: string; to: string; toSpace?: string }) => moveEntry(at, from, to, { toSpace: elsewhere(at, toSpace) }),
+    {
+      settled: (at, { from, toSpace }, failed) => {
+        settleGone(at, from, failed);
+        // The original went to the trash, which takes its comments with it.
+        if (settleElsewhere(at, toSpace) && !failed) refreshDriveComments(queryClient);
+      },
+    },
+  );
+  const copy = useSpaceMutation(
+    space,
+    (at, { from, to, toSpace, keepBoth }: { from: string; to: string; toSpace?: string; keepBoth?: boolean }) =>
+      copyEntry(at, from, to, { toSpace: elsewhere(at, toSpace), keepBoth }),
+    {
+      settled: (at, { toSpace }) => {
+        settle(at);
+        settleElsewhere(at, toSpace);
+      },
+    },
   );
   const trash = useSpaceMutation(space, trashEntry, {
     settled: (at, path, failed) => {
@@ -408,7 +439,7 @@ export function useDriveMutations(space: string | null) {
     (at, { entryId, seq, note }: { entryId: string; seq: number; note: string }) => explainVersion(at, entryId, seq, note),
     { settled: settle },
   );
-  return { mkdir, move, trash, restore, purge, restoreTo, setMemo: memo, undo, clear, explain };
+  return { mkdir, move, copy, trash, restore, purge, restoreTo, setMemo: memo, undo, clear, explain };
 }
 
 export interface SaveVars {

@@ -433,6 +433,11 @@
     "statusDeleted": "Deleted",
     "statusUpdating": "Updating",
     "statusPreparing": "Preparing",
+    "statusSettingUp": "Setting up",
+    "statusConnecting": "Connecting",
+    "statusConnected": "Connected",
+    "statusDisconnecting": "Disconnecting",
+    "statusDisconnected": "Disconnected",
     "rename": "Rename computer",
     "renameLabel": "Computer name",
     "renameFailed": "Could not rename computer",
@@ -474,7 +479,9 @@
     "removeBlocked": {
       "specChange": "You can remove it once the spec change finishes.",
       "starting": "You can remove it once it has started.",
-      "stopping": "You can remove it once it has stopped."
+      "stopping": "You can remove it once it has stopped.",
+      "connecting": "You can remove it once it has connected.",
+      "disconnecting": "You can remove it once it has disconnected."
     },
     "removeHomeFiles": {
       "failed": "Files written here while {{mac}} was away couldn't be copied into Home. Removing this computer deletes them.",
@@ -601,6 +608,7 @@
       "measuring": "Measuring",
       "breakdownFailed": "Could not read storage right now.",
       "startForBreakdown": "Start the computer to see what each workspace uses.",
+      "connectForBreakdown": "What each workspace uses shows once it is connected.",
       "breakdownUnavailable": "This computer doesn't report storage by workspace.",
       "other": "System, caches and shared files",
       "lowTitle": "Disk is getting full",
@@ -654,7 +662,6 @@
       "tunneling": "Connecting {{hostname}} through a tunnel. It could not be reached from the internet, so it is connecting out instead. This takes a few seconds.",
       "readyTunnel": "{{hostname}}, through a tunnel",
       "tunnelBadge": "tunnel",
-      "tunnelOffline": "tunnel offline",
       "pairFailedNext": "Fix it and run the command again, or enter the address yourself:",
       "pairRerun": "Fix it and run the command again.",
       "pairOtherUser": "The command ran as {{username}}. To use another login, run it as that user.",
@@ -732,7 +739,6 @@
       "thisMacBadge": "This Mac",
       "provider": "Remote control",
       "asAccount": "as {{account}}",
-      "notConnected": "Not connected",
       "pairedElsewhere": "Connected to another account",
       "paused": "Remote control is paused. Resume it from the {{brand}} menu.",
       "removeTurnsOff": "Remote control on this Mac turns off too.",
@@ -760,13 +766,14 @@
     },
     "startFailure": {
       "lead": "Couldn't start.",
+      "leadConnect": "Couldn't connect.",
       "reinstall": "Reinstall…",
       "reconnect": "Reconnect…"
     },
     "restartRefused": {
       "folderMarked": "That folder is another computer's, possibly one from another {{brand}} account or server.",
       "folderOwned": "Another of your computers works in that folder. Remove it to free the folder.",
-      "notStopped": "This computer is starting or running. Try again once it has stopped.",
+      "notStopped": "This computer is connecting or disconnecting. Try again in a moment.",
       "specInProgress": "A spec change is running on this computer. Try again once it finishes.",
       "unanswered": "The machine didn't answer. Check that it's on and connected, then try again.",
       "reinstallFailed": "Couldn't reinstall this computer. Try again.",
@@ -836,6 +843,20 @@
       "changed": "Changed while saving. The next backup retries.",
       "unreadable": "Couldn't be read in the sandbox. Check its permissions.",
       "failed": "Didn't upload. The next backup retries."
+    },
+    "connection": {
+      "connected": "Connected.",
+      "connecting": "Connecting.",
+      "disconnecting": "Disconnecting.",
+      "disconnectedSince": "Disconnected since {{time}}.",
+      "disconnected": "Disconnected.",
+      "pairedElsewhere": "It is connected to another account now. Reconnect it to use it here.",
+      "remoteControlUp": "It stays connected while your Mac is awake and online, even with the app closed.",
+      "remoteControlDown": "Wake your Mac and check that it's online. It connects by itself, even with the app closed.",
+      "tunnelUp": "It stays connected while it's on and online.",
+      "tunnelDown": "It connects by itself whenever it's on and online.",
+      "directUp": "It is reached over SSH each time it is used.",
+      "directDown": "It's tried again the next time it's used. Check that it's on and online."
     }
   },
   "thread": {
@@ -1168,7 +1189,7 @@
       "titleNamed": "Couldn't reach {{name}}",
       "title": "Couldn't reach this workspace's computer",
       "titleService": "Couldn't reach the computer",
-      "remoteControl": "Wake your Mac and make sure the desktop app is open on it, then try again.",
+      "remoteControl": "Wake your Mac and check that it's online, then try again. It connects by itself, even with the app closed.",
       "checkMac": "Wake your Mac and check that it's online, then try again.",
       "checkNamed": "Check that {{name}} is on and online, then try again.",
       "check": "Check that the computer is on and online, then try again.",
@@ -1216,6 +1237,8 @@
     "planLimitWindowReset": "Your {{plan}} plan's {{window}} limit is used up. It resets at {{time}}. Pick another model, or send this again after it resets.",
     "planLimitReset": "Your {{plan}} plan's limit is used up. It resets at {{time}}. Pick another model, or send this again after it resets.",
     "planLimitUnknown": "Your {{plan}} plan's limit is used up. Pick another model, or send this again later.",
+    "planLimitWindowResetPast": "This turn stopped at your {{plan}} plan's {{window}} limit, which reset at {{time}}.",
+    "planLimitResetPast": "This turn stopped at your {{plan}} plan's limit, which reset at {{time}}.",
     "planLimitWindow": {
       "five_hour": "5-hour",
       "seven_day": "weekly",
@@ -1523,6 +1546,9 @@
       "quiet_one": "1 check · nothing new · {{time}}",
       "quiet_other": "{{count}} checks · nothing new · last {{time}}",
       "quietEntry": "{{time}} · {{labels}} · {{status}}",
+      "stopped_one": "1 check · stopped at plan limit · {{time}}",
+      "stopped_other": "{{count}} checks · stopped at plan limit · last {{time}}",
+      "stoppedEntry": "{{time}} · {{labels}}",
       "chip_one_untimed": "1 wakeup",
       "chip_other_untimed": "{{count}} wakeups",
       "settingWakeups": "setting wakeups...",
@@ -2712,12 +2738,16 @@
       "seven_day_overage_included": "weekly Fable"
     },
     "limitTitle": "Claude plan limit reached",
-    "stopped": "Your Claude plan's {{window}} limit is used up, so this turn stopped. It resets at {{time}}. Nothing ran on another model.",
-    "stoppedBilled": "Your Claude plan's {{window}} limit is used up, so this turn stopped. It resets at {{time}}. Nothing ran on another model. Requests already under way were billed to your usage credits.",
-    "stoppedUnknown": "Your Claude plan's limit is used up, so this turn stopped. Nothing ran on another model.",
-    "stoppedBilledUnknown": "Your Claude plan's limit is used up, so this turn stopped. Nothing ran on another model. Requests already under way were billed to your usage credits.",
+    "otherModel": "Continue with another model",
+    "retryNow": "Retry now",
+    "stopped": "Your Claude plan's {{window}} limit is used up, so this turn stopped. It resets at {{time}}.",
+    "stoppedBilled": "Your Claude plan's {{window}} limit is used up, so this turn stopped. It resets at {{time}}. Requests already under way were billed to your usage credits.",
+    "stoppedUnknown": "Your Claude plan's limit is used up, so this turn stopped.",
+    "stoppedBilledUnknown": "Your Claude plan's limit is used up, so this turn stopped. Requests already under way were billed to your usage credits.",
     "refused": "Your Claude plan's {{window}} limit is used up until {{time}}. Pick another model, or send this again after it resets.",
     "refusedUnknown": "Your Claude plan's limit is used up, and Claude didn't say when it resets. Pick another model, or send this again later.",
+    "stoppedPast": "This turn stopped at your Claude plan's {{window}} limit, which reset at {{time}}.",
+    "stoppedBilledPast": "This turn stopped at your Claude plan's {{window}} limit, which reset at {{time}}. Requests already under way were billed to your usage credits.",
     "billed": "Your Claude plan's {{window}} limit ran out during this reply, so its last request was billed to your usage credits. Claude Code turns wait until it resets at {{time}}.",
     "billedUnknown": "Your Claude plan's limit ran out during this reply, so its last request was billed to your usage credits. Claude Code turns wait until it resets.",
     "limit": "Your Claude plan's {{window}} limit is used up until {{time}}. Pick another model to keep going.",
@@ -3478,6 +3508,13 @@
       "automationEdit": "Change automation “{{name}}”?",
       "automationTrigger": "Run automation “{{name}}”?",
       "automationResume": "Resume automation “{{name}}”?",
+      "secretRequest": "Add secret “{{name}}”?",
+      "secretReplace": "Replace secret “{{name}}”?",
+      "secretDelete": "Delete secret “{{name}}”?",
+      "secretImport_one": "Import {{count}} secret from “{{file}}”?",
+      "secretImport_other": "Import {{count}} secrets from “{{file}}”?",
+      "secretImportUnnamed_one": "Import {{count}} secret?",
+      "secretImportUnnamed_other": "Import {{count}} secrets?",
       "unknown": "Allow “{{name}}”?",
       "unknownUnnamed": "Allow this action?"
     },
@@ -3506,6 +3543,10 @@
       "automationTriggerWhere": "run this automation now, {{where}}",
       "automationResume": "resume this automation",
       "automationResumeWhere": "resume this automation, which runs {{where}}",
+      "secretRequest": "add this secret to Secrets",
+      "secretReplace": "replace this secret's value",
+      "secretDelete": "delete this secret",
+      "secretImport": "import these secrets into Secrets",
       "unknown": "do something this version of the app cannot describe. Reload the page to see what it is"
     },
     "where": {
@@ -3531,6 +3572,9 @@
       "computerFiles": "{{brand}}'s files on the machine are deleted too.",
       "computerKey": "Our key is removed from ~/.ssh/authorized_keys too.",
       "computerWorkspaces": "Its workspaces are deleted with it: {{names}}.",
+      "secretReplaces": "This replaces the value saved now.",
+      "secretReadable": "Code on any of your computers can read this value. Save it only if you expected this request.",
+      "secretsFromFile": "These values come from a file on the computer, which the agent can write. Code on any of your computers can read them.",
       "cannotUndo": "This can't be undone."
     },
     "expiresIn": "Expires in {{time}}",
@@ -3544,7 +3588,14 @@
     "decline": "Decline",
     "alwaysApprove": "Always allow",
     "alwaysApproveHint": "Create this and later workspaces without asking. Turn it off in Settings.",
-    "allow": "Allow"
+    "allow": "Allow",
+    "import": "Import",
+    "secretPlaceholder": "Paste or type the value",
+    "secretFailed": "Couldn't save the secret. Try again.",
+    "secretNotWaiting": "This request is no longer waiting, so the key wasn't saved.",
+    "secretUndelivered": "Saved. The request had already ended, so the agent wasn't told.",
+    "secretLimit": "Secrets holds {{max}} of {{max}}. Delete a key you no longer use, then save this one.",
+    "secretTakenMeanwhile": "“{{name}}” was saved somewhere else while this was open. Saving now replaces it."
   },
   "vendorTerms": {
     "title": "Accept {{name}}'s terms",

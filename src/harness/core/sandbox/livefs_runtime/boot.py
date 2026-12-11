@@ -1,12 +1,12 @@
 """What root runs first for every daemon command.
 
-The host sends this file's text as the command (``python3 -I -c``) instead of
+The host sends this file's text as the command (``python3 -IS -c``) instead of
 importing the shipped package, which the sandbox's own user can rewrite:
 root imports only a copy in its private directory, made once every shipped
 file reads as the digest the host's manifest names. A file that does not is
 code a sync is still replacing, answered ``stale_code`` with nothing run.
 
-    python3 -I -c <this file> PRIVATE SHIPPED CODE MANIFEST [--keep-copies=N] ACTION [ARGS...]
+    python3 -IS -c <this file> PRIVATE SHIPPED CODE MANIFEST [--keep-copies=N] ACTION [ARGS...]
 
 With ``--keep-copies``, making a copy also drops all but the ``N`` newest copies
 of other code: a package whose server gives no daemon to replace the copy it

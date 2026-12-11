@@ -15,7 +15,6 @@ import asyncio
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -701,14 +700,14 @@ class TestScriptTransport:
         assert _payloads_kept_out_of_argv(tiers.sandbox.runtime.commands)
         assert not list(Path(tiers.sandbox.layout.internal).glob(".skill-sync-*"))
 
-    @pytest.mark.skipif(
-        sys.platform == "darwin",
-        reason="its paths run past macOS's 1024-byte PATH_MAX; a sandbox is Linux",
-    )
     def test_many_long_staging_paths_use_an_archive(self, tmp_path):
         sandbox = _FakeSandbox(str(tmp_path / "root with 'quotes'"))
-        deep = "/".join(["a" * 70] * 30)
-        files = [(f"dir-{i}/{deep}/file.txt", f"file-{i}".encode()) for i in range(64)]
+        # Past the 128 KiB one argument may carry, as many paths rather than
+        # long ones: each stays well inside macOS's 1,024-byte PATH_MAX, so
+        # the fake runtime can make them on a Mac too.
+        deep = "/".join(["a" * 70] * 6)
+        files = [(f"dir-{i:03}/{deep}/file.txt", f"file-{i}".encode()) for i in range(320)]
+        assert sum(len(rel) for rel, _ in files) > 128 * 1024
 
         staged = Path(asyncio.run(skill_sync.stage_skill_files(sandbox, files)))
 

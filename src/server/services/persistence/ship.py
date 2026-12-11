@@ -39,9 +39,9 @@ from src.server.services.persistence.transfer import (
     TransferRoots,
     hash_one_file,
     pull_direct,
-    run_transfer_op,
     transfer_timeout_s,
 )
+from src.server.services.persistence.runtime_call import run_transfer_op
 from src.utils.storage import get_signed_url
 
 logger = logging.getLogger(__name__)

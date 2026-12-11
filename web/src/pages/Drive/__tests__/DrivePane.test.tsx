@@ -1,13 +1,19 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { useLocation, useNavigate } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
-import { getChanges, getEntry, getSpaces, listEntries, listMemos, listVersions, moveEntry, trashEntry } from '@/api/drive';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getChanges, getEntry, getSpaces, listEntries, listMemos, listVersions, moveEntry, readText, trashEntry } from '@/api/drive';
 import { driveHref, readDriveLocation, showsPane } from '@/lib/driveLinks';
 import { renderWithProviders } from '@/test/utils';
 import Drive from '../Drive';
+import { dropDraft } from '../driveDrafts';
 
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => false }));
-vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({ default: () => <div data-testid="editor" /> }));
+// An editor open on a file takes what is typed; a viewer shows nothing of its own.
+vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({
+  default: (p: { value?: string; onChange?: (value: string) => void }) => (p.onChange
+    ? <textarea data-testid="editor" value={p.value} onChange={(e) => p.onChange?.(e.target.value)} />
+    : <div data-testid="editor" />),
+}));
 vi.mock('@/api/drive', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/drive')>()),
   getSpaces: vi.fn(),
@@ -17,6 +23,7 @@ vi.mock('@/api/drive', async (importOriginal) => ({
   listMemos: vi.fn(),
   listVersions: vi.fn(),
   moveEntry: vi.fn(),
+  readText: vi.fn(),
   trashEntry: vi.fn(),
 }));
 
@@ -81,7 +88,7 @@ describe('Drive page: a request that settles after the space changed', () => {
     const name = await screen.findByDisplayValue('aapl.md');
     fireEvent.change(name, { target: { value: 'msft.md' } });
     fireEvent.keyDown(name, { key: 'Enter' });
-    await vi.waitFor(() => expect(moveEntry).toHaveBeenCalledWith('personal', 'research/aapl.md', 'research/msft.md'));
+    await vi.waitFor(() => expect(moveEntry).toHaveBeenCalledWith('personal', 'research/aapl.md', 'research/msft.md', { toSpace: undefined }));
     await toTeam();
     await act(async () => land({ ...file, path: 'research/msft.md', name: 'msft.md' }));
     expect(where()).toHaveTextContent(teamFile);
@@ -93,6 +100,87 @@ describe('Drive page: a request that settles after the space changed', () => {
     await toTeam();
     await vi.waitFor(() => expect(screen.queryByDisplayValue('aapl.md')).toBeNull());
     expect(moveEntry).not.toHaveBeenCalled();
+  });
+});
+
+describe('Drive page: the open file moved to another space', () => {
+  it('leaves it for the folder it was in, rather than following it into the other space', async () => {
+    setup('/drive?file=research%2Faapl.md');
+    vi.mocked(moveEntry).mockResolvedValue({ ...file, id: 'e9', path: 'aapl.md' } as never);
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'More for aapl.md' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Move to…' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.keyDown(within(dialog).getByTestId('drive-place-space'), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Research/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move here' }));
+
+    await vi.waitFor(() => expect(moveEntry).toHaveBeenCalledWith('personal', 'research/aapl.md', 'aapl.md', { toSpace: 'sp-team' }));
+    // As after a trash: the list keeps its column, the pane empty.
+    await vi.waitFor(() => expect(where()).toHaveTextContent(/^\/drive\?dir=research&pane=1$/));
+  });
+});
+
+describe('Drive page: a request that leaves the open file, settling over an edit started since', () => {
+  const textFile = { ...file, is_text: true, sha256: 'h1', size: 5 };
+  // The edit left open is kept by the file's id, which every test here opens.
+  afterEach(() => dropDraft(file.id));
+  const ownFile = '/drive?file=research%2Faapl.md';
+  function Away() {
+    const navigate = useNavigate();
+    return (
+      <>
+        <button type="button" onClick={() => navigate('/drive?space=sp-team&file=research%2Faapl.md')}>to the team</button>
+        <button type="button" onClick={() => navigate(ownFile)}>back to the file</button>
+      </>
+    );
+  }
+  const open = async () => {
+    setup(ownFile, <Away />);
+    vi.mocked(getEntry).mockResolvedValue(textFile as never);
+    vi.mocked(readText).mockResolvedValue({ content: 'hello', sha: 'h1' });
+    return screen.findByRole('button', { name: 'More for aapl.md' });
+  };
+  /** Starts an edit and types into it. */
+  const edit = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.change(await screen.findByTestId('editor'), { target: { value: 'mine' } });
+    await screen.findByRole('button', { name: 'Cancel' });
+  };
+  /** The edit is still open on the file, its text with it. */
+  const stillEditing = () => {
+    expect(where()).toHaveTextContent(ownFile);
+    expect(screen.getByTestId('editor')).toHaveValue('mine');
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+  };
+
+  it('keeps an edit started while a trash of the file was under way', async () => {
+    let land!: (trashId: string) => void;
+    vi.mocked(trashEntry).mockReturnValue(new Promise((resolve) => { land = resolve; }));
+    fireEvent.keyDown(await open(), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Move to trash' }));
+    await vi.waitFor(() => expect(trashEntry).toHaveBeenCalledWith('personal', 'research/aapl.md'));
+    await edit();
+    await act(async () => land('t1'));
+    stillEditing();
+  });
+
+  it('keeps an edit started after leaving and coming back while a move to another space was under way', async () => {
+    let land!: (moved: typeof textFile) => void;
+    vi.mocked(moveEntry).mockReturnValue(new Promise((resolve) => { land = resolve; }) as never);
+    fireEvent.keyDown(await open(), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Move to…' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.keyDown(within(dialog).getByTestId('drive-place-space'), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Research/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move here' }));
+    await vi.waitFor(() => expect(moveEntry).toHaveBeenCalledWith('personal', 'research/aapl.md', 'aapl.md', { toSpace: 'sp-team' }));
+    // The dialog holds the page while it is busy: only a step through history leaves.
+    fireEvent.click(screen.getByText('to the team'));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByText('back to the file'));
+    await edit();
+    await act(async () => land({ ...textFile, id: 'e9', path: 'aapl.md' }));
+    stillEditing();
   });
 });
 

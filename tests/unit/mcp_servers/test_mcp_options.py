@@ -3,7 +3,7 @@
 Covers the standard agent-facing envelope (AGENT_CONTRACT.md): canonical
 `symbol`/`interval`, currency/timezone derived from the UNDERLYING instrument,
 ascending `data`, interval validation, and machine-code errors. Upstream
-ginlix-data fetches are mocked — no live network.
+LangAlpha Data fetches are mocked — no live network.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ _SNAP = {
 
 
 def _ensure(mod, value: bool):
-    return patch.object(mod._ginlix, "ensure", new=AsyncMock(return_value=value))
+    return patch.object(mod._langalpha_data, "ensure", new=AsyncMock(return_value=value))
 
 
 # ---------------------------------------------------------------------------
@@ -57,7 +57,7 @@ def _ensure(mod, value: bool):
 
 class TestGetOptionsChain:
     @pytest.mark.asyncio
-    async def test_no_ginlix_client(self):
+    async def test_no_langalpha_data_client(self):
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         with _ensure(mod, False):
@@ -70,7 +70,7 @@ class TestGetOptionsChain:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         fetch = AsyncMock(return_value={"results": [_CONTRACT]})
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_chain", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_chain", new=fetch):
             result = await mod.get_options_chain("AAPL", contract_type="call")
 
         assert_ok_envelope(
@@ -85,7 +85,7 @@ class TestGetOptionsChain:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         fetch = AsyncMock(return_value={"error": "Failed to fetch options chain: boom"})
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_chain", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_chain", new=fetch):
             result = await mod.get_options_chain("AAPL")
 
         assert_error(result, "upstream_error")
@@ -95,7 +95,7 @@ class TestGetOptionsChain:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         fetch = AsyncMock(return_value={"error": "LangAlpha Data error (404): unknown ticker"})
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_chain", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_chain", new=fetch):
             result = await mod.get_options_chain("AAPL")
 
         assert_error(result, "not_found")
@@ -105,7 +105,7 @@ class TestGetOptionsChain:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         fetch = AsyncMock()
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_chain", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_chain", new=fetch):
             result = await mod.get_options_chain("0700.HK")
 
         assert_error(result, "invalid_argument", symbol="0700.HK")
@@ -127,7 +127,7 @@ class TestGetOptionsPrices:
         assert "1day" in result["supported"]
 
     @pytest.mark.asyncio
-    async def test_no_ginlix_client(self):
+    async def test_no_langalpha_data_client(self):
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         with _ensure(mod, False):
@@ -147,7 +147,7 @@ class TestGetOptionsPrices:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         fetch = AsyncMock()
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_prices", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_prices", new=fetch):
             result = await mod.get_options_prices(_OPT, lo, hi)
 
         assert_error(result, "invalid_argument", symbol=_OPT)
@@ -159,7 +159,7 @@ class TestGetOptionsPrices:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         fetch = AsyncMock(return_value=FetchResult(list(_OPT_ROWS_DESC)))
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_prices", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_prices", new=fetch):
             result = await mod.get_options_prices(_OPT, "2025-01-01", "2025-01-31", interval="1day")
 
         assert_ok_envelope(
@@ -176,7 +176,7 @@ class TestGetOptionsPrices:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         fetch = AsyncMock(return_value=FetchResult(list(_OPT_ROWS_DESC)))
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_prices", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_prices", new=fetch):
             result = await mod.get_options_prices(_OPT, "2025-01-01", "2025-01-31", interval="1d")
 
         assert_ok_envelope(result, interval="1day")
@@ -188,7 +188,7 @@ class TestGetOptionsPrices:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         fetch = AsyncMock(return_value=FetchResult(list(_OPT_ROWS_DESC)))
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_prices", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_prices", new=fetch):
             result = await mod.get_options_prices(_OPT, "2025-01-01", "2025-03-31", interval="1week")
 
         assert_ok_envelope(result, interval="1week")
@@ -198,7 +198,7 @@ class TestGetOptionsPrices:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         fetch = AsyncMock(return_value={"error": "LangAlpha Data error (429): slow down"})
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_prices", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_prices", new=fetch):
             result = await mod.get_options_prices(_OPT, "2025-01-01", "2025-01-31")
 
         assert_error(result, "rate_limited")
@@ -217,7 +217,7 @@ class TestGetOptionsSnapshot:
         assert_error(result, "invalid_argument")
 
     @pytest.mark.asyncio
-    async def test_no_ginlix_client(self):
+    async def test_no_langalpha_data_client(self):
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         with _ensure(mod, False):
@@ -231,7 +231,7 @@ class TestGetOptionsSnapshot:
 
         canned = {"count": 1, "data": [_SNAP], "source": "langalpha-data"}
         fetch = AsyncMock(return_value=canned)
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_snapshot", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_snapshot", new=fetch):
             result = await mod.get_options_snapshot(_OPT)
 
         assert_ok_envelope(
@@ -254,7 +254,7 @@ class TestGetOptionsSnapshot:
         }
         canned = {"count": 1, "data": [stale], "source": "langalpha-data"}
         fetch = AsyncMock(return_value=canned)
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_snapshot", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_snapshot", new=fetch):
             result = await mod.get_options_snapshot(_OPT)
 
         row = result["data"][0]
@@ -269,7 +269,7 @@ class TestGetOptionsSnapshot:
 
         canned = {"count": 0, "data": [], "source": "langalpha-data"}
         fetch = AsyncMock(return_value=canned)
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_snapshot", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_snapshot", new=fetch):
             result = await mod.get_options_snapshot("JUNK1,JUNK2")
 
         assert_ok_envelope(result, source="langalpha-data")
@@ -281,7 +281,7 @@ class TestGetOptionsSnapshot:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         fetch = AsyncMock(return_value={"error": "Failed to fetch options snapshot: boom"})
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_snapshot", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_snapshot", new=fetch):
             result = await mod.get_options_snapshot(_OPT)
 
         assert_error(result, "upstream_error")
@@ -293,7 +293,7 @@ class TestTruncatedOptionsPrices:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         fetch = AsyncMock(return_value=FetchResult(list(_OPT_ROWS_DESC), True))
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_prices", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_prices", new=fetch):
             result = await mod.get_options_prices(_OPT, "2025-01-01", "2025-01-31")
 
         assert_ok_envelope(result, count=2)
@@ -306,7 +306,7 @@ class TestUnknownVenueCurrency:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         fetch = AsyncMock(return_value={"results": [], "truncated": False})
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_chain", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_chain", new=fetch):
             unknown = await mod.get_options_chain("ZZZZ4.SA")
             class_share = await mod.get_options_chain("BRK.B")
 
@@ -321,7 +321,7 @@ class TestTruncatedOptionsChain:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         fetch = AsyncMock(return_value={"results": [_CONTRACT], "truncated": more})
-        with _ensure(mod, True), patch.object(mod._ginlix, "fetch_options_chain", new=fetch):
+        with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_chain", new=fetch):
             result = await mod.get_options_chain("AAPL", limit=1)
 
         assert result.get("truncated", False) is more

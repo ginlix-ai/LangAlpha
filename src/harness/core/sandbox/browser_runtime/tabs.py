@@ -1,23 +1,39 @@
-"""Keeps the live view on the tab the browser shows.
+"""Keeps the live view, and the engine, on the tab the browser shows.
 
 When a page opens a tab (a link that opens one, a sign-in window) or one
 closes, the engine makes another tab its active one but moves its stream there
 only at its next command. With no command coming, a person watching would see
 the old tab, and their input would land on it. So while the bridge runs, this
 watches the browser's tabs over DevTools and, when one opens or closes, runs a
-command that only reads the tab list, which moves the stream. It waits out a
+command that reads the tab list, which moves the stream. It waits out a
 command that is running, since the engine may not have seen the tab by the time
 that command ends, and never runs on a browser that is not up, which the
 command would start.
+
+The engine's active tab is not always the one Chrome shows. It takes every tab
+it finds, a background one a person's ctrl-click opened too, and when a tab or
+window closes it falls to the next in its own list, while Chrome shows the tab
+it picks. A headed browser paints only the tabs it shows, so the stream would
+stay on a picture that no longer changes, and every command, a person's
+navigation as much as the agent's, would act on a tab no one sees. What Chrome
+shows is what the person sees, so the read moves the engine there (``align``).
 """
 
 from __future__ import annotations
 
+import json
 import subprocess
 import threading
 import time
-from . import care, launch
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from . import care, hold, launch
 from .devtools import DevTools, DevToolsError, page_id
+from .host import Host
+from .protocol import locked, state_file, valid_tab, write_state
 
 _CONNECT_S = 3.0
 # How long to wait before looking again for a browser, or for a command to end.
@@ -33,6 +49,19 @@ _STEP_S = 10.0
 # agent's next command for up to _STEP_S, so an engine that keeps failing is
 # left to the agent's next command, which moves the stream too.
 _READ_TRIES = 3
+# The engine's tabs, each with its DevTools target and whether it is active.
+_TAB_LIST = ("--json", "tab", "list")
+# How long a tab has to say whether Chrome shows it. One whose renderer is gone,
+# or whose script a dialog holds, never says, and is read as not shown.
+_LOOK_S = 1.0
+_LOOKS_AT_ONCE = 8
+# Whether Chrome shows the page, and whether the window it shows it in has focus:
+# with more than one window, each shows a tab.
+_SHOWN = "[document.visibilityState === 'visible', document.hasFocus()]"
+# The most tabs left open. Each holds a renderer's memory and runs its page,
+# while the panel shows one at a time, so tabs a person or the agent never
+# closes would pile up out of sight until the computer slows.
+MAX_TABS = 8
 
 
 def start() -> None:
@@ -40,6 +69,7 @@ def start() -> None:
     changed = threading.Event()
     threading.Thread(target=_watch, args=(changed,), daemon=True).start()
     threading.Thread(target=_follow, args=(changed,), daemon=True).start()
+    threading.Thread(target=_switches, args=(changed,), daemon=True).start()
 
 
 def changes_tabs(event: dict[str, object], pages: set[str]) -> bool:
@@ -87,6 +117,28 @@ def _watch(changed: threading.Event) -> None:
             time.sleep(_LOOK_AGAIN_S)
 
 
+def note_switch() -> None:
+    """Have the tabs read once the agent's command that switches them ends.
+    Chrome tells no one of a tab coming to the front, so the tab the agent
+    went back to would count as shown only at the next to open or close, and
+    making room could close the one it is working in."""
+    try:
+        write_state(_SWITCHED_FILE, "")
+    except OSError:
+        pass
+
+
+def _switches(changed: threading.Event) -> None:
+    while True:
+        time.sleep(_LOOK_AGAIN_S)
+        try:
+            state_file(_SWITCHED_FILE).unlink()
+        except OSError:
+            continue
+        # Read once the command is done, as a read waits out a busy computer.
+        changed.set()
+
+
 def _follow(changed: threading.Event) -> None:
     while True:
         changed.wait()
@@ -105,24 +157,313 @@ def _follow(changed: threading.Event) -> None:
             time.sleep(_LOOK_AGAIN_S)
 
 
+# -- room for new tabs ---------------------------------------------------------
+#
+# When each tab was last shown is kept in a file, since a person's switch from
+# the panel runs in a command of its own (``machine``), and Chrome says nothing
+# of a tab coming to the front. The agent's own ``tab`` commands mark one of
+# their own (``note_switch``), which has the tabs read once they end.
+
+_SHOWN_FILE = "tabs-shown"
+_SWITCHED_FILE = "tabs-switched"
+_SHOWN_LOCK = "tabs-shown.lock"
+# How many tabs this bridge closed to make room, which the live view tells its
+# viewers (``video``), so a tab never leaves unsaid.
+_closed_for_room = 0
+
+
+def closed_for_room() -> int:
+    return _closed_for_room
+
+
+def note_shown(target: str) -> None:
+    """Note that the person was shown *target* just now."""
+    _note_shown(target, None)
+
+
+def _note_shown(target: str | None, open_pages: Iterable[str] | None) -> dict[str, float]:
+    """Note *target* shown now, and with *open_pages* forget the tabs gone and
+    count those new as shown when first seen; when each tab was last shown."""
+    # Kept apart from what the person or the bridge did: a state directory
+    # that cannot be written leaves the order to close in only as it was.
+    times: dict[str, float] = {}
+    try:
+        with locked(_SHOWN_LOCK):
+            try:
+                stored = json.loads(state_file(_SHOWN_FILE).read_text())
+            except (OSError, ValueError):
+                stored = {}
+            now = time.time()
+            times = {t: float(at) for t, at in stored.items() if isinstance(at, (int, float))} if isinstance(stored, dict) else {}
+            if open_pages is not None:
+                times = {t: times.get(t, now) for t in open_pages}
+            if target is not None:
+                times[target] = now
+            write_state(_SHOWN_FILE, json.dumps(times))
+    except OSError:
+        pass
+    return times
+
+
+def make_room(address: str, here: str | None) -> None:
+    """Close the tabs past ``MAX_TABS`` shown least lately, *here* being the
+    tab shown. Runs as tabs open or close, between the agent's commands, so
+    none loses its tab mid-command."""
+    global _closed_for_room
+    open_pages = pages(address)
+    if not open_pages:
+        return
+    last_shown = _note_shown(here, open_pages)
+    for target in to_close(open_pages, here, last_shown, MAX_TABS):
+        if close(address, target):
+            _closed_for_room += 1
+
+
+def to_close(
+    open_pages: dict[str, dict[str, object]], here: str | None, last_shown: dict[str, float], most: int
+) -> list[str]:
+    """Which of *open_pages* to close to leave *most*: those shown least lately
+    by *last_shown*, never *here*, the tab shown, nor its opener, which Back
+    returns to. None while the tab shown is unknown, as any could be it."""
+    if here is None or len(open_pages) <= most:
+        return []
+    kept = {here, open_pages.get(here, {}).get("openerId")}
+    others = sorted((target for target in open_pages if target not in kept), key=lambda t: last_shown.get(t, 0.0))
+    return others[: len(open_pages) - most]
+
+
 def _read_tabs() -> bool | None:
     """Run a command that reads the tab list, which moves the stream to the
     active tab; False while a command runs, whose end may come before the
     engine sees the tab, so this goes again after it, and while the gate
     cannot be entered; None when the read itself fails."""
     try:
-        with care.admitted() as seen:
-            if seen.busy():
+        # Under the navigation lock too, as ``fit`` is: a person's switch or
+        # close landing between the read and making room would leave the
+        # engine on a tab Chrome no longer shows, or close a tab they just
+        # showed. One still running is waited out after, as a command is.
+        with care.admitted() as seen, hold.navigating(wait=False) as free:
+            if seen.busy() or not free:
                 return False
             if not seen.live():
                 return True
             record = seen.pin_engine(launch.current())
             if record is None or record.closing:
                 return True
+            address = devtools_address(seen)
             try:
-                read = record.run(seen.host, "tab", "list", timeout=_STEP_S)
+                aligned = align(record, seen.host, address, _STEP_S)
             except (OSError, subprocess.SubprocessError):
                 return None
-            return None if read is None else True
+            if aligned is None:
+                return None
+            if address is not None:
+                make_room(address, aligned.shown)
+            return True
     except OSError:
         return False
+
+
+@dataclass(frozen=True)
+class Aligned:
+    #: The tab the person sees, when that can be told.
+    shown: str | None
+
+
+def align(
+    record: launch.Launch, h: Host, address: str | None, timeout: float, wanted: str | None = None
+) -> Aligned | None:
+    """Read the engine's tabs, which moves its stream to its active one, and,
+    where Chrome paints only the tabs it shows, make the one it shows the
+    engine's active one; None when the engine failed. A tab the person just
+    asked to see, *wanted*, is the one shown wherever it is still open: on a
+    browser that paints every tab, the engine's active one is what they see,
+    so only the engine can show it. Each engine command has *timeout*, and
+    raises as ``Launch.run`` does."""
+    printed = record.run(h, *_TAB_LIST, timeout=timeout)
+    if printed is None:
+        return None
+    tabs = engine_tabs(printed) or {}
+    active = next((target for target, (_, is_active) in tabs.items() if is_active), None)
+    if wanted in tabs:
+        shown: str | None = wanted
+    elif address is None or not tabs:
+        return Aligned(active)
+    else:
+        shown = shown_tab(address, list(tabs), active)
+        if not shows_tabs_apart(record):
+            return Aligned(shown)
+    if shown is not None and shown != active:
+        if record.run(h, "tab", tabs[shown][0], timeout=timeout) is None:
+            return None
+    return Aligned(shown)
+
+
+def shows_tabs_apart(record: launch.Launch) -> bool:
+    """Whether *record*'s browser paints only the tabs Chrome shows: one drawn on
+    a screen (``display``, ``window``), but not the desktop app's (``attach``),
+    which shows the tab it picks."""
+    return bool(record.display or record.window) and not record.attach
+
+
+def engine_tabs(printed: str) -> dict[str, tuple[str, bool]] | None:
+    """The engine's pages in its ``--json tab list`` *printed*, each target's tab
+    id and whether it is the active one; None when it reads as no such list."""
+    try:
+        listed = json.loads(printed)["data"]["tabs"]
+        return {
+            tab["targetId"]: (tab["tabId"], tab.get("active") is True)
+            for tab in listed
+            if tab.get("type", "page") == "page" and isinstance(tab["targetId"], str) and isinstance(tab["tabId"], str)
+        }
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+
+
+def shown_tab(address: str, targets: list[str], active: str | None) -> str | None:
+    """Which of *targets* Chrome shows: the shown tab of the window with focus,
+    or the one tab shown when no window has it; the *active* one wherever it is
+    one of those, and None when no one tab is. A page can say it is shown, so a
+    second claim leaves the engine where it is."""
+    with ThreadPoolExecutor(max_workers=min(len(targets), _LOOKS_AT_ONCE) or 1) as pool:
+        looks = dict(zip(targets, pool.map(lambda target: look(address, target), targets)))
+    focused = [target for target, seen in looks.items() if seen == (True, True)]
+    candidates = focused or [target for target, seen in looks.items() if seen is not None and seen[0]]
+    if active in candidates:
+        return active
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def look(address: str, target: str) -> tuple[bool, bool] | None:
+    """Whether Chrome shows *target*'s page and has focus on its window, asked
+    of the page over the browser's DevTools at *address*; None when it does not
+    answer in time."""
+    page = _page_address(address, target)
+    if page is None:
+        return None
+    try:
+        with DevTools(page, _LOOK_S) as devtools:
+            answer = devtools.call("Runtime.evaluate", {"expression": _SHOWN, "returnByValue": True})
+    except (OSError, DevToolsError, ValueError):
+        return None
+    result = answer.get("result")
+    value = result.get("value") if isinstance(result, dict) else None
+    if not (isinstance(value, list) and len(value) == 2 and all(isinstance(part, bool) for part in value)):
+        return None
+    return value[0], value[1]
+
+
+# -- the person's tabs ---------------------------------------------------------
+#
+# The panel shows one tab at a time, so a person reaches the others, and closes
+# them, from its tab list, and Back takes them out of a tab a link opened. Each
+# acts on Chrome over DevTools, and the caller then moves the engine to the tab
+# Chrome shows (``align``), as it does for any tab that opens or closes.
+
+# How long Chrome has to answer one of these.
+_TAB_S = 3.0
+
+
+def _page_address(address: str, target: str) -> str | None:
+    """Where *target*'s page takes DevTools connections, by the browser's *address*."""
+    return urlsplit(address)._replace(path=f"/devtools/page/{target}").geturl() if valid_tab(target) else None
+
+
+def pages(address: str) -> dict[str, dict[str, object]] | None:
+    """The browser's page tabs by target, each its DevTools target info; None
+    when Chrome does not answer."""
+    try:
+        with DevTools(address, _TAB_S) as browser:
+            infos = browser.call("Target.getTargets").get("targetInfos")
+    except (OSError, DevToolsError, ValueError):
+        return None
+    if not isinstance(infos, list):
+        return None
+    return {target: info for info in infos if (target := page_id(info)) is not None}
+
+
+def show(address: str, target: str) -> bool:
+    """Have Chrome show *target*, bringing its window to the front."""
+    return _browser_call(address, "Target.activateTarget", target)
+
+
+def close(address: str, target: str) -> bool:
+    return _browser_call(address, "Target.closeTarget", target)
+
+
+def show_tab(address: str, target: str) -> bool:
+    """Show *target*, one of the browser's tabs, for the person."""
+    open_pages = pages(address)
+    return open_pages is not None and target in open_pages and show(address, target)
+
+
+def close_tab(address: str, target: str) -> bool:
+    """Close *target*, one of the browser's tabs, for the person; never the
+    last, whose close would end the browser, which is the menu's Close."""
+    open_pages = pages(address)
+    return open_pages is not None and target in open_pages and len(open_pages) > 1 and close(address, target)
+
+
+@dataclass(frozen=True)
+class WayBack:
+    #: The tab shown, which Back closes, and the one that opened it, shown instead.
+    here: str
+    opener: str
+
+
+def way_back(address: str, engine_on: str | None) -> WayBack | None:
+    """Where Back on the tab shown goes instead of back in it, or None
+    (``opener_to_return_to``). Read from Chrome, since the engine may not list
+    a tab a page has just opened; *engine_on*, the engine's tab, tells which
+    where Chrome says every tab is shown, as headless Chrome does."""
+    open_pages = pages(address)
+    here = shown_tab(address, list(open_pages), engine_on) if open_pages else None
+    opener = opener_to_return_to(address, here, open_pages) if here and open_pages else None
+    return WayBack(here, opener) if here and opener else None
+
+
+def _browser_call(address: str, method: str, target: str) -> bool:
+    try:
+        with DevTools(address, _TAB_S) as browser:
+            browser.call(method, {"targetId": target})
+    except (OSError, DevToolsError, ValueError):
+        return False
+    return True
+
+
+def opener_to_return_to(address: str, target: str, open_pages: dict[str, dict[str, object]]) -> str | None:
+    """The tab Back on *target* shows instead of going back in it, or None: the
+    tab that opened it, still open, while every page *target* showed before
+    this one is on that opener's site and this one is not, or is its first.
+    A search result opened in a tab arrives
+    through its engine's redirect page, which a step back only sends on to the
+    same page again, so Back seemed to do nothing; it closes the tab and shows
+    the results it came from, as Chrome on a phone does."""
+    opener = open_pages.get(target, {}).get("openerId")
+    page = _page_address(address, target)
+    if not isinstance(opener, str) or opener not in open_pages or page is None:
+        return None
+    try:
+        with DevTools(page, _TAB_S) as devtools:
+            history = devtools.call("Page.getNavigationHistory")
+        index, entries = int(history["currentIndex"]), history["entries"]
+        before = [str(entry["url"]) for entry in entries[:index]]
+        here = str(entries[index]["url"])
+    except (OSError, DevToolsError, ValueError, KeyError, TypeError, IndexError):
+        return None
+    return opener if came_from(before, here, str(open_pages[opener].get("url") or "")) else None
+
+
+def came_from(before: list[str], here: str, opener_url: str) -> bool:
+    """Whether a tab showing *here* reached it only through the opening's own
+    pages *before* it: on the site of the page that opened it, or blank, with
+    *here* its first page or the first off that site. A tab that went on
+    within that site goes back there as usual."""
+    site = _site(opener_url)
+    opening = all(url == "about:blank" or _site(url) == site for url in before)
+    return bool(site) and opening and (not before or _site(here) != site)
+
+
+def _site(url: str) -> str:
+    host = urlsplit(url).hostname or ""
+    return host.removeprefix("www.")

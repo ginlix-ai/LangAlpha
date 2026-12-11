@@ -1,5 +1,5 @@
 /**
- * useMarketDataWS — WebSocket hook for real-time market data from ginlix-data
+ * useMarketDataWS — WebSocket hook for real-time market data from the market data service
  * via the langalpha proxy endpoint.
  *
  * Returns:
@@ -70,7 +70,7 @@ export interface UseMarketDataWSReturn {
   prices: Map<string, PriceUpdate>;
   connectionStatus: ConnectionStatus;
   dataLevel: DataLevel;
-  ginlixDataEnabled: boolean;
+  langalphaDataEnabled: boolean;
   subscribe: (symbols: string[]) => void;
   unsubscribe: (symbols: string[]) => void;
 }
@@ -88,7 +88,7 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
   const [prices, setPrices] = useState<Map<string, PriceUpdate>>(() => new Map());
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
   const [dataLevel, setDataLevel] = useState<DataLevel>(null);
-  const [ginlixDataEnabled, setGinlixDataEnabled] = useState(true); // assume enabled until preflight says otherwise
+  const [langalphaDataEnabled, setLangalphaDataEnabled] = useState(true); // assume enabled until preflight says otherwise
 
   const wsRef = useRef<WebSocket | null>(null);
   const subscribedRef = useRef<Map<string, number>>(new Map()); // symbol → refCount
@@ -127,7 +127,7 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
       return; // keepalive or unparseable
     }
 
-    // ginlix-data sends aggregate bars with shape:
+    // The market data service sends aggregate bars with shape:
     // { ev: "AM", sym: "AAPL", o, h, l, c, v, s, e, ... }
     // or wrapped: { type: "aggregate", symbol, data: { ... } }
     let symbol: string | undefined, open: number, high: number, low: number, close: number, volume: number, timestamp: number;
@@ -163,7 +163,7 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     const spellings = subscribedSpellings(subscribedRef.current, symbol);
 
     // Session OHLCV tracking
-    // Timestamp is Unix ms from ginlix-data; convert to chart seconds in the
+    // Timestamp is Unix ms from the market data service; convert to chart seconds in the
     // symbol's venue wall clock — MUST match how REST bars are encoded or the
     // chart's merge-by-time breaks. (WS feeds are US-only today, so this is
     // ET in practice.)
@@ -271,7 +271,7 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
       if (!mountedRef.current) return;
       if (!available) {
         disabledRef.current = true;
-        setGinlixDataEnabled(false);
+        setLangalphaDataEnabled(false);
         setConnectionStatus('disabled');
         return;
       }
@@ -487,5 +487,5 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     };
   }, [connect, disconnect]);
 
-  return { prices, connectionStatus, dataLevel, ginlixDataEnabled, subscribe, unsubscribe };
+  return { prices, connectionStatus, dataLevel, langalphaDataEnabled, subscribe, unsubscribe };
 }

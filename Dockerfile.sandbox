@@ -157,7 +157,7 @@ RUN python3 -c "import matplotlib as mpl; import os; mpl_dir = mpl.get_configdir
 # paths and the same state file. A running computer converges to the table on
 # its own, so a new tool version does not wait for this image.
 COPY src/harness/core/sandbox/toolset_runtime/*.py src/harness/core/sandbox/toolset_runtime/*.json /opt/langalpha/toolset_runtime/
-RUN python3 -I /opt/langalpha/toolset_runtime converge --strict
+RUN python3 -IS /opt/langalpha/toolset_runtime converge --strict
 
 # ---------- User & working directory ----------
 # Default user and working directory.

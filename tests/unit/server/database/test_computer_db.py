@@ -408,6 +408,50 @@ class TestReads:
         )
         assert _params(cursor)["start_claim"] == "claim-a"
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("held", [True, False], ids=["held", "taken"])
+    async def test_a_claimed_tier_write_lands_only_with_its_claim(
+        self, cursor, held
+    ):
+        """The renewal and the tier share one transaction on one connection,
+        so a claim lost before the renewal writes no tier."""
+        conn = AsyncMock()
+        entered: list[str] = []
+
+        @asynccontextmanager
+        async def _transaction():
+            entered.append("tx")
+            yield
+
+        @asynccontextmanager
+        async def _cursor_cm(**kwargs):
+            yield cursor
+
+        conn.transaction = _transaction
+        conn.cursor = _cursor_cm
+        passed: list[object] = []
+
+        @asynccontextmanager
+        async def _fake(given=None):
+            passed.append(given)
+            yield given if given is not None else conn
+
+        cursor.rowcount = 1 if held else 0
+        with patch("src.server.database.computer.get_db_connection", new=_fake):
+            landed = await C.set_claimed_computer_resource_tier(
+                COMPUTER_ID, "standard", start_claim="claim-a"
+            )
+
+        assert landed is held
+        assert entered == ["tx"]
+        statements = [re.sub(r"\s+", " ", c[0][0]) for c in cursor.execute.call_args_list]
+        assert "start_claim_id = %(start_claim)s::uuid" in statements[0]
+        assert len(statements) == (2 if held else 1)
+        if held:
+            assert "resource_tier = %(value)s" in statements[1]
+        # Every statement after the first runs on the transaction's connection.
+        assert passed[0] is None and all(p is conn for p in passed[1:])
+
 
 class TestCreate:
     @pytest.mark.asyncio

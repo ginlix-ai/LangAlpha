@@ -4,16 +4,21 @@
  * to the queue behind it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes, useLocation } from 'react-router';
-import { renderWithProviders } from '@/test/utils';
+import { createTestQueryClient, renderWithProviders } from '@/test/utils';
+import { queryKeys } from '@/lib/queryKeys';
 import type { CliApproval } from '@/api/cliApprovals';
 
 const api = vi.hoisted(() => ({
   getPendingCliApprovals: vi.fn(),
   decideCliApproval: vi.fn(),
+  submitCliApprovalSecret: vi.fn(),
 }));
-vi.mock('@/api/cliApprovals', () => api);
+vi.mock('@/api/cliApprovals', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/cliApprovals')>()),
+  ...api,
+}));
 
 const toast = vi.hoisted(() => vi.fn());
 vi.mock('@/components/ui/use-toast', () => ({ toast }));
@@ -57,7 +62,7 @@ function Where() {
   return <div data-testid="where">{useLocation().pathname}</div>;
 }
 
-function renderHost() {
+function renderHost(queryClient = createTestQueryClient()) {
   return renderWithProviders(
     <>
       <CliApprovalHost />
@@ -65,6 +70,7 @@ function renderHost() {
         <Route path="*" element={<Where />} />
       </Routes>
     </>,
+    { queryClient },
   );
 }
 
@@ -78,6 +84,8 @@ beforeEach(() => {
   api.getPendingCliApprovals.mockReset();
   api.decideCliApproval.mockReset();
   api.decideCliApproval.mockResolvedValue(undefined);
+  api.submitCliApprovalSecret.mockReset();
+  api.submitCliApprovalSecret.mockResolvedValue({ delivered: true });
   toast.mockReset();
   approveAlways.mockClear();
 });
@@ -413,5 +421,272 @@ describe('CliApprovalHost: the queue', () => {
     expect(await screen.findByTestId('cli-approval-expiry')).toHaveTextContent('Expires in 0:00');
     await waitFor(() => expect(api.getPendingCliApprovals).toHaveBeenCalledTimes(2));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+});
+
+describe('CliApprovalHost: secrets', () => {
+  const command = requester({ kind: 'command', computer_name: 'My Mac', thread_id: 't-3', thread_title: 'Release' });
+  function secretRequest(over: Partial<{ approval_id: string; name: string; exists: boolean; description: string; reason: string }> = {}) {
+    const { approval_id = 'ap-s', name = 'GITHUB_TOKEN', exists = false, description = 'GitHub PAT for the deploy script', reason = 'To push the release tag' } = over;
+    return approval({
+      approval_id,
+      action: 'secret_request',
+      target: { name, exists },
+      details: { description, reason },
+      requester: command,
+    });
+  }
+  const field = () => screen.getByTestId('cli-approval-secret-value') as HTMLInputElement;
+  const SECRET = 'ghp_s3cret';
+
+  it('asks for the value: who asked and why, the name, what it is for, the field focused', async () => {
+    api.getPendingCliApprovals.mockResolvedValue([secretRequest()]);
+    renderHost();
+    expect(await screen.findByRole('heading', { name: 'Add secret “GITHUB_TOKEN”?' }, LOAD)).toBeInTheDocument();
+    expect(await sentence()).toBe('A command from “Release” on “My Mac” asked to add this secret to Secrets.');
+    const box = await dialog();
+    expect(within(box).getByTestId('cli-approval-preview').textContent).toBe('To push the release tag');
+    expect(within(box).getByText('GitHub PAT for the deploy script')).toBeInTheDocument();
+    const input = within(box).getByLabelText('GITHUB_TOKEN');
+    expect(input).toHaveAttribute('type', 'password');
+    expect(input).toHaveAttribute('autocomplete', 'off');
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(within(box).queryByText('This replaces the value saved now.')).not.toBeInTheDocument();
+    expect(
+      within(box).getByText('Code on any of your computers can read this value. Save it only if you expected this request.'),
+    ).toBeInTheDocument();
+  });
+
+  it('says when the value replaces one saved now', async () => {
+    api.getPendingCliApprovals.mockResolvedValue([secretRequest({ exists: true })]);
+    renderHost();
+    expect(await screen.findByRole('heading', { name: 'Replace secret “GITHUB_TOKEN”?' }, LOAD)).toBeInTheDocument();
+    expect(within(await dialog()).getByText('This replaces the value saved now.')).toBeInTheDocument();
+  });
+
+  it('saves the value to its route on Enter, closes and reads the vault again', async () => {
+    api.getPendingCliApprovals.mockResolvedValueOnce([secretRequest()]).mockResolvedValue([]);
+    const queryClient = createTestQueryClient();
+    // Read before, and kept unobserved, so the save can be seen to read them again.
+    for (const key of [queryKeys.userVault.secrets(), queryKeys.mcp.all]) {
+      queryClient.setQueryDefaults(key, { gcTime: Infinity });
+      queryClient.setQueryData(key, {});
+    }
+    renderHost(queryClient);
+    const box = await dialog();
+    const save = within(box).getByRole('button', { name: 'Save' });
+    expect(save).toBeDisabled();
+    fireEvent.change(field(), { target: { value: '   ' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(field(), { target: { value: SECRET } });
+    expect(save).toBeEnabled();
+    fireEvent.submit(field().closest('form')!);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.submitCliApprovalSecret).toHaveBeenCalledWith('ap-s', SECRET, false);
+    expect(api.decideCliApproval).not.toHaveBeenCalled();
+    expect(queryClient.getQueryState(queryKeys.userVault.secrets())?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(queryKeys.mcp.all)?.isInvalidated).toBe(true);
+    // The value reached the route and nothing else the app keeps.
+    const kept = JSON.stringify([
+      queryClient.getQueryCache().getAll().map((q) => q.state),
+      queryClient.getMutationCache().getAll().map((m) => m.state),
+    ]);
+    expect(kept).not.toContain(SECRET);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('keeps a request dismissed since a save started hidden when that save settles late', async () => {
+    const a = secretRequest({ approval_id: 'ap-a', name: 'KEY_A' });
+    const c = secretRequest({ approval_id: 'ap-c', name: 'KEY_C' });
+    // Only A waits as its save starts; C arrives while the save is in flight,
+    // so the save's own render never listed it.
+    api.getPendingCliApprovals.mockResolvedValue([a]);
+    let settle!: (v: { delivered: boolean }) => void;
+    api.submitCliApprovalSecret.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
+    const queryClient = createTestQueryClient();
+    renderHost(queryClient);
+    expect(await screen.findByRole('heading', { name: 'Add secret “KEY_A”?' }, LOAD)).toBeInTheDocument();
+    fireEvent.change(field(), { target: { value: SECRET } });
+    fireEvent.submit(field().closest('form')!);
+    await waitFor(() => expect(api.submitCliApprovalSecret).toHaveBeenCalledWith('ap-a', SECRET, false));
+
+    api.getPendingCliApprovals.mockResolvedValue([a, c]);
+    await act(() => queryClient.invalidateQueries({ queryKey: queryKeys.cliApprovals.pending() }));
+
+    // A is closed while its save is in flight, so C shows; C is closed unanswered.
+    fireEvent.keyDown(await dialog(), { key: 'Escape' });
+    expect(await screen.findByRole('heading', { name: 'Add secret “KEY_C”?' }, LOAD)).toBeInTheDocument();
+    fireEvent.keyDown(await dialog(), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    const reads = api.getPendingCliApprovals.mock.calls.length;
+    await act(async () => settle({ delivered: true }));
+    await waitFor(() => expect(api.getPendingCliApprovals.mock.calls.length).toBeGreaterThan(reads));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('says when the value was saved but the request had ended, so the agent was not told', async () => {
+    api.getPendingCliApprovals.mockResolvedValueOnce([secretRequest()]).mockResolvedValue([]);
+    api.submitCliApprovalSecret.mockResolvedValueOnce({ delivered: false });
+    renderHost();
+    await dialog();
+    fireEvent.change(field(), { target: { value: SECRET } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(toast).toHaveBeenCalledWith({ description: "Saved. The request had already ended, so the agent wasn't told." });
+  });
+
+  it('declines through the decision route, sending no value', async () => {
+    api.getPendingCliApprovals.mockResolvedValueOnce([secretRequest({ approval_id: 'ap-no' })]).mockResolvedValue([]);
+    renderHost();
+    const box = await dialog();
+    fireEvent.change(field(), { target: { value: SECRET } });
+    fireEvent.click(within(box).getByRole('button', { name: 'Decline' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.decideCliApproval).toHaveBeenCalledWith('ap-no', false);
+    expect(api.submitCliApprovalSecret).not.toHaveBeenCalled();
+  });
+
+  it('drops the typed value when it closes, so the next request starts empty', async () => {
+    api.getPendingCliApprovals.mockResolvedValue([
+      secretRequest({ approval_id: 'ap-1', name: 'FIRST_KEY' }),
+      secretRequest({ approval_id: 'ap-2', name: 'SECOND_KEY' }),
+    ]);
+    renderHost();
+    await screen.findByRole('heading', { name: 'Add secret “FIRST_KEY”?' }, LOAD);
+    fireEvent.change(field(), { target: { value: SECRET } });
+    fireEvent.keyDown(await dialog(), { key: 'Escape' });
+    expect(await screen.findByRole('heading', { name: 'Add secret “SECOND_KEY”?' })).toBeInTheDocument();
+    expect(field().value).toBe('');
+    expect(screen.queryByDisplayValue(SECRET)).not.toBeInTheDocument();
+    expect(api.submitCliApprovalSecret).not.toHaveBeenCalled();
+  });
+
+  // Nothing was saved, so the dialog closing must not read as a save.
+  it.each<[string, { status: number; data: unknown }]>([
+    ['answered elsewhere (409)', { status: 409, data: { detail: { type: 'approval_decided' } } }],
+    ['run out (404)', { status: 404, data: { detail: 'Not found' } }],
+  ])('closes and says the key was not saved when the request was %s', async (_label, response) => {
+    api.getPendingCliApprovals.mockResolvedValueOnce([secretRequest()]).mockResolvedValue([]);
+    api.submitCliApprovalSecret.mockRejectedValueOnce({ response });
+    renderHost();
+    await dialog();
+    fireEvent.change(field(), { target: { value: SECRET } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.getPendingCliApprovals).toHaveBeenCalledTimes(2);
+    expect(toast).toHaveBeenCalledWith({
+      variant: 'destructive',
+      description: "This request is no longer waiting, so the key wasn't saved.",
+    });
+  });
+
+  it('says the vault is full and keeps the dialog open', async () => {
+    api.getPendingCliApprovals.mockResolvedValue([secretRequest()]);
+    api.submitCliApprovalSecret.mockRejectedValueOnce({
+      response: { status: 409, data: { detail: { type: 'secret_limit', message: 'Secret limit reached', max: 50 } } },
+    });
+    renderHost();
+    await dialog();
+    fireEvent.change(field(), { target: { value: SECRET } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith({
+        variant: 'destructive',
+        description: 'Secrets holds 50 of 50. Delete a key you no longer use, then save this one.',
+      }),
+    );
+    expect(await dialog()).toHaveAttribute('data-cli-approval', 'ap-s');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('puts a deletion as an ordinary question', async () => {
+    api.getPendingCliApprovals
+      .mockResolvedValueOnce([approval({ approval_id: 'ap-del', action: 'secret_delete', target: { name: 'OLD_KEY' }, details: {}, requester: command })])
+      .mockResolvedValue([]);
+    renderHost();
+    expect(await screen.findByRole('heading', { name: 'Delete secret “OLD_KEY”?' }, LOAD)).toBeInTheDocument();
+    expect(await sentence()).toBe('A command from “Release” on “My Mac” asked to delete this secret.');
+    const box = await dialog();
+    expect(within(box).getByText("This can't be undone.")).toBeInTheDocument();
+    expect(within(box).queryByTestId('cli-approval-secret-value')).not.toBeInTheDocument();
+    const remove = within(box).getByRole('button', { name: 'Delete' });
+    expect(remove).toHaveAttribute('data-variant', 'destructive');
+    fireEvent.click(remove);
+    await waitFor(() => expect(api.decideCliApproval).toHaveBeenCalledWith('ap-del', true));
+  });
+
+  function secretImport(over: Partial<{ secrets: { name: string; exists: boolean }[]; source: string; reason: string; skipped: { name: string; reason: string }[] }> = {}) {
+    const {
+      secrets = [
+        { name: 'ALPHA_KEY', exists: false },
+        { name: 'GITHUB_TOKEN', exists: true },
+        { name: 'OPENAI_API_KEY', exists: false },
+      ],
+      source = '/home/workspace/proj/.env',
+      reason = 'To run the backtest',
+      skipped = [],
+    } = over;
+    return approval({ approval_id: 'ap-imp', action: 'secret_import', target: { secrets }, details: { source, reason, skipped }, requester: command } as Partial<CliApproval>);
+  }
+
+  it('puts an import as a plain question: the file, who asked and why, replacements first', async () => {
+    api.getPendingCliApprovals.mockResolvedValueOnce([secretImport()]).mockResolvedValue([]);
+    renderHost();
+    expect(await screen.findByRole('heading', { name: 'Import 3 secrets from “.env”?' }, LOAD)).toBeInTheDocument();
+    expect(await sentence()).toBe('A command from “Release” on “My Mac” asked to import these secrets into Secrets.');
+    const box = await dialog();
+    expect(within(box).getByTestId('cli-approval-import-source').textContent).toBe('/home/workspace/proj/.env');
+    expect(within(box).getByTestId('cli-approval-preview').textContent).toBe('To run the backtest');
+    // The replacement is listed first, under its warning; the new ones after.
+    const replacing = within(box).getByTestId('secret-import-replacing');
+    expect(within(replacing).getByText('Replaces the value already saved')).toBeInTheDocument();
+    expect(within(replacing).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['GITHUB_TOKEN']);
+    const added = within(box).getByTestId('secret-import-new');
+    expect(within(added).getByText('New')).toBeInTheDocument();
+    expect(within(added).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['ALPHA_KEY', 'OPENAI_API_KEY']);
+    expect(replacing.compareDocumentPosition(added) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(box).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(within(box).queryByTestId('secret-import-skipped')).not.toBeInTheDocument();
+    expect(
+      within(box).getByText(
+        'These values come from a file on the computer, which the agent can write. Code on any of your computers can read them.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(box).queryByTestId('cli-approval-secret-value')).not.toBeInTheDocument();
+    await waitFor(() => expect(within(box).getByRole('button', { name: 'Decline' })).toHaveFocus());
+    fireEvent.click(within(box).getByRole('button', { name: 'Import' }));
+    await waitFor(() => expect(api.decideCliApproval).toHaveBeenCalledWith('ap-imp', true));
+    expect(api.submitCliApprovalSecret).not.toHaveBeenCalled();
+  });
+
+  it('says which lines an import leaves out, and declines', async () => {
+    api.getPendingCliApprovals
+      .mockResolvedValueOnce([
+        secretImport({
+          secrets: [{ name: 'ONLY_KEY', exists: false }],
+          source: '',
+          skipped: [
+            { name: 'EMPTY', reason: 'no_value' },
+            { name: '1BAD', reason: 'invalid_name' },
+            { name: 'line 7', reason: 'unparsed' },
+            { name: 'PATH', reason: 'reserved_name' },
+            { name: 'GITHUB_TOKEN', reason: 'already_saved' },
+            { name: '12 more', reason: 'omitted' },
+          ],
+        }),
+      ])
+      .mockResolvedValue([]);
+    renderHost();
+    expect(await screen.findByRole('heading', { name: 'Import 1 secret?' }, LOAD)).toBeInTheDocument();
+    const box = await dialog();
+    expect(within(box).queryByTestId('cli-approval-import-source')).not.toBeInTheDocument();
+    expect(within(box).queryByTestId('secret-import-replacing')).not.toBeInTheDocument();
+    expect(within(box).getByTestId('secret-import-skipped').textContent).toBe(
+      "Not imported: EMPTY (no value), 1BAD (invalid name), line 7 (couldn't be read), PATH (reserved name), GITHUB_TOKEN (already saved), 12 more",
+    );
+    fireEvent.click(within(box).getByRole('button', { name: 'Decline' }));
+    await waitFor(() => expect(api.decideCliApproval).toHaveBeenCalledWith('ap-imp', false));
   });
 });

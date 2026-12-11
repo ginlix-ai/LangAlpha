@@ -380,6 +380,8 @@ _RUNTIME_OWNED_ENV = frozenset(
         "UV_PYTHON_INSTALL_DIR",
         "UV_CACHE_DIR",
         "MPLCONFIGDIR",
+        "LANGALPHA_DATA_TOKEN_FILE",
+        # The former name, which a data client synced before the rename reads.
         "GINLIX_TOKEN_FILE",
     }
 )
@@ -406,6 +408,9 @@ def env_file(env: Mapping[str, str], home: str, root: str) -> str:
         f"export UV_CACHE_DIR={q(p.uv_cache)}",
         # Where the install leaves the font cache a Mac needs (see bootstrap).
         f"export MPLCONFIGDIR={q(p.matplotlib)}",
+        f"export LANGALPHA_DATA_TOKEN_FILE={q(SandboxLayout(root).mcp_tokens)}",
+        # A client synced before the rename reads only the former name, and the
+        # env is rewritten before the asset sync replaces it, which can fail.
         f"export GINLIX_TOKEN_FILE={q(SandboxLayout(root).mcp_tokens)}",
         ': "${LANG:=C.UTF-8}"; export LANG',
     ]

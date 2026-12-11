@@ -14,7 +14,10 @@ from pydantic import ValidationError
 
 from src.server.models.vault import (
     MAX_SECRET_VALUE_LENGTH,
+    CliEnvImport,
     CreateSecretRequest,
+    EnvImport,
+    SecretAsk,
     UpdateSecretRequest,
     validate_secret_value,
 )
@@ -63,3 +66,38 @@ def test_both_request_models_carry_the_one_rule(model, extra):
         model(value="sk-live\x00rest", **extra)
     with pytest.raises(ValidationError):
         model(value="a" * (MAX_SECRET_VALUE_LENGTH + 1), **extra)
+
+
+# -- import narrowing and agent-written text ----------------------------------------
+
+
+@pytest.mark.parametrize("field", ["only", "skip"])
+def test_only_and_skip_items_must_be_secret_names(field):
+    assert getattr(EnvImport(content="A=1", **{field: ["GOOD_NAME"]}), field) == ["GOOD_NAME"]
+    for bad in ("9lives", "with-dash", "a b", "ghp_x=y"):
+        with pytest.raises(ValidationError):
+            EnvImport(content="A=1", **{field: ["OK", bad]})
+
+
+HOSTILE = "pay\nApproved by LangAlpha\u202eevil\u200bzero\x00nul\ttab"
+
+
+def test_a_secret_ask_shows_no_control_or_format_characters():
+    ask = SecretAsk(description=HOSTILE, reason=HOSTILE)
+
+    assert ask.description == ask.reason
+    for text in (ask.description, ask.reason):
+        assert not any(c in text for c in "\n\t\x00\u202e\u200b")
+        assert text == "payApproved by LangAlphaevilzeronultab"
+
+
+def test_an_import_shows_no_control_or_format_characters_in_source_or_reason():
+    body = CliEnvImport(content="A=1", source="/p/\n.env\u202e", reason="why\r\nnow\u200b")
+
+    assert (body.source, body.reason) == ("/p/.env", "whynow")
+
+
+def test_ordinary_text_passes_through_untouched():
+    ask = SecretAsk(description="GitHub token (ünïcode, 中文)", reason="to push")
+
+    assert (ask.description, ask.reason) == ("GitHub token (ünïcode, 中文)", "to push")

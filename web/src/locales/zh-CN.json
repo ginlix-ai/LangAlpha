@@ -430,6 +430,11 @@
     "statusDeleted": "已删除",
     "statusUpdating": "更新中",
     "statusPreparing": "准备中",
+    "statusSettingUp": "设置中",
+    "statusConnecting": "连接中",
+    "statusConnected": "已连接",
+    "statusDisconnecting": "断开中",
+    "statusDisconnected": "已断开",
     "rename": "重命名计算机",
     "renameLabel": "计算机名称",
     "renameFailed": "无法重命名计算机",
@@ -471,7 +476,9 @@
     "removeBlocked": {
       "specChange": "规格更改完成后即可移除。",
       "starting": "启动完成后即可移除。",
-      "stopping": "停止后即可移除。"
+      "stopping": "停止后即可移除。",
+      "connecting": "连接成功后才能移除。",
+      "disconnecting": "断开连接后才能移除。"
     },
     "removeHomeFiles": {
       "failed": "{{mac}} 离线期间在这台计算机上写的文件没能复制到 Home。移除这台计算机会删除它们。",
@@ -598,6 +605,7 @@
       "measuring": "正在测量",
       "breakdownFailed": "暂时无法读取存储信息。",
       "startForBreakdown": "启动计算机后可查看每个工作区的占用。",
+      "connectForBreakdown": "连接后即可查看每个工作区的占用。",
       "breakdownUnavailable": "这台计算机不提供按工作区的存储明细。",
       "other": "系统、缓存和共享文件",
       "lowTitle": "磁盘空间快满了",
@@ -651,7 +659,6 @@
       "tunneling": "正在通过隧道连接 {{hostname}}。无法从互联网访问这台机器，所以改为由它主动连出。这需要几秒钟。",
       "readyTunnel": "{{hostname}}，通过隧道",
       "tunnelBadge": "隧道",
-      "tunnelOffline": "隧道已离线",
       "pairFailedNext": "修复后重新运行命令，或自行输入地址：",
       "pairRerun": "修复后重新运行命令。",
       "pairOtherUser": "命令是以 {{username}} 身份运行的。如需换一个登录用户，请以该用户身份运行命令。",
@@ -728,7 +735,6 @@
       "thisMacBadge": "这台 Mac",
       "provider": "远程控制",
       "asAccount": "以 {{account}} 身份",
-      "notConnected": "未连接",
       "pairedElsewhere": "已连接到其他账号",
       "paused": "远程控制已暂停，可在 {{brand}} 菜单中恢复。",
       "removeTurnsOff": "这台 Mac 上的远程控制也会随之关闭。",
@@ -756,13 +762,14 @@
     },
     "startFailure": {
       "lead": "无法启动。",
+      "leadConnect": "无法连接。",
       "reinstall": "重新安装…",
       "reconnect": "重新连接…"
     },
     "restartRefused": {
       "folderMarked": "该文件夹属于另一台计算机，可能来自另一个 {{brand}} 账户或服务器。",
       "folderOwned": "你的另一台计算机正在使用该文件夹。移除那台计算机即可释放该文件夹。",
-      "notStopped": "这台计算机正在启动或运行中。请在它停止后重试。",
+      "notStopped": "这台计算机正在连接或断开连接。请稍后再试。",
       "specInProgress": "这台计算机正在更改配置。请在完成后重试。",
       "unanswered": "该机器没有响应。请确认它已开机并已连接，然后重试。",
       "reinstallFailed": "无法重新安装这台计算机，请重试。",
@@ -832,6 +839,20 @@
       "changed": "保存时文件被修改，下次备份会重试。",
       "unreadable": "无法在沙箱中读取，请检查权限。",
       "failed": "上传失败，下次备份会重试。"
+    },
+    "connection": {
+      "connected": "已连接。",
+      "connecting": "正在连接。",
+      "disconnecting": "正在断开。",
+      "disconnectedSince": "自 {{time}} 起已断开。",
+      "disconnected": "已断开。",
+      "pairedElsewhere": "它现在连接在另一个账号上。重新连接后才能在这里使用。",
+      "remoteControlUp": "只要 Mac 处于唤醒状态并已联网，就会一直保持连接，关掉桌面应用也不影响。",
+      "remoteControlDown": "请唤醒你的 Mac 并确认已联网。它会自动连上，关掉桌面应用也没关系。",
+      "tunnelUp": "只要机器开着且能联网，就会一直保持连接。",
+      "tunnelDown": "只要机器开着且能联网，它会自动重新连接。",
+      "directUp": "每次使用时都会通过 SSH 连接它。",
+      "directDown": "下次使用时会再试一次。请确认机器已开机且能联网。"
     }
   },
   "thread": {
@@ -1157,7 +1178,7 @@
       "titleNamed": "连不上 {{name}}",
       "title": "连不上这个工作区的电脑",
       "titleService": "暂时连不上电脑",
-      "remoteControl": "请唤醒你的 Mac，并确认上面的桌面应用已打开，然后重试。",
+      "remoteControl": "请唤醒你的 Mac 并确认已联网，然后重试。它会自动连上，关掉桌面应用也没关系。",
       "checkMac": "请唤醒你的 Mac，确认它已联网，然后重试。",
       "checkNamed": "请确认 {{name}} 已开机并联网，然后重试。",
       "check": "请确认这台电脑已开机并联网，然后重试。",
@@ -1205,6 +1226,8 @@
     "planLimitWindowReset": "您的 {{plan}} 套餐的{{window}}已用完，将于 {{time}} 重置。可以换一个模型，或等重置后再发送。",
     "planLimitReset": "您的 {{plan}} 套餐额度已用完，将于 {{time}} 重置。可以换一个模型，或等重置后再发送。",
     "planLimitUnknown": "您的 {{plan}} 套餐额度已用完。可以换一个模型，或稍后再发送。",
+    "planLimitWindowResetPast": "本轮因 {{plan}} 套餐的{{window}}用完而停止，该额度已于 {{time}} 重置。",
+    "planLimitResetPast": "本轮因 {{plan}} 套餐额度用完而停止，该额度已于 {{time}} 重置。",
     "planLimitWindow": {
       "five_hour": " 5 小时额度",
       "seven_day": "每周额度",
@@ -1508,6 +1531,9 @@
       "quiet_one": "1 次检查 · 无新情况 · {{time}}",
       "quiet_other": "{{count}} 次检查 · 无新情况 · 最近一次 {{time}}",
       "quietEntry": "{{time}} · {{labels}} · {{status}}",
+      "stopped_one": "1 次检查 · 因套餐限额停止 · {{time}}",
+      "stopped_other": "{{count}} 次检查 · 因套餐限额停止 · 最近一次 {{time}}",
+      "stoppedEntry": "{{time}} · {{labels}}",
       "chip_one_untimed": "1 个唤醒",
       "chip_other_untimed": "{{count}} 个唤醒",
       "settingWakeups": "设置唤醒中...",
@@ -2692,12 +2718,16 @@
       "seven_day_overage_included": "Claude 套餐的每周 Fable 限额"
     },
     "limitTitle": "Claude 套餐已达限额",
-    "stopped": "{{window}}已用完，本轮已停止，将于 {{time}} 重置。没有改用其他模型运行。",
-    "stoppedBilled": "{{window}}已用完，本轮已停止，将于 {{time}} 重置。没有改用其他模型运行。已在进行中的请求计入了你的额外用量。",
-    "stoppedUnknown": "Claude 套餐的限额已用完，本轮已停止。没有改用其他模型运行。",
-    "stoppedBilledUnknown": "Claude 套餐的限额已用完，本轮已停止。没有改用其他模型运行。已在进行中的请求计入了你的额外用量。",
+    "otherModel": "换个模型继续",
+    "retryNow": "立即重试",
+    "stopped": "{{window}}已用完，本轮已停止，将于 {{time}} 重置。",
+    "stoppedBilled": "{{window}}已用完，本轮已停止，将于 {{time}} 重置。已在进行中的请求计入了你的额外用量。",
+    "stoppedUnknown": "Claude 套餐的限额已用完，本轮已停止。",
+    "stoppedBilledUnknown": "Claude 套餐的限额已用完，本轮已停止。已在进行中的请求计入了你的额外用量。",
     "refused": "{{window}}已用完，{{time}} 重置前无法使用。请换一个模型，或在重置后再发送。",
     "refusedUnknown": "Claude 套餐的限额已用完，Claude 没有告知重置时间。请换一个模型，或稍后再发送。",
+    "stoppedPast": "本轮因 {{window}}用完而停止，该限额已于 {{time}} 重置。",
+    "stoppedBilledPast": "本轮因 {{window}}用完而停止，该限额已于 {{time}} 重置。已在进行中的请求计入了你的额外用量。",
     "billed": "{{window}}在这次回复中用完，最后一次请求计入了你的额外用量。Claude Code 将等到 {{time}} 重置后再运行。",
     "billedUnknown": "Claude 套餐的限额在这次回复中用完，最后一次请求计入了你的额外用量。Claude Code 将等到限额重置后再运行。",
     "limit": "{{window}}已用完，{{time}} 重置前无法使用。如需继续，请换一个模型。",
@@ -3455,6 +3485,11 @@
       "automationEdit": "修改自动化“{{name}}”？",
       "automationTrigger": "运行自动化“{{name}}”？",
       "automationResume": "继续自动化“{{name}}”？",
+      "secretRequest": "添加密钥“{{name}}”？",
+      "secretReplace": "替换密钥“{{name}}”？",
+      "secretDelete": "删除密钥“{{name}}”？",
+      "secretImport_other": "从“{{file}}”导入 {{count}} 个密钥？",
+      "secretImportUnnamed_other": "导入 {{count}} 个密钥？",
       "unknown": "允许“{{name}}”？",
       "unknownUnnamed": "允许这项操作？"
     },
@@ -3483,6 +3518,10 @@
       "automationTriggerWhere": "立即{{where}}运行这个自动化",
       "automationResume": "继续这个自动化",
       "automationResumeWhere": "继续这个自动化，它{{where}}运行",
+      "secretRequest": "添加这个密钥",
+      "secretReplace": "替换这个密钥的值",
+      "secretDelete": "删除这个密钥",
+      "secretImport": "导入这些密钥",
       "unknown": "执行一项当前版本的应用无法显示的操作。刷新页面即可查看具体内容"
     },
     "where": {
@@ -3508,6 +3547,9 @@
       "computerFiles": "{{brand}} 在这台机器上的文件也会一并删除。",
       "computerKey": "我们的密钥也会从 ~/.ssh/authorized_keys 中移除。",
       "computerWorkspaces": "它上面的工作区会一并删除：{{names}}。",
+      "secretReplaces": "保存后会替换当前存储的值。",
+      "secretReadable": "你任何一台电脑上运行的代码都能读到这个值。如果你没有预料到这个请求，请不要保存。",
+      "secretsFromFile": "这些值来自这台电脑上的一个文件，Agent 可以改写这个文件。你任何一台电脑上运行的代码都能读到它们。",
       "cannotUndo": "此操作无法撤销。"
     },
     "expiresIn": "{{time}} 后失效",
@@ -3521,7 +3563,14 @@
     "decline": "拒绝",
     "alwaysApprove": "始终允许",
     "alwaysApproveHint": "这次及以后创建工作区都不再询问，可在设置中关闭。",
-    "allow": "允许"
+    "allow": "允许",
+    "import": "导入",
+    "secretPlaceholder": "粘贴或输入值",
+    "secretFailed": "未能保存密钥，请重试。",
+    "secretNotWaiting": "这个请求已经结束，密钥没有保存。",
+    "secretUndelivered": "已保存，但请求已经结束，Agent 没有收到通知。",
+    "secretLimit": "密钥已存满 {{max}}/{{max}} 个。请先删除一个不再使用的密钥，再保存这个。",
+    "secretTakenMeanwhile": "在此期间，“{{name}}”已在别处保存，现在保存会替换它。"
   },
   "vendorTerms": {
     "title": "接受 {{name}} 的服务条款",

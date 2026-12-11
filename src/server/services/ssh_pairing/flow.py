@@ -30,7 +30,8 @@ from src.server.models.computer import (
     ComputerSSHTunnelRequest,
 )
 from src.server.contracts.computer_errors import ComputerRepairRefused
-from src.server.services.ssh_computer_repair import check_repairable
+from src.server.services.runs.executor import LocalRunExecutor
+from src.server.services.ssh_computer_repair import WORK_RUNNING, check_repairable
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded, spend_dials
 from src.server.services.ssh_computers import (
     client_key,
@@ -332,13 +333,16 @@ async def _settle(
 
 async def _bound_not_repairable(pairing: PairingState) -> Optional[str]:
     """Why the computer a pairing pairs again may no longer be repaired, as a
-    start begun since (in another tab, or by a turn) makes it; None when it
-    may, or when the pairing adds a machine.
+    start or stop under way makes it; None when it may, or when the pairing
+    adds a machine.
 
-    Asked before the machine takes the new key and tunnel: a running
-    computer's machine paired again would drop the tunnel the computer is
-    reached through, and the reconnect that would name the new one is
-    refused.
+    Asked before the machine takes the new key and tunnel, which drops the
+    tunnel the computer is reached through: the reconnect that names the new
+    one must still be taken. A running computer may be repaired, since its
+    reconnect stops it first, unless work runs there, which that stop refuses:
+    it would be left on the tunnel this pairing drops until the work ended. A
+    stopped one with work still running, as its connection leaves it, is
+    refused too, since the reconnect refuses it.
     """
     if pairing.computer_id is None:
         return None
@@ -346,6 +350,10 @@ async def _bound_not_repairable(pairing: PairingState) -> Optional[str]:
         check_repairable(await get_computer(pairing.computer_id))
     except (ValueError, ComputerRepairRefused) as e:
         return str(e)
+    if await LocalRunExecutor.get_instance().has_active_tasks_for_computer(
+        pairing.computer_id
+    ):
+        return WORK_RUNNING
     return None
 
 

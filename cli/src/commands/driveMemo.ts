@@ -49,10 +49,6 @@ function choice<T extends string>(flag: string, text: string | undefined, allowe
   return text as T;
 }
 
-/** `A, b` as `["A", "b"]`; an empty string is an empty list, which clears them. */
-const tickers = (text: string | undefined): string[] | undefined =>
-  text === undefined ? undefined : text.split(",").map((t) => t.trim()).filter(Boolean);
-
 async function setMemo(
   ctx: Pick<Ctx, "api" | "args">,
   path: string,
@@ -131,7 +127,7 @@ export const driveMemo: Command[] = [
     async run(ctx) {
       const path = ctx.args.op("path");
       const st = choice("status", ctx.args.str("status"), STATUSES);
-      const entry = await setMemo(ctx, path, { memo: true, status: st, tickers: tickers(ctx.args.str("tickers")) });
+      const entry = await setMemo(ctx, path, { memo: true, status: st, tickers: ctx.args.list("tickers") });
       print(ctx.json, entry, () => {
         const m = entry.memo;
         const parts = [m?.status ? `status ${m.status}` : "", m?.tickers?.length ? `tickers ${tickerText(m.tickers)}` : ""].filter(Boolean);
@@ -164,7 +160,7 @@ export const driveMemo: Command[] = [
       const { args } = ctx;
       const given = choice("status", args.str("status"), [...STATUSES, "none"] as const);
       const st = given === "none" ? null : given;
-      const list = tickers(args.str("tickers"));
+      const list = args.list("tickers");
       if (st === undefined && list === undefined) throw usage("Pass --status or --tickers");
       const path = args.op("path");
       const entry = await setMemo(ctx, path, { status: st, tickers: list }, `${path} is not a memo. Mark it first: la drive memo mark ${sh(path)}${spaceFlag(ctx)}`);

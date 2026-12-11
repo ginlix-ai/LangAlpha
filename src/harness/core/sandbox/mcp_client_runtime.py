@@ -2525,8 +2525,8 @@ def _start_supervisor(path: str) -> bool:
     with _supervisor_start_lock:
         if _socket_alive(path):
             return True
-        # LANGALPHA_TURN_CWD is dropped with the trace file and the subagent's
-        # server limit: each names this one caller, and the daemon outlives it
+        # LANGALPHA_TURN_CWD is dropped with the trace file, the job's outbox
+        # and the subagent's server limit: each names this one caller, and the daemon outlives it
         # serving every workspace on the computer, so inheriting any would pin
         # it to whichever turn happened to start it. Each under both its
         # names: a server of a later release sets the LANGALPHA_ one.
@@ -2540,6 +2540,8 @@ def _start_supervisor(path: str) -> bool:
             "PTC_WORKSPACE_CONFIG",
             "LANGALPHA_ALLOWED_SERVERS",
             "PTC_ALLOWED_SERVERS",
+            "LANGALPHA_OUTBOX_FILE",
+            "PTC_CHART_FILE",
         )
         env = {k: v for k, v in os.environ.items() if k not in _CALLER_ONLY_ENV}
         existing = env.get("PYTHONPATH") or ""

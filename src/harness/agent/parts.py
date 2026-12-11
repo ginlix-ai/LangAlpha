@@ -53,7 +53,8 @@ class OutboxPublished:
     artifact: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
 
-# (a job's outbox, the workspace it ran for) -> what it came to.
+# (a job's outbox lines a taker takes, the workspace it ran for) -> what they
+# came to.
 JobOutbox = Callable[["Outbox", "str | None"], Awaitable[OutboxPublished]]
 
 
@@ -325,6 +326,37 @@ class WebTools:
     default_engine: Callable[..., str]
 
 
+@dataclass(frozen=True)
+class WheelRelease:
+    """One platform's wheel: the https address it downloads from, its
+    SHA-256, which the computer checks it against, and its size in bytes,
+    which caps the download where given."""
+
+    url: str
+    sha256: str
+    size: int | None = None
+
+
+@dataclass(frozen=True)
+class SandboxWheel:
+    """A Python wheel a part puts on every computer the toolset serves.
+
+    ``name`` is its unit's name in the toolset table and its folder on the
+    computer: lowercase letters, digits and hyphens, the distribution's own
+    name where it fits, and not ``converging``, a file of the runtime's own.
+    ``linux_x64`` and ``linux_arm64`` are its releases for the two platforms
+    the images run, each https and built for the image's Python (3.12); a
+    pure-Python wheel is the same release on both. A wheel with a module
+    named as one of the standard library's, or as site's ``sitecustomize``
+    or ``usercustomize``, fails to install.
+    """
+
+    name: str
+    version: str
+    linux_x64: WheelRelease
+    linux_arm64: WheelRelease
+
+
 @dataclass(frozen=True, kw_only=True)
 class AgentPart:
     """One product area's additions, named after the area.
@@ -387,12 +419,21 @@ class AgentPart:
     would otherwise fill with bodies nothing there shows. A type the agent or
     another part already forwards is refused.
 
-    ``job_outbox`` takes what an ended command's job wrote to its outbox and
-    the workspace it ran for. Code on the computer publishes there, since it
-    has no way to the server of its own, so what a job published is stored
-    and reported where the job ends: its text follows the call's result and
-    its artifact entries join the result's artifact. The outbox's lines carry
-    no type to route them by, so one installed part at most may take it.
+    ``job_outbox`` returns, by kind, what takes the records of that kind an
+    ended command's job wrote to its outbox, called with them and the
+    workspace the job ran for. Code on the computer publishes there
+    (``job_outbox.publish``), since it has no way to the server of its own,
+    so what a job published is stored and reported where the job ends. The
+    outbox is split by the kind each line names (one naming none is a chart
+    layer, as chartkit writes them), each taker gets its kinds'
+    lines in the order written, the kind among their keys, and one taking
+    several kinds is called once with all of them. The takers' texts follow
+    the call's result in the order of their first lines, then a line for
+    each record nothing took; their artifact entries join the result's
+    artifact, and an entry under a key an earlier taker gave is dropped and
+    logged, the earlier one standing. A taker that raises costs its own
+    records alone, which the result says were not published. A kind another
+    part already takes is refused.
 
     ``web`` gives the build's web tools. They bind after the file tools, on
     the main agent and on a subagent that asks for ``web``, and a build binds
@@ -499,6 +540,20 @@ class AgentPart:
     a computer's environment is built, since a value may change while the
     process runs, and returns the same names every time. A name another part
     already settles is refused.
+
+    ``sandbox_wheels`` returns the Python wheels the part puts on every
+    computer the server converges (a Docker, Daytona or E2B one; not an SSH
+    or local machine). It is read once, when the parts are installed, so it
+    returns plain data. Each becomes a unit of the toolset's table
+    (``core/sandbox/toolset_runtime/``), after the table's own units, so a
+    new Daytona or E2B image installs it at build (one that fails there is
+    left to the computer), any other computer at its next converge, and a
+    wheel the part stops giving is taken off. A wheel's
+    folder comes first on the image Python's path, ahead of any copy the
+    image has. Its dependencies are not resolved: the part names every wheel
+    its library needs that the image lacks. The table's revision stays the
+    base's, and only its version moves, so no set of parts is ever newer
+    than another. A name the table or another part already has is refused.
     """
 
     name: str
@@ -513,7 +568,7 @@ class AgentPart:
         None
     )
     forwarded_artifacts: Callable[[], Mapping[str, tuple[str, ...]]] | None = None
-    job_outbox: JobOutbox | None = None
+    job_outbox: Callable[[], Mapping[str, JobOutbox]] | None = None
     web: WebTools | None = None
     direct_tool_guards: (
         Callable[[DirectToolBuild], tuple[DirectToolGuard, ...]] | None
@@ -530,6 +585,7 @@ class AgentPart:
     bundles: Callable[[], Sequence[str]] | None = None
     features: Callable[[], Sequence[PlacedFeature]] | None = None
     sandbox_env: Callable[[], Mapping[str, str | None]] | None = None
+    sandbox_wheels: Callable[[], Sequence[SandboxWheel]] | None = None
 
 
 V = TypeVar("V")
@@ -655,7 +711,8 @@ def _put_together() -> None:
     from harness.agent.subagents.builtins import absent_subagents, builtin_subagents
     from harness.agent.subagents.compiler import server_classes
     from harness.agent.subagents.tool_sets import tool_word_sets
-    from harness.agent.tools.command_handoff import job_outbox
+    from harness.agent.tools.command_handoff import job_outbox_takers
+    from harness.core.sandbox.toolset_table import table as toolset_table
     from src.config.features import feature_catalog
 
     tool_word_sets()
@@ -668,10 +725,12 @@ def _put_together() -> None:
     absent_skills()
     _check_bundles()
     turn_calendar()
-    job_outbox()
+    job_outbox_takers()
     turn_keys()
     feature_catalog()
     sandbox_env()
+    # The parts' wheels, as the toolset's table checks them against its own.
+    toolset_table()
     # A loader of its own: the shared one fixes its session date when first
     # made, which is the first turn's to set.
     PromptLoader().env
@@ -744,6 +803,33 @@ def sandbox_env() -> dict[str, str | None]:
             for part in _installed
             if part.sandbox_env is not None
         ),
+    )
+
+
+def sandbox_wheels() -> dict[str, SandboxWheel]:
+    """The wheels the installed parts put on every computer, by name."""
+    return dict(_wheels_of(_installed))
+
+
+@lru_cache(maxsize=8)
+def _wheels_of(parts: tuple[AgentPart, ...]) -> Mapping[str, SandboxWheel]:
+    """Each part is asked once, so the table and every version taken from it
+    stay put while the process runs."""
+
+    def named(part: AgentPart) -> dict[str, SandboxWheel]:
+        assert part.sandbox_wheels is not None
+        wheels: dict[str, SandboxWheel] = {}
+        for wheel in part.sandbox_wheels():
+            if wheel.name in wheels:
+                raise ValueError(
+                    f"the {part.name!r} agent part gives the sandbox wheel {wheel.name!r} twice"
+                )
+            wheels[wheel.name] = wheel
+        return wheels
+
+    return merge_by_part(
+        "sandbox wheel",
+        ((part.name, named(part)) for part in parts if part.sandbox_wheels is not None),
     )
 
 

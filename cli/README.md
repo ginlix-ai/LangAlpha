@@ -115,7 +115,8 @@ langalpha drive cat <path> [--rev N] [--space SPACE]
 langalpha drive get <path> [-o FILE] [--rev N] [--force] [--space SPACE]
 langalpha drive put <file> <path> [--note WHY] [--new] [--if-match SHA256] [--space SPACE]
 langalpha drive mkdir <path> [--space SPACE]
-langalpha drive mv <from> <to> [--space SPACE]
+langalpha drive mv <from> <to> [--space SPACE] [--to-space SPACE]
+langalpha drive cp <from> <to> [--space SPACE] [--to-space SPACE]
 langalpha drive rm <path> [--space SPACE]
 langalpha drive history <path> [--space SPACE]
 langalpha drive history clear <path> [--before N] [--space SPACE]
@@ -134,8 +135,25 @@ langalpha drive trash restore <trash_id> [--space SPACE]
 langalpha drive usage [--space SPACE]
 langalpha drive spaces
 langalpha skills save <name> [-w WS]
+langalpha vault list
+langalpha vault request <name> [--description D] [--reason R]
+langalpha vault import <file> [--only A,B] [--skip A,B] [--reason R] [--remove]
+langalpha vault delete <name>
 langalpha models list
 ```
+
+`vault` is the user's encrypted store of secrets. `vault request` asks the user to type
+the value into a dialog in the app and waits; the value goes straight to the vault, so it
+never passes through the command, its output or the agent. Read it afterwards in code with
+`vault.get("NAME")`, or as `${vault:NAME}` in an MCP server's config. `vault list` shows
+names and descriptions, never values. `vault import` saves a .env file's new variables once
+the user approves their names in the app. It never replaces a saved secret, since the file's
+values are the agent's to choose; it skips names that steer a process (`PATH`,
+`NODE_OPTIONS`, `LD_*` and the like), and it names a line it can't read by its number, never
+its text. `--remove` deletes the file afterwards, but only when every variable in it was
+saved and the file is unchanged. `vault delete` asks first. A request the user declines
+exits 3 and says what was declined. Only a computer's token may use these; a person manages
+secrets in the app.
 
 `drive` is the server-held file tree: paths like `research/nvda/thesis.md`, `put -`
 reads stdin, and `put` takes a folder too, sending every file under it with its
@@ -169,8 +187,8 @@ folder name (`personal`, `org` or `team-<slug>`, the folders under `.agents/driv
 room left (`--json` prints every field of each); a team or organization space shares one allowance
 with the organization's other spaces. A change made by someone else shows their name, and their agent
 as `agent <name> of <person>`; your own read `person` and `agent <name>`. Every `drive` command also takes a path as the agent's computer
-shows it, `.agents/drive/<space>/<path>` or a path from `/`, `~/`, `./` or `../` that reaches it, as the Drive path it stands for. A command acts in one space: paths that name two spaces, or a path in another
-space than `--space`, are refused (exit 2). `history clear` deletes a file's
+shows it, `.agents/drive/<space>/<path>` or a path from `/`, `~/`, `./` or `../` that reaches it, as the Drive path it stands for. A command acts in one space, except `mv` and `cp`, which take two: the source's from `--space` or `<from>`, the destination's from `<to>` written that way or from `--to-space` (the source's when neither is given). `mv` between spaces copies the file into the destination as a new file and puts the original, with its earlier versions, in the source space's trash, and prints the `trash restore` command that brings it back; a memo is still a memo where it lands. `cp` never replaces a file: a name taken at `<to>` exits 5. `<to>` is the file's new path; ending in `/`, or a space's folder alone, it is the folder to put it in under its own name. Elsewhere, paths that name two spaces, or a path in another
+space than `--space`, are refused (exit 2), as is a `<to>` in another space than `--to-space`. `history clear` deletes a file's
 earlier versions for good and prints the room it freed (`--before N` keeps version N
 and later). `usage` shows the space the Drive counts, live files and their earlier
 versions, against its allowance (for a team or organization space, this space's bytes and the

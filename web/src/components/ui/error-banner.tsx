@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Info } from 'lucide-react';
+import { AlertTriangle, Gauge, Info } from 'lucide-react';
 import { errorLinkKey, type ErrorLinkSpec, type PageLinkSpec, type StructuredError } from '@/utils/rateLimitError';
 import { parseErrorMessage } from '@/pages/ChatAgent/utils/parseErrorMessage';
 import { usePlanClock } from '@/hooks/useClaudeCodePlan';
@@ -15,6 +15,8 @@ import { ReportDialog } from '@/components/report/ReportDialog';
 import { useReportsEnabled } from '@/hooks/useReportsEnabled';
 import { MediumActionLink } from '@/pages/ChatAgent/components/MediumActionLink';
 import { RuleStopRow } from '@/components/organization/RuleStopRow';
+import { RuleRow } from '@/components/organization/RuleRow';
+import { Button } from './button';
 import { ComputerRefusal } from '@/pages/ChatAgent/components/ComputerRefusal';
 
 interface ErrorBannerProps {
@@ -90,22 +92,50 @@ export function NoticeLine({ message, action, className, style }: {
   );
 }
 
-/** A plan's limit, worded in the reader's zone. A leaf of its own, so the
- *  plan clock's per-minute tick redraws only this. */
-function PlanStopBanner({ stop, className, style }: {
-  stop: PlanStop; className: string; style: React.CSSProperties;
+/** What a stopped turn's card offers where the turn can be run again:
+ *  retry it now (the user may have fixed the cause: another account, usage
+ *  credits on), or on a model picked first. */
+export interface PlanStopActions {
+  retry: () => void;
+  otherModel?: () => void;
+}
+
+/** A reset limit's line in the transcript: the thread's quiet notice. */
+const transcriptNotice = (text: string, action?: React.ReactNode): React.ReactNode => (
+  <NoticeLine message={text} className="py-1.5" action={action} />
+);
+
+/** A plan's limit, worded in the reader's zone: the plan working, not a
+ *  failure, so the neutral row a limit reads as (`RuleRow`), not an error's
+ *  colors, with what the turn can do instead (`actions`). Once the limit has
+ *  reset the account is back to normal, and the row gives way to what
+ *  `settled` draws from the sentence saying when it reset, with Retry, the
+ *  one way on that still matters. The plan clock's per-minute tick redraws
+ *  only this leaf, so that happens on its own at the reset. */
+export function PlanStopRow({ stop, className, actions, settled = transcriptNotice }: {
+  stop: PlanStop;
+  className?: string;
+  actions?: PlanStopActions;
+  settled?: (text: string, action?: React.ReactNode) => React.ReactNode;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const { title, text } = planStopCopy(t, stop, usePlanClock());
-  return (
-    <div className={className} style={style}>
-      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--color-loss)' }} />
-      <div className="flex flex-col gap-1 min-w-0">
-        <span className="font-medium">{title}</span>
-        <span className="wrap-break-word">{text}</span>
-      </div>
-    </div>
+  const { title, text, settled: reset } = planStopCopy(t, stop, usePlanClock());
+  const retryLabel = t('claudeCodePlan.retryNow');
+  if (reset) {
+    const retry = actions && (
+      <button type="button" onClick={actions.retry} className="tap-target underline underline-offset-2 font-medium">
+        {retryLabel}
+      </button>
+    );
+    return <>{settled(text, retry)}</>;
+  }
+  const buttons = actions && (
+    <>
+      {actions.otherModel && <Button size="sm" onClick={actions.otherModel}>{t('claudeCodePlan.otherModel')}</Button>}
+      <Button size="sm" variant="outline" onClick={actions.retry}>{retryLabel}</Button>
+    </>
   );
+  return <RuleRow icon={Gauge} title={title} body={text} buttons={buttons} className={className} />;
 }
 
 /** The error line a report carries. The payer, reason and models ride on it so
@@ -167,9 +197,8 @@ export function ErrorBanner({ error, className, style, reportThreadId }: ErrorBa
   }
 
   // Nothing failed: the same quiet row as the thread's other notices.
-  if (typeof error === 'object' && error.kind === 'notice') {
-    return <NoticeLine message={error.message} className={`px-3 py-1.5 ${className ?? ''}`} style={style} />;
-  }
+  const notice = (message: string) => <NoticeLine message={message} className={cn('px-3 py-1.5', className)} style={style} />;
+  if (typeof error === 'object' && error.kind === 'notice') return notice(error.message);
 
   // In the composer stack the corner and the text's inset are the stack's
   // (ChatView); anywhere else, these.
@@ -186,7 +215,7 @@ export function ErrorBanner({ error, className, style, reportThreadId }: ErrorBa
   if (typeof error === 'object' && 'message' in error) {
     const err = error as StructuredError;
     const stop = planStopOf(err);
-    if (stop) return <PlanStopBanner stop={stop} className={baseClass} style={baseStyle} />;
+    if (stop) return <PlanStopRow stop={stop} className={className} settled={notice} />;
     // Worded by who pays the provider: see `upstreamFailureCopy`.
     const upstream = err.kind === 'upstream' ? upstreamFailureCopy(err, t, name) : null;
     const headline = err.kind === 'internal' ? t('chat.errorInternalHeadline') : upstream?.headline;

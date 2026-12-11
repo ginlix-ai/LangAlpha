@@ -776,12 +776,13 @@ class TestDaytonaProvider:
         """A new table moves only the tag; a new base moves the family."""
         from harness.core.sandbox.providers import _image_recipe
         from harness.core.sandbox.providers._image_recipe import ImageName
-        from harness.core.sandbox.toolset_runtime import units
+        from harness.core.sandbox import toolset_table
 
         provider = self._snapshot_provider()
         wanted, _, resources = self._wanted(provider)
         assert re.fullmatch(r"ptc-base-standard-[0-9a-f]{8}", wanted.family)
-        assert wanted.tag == f"{units.load().revision}-{units.version()[:8]}"
+        table = toolset_table.table()
+        assert wanted.tag == f"{table.revision}-{table.version[:8]}"
         assert provider.snapshot_name(["pkg"], tier="standard") == str(wanted)
 
         monkeypatch.setattr(_image_recipe, "toolset_tag", lambda: "1-01234567")

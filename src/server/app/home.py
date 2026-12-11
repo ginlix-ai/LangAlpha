@@ -17,6 +17,7 @@ from src.server.database.home_workspace import get_home_stand_in_id
 from src.server.database.workspace import (
     HomeWorkspaceTaken,
     get_or_create_home_workspace,
+    get_workspace,
 )
 from src.server.dependencies.principal import ReadPrincipal, ReadUserId
 from src.server.models.computer import ComputerStatus
@@ -57,6 +58,10 @@ async def get_home_workspace(principal: ReadPrincipal):
     if principal.unlimited:
         # The app's own load only: a token that may not add computers adds none.
         schedule_start(f"stand-in-host:{x_user_id}", lambda: _make_stand_in_host(x_user_id))
+    if workspace.get("files_backup_failed_at") is not None:
+        # The upsert returns Home's own row, without its computer's backup
+        # switch, which decides whether the failure is still the owner's news.
+        workspace = await get_workspace(workspace["workspace_id"]) or workspace
     return workspace_response(workspace)
 
 

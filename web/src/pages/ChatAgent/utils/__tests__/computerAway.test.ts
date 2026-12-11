@@ -6,10 +6,10 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import type { Computer } from '@/types/api';
+import type { Computer, Workspace } from '@/types/api';
 
 import {
-  awayMachineOf, awayRetryMessage, backupCode, backupShownText, unreachableCode, unreachableTurnCopy,
+  awayMachineOf, awayRetryMessage, backupCode, backupShownText, failingBackup, unreachableCode, unreachableTurnCopy,
 } from '../computerAway';
 
 // Only the named keys print the name, as the catalogs do.
@@ -80,5 +80,29 @@ describe('computerAway', () => {
     expect(unreachableTurnCopy(t, 'gateway_unreachable', remoteMac)).toEqual({
       title: 'chat.computerUnreachable.titleService', detail: 'chat.computerUnreachable.checkService',
     });
+  });
+});
+
+describe('backupShownText', () => {
+  it('names the day the backup is of when it is known', () => {
+    expect(backupShownText(t, 'timeout', awayMachineOf({ kind: 'ssh', name: 'ml-server', ssh: ssh({}) }), 'Nov 29'))
+      .toBe('filePanel:away.backupNamedFrom');
+  });
+});
+
+describe('failingBackup', () => {
+  const FAILED = '2026-11-29T10:00:00Z';
+
+  it('reads the failure the server reports', () => {
+    expect(failingBackup({ files_backup_failing: { since: FAILED, reason: 'result_too_large' } }))
+      .toEqual({ since: FAILED, reason: 'result_too_large' });
+    expect(failingBackup({ files_backup_failing: null })).toBeNull();
+    expect(failingBackup({})).toBeNull();
+    expect(failingBackup(null)).toBeNull();
+  });
+
+  it('reads a reason this build does not know as failed', () => {
+    const failing = { since: FAILED, reason: 'disk_full' } as unknown as NonNullable<Workspace['files_backup_failing']>;
+    expect(failingBackup({ files_backup_failing: failing })?.reason).toBe('failed');
   });
 });

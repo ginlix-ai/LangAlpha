@@ -183,6 +183,7 @@ async def test_the_server_starts_with_the_checks_own_vault_values(sandbox, tmp_p
     assert _leftovers(sandbox) == []
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_everything_the_command_spawned_is_stopped(sandbox, tmp_path):
     pidfile = tmp_path / "stray.pid"
@@ -202,6 +203,7 @@ async def test_everything_the_command_spawned_is_stopped(sandbox, tmp_path):
     assert _leftovers(sandbox) == []
 
 
+@pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_server_that_never_answers_is_stopped_at_the_budget(sandbox, tmp_path):
     pidfile = tmp_path / "stray.pid"

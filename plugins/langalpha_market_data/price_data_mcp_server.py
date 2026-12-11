@@ -40,10 +40,10 @@ import httpx
 
 from data_client.fmp import close_fmp_client, get_fmp_client
 from data_client.lifespan import closing_lifespan
-from data_client.ginlix_data import (
+from data_client.langalpha_data import (
     DAILY_INTERVALS,
-    close_ginlix_mcp_client,
-    get_ginlix_mcp_client,
+    close_langalpha_data_mcp_client,
+    get_langalpha_data_mcp_client,
 )
 from data_client.market_data_provider import symbol_market
 from data_client.normalize import (
@@ -54,8 +54,8 @@ from data_client.normalize import (
     scale_price,
     series_labels,
 )
-from data_client.ginlix_data.cn_source import GinlixDataCnSource
-from data_client.ginlix_data.directory import NameDirectory
+from data_client.langalpha_data.cn_source import LangAlphaDataCnSource
+from data_client.langalpha_data.directory import NameDirectory
 from market_protocol import (
     InstrumentRef,
     index_families,
@@ -117,9 +117,9 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-_ginlix = get_ginlix_mcp_client()
+_langalpha_data = get_langalpha_data_mcp_client()
 
-# Intervals served by each family. Stock/index route through the ginlix-data
+# Intervals served by each family. Stock/index route through the LangAlpha Data
 # (CN daily, US) + FMP (global) fetch clients, which cover intraday + daily only.
 _STOCK_INTRADAY = {"1min", "5min", "15min", "30min", "1hour", "4hour"}
 _STOCK_INTERVALS = _STOCK_INTRADAY | {"1day"}
@@ -139,7 +139,7 @@ _US_INDEX_FAMILIES = frozenset(
 )
 
 
-_lifespan = closing_lifespan(close_ginlix_mcp_client, close_fmp_client)
+_lifespan = closing_lifespan(close_langalpha_data_mcp_client, close_fmp_client)
 
 
 # ---------------------------------------------------------------------------
@@ -210,8 +210,8 @@ def _series_labels(env: dict, ref: Optional[InstrumentRef], interval: str) -> di
     return series_labels(env["source"], ref, interval, newest)
 
 
-_names = NameDirectory(_ginlix.get_instruments_v2, deadline=2.0)
-_cn = GinlixDataCnSource(_ginlix)
+_names = NameDirectory(_langalpha_data.get_instruments_v2, deadline=2.0)
+_cn = LangAlphaDataCnSource(_langalpha_data)
 
 
 def _http_miss(exc: httpx.HTTPError) -> str:
@@ -228,7 +228,7 @@ async def _fetch_stock_series(
     end_date: Optional[str],
     names: Bounds = ("start_date", "end_date"),
 ) -> tuple[Optional[dict], Optional[dict]]:
-    """Fetch stock OHLCV: ginlix-data (CN daily, then US) → FMP fallback (global).
+    """Fetch stock OHLCV: LangAlpha Data (CN daily, then US) → FMP fallback (global).
 
     Returns ``(make_response_kwargs, None)`` on success or ``(None, error)``.
     The success kwargs carry canonical ``symbol``/``interval``, ``currency``,
@@ -273,7 +273,7 @@ async def _fetch_stock_bars(
             interval=canonical,
         )
 
-    # CN A-shares, daily bars only: ginlix-data's minute history is short, so
+    # CN A-shares, daily bars only: LangAlpha Data's minute history is short, so
     # CN intraday stays on the existing fallbacks.
     if intraday or symbol_market(legacy) != "cn":
         return await _fetch_chain_bars(resolved, canonical, start_date, end_date, names)
@@ -299,10 +299,10 @@ async def _fetch_stock_bars(
         # An upstream miss (a 503, a 429, a dropped connection) is expected and
         # the chain answers instead, so one line is enough.
         failed = _http_miss(exc)
-        logger.warning("ginlix-data CN daily unavailable for %s: %s", display, failed)
+        logger.warning("LangAlpha Data CN daily unavailable for %s: %s", display, failed)
     except Exception as exc:  # noqa: BLE001 - the chain answers instead
         failed = type(exc).__name__
-        logger.warning("ginlix-data CN daily failed for %s", display, exc_info=True)
+        logger.warning("LangAlpha Data CN daily failed for %s", display, exc_info=True)
     else:
         if fetched.bars:
             return {
@@ -339,7 +339,7 @@ async def _fetch_chain_bars(
     end_date: Optional[str],
     names: Bounds,
 ) -> tuple[Optional[dict], Optional[dict]]:
-    """Bars from ginlix-data's US tier, else FMP, in the shape of ``_fetch_stock_bars``."""
+    """Bars from LangAlpha Data's US tier, else FMP, in the shape of ``_fetch_stock_bars``."""
     display, legacy, currency, timezone, ref = resolved
     intraday = canonical not in DAILY_INTERVALS
 
@@ -360,24 +360,24 @@ async def _fetch_chain_bars(
     family = ref is not None and is_family_index(ref)
     fmp_symbol = display
 
-    # ginlix-data's US tier: US equities, and US family indexes on the index
+    # LangAlpha Data's US tier: US equities, and US family indexes on the index
     # market. A foreign family index has no tier and goes straight to FMP, as
     # does one the protocol does not know, which it homes on a US venue only
     # by default.
     if not family:
-        ginlix_result = await _ginlix.fetch_stock_data(legacy, canonical, start_date, end_date)
+        langalpha_data_result = await _langalpha_data.fetch_stock_data(legacy, canonical, start_date, end_date)
     elif ref.index_family in _US_INDEX_FAMILIES:
-        ginlix_result = await _ginlix.fetch_stock_data(
+        langalpha_data_result = await _langalpha_data.fetch_stock_data(
             f"I:{ref.index_family}", canonical, start_date, end_date, market="index"
         )
     else:
-        ginlix_result = None
+        langalpha_data_result = None
     # What this read answers when FMP has no rows for it.
     miss: Optional[tuple[Optional[dict], Optional[dict]]] = None
-    if isinstance(ginlix_result, dict):
-        status = ginlix_result.get("status")
+    if isinstance(langalpha_data_result, dict):
+        status = langalpha_data_result.get("status")
         err = error_from_upstream(
-            ginlix_result.get("error", "LangAlpha Data request failed"),
+            langalpha_data_result.get("error", "LangAlpha Data request failed"),
             status=status,
             symbol=display,
             interval=canonical,
@@ -386,20 +386,20 @@ async def _fetch_chain_bars(
             return None, err
         # A refused credential says nothing about the request, so FMP may still
         # answer it. The refusal stays the error unless FMP returns rows.
-        logger.warning("ginlix-data refused the credential for %s: %s", display, err["detail"])
+        logger.warning("LangAlpha Data refused the credential for %s: %s", display, err["detail"])
         miss = None, err
-    elif ginlix_result is not None:
+    elif langalpha_data_result is not None:
         # Already-normalized display rows, descending → flip to ascending.
         tier = {
-            "data": list(reversed(ginlix_result.bars)),
+            "data": list(reversed(langalpha_data_result.bars)),
             "source": "langalpha-data",
             "symbol": display,
             "interval": canonical,
             "currency": currency,
             "timezone": timezone,
-            "truncated": ginlix_result.truncated,
+            "truncated": langalpha_data_result.truncated,
         }
-        if populated(ginlix_result.bars):
+        if populated(langalpha_data_result.bars):
             return tier, None
         # No bars is a miss too: Massive answers a range older than its history
         # with none (AAPL in 1995), which FMP still holds. The empty answer
@@ -421,7 +421,7 @@ async def _fetch_chain_bars(
     try:
         # An intraday bound FMP would drop, or a reversed window, is refused
         # here, as the hosted tools refuse it (mcp_servers/_dates.py). The
-        # ginlix-data tier above sends both on to this read rather than
+        # LangAlpha Data tier above sends both on to this read rather than
         # answering them.
         if canonical in DAILY_INTERVALS:
             rows = await client.get_stock_price(fmp_symbol, from_date=start_date, to_date=end_date)
@@ -570,7 +570,7 @@ async def get_asset_data(
         env["asset_type"] = at
         return make_response(**env)
 
-    # commodity / crypto / forex — FMP direct (the provider chain and ginlix
+    # commodity / crypto / forex — FMP direct (the provider chain and LangAlpha Data
     # cover equities/indexes only). Currency + timezone from canonical identity.
     hint = {"crypto": AssetClass.CRYPTO, "forex": AssetClass.FX}.get(at)
     display, _legacy, currency, timezone, ref = _resolve(symbol, asset_class=hint)
@@ -713,14 +713,14 @@ async def get_short_data(
             data_type=data_type,
         )
 
-    if not await _ginlix.ensure():
+    if not await _langalpha_data.ensure():
         return make_error(
             "client_unavailable",
             "Short data needs LangAlpha Data, which is not configured on this deployment.",
             symbol=display,
         )
 
-    raw = await _ginlix.fetch_short_data(
+    raw = await _langalpha_data.fetch_short_data(
         legacy, data_type=data_type, from_date=from_date, to_date=to_date, limit=limit,
     )
 

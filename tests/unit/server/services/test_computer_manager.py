@@ -2548,6 +2548,61 @@ class TestTearingDownAMachine(_Base):
         mock_revoke.assert_awaited_once_with("sandbox-own")
 
 
+class TestClearingASessionARestartReused(_Base):
+    """A stop and restart on one worker reuse the Session and put a newer
+    sandbox on it while an older clear awaits the teardown, so the clear's
+    identity guard on the session alone would drop that start's sandbox."""
+
+    @pytest.mark.asyncio
+    async def test_a_newer_sandbox_installed_during_the_cleanup_stays(self):
+        from harness.core.session import Session, SessionManager
+
+        manager = _make_manager()
+        session = Session("comp-1", MagicMock())
+        old, newer = MagicMock(), MagicMock()
+        newer.sandbox_id = "sandbox-newer"
+
+        async def restarted_meanwhile():
+            session.sandbox = newer
+            session._initialized = True
+
+        old.cleanup = AsyncMock(side_effect=restarted_meanwhile)
+        session.sandbox = old
+        machine = manager._machine("comp-1")
+        machine.session = session
+        original = SessionManager._sessions
+        SessionManager._sessions = {"comp-1": session}
+        try:
+            await manager._clear_session("comp-1", evict_session=session)
+
+            old.cleanup.assert_awaited_once()
+            assert session.sandbox is newer
+            assert machine.session is session
+            assert SessionManager._sessions == {"comp-1": session}
+        finally:
+            SessionManager._sessions = original
+
+    @pytest.mark.asyncio
+    async def test_a_cleanup_with_no_restart_still_drops_the_session(self):
+        from harness.core.session import Session, SessionManager
+
+        manager = _make_manager()
+        session = Session("comp-1", MagicMock())
+        session.sandbox = MagicMock()
+        session.sandbox.cleanup = AsyncMock()
+        machine = manager._machine("comp-1")
+        machine.session = session
+        original = SessionManager._sessions
+        SessionManager._sessions = {"comp-1": session}
+        try:
+            await manager._clear_session("comp-1", evict_session=session)
+
+            assert machine.session is None
+            assert SessionManager._sessions == {}
+        finally:
+            SessionManager._sessions = original
+
+
 class TestStoppingASandboxTheProviderAlreadyStopped(_Base):
     """The provider's own idle stop or archive can get to the sandbox first,
     and an archived sandbox refuses a stop as not stoppable. Failing that stop
@@ -2858,6 +2913,34 @@ class TestComputerSurface(_Base):
             await manager.start_computer("comp-1")
 
     @pytest.mark.asyncio
+    @patch(f"{_MACHINES}.get_computer")
+    async def test_a_guarded_start_leaves_a_machine_held_here_without_waiting(
+        self, mock_get
+    ):
+        """The reconciler's start runs under the decision lock, which a removal
+        holding the machine lock here waits on next: waiting in turn would
+        stall the removal until its own wait refused it."""
+        manager = _make_manager()
+        lock = manager._machine_lock("comp-1")
+        await lock.acquire()
+        try:
+            started = await asyncio.wait_for(
+                manager.start_computer("comp-1", claim_guard=object()), timeout=1
+            )
+        finally:
+            lock.release()
+
+        assert started is None
+        mock_get.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_lock_taken_without_waiting_is_taken_when_free(self):
+        manager = _make_manager()
+        async with manager._acquire_machine_lock("comp-1", 0):
+            assert manager._machine_lock("comp-1").locked()
+        assert not manager._machine_lock("comp-1").locked()
+
+    @pytest.mark.asyncio
     @patch(f"{_MACHINES}.touch_computer_starting")
     async def test_long_start_renews_its_durable_claim(self, mock_touch):
         manager = _make_manager(reap_stuck_after=0.3)
@@ -3051,7 +3134,9 @@ class TestBareMachine(_Base):
 
         assert await manager.start_computer("comp-1") is row
 
-        manager._start_machine.assert_awaited_once_with("comp-1", on_start_claimed=None)
+        manager._start_machine.assert_awaited_once_with(
+            "comp-1", on_start_claimed=None, claim_guard=None
+        )
         manager._acquire_session.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -3221,7 +3306,7 @@ class TestBareMachine(_Base):
 
         assert await manager._start_machine("comp-1") is session
 
-        mock_claim.assert_awaited_once_with("comp-1", from_status="stopped")
+        mock_claim.assert_awaited_once_with("comp-1", from_status="stopped", guard=None)
         assert manager._build_machine_session.await_args.args[0] is claimed
         # The build is the claim's, so its writes fence on it.
         assert manager._build_machine_session.await_args.kwargs["start_claim"] == "claim-1"
@@ -3244,7 +3329,7 @@ class TestBareMachine(_Base):
 
         await manager._start_machine("comp-1")
 
-        mock_claim.assert_awaited_once_with("comp-1", from_status="creating")
+        mock_claim.assert_awaited_once_with("comp-1", from_status="creating", guard=None)
 
     @pytest.mark.asyncio
     @cm_patch("try_claim_computer_for_start")
@@ -5502,7 +5587,7 @@ async def test_an_owners_machine_claims_its_start_outside_the_plan_cap():
             "comp-1", from_status="stopped"
         ) == {"status": "starting"}
 
-    claimed.assert_awaited_once_with("comp-1", from_status="stopped")
+    claimed.assert_awaited_once_with("comp-1", from_status="stopped", guard=None)
     capacity.assert_not_called()
     limit.assert_not_awaited()
 
@@ -5886,7 +5971,7 @@ class TestAttachOnly(_Base):
         [
             lambda m, b: m._await_stop_and_retry(b, user_id=None, workspace_user_id=None, on_state_observed=None, attempt=0),
             lambda m, b: m._await_in_flight_start(
-                b, user_id=None, workspace_user_id=None, on_state_observed=None, mark=lambda _p: None, attempt=0
+                b, user_id=None, workspace_user_id=None, on_state_observed=None, attempt=0
             ),
             lambda m, b: m._claim_and_restart(b, None, None, from_status="stopped", start_by=0.0),
             lambda m, b: m._recover_sandbox(b, "user-1", None),

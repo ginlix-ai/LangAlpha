@@ -178,15 +178,20 @@ describe('the rows', () => {
     expect(within(box).getByText(/dev@box\.example\.com/)).toBeInTheDocument();
   });
 
-  it("say this Mac is not connected while its tunnel is down", async () => {
+  // Its status is its connection: the words say so, and nothing offers to
+  // start it.
+  it('say this Mac is disconnected while its tunnel is down, offering no Start', async () => {
     const offline = sshRow('c-mac', 'alex-mac', MAC_KEY, {
+      status: 'stopped',
       ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false, helper: true },
     });
     mockGetComputers.mockResolvedValue({ computers: [PRIMARY, offline, BOX], total: 3 });
     open();
     const mac = await rowNamed('alex-mac');
-    expect(await within(mac).findByText('Not connected')).toBeInTheDocument();
+    expect(await within(mac).findByText('Disconnected')).toBeInTheDocument();
+    expect(within(mac).queryByText('Stopped')).not.toBeInTheDocument();
     expect(within(mac).queryByText('tunnel offline')).not.toBeInTheDocument();
+    expect(within(mac).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
   });
 
   it('say a Mac that paired again for another account is connected to it, and offer only Reconnect once stopped', async () => {
@@ -208,9 +213,9 @@ describe('the rows', () => {
     expect(within(mac).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
   });
 
-  it('offer Reconnect on a computer still running when its Mac paired elsewhere, stopping it on the way', async () => {
-    const stopped = deferred<{ computer_id: string; status: string }>();
-    (stopComputer as Mock).mockReturnValue(stopped.promise);
+  // The server refuses to stop a machine the user brings, and one that paired
+  // elsewhere has lost its connection anyway, so nothing is stopped first.
+  it('open Reconnect at once on a Mac that paired elsewhere, stopping nothing', async () => {
     const moved = sshRow('c-mac', 'alex-mac', MAC_KEY, {
       status: 'running',
       ssh: {
@@ -223,36 +228,8 @@ describe('the rows', () => {
     open();
     const mac = await rowNamed('alex-mac');
     await user.click(await within(mac).findByRole('button', { name: 'Reconnect…' }));
-    await waitFor(() => expect(stopComputer).toHaveBeenCalledWith('c-mac'));
-    // Opened only once it stopped: the reconnect takes no running computer.
-    await expect(screen.findByRole('dialog', { name: 'Reconnect alex-mac' }, { timeout: 500 })).rejects.toThrow();
-    await act(async () => stopped.resolve({ computer_id: 'c-mac', status: 'stopped' }));
     expect(await screen.findByRole('dialog', { name: 'Reconnect alex-mac' })).toBeInTheDocument();
-  });
-
-  it('wait for a stop another caller holds before opening Reconnect', async () => {
-    (stopComputer as Mock).mockResolvedValue({ computer_id: 'c-mac', status: 'stopping' });
-    const moved = sshRow('c-mac', 'alex-mac', MAC_KEY, {
-      status: 'running',
-      ssh: {
-        host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false,
-        paired_elsewhere: true, helper: true,
-      },
-    });
-    mockGetComputers.mockResolvedValue({ computers: [PRIMARY, moved, BOX], total: 3 });
-    const queryClient = createTestQueryClient();
-    const user = userEvent.setup();
-    renderWithProviders(<ComputersDialog panel={{ view: 'list' }} onClose={() => {}} />, { queryClient });
-    await user.click(await within(await rowNamed('alex-mac')).findByRole('button', { name: 'Reconnect…' }));
-    await waitFor(() => expect(stopComputer).toHaveBeenCalledWith('c-mac'));
-    await expect(screen.findByRole('dialog', { name: 'Reconnect alex-mac' }, { timeout: 500 })).rejects.toThrow();
-    act(() => {
-      queryClient.setQueriesData<{ computers: Computer[] } | undefined>(
-        { queryKey: queryKeys.computers.lists() },
-        (prev) => prev && { ...prev, computers: prev.computers.map((c) => (c.computer_id === 'c-mac' ? { ...c, status: 'stopped' } : c)) },
-      );
-    });
-    expect(await screen.findByRole('dialog', { name: 'Reconnect alex-mac' })).toBeInTheDocument();
+    expect(stopComputer).not.toHaveBeenCalled();
   });
 
   it('drop a start failure from before the Mac paired with another account', async () => {
@@ -666,9 +643,11 @@ describe('reconnecting this Mac', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reconnect alex-mac' })).not.toBeInTheDocument());
     const mac = await rowNamed('alex-mac');
     await within(mac).findByText('This Mac');
-    // Start again, rather than Reconnect for a move the reconnect undid.
+    // Not Reconnect for a move the reconnect undid, and never Start: the
+    // machine connects by itself.
     expect(within(mac).queryByRole('button', { name: 'Reconnect…' })).not.toBeInTheDocument();
-    expect(within(mac).getByRole('button', { name: 'Start' })).toBeInTheDocument();
+    expect(within(mac).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+    expect(within(mac).getByText('Disconnected')).toBeInTheDocument();
   });
 
   it('waits for a reconnect still in flight before deciding the helper is unused', async () => {

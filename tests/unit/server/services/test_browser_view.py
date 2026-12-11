@@ -588,6 +588,17 @@ async def test_navigating_sends_the_holder_and_the_address_it_was_read_as():
 
 
 @pytest.mark.asyncio
+async def test_a_tab_action_sends_the_tab_it_names_and_only_a_tab():
+    sandbox = _sandbox(json.dumps({"done": True}))
+    assert await browser_navigate(sandbox, holder="view-1", action="show_tab", address=None, tab="AB12") is None
+    assert sandbox.runtime.exec.await_args.args[0].endswith("navigate view-1 show_tab AB12")
+    sandbox.runtime.exec.reset_mock()
+    assert await browser_navigate(sandbox, holder="view-1", action="close_tab", address=None, tab="a b") == "failed"
+    assert await browser_navigate(sandbox, holder="view-1", action="close_tab", address=None) == "failed"
+    sandbox.runtime.exec.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_an_address_that_is_not_a_web_page_never_reaches_the_machine():
     sandbox = _sandbox(json.dumps({"done": True}))
     assert await browser_navigate(sandbox, holder="a", action="open", address="file:///etc/passwd") == "bad_address"
@@ -614,6 +625,7 @@ async def test_a_navigation_that_did_nothing_says_why(sandbox, refusal):
         {"holder": "a", "action": "home"},
         {"holder": "a b", "action": "back"},
         {"holder": "a", "action": "open", "url": "x" * 2049},
+        {"holder": "a", "action": "show_tab", "tab": "../B"},
     ],
 )
 def test_a_navigation_names_its_holder_and_one_of_the_ways_to_go(body: dict):

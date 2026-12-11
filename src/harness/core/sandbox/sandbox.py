@@ -57,7 +57,6 @@ from harness.core.sandbox.runtime import (
     SandboxRuntime,
     SandboxTransientError,
 )
-from harness.core.sandbox.vault_helper import VAULT_MODULE_SOURCE
 
 from ..mcp_registry import MCPRegistry
 from ..mcp_sanitize import (
@@ -496,10 +495,10 @@ class Sandbox:
             # Paths baked into the sandbox image, repeated here so a sandbox born
             # on a snapshot built before one of them was added still gets it.
             **SANDBOX_IMAGE_ENV,
-            # Tell the in-sandbox ginlix-data client the exact path the host
+            # Tell the in-sandbox LangAlpha Data client the exact path the host
             # uploads the token file to. It must not key off $HOME: Daytona
             # runs as root ($HOME=/root) while the working dir is /home/workspace.
-            "GINLIX_TOKEN_FILE": self._token_file_path,
+            "LANGALPHA_DATA_TOKEN_FILE": self._token_file_path,
         }
         if type(self.provider).trusted_host(self.config.sandbox):
             env_vars.update(self._deployment_env_vars(platform_secret_bindings))
@@ -1019,15 +1018,9 @@ class Sandbox:
         )
 
         batch: list[tuple[bytes | str, str]] = [
-            (str(local_path), str(internal_root / rel_path))
+            (local_path if isinstance(local_path, bytes) else str(local_path), str(internal_root / rel_path))
             for local_path, rel_path, _ in files
         ]
-        # The vault helper ships even with no secrets, so `from vault import
-        # get` always imports. Its source is stamped with this set, so it goes
-        # up in the same batch: a failed upload must not be recorded as applied.
-        batch.append(
-            (VAULT_MODULE_SOURCE.encode("utf-8"), str(internal_root / "vault.py"))
-        )
         await self._upload_files_call(
             batch,
             retry_policy=RetryPolicy.SAFE,

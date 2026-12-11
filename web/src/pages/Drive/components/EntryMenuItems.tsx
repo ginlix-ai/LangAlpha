@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Download, FileText, FolderInput, ListTree, Pencil, Trash2 } from 'lucide-react';
+import { Copy, Download, FileText, FolderInput, ListTree, Pencil, Trash2 } from 'lucide-react';
 import type { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import type { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import type { DriveEntry } from '@/types/drive';
@@ -27,6 +27,10 @@ export function EntryMenuItems({ entry, parts: { Item, Separator } }: { entry: D
       <Item onSelect={() => ask.move(entry)}>
         <FolderInput className="h-3.5 w-3.5" aria-hidden="true" />
         {t('drive:actions.move')}
+      </Item>
+      <Item onSelect={() => ask.copy(entry)}>
+        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+        {t('drive:actions.copy')}
       </Item>
       {file && (
         <Item onSelect={() => void actions.download(entry)}>

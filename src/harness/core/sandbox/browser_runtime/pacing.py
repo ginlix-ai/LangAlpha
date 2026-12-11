@@ -24,6 +24,7 @@ import asyncio
 import json
 import time
 from collections import deque
+from collections.abc import Callable
 
 from .websocket import BINARY, TEXT, Closed, frame, read_message
 
@@ -123,14 +124,29 @@ class _Window:
         self._engine.write(frame(TEXT, _ack(seq), mask=True))
 
 
+def _with(data: bytes, tabs_said: Callable[[], dict[str, object]]) -> bytes:
+    """*data* with what *tabs_said* adds, where it is the engine's list of tabs."""
+    if b'"tabs"' not in data:
+        return data
+    try:
+        message = json.loads(data)
+    except ValueError:
+        return data
+    if not isinstance(message, dict) or message.get("type") != "tabs":
+        return data
+    return json.dumps({**message, **tabs_said()}).encode()
+
+
 async def relay(
     viewer_reader: asyncio.StreamReader,
     viewer_writer: asyncio.StreamWriter,
     engine_reader: asyncio.StreamReader,
     engine_writer: asyncio.StreamWriter,
+    tabs_said: Callable[[], dict[str, object]] | None = None,
 ) -> None:
     """Relay an upgrade already sent to the engine: its answer, then frames
-    through the window and everything else as it comes."""
+    through the window and everything else as it comes, the engine's list of
+    tabs with what *tabs_said* adds to it."""
     try:
         answer = await asyncio.wait_for(engine_reader.readuntil(b"\r\n\r\n"), _UPGRADE_S)
     except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, OSError):
@@ -153,6 +169,8 @@ async def relay(
             opcode, data = await read_message(engine_reader, engine_writer, limit=_ENGINE_LIMIT, mask=True)
             seq = _seq(data, "frame") if opcode == TEXT else None
             if seq is None:
+                if tabs_said is not None and opcode == TEXT:
+                    data = _with(data, tabs_said)
                 viewer_writer.write(frame(opcode, data, mask=False))
             else:
                 window.framed(seq, data)

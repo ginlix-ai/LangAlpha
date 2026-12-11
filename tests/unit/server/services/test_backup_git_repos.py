@@ -646,6 +646,7 @@ def test_a_reflog_named_like_a_temp_file_counts_toward_the_size(tmp_path: Path):
     assert [t["path"] for t in history["transient"]] == [".git/objects/pack/tmp_pack_x"]
 
 
+@pytest.mark.needs_host("boot_id")
 def test_git_status_alone_does_not_make_a_project_look_changed(tmp_path: Path):
     """Each ``git status`` makes and removes ``.git/index.lock``, which moves
     the folder's change time; a sweep that compared it rescanned every
@@ -663,6 +664,7 @@ def test_git_status_alone_does_not_make_a_project_look_changed(tmp_path: Path):
     assert rt.sweep(spec)["changed"] == ["p"]
 
 
+@pytest.mark.needs_host("boot_id")
 def test_a_ref_git_deleted_makes_a_project_look_changed(tmp_path: Path):
     """A deletion shows only in its folder's change time, so only the git
     folder's root, where ``index.lock`` comes and goes, may go unread."""

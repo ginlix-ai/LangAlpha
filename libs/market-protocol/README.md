@@ -39,8 +39,11 @@ named.
   provider's rows into a `Series` sorted by time with one bar per timestamp
   (the last row wins). Rows arrive in the venue's quote unit; pence on XLON
   are scaled to pounds, and the header names the currency the bars are in.
+  `adjusted_price` and `raw_price` move a price between treatments with a
+  series' adjustment factors (below).
 - **Lineage enums** (`market_protocol.enums`): `AssetClass`, `MarketPhase`,
-  `PriceTreatment`, `Tier`, `FeedScope` and the canonical interval schemas.
+  `TradeStatus`, `PriceTreatment`, `Tier`, `FeedScope` and the canonical
+  interval schemas.
 - **Interval helpers** (`market_protocol.intervals`): canonical bar schemas
   (`ohlcv-1m`) and conversions from the bare (`1m`) and legacy (`1min`)
   spellings.
@@ -74,6 +77,25 @@ if ruleset is not None:
         "intraday", market="cn", asset_class="equity", interval="ohlcv-1m"
     )
 ```
+
+## Adjusted prices
+
+A bar can carry cumulative adjustment factors (`adj_factor`, `split_factor`)
+and an adjusted series' header the share basis its prices are on
+(`price_basis_date`, `basis_factor`); `OhlcvBar` and `SeriesHeader` define
+them. Worked example: the last session before a 4-for-1 split closes at
+499.23 raw, with `split_factor` 56 that day and 224 from the split on.
+Split-adjusted to a basis after the split (`basis_factor` 224), that close
+reads `499.23 * 56 / 224 = 124.81`. `adjusted_price(raw, bar, header)` does
+that step and `raw_price(price, bar, header)` the reverse, both on the
+header's basis; each returns `None` when a factor it needs is missing. A raw
+series carries no basis, so on one the ratio of two bars' factors moves a
+price between their dates.
+
+## Trade status
+
+A bar can say whether its instrument could trade in the session
+(`trade_status`); `Series` states what a series that carries it promises.
 
 ## Installing
 
@@ -136,6 +158,14 @@ on what they mean.
   equity. Send the asset class alongside the key when the reader needs it.
 - **Enums are closed.** A reader rejects a value it does not know, so every
   reader's pin has to move before any producer emits a new value.
+- **Fields are additive.** A reader ignores a field it does not know, so a
+  new optional field needs no `SCHEMA_VERSION` bump. A field added since the
+  first version is left off the wire while null (`_added_field` in
+  `models.py`). A field can still change what a producer sends besides
+  itself: a producer that starts supplying `trade_status` also starts sending
+  a bar for each suspended session, which a reader that ignores the field
+  shows as a session with no trades, so it adopts the field only once its
+  readers are ready for those bars.
 - **Versions.** `models.SCHEMA_VERSION` versions the wire models and
   `routing.RULESET_VERSION` the routing file. `load_ruleset` reads the current
   version, migrates the older ones it knows, and returns `None` for anything
@@ -146,7 +176,7 @@ on what they mean.
 
 ## Requirements
 
-Python 3.11 or newer; `pydantic` 2, `pyyaml`, `pandas` and
+Python 3.11 or newer; `pydantic` 2.12 or newer, `pyyaml`, `pandas` and
 `exchange-calendars` 4. The suite runs against the locked versions and against
 the lowest versions `pyproject.toml` allows.
 

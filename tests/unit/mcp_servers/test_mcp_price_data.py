@@ -29,8 +29,8 @@ _RAW_ROWS = [
     {"date": "2025-01-03", "open": 103, "high": 108, "low": 102, "close": 107, "volume": 1200},
 ]
 
-# ginlix-data returns already-normalized display rows, DESCENDING (newest first).
-_GINLIX_ROWS_DESC = [
+# LangAlpha Data returns already-normalized display rows, DESCENDING (newest first).
+_LANGALPHA_DATA_ROWS_DESC = [
     {"date": "2025-01-03", "open": 103, "high": 108, "low": 102, "close": 107, "volume": 1200},
     {"date": "2025-01-02", "open": 100, "high": 105, "low": 99, "close": 103, "volume": 1000},
 ]
@@ -59,8 +59,8 @@ def _fmp_client(**overrides) -> AsyncMock:
 
 
 def _force_fmp_path(mod):
-    """Make the ginlix (US) client report 'no data' so the FMP path runs."""
-    return patch.object(mod._ginlix, "fetch_stock_data", new=AsyncMock(return_value=None))
+    """Make the LangAlpha Data (US) client report 'no data' so the FMP path runs."""
+    return patch.object(mod._langalpha_data, "fetch_stock_data", new=AsyncMock(return_value=None))
 
 
 # ---------------------------------------------------------------------------
@@ -102,12 +102,12 @@ class TestGetStockData:
         assert class_share["currency"] == "USD"
 
     @pytest.mark.asyncio
-    async def test_ginlix_source_flipped_to_ascending(self):
+    async def test_langalpha_data_source_flipped_to_ascending(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
         client = _fmp_client()
-        with patch.object(mod._ginlix, "fetch_stock_data",
-                          new=AsyncMock(return_value=FetchResult(list(_GINLIX_ROWS_DESC)))), \
+        with patch.object(mod._langalpha_data, "fetch_stock_data",
+                          new=AsyncMock(return_value=FetchResult(list(_LANGALPHA_DATA_ROWS_DESC)))), \
              patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await mod.get_stock_data(
                 "AAPL", interval="1day", start_date="2025-01-01", end_date="2025-01-05",
@@ -124,7 +124,7 @@ class TestGetStockData:
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
         client = _fmp_client()
-        with patch.object(mod._ginlix, "fetch_stock_data", new=AsyncMock(return_value=FetchResult([]))), \
+        with patch.object(mod._langalpha_data, "fetch_stock_data", new=AsyncMock(return_value=FetchResult([]))), \
              patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await mod.get_stock_data(
                 "AAPL", interval="1day", start_date="1995-01-03", end_date="1995-01-31",
@@ -139,7 +139,7 @@ class TestGetStockData:
 
         client = _fmp_client()
         client.get_stock_price = AsyncMock(side_effect=RuntimeError("429"))
-        with patch.object(mod._ginlix, "fetch_stock_data", new=AsyncMock(return_value=FetchResult([]))), \
+        with patch.object(mod._langalpha_data, "fetch_stock_data", new=AsyncMock(return_value=FetchResult([]))), \
              patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await mod.get_stock_data(
                 "AAPL", interval="1day", start_date="2026-10-17", end_date="2026-10-18",
@@ -155,7 +155,7 @@ class TestGetStockData:
         import httpx
 
         import plugins.langalpha_market_data.price_data_mcp_server as mod
-        from src.data_client.ginlix_data.mcp_client import GinlixMCPClient
+        from src.data_client.langalpha_data.mcp_client import LangAlphaDataMCPClient
 
         paths: list[str] = []
 
@@ -163,19 +163,19 @@ class TestGetStockData:
             paths.append(request.url.path)
             return httpx.Response(503)  # no tier answer, so FMP is asked too
 
-        ginlix = GinlixMCPClient()
-        ginlix._http = httpx.AsyncClient(
-            base_url="http://ginlix-data.test", transport=httpx.MockTransport(tier)
+        langalpha_data = LangAlphaDataMCPClient()
+        langalpha_data._http = httpx.AsyncClient(
+            base_url="http://langalpha-data.test", transport=httpx.MockTransport(tier)
         )
         client = _fmp_client()
         try:
-            with patch.object(mod, "_ginlix", ginlix), \
+            with patch.object(mod, "_langalpha_data", langalpha_data), \
                  patch(f"{_MOD}.get_fmp_client", return_value=client):
                 index = await mod.get_stock_data("^GSPC", "1day", "2026-09-01", "2026-09-30")
                 listing = await mod.get_stock_data("COMP", "1day", "2026-09-01", "2026-09-30")
                 await mod.get_stock_data("^KS11", "1day", "2026-09-01", "2026-09-30")
         finally:
-            await ginlix.close()
+            await langalpha_data.close()
 
         assert paths == [
             "/api/v1/data/aggregates/index/I:SPX",
@@ -217,7 +217,7 @@ class TestGetStockData:
         raw = [{"date": "2025-01-02", "open": 10000, "high": 10500,
                 "low": 9900, "close": 10300, "volume": 5000}]
         client = _fmp_client(stock_price=raw)
-        with patch.object(mod._ginlix, "fetch_stock_data", new=AsyncMock(return_value=None)), \
+        with patch.object(mod._langalpha_data, "fetch_stock_data", new=AsyncMock(return_value=None)), \
              patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await mod.get_stock_data("VOD.L", interval="1day")
 
@@ -288,11 +288,11 @@ class TestGetStockData:
         assert_error(result, "upstream_error")
 
     @pytest.mark.asyncio
-    async def test_ginlix_404_maps_to_not_found(self):
+    async def test_langalpha_data_404_maps_to_not_found(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
         err = {"error": "LangAlpha Data error (404): symbol not found"}
-        with patch.object(mod._ginlix, "fetch_stock_data", new=AsyncMock(return_value=err)):
+        with patch.object(mod._langalpha_data, "fetch_stock_data", new=AsyncMock(return_value=err)):
             result = await mod.get_stock_data(
                 "AAPL", interval="1day", start_date="2025-01-01", end_date="2025-01-02",
             )
@@ -307,7 +307,7 @@ class TestGetStockData:
 
         err = {"error": "LangAlpha Data error (401): verifier not configured (500)", "status": 401}
         client = _fmp_client()
-        with patch.object(mod._ginlix, "fetch_stock_data", new=AsyncMock(return_value=err)), \
+        with patch.object(mod._langalpha_data, "fetch_stock_data", new=AsyncMock(return_value=err)), \
              patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await mod.get_stock_data(
                 "AAPL", interval="1day", start_date="2025-01-01", end_date="2025-01-05",
@@ -327,7 +327,7 @@ class TestGetStockData:
             if fmp_rows is None
             else patch(f"{_MOD}.get_fmp_client", return_value=_fmp_client(stock_price=fmp_rows))
         )
-        with patch.object(mod._ginlix, "fetch_stock_data", new=AsyncMock(return_value=err)), \
+        with patch.object(mod._langalpha_data, "fetch_stock_data", new=AsyncMock(return_value=err)), \
              fmp_patch:
             result = await mod.get_stock_data(
                 "AAPL", interval="1day", start_date="2025-01-01", end_date="2025-01-05",
@@ -533,7 +533,7 @@ class TestDateBounds:
         fetch = AsyncMock(return_value=FetchResult(
             [{"date": "2026-10-16", "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}]
         ))
-        with patch.object(mod._ginlix, "fetch_stock_data", new=fetch):
+        with patch.object(mod._langalpha_data, "fetch_stock_data", new=fetch):
             result = await mod.get_stock_data("AAPL")
 
         assert_ok_envelope(result, source="langalpha-data", count=1)
@@ -655,18 +655,18 @@ class TestGetShortData:
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
         fetch = AsyncMock()
-        with patch.object(mod._ginlix, "ensure", new=AsyncMock(return_value=True)), \
-             patch.object(mod._ginlix, "fetch_short_data", new=fetch):
+        with patch.object(mod._langalpha_data, "ensure", new=AsyncMock(return_value=True)), \
+             patch.object(mod._langalpha_data, "fetch_short_data", new=fetch):
             result = await mod.get_short_data("0700.HK")
 
         assert_error(result, "invalid_argument", symbol="0700.HK")
         fetch.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_no_ginlix_client(self):
+    async def test_no_langalpha_data_client(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
-        with patch.object(mod._ginlix, "ensure", new=AsyncMock(return_value=False)):
+        with patch.object(mod._langalpha_data, "ensure", new=AsyncMock(return_value=False)):
             result = await mod.get_short_data("AAPL")
 
         assert_error(result, "client_unavailable")
@@ -680,8 +680,8 @@ class TestGetShortData:
             "short_interest": [_SHORT_INTEREST_ROW],
             "short_volume": [_SHORT_VOLUME_ROW],
         }
-        with patch.object(mod._ginlix, "ensure", new=AsyncMock(return_value=True)), \
-             patch.object(mod._ginlix, "fetch_short_data", new=AsyncMock(return_value=canned)):
+        with patch.object(mod._langalpha_data, "ensure", new=AsyncMock(return_value=True)), \
+             patch.object(mod._langalpha_data, "fetch_short_data", new=AsyncMock(return_value=canned)):
             result = await mod.get_short_data("AAPL")
 
         assert_ok_envelope(
@@ -699,8 +699,8 @@ class TestGetShortData:
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
         fetch = AsyncMock(return_value={"symbol": "COMP", "source": "langalpha-data", "short_interest": []})
-        with patch.object(mod._ginlix, "ensure", new=AsyncMock(return_value=True)), \
-             patch.object(mod._ginlix, "fetch_short_data", new=fetch):
+        with patch.object(mod._langalpha_data, "ensure", new=AsyncMock(return_value=True)), \
+             patch.object(mod._langalpha_data, "fetch_short_data", new=fetch):
             result = await mod.get_short_data("COMP", data_type="short_interest")
 
         assert fetch.await_args.args[0] == "COMP"
@@ -712,8 +712,8 @@ class TestGetShortData:
 
         canned = {"symbol": "AAPL", "source": "langalpha-data", "short_interest": [_SHORT_INTEREST_ROW]}
         fetch = AsyncMock(return_value=canned)
-        with patch.object(mod._ginlix, "ensure", new=AsyncMock(return_value=True)), \
-             patch.object(mod._ginlix, "fetch_short_data", new=fetch):
+        with patch.object(mod._langalpha_data, "ensure", new=AsyncMock(return_value=True)), \
+             patch.object(mod._langalpha_data, "fetch_short_data", new=fetch):
             result = await mod.get_short_data("AAPL", data_type="short_interest")
 
         assert "short_interest" in result["data"]
@@ -729,8 +729,8 @@ class TestGetShortData:
             "short_interest": [_SHORT_INTEREST_ROW],
             "short_volume_error": "boom",
         }
-        with patch.object(mod._ginlix, "ensure", new=AsyncMock(return_value=True)), \
-             patch.object(mod._ginlix, "fetch_short_data", new=AsyncMock(return_value=canned)):
+        with patch.object(mod._langalpha_data, "ensure", new=AsyncMock(return_value=True)), \
+             patch.object(mod._langalpha_data, "fetch_short_data", new=AsyncMock(return_value=canned)):
             result = await mod.get_short_data("AAPL")
 
         assert_ok_envelope(result)  # still a success envelope
@@ -745,8 +745,8 @@ class TestGetShortData:
             "symbol": "AAPL", "source": "langalpha-data",
             "short_interest_error": "x", "short_volume_error": "y",
         }
-        with patch.object(mod._ginlix, "ensure", new=AsyncMock(return_value=True)), \
-             patch.object(mod._ginlix, "fetch_short_data", new=AsyncMock(return_value=canned)):
+        with patch.object(mod._langalpha_data, "ensure", new=AsyncMock(return_value=True)), \
+             patch.object(mod._langalpha_data, "fetch_short_data", new=AsyncMock(return_value=canned)):
             result = await mod.get_short_data("AAPL")
 
         assert_error(result, "upstream_error")
@@ -791,8 +791,8 @@ class TestTruncatedTier:
     async def test_the_tier_s_page_cap_reaches_the_envelope(self, truncated):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
-        fetched = FetchResult(list(_GINLIX_ROWS_DESC), truncated)
-        with patch.object(mod._ginlix, "fetch_stock_data", new=AsyncMock(return_value=fetched)):
+        fetched = FetchResult(list(_LANGALPHA_DATA_ROWS_DESC), truncated)
+        with patch.object(mod._langalpha_data, "fetch_stock_data", new=AsyncMock(return_value=fetched)):
             result = await mod.get_stock_data(
                 "AAPL", interval="1day", start_date="2025-01-01", end_date="2025-01-05",
             )

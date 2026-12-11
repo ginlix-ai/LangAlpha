@@ -256,7 +256,9 @@ class ProvenanceMiddleware(AgentMiddleware):
     ``redactor`` (typically ``LeakDetectionMiddleware.redact``) scrubs known
     secret values from every snippet before it is emitted/persisted — provenance
     fingerprints the raw result/artifact, which the leak middleware's
-    content-only scan never touches.
+    content-only scan never touches. ``refresh`` (``LeakDetectionMiddleware.
+    refresh``) brings that redactor up to date first, given the call's id: a
+    secret saved during the call can be in its result.
 
     ``sandbox_root`` is the computer's root, which the agent's absolute paths
     start with; without it only the stock roots are recognised.
@@ -274,6 +276,7 @@ class ProvenanceMiddleware(AgentMiddleware):
         self,
         redactor: Callable[[str | None], str | None] | None = None,
         sandbox_root: str | None = None,
+        refresh: Callable[[str | None], Awaitable[None]] | None = None,
         command_traces: CommandTraceReader | None = None,
         relay_sources: RelayReader | None = None,
         user_id: str | None = None,
@@ -281,6 +284,7 @@ class ProvenanceMiddleware(AgentMiddleware):
     ) -> None:
         super().__init__()
         self._redactor = redactor
+        self._refresh = refresh
         self._sandbox_root = sandbox_root
         self._command_traces = command_traces or read_command_trace
         self._relay_sources = relay_sources or (
@@ -326,6 +330,9 @@ class ProvenanceMiddleware(AgentMiddleware):
     ) -> Any:
         """Run the tool, then emit provenance events for its accessed sources."""
         result = await handler(request)
+        if self._refresh is not None:
+            call = getattr(request, "tool_call", None)
+            await self._refresh(call.get("id") if isinstance(call, dict) else None)
 
         try:
             tool_call = request.tool_call
@@ -415,6 +422,10 @@ class ProvenanceMiddleware(AgentMiddleware):
         thread_id = _main_thread_id() if command_ids else None
         if thread_id is None:
             return
+        # A command reporting back may have printed a secret saved while it
+        # ran, after its own call's refresh.
+        if self._refresh is not None:
+            await self._refresh(None)
         traces = await asyncio.gather(
             *(self._command_traces(thread_id, command_id) for command_id in command_ids)
         )

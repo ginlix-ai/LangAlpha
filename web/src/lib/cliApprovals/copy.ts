@@ -9,8 +9,10 @@ import {
   CalendarCog,
   CalendarPlus,
   CalendarX,
+  FileKey,
   FolderPlus,
   FolderX,
+  KeyRound,
   MessageSquarePlus,
   MessageSquareX,
   MonitorX,
@@ -42,6 +44,12 @@ export type ApprovalVariant =
   | 'automationEdit'
   | 'automationTrigger'
   | 'automationResume'
+  /** A value for the vault: a new secret, or a new value for one it holds. */
+  | 'secretRequest'
+  | 'secretReplace'
+  | 'secretDelete'
+  /** Keys from a `.env` file on the computer, some of which may replace saved ones. */
+  | 'secretImport'
   /**
    * An action a newer server asks about that this build has no words for: put
    * as a plain question, so it can still be answered rather than breaking the
@@ -72,6 +80,10 @@ export const VARIANT: Record<ApprovalVariant, VariantConfig> = {
   automationEdit: { icon: CalendarCog, approveKey: 'common.save', destructive: false },
   automationTrigger: { icon: Play, approveKey: 'cliApproval.run', destructive: false },
   automationResume: { icon: CalendarClock, approveKey: 'cliApproval.resume', destructive: false },
+  secretRequest: { icon: KeyRound, approveKey: 'common.save', destructive: false },
+  secretReplace: { icon: KeyRound, approveKey: 'common.save', destructive: false },
+  secretDelete: { icon: KeyRound, approveKey: 'common.delete', destructive: true },
+  secretImport: { icon: FileKey, approveKey: 'cliApproval.import', destructive: false },
   unknown: { icon: ShieldQuestion, approveKey: 'cliApproval.allow', destructive: false, mayBeUntitled: true },
 };
 
@@ -101,6 +113,12 @@ export function variant(a: CliApproval): ApprovalVariant {
       return a.details.in_home ? 'threadCreateHome' : 'threadCreate';
     case 'automation_change':
       return AUTOMATION_VARIANT[a.details.kind] ?? 'unknown';
+    case 'secret_request':
+      return a.target.exists ? 'secretReplace' : 'secretRequest';
+    case 'secret_delete':
+      return 'secretDelete';
+    case 'secret_import':
+      return 'secretImport';
     default:
       return 'unknown';
   }
@@ -108,8 +126,18 @@ export function variant(a: CliApproval): ApprovalVariant {
 
 const clean = (value: string | null | undefined): string => value?.trim() ?? '';
 
+/** The last part of a path on the computer: `.env` of `/home/workspace/proj/.env`. */
+function fileName(path: string | null | undefined): string {
+  return clean(path).split(/[\\/]/).filter(Boolean).at(-1) ?? '';
+}
+
 /** The dialog's question: "Delete workspace “Research”?". */
 export function approvalTitle(t: TFunction, a: CliApproval): string {
+  if (a.action === 'secret_import') {
+    const count = a.target.secrets.length;
+    const file = fileName(a.details.source);
+    return file ? t('cliApproval.title.secretImport', { count, file }) : t('cliApproval.title.secretImportUnnamed', { count });
+  }
   const v = variant(a);
   const name = clean(a.target.name);
   return name || !VARIANT[v].mayBeUntitled ? t(`cliApproval.title.${v}`, { name }) : t(`cliApproval.title.${v}Unnamed`);
@@ -203,11 +231,19 @@ export function approvalNotes(t: TFunction, a: CliApproval): string[] {
     if (a.details.delete_files) notes.push(t('cliApproval.note.computerFiles'));
     if (a.details.remove_key) notes.push(t('cliApproval.note.computerKey'));
   }
+  if (a.action === 'secret_request') {
+    if (a.target.exists) notes.push(t('cliApproval.note.secretReplaces'));
+    notes.push(t('cliApproval.note.secretReadable'));
+  }
+  if (a.action === 'secret_import') notes.push(t('cliApproval.note.secretsFromFile'));
   if (VARIANT[variant(a)].destructive) notes.push(t('cliApproval.note.cannotUndo'));
   return notes;
 }
 
-/** The text the request carries: a workspace's description, or the start of the message or prompt it sends. */
+/**
+ * The text the request carries: a workspace's description, the start of the
+ * message or prompt it sends, or why the agent asks for a secret or an import.
+ */
 export function approvalPreview(a: CliApproval): string {
   switch (a.action) {
     case 'workspace_create':
@@ -217,6 +253,9 @@ export function approvalPreview(a: CliApproval): string {
       return clean(a.details.message_preview);
     case 'automation_change':
       return clean(a.details.prompt_preview);
+    case 'secret_request':
+    case 'secret_import':
+      return clean(a.details.reason);
     default:
       return '';
   }

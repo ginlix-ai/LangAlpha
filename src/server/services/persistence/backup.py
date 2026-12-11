@@ -14,6 +14,8 @@ from datetime import datetime
 from typing import Any
 
 from harness.core.paths import WorkspaceLayout
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.providers.ssh_errors import connect_failure
 from src.server.database.workspace_file import (
     bulk_update_file_stamps,
     bulk_upsert_files,
@@ -25,7 +27,9 @@ from src.server.database.workspace_file import (
     get_workspace_total_size,
     path_fits_manifest,
     mark_files_backed_up,
+    record_files_backup_failure,
     set_files_scan_mark,
+    WorkspaceSyncBusy,
     workspace_sync_lock,
 )
 from src.server.database.workspace import (
@@ -64,6 +68,8 @@ from src.server.services.persistence.transfer import (
     is_deferred,
     scan_workspace,
 )
+from src.server.contracts.backup_failure import BackupFailure
+from src.server.services.persistence.runtime_call import TransferResultTooLarge
 from src.utils.storage import is_storage_enabled
 
 logger = logging.getLogger(__name__)
@@ -149,53 +155,87 @@ async def sync_to_db(
     """
     try:
         async with workspace_sync_lock(workspace_id) as conn:
-            # Only an owner's machine can have its backups off.
-            if (
-                routine
-                and not sandbox.recreatable
-                and not await computer_backs_up_files(workspace_id, conn=conn)
-            ):
-                return SyncResult(backups_off=True)
-            # A folder gone from its owner's machine, or emptied, would be
-            # mirrored as deleted, pruning the files they may still ask back.
-            if not sandbox.recreatable and await folder_waits_on_owner(
-                workspace_id, sandbox, layout=layout, conn=conn
-            ):
-                return SyncResult(held=True)
-            result = await _sync_locked(workspace_id, sandbox, conn, layout)
-            # Last, under the same lock: a mark says everything changed before
-            # it is saved, so it moves only once the writes above landed, the
-            # prune ran, and nothing a retry could save was left behind. A pass
-            # that withheld its prune must be repeated once the gate lifts,
-            # and a mark would let the sweep skip that repeat. A file
-            # unsaved for good (too large, path too long) does not hold it
-            # back: rescanning cannot save it, and it is reported either way.
-            if result.pruned and not result.errors:
-                try:
-                    await mark_files_backed_up(workspace_id, conn=conn)
-                except Exception as e:
-                    # Only what the owner is shown before a restore.
-                    logger.warning(
-                        f"Could not record the backup time of workspace "
-                        f"{workspace_id}: {e}"
-                    )
-            if result.scan_mark and result.pruned and not result.errors:
-                try:
-                    await set_files_scan_mark(
-                        workspace_id, result.scan_mark.as_json(), conn=conn
-                    )
-                except Exception as e:
-                    # A hint the next sweep would have skipped on: without it
-                    # that sweep reads the project as changed, which is safe.
-                    # Failing here would report saved files as unsaved.
-                    logger.warning(
-                        f"Could not record the scan mark for workspace "
-                        f"{workspace_id}: {e}"
-                    )
-            return result
-    except Exception as e:
-        logger.error(f"File sync failed for workspace {workspace_id}: {e}")
+            try:
+                # Only an owner's machine can have its backups off.
+                if (
+                    routine
+                    and not sandbox.recreatable
+                    and not await computer_backs_up_files(workspace_id, conn=conn)
+                ):
+                    return SyncResult(backups_off=True)
+                # A folder gone from its owner's machine, or emptied, would be
+                # mirrored as deleted, pruning the files they may still ask back.
+                if not sandbox.recreatable and await folder_waits_on_owner(
+                    workspace_id, sandbox, layout=layout, conn=conn
+                ):
+                    return SyncResult(held=True)
+                result = await _sync_locked(workspace_id, sandbox, conn, layout)
+                # Last, under the same lock: a mark says everything changed before
+                # it is saved, so it moves only once the writes above landed, the
+                # prune ran, and nothing a retry could save was left behind. A pass
+                # that withheld its prune must be repeated once the gate lifts,
+                # and a mark would let the sweep skip that repeat. A file
+                # unsaved for good (too large, path too long) does not hold it
+                # back: rescanning cannot save it, and it is reported either way.
+                if result.pruned and not result.errors:
+                    try:
+                        await mark_files_backed_up(workspace_id, conn=conn)
+                    except Exception as e:
+                        # Only what the owner is shown before a restore.
+                        logger.warning(
+                            f"Could not record the backup time of workspace "
+                            f"{workspace_id}: {e}"
+                        )
+                if result.scan_mark and result.pruned and not result.errors:
+                    try:
+                        await set_files_scan_mark(
+                            workspace_id, result.scan_mark.as_json(), conn=conn
+                        )
+                    except Exception as e:
+                        # A hint the next sweep would have skipped on: without it
+                        # that sweep reads the project as changed, which is safe.
+                        # Failing here would report saved files as unsaved.
+                        logger.warning(
+                            f"Could not record the scan mark for workspace "
+                            f"{workspace_id}: {e}"
+                        )
+                return result
+            except Exception as e:
+                # Under the lock, so a pass that succeeds after this one
+                # cannot have its clear written over by this failure.
+                await _record_failure(workspace_id, e)
+                raise
+    except WorkspaceSyncBusy:
+        # Another pass holds the workspace and will record its own outcome.
+        logger.warning(f"File backup of workspace {workspace_id} skipped: another pass holds it")
         raise
+
+
+async def _record_failure(workspace_id: str, exc: BaseException) -> None:
+    code = backup_failure_code(exc)
+    logger.warning(
+        f"File backup of workspace {workspace_id} failed ({code}): "
+        f"{type(exc).__name__}: {exc}"
+    )
+    try:
+        await record_files_backup_failure(workspace_id, code)
+    except Exception as record_error:
+        logger.warning(
+            f"Could not record the backup failure of workspace "
+            f"{workspace_id}: {record_error}"
+        )
+
+
+def backup_failure_code(exc: BaseException) -> BackupFailure:
+    """The code a failed backup is recorded under
+    (``workspaces.files_backup_error``), which the app words for the owner."""
+    if isinstance(exc, TransferResultTooLarge):
+        return "result_too_large"
+    if connect_failure(exc) is not None or isinstance(
+        exc, (SandboxTransientError, SandboxGoneError)
+    ):
+        return "unreachable"
+    return "failed"
 
 
 # The scan's errno is the sandbox's, which is always Linux; the server's own

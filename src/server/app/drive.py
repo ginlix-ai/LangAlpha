@@ -40,11 +40,14 @@ from src.server.models.drive import (
     ChangesOut,
     CommentCountOut,
     CommentCountsOut,
+    CopyIn,
     EntriesOut,
     EntryOut,
     HistoryClearedOut,
     HistoryClearIn,
     ModifiedByOut,
+    MoveBetweenIn,
+    MovedOut,
     MoveIn,
     PathIn,
     PersonOut,
@@ -231,18 +234,21 @@ async def _thread_titles(user_id: str, actors: list[ModifiedByOut]) -> dict[str,
         return {}
 
 
-async def _entries_out(user_id: str, entries: list[Entry]) -> list[EntryOut]:
+_E = TypeVar("_E", bound=EntryOut)
+_V = TypeVar("_V", bound=VersionOut)
+
+
+async def _entries_out(
+    user_id: str, entries: list[Entry], model: type[_E] = EntryOut
+) -> list[_E]:
     """``entries`` with the title of the thread each head was saved in."""
-    out = [EntryOut.model_validate(e) for e in entries]
+    out = [model.model_validate(e) for e in entries]
     await _named(user_id, (e.modified_by for e in out), titled=True)
     return out
 
 
-async def _entry_out(user_id: str, entry: Entry) -> EntryOut:
-    return (await _entries_out(user_id, [entry]))[0]
-
-
-_V = TypeVar("_V", bound=VersionOut)
+async def _entry_out(user_id: str, entry: Entry, model: type[_E] = EntryOut) -> _E:
+    return (await _entries_out(user_id, [entry], model))[0]
 
 
 def _version_out(
@@ -418,6 +424,38 @@ async def move_entry(space: str, body: MoveIn, principal: WritePrincipal) -> Ent
     with _Errors("move a Drive entry"):
         sp = await drive.open(principal.user_id, space)
         return await _entry_out(principal.user_id, await drive.move(sp, body.src, body.dst))
+
+
+@router.post("/{space}/move-between", response_model=MovedOut)
+async def move_between(
+    space: str, body: MoveBetweenIn, request: Request, principal: WritePrincipal
+) -> MovedOut:
+    """Move an entry to another space: copied there as a new file, the
+    original into this space's trash (``trash_id``). A route of its own, so
+    a server without it refuses the request; as a field on ``move`` it would
+    be ignored there and the entry renamed inside its own space."""
+    with _Errors("move a Drive entry"):
+        sp = await drive.open(principal.user_id, space)
+        to = await drive.reach(principal.user_id, body.to_space)
+        moved = await drive.move_between(
+            sp, body.src, to, body.dst, actor=_actor(principal, request)
+        )
+        out = await _entry_out(principal.user_id, moved.entry, MovedOut)
+        out.trash_id = moved.trash_id
+        return out
+
+
+@router.post("/{space}/copy", response_model=EntryOut)
+async def copy_entry(
+    space: str, body: CopyIn, request: Request, principal: WritePrincipal
+) -> EntryOut:
+    with _Errors("copy a Drive entry"):
+        sp = await drive.open(principal.user_id, space)
+        to = sp if body.to_space is None else await drive.reach(principal.user_id, body.to_space)
+        copied = await drive.copy(
+            sp, body.src, to, body.dst, actor=_actor(principal, request), keep_both=body.keep_both
+        )
+        return await _entry_out(principal.user_id, copied)
 
 
 @router.post("/{space}/trash", response_model=TrashedOut)

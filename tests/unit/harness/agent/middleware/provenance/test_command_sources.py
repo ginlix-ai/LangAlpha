@@ -261,6 +261,27 @@ async def test_snippets_are_redacted_and_a_forged_sha_is_dropped():
 
 
 @pytest.mark.asyncio
+async def test_a_secret_saved_while_a_command_ran_is_redacted_from_its_report():
+    """A background command's sources reach the turn through no tool call, so
+    the shared redactor is brought up to date here too."""
+    from harness.agent.middleware.tool.leak_detection import LeakDetectionMiddleware
+
+    leaked = {**_ENTRY, "result_snippet": "key=sk-saved-while-running"}
+    leak = LeakDetectionMiddleware(
+        vault_refresh=AsyncMock(return_value={"NEW_KEY": "sk-saved-while-running"})
+    )
+    middleware = ProvenanceMiddleware(
+        redactor=leak.redact,
+        refresh=leak.refresh,
+        command_traces=AsyncMock(return_value=CommandTrace([leaked])),
+    )
+
+    _, emitted, _ = await _call(middleware, [*_answered(), _notice("bg-aaaaaaaaaaaa")])
+
+    assert emitted[0]["result_snippet"] == "key=[REDACTED:NEW_KEY]"
+
+
+@pytest.mark.asyncio
 async def test_a_subagent_never_emits_a_commands_sources():
     traces = AsyncMock(return_value=CommandTrace([_ENTRY]))
     middleware = ProvenanceMiddleware(command_traces=traces)
