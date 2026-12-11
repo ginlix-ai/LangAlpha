@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict
 from urllib.parse import urlsplit
@@ -28,7 +29,12 @@ class WebhookClient:
     """Fires webhook events to configured URLs with optional HMAC signing."""
 
     async def fire(self, url: str, payload: dict, secret: str | None = None) -> bool:
-        """POST JSON payload to url with optional HMAC-SHA256 signature.
+        """POST JSON payload to url with optional HMAC-SHA256 signatures.
+
+        With a secret, two headers sign the body: ``X-Webhook-Signature``
+        (``sha256=<hex>`` over the body) and, for receivers that want replay
+        protection, ``X-Webhook-Timestamp`` (unix seconds) with
+        ``X-Webhook-Signature-V2`` (``v1=<hex>`` over ``"<timestamp>.<body>"``).
 
         Returns True on 2xx, False otherwise. Never raises: this is the one
         guard on a delivery, so a method that fails leaves the others sent.
@@ -39,6 +45,14 @@ class WebhookClient:
             if secret:
                 sig = hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
                 headers["X-Webhook-Signature"] = f"sha256={sig}"
+                # Replay-resistant form: the timestamp is part of what is signed,
+                # so a receiver can reject a delivery older than its tolerance.
+                timestamp = str(int(time.time()))
+                sig_v2 = hmac.new(
+                    secret.encode(), f"{timestamp}.{body}".encode(), hashlib.sha256
+                ).hexdigest()
+                headers["X-Webhook-Timestamp"] = timestamp
+                headers["X-Webhook-Signature-V2"] = f"v1={sig_v2}"
             async with httpx.AsyncClient(timeout=15.0) as client:
                 resp = await client.post(url, content=body, headers=headers)
                 if not resp.is_success:
@@ -89,7 +103,10 @@ class WebhookClient:
         """
         try:
             delivery_config = automation.get("delivery_config") or {}
-            methods = list(delivery_config.get("methods") or [])
+            # Once each: a row saved before saves dropped repeats can name one
+            # twice, and the second post, signed in the same second with the
+            # same body, is refused by the receiver as a replay.
+            methods = list(dict.fromkeys(delivery_config.get("methods") or []))
             if not methods:
                 return None
 
