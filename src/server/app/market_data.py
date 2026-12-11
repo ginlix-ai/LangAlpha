@@ -10,6 +10,7 @@ from typing import NamedTuple, Optional
 from fastapi import APIRouter, HTTPException, Query
 
 from src.server.dependencies.principal import DataReadUserId
+from src.server.utils.api import upstream_failure
 
 from src.server.models.market_data import (
     IntradayDataPoint,
@@ -221,7 +222,8 @@ async def _get_daily(
         is_index=is_index, user_id=user_id,
     )
     if result.error:
-        raise HTTPException(status_code=500, detail=result.error)
+        logger.error("Error fetching daily data for %s: %s", symbol, result.error)
+        raise upstream_failure("daily data")
     data_points = _convert_data_points(result.data)
     meta = _series_meta(symbol, result, is_index=is_index, equity=not is_index)
     return DailyResponse(
@@ -261,7 +263,8 @@ async def _get_intraday(
             symbol=symbol, interval=interval, from_date=from_date, to_date=to_date, user_id=user_id,
         )
         if result.error:
-            raise HTTPException(status_code=500, detail=result.error)
+            logger.error("Error fetching intraday data for %s: %s", symbol, result.error)
+            raise upstream_failure("intraday data")
         data_points = _convert_data_points(result.data)
         meta = _series_meta(symbol, result, is_index=is_index, equity=not is_index)
         return IntradayResponse(
@@ -281,7 +284,7 @@ async def _get_intraday(
     except Exception as e:
         kind = "index" if is_index else "stock"
         logger.error(f"Error fetching {kind} intraday data for {symbol}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("intraday data")
 
 
 async def _get_batch_intraday(
@@ -301,7 +304,9 @@ async def _get_batch_intraday(
         return BatchIntradayResponse(
             interval=request.interval,
             results={symbol: _convert_data_points(data) for symbol, data in results.items()},
-            errors=errors,
+            # Each value is the upstream error's text (logged where it was
+            # caught); the caller learns only which symbols failed.
+            errors={symbol: "Failed to fetch intraday data" for symbol in errors},
             cache_stats=BatchCacheStats(**cache_stats),
         )
     except HTTPException:
@@ -309,7 +314,7 @@ async def _get_batch_intraday(
     except Exception as e:
         kind = "index" if is_index else "stock"
         logger.error(f"Error fetching batch {kind} intraday data: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("intraday data")
 
 
 @router.get(
@@ -368,7 +373,7 @@ async def get_stock_daily(
         raise
     except Exception as e:
         logger.error(f"Error fetching daily stock data for {symbol}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("daily data")
 
 
 @router.get(
@@ -392,7 +397,7 @@ async def get_index_daily(
         raise
     except Exception as e:
         logger.error(f"Error fetching daily index data for {symbol}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("daily data")
 
 
 @router.post(
@@ -553,7 +558,7 @@ async def get_company_overview(symbol: str, user_id: DataReadUserId) -> CompanyO
         raise
     except Exception as e:
         logger.error(f"Error fetching company overview for {symbol}: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to fetch company overview: {str(e)}")
+        raise upstream_failure("company overview")
 
 
 # =============================================================================
@@ -702,7 +707,7 @@ async def get_analyst_data(
         raise
     except Exception as e:
         logger.error(f"Error fetching analyst data for {symbol}: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to fetch analyst data: {str(e)}")
+        raise upstream_failure("analyst data")
 
 
 # =============================================================================
@@ -827,7 +832,7 @@ async def _get_batch_snapshots(
         raise
     except Exception as e:
         logger.error("Error fetching %s snapshots: %s", asset_type, e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("snapshots")
 
 
 @router.get(
@@ -852,7 +857,7 @@ async def get_single_stock_snapshot(symbol: str, user_id: DataReadUserId) -> Sna
         raise
     except Exception as e:
         logger.error(f"Error fetching snapshot for {requested}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("snapshot")
 
 
 # =============================================================================
@@ -933,4 +938,4 @@ async def get_market_status(
         raise
     except Exception as e:
         logger.error(f"Error fetching market status: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("market status")

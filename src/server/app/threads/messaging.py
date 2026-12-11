@@ -922,9 +922,12 @@ async def _prime_dispatch(
             await scope.release_slot()
             if gated_gen:
                 await reserve.retract_dispatch_gen(thread_id, gated_gen, run_id)
+            logger.error(
+                f"Dispatch could not start durably: thread_id={thread_id} run_id={run_id}: {e}"
+            )
             raise HTTPException(
                 status_code=503,
-                detail=f"Dispatch could not start durably: {e}",
+                detail="Dispatch could not start durably",
             )
         if isinstance(first, HandOffSteered):
             await gen.aclose()
@@ -1005,7 +1008,8 @@ async def reconnect_to_stream(
                 yield event
         except Exception as e:
             logger.error(f"[AGENT_RECONNECT] Error: {e}", exc_info=True)
-            yield f'event: error\ndata: {{"error": "Reconnection failed: {str(e)}"}}\n\n'
+            payload = json.dumps({"error": "Reconnection failed"})
+            yield f"event: error\ndata: {payload}\n\n"
 
     return StreamingResponse(
         stream_reconnection(),
@@ -1232,9 +1236,7 @@ async def replay_thread_messages(
         raise
     except Exception as e:
         logger.exception(f"Error replaying thread {thread_id}: {e}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to replay thread: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to replay thread")
 
 
 # =============================================================================

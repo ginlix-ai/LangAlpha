@@ -122,3 +122,23 @@ async def test_a_failed_server_the_config_no_longer_names_counts_as_required(mon
     mcp_registry._GLOBAL_REGISTRY.config.mcp.servers = []
 
     assert (await health_check()).status_code == 503
+
+
+@pytest.mark.parametrize("raises", [False, True])
+async def test_checkpointer_error_text_stays_in_the_log(monkeypatch, raises):
+    from src.server.utils import checkpointer
+
+    _install(monkeypatch, None)
+    detail = "connection failed: host db.internal port 5432"
+
+    async def _health(_):
+        if raises:
+            raise RuntimeError(detail)
+        return {"status": "unhealthy", "pool_size": 1, "error": detail}
+
+    monkeypatch.setattr(checkpointer, "get_checkpointer_health", _health)
+
+    body = _body(await health_check())
+
+    assert body["status"] == "degraded"
+    assert "db.internal" not in json.dumps(body)

@@ -234,7 +234,9 @@ async def get_news(
                 source = await get_news_source(provider)
             except ValueError as e:
                 # Unknown/unavailable provider is a client error, not a 500.
-                raise HTTPException(status_code=400, detail=str(e)) from e
+                raise HTTPException(
+                    status_code=400, detail=f"News source '{provider}' is not available"
+                ) from e
         else:
             from src.data_client import get_news_data_provider
 

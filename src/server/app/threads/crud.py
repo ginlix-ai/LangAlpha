@@ -208,10 +208,7 @@ async def list_threads(
         raise
     except Exception as e:
         logger.exception(f"Error listing threads: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to list threads: {str(e)}",
-        )
+        raise HTTPException(status_code=500, detail="Failed to list threads")
 
 
 @router.get("/{thread_id}")
@@ -443,9 +440,7 @@ async def delete_thread_endpoint(
         raise
     except Exception as e:
         logger.exception(f"Error deleting thread {thread_id}: {e}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to delete thread: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to delete thread")
 
 
 def _thread_list_item(row: dict) -> WorkspaceThreadListItem:
@@ -628,9 +623,7 @@ async def update_thread_endpoint(
         raise
     except Exception as e:
         logger.exception(f"Error updating thread {thread_id}: {e}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to update thread: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to update thread")
 
 
 @router.put("/{thread_id}/external-id", response_model=WorkspaceThreadListItem)
@@ -671,6 +664,4 @@ async def stamp_thread_external_id_endpoint(
         raise
     except Exception as e:
         logger.exception(f"Error stamping thread {thread_id}: {e}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to stamp thread: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to stamp thread")

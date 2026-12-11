@@ -17,6 +17,7 @@ from src.server.models.calendar import (
 )
 from src.server.services.cache.earnings_cache_service import EarningsCacheService
 from src.server.dependencies.principal import DataReadUserId
+from src.server.utils.api import upstream_failure
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ async def get_economic_calendar(
         raise
     except Exception as e:
         logger.error("Error fetching economic calendar: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("the economic calendar")
 
 
 @router.get("/earnings", response_model=EarningsCalendarResponse)
@@ -122,4 +123,4 @@ async def get_earnings_calendar(
         raise
     except Exception as e:
         logger.error("Error fetching earnings calendar: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("the earnings calendar")

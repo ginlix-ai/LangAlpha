@@ -66,14 +66,20 @@ async def health_check():
         result["presence"] = "retaking"
         return JSONResponse(result, status_code=503)
 
-    # Include checkpointer pool health if configured
+    # Include checkpointer pool health if configured. The route is
+    # unauthenticated and a driver's error names the database host, so the
+    # error text goes to the log only.
     try:
         checkpointer_health = await get_checkpointer_health(runtime.checkpointer)
+        error = checkpointer_health.pop("error", None)
+        if error:
+            logger.warning("Checkpointer health check failed: %s", error)
         result["checkpointer"] = checkpointer_health
         if checkpointer_health.get("status") == "unhealthy":
             result["status"] = "degraded"
     except Exception as e:
-        result["checkpointer"] = {"status": "error", "error": str(e)}
+        logger.warning("Checkpointer health check raised: %s", e)
+        result["checkpointer"] = {"status": "error"}
         result["status"] = "degraded"
 
     registry = get_global_registry()

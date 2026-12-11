@@ -152,6 +152,5 @@ async def test_the_endpoint_answer(broken_walk, source, status, replayed_from):
         assert "event: user_message" in resp.text
         assert "archived answer" in resp.text
     else:
-        assert resp.json()["detail"].startswith(
-            'Failed to replay thread: column "parent_id" does not exist'
-        )
+        # The database's error text stays in the log.
+        assert resp.json()["detail"] == "Failed to replay thread"

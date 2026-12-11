@@ -384,6 +384,13 @@ def database_unavailable(
     )
 
 
+def upstream_failure(what: str) -> HTTPException:
+    """The 500 a route answers when a read from a data provider fails. The
+    upstream error's text can name the provider's URL and key, so it stays in
+    the log, which the caller writes."""
+    return HTTPException(status_code=500, detail=f"Failed to fetch {what}")
+
+
 def handle_api_exceptions(
     action: str,
     logger: logging.Logger,

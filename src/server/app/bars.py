@@ -38,6 +38,7 @@ from src.data_client.instrument_clock import clock_for
 from src.server.services.cache.daily_cache_service import DailyCacheService
 from src.server.services.cache.intraday_cache_service import IntradayCacheService
 from src.server.dependencies.principal import DataReadUserId
+from src.server.utils.api import upstream_failure
 
 logger = logging.getLogger(__name__)
 
@@ -258,7 +259,10 @@ async def get_bars(
         mode = "after" if after is not None else "default"
 
     if result.error:
-        raise HTTPException(status_code=500, detail=result.error)
+        # The fetch's own error text can name the upstream URL and its key, so
+        # it goes to the log and the client gets a fixed message.
+        logger.error("Bars fetch failed for %s: %s", legacy_symbol, result.error)
+        raise upstream_failure("bars")
 
     # The clock is the phase authority when the cache result doesn't carry one
     # (windowed fetches) — the old `or "closed"` default could stamp a closed

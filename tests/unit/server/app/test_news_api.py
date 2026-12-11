@@ -407,3 +407,30 @@ async def test_article_by_id_fallback_swallows_and_404s(client):
         resp = await client.get("/api/v1/news/missing")
 
     assert resp.status_code == 404
+
+
+def _passthrough_source():
+    source = AsyncMock()
+    source.get_news = AsyncMock(
+        return_value={"results": [ARTICLE], "count": 1, "next_cursor": None}
+    )
+    cache = AsyncMock()
+    cache.get = AsyncMock(return_value=None)
+    cache.set = AsyncMock()
+    cache.acquire_lock = AsyncMock(return_value=None)
+    return source, cache
+
+
+async def test_unavailable_provider_error_names_only_the_provider(client):
+    source, cache = _passthrough_source()
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch(
+            "src.data_client.get_news_source",
+            AsyncMock(side_effect=ValueError("config at /etc/secret is missing")),
+        ),
+    ):
+        resp = await client.get("/api/v1/news?provider=tickertick")
+
+    assert resp.status_code == 400
+    assert "/etc/secret" not in resp.text
