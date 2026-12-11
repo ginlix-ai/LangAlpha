@@ -7,13 +7,15 @@ const { createProfile, isBrowserSession } = require('./profile')
 const { createHost } = require('./host')
 const { createView } = require('./view')
 const { createGate } = require('./gate')
+const { createVideo } = require('./video')
 const { createChromeSignin, continueOf, needsChrome } = require('./googleSignin')
 const { gatedIpc, alive } = require('../sender')
 
 // The agent's browser, hosted by this app on a Mac that is one of the person's
 // computers: the tabs' session (profile.js), the tabs (host.js), the tab as the
 // person sees it (view.js), the CDP gate the agent's engine attaches to
-// (gate.js), the record that tells the computer's runtime where the gate is
+// (gate.js), the shown tab as video for the computer's other viewers
+// (video.js), the record that tells the computer's runtime where the gate is
 // (record.js), Google's sign-in in the person's own browser (googleSignin.js),
 // and the bridge the app's page draws the active tab through.
 
@@ -65,6 +67,7 @@ function createBrowserHost({
     }),
   })
   const view = createView({ host, electron: e, log })
+  const video = createVideo({ host, electron: e, log })
 
   const main = () => {
     const win = getMainWindow()
@@ -111,11 +114,12 @@ function createBrowserHost({
   function teardown(run) {
     clearInterval(run.heal)
     run.gate.close()
+    video.stop()
   }
 
   async function start() {
     const token = record.newToken()
-    const gate = createGate({ host, token, log })
+    const gate = createGate({ host, token, video, log })
     let port
     try {
       port = await gate.listen()
@@ -291,7 +295,7 @@ function createBrowserHost({
     show,
     openChromeSignin,
     registerIpc,
-    ownsSession: isBrowserSession,
+    ownsSession: (ses) => isBrowserSession(ses) || video.ownsSession(ses),
     address,
   }
 }

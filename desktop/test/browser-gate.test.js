@@ -14,7 +14,7 @@ const crypto = require('node:crypto')
 const { EventEmitter } = require('node:events')
 
 const { cleanup } = require('./helpers')
-const { createGate, sessionAllows, FRAME_CHUNK, SCREENCAST_FRAME_MS } = require('../src/browserHost/gate.js')
+const { createGate, sessionAllows, videoKbps, FRAME_CHUNK, SCREENCAST_FRAME_MS } = require('../src/browserHost/gate.js')
 
 after(cleanup)
 
@@ -287,7 +287,7 @@ describe('the browser gate', () => {
     assert.equal((await c.send('Target.createBrowserContext')).error.message, 'Not supported')
     assert.equal((await c.send('Network.enable')).error.code, -32601)
     assert.deepEqual((await c.send('LangAlpha.status')).result,
-      { version: 2, pid: 4242, tabs: [{ targetId: a, url: 'https://a.example/', title: 'tab 1', active: false }] })
+      { version: 3, pid: 4242, video: false, tabs: [{ targetId: a, url: 'https://a.example/', title: 'tab 1', active: false }] })
     await c.send('LangAlpha.setChoices', { signins: true, revision: 7 })
     assert.deepEqual(host.choices, [{ signins: true, revision: 7 }])
     assert.deepEqual((await c.send('Storage.getCookies')).result, { cookies: [{ name: 'a', value: '1' }] })
@@ -667,6 +667,135 @@ describe('on the wire', () => {
     const close = got.find((f) => f.opcode === 0x8)
     assert.ok(close, 'no close frame')
     assert.equal(close.payload.readUInt16BE(0), 1002)
+  })
+})
+
+/** A video the gate serves: records each serve call. */
+function fakeVideo() {
+  const video = { calls: [], serve(socket, opts) { video.calls.push({ socket, opts }) } }
+  return video
+}
+
+/** Waits until `check` holds, polling briefly. */
+async function eventually(check, ms = 2000) {
+  const end = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > end) throw new Error('the condition never held')
+    await new Promise((r) => setTimeout(r, 5))
+  }
+}
+
+/** A WebSocket that has opened, with the close code it saw. */
+function openSocket(url) {
+  return new Promise((resolve, reject) => {
+    const sock = new WebSocket(url)
+    const seen = { closed: false, code: null }
+    sock.addEventListener('close', (e) => { seen.closed = true; seen.code = e.code })
+    sock.addEventListener('open', () => resolve({ sock, seen }))
+    sock.addEventListener('error', () => reject(new Error('connect failed')))
+  })
+}
+
+describe('the browser gate video path', () => {
+  let host
+  let video
+  let gate
+  let port
+  let base
+
+  beforeEach(async () => {
+    host = fakeHost()
+    video = fakeVideo()
+    gate = createGate({ host, token: TOKEN, video, log: { warn() {} } })
+    port = await gate.listen()
+    base = `ws://127.0.0.1:${port}/devtools/browser/${TOKEN}`
+  })
+
+  afterEach(() => gate.close())
+
+  test('LangAlpha.status says the gate serves video when given one', async () => {
+    const c = await client(base)
+    assert.equal((await c.send('LangAlpha.status')).result.video, true)
+    await c.close()
+  })
+
+  test('the video path is served at the token with /video, and only there', async () => {
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}/video`), 101)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN.slice(1)}x/video`), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/wrong/video`), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}/video/`), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}/videos`), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser//video`), 403)
+  })
+
+  test('the video path refuses any request that carries an Origin', async () => {
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}/video`, { Origin: 'https://example.com' }), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}/video`, { Origin: 'null' }), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}/video`, { Origin: '' }), 403)
+    assert.equal(video.calls.length, 0)
+  })
+
+  test('the plain DevTools path takes no query', async () => {
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}?kbps=1000`), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}?`), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}`), 101)
+  })
+
+  test('without a video the video path is refused and status says so', async () => {
+    const bare = createGate({ host, token: TOKEN, log: { warn() {} } })
+    const barePort = await bare.listen()
+    try {
+      assert.equal(await upgradeStatus(barePort, `/devtools/browser/${TOKEN}/video`), 403)
+      assert.equal(await upgradeStatus(barePort, `/devtools/browser/${TOKEN}/video?kbps=3000`), 403)
+      const c = await client(bare.url(barePort))
+      assert.equal((await c.send('LangAlpha.status')).result.video, false)
+      await c.close()
+    } finally {
+      await bare.close()
+    }
+  })
+
+  test('a served socket reaches the video with the bitrate it asked for, kept to what an encoder takes', async () => {
+    const sockets = []
+    for (const [query, kbps] of [
+      ['', 6000], ['?kbps=2500', 2500], ['?kbps=abc', 6000], ['?kbps=0', 6000], ['?kbps=-5', 6000], ['?kbps=1.5', 6000],
+      ['?kbps=100', 500], ['?kbps=99999', 40_000], ['?other=1', 6000],
+    ]) {
+      const before = video.calls.length
+      sockets.push((await openSocket(`${base}/video${query}`)).sock)
+      await eventually(() => video.calls.length === before + 1)
+      assert.deepEqual(video.calls.at(-1).opts, { kbps }, query)
+    }
+    for (const s of sockets) s.close()
+  })
+
+  test('videoKbps clamps and falls back', () => {
+    assert.equal(videoKbps(''), 6000)
+    assert.equal(videoKbps('kbps=abc'), 6000)
+    assert.equal(videoKbps('kbps=499'), 500)
+    assert.equal(videoKbps('kbps=500'), 500)
+    assert.equal(videoKbps('kbps=40000'), 40_000)
+    assert.equal(videoKbps('kbps=40001'), 40_000)
+    assert.equal(videoKbps('kbps=7000'), 7000)
+  })
+
+  test('a second video socket closes the first', async () => {
+    const first = await openSocket(`${base}/video`)
+    await eventually(() => video.calls.length === 1)
+    const second = await openSocket(`${base}/video`)
+    await eventually(() => first.seen.closed)
+    assert.equal(first.seen.code, 1000)
+    assert.equal(second.seen.closed, false)
+    assert.equal(video.calls.length, 2)
+    second.sock.close()
+  })
+
+  test('closing the gate closes an open video socket', async () => {
+    const one = await openSocket(`${base}/video`)
+    await eventually(() => video.calls.length === 1)
+    await gate.close()
+    await eventually(() => one.seen.closed)
+    assert.equal(one.seen.code, 1001)
   })
 })
 

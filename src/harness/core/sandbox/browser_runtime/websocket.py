@@ -1,6 +1,7 @@
-"""WebSocket framing, both ends of it: the runtime dials Chrome's DevTools as a
-client (``devtools``, ``cdp``) and serves the video to viewers (``video``).
-The runtime ships with the standard library only, so the framing is its own."""
+"""WebSocket framing, both ends of it: the runtime dials Chrome's DevTools and
+the desktop app's video as a client (``devtools``, ``cdp``, ``desktop_video``)
+and serves the video to viewers (``video``). The runtime ships with the
+standard library only, so the framing is its own."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import base64
 import hashlib
 import os
 import struct
+from urllib.parse import urlsplit
 
 ACCEPT_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 CONTINUATION, TEXT, BINARY, CLOSE, PING, PONG = 0x0, 0x1, 0x2, 0x8, 0x9, 0xA
@@ -20,6 +22,36 @@ _MAX_FRAGMENTS = 1024
 
 class Closed(Exception):
     """The other end closed the connection, or broke the protocol."""
+
+
+class Refused(OSError):
+    """The other end is not a local WebSocket server, or turned the upgrade away."""
+
+
+async def dial(url: str, timeout: float, *, limit: int = 1 << 20) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """A client connection to the WebSocket at *url*, on this machine's
+    loopback only. No Origin goes with it: Chrome and the app's gate both
+    refuse one."""
+    address = urlsplit(url)
+    if address.scheme != "ws" or address.hostname not in ("127.0.0.1", "localhost", "::1") or not address.port:
+        raise Refused("not a local WebSocket address")
+    reader, writer = await asyncio.wait_for(asyncio.open_connection(address.hostname, address.port, limit=limit), timeout)
+    key = base64.b64encode(os.urandom(16))
+    target = (address.path or "/") + (f"?{address.query}" if address.query else "")
+    writer.write(
+        f"GET {target} HTTP/1.1\r\nHost: {address.hostname}:{address.port}\r\n"
+        f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key.decode()}\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n".encode()
+    )
+    try:
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout)
+    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError) as e:
+        writer.close()
+        raise Refused("the server did not answer the upgrade") from e
+    if b" 101 " not in head.split(b"\r\n", 1)[0] + b" " or accept_key(key) not in head:
+        writer.close()
+        raise Refused("the server refused the upgrade")
+    return reader, writer
 
 
 def accept_key(key: bytes) -> bytes:

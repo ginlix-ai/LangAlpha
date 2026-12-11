@@ -1966,6 +1966,26 @@ def test_a_bridge_records_its_video_before_its_token(state, monkeypatch):
     assert relay.serves_video((state / protocol.TOKEN_FILE).read_text())
 
 
+def test_a_bridge_on_a_mac_with_the_desktop_app_serves_video_without_pyav(state, monkeypatch):
+    """The app encodes the tabs it hosts itself, so a Mac's helper, which has
+    no PyAV, still marks its bridge as one that serves video; each browser's
+    own is asked of its gate (``video.available``)."""
+    monkeypatch.setattr(relay.daemon, "bind", lambda address, port, backlog: object())
+
+    class _Listening(Exception):
+        pass
+
+    def listening():
+        raise _Listening
+
+    monkeypatch.setattr(relay.tabs, "start", listening)
+    monkeypatch.setattr(video, "encoder_installed", lambda: False)
+    monkeypatch.setattr(relay.host, "current", lambda: SimpleNamespace(bridge_address="127.0.0.1", bridge_port=1, desktop_app="/Applications/LangAlpha.app"))
+    with pytest.raises(_Listening):
+        relay.serve()
+    assert relay.serves_video((state / protocol.TOKEN_FILE).read_text()) is True
+
+
 def test_a_bridge_whose_python_has_no_pyav_serves_no_video_until_it_ends(state, monkeypatch):
     """A machine of the person's own gets PyAV after its bridge may have
     started, whose own path never takes it: a status read in a newer process
@@ -4129,9 +4149,10 @@ class _App:
         # The runs whose gates answer, each by its port and token.
         self.runs: set[tuple[int, str]] = set()
         self.probes = 0
-        # The gate's version, and the tab the app shows.
+        # The gate's version, the tab the app shows, and whether it serves video.
         self.version = 2
         self.front: str | None = None
+        self.video = False
 
     def up(self, token: str = _GATE_TOKEN, pid: int = _APP_PID, port: int = _GATE_PORT, beside: bool = False) -> str:
         """Record a run of the app, which replaces the last unless it runs
@@ -4185,7 +4206,7 @@ class _App:
                     return {"targetInfos": list(app.tabs)}
                 if method == "LangAlpha.status":
                     listed = [{"targetId": tab["targetId"], "active": tab["targetId"] == app.front} for tab in app.tabs]
-                    return {"version": app.version, "pid": _APP_PID, "tabs": listed}
+                    return {"version": app.version, "pid": _APP_PID, "tabs": listed, "video": app.video}
                 if method == "Target.closeTarget":
                     target = params.get("targetId")
                     gone = target in app.closed_meanwhile
@@ -4329,6 +4350,21 @@ def test_a_record_whose_pid_and_port_others_took_names_no_gate_and_the_app_is_wo
     # One that takes the connection and does not answer in time is a busy app's.
     desktop.hangs = True
     assert desktop_host.found() == url
+
+
+def test_an_app_serves_video_from_the_gate_that_says_so(desktop):
+    """Version 3 of the gate's status says whether it sends the tab it shows
+    as video, which it encodes itself (``desktop_video``)."""
+    url = desktop.up()
+    assert desktop_host.serves_video(url) is False
+    desktop.version, desktop.video = 3, True
+    assert desktop_host.serves_video(url) is True
+    # A video flag from a gate older than the video means nothing.
+    desktop.version = 2
+    assert desktop_host.serves_video(url) is False
+    desktop.version = 3
+    desktop.down()
+    assert desktop_host.serves_video(url) is False
 
 
 def test_a_run_beside_whose_record_won_still_serves_the_tabs_attached_to_it(desktop):

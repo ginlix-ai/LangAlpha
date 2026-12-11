@@ -14,6 +14,11 @@ encoding a JPEG a frame, which no one would watch.
 The tab shown is Chrome's own visible one, in the window last brought forward:
 the engine's active tab once it has moved to one a page opened (``tabs``).
 The wire is ``protocol.VIDEO_SUFFIX``'s.
+
+Where the desktop app hosts the browser there is no screen to read: the app
+encodes the tab it shows itself, and says which (``desktop_video``), so the
+hub (``_AppHub``) takes its units in place of the encoder's, and every input
+goes to that tab over DevTools.
 """
 
 from __future__ import annotations
@@ -27,10 +32,12 @@ import struct
 import time
 from dataclasses import dataclass, field
 
-from . import care, hold, launch, quality, screen, tabs, xinput
+from . import care, desktop_host, hold, launch, quality, screen, tabs, xinput
 from .cdp import Cdp, CdpError
+from .desktop_video import DesktopFeed, Encoding
 from .devtools import page_id
 from .encoder import Encoder, Region, codec
+from .host import Host
 from .launch import Launch
 from .protocol import RETINA_BY_DEFAULT, VIDEO_BEAT_S, VIDEO_HEADER, VIDEO_KEY
 from .websocket import BINARY, CLOSE, TEXT, Closed, accept_key, frame, read_message
@@ -76,8 +83,20 @@ _joining = asyncio.Lock()
 
 def available(launched: Launch | None) -> bool:
     """Whether *launched*'s browser can be watched as video: one drawn on the
-    runtime's screen, which the encoder is here to read."""
-    return launched is not None and bool(launched.display) and encoder_installed()
+    runtime's screen, which the encoder is here to read, or one the desktop
+    app hosts, whose gate sends it (``desktop_video``)."""
+    if launched is None:
+        return False
+    if launched.attach:
+        return desktop_host.serves_video(launched.attach)
+    return bool(launched.display) and encoder_installed()
+
+
+def encodes_here(h: Host) -> bool:
+    """Whether a bridge starting now can serve video at all: with PyAV, or on
+    a Mac whose desktop app may host the browser and encode it, whichever
+    browser it comes to serve. Each browser's own is ``available``."""
+    return encoder_installed() or h.desktop_app is not None
 
 
 def encoder_installed() -> bool:
@@ -98,7 +117,7 @@ async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, key:
         b"Sec-WebSocket-Accept: " + accept_key(key) + b"\r\n\r\n"
     )
     launched = await asyncio.to_thread(launch.current)
-    if not available(launched):
+    if not await asyncio.to_thread(available, launched):
         await _refuse(writer)
         return
     viewer = _Viewer(writer)
@@ -198,7 +217,7 @@ class _Hub:
     sessions: dict[str, str] = field(default_factory=dict)
     shown: str | None = None
     region: Region | None = None
-    encoder: Encoder | None = None
+    encoder: Encoder | DesktopFeed | None = None
     # The current encoding's ``video`` message, once its first keyframe names its codec.
     announced: dict | None = None
     # The last ``tabs`` message every viewer was told; one joining is told it anew.
@@ -236,12 +255,12 @@ class _Hub:
                 # A launch read before the browser the hub follows was started
                 # is not a reason to stop it for those watching that one.
                 now = await asyncio.to_thread(launch.current)
-                if now is None or (now.display, now.stream) != (launched.display, launched.stream):
+                if now is None or _browser_of(now) != _browser_of(launched):
                     return None
             if not live or not hub._reads(launched):
                 if hub is not None:
                     await hub.stop()
-                hub = cls(launched)
+                hub = (_AppHub if launched.attach else cls)(launched)
                 if not await hub._start():
                     await hub.stop()
                     return None
@@ -252,8 +271,8 @@ class _Hub:
 
     def _reads(self, launched: Launch) -> bool:
         """Whether this hub reads *launched*'s browser as it would itself:
-        the same screen, drawn at the same scale and bitrate."""
-        return (self.launched.display, self.launched.stream) == (launched.display, launched.stream)
+        the same screen or app, drawn at the same scale and bitrate."""
+        return _browser_of(self.launched) == _browser_of(launched)
 
     async def _start(self) -> bool:
         address = await asyncio.to_thread(lambda: tabs.devtools_address(care.look()))
@@ -648,18 +667,24 @@ class _Hub:
 
     # -- frames ---------------------------------------------------------------
 
-    def _encoded(self, encoder: Encoder, key: bool, at_us: int, data: bytes) -> None:
+    def _size(self) -> tuple[int, int, tuple[int, int]] | None:
+        """The current encoding's size in pixels, and the page's in CSS pixels."""
         region = self.region
-        if encoder is not self.encoder or region is None:
+        return (region.width, region.height, region.page) if region is not None else None
+
+    def _encoded(self, encoder: Encoder | DesktopFeed, key: bool, at_us: int, data: bytes) -> None:
+        size = self._size()
+        if encoder is not self.encoder or size is None:
             return
         if key and self.announced is None:
+            width, height, page = size
             self.announced = {
                 "type": "video",
                 "codec": codec(data),
-                "width": region.width,
-                "height": region.height,
-                "pageWidth": region.page[0],
-                "pageHeight": region.page[1],
+                "width": width,
+                "height": height,
+                "pageWidth": page[0],
+                "pageHeight": page[1],
             }
             self._tell(self.announced)
         unit = frame(BINARY, VIDEO_HEADER.pack(VIDEO_KEY if key else 0, at_us) + data, mask=False)
@@ -677,7 +702,7 @@ class _Hub:
             viewer.needs_key = False
             viewer.writer.write(unit)
 
-    def _encoder_failed(self, encoder: Encoder) -> None:
+    def _encoder_failed(self, encoder: Encoder | DesktopFeed) -> None:
         if encoder is self.encoder:
             _log.warning("video: the encoder stopped")
             self._refuse_all()
@@ -737,6 +762,82 @@ class _Hub:
         task = asyncio.get_running_loop().create_task(work)
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
+
+
+def _browser_of(launched: Launch) -> tuple:
+    """What a hub reads a browser by: its screen or the app's gate, and how
+    sharply it is drawn."""
+    return (launched.display, launched.attach, launched.stream)
+
+
+@dataclass
+class _AppHub(_Hub):
+    """The hub of a browser the desktop app hosts: the app captures and
+    encodes the tab it shows (``desktop_video``) while anyone watches, and the
+    hub follows the tabs, viewers and input as for a browser of its own. The
+    tab shown is the one the app says it captures: every tab of the app's
+    paints and reports itself visible, parked or not."""
+
+    # The tab the app captures, as it last said, and its encoding.
+    front: str | None = None
+    encoding: Encoding | None = None
+
+    def _front(self) -> _Tab | None:
+        return self.tabs.get(self.front or "")
+
+    def _event(self, method: str, params: dict, session: str | None) -> None:
+        super()._event(method, params, session)
+        if method == "Target.targetCreated" and self.front is not None and self.shown != self.front:
+            # The app named the tab before DevTools told of it.
+            self._reshow()
+
+    async def _place_now(self) -> None:
+        """Start the app's capture for the first viewer. With no tab captured
+        for long enough, nothing is shown, and the viewers go to the frames."""
+        if not self.viewers:
+            return
+        if self.encoder is None:
+            self.announced = self.encoding = None
+            feed = DesktopFeed(
+                self.launched.attach,
+                self.launched.stream.video_kbps,
+                lambda key, at, data: self._encoded(feed, key, at, data),
+                lambda: self._encoder_failed(feed),
+                lambda target: self._fronted(feed, target),
+                lambda encoding: self._encoding(feed, encoding),
+            )
+            self.encoder = feed
+            for viewer in self.viewers:
+                viewer.needs_key = True
+            feed.start()
+        if self.shown is None:
+            now = time.monotonic()
+            if self.unplaced_since is None:
+                self.unplaced_since = now
+            elif now - self.unplaced_since >= _UNPLACED_S:
+                self._refuse_all()
+            return
+        self.unplaced_since = None
+
+    def _fronted(self, feed: DesktopFeed, target: str | None) -> None:
+        if feed is self.encoder and target != self.front:
+            self.front = target
+            self._reshow()
+
+    def _encoding(self, feed: DesktopFeed, encoding: Encoding) -> None:
+        if feed is not self.encoder:
+            return
+        self.encoding = encoding
+        # Its codec is named with its first keyframe.
+        self.announced = None
+        for viewer in self.viewers:
+            viewer.needs_key = True
+        if encoding.target != self.front:
+            self._fronted(feed, encoding.target)
+
+    def _size(self) -> tuple[int, int, tuple[int, int]] | None:
+        encoding = self.encoding
+        return (encoding.width, encoding.height, encoding.page) if encoding is not None else None
 
 
 def _input(kind: object, message: dict) -> tuple[str, dict] | None:

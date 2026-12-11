@@ -193,7 +193,7 @@ edition's output directory and refuses a parent holding several.
 | `src/oauth.js` | system-browser OAuth, intercepted (below) |
 | `src/deeplink.js` | `langalpha://` scheme, for magic links clicked with the app closed, and integration logins, installs and console pages the browser hands back |
 | `src/preload.js` | the renderer bridge: version, platform, `windowRole`, `capabilities`, `setTheme`, `openExternal`, `savePdf`, the connector OAuth trio, `getRemoteControl` / `enableRemoteControl` / `disableRemoteControl`, and the menu bar (`setTrayItems`, `onTrayRefresh`, `openInMain`, `hideMenubar`), notification, menu-command and desktop-settings members (below), and `setPacks` |
-| `src/browserHost/` | the agent's browser on this Mac: `profile.js` the tabs' session, `host.js` the tabs, `view.js` the tab drawn in the main window, `gate.js` the DevTools gate the engine attaches to, `record.js` where it is, `googleSignin.js` Google's sign-in in the person's Chrome, `index.js` the wiring and the bridge's channels (below) |
+| `src/browserHost/` | the agent's browser on this Mac: `profile.js` the tabs' session, `host.js` the tabs, `view.js` the tab drawn in the main window, `gate.js` the DevTools gate the engine attaches to, `video.js` the shown tab as H.264 for the stream's viewers (its page `encoder.html`, `encoder.js`, `encoderPreload.js`), `record.js` where it is, `googleSignin.js` Google's sign-in in the person's Chrome, `index.js` the wiring and the bridge's channels (below) |
 | `src/ports.js`, `src/poll.js` | loopback ports and waits on a monotonic clock, shared by the bundled stack and the browser host (outside `src/stack/`, which the hosted edition does not ship) |
 | `src/remoteControl.js` | remote control of this Mac: the helper's login item, its folder, and the confirmation before a pairing (below) |
 | `src/remoteControlState.js` | what remote control reads off the Mac: whether it can run here, the status the app is shown, the menu line. **Pure**, like `policy` |
@@ -528,11 +528,27 @@ writes nothing there and the agent's browser stays Chrome.
   session (sent to the tab's debugger they fall back to the default context, which in
   Electron is the app's signed-in session), refuses `Tracing.*` and any method naming
   a browser context, and adds
-  `LangAlpha.setChoices`, `LangAlpha.eraseSignins` and `LangAlpha.status`. Its port and
+  `LangAlpha.setChoices`, `LangAlpha.eraseSignins` and `LangAlpha.status` (version 3
+  says whether it serves video, below). Its port and
   token go in `browser-host` in the helper's folder (mode 0600, rewritten if remote
   control recreates the folder, at once when the runtime asks a running app for the
   browser, removed on quit), which the runtime reads at every
   command, since the token changes with each launch.
+- **Video** (`video.js`). The gate serves the tab the app shows as H.264 at its token's
+  path with `/video` added, for one consumer (a new one replaces it), the runtime's video
+  hub, which sends it to the viewers on other devices; the person on this Mac keeps the
+  native view. While that socket is open a hidden window captures the tab: its page
+  (`encoder.html`) calls `getDisplayMedia`, which only that window's own in-memory
+  session answers, with the tab's main frame, once per capture main grants, so no page of
+  the app's or the tabs' can capture a tab. It encodes with WebCodecs on the hardware
+  encoder (`prefer-hardware`, realtime, Annex B, the runtime's `kbps`) and keeps the last
+  frame, so a keyframe asked for while the page is at rest goes out at once. A capture
+  asks for the view's own pixels, never more (Chromium would raise the page's
+  `devicePixelRatio` to fill them, which the native view shows too), within H.264 level
+  5.1. It captures again when the front tab changes (`front`), resizes the capture in
+  place when the view does, and refuses (`unavailable`) where there is no hardware
+  encoder, and the viewers then get frames. The socket closing ends the capture and the
+  window. The wire is in `video.js`'s header comment.
 - **Launch.** `--browser-host` starts the gate with no window and no Dock icon, which is
   how the runtime starts a closed app (`open -n -g -a <app> --args --browser-host`,
   never `-j`, which hides it and stops it painting). A launch with windows starts the

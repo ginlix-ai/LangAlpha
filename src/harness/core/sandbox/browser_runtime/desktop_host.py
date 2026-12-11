@@ -46,6 +46,8 @@ _CALL_S = 5.0
 #: The first gate that shows the tab the engine brings to the front, so the
 #: engine can be moved to the tab the app shows, as to the one a headed Chrome shows.
 _FOLLOWS_ENGINE = 2
+#: The first gate that serves the tab it shows as video (``desktop_video``).
+_SERVES_VIDEO = 3
 _POLL_S = 0.1
 
 
@@ -231,6 +233,19 @@ def front_tab(url: str) -> Optional[str]:
         return None
     shown = [tab.get("targetId") for tab in listed if isinstance(tab, dict) and tab.get("active") is True]
     return shown[0] if len(shown) == 1 and isinstance(shown[0], str) else None
+
+
+def serves_video(url: str) -> bool:
+    """Whether the app behind the gate *url* serves the tab it shows as H.264
+    video (``desktop_video``), which it encodes itself: no PyAV or screen of
+    the runtime's is needed for it."""
+    try:
+        with DevTools(url, _CALL_S) as gate:
+            status = gate.call("LangAlpha.status")
+    except (OSError, DevToolsError, ValueError):
+        return False
+    version = status.get("version")
+    return isinstance(version, int) and version >= _SERVES_VIDEO and status.get("video") is True
 
 
 def note_closed_for_room(url: str, count: int) -> None:

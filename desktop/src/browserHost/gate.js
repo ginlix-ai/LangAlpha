@@ -10,8 +10,9 @@ const { WebSocketServer } = require('ws')
 // Electron's own DevTools port would list every webContents in the app, the
 // app's windows and their signed-in session among them, so it is never opened.
 //
-// `host` is the tabs (host.js): no Electron is touched here, so the whole
-// protocol surface is testable against a fake.
+// `host` is the tabs (host.js), and `video` the shown tab as H.264 (video.js),
+// served at the token's path with `/video` added: no Electron is touched here,
+// so the whole protocol surface is testable against fakes.
 //
 //   pid, version() -> { product, userAgent, jsVersion }
 //   tabs() -> [{ id, url, title, active, openerId }], tab(id) -> one or null
@@ -25,8 +26,13 @@ const { WebSocketServer } = require('ws')
 //   agentInput(id, busy, method): the agent is dispatching that Input command to that tab
 //   events 'tab-created', 'tab-changed', 'tab-destroyed' (id),
 //   'download' (a Browser.download* method, its params)
+//
+//   video.serve(socket, { kbps }): sends the shown tab on `socket` until it closes
 
 const PATH_PREFIX = '/devtools/browser/'
+const VIDEO_SUFFIX = '/video'
+// What the runtime may ask the video's bitrate to be, in kbps.
+const VIDEO_KBPS = Object.freeze({ min: 500, max: 40_000, fallback: 6000 })
 
 // A screenshot of a large retina page is tens of megabytes of base64, and a
 // client may send one back (an upload, a large script). Past this the peer is
@@ -125,11 +131,20 @@ function refuse(socket) {
   socket.destroy()
 }
 
-function createGate({ host, token, log = console }) {
+/** The bitrate a video upgrade's query asks for, kept to what an encoder takes. */
+function videoKbps(query) {
+  const asked = Number(new URLSearchParams(query).get('kbps'))
+  if (!Number.isInteger(asked) || asked <= 0) return VIDEO_KBPS.fallback
+  return Math.min(VIDEO_KBPS.max, Math.max(VIDEO_KBPS.min, asked))
+}
+
+function createGate({ host, token, video = null, log = console }) {
   if (!token) throw new Error('the gate needs a token')
 
   // One per WebSocket: { socket, discover, autoAttach, send(text) }.
   const conns = new Set()
+  // The video's sockets: one, past a moment where a new one replaces it.
+  const videoSockets = new Set()
   // Gate session id -> { conn, tab }, `tab` being the attached tab below.
   const sessions = new Map()
   // Tab id -> what the gate holds of a tab while any session is on it: its
@@ -377,10 +392,12 @@ function createGate({ host, token, log = console }) {
         return {}
       // Version 2 shows the tab Page.bringToFront names and counts the tabs
       // closed to make room, so the runtime may follow the tab it shows.
+      // Version 3 says whether the gate serves that tab as video.
       case 'LangAlpha.status':
         return {
-          version: 2,
+          version: 3,
           pid: host.pid,
+          video: Boolean(video),
           tabs: host.tabs().map(({ id, url, title, active }) => ({ targetId: id, url, title, active })),
         }
       default:
@@ -534,9 +551,27 @@ function createGate({ host, token, log = console }) {
     // is not one of ours: the engine and the runtime dial the loopback address.
     if (!ownHost(req.headers.host)) return refuse(socket)
     const url = String(req.url || '')
-    if (!url.startsWith(PATH_PREFIX) || !sameToken(url.slice(PATH_PREFIX.length), token)) return refuse(socket)
+    if (!url.startsWith(PATH_PREFIX)) return refuse(socket)
+    const rest = url.slice(PATH_PREFIX.length)
+    const asks = rest.indexOf('?')
+    const path = asks < 0 ? rest : rest.slice(0, asks)
+    const query = asks < 0 ? null : rest.slice(asks + 1)
+    if (video && path.endsWith(VIDEO_SUFFIX) && sameToken(path.slice(0, -VIDEO_SUFFIX.length), token)) {
+      wss.handleUpgrade(req, socket, head, (ws) => serveVideo(ws, videoKbps(query || '')))
+      return undefined
+    }
+    if (query !== null || !sameToken(path, token)) return refuse(socket)
     wss.handleUpgrade(req, socket, head, connect)
     return undefined
+  }
+
+  /** The video for one consumer, the runtime's bridge: a newer one replaces it. */
+  function serveVideo(socket, kbps) {
+    for (const old of videoSockets) old.close(1000, 'replaced')
+    videoSockets.add(socket)
+    socket.on('error', () => {})
+    socket.on('close', () => videoSockets.delete(socket))
+    video.serve(socket, { kbps })
   }
 
   function listen(port = 0) {
@@ -563,13 +598,17 @@ function createGate({ host, token, log = console }) {
     host.removeListener('tab-destroyed', onTabDestroyed)
     host.removeListener('download', onDownload)
     for (const conn of [...conns]) conn.socket.close(1001)
+    for (const socket of [...videoSockets]) socket.close(1001)
     for (const tab of [...attached.values()]) release(tab)
     if (!server) return Promise.resolve()
     const s = server
     server = null
     return new Promise((resolve) => {
       // A peer that never answers the close is not left holding the port open.
-      const grace = setTimeout(() => { for (const conn of conns) conn.socket.terminate() }, CLOSE_GRACE_MS)
+      const grace = setTimeout(() => {
+        for (const conn of conns) conn.socket.terminate()
+        for (const socket of videoSockets) socket.terminate()
+      }, CLOSE_GRACE_MS)
       grace.unref()
       s.close(() => {
         clearTimeout(grace)
@@ -581,4 +620,6 @@ function createGate({ host, token, log = console }) {
   return { listen, close, url: (port) => `ws://127.0.0.1:${port}${PATH_PREFIX}${token}` }
 }
 
-module.exports = { createGate, sessionAllows, CdpError, PATH_PREFIX, MAX_MESSAGE, FRAME_CHUNK, SCREENCAST_FRAME_MS }
+module.exports = {
+  createGate, sessionAllows, videoKbps, CdpError, PATH_PREFIX, VIDEO_SUFFIX, MAX_MESSAGE, FRAME_CHUNK, SCREENCAST_FRAME_MS,
+}
