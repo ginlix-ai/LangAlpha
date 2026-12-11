@@ -40,7 +40,7 @@ from typing import (
     Sequence,
 )
 
-from harness.core.sandbox.jobs import runner as jobs
+from src.server.services.commands.computer_jobs import jobs
 from harness.core.sandbox.providers import is_machine_kind
 from harness.core.sandbox.runtime import RuntimeState, SandboxGoneError, SandboxRuntime
 
@@ -49,6 +49,7 @@ from src.server.database.runs.command_runs import Outcome
 from src.server.models.command import StopMark
 from src.server.models.computer import ComputerStatus
 from src.server.services.commands.settle import AFTER_TURN_LIMIT, GONE, decide, settle
+from src.server.services.job_progress import forget_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -441,6 +442,7 @@ async def _delete_thread_and_checkpoints(thread_id: str, conn: Any) -> None:
 
 
 async def _end_deleted(rows: Sequence[Mapping[str, Any]], thread_id: str) -> None:
+    await forget_jobs(rows)
     by_computer: Dict[str, List[jobs.JobRef]] = defaultdict(list)
     for row in rows:
         by_computer[str(row["computer_id"])].append(jobs.JobRef.from_dict(row["job_ref"]))

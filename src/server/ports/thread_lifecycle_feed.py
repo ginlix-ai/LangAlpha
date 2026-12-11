@@ -187,14 +187,30 @@ async def publish_user_event_strict(
     cache = get_cache_client()
     if not cache.enabled or not cache.client:
         return
+    route = await event_route(user_id, event, shared_org=shared_org)
+    if route is not None:
+        await cache.client.publish(route[0], json.dumps(route[1]))
+
+
+async def event_route(
+    user_id: Optional[str],
+    event: Dict[str, Any],
+    *,
+    shared_org: Optional[str] = None,
+    addressed: bool = False,
+) -> Optional[tuple[str, Dict[str, Any]]]:
+    """The channel an event goes out on, and the event as it goes there;
+    None for one with nobody to tell. For a caller that publishes it inside
+    a script of its own. ``addressed``: the caller read the thread's private
+    starter itself and set ``PRIVATE_TO_KEY`` where it has one, so it is not
+    read again."""
     if shared_org:
-        event = await _addressed(event)
-        channel = shared_events_channel(shared_org)
-    elif user_id:
-        channel = user_events_channel(user_id)
-    else:
-        return
-    await cache.client.publish(channel, json.dumps(event))
+        return shared_events_channel(shared_org), (
+            event if addressed else await _addressed(event)
+        )
+    if user_id:
+        return user_events_channel(user_id), event
+    return None
 
 
 async def _addressed(event: Dict[str, Any]) -> Dict[str, Any]:

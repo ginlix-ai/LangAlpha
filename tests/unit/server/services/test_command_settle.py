@@ -4,9 +4,11 @@ covered, how one read of its job is judged, and when its end is reported."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.server.services.job_progress import address_from_row
 from harness.core.sandbox.jobs.protocol import JobState
 from src.server.database.runs.command_runs import Outcome
 from src.server.services.commands import settle as s
@@ -202,3 +204,27 @@ def test_only_an_exit_137_names_a_sandbox_to_count_against():
     assert s.oom_kill_on(computer, 1) is None
     assert s.oom_kill_on(computer, None) is None
     assert s.oom_kill_on({**computer, "provider_ref": None}, 137) is None
+
+
+# --- the end of its live progress --------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finalized", [True, False])
+async def test_only_the_settle_that_ends_the_command_ends_its_progress(finalized):
+    row = _row(job_ref={"command_id": "bg-000000000001", "state_dir": "/j/bg-000000000001",
+                        "log_path": "/l", "trace_path": "/t", "log_relpath": "l"},
+               computer_id="c1", conversation_thread_id="t1")
+    ended = {**row, "status": "failed"} if finalized else None
+    with (
+        patch.object(s.cr_db, "finalize", new=AsyncMock(return_value=ended)),
+        patch.object(s, "end_job", new=AsyncMock()) as end_job,
+        patch.object(s, "_nudge_hook_drainer"),
+    ):
+        out = await s.settle(row, Outcome("failed", "lost", up=False), s.GONE, None, None)
+    assert out == ended
+    if finalized:
+        end_job.assert_awaited_once_with(address_from_row(ended))
+    else:
+        # Another writer ended it, and ended its progress with it.
+        end_job.assert_not_awaited()

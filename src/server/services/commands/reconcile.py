@@ -27,7 +27,7 @@ from typing import Any
 
 from harness.core.paths import SandboxLayout
 from harness.core.sandbox.jobs import protocol as job_protocol
-from harness.core.sandbox.jobs import runner as jobs
+from src.server.services.commands.computer_jobs import jobs
 
 from src.server.database.runs import command_runs as cr_db
 

@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Mapping, Optional, Union
 
 from harness.agent.tools.utils import OOM_KILL_EXIT_CODE
-from harness.core.sandbox.jobs import runner as jobs
+from src.server.services.commands.computer_jobs import jobs
 from harness.core.sandbox.jobs.protocol import JobState
 from harness.core.sandbox.runtime import SandboxRuntime
 
@@ -34,6 +34,7 @@ from src.server.database.runs import command_runs as cr_db
 from src.server.database.runs.command_runs import Outcome
 from src.server.services.commands import outbox as job_outbox
 from src.server.services.commands.mirror import mirror_after_end
+from src.server.services.job_progress import address_from_row, end_job
 
 logger = logging.getLogger(__name__)
 
@@ -220,7 +221,8 @@ async def settle(
     The finalize streams what it stored once it has committed, which
     reaches only a turn whose own call settles it (a stop from
     ThreadStatus); from the watcher there is no stream, and the notice's
-    card and the row are what show it."""
+    card and the row are what show it. The command's live progress ends
+    with it, snapshot and open tabs alike."""
     found = runtime is not None and state is not GONE and state.found
     ref = jobs.JobRef.from_dict(row["job_ref"])
     trace, staged = None, None
@@ -239,6 +241,7 @@ async def settle(
     )
     if ended is None:
         return None
+    await end_job(address_from_row(ended))
     if found:
         try:
             await jobs.discard_jobs(runtime.exec, [ref])
