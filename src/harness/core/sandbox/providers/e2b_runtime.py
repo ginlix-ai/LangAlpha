@@ -324,8 +324,8 @@ class E2BRuntime(ExecSessionRuntime):
             stdout=result.stdout + result.stderr, stderr="", exit_code=result.exit_code
         )
 
-    async def open_stream(self, command: str) -> StreamProcess:
-        return await open_e2b_stream(self, command)
+    async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
+        return await open_e2b_stream(self, command, keep_awake=keep_awake)
 
     @staticmethod
     async def _run(

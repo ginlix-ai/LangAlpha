@@ -35,6 +35,7 @@ import structlog
 from harness.core.paths import SandboxLayout
 from harness.core.sandbox.providers import _ssh_bootstrap as bootstrap
 from harness.core.sandbox.providers._exec_sessions import ExecSessionRuntime
+from harness.core.sandbox.providers._framed_stream import FRAME_WAIT_S, FramedStream
 from harness.core.sandbox.providers._script_run import ScriptResult
 from harness.core.sandbox.providers._ssh_root import refuse_root, root_dir_script
 from harness.core.sandbox.providers._ssh_shell import (
@@ -58,6 +59,7 @@ from harness.core.sandbox.runtime import (
     PreviewInfo,
     RuntimeState,
     SandboxTransientError,
+    StreamProcess,
 )
 
 logger = structlog.get_logger(__name__)
@@ -150,6 +152,11 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
         self, link: L, script: str, *, computer_dir: str, timeout: float, root: bool
     ) -> FramedResult:
         """Run a ``framed_script``; on timeout or cancel, end its group."""
+
+    @abstractmethod
+    async def _spawn_framed(self, link: L, script: str) -> FramedStream:
+        """Start a ``framed_script`` streamed both ways, before its frame
+        arrives."""
 
     @abstractmethod
     async def _read_bytes(self, link: L, path: str, *, cap: int) -> bytes:
@@ -559,6 +566,32 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
             exit_code=exit_code,
             stdout_truncated=result.stdout_bytes > OUTPUT_CAP,
         )
+
+    async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
+        """Framed as ``exec`` frames a command, so it starts as one does (in
+        the computer's root, with its env, refused on a stopped computer) and
+        the computer's stop ends it. A machine has no idle deadline a stream
+        could push (``hold_awake`` is separate), so ``keep_awake`` changes
+        nothing."""
+        link = await self._link()
+        script = framed_script(
+            command, computer_dir=self._dir(link), cwd=self._working_dir, merge=False
+        )
+        began = time.monotonic()
+        try:
+            stream = await self._spawn_framed(link, script)
+            await stream.wait_framed()
+        except TimeoutError as e:
+            raise SandboxTransientError(
+                f"A stream on {self._host} did not start within {int(FRAME_WAIT_S)} seconds"
+            ) from e
+        if stream.stopped:
+            await stream.close()
+            self._set_state(RuntimeState.STOPPED)
+            raise self._not_running()
+        if stream.pgid is not None:
+            self._saw_running(began)
+        return stream
 
     # -- File I/O --
 

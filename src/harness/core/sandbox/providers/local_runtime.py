@@ -28,6 +28,8 @@ from typing import Any, cast
 import structlog
 
 from harness.core.sandbox.providers import _ssh_bootstrap as bootstrap
+from harness.core.sandbox.providers._framed_stream import FramedStream
+from harness.core.sandbox.providers._local_stream import start_local_stream
 from harness.core.sandbox.providers._machine_folder import (
     LIST_MAX_ENTRIES,
     SHORT_S,
@@ -346,6 +348,12 @@ class LocalRuntime(MachineFolderRuntime[None]):
         # Only the file mount asks, which this machine never runs, and a
         # server running as its user has no business with the owner's sudo.
         raise RuntimeError("This computer runs commands only as its own user.")
+
+    async def _spawn_framed(self, link: None, script: str) -> FramedStream:
+        env = machine_env()
+        return await start_local_stream(
+            self, script, env=env, cwd=env["HOME"], host=MACHINE_NAME
+        )
 
     # -- File I/O --
 

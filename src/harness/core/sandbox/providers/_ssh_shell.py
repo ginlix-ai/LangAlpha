@@ -27,6 +27,10 @@ from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 # The login shell parses only this line. Its quoted part holds no ' or \, which
 # every shell takes literally, and the script it evals arrives on stdin.
 BOOT = "exec bash --noprofile --norc -c 's=$(cat); exec </dev/null; eval \"$s\"'"
+# For a command whose stdin stays open: the script ends at a NUL byte, which no
+# script holds, and the rest of stdin is the command's (bash reads a pipe a
+# byte at a time). Quoted as BOOT is.
+PIPED_BOOT = "exec bash --noprofile --norc -c 'IFS= read -r -d \"\" s; eval \"$s\"'"
 
 # What a framed script reports on its own streams around the command's output:
 # where the output begins (stdout), the group it runs in, or that the computer

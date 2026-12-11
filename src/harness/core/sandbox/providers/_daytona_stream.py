@@ -125,7 +125,9 @@ class LineReplay:
         return rest
 
 
-async def open_daytona_stream(runtime: DaytonaRuntime, command: str) -> StreamProcess:
+async def open_daytona_stream(
+    runtime: DaytonaRuntime, command: str, *, keep_awake: bool = True
+) -> StreamProcess:
     process = runtime.raw.process
     session_id = f"stream-{uuid.uuid4().hex[:12]}"
     await process.create_session(session_id, request_timeout=CALL_TIMEOUT_S)
@@ -144,7 +146,7 @@ async def open_daytona_stream(runtime: DaytonaRuntime, command: str) -> StreamPr
         with contextlib.suppress(Exception):
             await process.delete_session(session_id, request_timeout=CALL_TIMEOUT_S)
         raise
-    return DaytonaStream(runtime, pid_file, session_id, response.cmd_id)
+    return DaytonaStream(runtime, pid_file, session_id, response.cmd_id, keep_awake=keep_awake)
 
 
 class DaytonaStream(FedStream):
@@ -161,11 +163,18 @@ class DaytonaStream(FedStream):
     it. Input waits for the command's pid line: Daytona makes a command's
     input pipe as the command starts, after the execute returns, and refuses
     input sent before it. Daytona counts a running command as no activity, so
-    the stream counts itself as activity until it ends.
+    the stream counts itself as activity until it ends, unless opened without
+    ``keep_awake``.
     """
 
     def __init__(
-        self, runtime: DaytonaRuntime, pid_file: str, session_id: str, command_id: str
+        self,
+        runtime: DaytonaRuntime,
+        pid_file: str,
+        session_id: str,
+        command_id: str,
+        *,
+        keep_awake: bool = True,
     ) -> None:
         super().__init__(runtime, pid_file)
         self._process = runtime.raw.process
@@ -176,7 +185,8 @@ class DaytonaStream(FedStream):
         self._stderr_lines = LineReplay()
         self._signalled = asyncio.Event()
         self._spawn(self._read())
-        self._spawn(self._keep_up())
+        if keep_awake:
+            self._spawn(self._keep_up())
 
     async def _on_stdout(self, text: str) -> None:
         if self._ended.is_set():
