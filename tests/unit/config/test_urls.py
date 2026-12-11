@@ -12,7 +12,7 @@ from unittest import mock
 import pytest
 
 from src.config import env
-from src.config.urls import check_at_boot, host_class
+from src.config.urls import check_at_boot, host_class, is_loopback_name
 from src.server.services.egress.reachability import check_sandbox_urls
 
 _PROD = {
@@ -68,6 +68,24 @@ def check(provider: str, network_mode: str = "bridge") -> None:
 )
 def test_host_class(url, kind):
     assert host_class(url) == kind
+
+
+@pytest.mark.parametrize(
+    ("host", "loopback"),
+    [
+        ("localhost", True),
+        ("oss.localhost", True),
+        ("127.0.0.2", True),
+        ("::1", True),
+        # A listener on an unspecified address takes every interface's.
+        ("0.0.0.0", False),
+        ("::", False),
+        ("localhost.evil.example", False),
+        (None, False),
+    ],
+)
+def test_is_loopback_name(host, loopback):
+    assert is_loopback_name(host) is loopback
 
 
 def test_a_managed_deployment_with_every_url_starts(boot):

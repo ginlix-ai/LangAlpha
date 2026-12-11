@@ -57,6 +57,21 @@ def _split(url: str) -> SplitResult | None:
     return parts
 
 
+def is_loopback_name(host: str | None) -> bool:
+    """Whether *host*, as :func:`hostname_of` gives it, names this machine:
+    ``localhost``, a ``*.localhost`` name, or a loopback address. An unspecified
+    address (``0.0.0.0``, ``::``) is not one: a listener there takes every
+    interface's connections."""
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def host_class(url: str) -> str:
     """Where *url*'s host is: ``loopback``, ``private``, ``container`` (an alias only
     containers resolve), ``public``, or ``none`` when it names no host.
@@ -70,7 +85,7 @@ def host_class(url: str) -> str:
     host = (parts.hostname or "").lower().rstrip(".") if parts else ""
     if not host:
         return "none"
-    if host == "localhost" or host.endswith(".localhost"):
+    if is_loopback_name(host):
         return "loopback"
     if host in _CONTAINER_ALIASES:
         return "container"
