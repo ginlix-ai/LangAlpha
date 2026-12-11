@@ -38,6 +38,7 @@ from src.server.database.mcp_tool_schemas import (
 )
 from src.server.database.pool import get_db_connection
 from src.server.models.mcp_server import OK_VERDICTS, ProbeResult
+from src.server.services import connector_families
 from src.server.services.mcp_descriptions.jobs import enqueue_if_new
 from src.server.services.mcp_identity import bounded_identity
 from src.server.services.mcp_oauth.lifecycle import (
@@ -195,6 +196,10 @@ class _SnapshotWriter:
                     fingerprint=self.fingerprint, connection_id=self.connection_id,
                     probe=probe, now_ok=now_ok, describe=True, **upsert_kwargs,
                 )
+        if write.row is not None and now_ok:
+            connector_families.note_unclassified(
+                current.get("url"), upsert_kwargs.get("tools") or ()
+            )
         if write.row is None:
             # Refused under the write's own lock, whichever way the credential
             # moved: a disconnect already purged what we would be re-adding, or

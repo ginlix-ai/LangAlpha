@@ -27,6 +27,7 @@ standing that bounds them, and each connection's switch per mode.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -37,6 +38,8 @@ from typing import Any, Literal, Protocol, get_args, runtime_checkable
 import src.packs as packs
 from src.packs import PackError
 from src.server.contracts.refusals import Refusal
+
+logger = logging.getLogger(__name__)
 
 #: The ``type`` of the refusal of a server no running pack can serve, and the
 #: skip code a plugin's report gives it.
@@ -398,6 +401,19 @@ class Curated:
         however its row likes."""
         return bool(self._tools)
 
+    def never_classified(self, tool: str) -> bool:
+        """Whether ``tool`` is one this member's curation has not read: in no
+        group, not governed, and not read and kept away
+        (``is_always_denied``). Such a tool stays in the sandbox and passes at
+        every grant; a page or a log names it apart from one held back on
+        purpose. False where nothing is curated."""
+        return (
+            self.curates()
+            and self.group_of_tool(tool) is None
+            and self.governed_action(tool) is None
+            and not self.is_always_denied(tool)
+        )
+
     def is_always_denied(self, tool: str) -> bool:
         """Whether a tool is refused whatever is granted: read and kept away,
         never merely unclassified. Folded as ``group_of_tool`` is."""
@@ -728,6 +744,39 @@ def group_of_tool(member: str | None, tool: str) -> str | None:
 
 def is_always_denied(member: str | None, tool: str) -> bool:
     return curated(member).is_always_denied(tool)
+
+
+#: What ``note_unclassified`` has said on this worker. A log's dedupe and
+#: nothing more: no reader takes it for whether a tool is offered.
+_NOTED: set[tuple[str, str]] = set()
+_NOTED_MAX = 4096
+
+
+def note_unclassified(url: str | None, tools: Iterable[Mapping[str, Any]]) -> None:
+    """Warn, once per member and tool on this worker, about each tool a
+    discovery at ``url`` listed that no group classifies: it passes at every
+    grant, from the sandbox only, so curation should catch up with what a
+    vendor ships. Names only, never a schema."""
+    from src.server.services.egress.naming import fold_tool_name
+
+    member = member_for_url(url)
+    if member is None:
+        return
+    policy = curated(member)
+    for tool in tools:
+        name = str(tool.get("name") or "")
+        key = (member, fold_tool_name(name))
+        if not name or key in _NOTED or not policy.never_classified(name):
+            continue
+        if len(_NOTED) >= _NOTED_MAX:
+            continue
+        _NOTED.add(key)
+        logger.warning(
+            "[connector_families] %s lists %r, which no group classifies; the agent "
+            "can call it from the sandbox, outside every capability group, until it "
+            "is curated",
+            member, name,
+        )
 
 
 def overlay_tool_schemas(member: str | None, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
