@@ -95,4 +95,4 @@ async def test_a_websocket_without_the_secret_is_closed(monkeypatch):
     with patch("src.server.auth.ws_auth.HOST_MODE", "oss"), patch(
         "src.server.auth.ws_auth.LOCAL_DEV_USER_ID", OWNER
     ):
-        assert await authenticate_websocket(socket) == OWNER
+        assert (await authenticate_websocket(socket)).user_id == OWNER

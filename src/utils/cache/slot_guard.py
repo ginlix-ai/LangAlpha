@@ -6,15 +6,21 @@ pathology of an INCR/DECR counter). A holder that dies without releasing is
 reaped by score on the next admission, so a leak self-heals after
 ``stale_after`` even on a key a busy caller keeps alive.
 
-Callers own their Redis handle and their fail-open policy; this module only
-issues the commands.
+Callers own their Redis handle. ``lease_slot`` is the fail-open policy for a
+caller whose cap is protective, not a boundary; others issue the commands
+themselves.
 """
 
 from __future__ import annotations
 
+import logging
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from uuid import uuid4
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -76,3 +82,57 @@ async def renew_slot_member(redis, key: str, slot_id: str, *, stale_after: int) 
     pipe.zadd(key, {slot_id: time.time()})
     pipe.expire(key, stale_after)
     await pipe.execute()
+
+
+class SlotLease:
+    """The slot ``lease_slot`` holds, or none when admission failed open."""
+
+    def __init__(self, redis, key: str, stale_after: int, admission: SlotAdmission | None):
+        self._redis = redis
+        self._key = key
+        self._stale_after = stale_after
+        self._slot_id = admission.slot_id if admission else None
+        #: False only when Redis counted ``limit`` holders already.
+        self.allowed = admission is None or admission.allowed
+
+    async def renew(self) -> None:
+        """Keep the slot past the reap horizon (``renew_slot_member``). A
+        failed renewal is logged and left: the slot is reaped early at worst."""
+        if self._slot_id is None:
+            return
+        try:
+            await renew_slot_member(
+                self._redis, self._key, self._slot_id, stale_after=self._stale_after
+            )
+        except Exception:
+            logger.debug("Slot renewal failed for %s", self._key, exc_info=True)
+
+
+@asynccontextmanager
+async def lease_slot(
+    redis, key: str, *, limit: int, stale_after: int
+) -> AsyncIterator[SlotLease]:
+    """Take a slot in ``key`` for the block and release it on exit, however
+    the block ends. Check ``allowed`` first: a refused lease holds nothing.
+
+    Fails open: without Redis (``redis`` None) or on a Redis error the lease
+    is allowed and holds no slot. A holder that outlives ``stale_after`` calls
+    ``renew`` within it.
+    """
+    admission = None
+    if redis is not None:
+        try:
+            admission = await acquire_slot_member(
+                redis, key, limit=limit, stale_after=stale_after
+            )
+        except Exception:
+            logger.warning("Slot cap for %s unavailable; failing open", key, exc_info=True)
+    try:
+        yield SlotLease(redis, key, stale_after, admission)
+    finally:
+        if admission is not None and admission.slot_id is not None:
+            try:
+                await release_slot_member(redis, key, admission.slot_id)
+            except Exception:
+                # Left to the reap horizon.
+                logger.debug("Slot release failed for %s", key, exc_info=True)
