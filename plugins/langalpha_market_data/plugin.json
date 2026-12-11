@@ -40,6 +40,11 @@
           "description": "Options contracts chain, historical OHLCV, and delayed snapshots",
           "instruction": "Use for in-depth options analysis: list contracts/chain (get_options_chain), historical OHLCV bars (get_options_prices), and snapshots with session prices, greeks, IV and open interest (get_options_snapshot). Returns raw JSON for programmatic analysis, charting, and strategy modeling. Options tickers use format O:AAPL251219C00150000.",
           "tool_exposure_mode": "summary"
+        },
+        "cot": {
+          "description": "CFTC Commitments of Traders: weekly futures positioning for commodities, FX, rates, equity indices, VIX and bitcoin",
+          "instruction": "Use for speculative positioning and crowding before a macro, FX, rates or commodity view (gold/XAUUSD, oil, EUR, JPY, DXY, Treasuries, S&P futures). Returns weekly speculator, commercial and asset-manager net positions with the latest net's percentile and z-score over the window. Public CFTC data, no key.",
+          "tool_exposure_mode": "detailed"
         }
       }
     }

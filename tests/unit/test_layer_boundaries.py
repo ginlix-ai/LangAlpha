@@ -174,7 +174,7 @@ FINANCE_PATHS = (
 #: Pack roots this repository carries outside ``src``. A pack there is imported
 #: as ``src.packs.<name>`` like any other, and is held to what a pack copied
 #: from it may rely on: the harness's public modules, and no other pack.
-OUTSIDE_PACK_ROOTS = (REPO_ROOT / "examples" / "packs",)
+OUTSIDE_PACK_ROOTS = (REPO_ROOT / "examples" / "packs", REPO_ROOT / "packs")
 
 #: The base a pack imports, by the first package under ``src``.
 PACK_BASE = ("server", "tools", "utils", "config", "llms", "observability", "data_client")

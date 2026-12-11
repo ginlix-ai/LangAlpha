@@ -141,6 +141,7 @@ dependencies = [
     # than part of `observability`, so setting the DSN never meets an image
     # built without the SDK. 2.62 is the first with the httpx2 integration.
     "sentry-sdk[fastapi]>=2.62",
+    "mlx-lm>=0.32.2",
 ]
 
 [tool.uv.sources]

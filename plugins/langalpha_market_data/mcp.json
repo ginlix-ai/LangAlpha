@@ -51,6 +51,16 @@
       "env": {
         "LANGALPHA_DATA_URL": "${LANGALPHA_DATA_URL}"
       }
+    },
+    "cot": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "python",
+        "plugins/langalpha_market_data/cot_mcp_server.py"
+      ],
+      "env": {}
     }
   }
 }

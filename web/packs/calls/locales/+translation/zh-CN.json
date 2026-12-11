@@ -1,0 +1,22 @@
+{
+  "sidebar": {
+    "calls": "电话会议"
+  },
+  "callsRefusals": {
+    "link": {
+      "no_link": "请将会议的入会链接与信息一起粘贴。",
+      "unknown_platform": "该链接不是 Zoom、Google Meet、Microsoft Teams 或 Webex 会议链接。",
+      "zoom_registration": "这是 Zoom 报名页面。请先报名，再粘贴收到的入会链接。",
+      "zoom_events": "这是 Zoom Events 大厅，机器人无法加入。",
+      "teams_live": "这是 Teams 直播活动，机器人无法加入。",
+      "calendar_link": "这是日历条目。请打开它并粘贴其中的会议链接。",
+      "short_link": "这是短链接。请粘贴完整的会议地址。",
+      "webcast": "这是网络直播播放器。业绩直播已在会议日历中。"
+    },
+    "noEarningsSource": "此服务器未配置业绩数据。",
+    "noModel": "摘要不可用：你的账户尚未配置模型。",
+    "noTranscript": "该电话会暂无转录。",
+    "inThePast": "该会议的开始时间已过。",
+    "notCancellable": "只有尚未开始的会议才能取消。"
+  }
+}
