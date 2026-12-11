@@ -59,4 +59,8 @@ describe('trayRefreshMs', () => {
     expect(trayRefreshMs('closed')).toBe(300_000);
     expect(trayRefreshMs('unknown')).toBe(60_000);
   });
+
+  it('asks once a minute overnight, when trading is thin and no index prints', () => {
+    expect(trayRefreshMs('overnight')).toBe(60_000);
+  });
 });

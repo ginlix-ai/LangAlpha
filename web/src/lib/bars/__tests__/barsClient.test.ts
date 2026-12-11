@@ -131,6 +131,40 @@ describe('toChartBars', () => {
     );
     expect(new Date(bar.time * 1000).toISOString().slice(0, 10)).toBe('2025-07-03');
   });
+
+  describe('US daily bars, dated by trade date', () => {
+    // 21:00 New York the evening before (EST, UTC-5) and 00:00 of the day.
+    const evening = (isoDay: string) => Date.parse(`${isoDay}T21:00:00-05:00`);
+    const midnight = (isoDay: string) => Date.parse(`${isoDay}T00:00:00-05:00`);
+    const row = (time: number, close: number) => ({ time, open: close, high: close, low: close, close, volume: 1 });
+    const days = (bars: { time: number }[]) => bars.map((b) => new Date(b.time * 1000).toISOString().slice(0, 10));
+
+    it('places a bar stamped 21:00 the evening before and one stamped at midnight on the same trade date', () => {
+      const [a] = toChartBars([row(evening('2026-12-09'), 1)], ET, { usTradeDate: true });
+      const [b] = toChartBars([row(midnight('2026-12-10'), 1)], ET, { usTradeDate: true });
+      expect(a.time).toBe(b.time);
+      expect(days([a])).toEqual(['2026-12-10']);
+    });
+
+    it('keeps consecutive days apart when their stamps are mixed', () => {
+      // Wednesday at midnight, Thursday at Wednesday 21:00: two bars, two days.
+      const bars = toChartBars([row(midnight('2026-12-09'), 1), row(evening('2026-12-09'), 2)], ET, { usTradeDate: true });
+      expect(days(bars)).toEqual(['2026-12-09', '2026-12-10']);
+      expect(bars.map((b) => b.close)).toEqual([1, 2]);
+    });
+
+    it('never dates a bar on a Sunday', () => {
+      // Monday's bar stamped Sunday 21:00, beside Friday's at midnight.
+      const bars = toChartBars([row(midnight('2026-12-04'), 1), row(evening('2026-12-06'), 2)], ET, { usTradeDate: true });
+      expect(days(bars)).toEqual(['2026-12-04', '2026-12-07']);
+      expect(bars.every((b) => new Date(b.time * 1000).getUTCDay() !== 0)).toBe(true);
+    });
+
+    it('leaves intraday bars at their own time', () => {
+      const [bar] = toChartBars([row(evening('2026-12-09'), 1)], ET);
+      expect(new Date(bar.time * 1000).toISOString()).toBe('2026-12-09T21:00:00.000Z');
+    });
+  });
 });
 
 describe('headerToMeta', () => {

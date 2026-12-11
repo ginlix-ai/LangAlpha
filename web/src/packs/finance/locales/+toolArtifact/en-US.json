@@ -140,9 +140,14 @@
     "afterHours": {
       "long": "After-Hrs",
       "short": "AH"
+    },
+    "overnight": {
+      "long": "Overnight",
+      "short": "ON"
     }
   },
   "marketStatus": {
+    "overnight_trading": "Overnight",
     "early_trading": "Pre-Market",
     "open": "Regular",
     "late_trading": "After-Hours",

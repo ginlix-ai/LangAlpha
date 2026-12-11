@@ -3,8 +3,10 @@
  * `cardReaders` does for the base's cards; how a figure prints is
  * `marketWords`.
  */
-import { resolveCurrency, isIndexListing, quoteCurrency, quotePlaces, timezoneForSymbol, type ChartBar } from '@/lib/bars';
+import { resolveCurrency, isIndexListing, onUSTradeCalendar, quoteCurrency, quotePlaces, timezoneForSymbol, tradeDayChartSec, venueTradeDate, type ChartBar } from '@/lib/bars';
 import { resolveDualName } from '@/lib/displayName';
+import { sessionFields } from '@/lib/quotes/quoteAdapters';
+import { sessionOfMarketStatus, splitSession } from '@/packs/finance/quotes/sessionSplit';
 import { parseCalendarDay } from '@/lib/format';
 import { asQuoteTier, hasFreshnessFields, isLiveRow, type FreshnessFields } from '@/lib/freshness';
 import { dateStrInTz, utcMsToChartSec } from '@/lib/utils';
@@ -112,11 +114,13 @@ export function sectorRows(artifact: Record<string, unknown> | undefined): { lab
     });
 }
 
-/** A bar's day on its venue's calendar: a Shanghai or Hong Kong daily bar is
- *  stamped at local midnight, which is the previous afternoon in New York. */
-export function barDay(bar: Record<string, unknown> | undefined, tz: string): string {
+/** A daily bar's day on its venue's calendar: a Shanghai or Hong Kong daily
+ *  bar is stamped at local midnight, which is the previous afternoon in New
+ *  York, and a US listing's (`usTradeDate`, lib/bars `onUSTradeCalendar`) may
+ *  be stamped at 21:00 the evening before its trade date. */
+export function barDay(bar: Record<string, unknown> | undefined, tz: string, usTradeDate = false): string {
   const val = bar?.time ?? bar?.date;
-  if (typeof val === 'number') return dateStrInTz(val, tz);
+  if (typeof val === 'number') return usTradeDate ? venueTradeDate(val, tz) : dateStrInTz(val, tz);
   return typeof val === 'string' ? val.slice(0, 10) : '';
 }
 
@@ -143,10 +147,13 @@ function chartSeconds(raw: unknown, tz: string): number | undefined {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined;
 }
 
-/** The bars a row list holds, in the order sent; one with no time or close is no bar. */
-function chartBars(v: unknown, tz: string): ChartBar[] {
+/** The bars a row list holds, in the order sent; one with no time or close is
+ *  no bar. A US listing's daily bar (`usTradeDate`) sits at its trade date's
+ *  midnight, however stamped. */
+function chartBars(v: unknown, tz: string, usTradeDate = false): ChartBar[] {
   return records(v).flatMap((b): ChartBar[] => {
-    const time = chartSeconds(b.time ?? b.date, tz);
+    const stamp = chartSeconds(b.time ?? b.date, tz);
+    const time = usTradeDate && stamp != null ? tradeDayChartSec(stamp, tz) : stamp;
     const close = finite(b.close);
     if (time == null || close == null) return [];
     return [{
@@ -206,7 +213,8 @@ export function readStockPrices(artifact: Record<string, unknown>): StockPrices 
   const tz = timezoneForSymbol(symbol);
   const stats = record(artifact.stats);
   const sentRows = records(artifact.ohlcv);
-  const days = chartBars(sentRows, tz);
+  const usTradeDate = onUSTradeCalendar(symbol);
+  const days = chartBars(sentRows, tz, usTradeDate);
   const intraday = chartBars(artifact.chart_ohlcv, tz);
   const interval = text(artifact.chart_interval) ?? 'daily';
   const lastClose = sentRows.length ? finite(sentRows[sentRows.length - 1].close) : undefined;
@@ -221,9 +229,9 @@ export function readStockPrices(artifact: Record<string, unknown>): StockPrices 
     days,
     sent: sentRows.length
       ? {
-        first: barDay(sentRows[0], tz),
-        mid: barDay(sentRows[Math.floor((sentRows.length - 1) / 2)], tz),
-        last: barDay(sentRows[sentRows.length - 1], tz),
+        first: barDay(sentRows[0], tz, usTradeDate),
+        mid: barDay(sentRows[Math.floor((sentRows.length - 1) / 2)], tz, usTradeDate),
+        last: barDay(sentRows[sentRows.length - 1], tz, usTradeDate),
         lastClose,
       }
       : null,
@@ -279,19 +287,18 @@ export interface QuoteDisplay extends FreshnessFields {
 }
 
 /**
- * One unified snapshot (snake_case) as the cards read it. During pre- and
- * after-hours, and once the venue has closed, the main price is the regular
- * close and the extended move splits onto the ext* fields, as the company
- * overview's badge names that price the last close. On the FMP fallback the
- * extended fields are absent, so the blended change shows.
+ * One unified snapshot (snake_case) as the cards read it. Overnight, during
+ * pre- and after-hours, and once the venue has closed, the main price is the
+ * last official close and the extended move splits onto the ext* fields
+ * (`splitSession`, packs/finance/quotes), as the company overview's badge names that
+ * price the last close. On the FMP fallback the extended fields are absent,
+ * so the blended change shows.
  */
-function quoteDisplay(q: Record<string, unknown>): QuoteDisplay {
+function quoteDisplay(q: Record<string, unknown>, retrievedAt?: number): QuoteDisplay {
   const status = text(q.market_status);
   const symbol = text(q.symbol) ?? '?';
   const dual = resolveDualName({ name: text(q.name), nameLocal: text(q.name_local), nameEn: text(q.name_en) }, symbol);
   const isIndex = isIndexListing(symbol, text(q.asset_class));
-  const regularClose = finite(q.regular_close);
-  const lastTrade = finite(q.last_trade_price);
   const d: QuoteDisplay = {
     symbol,
     name: dual.named ? dual.primary : undefined,
@@ -314,19 +321,26 @@ function quoteDisplay(q: Record<string, unknown>): QuoteDisplay {
       price: finite(q.previous_close) ?? finite(q.price),
     }),
   };
-  const leadsWithClose = status === 'early_trading' || status === 'late_trading' || status === 'closed';
-  if (leadsWithClose && regularClose != null) {
-    d.price = regularClose;
-    d.change = finite(q.regular_trading_change) ?? finite(q.change);
-    d.changePct = finite(q.regular_trading_change_percent) ?? finite(q.change_percent);
-    if (lastTrade != null && lastTrade !== regularClose) {
-      const session = status === 'early_trading' ? 'early' : 'late';
-      d.extPrice = lastTrade;
-      d.extChange = finite(q[`${session}_trading_change`]);
-      d.extChangePct = finite(q[`${session}_trading_change_percent`]);
+  // Out of the regular session the last official close leads and the
+  // session's move splits off it (a closed venue's last trade is the
+  // evening's); a row with no close to name keeps its own figures.
+  // The quote's own time, not the reader's clock, says whether its last trade
+  // was tonight's, so a saved card reads the same on any later day.
+  const { headline, ext } = splitSession(sessionFields(q), sessionOfMarketStatus(status), {
+    dayChange: { change: finite(q.change) ?? null, pct: finite(q.change_percent) ?? null },
+    now: finite(q.as_of) ?? retrievedAt ?? Date.now(),
+  });
+  if (headline) {
+    d.price = headline.price;
+    d.change = headline.change ?? undefined;
+    d.changePct = headline.pct ?? undefined;
+    if (ext && ext.price !== headline.price) {
+      d.extPrice = ext.price;
+      d.extChange = ext.change ?? undefined;
+      d.extChangePct = ext.pct;
     }
   } else {
-    d.price = lastTrade ?? finite(q.price);
+    d.price = finite(q.last_trade_price) ?? finite(q.price);
     d.change = finite(q.change);
     d.changePct = finite(q.change_percent);
   }
@@ -343,7 +357,8 @@ export interface Quotes {
 }
 
 export function readQuotes(artifact: Record<string, unknown>): Quotes {
-  const displays = records(artifact.quotes).map(quoteDisplay);
+  const retrievedAt = finite(artifact.as_of_ts);
+  const displays = records(artifact.quotes).map((q) => quoteDisplay(q, retrievedAt));
   // "Live Quotes" is a claim, so make it only when every row supports it. A
   // pre-contract artifact carries no freshness at all and keeps the old
   // heading; anything else has to earn it row by row.
@@ -351,7 +366,7 @@ export function readQuotes(artifact: Record<string, unknown>): Quotes {
   const allLive =
     !anyFreshness ||
     (artifact.all_realtime !== false && displays.every((d) => !hasFreshnessFields(d) || isLiveRow(d)));
-  return { displays, asOf: text(artifact.as_of), asOfTs: finite(artifact.as_of_ts), allLive };
+  return { displays, asOf: text(artifact.as_of), asOfTs: retrievedAt, allLive };
 }
 
 // ─── Options chains and movers ──────────────────────────────────────

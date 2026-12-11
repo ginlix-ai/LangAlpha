@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { getNews, INDEX_SYMBOLS, normalizeIndexSymbol, buildIndexData } from '../utils/api';
 import { getIndex } from '../utils/indices';
 import { useQuotes } from '@/lib/quotes';
-import { marketStatusQuery } from '@/lib/marketUtils';
+import { marketPhase, marketStatusQuery, type MarketStatusData } from '@/lib/marketUtils';
 import type { IndexData, SparklinePoint } from '@/types/market';
 import {
   type DashboardNewsItem,
@@ -14,13 +14,6 @@ import {
 import { useCnNewsEligibility } from './useCnNewsEligibility';
 
 type NewsItem = DashboardNewsItem;
-
-interface MarketStatusData {
-  market?: string;
-  afterHours?: boolean;
-  earlyHours?: boolean;
-  [key: string]: unknown;
-}
 
 interface DashboardData {
   indices: IndexData[] | undefined;
@@ -101,9 +94,10 @@ export function useDashboardData(): DashboardData {
     refetchIntervalInBackground: false,
   });
 
-  // 2. Market Indices (Adaptive Polling: 30s open / 60s closed)
-  const isMarketOpen = marketStatus?.market === 'open' ||
-    (marketStatus && !marketStatus.afterHours && !marketStatus.earlyHours && marketStatus.market !== 'closed');
+  // 2. Market Indices (Adaptive Polling: 30s open / 60s closed). Indices
+  // never trade overnight, so the night keeps the slow interval.
+  const isMarketOpen = marketPhase(marketStatus) !== 'overnight' && (marketStatus?.market === 'open' ||
+    (marketStatus && !marketStatus.afterHours && !marketStatus.earlyHours && marketStatus.market !== 'closed'));
   const indexRefetch = isMarketOpen ? 30000 : 60000;
 
   // Index price/change flows through the shared quote layer (['quote', NORM]),

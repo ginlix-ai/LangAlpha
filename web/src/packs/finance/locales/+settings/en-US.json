@@ -61,7 +61,7 @@
     "menubarShowPrice": "Price",
     "menubarShowBoth": "Both",
     "menubarExtended": "Extended hours",
-    "menubarExtendedDesc": "Show the pre-market or after-hours move when there is one.",
+    "menubarExtendedDesc": "Show the overnight, pre-market or after-hours move when there is one.",
     "panelTiles": "Market tiles",
     "panelTilesDesc": "Up to 4: any index, ETF, crypto or stock.",
     "panelWatchlist": "Watchlist",

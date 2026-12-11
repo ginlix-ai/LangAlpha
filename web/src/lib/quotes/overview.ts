@@ -9,8 +9,10 @@
  * client, and this module must load in a DOM-free test.
  */
 import { isIndexListing, quoteCurrency, resolveCurrency } from '@/lib/bars/exchanges';
+import { isOvernightPrint, isSessionPrint } from '@/lib/bars/marketSession';
 import { quotePlaces } from '@/lib/bars/currencyDisplay';
 import { resolveDualName, type DualName } from '@/lib/displayName';
+import { sessionOfMarketStatus, splitSession } from '@/packs/finance/quotes/sessionSplit';
 import type { Freshness } from '@/types/market';
 
 /**
@@ -29,9 +31,14 @@ export type OverviewQuote = {
   regularChange?: number | null;
   regularChangePct?: number | null;
   lastTradePrice?: number | null;
+  /** When the last trade printed, and when the block was read (Unix ms). */
+  lastTradeAt?: number | null;
+  asOfTs?: number | null;
   marketStatus?: string | null;
   earlyTradingChangePct?: number | null;
   lateTradingChangePct?: number | null;
+  overnightTradingChange?: number | null;
+  overnightTradingChangePct?: number | null;
   open?: number | null;
   previousClose?: number | null;
   dayHigh?: number | null;
@@ -160,22 +167,57 @@ export interface DerivedOverviewQuote {
 
 export function deriveOverviewQuote(data: OverviewQuoteSource, symbol: string): DerivedOverviewQuote {
   const q = data.quote ?? {};
-  const displayPrice = q.regularClose ?? q.price ?? null;
   const marketStatus = q.marketStatus ?? null;
-  const isExtended = marketStatus === 'early_trading' || marketStatus === 'late_trading';
-  const extPrice = q.lastTradePrice ?? null;
-  const hasExtPrice = isExtended && extPrice != null && displayPrice != null && extPrice !== displayPrice;
-  const extDiff = hasExtPrice ? extPrice - displayPrice : 0;
+  // Before the open and after hours the last trade stands as the session's
+  // print where the block names the session's move; after hours a block with
+  // no late percent still names it, its last trade off the regular close.
+  // Overnight many listings print nothing, so the last trade counts only on
+  // the block's own evidence: the night's move, or a trade timed in tonight's
+  // session as of the block's own clock (a saved block reads the same later).
+  // A closed venue's block shows no extended move.
+  const session = marketStatus === 'closed' ? null : sessionOfMarketStatus(marketStatus);
+  const overnight = session === 'overnight';
+  const lastTrade = q.lastTradePrice ?? null;
+  const asOf = q.asOfTs ?? Date.now();
+  const lateMove = q.lateTradingChangePct
+    ?? (session === 'post' && lastTrade != null && q.regularClose ? ((lastTrade - q.regularClose) / q.regularClose) * 100 : null);
+  // Before the open a block with no early percent still names a trade timed
+  // in this morning's pre-market, off the last official close (a rolled
+  // row's previous close), as the agent's text of the same block does.
+  const earlyAnchor = q.regularChange != null ? q.regularClose : q.previousClose;
+  const earlyMove = q.earlyTradingChangePct
+    ?? (session === 'pre' && lastTrade != null && earlyAnchor && isSessionPrint(q.lastTradeAt, 'pre', asOf)
+      ? ((lastTrade - earlyAnchor) / earlyAnchor) * 100 : null);
+  const { headline, ext } = splitSession(
+    {
+      price: q.price,
+      previousClose: q.previousClose,
+      regularClose: q.regularClose,
+      regularTradingChange: q.regularChange,
+      regularTradingChangePercent: q.regularChangePct,
+      earlyTradingChangePercent: earlyMove,
+      lateTradingChangePercent: lateMove,
+      overnightTradingChange: q.overnightTradingChange,
+      overnightTradingChangePercent: q.overnightTradingChangePct,
+    },
+    session,
+    {
+      livePrice: overnight && !isOvernightPrint(q.lastTradeAt, asOf) ? null : lastTrade,
+      dayChange: { change: q.change ?? null, pct: q.changePct ?? null },
+    },
+  );
+  const displayPrice = headline ? headline.price : (q.regularClose ?? q.price ?? null);
+  const shown = headline && ext && ext.price !== headline.price ? ext : null;
   return {
     displayPrice,
-    displayChange: q.regularChange ?? q.change ?? null,
-    displayChangePct: q.regularChangePct ?? q.changePct ?? null,
+    displayChange: headline ? headline.change : (q.regularChange ?? q.change ?? null),
+    displayChangePct: headline ? headline.pct : (q.regularChangePct ?? q.changePct ?? null),
     marketStatus,
-    isExtended,
-    extPrice,
-    extDiff,
-    extDiffPct: hasExtPrice && displayPrice ? (extDiff / displayPrice) * 100 : 0,
-    hasExtPrice,
+    isExtended: session != null,
+    extPrice: shown?.price ?? q.lastTradePrice ?? null,
+    extDiff: shown?.change ?? 0,
+    extDiffPct: shown?.pct ?? 0,
+    hasExtPrice: shown != null,
     isIndex: isIndexListing(symbol, data.assetClass),
     // A payload without `currency` falls back to the venue suffix, not to USD.
     currency: quoteCurrency(data.currency, symbol, data.assetClass),

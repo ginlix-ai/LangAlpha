@@ -12,6 +12,7 @@ import { api } from '@/api/client';
 
 import { coerceWatermark, rowsToChartBars } from './barsClient';
 import { isIndexFamilySpelling, timezoneForSymbol } from './exchanges';
+import { onUSTradeCalendar } from './marketSession';
 import type { ChartBar, LoaderMeta } from './marketProtocol';
 
 export interface StockDataResult {
@@ -96,7 +97,7 @@ export async function fetchStockData(
 
     // Backend returns { time: <unix_ms>, open, high, low, close, volume } →
     // chart bars in the symbol's venue wall clock.
-    const chartData = rowsToChartBars(dataPoints, timezoneForSymbol(symbolUpper));
+    const chartData = rowsToChartBars(dataPoints, timezoneForSymbol(symbolUpper), { usTradeDate: isDaily && onUSTradeCalendar(symbolUpper) });
 
     if (chartData.length === 0) {
       return { data: [], error: 'Data conversion failed' };

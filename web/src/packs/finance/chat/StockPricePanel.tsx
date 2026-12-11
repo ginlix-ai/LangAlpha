@@ -11,6 +11,7 @@ import {
   rangeBeforeOldest,
   SCROLL_CHUNK_DAYS,
   SCROLL_LOAD_THRESHOLD,
+  timezoneForSymbol,
   type ChartBar,
 } from '@/lib/bars';
 import { compactNumberFixed2, formatCalendarDayRange } from '@/lib/format';
@@ -87,10 +88,12 @@ function loadEarlierAtEdge(
     if (fetching || exhausted || oldest == null || !served()) return;
     fetching = true;
     try {
-      const { fromStr, toStr } = rangeBeforeOldest(oldest, chunk);
+      const { fromStr, toStr } = rangeBeforeOldest(oldest, chunk, timezoneForSymbol(symbol));
       const result = await fetchStockData(symbol, interval, fromStr, toStr, { signal: loads.signal });
       if (loads.signal.aborted) return;
-      // A daily bar is its day, whatever hour the feed stamps it at.
+      // A daily bar is its day, whatever hour the feed stamps it at (a US
+      // listing's already sits at its trade date's midnight, lib/bars
+      // `rowsToChartBars`).
       const fetched = interval === '1day' ? result.data.map((b) => ({ ...b, time: b.time - (b.time % DAY_SEC) })) : result.data;
       const { merged } = dedupeMergeByTime(bars, fetched);
       if (merged[0].time >= oldest) {

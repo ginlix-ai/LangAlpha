@@ -7,7 +7,7 @@ import { createDateFormatter } from '@/lib/format';
 import { resolveFreshnessBadge } from '@/lib/freshness';
 import { readQuotes, type QuoteDisplay } from './marketReaders';
 import type { InlineCardProps } from '@/pages/ChatAgent/components/charts/cardReaders';
-import { extendedHoursLabel, marketStatusLabel } from './marketWords';
+import { extendedHoursLabel, extendedSession, marketStatusLabel } from './marketWords';
 import { FreshnessBadge } from './FreshnessBadge';
 import { DualName, PriceHero } from './PriceHero';
 import { TermCard, TermRange, TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
@@ -134,8 +134,8 @@ function QuoteTable({
   const extRows = displays.filter((d) => d.extPrice != null);
   const showExt = !narrow && extRows.length > 0;
   // One session across the extended prices names the column; a block mixing
-  // pre-market and after-hours names each price instead.
-  const oneSession = new Set(extRows.map((d) => d.status === 'early_trading')).size === 1;
+  // sessions names each price instead.
+  const oneSession = new Set(extRows.map((d) => extendedSession(d.status))).size === 1;
 
   // A status every row shares is said once, in the header. Where rows differ,
   // each row off its regular session says its own, unless an extended price

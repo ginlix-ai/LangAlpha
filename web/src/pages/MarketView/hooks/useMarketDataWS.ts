@@ -12,12 +12,12 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { getMarketDataWSUrl } from '../utils/api';
 import { getAccessToken } from '@/lib/authToken';
-import { writeQuoteFromWs } from '@/lib/quotes';
+import { regularOnlyClose, writeQuoteFromWs } from '@/lib/quotes';
 import { stockKey, type QuoteRow } from '@/lib/quotes/quoteBatcher';
 import { queryKeys } from '@/lib/queryKeys';
 import { timezoneForSymbol, usClassShare } from '@/lib/bars/exchanges';
-import { getExtendedHoursType } from '@/lib/bars/marketSession';
-import { dateStrInTz, utcMsToChartSec } from '@/lib/utils';
+import { getExtendedHoursType, venueTradeDate } from '@/lib/bars/marketSession';
+import { utcMsToChartSec } from '@/lib/utils';
 // Reconnect parameters
 const INITIAL_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30000;
@@ -170,7 +170,11 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     const tsMs = typeof timestamp === 'number' ? timestamp : Date.now();
     const venueTz = timezoneForSymbol(symbol);
     const barTime = utcMsToChartSec(tsMs, venueTz);
-    const barDate = dateStrInTz(tsMs, venueTz);
+    // The day a print counts toward: a US listing's trade date, which opens
+    // overnight at 21:00 the evening before, so the night's volume starts the
+    // coming day and midnight does not split it.
+    const dayOf = (ms: number) => venueTradeDate(ms, venueTz);
+    const barDate = dayOf(tsMs);
     // The symbol's quote row (REST, kept live by the write-through below) holds
     // the day's figures the socket cannot: the previous close every change is
     // measured against, and the regular session's open, high and low before
@@ -178,7 +182,17 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     const rows = spellings
       .map((s) => queryClient.getQueryData<QuoteRow | null>(queryKeys.quote.detail(stockKey(s))))
       .filter((r): r is QuoteRow => r != null);
-    const rowToday = rows.find((r) => r.as_of != null && dateStrInTz(r.as_of, venueTz) === barDate) ?? null;
+    // A row stamped before its trade date's regular open (its quotes keep
+    // moving through the night) cannot carry that date's regular change: one
+    // that does has not rolled, and its open, high, low and previous close are
+    // the day's that just ended. It stays that day's row however late it is read.
+    const tickSession = getExtendedHoursType(barTime);
+    const unrolled = (r: QuoteRow) => {
+      if (r.as_of == null || r.regular_trading_change == null) return false;
+      const stamped = getExtendedHoursType(utcMsToChartSec(r.as_of, venueTz));
+      return stamped === 'overnight' || stamped === 'pre';
+    };
+    const rowToday = rows.find((r) => r.as_of != null && dayOf(r.as_of) === barDate && !unrolled(r)) ?? null;
     const row = rowToday ?? rows[0];
     let session = sessionDataRef.current.get(symbol);
     if (!session || session.date !== barDate) {
@@ -193,8 +207,9 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
       if (rowToday.high && (session.high == null || rowToday.high > session.high)) session.high = rowToday.high;
       if (rowToday.low && (session.low == null || rowToday.low < session.low)) session.low = rowToday.low;
     }
-    // Pre- and after-hours prints move the price but not the day's range.
-    if (getExtendedHoursType(barTime) == null) {
+    // Overnight, pre- and after-hours prints move the price but not the day's range.
+    const extended = tickSession != null;
+    if (!extended) {
       session.open ??= open;
       if (session.high == null || high > session.high) session.high = high;
       if (session.low == null || low < session.low) session.low = low;
@@ -202,10 +217,12 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     session.volume += volume || 0;
 
     // A row from an earlier day (a tab left open overnight stops polling the
-    // symbol it streams) closed that day at its regular close. Truthiness (not
-    // != null): a 0 prevClose would divide to Infinity and poison the shared
-    // quote cache via the write-through.
-    const prevClose = rowToday ? rowToday.previous_close : row?.regular_close;
+    // symbol it streams) closed that day at its regular close; a regular-only
+    // row's is its price until an extended tick pins it (`regularOnlyClose`).
+    // Truthiness (not != null): a 0 prevClose would divide to Infinity and
+    // poison the shared quote cache via the write-through.
+    const prevClose = rowToday ? rowToday.previous_close
+      : row?.regular_close ?? (extended ? regularOnlyClose(row) : null);
     const change = prevClose ? close - prevClose : null;
     const changePercent = prevClose && change != null ? (change / prevClose) * 100 : null;
 
@@ -233,7 +250,7 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     // Write-through into the shared quote cache so REST and WS agree. Only the
     // live fields (price/change) are merged; name/previous_close/day-OHLC from
     // the REST snapshot are preserved, and an unwatched symbol is never seeded.
-    spellings.forEach((s) => writeQuoteFromWs(queryClient, s, { price: close, change, changePercent }));
+    spellings.forEach((s) => writeQuoteFromWs(queryClient, s, { price: close, change, changePercent, extended }));
   }, [resetStaleTimer, queryClient]);
 
   /**

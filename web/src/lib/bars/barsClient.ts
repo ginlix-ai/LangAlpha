@@ -8,6 +8,7 @@
  */
 import { api } from '@/api/client';
 import { utcMsToChartSec } from '@/lib/utils';
+import { tradeDayChartSec } from './marketSession';
 
 import type {
   BarsCache,
@@ -119,18 +120,33 @@ export function coerceWatermark(raw: unknown): number | null {
  *
  * `tz` is deliberately required: every conversion for a symbol must use the
  * same venue timezone (`timezoneForSymbol`) or merge-by-time breaks silently.
+ *
+ * `usTradeDate`, for the daily (or wider) bars of a listing on the US trade
+ * calendar (`onUSTradeCalendar`): a bar is dated, not timed, placed at
+ * midnight of the trade date its stamp belongs to ({@link tradeDayChartSec}),
+ * so every reader of its time (labels, day bucketing, the settled-head check,
+ * paging) sees the trade date whichever way the upstream stamped it. Any
+ * other bar keeps its stamp: a crypto or FX pair's clock is New York only by
+ * fallback, and the US roll would shift its days.
  */
-export function rowsToChartBars(rows: ReadonlyArray<RawBarRow> | undefined | null, tz: string): ChartBar[] {
+export function rowsToChartBars(
+  rows: ReadonlyArray<RawBarRow> | undefined | null,
+  tz: string,
+  { usTradeDate = false }: { usTradeDate?: boolean } = {},
+): ChartBar[] {
   if (!Array.isArray(rows)) return [];
   return rows
-    .map((r) => ({
-      time: utcMsToChartSec(r.time ?? r.ts_event, tz),
-      open: Number(r.open) || 0,
-      high: Number(r.high) || 0,
-      low: Number(r.low) || 0,
-      close: Number(r.close) || 0,
-      volume: Number(r.volume) || 0,
-    }))
+    .map((r) => {
+      const time = utcMsToChartSec(r.time ?? r.ts_event, tz);
+      return {
+        time: usTradeDate && time > 0 ? tradeDayChartSec(time, tz) : time,
+        open: Number(r.open) || 0,
+        high: Number(r.high) || 0,
+        low: Number(r.low) || 0,
+        close: Number(r.close) || 0,
+        volume: Number(r.volume) || 0,
+      };
+    })
     .filter((b) => b.time > 0)
     .sort((a, b) => a.time - b.time)
     .filter((b, i, arr) => i === 0 || b.time !== arr[i - 1].time);
@@ -139,8 +155,8 @@ export function rowsToChartBars(rows: ReadonlyArray<RawBarRow> | undefined | nul
 /**
  * Map protocol records to the chart's native bar shape. See {@link rowsToChartBars}.
  */
-export function toChartBars(records: SeriesRecord[] | undefined | null, tz: string): ChartBar[] {
-  return rowsToChartBars(records, tz);
+export function toChartBars(records: SeriesRecord[] | undefined | null, tz: string, opts?: { usTradeDate?: boolean }): ChartBar[] {
+  return rowsToChartBars(records, tz, opts);
 }
 
 /** Normalize a series header (+ cache block) into the shared {@link LoaderMeta}. */

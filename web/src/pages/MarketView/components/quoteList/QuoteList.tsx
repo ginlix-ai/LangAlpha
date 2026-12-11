@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Plus, Sunrise, Sunset, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { TickerLogo } from '@/components/TickerLogo';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
@@ -10,6 +10,7 @@ import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 import { useQuoteList } from './useQuoteList';
 import { QuoteListAdd } from './QuoteListAdd';
+import { SessionIcon } from '../ExtendedHoursPair';
 import { sameListing, type Column, type QuoteListRow, type QuoteListTab } from './quoteRows';
 import './QuoteList.css';
 
@@ -184,8 +185,7 @@ export function QuoteList({ activeSymbol, onPick }: QuoteListProps): React.React
           <div className="quote-list-meta">
             {q.session && (
               <span className={cn('quote-list-session', `quote-list-session--${q.session}`)}>
-                {q.session === 'pre' && <Sunrise size={12} aria-hidden="true" />}
-                {q.session === 'post' && <Sunset size={12} aria-hidden="true" />}
+                <SessionIcon session={q.session} size={12} aria-hidden="true" />
                 {t(`marketView:quoteList.session.${q.session}`)}
               </span>
             )}

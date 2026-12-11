@@ -6,5 +6,5 @@ export type { UseQuoteOptions, UseQuoteResult, UseQuotesOptions, UseQuotesResult
 export { getQuoteBatcher, QuoteBatcher, quoteKey, stockKey, indexKey, BATCH_WINDOW_MS } from './quoteBatcher';
 export type { QuoteRow } from './quoteBatcher';
 export { snapshotToStockPrice } from './quoteAdapters';
-export { writeQuoteFromWs } from './quoteWriteThrough';
+export { regularOnlyClose, writeQuoteFromWs } from './quoteWriteThrough';
 export type { WsQuoteFields } from './quoteWriteThrough';

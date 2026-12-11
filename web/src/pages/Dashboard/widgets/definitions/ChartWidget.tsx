@@ -31,6 +31,7 @@ import {
   TARGET_BAR_SPACING,
   computeExtendedHoursRegions,
   getExtendedHoursType,
+  extBgColors,
 } from '@/pages/MarketView/utils/chartConstants';
 import { ExtendedHoursBgPrimitive } from '@/pages/MarketView/utils/extendedHoursBg';
 import {
@@ -50,8 +51,9 @@ import {
   timezoneForSymbol,
   useCurrencyDisplay,
   useLiveBars,
+  symbolTradeDate,
+  symbolTradeDateOfChartSec,
 } from '@/lib/bars';
-import { chartSecToDateStr, dateStrInTz } from '@/lib/utils';
 import { createValueStore, type ValueStore } from '@/lib/valueStore';
 import { useMarketDataWSContext } from '@/pages/MarketView/contexts/MarketDataWSContext';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -182,18 +184,6 @@ const HoverReadout = memo(function HoverReadout({
     </div>
   );
 });
-
-// Return the ET calendar date (YYYY-MM-DD) of a bar. Bar timestamps are stored
-// as ET-wall-clock-as-UTC (the 'Z' trick used across the chart), so UTC getters
-// read back the ET-local values. Used to group bars by trading day for the
-// header's intraday-change summary.
-function etDateOfBar(timeSec: number): string {
-  const d = new Date(timeSec * 1000);
-  const y = d.getUTCFullYear();
-  const m = d.getUTCMonth() + 1;
-  const dd = d.getUTCDate();
-  return `${y}-${String(m).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
-}
 
 function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>) {
   const { t } = useTranslation();
@@ -400,7 +390,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
     if (extHoursBgRef.current) {
       const ivOk = EXTENDED_HOURS_INTERVALS.has(intervalRef.current);
       const usEquity = isUSEquity(symbolRef.current);
-      extHoursBgRef.current.setColors({ pre: theme.extBgPre, post: theme.extBgPost });
+      extHoursBgRef.current.setColors(extBgColors(theme));
       if (ivOk && usEquity) {
         extHoursBgRef.current.setRegions(computeExtendedHoursRegions(bars));
       } else {
@@ -417,11 +407,16 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
     // consistent across intervals (1min and 1day both show "today's move"),
     // and — critically — doesn't drift into "last N days" territory when
     // scroll-load pulls more history into view.
+    // A day is the venue's trade date: a US listing's opens overnight at 21:00
+    // the evening before, so one night is never split at midnight. A future,
+    // pair or index only clocked in New York keeps its calendar date.
+    const sym = symbolRef.current;
+    const dayOf = (t: number) => symbolTradeDateOfChartSec(t, sym);
     const lastBar = bars[bars.length - 1];
-    const sessionKey = etDateOfBar(lastBar.time);
+    const sessionKey = dayOf(lastBar.time);
     let sessionStartIdx = bars.length - 1;
     for (let i = bars.length - 1; i >= 0; i--) {
-      if (etDateOfBar(bars[i].time) === sessionKey) sessionStartIdx = i;
+      if (dayOf(bars[i].time) === sessionKey) sessionStartIdx = i;
       else break;
     }
     const first = bars[sessionStartIdx].open;
@@ -479,7 +474,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
     if (!oldestDateRef.current || days <= 0) return;
     const sym = symbolRef.current;
     const iv = intervalRef.current;
-    const { fromStr, toStr } = rangeBeforeOldest(oldestDateRef.current, days);
+    const { fromStr, toStr } = rangeBeforeOldest(oldestDateRef.current, days, timezoneForSymbol(sym));
     try {
       const res = await fetchStockData(sym, iv, fromStr, toStr);
       if (symbolRef.current !== sym || intervalRef.current !== iv) return; // stale
@@ -866,6 +861,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
             const { fromStr: bfFrom, toStr: bfTo } = rangeBeforeOldest(
               oldestDateRef.current,
               backfillDays,
+              timezoneForSymbol(capturedSym),
             );
             try {
               const backfill = await fetchStockData(
@@ -1003,11 +999,11 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
           gapFillInProgressRef.current = true;
           const sym = symbolRef.current;
           const iv = intervalRef.current;
-          // lastDataTime is a chart time (venue wall clock as fake UTC) —
-          // decode its date by reading it in UTC. "Today" is the venue's
-          // trading date, not UTC's (which straddles midnight late in the day).
-          const fromStr = chartSecToDateStr(lastDataTime);
-          const toStr = dateStrInTz(new Date(), timezoneForSymbol(sym));
+          // lastDataTime is a chart time (venue wall clock as fake UTC);
+          // requests select by trade date, which for a New York bar after
+          // 20:00 is the next day. "Today" is the venue's trading date too.
+          const fromStr = symbolTradeDateOfChartSec(lastDataTime, sym);
+          const toStr = symbolTradeDate(Date.now(), sym);
           (async () => {
             try {
               const res = await fetchStockData(sym, iv, fromStr, toStr);

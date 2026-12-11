@@ -6,6 +6,7 @@ import {
   normalizePortfolioCurrency,
   summarizePortfolioByCurrency,
 } from '@/pages/Dashboard/utils/portfolioSummary';
+import { US_SESSION_BOUNDS } from '@/lib/bars/marketSession';
 import type { MarketPhase } from '@/lib/marketUtils';
 import type { ExtendedMove } from '@/lib/quotes/splitQuote';
 
@@ -94,22 +95,28 @@ export function summarizePortfolioDay(rows: readonly HoldingQuote[]): PortfolioD
   };
 }
 
-const OPEN_AT = 9 * 60 + 30;
-const CLOSE_AT = 16 * 60;
-const AFTER_ENDS_AT = 20 * 60;
+const DAY = 24 * 60;
 
 /**
  * Minutes until the session the market is in ends (the open, for pre-market),
  * from the New York wall clock as `HH:MM`. The status says which session it
  * is; the regular hours are the clock's guess at when it ends, so a half day
- * reads an hour or three long. Null when there is nothing to count down to.
+ * reads an hour or three long. Overnight ends at 04:00 across midnight. Null
+ * when there is nothing to count down to.
  */
 export function minutesLeftInPhase(phase: MarketPhase, etClock: string): number | null {
   const match = /^(\d{1,2}):(\d{2})/.exec(etClock);
   if (!match) return null;
   // Some engines print midnight as 24:00 under a 24-hour clock.
   const minutes = (Number(match[1]) % 24) * 60 + Number(match[2]);
-  const end = phase === 'open' ? CLOSE_AT : phase === 'pre' ? OPEN_AT : phase === 'after' ? AFTER_ENDS_AT : null;
+  const { preOpen, open, close, postEnd } = US_SESSION_BOUNDS;
+  // Overnight runs from 21:00; reading from 20:00 keeps the dark hour on the
+  // evening side, as a trade date does.
+  const end = phase === 'open' ? close
+    : phase === 'pre' ? open
+      : phase === 'after' ? postEnd
+        : phase === 'overnight' ? preOpen + (minutes >= postEnd ? DAY : 0)
+          : null;
   if (end == null) return null;
   const left = end - minutes;
   return left > 0 ? left : null;

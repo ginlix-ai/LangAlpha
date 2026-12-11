@@ -21,6 +21,7 @@ import type { MarketMovers, OptionRow, OptionsChain } from './marketReaders';
 
 /** The fallback for a status with no `toolArtifact:marketStatus.*` key. */
 const MARKET_STATUS_LABELS: Record<string, string> = {
+  overnight_trading: 'Overnight',
   early_trading: 'Pre-Market',
   open: 'Regular',
   late_trading: 'After-Hours',
@@ -34,13 +35,21 @@ export function marketStatusLabel(t: TFunction, status: string | undefined): str
 }
 
 /**
- * The extended session, abbreviated. Only `early_trading` and `late_trading`
- * carry an extended move, so anything else reads as after-hours. `long` is
- * a hero's line ("Pre-Mkt", "After-Hrs"), `short` a table's cell ("Pre", "AH").
+ * Which extended session a status's move is from. Only `overnight_trading`,
+ * `early_trading` and `late_trading` carry an extended move, so anything else
+ * reads as after-hours (a closed venue's last move is the evening's).
+ */
+export function extendedSession(status: string | null | undefined): 'overnight' | 'preMarket' | 'afterHours' {
+  if (status === 'overnight_trading') return 'overnight';
+  return status === 'early_trading' ? 'preMarket' : 'afterHours';
+}
+
+/**
+ * The extended session, abbreviated. `long` is a hero's line ("Pre-Mkt",
+ * "After-Hrs", "Overnight"), `short` a table's cell ("Pre", "AH", "ON").
  */
 export function extendedHoursLabel(t: TFunction, status: string | undefined, variant: 'long' | 'short'): string {
-  const session = status === 'early_trading' ? 'preMarket' : 'afterHours';
-  return t(`toolArtifact:extendedHours.${session}.${variant}`);
+  return t(`toolArtifact:extendedHours.${extendedSession(status)}.${variant}`);
 }
 
 // ─── Figures ────────────────────────────────────────────────────────

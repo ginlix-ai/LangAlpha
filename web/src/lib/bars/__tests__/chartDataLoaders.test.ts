@@ -56,16 +56,32 @@ describe('dedupeMergeByTime', () => {
 describe('rangeBeforeOldest', () => {
   it('leaves a 1-day gap before the oldest bar', () => {
     const oldestSec = Date.UTC(2025, 5, 10) / 1000;
-    const { toStr, fromStr } = rangeBeforeOldest(oldestSec, 5);
+    const { toStr, fromStr } = rangeBeforeOldest(oldestSec, 5, 'America/New_York');
     expect(toStr).toBe('2025-06-09');
     expect(fromStr).toBe('2025-06-04');
   });
 
   it('handles a 1-day window', () => {
     const oldestSec = Date.UTC(2025, 0, 2) / 1000;
-    const { fromStr, toStr } = rangeBeforeOldest(oldestSec, 1);
+    const { fromStr, toStr } = rangeBeforeOldest(oldestSec, 1, 'America/New_York');
     expect(toStr).toBe('2025-01-01');
     expect(fromStr).toBe('2024-12-31');
+  });
+
+  it('pages back from the US trade date of an overnight oldest bar, not its calendar date', () => {
+    // The oldest bar of trade date 2026-12-09 is Tuesday 12-08 21:00; asking
+    // up to 12-07 would skip trade date 12-08, Tuesday's whole session.
+    const oldestSec = Date.UTC(2026, 11, 8, 21, 0) / 1000;
+    const { fromStr, toStr } = rangeBeforeOldest(oldestSec, 2, 'America/New_York');
+    expect(toStr).toBe('2026-12-08');
+    expect(fromStr).toBe('2026-12-06');
+  });
+
+  it('keeps the calendar date for a venue outside New York', () => {
+    const oldestSec = Date.UTC(2026, 11, 8, 21, 0) / 1000;
+    const { fromStr, toStr } = rangeBeforeOldest(oldestSec, 2, 'Asia/Tokyo');
+    expect(toStr).toBe('2026-12-07');
+    expect(fromStr).toBe('2026-12-05');
   });
 });
 
@@ -107,6 +123,14 @@ describe('computeInitialLoadRange', () => {
     expect(r.days).toBe(0);
     expect(r.fromStr).toBeUndefined();
     expect(r.toStr).toBeUndefined();
+  });
+
+  it("asks a New York evening for the coming trade date, which its overnight session already trades", () => {
+    const evening = new Date('2026-12-07T22:30:00-05:00');
+    expect(computeInitialLoadRange('1min', { now: evening }).toStr).toBe('2026-12-08');
+    // Only New York rolls at 21:00; a Hong Kong evening keeps its own date.
+    expect(computeInitialLoadRange('1min', { now: new Date('2026-12-07T21:30:00+08:00'), tz: 'Asia/Hong_Kong' }).toStr).toBe('2026-12-07');
+    expect(computeInitialLoadRange('1min', { now: new Date('2026-12-07T19:30:00-05:00') }).toStr).toBe('2026-12-07');
   });
 
   it('extends fromStr by MA-lookback overhead when requested', () => {

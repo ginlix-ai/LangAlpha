@@ -2,14 +2,15 @@
  * Lightweight-charts v4 series primitive that draws semi-transparent
  * background rectangles behind extended-hours time regions.
  *
- * Regions are tagged with type ('pre' or 'post') and each type gets
- * its own color (amber for pre-market, blue for after-hours).
+ * Regions are tagged with type ('pre', 'post' or 'overnight') and each type
+ * gets its own color (amber for pre-market, blue for after-hours, violet for
+ * overnight).
  *
  * Usage:
  *   const prim = new ExtendedHoursBgPrimitive();
  *   candlestickSeries.attachPrimitive(prim);
  *   prim.setRegions(regions);         // [{start, end, type}]
- *   prim.setColors({ pre: '...', post: '...' });
+ *   prim.setColors(extBgColors(theme));  // chartConstants
  */
 
 import type {
@@ -20,17 +21,16 @@ import type {
   IChartApiBase,
 } from 'lightweight-charts';
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
+import type { ExtendedHoursType } from '@/lib/bars/marketSession';
+import { CHART_THEME, extBgColors } from './chartConstants';
 
 export interface ExtendedHoursRegion {
   start: number;
   end: number;
-  type: 'pre' | 'post';
+  type: ExtendedHoursType;
 }
 
-export interface ExtendedHoursColors {
-  pre: string;
-  post: string;
-}
+export type ExtendedHoursColors = Record<ExtendedHoursType, string>;
 
 interface SeriesAttachedParams {
   chart: IChartApiBase<Time>;
@@ -39,7 +39,7 @@ interface SeriesAttachedParams {
 
 export class ExtendedHoursBgPrimitive {
   private _regions: ExtendedHoursRegion[] = [];
-  private _colors: ExtendedHoursColors = { pre: 'rgba(251,191,36,0.12)', post: 'rgba(59,130,246,0.15)' };
+  private _colors: ExtendedHoursColors = extBgColors(CHART_THEME.dark);
   private _chart: IChartApiBase<Time> | null = null;
   private _requestUpdate: (() => void) | null = null;
 
@@ -96,7 +96,7 @@ export class ExtendedHoursBgPrimitive {
                 const left = Math.max(0, x1Val - halfBar);
                 const right = Math.min(mediaSize.width, x2Val + halfBar);
                 if (right > left) {
-                  ctx.fillStyle = colors[type] || colors.post;
+                  ctx.fillStyle = colors[type];
                   ctx.fillRect(left, 0, right - left, mediaSize.height);
                 }
               }

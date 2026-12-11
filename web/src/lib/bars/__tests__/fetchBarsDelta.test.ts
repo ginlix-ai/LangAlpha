@@ -9,6 +9,7 @@ vi.mock('@/api/client', () => ({ api: apiMock }));
 vi.mock('@/lib/supabase', () => ({ supabase: null }));
 
 import { fetchBarsDelta } from '../chartDataLoaders';
+import { utcMsToChartSec } from '@/lib/utils';
 
 const protocolResponse = {
   series: {
@@ -68,5 +69,45 @@ describe('fetchBarsDelta', () => {
     await fetchBarsDelta('AAPL', '1day', null);
     expect(apiMock.get.mock.calls[0][1].params.schema).toBe('ohlcv-1d');
     expect(apiMock.get.mock.calls[0][1].params.after).toBeUndefined();
+  });
+});
+
+describe('fetchBarsDelta daily bars', () => {
+  const row = (time: number) => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 1 });
+  const daily = async (symbol: string, times: number[]) => {
+    apiMock.get.mockResolvedValueOnce({ data: { ...protocolResponse, series: { header: {}, records: times.map(row) } } });
+    return (await fetchBarsDelta(symbol, '1day', null)).bars.map((b) => b.time);
+  };
+  const days = (times: number[]) => times.map((t) => new Date(t * 1000).toISOString().slice(0, 10));
+
+  it('keeps a crypto pair\'s daily stamps across both DST changes: one bar a day, no US roll', async () => {
+    // Stamped at 00:00 UTC, which is 19:00 or 20:00 in New York, the clock a
+    // pair falls back to. The US 20:00 roll moved summer days alone forward,
+    // so 2026-11-01 and 11-02 fell on one day and 2026-03-08 left a gap.
+    const stamps = ['2026-03-07', '2026-03-08', '2026-03-09', '2026-10-31', '2026-11-01', '2026-11-02', '2026-11-03']
+      .map((d) => Date.parse(`${d}T00:00:00Z`));
+    const expected = stamps.map((ms) => utcMsToChartSec(ms, 'America/New_York'));
+    for (const symbol of ['BTC-USD', 'X:BTCUSD']) {
+      const times = await daily(symbol, stamps);
+      expect(times).toEqual(expected);
+      expect(new Set(days(times)).size).toBe(stamps.length);
+    }
+  });
+
+  it('keeps an FX pair\'s daily stamp', async () => {
+    const ms = Date.parse('2026-07-15T00:00:00Z');
+    expect(await daily('EURUSD=X', [ms])).toEqual([utcMsToChartSec(ms, 'America/New_York')]);
+  });
+
+  it('dates a US listing\'s daily bar by its trade date, and leaves an index and an Asian listing as stamped', async () => {
+    // A US listing's bar stamped 21:00 the evening before is the next trade date's.
+    expect(days(await daily('ACME', [Date.parse('2026-12-09T21:00:00-05:00')]))).toEqual(['2026-12-10']);
+    // An index's 01:00 New York stamp keeps its date and its time.
+    const indexMs = Date.parse('2026-12-09T01:00:00-05:00');
+    expect(await daily('^GSPC', [indexMs])).toEqual([utcMsToChartSec(indexMs, 'America/New_York')]);
+    const hkMs = Date.parse('2026-12-09T00:00:00+08:00');
+    expect(await daily('0700.HK', [hkMs])).toEqual([utcMsToChartSec(hkMs, 'Asia/Hong_Kong')]);
+    const cnMs = Date.parse('2026-12-09T00:00:00+08:00');
+    expect(await daily('600519.SH', [cnMs])).toEqual([utcMsToChartSec(cnMs, 'Asia/Shanghai')]);
   });
 });
