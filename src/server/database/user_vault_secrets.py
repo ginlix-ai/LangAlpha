@@ -18,6 +18,7 @@ from src.config.encryption import (
 from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 from src.server.database.user_lock import lock_user_writes
+from src.server.utils.secret_mask import visible_ends
 
 logger = logging.getLogger(__name__)
 
@@ -435,7 +436,8 @@ async def delete_user_secret(user_id: str, name: str, *, written: str | None = N
 
 
 def _mask(value: str) -> str:
-    """Mask a secret value for display: show first 3 and last 4 chars."""
-    if len(value) <= 8:
+    """Mask a secret value for display, showing its ends only when long enough to spare them."""
+    ends = visible_ends(value)
+    if ends is None:
         return "••••••••"
-    return value[:3] + "••••" + value[-4:]
+    return ends[0] + "••••" + ends[1]

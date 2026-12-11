@@ -22,6 +22,7 @@ from src.server.services.llm.config import deployment_key, deployment_local_prov
 from src.server.services.llm.egress import EndpointRefused
 from src.server.services.llm.provider_catalog import key_candidates, provider_catalog
 from src.server.utils.api import CurrentUserId
+from src.server.utils.secret_mask import visible_ends
 from src.utils.cache.throttle import throttle
 from src.server.database.api_keys import (
     get_user_api_keys,
@@ -85,10 +86,11 @@ def _get_provider_info_map() -> dict[str, dict]:
 
 
 def _mask_key(key: str) -> str:
-    """Mask an API key: show first 3 + last 4 chars."""
-    if not key or len(key) < 8:
+    """Mask an API key, showing its ends only when it is long enough to spare them."""
+    ends = visible_ends(key) if key else None
+    if ends is None:
         return "****"
-    return f"{key[:3]}...{key[-4:]}"
+    return f"{ends[0]}...{ends[1]}"
 
 
 def _format_response(
