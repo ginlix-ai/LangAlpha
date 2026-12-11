@@ -123,6 +123,11 @@ function planLimit(plan: ClaudeCodePlan | null | undefined, model: string, now: 
  *  chose them, and the account has not refused them. */
 const onCredits = (plan: ClaudeCodePlan, out: PlanOut) => out === 'credits' && plan.credits !== 'off';
 
+/** Whether a limit's reset has come. A card stays in the thread after it,
+ *  so its sentence then says when the limit reset, not when it will. */
+export const resetPassed = (until: string | null, clock: PlanClock): boolean =>
+  until != null && Date.parse(until) <= clock.now;
+
 /** A limit's window and reset as a sentence names them, or null where
  *  Claude didn't say when it resets, which its sentences say instead. */
 function resetValues(t: Translate, limit: ClaudeCodePlanLimit, clock: PlanClock): { window: string; time: string } | null {
@@ -262,8 +267,15 @@ export function planRefusalText(t: Translate, refusal: PlanRefusal, clock: PlanC
   const key = refusal.reason === 'plan_limited' ? 'claudeCodePlan.refused'
     : refusal.creditsBilled ? 'claudeCodePlan.stoppedBilled' : 'claudeCodePlan.stopped';
   const values = resetValues(t, refusal, clock);
-  return values ? t(key, values) : t(`${key}Unknown`);
+  if (!values) return t(`${key}Unknown`);
+  return t(refusalSettled(refusal, clock) ? `${key}Past` : key, values);
 }
+
+/** Whether a turn the plan stopped is behind its limit's reset, so its card
+ *  reads in the past. A refused send never is: the refusal is the server
+ *  saying the limit holds now, whatever the reset time and this clock say. */
+export const refusalSettled = (refusal: PlanRefusal, clock: PlanClock): boolean =>
+  refusal.reason === 'plan_stopped' && resetPassed(refusal.until, clock);
 
 /** An action's refusal where the Claude plan refused it, worded as a refused
  *  send is, since a compaction the plan stopped waits for the reset as a

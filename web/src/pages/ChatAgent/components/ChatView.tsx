@@ -173,6 +173,7 @@ import { usePanelFiles } from './chatView/usePanelFiles';
 import { PackChatProviders, PackThreadProviders } from './chatView/packProviders';
 import { createSendContext } from './chatView/sendContext';
 import { useMessageActionBundles } from './chatView/useMessageActionBundles';
+import { usePickThenRetry } from './chatView/usePickThenRetry';
 import { useForkThread } from './chatView/useForkThread';
 import { ForkedFromLink } from './chatView/ForkedFromLink';
 import type { SubagentInfo } from './messageList/types';
@@ -460,7 +461,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     initialModel: navModel,
     chiefOfStaff: isHome,
   });
-  const { pickModel: pickThreadModel } = threadModel;
+  const newestReply = useCallback(
+    () => liveMessages.get().findLast((m) => m.role === 'assistant')?.id,
+    [liveMessages],
+  );
+  const { onPickModel: pickThreadModel, pickThenRetry } = usePickThenRetry(threadModel.pickModel, newestReply);
   const threadSubagents = useThreadSubagents({
     threadId: currentThreadId,
     landing: subagentsLanding,
@@ -1376,6 +1381,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     onEditMessage: stableEditMessage,
     onRegenerate: stableRegenerate,
     onRetry: stableRetry,
+    pickThenRetry,
     onForkFromTurn: handleForkFromTurn,
     onSendSteerNow: sendSteerNowHere,
     onSendTaskMessageNow: sendTaskMessageNowHere,

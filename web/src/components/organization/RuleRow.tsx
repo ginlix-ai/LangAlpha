@@ -7,14 +7,16 @@ import { cn } from '@/lib/utils';
  * failure: a lock on a neutral surface, what the rule is, what to do instead,
  * and at most one action, the one that fixes it. Nothing broke and trying
  * again gets the same answer, so it never takes the error colors or offers a
- * report.
+ * report. A limit the user can work around (a plan's) offers its ways round
+ * it as a row of `buttons` under the sentence instead.
  */
-export function RuleRow({ title, body, action, className, icon: Icon = Lock }: {
+export function RuleRow({ title, body, action, buttons, className, icon: Icon = Lock }: {
   title: string;
   /** A limit reached rather than a rule met reads with its own mark. */
   icon?: LucideIcon;
   body?: ReactNode;
   action?: { label: string; onPress: () => void };
+  buttons?: ReactNode;
   className?: string;
 }) {
   return (
@@ -38,7 +40,7 @@ export function RuleRow({ title, body, action, className, icon: Icon = Lock }: {
                 {body ? ' ' : null}
                 <button
                   type="button"
-                  onClick={action.onPress}
+                  onClick={() => action.onPress()}
                   className="tap-target underline underline-offset-2 font-medium"
                   style={{ color: 'var(--color-text-primary)' }}
                 >
@@ -48,6 +50,7 @@ export function RuleRow({ title, body, action, className, icon: Icon = Lock }: {
             )}
           </span>
         )}
+        {buttons && <div className="mt-2 flex flex-wrap gap-2">{buttons}</div>}
       </div>
     </div>
   );

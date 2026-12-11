@@ -408,13 +408,29 @@ export function isOrphanAssistantMessage(
   root?: string | null,
   leftToReports?: LeftToReports,
 ): boolean {
-  if (message.role !== 'assistant') return false;
-  if (message.isStreaming) return false;
+  return !message.error && isBareAssistantMessage(message, isSubagentView, root, leftToReports);
+}
+
+/** Whether a projection holds nothing to draw: no text, and no block but
+ *  empty text. */
+export const isEmptyProjection = (projection: ContentProjection): boolean =>
+  projection.textCount === 0 && projection.blocks.every((block) => block.type === 'text');
+
+/**
+ * A settled assistant bubble that draws nothing but its failure, if it has
+ * one: an orphan, or a turn stopped before it did anything. Reads every field
+ * the orphan guard above holds a bubble renders through, but the error.
+ */
+export function isBareAssistantMessage(
+  message: MessageRecord,
+  isSubagentView = false,
+  root?: string | null,
+  leftToReports?: LeftToReports,
+): boolean {
+  if (message.role !== 'assistant' || message.isStreaming || message.stopped) return false;
   const provenance = message.provenanceRecords as Record<string, unknown> | undefined;
   if (provenance && Object.keys(provenance).length > 0) return false;
-  if (message.error || message.stopped) return false;
-  const projection = projectMessageContent(message, isSubagentView, root, leftToReports);
-  return projection.textCount === 0 && projection.blocks.every((block) => block.type === 'text');
+  return isEmptyProjection(projectMessageContent(message, isSubagentView, root, leftToReports));
 }
 
 /** Drop bubbles the list must not paint (see `isOrphanAssistantMessage`). */

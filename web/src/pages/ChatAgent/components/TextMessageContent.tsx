@@ -3,21 +3,20 @@ import { AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import Markdown from './Markdown';
 import { useModelName } from '@/hooks/useModelName';
-import { usePlanClock } from '@/hooks/useClaudeCodePlan';
 import { useAnimatedText } from '@/components/ui/animated-text';
 import { visibleParagraphPrefix } from '@/lib/paragraphGate';
 import { useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import { parseErrorMessage, type ParsedError } from '../utils/parseErrorMessage';
 import type { OpenFileHandler } from '../utils/fileLocation';
 import { errorLinkKey, type StructuredError } from '@/utils/rateLimitError';
-import { ErrorLink, NoticeLine } from '@/components/ui/error-banner';
+import { ErrorLink, NoticeLine, PlanStopRow, type PlanStopActions } from '@/components/ui/error-banner';
 import { RuleStopRow } from '@/components/organization/RuleStopRow';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceId } from '../contexts/WorkspaceContext';
 import { useComputer } from '../hooks/useComputers';
 import { awayMachineOf, unreachableTurnCopy } from '../utils/computerAway';
 import {
-  planStopCopy, planStopOf, UPSTREAM_HINT_I18N_KEY, upstreamFailureCopy, type PlanStop,
+  planStopOf, UPSTREAM_HINT_I18N_KEY, upstreamFailureCopy,
 } from '@/lib/upstreamFailure';
 
 interface TextMessageContentProps {
@@ -89,10 +88,10 @@ function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed }: Te
  * subscription's, has a headline of its own, over the sentence that says
  * until when.
  */
-function TurnErrorCard({ err }: { err: StructuredError }): React.ReactElement {
+function TurnErrorCard({ err, planActions }: { err: StructuredError; planActions?: PlanStopActions }): React.ReactElement {
   const { t } = useTranslation();
   const stop = planStopOf(err);
-  if (stop) return <PlanStopCard stop={stop} />;
+  if (stop) return <PlanStopRow stop={stop} actions={planActions} />;
   if (err.kind === 'notice') return <NoticeLine message={err.message} className="py-1.5" />;
   if (err.ruleStop) return <RuleStopRow stop={err.ruleStop} message={err.message} />;
   if (err.kind === 'upstream') return <StructuredErrorDisplay err={err} />;
@@ -101,14 +100,6 @@ function TurnErrorCard({ err }: { err: StructuredError }): React.ReactElement {
     return <ErrorDisplay parsed={{ title: t('chat.errorInternalHeadline'), detail: err.message || null, model: null, statusCode: null }} />;
   }
   return <ErrorDisplay parsed={parseErrorMessage(err.message)} />;
-}
-
-/** A plan's limit, worded in the reader's zone. A leaf of its own, so the
- *  plan clock's per-minute tick redraws only this. */
-function PlanStopCard({ stop }: { stop: PlanStop }): React.ReactElement {
-  const { t } = useTranslation();
-  const { title, text } = planStopCopy(t, stop, usePlanClock());
-  return <ErrorDisplay parsed={{ title, detail: text, model: null, statusCode: null }} />;
 }
 
 /** A turn a machine did not answer, worded for the computer the failure

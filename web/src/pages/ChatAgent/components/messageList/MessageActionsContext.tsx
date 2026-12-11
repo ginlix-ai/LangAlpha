@@ -93,6 +93,9 @@ export interface MessageActions {
   editDrafts?: EditDraftStore;
   onRegenerate?: (messageId: string) => void;
   onRetry?: () => void;
+  /** Retries on a model the user picks first: opens the composer's picker,
+   *  and retries once a pick there has saved. */
+  onRetryOnPickedModel?: () => void;
   /** Makes a new chat that carries on from this one through a turn, and opens
    *  it. Unlike edit and regenerate it changes nothing in this thread, so
    *  reading the thread is enough to offer it. It runs as the fork mutation

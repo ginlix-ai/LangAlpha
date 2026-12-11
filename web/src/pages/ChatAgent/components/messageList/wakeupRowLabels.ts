@@ -64,20 +64,25 @@ export function checkAt(check: QuietCheck): number | undefined {
   return check.startedAt ?? epochMs(check.notices[0]?.fired_at) ?? undefined;
 }
 
-/** One quiet check, as its fold lists it. */
+/** One check, as its fold lists it: with the agent's line on what it
+ *  checked when it ended quietly. */
 export function quietEntryText(check: QuietCheck, t: TFunction, locale: string, now: number, zone: string): string {
-  return t('chat.wakeups.quietEntry', {
+  const { end } = check;
+  return t(`chat.wakeups.${end.kind}Entry`, {
     time: checkTime(checkAt(check), locale, now),
     labels: formatList(check.notices.map((n) => noticeName(n, t, locale, now, zone)), locale),
-    status: check.status,
+    ...(end.kind === 'quiet' && { status: end.status }),
   });
 }
 
-/** The fold's header: how many checks found nothing, and the last one's time. */
+/** The fold's header: how many checks, how they ended, and the last one's
+ *  time. A run's checks all ended alike. */
 export function quietHeaderText(checks: readonly QuietCheck[], t: TFunction, locale: string, now: number): string {
   const last = checks.at(-1);
-  const time = last ? checkTime(checkAt(last), locale, now) : '';
+  if (!last) return '';
+  const { kind } = last.end;
+  const time = checkTime(checkAt(last), locale, now);
   return checks.length === 1
-    ? t('chat.wakeups.quiet_one', { time })
-    : t('chat.wakeups.quiet_other', { count: checks.length, time });
+    ? t(`chat.wakeups.${kind}_one`, { time })
+    : t(`chat.wakeups.${kind}_other`, { count: checks.length, time });
 }
