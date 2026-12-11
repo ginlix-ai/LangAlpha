@@ -43,6 +43,11 @@ WAKE_WAIT_S = 10.0
 _DELIVERED = "desktop-choices"
 _OPEN = "/usr/bin/open"
 _CALL_S = 5.0
+#: The first gate that shows the tab the engine brings to the front, so the
+#: engine can be moved to the tab the app shows, as to the one a headed Chrome shows.
+_FOLLOWS_ENGINE = 2
+#: The first gate that serves the tab it shows as video (``desktop_video``).
+_SERVES_VIDEO = 3
 _POLL_S = 0.1
 
 
@@ -209,6 +214,66 @@ def close_tabs(url: str) -> bool:
             return not _pages(gate)
     except (OSError, DevToolsError, ValueError):
         return False
+
+
+def _status(url: str) -> Optional[dict[str, object]]:
+    """The app's own status from its gate *url* (its ``status`` method), or
+    None from a gate that does not answer."""
+    try:
+        with DevTools(url, _CALL_S) as gate:
+            return gate.call("LangAlpha.status")
+    except (OSError, DevToolsError, ValueError):
+        return None
+
+
+def front_tab(url: str) -> Optional[str]:
+    """The tab the app behind the gate *url* shows, which is the one the person
+    sees there, or None when it shows none, does not answer, or is too old to
+    follow the engine. Every tab paints, parked out of sight or not, so no page
+    can tell it is shown."""
+    status = _status(url) or {}
+    version, listed = status.get("version"), status.get("tabs")
+    # An older app shows the tab it picks whatever the engine does, and moving
+    # the engine there would undo the agent's own switches.
+    if not isinstance(version, int) or version < _FOLLOWS_ENGINE or not isinstance(listed, list):
+        return None
+    shown = [tab.get("targetId") for tab in listed if isinstance(tab, dict) and tab.get("active") is True]
+    return shown[0] if len(shown) == 1 and isinstance(shown[0], str) else None
+
+
+# The last gate asked whether it serves video, and its answer, kept in a file:
+# a status is a process of its own, and a gate's token is one run's, whose
+# version never changes, so the answer holds for its address.
+_VIDEO_GATE_FILE = "desktop-video"
+
+
+def serves_video(url: str) -> bool:
+    """Whether the app behind the gate *url* serves the tab it shows as H.264
+    video (``desktop_video``), which it encodes itself: no PyAV or screen of
+    the runtime's is needed for it. Asked once per gate, since every status
+    read and every viewer asks; a Mac with no hardware encoder for it answers
+    on the video's own socket."""
+    gate = hashlib.sha256(url.encode()).hexdigest()
+    with suppress(OSError):
+        known, _, answer = state_file(_VIDEO_GATE_FILE).read_text().partition(" ")
+        if known == gate and answer in ("0", "1"):
+            return answer == "1"
+    status = _status(url)
+    if status is None:
+        return False
+    version = status.get("version")
+    serving = isinstance(version, int) and version >= _SERVES_VIDEO
+    with suppress(OSError):
+        write_state(_VIDEO_GATE_FILE, f"{gate} {int(serving)}")
+    return serving
+
+
+def note_closed_for_room(url: str, count: int) -> None:
+    """Tell the app behind the gate *url* that *count* of its tabs were closed
+    to make room, which its own view of the tabs tells the person: it watches
+    no stream, which tells everyone else."""
+    with suppress(OSError, DevToolsError, ValueError), DevTools(url, _CALL_S) as gate:
+        gate.call("LangAlpha.noteClosedForRoom", {"count": count})
 
 
 def _pages(gate: DevTools) -> list[str]:

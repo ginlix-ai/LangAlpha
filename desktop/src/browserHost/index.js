@@ -7,13 +7,15 @@ const { createProfile, isBrowserSession } = require('./profile')
 const { createHost } = require('./host')
 const { createView } = require('./view')
 const { createGate } = require('./gate')
+const { createVideo } = require('./video')
 const { createChromeSignin, continueOf, needsChrome } = require('./googleSignin')
 const { gatedIpc, alive } = require('../sender')
 
 // The agent's browser, hosted by this app on a Mac that is one of the person's
 // computers: the tabs' session (profile.js), the tabs (host.js), the tab as the
 // person sees it (view.js), the CDP gate the agent's engine attaches to
-// (gate.js), the record that tells the computer's runtime where the gate is
+// (gate.js), the shown tab as video for the computer's other viewers
+// (video.js), the record that tells the computer's runtime where the gate is
 // (record.js), Google's sign-in in the person's own browser (googleSignin.js),
 // and the bridge the app's page draws the active tab through.
 
@@ -65,6 +67,7 @@ function createBrowserHost({
     }),
   })
   const view = createView({ host, electron: e, log })
+  const video = createVideo({ host, electron: e, log })
 
   const main = () => {
     const win = getMainWindow()
@@ -73,7 +76,16 @@ function createBrowserHost({
   host.on('page', (page) => main()?.webContents.send('shell:browser-page', page))
   view.on('touched', () => main()?.webContents.send('shell:browser-touched'))
   view.on('active', () => main()?.webContents.send('shell:browser-active'))
-  view.on('hand-back', () => main()?.webContents.send('shell:browser-hand-back'))
+  view.on('key', (action) => {
+    const win = main()
+    if (!win) return
+    // The keys go back to the app's page: a new tab's start page takes them in
+    // its address field, and a page handed back is not the person's to type
+    // on, where the shield would otherwise take the keys and a key there would
+    // take the page again.
+    win.webContents.focus?.()
+    win.webContents.send('shell:browser-key', action)
+  })
 
   // The gate once it listens: { gate, port, token, heal }, or null when it could
   // not start or was stopped while starting.
@@ -107,7 +119,7 @@ function createBrowserHost({
 
   async function start() {
     const token = record.newToken()
-    const gate = createGate({ host, token, log })
+    const gate = createGate({ host, token, video, log })
     let port
     try {
       port = await gate.listen()
@@ -283,7 +295,7 @@ function createBrowserHost({
     show,
     openChromeSignin,
     registerIpc,
-    ownsSession: isBrowserSession,
+    ownsSession: (ses) => isBrowserSession(ses) || video.ownsSession(ses),
     address,
   }
 }

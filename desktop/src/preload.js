@@ -303,8 +303,20 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
    */
   onBrowserActive: (callback) => subscribe('shell:browser-active', callback),
 
-  /** Shift+Esc in the shown tab: the person hands the page back. Answers the way to stop listening. */
-  onBrowserHandBack: (callback) => subscribe('shell:browser-hand-back', callback),
+  /**
+   * A key in the shown tab that is the Browser tab's, by what it does:
+   * `hand-back` (Shift+Esc) or `new-tab` (Cmd+T, Ctrl+T off a Mac). Answers
+   * the way to stop listening.
+   */
+  onBrowserKey: (callback) => subscribe('shell:browser-key', callback),
+
+  /**
+   * Shift+Esc alone, as `onBrowserKey`'s `hand-back`: what a web from before
+   * `onBrowserKey` listens to, so a server's older web still hands the page
+   * back in this shell.
+   */
+  onBrowserHandBack: (callback) =>
+    typeof callback === 'function' ? subscribe('shell:browser-key', (key) => key === 'hand-back' && callback()) : () => {},
 
   /** The browser as it is now, the same shape `onBrowserPage` pushes; null with no browser here. */
   getBrowserPage: () => ipcRenderer.invoke('shell:browser-page-now'),

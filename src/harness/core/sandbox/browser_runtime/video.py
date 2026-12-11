@@ -1,19 +1,20 @@
-"""The page as H.264 video, read off the screen it is drawn on.
+"""The page as H.264 video, encoded where the browser draws it.
 
 The engine's stream is Chrome's screencast, a JPEG a frame paced to the
 viewer's round trip, which at a cloud computer's distance spends their link on
-what barely changed. Here the bridge reads the visible tab's area off the
-runtime's screen (``screen``), encodes only the frames that changed, and sends
-each as it comes, at a fifth to a tenth of the bytes. A person's pointer moves
-and clicks on the screen itself (``xinput``), so it reaches what Chrome draws
-over the page too, which the video shows. The rest of their input goes to the
-tab over Chrome's DevTools, as the engine's stream passes it, and the tab's
-address comes from there too: any client on the engine's stream sets Chrome
-encoding a JPEG a frame, which no one would watch.
+what barely changed. Here the bridge sends the visible tab as video instead,
+encoding only the frames that changed and sending each as it comes, at a fifth
+to a tenth of the bytes. One hub per bridge follows the browser's tabs over
+DevTools, sends the video to every viewer, and takes their input, which goes
+to the tab shown as the engine's stream passes it: any client on the engine's
+stream sets Chrome encoding a JPEG a frame, which no one would watch.
 
-The tab shown is Chrome's own visible one, in the window last brought forward:
-the engine's active tab once it has moved to one a page opened (``tabs``).
-The wire is ``protocol.VIDEO_SUFFIX``'s.
+The video, and which tab is shown, come from the hub's source (``Source``):
+for a browser on the runtime's screen, that screen's area under the tab
+Chrome shows, read off it and encoded here (``screen_video``), whose pointer
+also takes a person's clicks; for one the desktop app hosts, the app's own
+video of the tab it shows (``desktop_video``). The wire is
+``protocol.VIDEO_SUFFIX``'s.
 """
 
 from __future__ import annotations
@@ -26,18 +27,19 @@ import math
 import struct
 import time
 from dataclasses import dataclass, field
+from typing import Protocol
 
-from . import care, hold, launch, quality, screen, tabs, xinput
+from . import care, desktop_host, launch, tabs
 from .cdp import Cdp, CdpError
+from .desktop_video import DesktopFeed
 from .devtools import page_id
-from .encoder import Encoder, Region, codec
+from .host import Host
 from .launch import Launch
-from .protocol import RETINA_BY_DEFAULT, VIDEO_BEAT_S, VIDEO_HEADER, VIDEO_KEY
+from .protocol import VIDEO_BEAT_S
+from .screen_video import ScreenSource
 from .websocket import BINARY, CLOSE, TEXT, Closed, accept_key, frame, read_message
 
 _log = logging.getLogger(__name__)
-# Mouse events the screen's pointer makes itself (``xinput``).
-_POINTER_EVENTS = frozenset({"mouseMoved", "mousePressed", "mouseReleased"})
 
 # The world the tab's own scripts cannot see, where the view listens for the
 # tab showing, hiding and changing size, and the binding it reports by.
@@ -54,18 +56,16 @@ _VIEWER_LIMIT = 64 * 1024
 # Bytes a viewer's link may hold back before its frames are skipped until it
 # drains, and it is sent a keyframe to start again from.
 _BACKLOG = 2 * 1024 * 1024
-# A window can move or resize without its page hearing of it.
-_WINDOW_POLL_S = 1.0
+# A window can move or resize without its page hearing of it, and tabs closed
+# for room are counted once closed, after the hub heard them go.
+_POLL_S = 1.0
 # How long a tab a page opened may stay on no page before it is not taken as shown.
 _OPENING_MAX_S = 15.0
-# How long the shown tab may go unplaced on the screen (its window moving or
-# resizing, a call that failed) before its viewers are sent to the frames: a
-# page that never fills its window, as a device the agent emulates, never is.
+# How long the shown tab may go unplaced (its window moving or resizing, a call
+# that failed, none shown) before its viewers are sent to the frames: a page
+# that never fills its window, as a device the agent emulates, never is.
 _UNPLACED_S = 3.0
 _KEY_AGAIN_S = 0.25
-# The most a window's toolbar takes above its page, in CSS pixels: a tab strip
-# and an address bar, with an infobar under them.
-_TOOLBAR_MAX = 200
 _CALL_S = 5.0
 
 
@@ -76,11 +76,26 @@ _joining = asyncio.Lock()
 
 def available(launched: Launch | None) -> bool:
     """Whether *launched*'s browser can be watched as video: one drawn on the
-    runtime's screen, which the encoder is here to read."""
-    return launched is not None and bool(launched.display) and _encoder_installed()
+    runtime's screen, which the encoder is here to read, or one the desktop
+    app hosts, whose gate sends it (``desktop_video``)."""
+    if launched is None:
+        return False
+    if launched.attach:
+        return desktop_host.serves_video(launched.attach)
+    return bool(launched.display) and encoder_installed()
 
 
-def _encoder_installed() -> bool:
+def encodes_here(h: Host) -> bool:
+    """Whether a bridge starting now can serve video at all: with PyAV, or on
+    a Mac whose desktop app may host the browser and encode it, whichever
+    browser it comes to serve. Each browser's own is ``available``."""
+    return encoder_installed() or h.desktop_app is not None
+
+
+def encoder_installed() -> bool:
+    """Whether this Python finds PyAV, as a process started now would: one
+    started before a machine of the person's own got it does not
+    (``install.video_wheel``)."""
     try:
         return importlib.util.find_spec("av") is not None
     except (ImportError, ValueError):
@@ -95,7 +110,7 @@ async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, key:
         b"Sec-WebSocket-Accept: " + accept_key(key) + b"\r\n\r\n"
     )
     launched = await asyncio.to_thread(launch.current)
-    if not available(launched):
+    if not await asyncio.to_thread(available, launched):
         await _refuse(writer)
         return
     viewer = _Viewer(writer)
@@ -161,7 +176,7 @@ class _Viewer:
 
 
 @dataclass
-class _Tab:
+class Tab:
     target: str
     url: str = ""
     title: str = ""
@@ -175,7 +190,7 @@ class _Tab:
     # Raised at every report of its page, which a window that resizes and
     # comes back to the same size makes too.
     reports: int = 0
-    # Opened since the hub looked, its page not reported yet: a new tab
+    # Opened since the hub looked, its page not committed yet: a new tab
     # reports only once its first document commits, which a far site holds
     # back by seconds. A tab that cannot be followed stops opening.
     opening: bool = False
@@ -183,20 +198,52 @@ class _Tab:
     loading: bool = False
 
 
+class Source(Protocol):
+    """Where a hub's video comes from, and which tab it shows. It reports on
+    the hub's loop, and never once stopped, through the callbacks it was made
+    with: each encoding's ``video`` message before its first unit, each unit
+    as the wire carries it (``protocol.VIDEO_HEADER`` and the unit) with
+    whether it is a keyframe, and once, a failure that ends the video."""
+
+    #: Whether each tab's page reports whether it shows, and its size, from a
+    #: world of the hub's (``_Hub._arm``).
+    reports_pages: bool
+
+    def start(self) -> None: ...
+
+    def stop(self) -> None: ...
+
+    def want_key(self) -> None: ...
+
+    def front(self, tabs: dict[str, Tab]) -> Tab | None:
+        """The tab shown among *tabs*."""
+
+    async def locate(self, cdp: Cdp | None, tab: Tab) -> object | None:
+        """Where *tab*, shown, can be encoded from, or None while it cannot."""
+
+    def encode(self, place: object) -> None:
+        """Encode the tab shown, from *place*."""
+
+    def point(self, viewer: object, method: str, params: dict) -> bool:
+        """Whether the source took *viewer*'s input itself."""
+
+    def left(self, viewer: object) -> None: ...
+
+
 @dataclass
 class _Hub:
     """One per bridge: the DevTools connection, the tabs it follows, and the
-    encoder, which runs while anyone watches and is shared by all of them."""
+    source of the video, which runs while anyone watches and is shared by all
+    of them."""
 
     launched: Launch
     cdp: Cdp | None = None
+    source: Source = field(init=False)
     viewers: set[_Viewer] = field(default_factory=set)
-    tabs: dict[str, _Tab] = field(default_factory=dict)
+    tabs: dict[str, Tab] = field(default_factory=dict)
     sessions: dict[str, str] = field(default_factory=dict)
     shown: str | None = None
-    region: Region | None = None
-    encoder: Encoder | None = None
-    # The current encoding's ``video`` message, once its first keyframe names its codec.
+    # The current encoding's ``video`` message, which the source sends before its first unit.
     announced: dict | None = None
     # The last ``tabs`` message every viewer was told; one joining is told it anew.
     said: dict | None = None
@@ -209,17 +256,17 @@ class _Hub:
     last_key_ask: float = 0.0
     # A keyframe asked for inside ``_KEY_AGAIN_S`` of the last, due once it passes.
     key_due: asyncio.TimerHandle | None = None
-    # Since when no tab has had a place on the screen: none shown, or the
+    # Since when no tab has had a place to be encoded from: none shown, or the
     # shown one not placed.
     unplaced_since: float | None = None
-    mouse: xinput.Mouse = field(init=False)
-    # The viewer whose press holds the screen's button down, and how many
-    # presses the screen has taken.
-    presser: _Viewer | None = None
-    presses: int = 0
 
     def __post_init__(self) -> None:
-        self.mouse = xinput.Mouse(self.launched.display)
+        if self.launched.attach:
+            self.source = DesktopFeed(
+                self.launched.attach, self.launched.stream.video_kbps, self._format, self._unit, self._failed, self._reshow
+            )
+        else:
+            self.source = ScreenSource(self.launched, self._format, self._unit, self._failed)
 
     @classmethod
     async def joined(cls, viewer: _Viewer, launched: Launch) -> _Hub | None:
@@ -233,7 +280,7 @@ class _Hub:
                 # A launch read before the browser the hub follows was started
                 # is not a reason to stop it for those watching that one.
                 now = await asyncio.to_thread(launch.current)
-                if now is None or (now.display, now.stream) != (launched.display, launched.stream):
+                if now is None or _browser_of(now) != _browser_of(launched):
                     return None
             if not live or not hub._reads(launched):
                 if hub is not None:
@@ -249,8 +296,8 @@ class _Hub:
 
     def _reads(self, launched: Launch) -> bool:
         """Whether this hub reads *launched*'s browser as it would itself:
-        the same screen, drawn at the same scale and bitrate."""
-        return (self.launched.display, self.launched.stream) == (launched.display, launched.stream)
+        the same screen or app, drawn at the same scale and bitrate."""
+        return _browser_of(self.launched) == _browser_of(launched)
 
     async def _start(self) -> bool:
         address = await asyncio.to_thread(lambda: tabs.devtools_address(care.look()))
@@ -266,7 +313,8 @@ class _Hub:
             self.looked = True
         except (CdpError, OSError, asyncio.TimeoutError):
             return False
-        self._spawn(self._follow_window())
+        self.source.start()
+        self._spawn(self._follow())
         self._spawn(self._end_with_browser())
         self._spawn(self._beat())
         return True
@@ -277,9 +325,7 @@ class _Hub:
         global _hub
         if _hub is self:
             _hub = None
-        if self.encoder is not None:
-            self.encoder.stop()
-            self.encoder = None
+        self.source.stop()
 
     async def stop(self) -> None:
         self.retire()
@@ -293,19 +339,14 @@ class _Hub:
         for viewer in list(self.viewers):
             viewer.close()
         self.viewers.clear()
-        self.mouse.close()
         if self.cdp is not None:
             await self.cdp.close()
 
     def left(self, viewer: _Viewer) -> None:
         self.viewers.discard(viewer)
-        if viewer is self.presser:
-            # A button it held down stays down on the screen, dragging
-            # whatever the pointer crosses next.
-            self.presser = None
-            self.mouse.let_go()
+        self.source.left(viewer)
         if not self.viewers:
-            # Nothing is read off the screen while no one watches.
+            # Nothing is encoded while no one watches.
             self.retire()
             self._spawn(self.stop())
 
@@ -326,36 +367,11 @@ class _Hub:
             self._ask_key()
             return
         dispatched = _input(kind, message)
-        if dispatched is None:
-            return
-        if self._pointed(*dispatched):
-            event = dispatched[1]["type"]
-            if event != "mouseMoved":
-                # Another's move while the button is down leaves it the presser's.
-                self.presser = viewer if self.mouse.pressing else None
-            if event == "mousePressed":
-                self.presses += 1
+        if dispatched is None or self.source.point(viewer, *dispatched):
             return
         tab = self.tabs.get(self.shown or "")
         if self.cdp is not None and tab is not None and tab.session is not None:
             self.cdp.send(*dispatched, session=tab.session)
-
-    def _pointed(self, method: str, params: dict) -> bool:
-        """Whether the screen's pointer took a viewer's mouse move or click,
-        on the page's area of the screen. The rest goes over DevTools: the
-        wheel, whose small steps X would round to whole notches, and anything
-        while the pointer cannot be had."""
-        event = params.get("type")
-        if method != "Input.dispatchMouseEvent" or event not in _POINTER_EVENTS or self.region is None:
-            return False
-        if event != "mouseMoved" and params["button"] != "left":
-            # Chrome's own menu and the paste of a middle click are not the
-            # page's: those buttons reach the page alone, over DevTools.
-            return False
-        x, y = self.region.to_screen(params["x"], params["y"])
-        if event == "mouseMoved":
-            return self.mouse.act(x, y)
-        return self.mouse.act(x, y, "left", event == "mousePressed", params["modifiers"])
 
     # -- tabs -----------------------------------------------------------------
 
@@ -366,6 +382,9 @@ class _Hub:
                 self._spawn(self._attach(tab))
                 if tab.opening:
                     self._spawn(self._give_up_opening(tab))
+                if self._front() is tab:
+                    # Shown before DevTools told of it, as the app may name it.
+                    self._reshow()
         elif method == "Target.targetDestroyed":
             if self.tabs.pop(str(params.get("targetId")), None) is not None:
                 self._reshow()
@@ -387,14 +406,17 @@ class _Hub:
             navigated = params.get("frame")
             if isinstance(navigated, dict) and not navigated.get("parentId") and isinstance(navigated.get("id"), str):
                 # A new document, whose world is a new one too.
-                self._spawn(self._arm(session, navigated["id"]))
+                if self.source.reports_pages:
+                    self._spawn(self._arm(session, navigated["id"]))
+                elif (tab := self.tabs.get(self.sessions[session])) is not None:
+                    self._stop_opening(tab)
 
-    def _opened(self, info: object) -> _Tab | None:
+    def _opened(self, info: object) -> Tab | None:
         target = page_id(info)
         if target is None or target in self.tabs:
             return None
         self.order += 1
-        tab = _Tab(target, str(info.get("url") or ""), str(info.get("title") or ""), order=self.order, opening=self.looked)  # type: ignore[union-attr]
+        tab = Tab(target, str(info.get("url") or ""), str(info.get("title") or ""), order=self.order, opening=self.looked)  # type: ignore[union-attr]
         self.tabs[target] = tab
         return tab
 
@@ -412,8 +434,10 @@ class _Hub:
         # Every tab's title is in the list, a tab out of sight's too.
         self._say_tabs()
 
-    async def _attach(self, tab: _Tab) -> None:
-        """Hear *tab* show, hide and change size, from a world its page cannot reach."""
+    async def _attach(self, tab: Tab) -> None:
+        """Follow *tab*'s documents and loads, and where the source places
+        tabs by their pages, hear it show, hide and change size, from a world
+        its page cannot reach."""
         if self.cdp is None:
             return
         try:
@@ -423,6 +447,10 @@ class _Hub:
             self.sessions[session] = tab.target
             # For each new document's main frame, where the world is armed again.
             await self.cdp.call("Page.enable", None, session, _CALL_S)
+            if not self.source.reports_pages:
+                # Page.enable answers once the tab's page has committed.
+                self._stop_opening(tab)
+                return
             tree = await self.cdp.call("Page.getFrameTree", None, session, _CALL_S)
             await self._arm(session, str(tree["frameTree"]["frame"]["id"]))
         except (CdpError, KeyError, TypeError, OSError) as e:
@@ -466,28 +494,20 @@ class _Hub:
         tab.opening = False
         self._reshow()
 
-    async def _give_up_opening(self, tab: _Tab) -> None:
+    async def _give_up_opening(self, tab: Tab) -> None:
         """A tab whose page never commits (a link to a download, or to a
         page that sends nothing) is opening no longer once it has had as long
         as a far site takes, so it is neither shown nor spinning for good."""
         await asyncio.sleep(_OPENING_MAX_S)
         self._stop_opening(tab)
 
-    def _stop_opening(self, tab: _Tab) -> None:
+    def _stop_opening(self, tab: Tab) -> None:
         if tab.opening:
             tab.opening = False
             self._reshow()
 
-    def _front(self) -> _Tab | None:
-        visible = [tab for tab in self.tabs.values() if tab.visible and tab.page]
-        if visible:
-            return max(visible, key=lambda tab: tab.order)
-        # Chrome hides the tab it showed the moment it shows another, which a
-        # link opening a tab does before the new one can report: that one is
-        # shown, or the view would hold the last picture, named for no page,
-        # until a far site answers.
-        opening = [tab for tab in self.tabs.values() if tab.opening]
-        return max(opening, key=lambda tab: tab.order, default=None)
+    def _front(self) -> Tab | None:
+        return self.source.front(self.tabs)
 
     def _reshow(self) -> None:
         front = self._front()
@@ -523,20 +543,11 @@ class _Hub:
             "closedForRoom": tabs.closed_for_room(),
         }
 
-    # -- the screen -----------------------------------------------------------
+    # -- placing the tab shown --------------------------------------------------
 
-    async def _follow_window(self) -> None:
+    async def _follow(self) -> None:
         while True:
-            await asyncio.sleep(_WINDOW_POLL_S)
-            # A hand-back lets go of the screen's button itself (``machine``),
-            # but a lease that lapses, its viewer gone, lets go of nothing.
-            presses = self.presses
-            if self.mouse.pressing and not await asyncio.to_thread(hold.held) and self.presses == presses:
-                # Only the press the check saw: one made during it is a
-                # holder's, who took the page meanwhile.
-                self.mouse.let_go()
-            # Tabs closed for room are counted once closed, which may be
-            # after the hub heard them go.
+            await asyncio.sleep(_POLL_S)
             self._say_tabs()
             await self._place()
 
@@ -553,28 +564,28 @@ class _Hub:
         await self.stop()
 
     async def _place(self) -> None:
-        """Encode the shown tab's area of the screen, from where its window is now."""
+        """Encode the shown tab from where it is now."""
         async with self.placing:
             await self._place_now()
 
     async def _place_now(self) -> None:
-        front = self.tabs.get(self.shown or "")
-        reports = front.reports if front else None
-        region = await self._region(front) if front else None
-        if self.tabs.get(self.shown or "") is not front or (front is not None and front.reports != reports):
-            # Another tab was shown, or this one's page reported, while its
-            # window was asked for: the place that queued reads it anew, and
-            # this region, its toolbar read off a window of another layout,
-            # would put the pointer's clicks off the page shown.
+        tab = self.tabs.get(self.shown or "")
+        reports = tab.reports if tab else None
+        place = await self.source.locate(self.cdp, tab) if tab else None
+        if self.tabs.get(self.shown or "") is not tab or (tab is not None and tab.reports != reports):
+            # Another tab was shown, or this one's page reported, while it
+            # was located: the place that queued locates it anew, and this
+            # one, read off a window of another layout, would put the
+            # pointer's clicks off the page shown.
             return
         if not self.viewers:
             return
-        if region is None:
+        if place is None:
             # No tab shown, as when the only one hides or a new one's page
             # never reports, or the shown one not placed for now: what is
             # encoded stays as it was, unless it stays so long enough to say
-            # nothing will be whole on the screen, which video would cut off
-            # or leave on a picture gone stale. A hub's first place counts
+            # nothing will be whole in the video, which would cut it off or
+            # leave it on a picture gone stale. A hub's first place counts
             # too, or its viewers would wait on no picture.
             now = time.monotonic()
             if self.unplaced_since is None:
@@ -583,83 +594,22 @@ class _Hub:
                 self._refuse_all()
             return
         self.unplaced_since = None
-        if region == self.region:
-            return
-        self.region = region
-        if self.encoder is not None:
-            self.encoder.stop()
-            self.encoder = None
-        self.announced = None
-        loop = asyncio.get_running_loop()
-        # The callbacks name their encoder, so a unit one stopped still sends
-        # is dropped, even once a later encoder reads the same region.
-        encoder = Encoder(
-            self.launched.display,
-            region,
-            self._fps(),
-            self.launched.stream.video_kbps,
-            lambda key, at, data: loop.call_soon_threadsafe(self._encoded, encoder, key, at, data),
-            lambda: loop.call_soon_threadsafe(self._encoder_failed, encoder),
-        )
-        self.encoder = encoder
-        for viewer in self.viewers:
-            viewer.needs_key = True
-        encoder.start()
-
-    async def _region(self, tab: _Tab) -> Region | None:
-        """Where *tab*'s page is on the screen, or None while that cannot be
-        told: its window not filled by the page, or past the screen's edge."""
-        # A tab still opening draws in the window the shown tab did, at its size.
-        page = tab.page or (self.region.page if tab.opening and self.region else None)
-        if self.cdp is None or page is None:
-            return None
-        try:
-            window = await self.cdp.call("Browser.getWindowForTarget", {"targetId": tab.target}, timeout=_CALL_S)
-            bounds = window["bounds"]
-            left, top = int(bounds["left"]), int(bounds["top"])
-            window_width, window_height = int(bounds["width"]), int(bounds["height"])
-        except (CdpError, KeyError, TypeError, ValueError):
-            return None
-        page_width, page_height = page
-        # The page fills the window below Chrome's toolbar, edge to edge: a
-        # window it does not fill is one resizing, or a page the agent sized
-        # apart from it, and video read from where it would be shows neither.
-        if window_width != page_width or not 0 <= window_height - page_height <= _TOOLBAR_MAX:
-            return None
-        on = screen.current()
-        if on is None or on.display != self.launched.display:
-            # A larger screen started for another launch: this browser's own
-            # stays up, and its size is not this one's.
-            return None
-        scale = self.launched.stream.scale
-        x, y = left * scale, (top + window_height - page_height) * scale
-        # Whole pixels pairs, as 4:2:0 video is drawn.
-        width, height = (page_width * scale) & ~1, (page_height * scale) & ~1
-        if x < 0 or y < 0 or width < 2 or height < 2 or x + width > on.width or y + height > on.height:
-            return None
-        return Region(x, y, width, height, page)
-
-    def _fps(self) -> int:
-        # Each frame that changed is drawn and encoded by the CPU the agent works on.
-        return 60 if quality.cpus() >= RETINA_BY_DEFAULT else 30
+        self.source.encode(place)
 
     # -- frames ---------------------------------------------------------------
 
-    def _encoded(self, encoder: Encoder, key: bool, at_us: int, data: bytes) -> None:
-        region = self.region
-        if encoder is not self.encoder or region is None:
+    def _format(self, message: dict) -> None:
+        """A new encoding: each viewer starts again from its first keyframe,
+        which comes next."""
+        self.announced = message
+        self._tell(message)
+        for viewer in self.viewers:
+            viewer.needs_key = True
+
+    def _unit(self, key: bool, payload: bytes) -> None:
+        if self.announced is None:
             return
-        if key and self.announced is None:
-            self.announced = {
-                "type": "video",
-                "codec": codec(data),
-                "width": region.width,
-                "height": region.height,
-                "pageWidth": region.page[0],
-                "pageHeight": region.page[1],
-            }
-            self._tell(self.announced)
-        unit = frame(BINARY, VIDEO_HEADER.pack(VIDEO_KEY if key else 0, at_us) + data, mask=False)
+        unit = frame(BINARY, payload, mask=False)
         for viewer in self.viewers:
             if viewer.backlogged():
                 viewer.needs_key = True
@@ -674,10 +624,9 @@ class _Hub:
             viewer.needs_key = False
             viewer.writer.write(unit)
 
-    def _encoder_failed(self, encoder: Encoder) -> None:
-        if encoder is self.encoder:
-            _log.warning("video: the encoder stopped")
-            self._refuse_all()
+    def _failed(self) -> None:
+        _log.warning("video: the source stopped")
+        self._refuse_all()
 
     def _refuse_all(self) -> None:
         """Send every viewer to the engine's stream, and stop."""
@@ -700,10 +649,10 @@ class _Hub:
             self._ask_key()
 
     def _ask_key(self) -> None:
-        """A keyframe from the encoder, at most one each ``_KEY_AGAIN_S``: one
+        """A keyframe from the source, at most one each ``_KEY_AGAIN_S``: one
         asked for sooner comes when that has passed, not never, since a page
         at rest sends no frame that would ask again."""
-        if self.encoder is None or self.key_due is not None:
+        if self.key_due is not None:
             return
         wait = self.last_key_ask + _KEY_AGAIN_S - time.monotonic()
         if wait > 0:
@@ -713,9 +662,8 @@ class _Hub:
 
     def _send_key_ask(self) -> None:
         self.key_due = None
-        if self.encoder is not None:
-            self.last_key_ask = time.monotonic()
-            self.encoder.want_key()
+        self.last_key_ask = time.monotonic()
+        self.source.want_key()
 
     # -- viewers --------------------------------------------------------------
 
@@ -734,6 +682,12 @@ class _Hub:
         task = asyncio.get_running_loop().create_task(work)
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
+
+
+def _browser_of(launched: Launch) -> tuple:
+    """What a hub reads a browser by: its screen or the app's gate, and how
+    sharply it is drawn."""
+    return (launched.display, launched.attach, launched.stream)
 
 
 def _input(kind: object, message: dict) -> tuple[str, dict] | None:

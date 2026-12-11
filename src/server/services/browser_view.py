@@ -13,7 +13,7 @@ import enum
 import json
 import logging
 import shlex
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit, urlunsplit
@@ -23,7 +23,9 @@ from harness.core.sandbox.browser_runtime.protocol import (
     HoldAction,
     InstallRefusal,
     NavigateAction,
+    NavigateArgument,
     NavigateRefusal,
+    XvfbInstaller,
 )
 from harness.core.sandbox.runtime import RuntimeState
 from src.server.services import data_token_sweep, toolset
@@ -35,6 +37,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "NOT_RUNNING",
     "BrowserView",
+    "Navigation",
     "ViewState",
     "ask_running",
     "ask_runtime",
@@ -101,7 +104,9 @@ class BrowserView:
     ``native`` is a browser the desktop app on that machine hosts, which the
     app shows its owner in place of the stream, also for its owner only.
     ``video_url`` is the same page as H.264 video, on the same link, where the
-    machine can send it so (``protocol.VIDEO_SUFFIX``)."""
+    machine can send it so (``protocol.VIDEO_SUFFIX``). ``no_xvfb`` is a Linux
+    machine of the person's own without Xvfb, whose browser runs headless until
+    they install it, by what would: for its owner only, who can."""
 
     state: ViewState
     url: str | None = None
@@ -109,6 +114,7 @@ class BrowserView:
     local_url: str | None = None
     native: bool = False
     video_url: str | None = None
+    no_xvfb: XvfbInstaller | None = None
 
 
 async def browser_view(
@@ -165,8 +171,10 @@ async def browser_view(
         )
     if status.low_memory:
         return BrowserView("low_memory")
+    owner_on_own_machine = sandbox.installs_browser and viewer_id is None
+    no_xvfb = status.no_xvfb if owner_on_own_machine else None
     if not status.running or status.token is None:
-        return BrowserView("idle")
+        return BrowserView("idle", no_xvfb=no_xvfb)
     # Only a machine that sets its browser up itself picks its ports. A cloud
     # image's are fixed, and a port its agent reports otherwise is not one a
     # preview link, which members may hold, should open.
@@ -179,7 +187,6 @@ async def browser_view(
         if not await _stopped(sandbox):
             raise
         return BrowserView("stopped")
-    owner_on_own_machine = sandbox.installs_browser and viewer_id is None
     local = _local_url(port, status.token) if owner_on_own_machine else None
     return BrowserView(
         "running",
@@ -188,6 +195,7 @@ async def browser_view(
         local,
         native=owner_on_own_machine and status.host == "desktop",
         video_url=_video_url(url) if status.video else None,
+        no_xvfb=no_xvfb,
     )
 
 
@@ -345,37 +353,60 @@ async def browser_fit(
     return None
 
 
+@dataclass(frozen=True)
+class Navigation:
+    """What a person's navigation did: ``done``, with ``tab`` the tab a
+    ``new_tab`` opened, or why nothing was done."""
+
+    done: bool
+    reason: NavigateRefusal | None = None
+    tab: str | None = None
+
+
+def _named_tab(tab: str) -> str | None:
+    return tab if protocol.valid_tab(tab) else None
+
+
+#: How the server reads what each kind of argument names, and what a reading
+#: that fails answers.
+_ARGUMENT_READS: dict[NavigateArgument, tuple[Callable[[str], str | None], NavigateRefusal]] = {
+    "address": (protocol.typed_address, "bad_address"),
+    "tab": (_named_tab, "failed"),
+}
+
+
 async def browser_navigate(
     sandbox: Any,
     *,
     holder: str,
     action: NavigateAction,
-    address: str | None,
-    tab: str | None = None,
-) -> NavigateRefusal | None:
-    """Take the page where *holder*, who holds it, asked; why nothing was done,
-    or None once it was."""
-    if action == "open":
-        typed = protocol.typed_address(address or "")
-        if typed is None:
-            return "bad_address"
-        named = [typed]
-    elif action in protocol.TAB_ACTIONS:
-        if not protocol.valid_tab(tab):
-            return "failed"
-        named = [tab]
+    argument: str | None = None,
+) -> Navigation:
+    """Take the page where *holder*, who holds it, asked, with *argument*
+    what the action names (``protocol.NAVIGATE_ARGUMENT``)."""
+    takes = protocol.NAVIGATE_ARGUMENT[action]
+    if takes is None:
+        if argument is not None:
+            return Navigation(False, "failed")
+        named: tuple[str, ...] = ()
     else:
-        named = []
-    command = ("navigate", holder, action, *named)
+        read, refusal = _ARGUMENT_READS[takes]
+        value = read(argument or "")
+        if value is None:
+            return Navigation(False, refusal)
+        named = (value,)
     try:
-        answer = await _ask(sandbox, *command, timeout=_NAVIGATE_TIMEOUT_S)
+        answer = await _ask(sandbox, "navigate", holder, action, *named, timeout=_NAVIGATE_TIMEOUT_S)
     except Exception as e:
         logger.debug("Browser navigation did not answer: %s", type(e).__name__)
-        return "failed"
-    if isinstance(answer, dict) and answer.get("done") is True:
-        return None
-    reason = answer.get("reason") if isinstance(answer, dict) else None
-    return reason if reason in protocol.NAVIGATE_REFUSALS else "failed"
+        return Navigation(False, "failed")
+    if not isinstance(answer, dict):
+        return Navigation(False, "failed")
+    if answer.get("done") is True:
+        tab = answer.get("tab")
+        return Navigation(True, tab=tab if action == "new_tab" and protocol.valid_tab(tab) else None)
+    reason = answer.get("reason")
+    return Navigation(False, reason if reason in protocol.NAVIGATE_REFUSALS else "failed")
 
 
 async def ask_runtime(runtime: Any, internal_src: str, *command: str, timeout: float) -> object:

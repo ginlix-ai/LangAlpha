@@ -9,13 +9,10 @@ connection with a flat session per tab.
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
-import os
 from collections.abc import Callable
-from urllib.parse import urlsplit
 
-from .websocket import TEXT, Closed, accept_key, frame, read_message
+from .websocket import TEXT, Closed, Refused, dial, frame, read_message
 
 #: Chrome's own messages run to a few MB (a large page's target info, a
 #: screenshot some other client asked for); nothing larger is read.
@@ -45,27 +42,12 @@ class Cdp:
 
     @classmethod
     async def connect(cls, url: str, on_event: Event) -> Cdp:
-        address = urlsplit(url)
-        if address.scheme != "ws" or address.hostname not in ("127.0.0.1", "localhost", "::1") or not address.port:
-            raise CdpError("not a local DevTools address")
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(address.hostname, address.port, limit=1 << 20), _HANDSHAKE_S
-        )
-        key = base64.b64encode(os.urandom(16))
-        # No Origin: Chrome refuses one it was not told to allow.
-        writer.write(
-            f"GET {address.path or '/'} HTTP/1.1\r\nHost: {address.hostname}:{address.port}\r\n"
-            f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key.decode()}\r\n"
-            "Sec-WebSocket-Version: 13\r\n\r\n".encode()
-        )
         try:
-            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), _HANDSHAKE_S)
-        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError) as e:
-            writer.close()
+            reader, writer = await dial(url, _HANDSHAKE_S)
+        except Refused as e:
+            raise CdpError(str(e)) from e
+        except asyncio.TimeoutError as e:
             raise CdpError("DevTools did not answer") from e
-        if b" 101 " not in head.split(b"\r\n", 1)[0] + b" " or accept_key(key) not in head:
-            writer.close()
-            raise CdpError("DevTools refused the connection")
         return cls(reader, writer, on_event)
 
     def send(self, method: str, params: dict | None = None, session: str | None = None) -> asyncio.Future:

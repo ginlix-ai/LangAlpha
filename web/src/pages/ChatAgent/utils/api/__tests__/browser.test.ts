@@ -94,6 +94,13 @@ describe('the browser routes', () => {
     expect(mockPost.mock.lastCall![2].timeout).toBeGreaterThan(0);
   });
 
+  it('names the tab a new tab opened, where the computer says', async () => {
+    mockPost.mockResolvedValue({ data: { done: true, tab: 'T1' } });
+    await expect(navigateBrowser('ws1', 'h1', { action: 'new_tab' })).resolves.toEqual({ tab: 'T1' });
+    mockPost.mockResolvedValue({ data: { done: true, tab: null } });
+    await expect(navigateBrowser('ws1', 'h1', { action: 'new_tab' })).resolves.toBeNull();
+  });
+
   it('reads why a navigation did nothing, and leaves a failed request to the caller', async () => {
     mockPost.mockResolvedValue({ data: { done: false, reason: 'bad_address' } });
     await expect(navigateBrowser('ws1', 'h1', { action: 'open', url: 'x' })).resolves.toBe('bad_address');

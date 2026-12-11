@@ -50,6 +50,37 @@
   border: none;
 }
 
+/* A command the person runs on their machine, copied whole on a click, so a
+   narrow panel cuts it short rather than its buttons. */
+.browser-viewer-strip-command {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  color: var(--color-text-primary);
+  user-select: all;
+}
+
+.browser-viewer-strip-command + .browser-viewer-strip-action {
+  margin-left: 0;
+}
+
+.browser-viewer-strip-close {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 2px;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.browser-viewer-strip-close:hover {
+  color: var(--color-text-primary);
+}
+
 .browser-viewer-strip-keys {
   flex-shrink: 0;
   margin-left: auto;

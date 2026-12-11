@@ -42,10 +42,10 @@ function reach(barrier, op, what, ms = 2000) {
 const quiet = { log() {}, warn() {} }
 
 /** The tabs on a session of their own, and the person's view of them. */
-function browser({ describePage } = {}) {
+function browser({ describePage, platform } = {}) {
   const profile = createProfile({ log: quiet })
   const host = createHost({ profile, describePage, log: quiet })
-  const view = createView({ host, log: quiet })
+  const view = createView({ host, log: quiet, platform })
   return { profile, host, view }
 }
 
@@ -564,7 +564,7 @@ describe('the tabs', () => {
     assert.equal(prefs.preload, undefined)
     assert.equal(isBrowserSession(prefs.session), true)
     assert.ok(!String(prefs.session.partition).startsWith('persist:'), 'sign-ins were kept before the choice said so')
-    assert.deepEqual(host.tabs(), [{ id, url: 'https://a.example/', title: '', active: true }])
+    assert.deepEqual(host.tabs(), [{ id, url: 'https://a.example/', title: '', active: true, loading: false }])
   })
 
   test('take a popup as a new tab, and close it as one', async () => {
@@ -596,6 +596,7 @@ describe('the tabs', () => {
     assert.equal(linked.getURL(), 'https://d.example/', 'a link opened in a new tab stayed blank')
     assert.equal(linked.session, openerView.webContents.session, "a link opened in a new tab left the tabs' session")
     assert.equal(host.tabs().find((t) => t.active).id, guest.devtoolsId, 'a link opened behind took the front')
+    assert.equal(host.tab(behind.devtoolsId).openerId, opener, 'a tab a link opened does not name its opener')
 
     guest.close()
     assert.deepEqual(destroyed, [guest.devtoolsId])
@@ -616,7 +617,7 @@ describe('the tabs', () => {
     await tick()
     assert.deepEqual(pages, [{
       url: 'https://example.com/', title: null, canGoBack: false, canGoForward: false,
-      tabs: [{ id, url: 'https://example.com/', title: '', active: true }], extra: 20,
+      tabs: [{ id, url: 'https://example.com/', title: '', active: true, loading: false }], closedForRoom: 0, extra: 20,
     }])
     assert.deepEqual(changed, [id])
     const wc = viewOf(id).webContents
@@ -799,7 +800,7 @@ describe('the tab as the person sees it', () => {
     const { host, view } = browser()
     const id = await host.createTab()
     let handed = 0
-    view.on('hand-back', () => { handed += 1 })
+    view.on('key', (key) => { if (key === 'hand-back') handed += 1 })
     const shiftEsc = { type: 'keyDown', key: 'Escape', shift: true }
     let prevented = false
     viewOf(id).webContents.emit('before-input-event', { preventDefault() { prevented = true } }, shiftEsc)
@@ -816,6 +817,38 @@ describe('the tab as the person sees it', () => {
     assert.equal(handed, 1, "the agent's Shift+Esc handed the page back")
     assert.equal(prevented, false, "the agent's Shift+Esc never reached the page")
   })
+
+  test('opens a tab on Cmd+T in the shown tab, Ctrl+T off a Mac', async () => {
+    for (const [platform, keys, other] of [
+      ['darwin', { meta: true }, { control: true }],
+      ['win32', { control: true }, { meta: true }],
+    ]) {
+      const { host, view } = browser({ platform })
+      const id = await host.createTab()
+      const wc = viewOf(id).webContents
+      let opened = 0
+      view.on('key', (key) => { if (key === 'new-tab') opened += 1 })
+      const newTab = { type: 'keyDown', key: 't', ...keys }
+      assert.equal(input(wc, 'before-input-event', newTab), false, 'a parked tab kept the key')
+      assert.equal(opened, 0, 'a parked tab opened one')
+      view.show(appWindow(), { x: 0, y: 0, width: 100, height: 100 })
+      assert.equal(input(wc, 'before-input-event', newTab), true, 'the page heard the keys too')
+      assert.equal(opened, 1)
+      // On a layout with no Latin letters, the key where T sits.
+      assert.equal(input(wc, 'before-input-event', { ...newTab, key: 'е', code: 'KeyT' }), true)
+      opened -= 1
+      // Another platform's key, a shifted one, its release, its repeat, or the
+      // Latin letter of another layout on that key is the page's.
+      for (const fields of [{ type: 'keyDown', key: 't', ...other }, { ...newTab, shift: true }, { ...newTab, type: 'keyUp' }, { ...newTab, isAutoRepeat: true }, { ...newTab, key: 'y', code: 'KeyT' }]) {
+        assert.equal(input(wc, 'before-input-event', fields), false)
+      }
+      // The agent's own Cmd+T is a key for the page.
+      host.agentInput(id, true, 'Input.dispatchKeyEvent')
+      assert.equal(input(wc, 'before-input-event', newTab), false, "the agent's Cmd+T never reached the page")
+      host.agentInput(id, false, 'Input.dispatchKeyEvent')
+      assert.equal(opened, 1, `${platform}: the wrong keys opened a tab`)
+    }
+  })
 })
 
 /** The shield standing over the tab in `win`, if it is up. */
@@ -831,8 +864,8 @@ function input(wc, channel, fields) {
 describe('the page a person does not hold', () => {
   const BOUNDS = { x: 0, y: 0, width: 100, height: 100 }
 
-  async function gatedPage() {
-    const { host, view } = browser()
+  async function gatedPage(options) {
+    const { host, view } = browser(options)
     const id = await host.createTab()
     const tab = viewOf(id)
     const win = appWindow()
@@ -864,6 +897,16 @@ describe('the page a person does not hold', () => {
     assert.equal(input(wc, 'before-input-event', { type: 'keyDown', key: 'a' }), true, 'the page heard a key it is not held for')
     assert.equal(heard.touches, 2)
     assert.equal(input(wc, 'before-input-event', { type: 'keyUp', key: 'a' }), false, 'a release was kept from the page')
+  })
+
+  test('opens a tab from the shield, as from the page, with no hold asked for', async () => {
+    const { view, win, heard } = await gatedPage({ platform: 'darwin' })
+    let opened = 0
+    view.on('key', (key) => { if (key === 'new-tab') opened += 1 })
+    input(shieldIn(win).webContents, 'input-event', { type: 'keyDown', key: 't', meta: true })
+    input(shieldIn(win).webContents, 'input-event', { type: 'keyDown', key: 't', control: true })
+    assert.equal(opened, 1, 'Cmd+T on the shield opened no tab, or Ctrl+T on a Mac opened one')
+    assert.equal(heard.touches, 0, 'the key asked for the hold')
   })
 
   test('takes the shield away while held, and the keyboard with it from the shield, and puts both back when let go', async () => {
@@ -903,7 +946,9 @@ describe('the page a person does not hold', () => {
   })
 
   test('while an overlay opens over the page, a click meant for it neither reaches the page nor takes it, held or not', async () => {
-    const { view, id, tab, wc, win, heard } = await gatedPage()
+    const { view, id, tab, wc, win, heard } = await gatedPage({ platform: 'darwin' })
+    let opened = 0
+    view.on('key', (key) => { if (key === 'new-tab') opened += 1 })
     let release
     viewOf(id).webContents.capturing = () => new Promise((resolve) => { release = resolve })
     const covering = view.cover(true)
@@ -923,6 +968,8 @@ describe('the page a person does not hold', () => {
     const again = view.cover(true)
     assert.ok(shieldIn(win), 'a held page took a click meant for the overlay')
     assert.equal(input(wc, 'before-input-event', { type: 'keyDown', key: 'a' }), true, 'a key meant for the overlay reached the page')
+    assert.equal(input(wc, 'before-input-event', { type: 'keyDown', key: 't', meta: true }), true, 'Cmd+T meant for the overlay reached the page')
+    assert.equal(opened, 0, 'Cmd+T opened a tab under the overlay')
     assert.equal(heard.touches, 0)
     // The overlay closed before its still came: the page is live again, the shield gone.
     await view.cover(false)

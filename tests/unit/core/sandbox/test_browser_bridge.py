@@ -8,6 +8,7 @@ import dataclasses
 import fcntl
 import io
 import ipaddress
+import itertools
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import get_args
 
 import pytest
 
@@ -27,6 +29,7 @@ from harness.core.sandbox.browser_runtime import (
     choices,
     daemon,
     desktop_host,
+    devtools,
     fit,
     gate,
     hold,
@@ -773,6 +776,8 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setattr(care, "_GONE_S", 0)
     # No process of the host's: the gate ends a browserless daemon it finds.
     _read_proc(monkeypatch, tmp_path / "no-proc")
+    # No video wheel to fetch for this Python, wherever the tests run.
+    monkeypatch.setattr(install, "video_wheel", lambda: None)
     return directory
 
 
@@ -1956,10 +1961,50 @@ def test_a_bridge_records_its_video_before_its_token(state, monkeypatch):
 
     monkeypatch.setattr(relay, "write_state", recording)
     monkeypatch.setattr(relay.tabs, "start", listening)
+    monkeypatch.setattr(video, "encoder_installed", lambda: True)
     with pytest.raises(_Listening):
         relay.serve()
     assert written == [relay._VIDEO_FILE, protocol.TOKEN_FILE]
     assert relay.serves_video((state / protocol.TOKEN_FILE).read_text())
+
+
+def test_a_bridge_on_a_mac_with_the_desktop_app_serves_video_without_pyav(state, monkeypatch):
+    """The app encodes the tabs it hosts itself, so a Mac's helper, which has
+    no PyAV, still marks its bridge as one that serves video; each browser's
+    own is asked of its gate (``video.available``)."""
+    monkeypatch.setattr(relay.daemon, "bind", lambda address, port, backlog: object())
+
+    class _Listening(Exception):
+        pass
+
+    def listening():
+        raise _Listening
+
+    monkeypatch.setattr(relay.tabs, "start", listening)
+    monkeypatch.setattr(video, "encoder_installed", lambda: False)
+    monkeypatch.setattr(relay.host, "current", lambda: SimpleNamespace(bridge_address="127.0.0.1", bridge_port=1, desktop_app="/Applications/LangAlpha.app"))
+    with pytest.raises(_Listening):
+        relay.serve()
+    assert relay.serves_video((state / protocol.TOKEN_FILE).read_text()) is True
+
+
+def test_a_bridge_whose_python_has_no_pyav_serves_no_video_until_it_ends(state, monkeypatch):
+    """A machine of the person's own gets PyAV after its bridge may have
+    started, whose own path never takes it: a status read in a newer process
+    would find it and offer video that bridge refuses."""
+    monkeypatch.setattr(relay.daemon, "bind", lambda address, port, backlog: object())
+
+    class _Listening(Exception):
+        pass
+
+    def listening():
+        raise _Listening
+
+    monkeypatch.setattr(relay.tabs, "start", listening)
+    monkeypatch.setattr(video, "encoder_installed", lambda: False)
+    with pytest.raises(_Listening):
+        relay.serve()
+    assert relay.serves_video((state / protocol.TOKEN_FILE).read_text()) is False
 
 
 def test_a_second_viewer_holds_until_both_let_go(state):
@@ -2904,7 +2949,7 @@ def test_an_engine_upgrade_ends_what_the_old_engine_runs_before_removing_it(stat
         binary.chmod(0o755)
     chrome = state / "chrome-bin"
     _use_host(monkeypatch, own=True, engine=str(old), chrome=str(chrome), executable=str(chrome))
-    monkeypatch.setattr(install, "platform_name", lambda: "linux-x64")
+    monkeypatch.setattr(protocol.toolset_runtime("converge"), "platform_name", lambda: "linux-x64")
     monkeypatch.setattr(install, "find_chrome", lambda: str(chrome))
     monkeypatch.setattr(install, "_executable", lambda found: found)
     monkeypatch.setattr(host, "record", lambda recorded: None)
@@ -2924,6 +2969,25 @@ def test_an_engine_upgrade_ends_what_the_old_engine_runs_before_removing_it(stat
     assert ended == [(True, ["in"])]
     assert navigating == ["in", "out"]
     assert sorted(path.name for path in engines.iterdir()) == [new.name]
+
+
+@pytest.mark.parametrize("current", [True, False])
+def test_an_install_fetches_the_video_s_wheel_in_the_background_until_it_is_in_place(state, monkeypatch, current):
+    """Never inside the install the person may be waiting on: the wheel is
+    tens of MB, and the browser runs without it."""
+    chrome = state / "chrome-bin"
+    monkeypatch.setattr(protocol.toolset_runtime("converge"), "platform_name", lambda: "linux-x64")
+    monkeypatch.setattr(install, "_engine", lambda release: "/opt/engine")
+    monkeypatch.setattr(install, "find_chrome", lambda: str(chrome))
+    monkeypatch.setattr(install, "_executable", lambda found: found)
+    monkeypatch.setattr(install, "_ports", lambda seen, before: (21001, 21002, 21003))
+    monkeypatch.setattr(install, "_drop_older_engines", lambda engine: None)
+    monkeypatch.setattr(host, "record", lambda recorded: None)
+    monkeypatch.setattr(install, "_video_due", lambda: not current)
+    started: list[tuple[str, ...]] = []
+    monkeypatch.setattr(daemon, "detach", lambda *argv, log=None, env=None: started.append(argv))
+    assert install._install(False)["done"] is True
+    assert started == ([] if current else [("install", "video")])
 
 
 class _Seen:
@@ -3615,19 +3679,35 @@ def test_the_engine_stays_on_a_tab_chrome_shows(monkeypatch):
     assert pick("T4") is None
 
 
-@pytest.mark.parametrize(
-    "record",
-    [_STANDARD, dataclasses.replace(_HEADED, attach="http://127.0.0.1:47001")],
-    ids=["headless", "desktop-app"],
-)
-def test_a_browser_that_paints_every_tab_or_picks_its_own_only_has_its_tabs_read(monkeypatch, record):
+def test_a_browser_that_paints_every_tab_only_has_its_tabs_read(monkeypatch):
     """Its engine stays where it is, whatever the tabs say; a headless Chrome
     says every tab is shown, so the engine's is the one the person sees."""
     ran = _engine_lists(monkeypatch, "T2", "T1", "T2")
     monkeypatch.setattr(tabs, "look", lambda address, target: (True, True))
-    assert tabs.align(record, host.current(), _DEVTOOLS, 1) == tabs.Aligned("T2")
+    assert tabs.align(_STANDARD, host.current(), _DEVTOOLS, 1) == tabs.Aligned("T2")
     assert ran == [tabs._TAB_LIST]
-    assert not tabs.shows_tabs_apart(record)
+    assert not tabs.shows_tabs_apart(_STANDARD)
+
+
+_IN_APP = Launch("", "standard", attach=_DEVTOOLS)
+
+
+def test_the_engine_follows_the_tab_the_desktop_app_shows(monkeypatch):
+    """Every tab of the app's paints, so no page can say it is the one shown;
+    the app draws only its front tab, which its gate names. An app too old to
+    show the tab the engine brings to the front names none, and the engine
+    stays where the agent put it."""
+    ran = _engine_lists(monkeypatch, "T2", "T1", "T2")
+    monkeypatch.setattr(tabs, "look", lambda address, target: pytest.fail("a page asked"))
+    front: dict[str, str | None] = {"tab": "T1"}
+    monkeypatch.setattr(desktop_host, "front_tab", lambda url: front["tab"])
+    assert tabs.shows_tabs_apart(_IN_APP)
+    assert tabs.align(_IN_APP, host.current(), _DEVTOOLS, 1) == tabs.Aligned("T1")
+    assert ran == [tabs._TAB_LIST, ("tab", "t1")]
+    ran.clear()
+    front["tab"] = None
+    assert tabs.align(_IN_APP, host.current(), _DEVTOOLS, 1) == tabs.Aligned(None)
+    assert ran == [tabs._TAB_LIST]
 
 
 @pytest.mark.parametrize("record", [_STANDARD, _HEADED], ids=["headless", "headed"])
@@ -3716,7 +3796,7 @@ def test_tabs_past_the_limit_close_the_ones_the_person_saw_least_lately(state, m
 
 
 def test_a_tab_with_no_opener_open_goes_back_as_usual(monkeypatch):
-    monkeypatch.setattr(tabs, "DevTools", lambda *a: pytest.fail("history read"))
+    monkeypatch.setattr(tabs, "in_page", lambda *a, **kw: pytest.fail("history read"))
     open_pages = {"R": {"targetId": "R", "openerId": "B"}}
     assert tabs.opener_to_return_to(_DEVTOOLS, "R", open_pages) is None
     assert tabs.opener_to_return_to(_DEVTOOLS, "R", {"R": {"targetId": "R"}}) is None
@@ -3749,8 +3829,13 @@ def chrome_tabs(engine_runs, monkeypatch):
             chrome["shown"] = next(t for t in open_pages if t != target)
         return True
 
+    def go(address, target, action, url, timeout):
+        asked.append(("go", target, action, url))
+        return True
+
     monkeypatch.setattr(tabs, "show", show)
     monkeypatch.setattr(tabs, "close", close)
+    monkeypatch.setattr(tabs, "go", go)
     monkeypatch.setattr(
         tabs, "align", lambda record, h, address, timeout, wanted=None: asked.append(("align", address)) or tabs.Aligned(wanted or chrome["shown"])
     )
@@ -3801,17 +3886,193 @@ def test_back_reads_the_tab_shown_from_chrome_and_the_engine_where_chrome_shows_
     monkeypatch.setattr(tabs, "pages", lambda address: {"B": {}, "R": {"openerId": "B"}})
     monkeypatch.setattr(tabs, "opener_to_return_to", lambda address, target, pages: "B" if target == "R" else None)
     monkeypatch.setattr(tabs, "look", lambda address, target: (True, False))
-    assert tabs.way_back(_DEVTOOLS, "R") == tabs.WayBack("R", "B")
-    assert tabs.way_back(_DEVTOOLS, "B") is None
-    assert tabs.way_back(_DEVTOOLS, None) is None
+    assert tabs.way_back(_STANDARD, _DEVTOOLS, "R") == tabs.WayBack("R", "B")
+    assert tabs.way_back(_STANDARD, _DEVTOOLS, "B") is None
+    assert tabs.way_back(_STANDARD, _DEVTOOLS, None) is None
     monkeypatch.setattr(tabs, "look", lambda address, target: (target == "R", target == "R"))
-    assert tabs.way_back(_DEVTOOLS, None) == tabs.WayBack("R", "B")
+    assert tabs.way_back(_STANDARD, _DEVTOOLS, None) == tabs.WayBack("R", "B")
+    # The desktop app names the tab it shows, which the engine may not list yet.
+    monkeypatch.setattr(desktop_host, "front_tab", lambda url: "R")
+    assert tabs.way_back(_IN_APP, _DEVTOOLS, None) == tabs.WayBack("R", "B")
+
+
+def test_back_asks_again_only_for_a_tab_the_engine_s_read_could_not_tell(monkeypatch):
+    """The read that moved the engine already asked which tab is shown, and
+    asking the app again costs a second connection."""
+    monkeypatch.setattr(tabs, "pages", lambda address: {"B": {}, "R": {"openerId": "B"}})
+    monkeypatch.setattr(tabs, "opener_to_return_to", lambda address, target, pages: "B" if target == "R" else None)
+    monkeypatch.setattr(desktop_host, "front_tab", lambda url: pytest.fail("asked again"))
+    assert tabs.way_back(_IN_APP, _DEVTOOLS, "R") == tabs.WayBack("R", "B")
+    # One closed since is read again.
+    monkeypatch.setattr(desktop_host, "front_tab", lambda url: "B")
+    assert tabs.way_back(_IN_APP, _DEVTOOLS, "GONE") is None
+
+
+def test_a_page_is_read_over_the_browser_s_own_address(monkeypatch):
+    """The desktop app's gate serves no page an address of its own, so a page
+    is read through a session on the browser's connection."""
+    sent: list[tuple[str, dict, str | None]] = []
+
+    class _Browser:
+        def __init__(self, url, timeout):
+            assert url == _DEVTOOLS
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+        def call(self, method, params=None, session=None):
+            sent.append((method, params or {}, session))
+            return {"sessionId": "S1"} if method == "Target.attachToTarget" else {"currentIndex": 0, "entries": [{"url": "u"}]}
+
+    monkeypatch.setattr(devtools, "DevTools", _Browser)
+    assert devtools.in_page(_DEVTOOLS, "R", "Page.getNavigationHistory", 1)["currentIndex"] == 0
+    assert sent == [("Target.attachToTarget", {"targetId": "R", "flatten": True}, None), ("Page.getNavigationHistory", {}, "S1")]
 
 
 def test_back_anywhere_else_goes_back_in_the_tab(chrome_tabs, engine_runs):
     chrome_tabs.monkeypatch.setattr(tabs, "opener_to_return_to", lambda address, target, pages: None)
     assert machine.navigate("a", "back") == {"done": True}
-    assert [argv[1:] for argv, _ in engine_runs] == [["back"], ["get", "url"]]
+    assert chrome_tabs.asked == [("align", _DEVTOOLS), ("go", "R", "back", "")]
+    # The engine only reads, which sends the stream's viewers the new address.
+    assert [argv[1:] for argv, _ in engine_runs] == [["get", "url"]]
+
+
+@pytest.mark.parametrize("action", ["open", "reload", "forward"])
+def test_the_person_s_navigation_goes_to_the_tab_they_see_and_answers_once_it_commits(chrome_tabs, engine_runs, action):
+    """The engine's own command waits for the page to load, holding the toolbar
+    loading while the page already draws."""
+    assert machine.navigate("a", action, "example.com") == {"done": True}
+    url = "https://example.com" if action == "open" else ""
+    assert chrome_tabs.asked == [("align", _DEVTOOLS), ("go", "R", action, url)]
+    assert [argv[1:] for argv, _ in engine_runs] == [["get", "url"]]
+
+
+@pytest.mark.parametrize(
+    ("went", "answer", "engine"),
+    [
+        (False, {"done": False, "reason": "failed"}, []),
+        (TimeoutError(), {"done": True}, []),
+        (tabs.DevToolsError("refused"), {"done": True}, [["open", "https://example.com"]]),
+    ],
+    ids=["chrome-could-not", "slow-to-commit", "no-devtools"],
+)
+def test_a_navigation_chrome_could_not_make_fails_and_one_devtools_could_not_ask_goes_to_the_engine(
+    chrome_tabs, engine_runs, went, answer, engine
+):
+    def go(address, target, action, url, timeout):
+        if isinstance(went, BaseException):
+            raise went
+        return went
+
+    chrome_tabs.monkeypatch.setattr(tabs, "go", go)
+    assert machine.navigate("a", "open", "example.com") == answer
+    assert [argv[1:] for argv, _ in engine_runs] == engine
+
+
+@pytest.mark.parametrize(
+    ("action", "history", "calls", "went"),
+    [
+        ("open", None, [("Page.navigate", {"url": "https://example.com/"})], True),
+        ("reload", None, [("Page.reload", None)], True),
+        ("back", {"currentIndex": 1, "entries": [{"id": 7}, {"id": 8}]}, [("Page.getNavigationHistory", None), ("Page.navigateToHistoryEntry", {"entryId": 7})], True),
+        # Nothing that way: a press that does nothing, as a browser's own Back is.
+        ("forward", {"currentIndex": 1, "entries": [{"id": 7}, {"id": 8}]}, [("Page.getNavigationHistory", None)], True),
+        ("back", {"currentIndex": 0, "entries": [{"id": 7}]}, [("Page.getNavigationHistory", None)], True),
+    ],
+)
+def test_a_tab_goes_where_the_person_asked_in_its_own_history(monkeypatch, action, history, calls, went):
+    made: list[tuple[str, object]] = []
+
+    @contextlib.contextmanager
+    def session(address, target, timeout):
+        assert (address, target) == (_DEVTOOLS, "T1")
+
+        def call(method, params=None):
+            made.append((method, params))
+            return history if method == "Page.getNavigationHistory" else {}
+
+        yield call
+
+    monkeypatch.setattr(tabs, "page_session", session)
+    assert tabs.go(_DEVTOOLS, "T1", action, "https://example.com/", 5) is went
+    assert made == calls
+
+
+@contextlib.contextmanager
+def _chattering_devtools():
+    """A DevTools on loopback that takes the upgrade, answers nothing and sends
+    an event every 20 ms, as a tab under a screencast does."""
+    import socket as socket_module
+
+    from harness.core.sandbox.browser_runtime.websocket import TEXT, accept_key, frame
+
+    server = socket_module.create_server(("127.0.0.1", 0))
+    stop = threading.Event()
+
+    def serve() -> None:
+        conn, _ = server.accept()
+        with conn:
+            head = b""
+            while b"\r\n\r\n" not in head:
+                head += conn.recv(4096)
+            key = next(line.split(b":", 1)[1].strip() for line in head.split(b"\r\n") if line.lower().startswith(b"sec-websocket-key"))
+            conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept_key(key) + b"\r\n\r\n")
+            while not stop.is_set():
+                try:
+                    conn.sendall(frame(TEXT, json.dumps({"method": "Page.screencastFrame", "params": {}}).encode(), mask=False))
+                except OSError:
+                    return
+                time.sleep(0.02)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        yield f"ws://127.0.0.1:{server.getsockname()[1]}/devtools/browser/x"
+    finally:
+        stop.set()
+        server.close()
+        thread.join(2)
+
+
+@pytest.mark.enable_socket  # a DevTools on loopback, nothing beyond it
+def test_a_devtools_call_ends_at_its_timeout_while_events_keep_coming():
+    from harness.core.sandbox.browser_runtime.devtools import DevTools
+
+    with _chattering_devtools() as address, DevTools(address, 0.3) as devtools:
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            devtools.call("Page.navigate", {"url": "https://example.com/"})
+        assert time.monotonic() - started < 1.5
+
+
+@pytest.mark.enable_socket  # a DevTools on loopback, nothing beyond it
+def test_a_page_never_attached_is_no_navigation_sent_and_goes_to_the_engine():
+    """A timeout before the navigation went is not a slow page: the engine is asked."""
+    with _chattering_devtools() as address, pytest.raises(DevToolsError):
+        tabs.go(address, "T1", "open", "https://example.com/", 0.3)
+
+
+def test_a_page_chrome_could_not_open_is_no_navigation(monkeypatch):
+    @contextlib.contextmanager
+    def session(address, target, timeout):
+        yield lambda method, params=None: {"frameId": "F", "errorText": "net::ERR_NAME_NOT_RESOLVED"}
+
+    monkeypatch.setattr(tabs, "page_session", session)
+    assert tabs.go(_DEVTOOLS, "T1", "open", "https://nowhere.invalid/", 5) is False
+
+
+def test_an_address_chrome_downloads_is_where_the_page_went(monkeypatch):
+    """Chrome answers a download with an abort, and the page stays where it was."""
+
+    @contextlib.contextmanager
+    def session(address, target, timeout):
+        yield lambda method, params=None: {"frameId": "F", "errorText": "net::ERR_ABORTED"}
+
+    monkeypatch.setattr(tabs, "page_session", session)
+    assert tabs.go(_DEVTOOLS, "T1", "open", "https://example.com/report.pdf", 5) is True
 
 
 def test_the_person_shows_and_closes_tabs_and_the_engine_follows(chrome_tabs, engine_runs):
@@ -3836,6 +4097,87 @@ def test_tab_actions_are_the_holder_s_only(chrome_tabs):
     assert chrome_tabs.asked == []
 
 
+@pytest.fixture
+def new_tabs(chrome_tabs):
+    """``chrome_tabs`` where a new tab, N, opens in front."""
+    chrome_tabs.monkeypatch.setattr(care, "memory_full", lambda: False)
+
+    def new_tab(address):
+        chrome_tabs.asked.append(("new",))
+        chrome_tabs.pages["N"] = {"targetId": "N", "url": "about:blank"}
+        return "N"
+
+    chrome_tabs.monkeypatch.setattr(tabs, "new_tab", new_tab)
+    return chrome_tabs
+
+
+def test_the_person_opens_a_tab_in_front_and_the_engine_follows(new_tabs, engine_runs):
+    # Named, so the start page takes the keyboard in that very tab.
+    assert machine.open_tab("a") == {"done": True, "tab": "N"}
+    assert new_tabs.asked == [("new",), ("show", "N"), ("align", _DEVTOOLS)]
+    assert engine_runs == []
+    # Shown last, so making room never closes it.
+    assert set(json.loads(protocol.state_file(tabs._SHOWN_FILE).read_text())) == {"N"}
+
+
+def test_a_new_tab_the_engine_has_not_listed_yet_is_looked_for_until_it_is_and_is_the_person_s_either_way(new_tabs, monkeypatch):
+    monkeypatch.setattr(machine, "_NEW_TAB_POLL_S", 0)
+    found = itertools.chain([tabs.Aligned("R")] * 3, itertools.repeat(tabs.Aligned("N")))
+    monkeypatch.setattr(tabs, "align", lambda record, h, address, timeout, wanted=None: next(found))
+    assert machine.open_tab("a") == {"done": True, "tab": "N"}
+    # Until the time for it runs out, when the tab, open and in front, is still
+    # the person's: the engine follows at the next command.
+    monkeypatch.setattr(machine, "_NEW_TAB_LISTED_S", 0)
+    looks: list[str | None] = []
+    monkeypatch.setattr(tabs, "align", lambda record, h, address, timeout, wanted=None: looks.append(wanted) or tabs.Aligned("R"))
+    assert machine.open_tab("a") == {"done": True, "tab": "N"}
+    assert looks == ["N"]
+    monkeypatch.setattr(machine, "_NEW_TAB_LISTED_S", 5)
+    # And not past an engine that failed.
+    looks.clear()
+    monkeypatch.setattr(tabs, "align", lambda record, h, address, timeout, wanted=None: looks.append(wanted) and None)
+    assert machine.open_tab("a") == {"done": True, "tab": "N"}
+    assert looks == ["N"]
+
+
+def test_no_tab_opens_without_devtools_or_with_memory_short(new_tabs, monkeypatch):
+    monkeypatch.setattr(care, "memory_full", lambda: True)
+    assert machine.open_tab("a") == {"done": False, "reason": "failed"}
+    monkeypatch.setattr(care, "memory_full", lambda: False)
+    monkeypatch.setattr(tabs, "devtools_address", lambda seen: None)
+    assert machine.open_tab("a") == {"done": False, "reason": "failed"}
+    assert new_tabs.asked == []
+    assert machine.open_tab("someone-else") == {"done": False, "reason": "not_held"}
+
+
+def test_a_new_tab_is_asked_of_the_browser_s_devtools(monkeypatch):
+    asked: list[tuple[str, dict]] = []
+
+    class Browser:
+        def __init__(self, address, timeout):
+            assert address == _DEVTOOLS
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def call(self, method, params=None):
+            asked.append((method, params))
+            return {"targetId": "N"}
+
+    monkeypatch.setattr(tabs, "DevTools", Browser)
+    assert tabs.new_tab(_DEVTOOLS) == "N"
+    assert asked == [("Target.createTarget", {"url": "about:blank"})]
+
+    def refused(address, timeout):
+        raise OSError
+
+    monkeypatch.setattr(tabs, "DevTools", refused)
+    assert tabs.new_tab(_DEVTOOLS) is None
+
+
 @pytest.mark.parametrize(
     ("argv", "parsed"),
     [
@@ -3843,11 +4185,26 @@ def test_tab_actions_are_the_holder_s_only(chrome_tabs):
         (["a", "close_tab", "B"], True),
         (["a", "show_tab"], False),
         (["a", "close_tab", "../x"], False),
+        (["a", "new_tab"], True),
+        (["a", "new_tab", "B"], False),
+        (["a", "open", "example.com"], True),
+        (["a", "open"], False),
+        (["a", "back"], True),
+        (["a", "reload", "example.com"], False),
+        (["a", "home"], False),
     ],
 )
-def test_a_tab_action_names_one_tab(argv, parsed, monkeypatch):
-    monkeypatch.setattr(machine, "navigate", lambda *a, **kw: {"done": True})
+def test_a_navigation_names_what_its_action_takes_and_nothing_else(argv, parsed, monkeypatch):
+    ran: list[tuple[str, ...]] = []
+    for action in protocol.NAVIGATE_ARGUMENT:
+        monkeypatch.setitem(machine._NAVIGATIONS, action, lambda *a: ran.append(a) or {"done": True})
     assert (machine._navigate_command(argv) is not None) is parsed
+    assert ran == ([tuple(argv)] if parsed else [])
+
+
+def test_every_navigation_says_what_it_names_and_has_a_handler():
+    assert set(protocol.NAVIGATE_ARGUMENT) == set(get_args(protocol.NavigateAction)) == set(machine._NAVIGATIONS)
+    assert set(get_args(protocol.PageAction)) <= set(protocol.NAVIGATE_ARGUMENT)
 
 
 def test_the_watch_finds_the_browser_s_devtools_in_its_profile(state, tmp_path, monkeypatch):
@@ -3896,6 +4253,9 @@ class _App:
         # The runs whose gates answer, each by its port and token.
         self.runs: set[tuple[int, str]] = set()
         self.probes = 0
+        # The gate's version and the tab the app shows.
+        self.version = 2
+        self.front: str | None = None
 
     def up(self, token: str = _GATE_TOKEN, pid: int = _APP_PID, port: int = _GATE_PORT, beside: bool = False) -> str:
         """Record a run of the app, which replaces the last unless it runs
@@ -3947,6 +4307,9 @@ class _App:
                 app.calls.append((method, params))
                 if method == "Target.getTargets":
                     return {"targetInfos": list(app.tabs)}
+                if method == "LangAlpha.status":
+                    listed = [{"targetId": tab["targetId"], "active": tab["targetId"] == app.front} for tab in app.tabs]
+                    return {"version": app.version, "pid": _APP_PID, "tabs": listed}
                 if method == "Target.closeTarget":
                     target = params.get("targetId")
                     gone = target in app.closed_meanwhile
@@ -4035,7 +4398,7 @@ def test_a_mac_whose_app_hosts_the_browser_is_ready_with_no_chrome_while_the_app
 
 @pytest.mark.parametrize("app", ["answers", "failed", "none"])
 def test_an_install_that_finds_no_chrome_is_done_where_the_app_hosts_the_browser(desktop, monkeypatch, app):
-    monkeypatch.setattr(install, "platform_name", lambda: "darwin-arm64")
+    monkeypatch.setattr(protocol.toolset_runtime("converge"), "platform_name", lambda: "darwin-arm64")
     monkeypatch.setattr(install, "_engine", lambda release: "/opt/engine")
     monkeypatch.setattr(install, "find_chrome", lambda: None)
     monkeypatch.setattr(install, "_ports", lambda seen, before: (21001, 21002, 21003))
@@ -4092,6 +4455,22 @@ def test_a_record_whose_pid_and_port_others_took_names_no_gate_and_the_app_is_wo
     assert desktop_host.found() == url
 
 
+def test_an_app_serves_video_from_a_gate_of_version_3(desktop):
+    """It sends the tab it shows as video, which it encodes itself
+    (``desktop_video``), and is asked once per run of the app."""
+    assert desktop_host.serves_video(desktop.up()) is False
+    desktop.version = 3
+    url = desktop.up(token="v" * 43)
+    # A gate that does not answer yet is asked again.
+    desktop.refuses = True
+    assert desktop_host.serves_video(url) is False
+    desktop.refuses = False
+    assert desktop_host.serves_video(url) is True
+    asked = desktop.methods().count("LangAlpha.status")
+    assert desktop_host.serves_video(url) is True
+    assert desktop.methods().count("LangAlpha.status") == asked
+
+
 def test_a_run_beside_whose_record_won_still_serves_the_tabs_attached_to_it(desktop):
     """An installed app and a dev run may each write their record after a
     pairing; the tabs of the one that lost go on, and close as its own."""
@@ -4103,6 +4482,29 @@ def test_a_run_beside_whose_record_won_still_serves_the_tabs_attached_to_it(desk
     # One that quit holds none.
     desktop.runs.discard((_GATE_PORT, _GATE_TOKEN))
     assert desktop_host.serves(url) is False
+
+
+def test_the_app_names_the_tab_it_shows_once_it_shows_the_one_the_engine_brings_forward(desktop):
+    url = desktop.up()
+    desktop.tabs = [{"targetId": "A", "type": "page"}, {"targetId": "B", "type": "page"}]
+    desktop.front = "B"
+    assert desktop_host.front_tab(url) == "B"
+    desktop.front = None
+    assert desktop_host.front_tab(url) is None
+    # An older app shows the tab it picks, and the engine is left where it is.
+    desktop.front, desktop.version = "B", 1
+    assert desktop_host.front_tab(url) is None
+    desktop.down()
+    assert desktop_host.front_tab(url) is None
+
+
+def test_the_app_hears_how_many_tabs_were_closed_to_make_room(desktop):
+    """Its own view of the tabs watches no stream, which tells everyone else."""
+    url = desktop.up()
+    desktop_host.note_closed_for_room(url, 2)
+    assert desktop.calls == [("LangAlpha.noteClosedForRoom", {"count": 2})]
+    desktop.down()
+    desktop_host.note_closed_for_room(url, 1)
 
 
 @pytest.mark.parametrize(
@@ -4292,7 +4694,7 @@ def watchable(state, monkeypatch):
     """A running browser on the runtime's screen, with the encoder installed:
     everything video needs but the bridge's own record."""
     monkeypatch.setattr(machine, "_browser_up", lambda deadline: True)
-    monkeypatch.setattr(video, "_encoder_installed", lambda: True)
+    monkeypatch.setattr(video, "encoder_installed", lambda: True)
     token = "t" * 43
     protocol.write_state(protocol.TOKEN_FILE, token)
     launch.write(_ON_SCREEN)

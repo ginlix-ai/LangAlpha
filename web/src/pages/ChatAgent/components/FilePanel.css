@@ -41,7 +41,7 @@
     cursor: not-allowed;
   }
 
-  /* The browser's tabs, in a row under its toolbar once there is more than one:
+  /* The browser's tabs, in a row under its toolbar while a page is open:
      narrower as more open, as a browser's own strip, then scrolling. */
   .browser-tab-strip {
     display: flex;
@@ -132,6 +132,36 @@
   .browser-tab-close:hover {
     color: var(--color-text-primary);
     background-color: var(--color-border-muted);
+  }
+  /* The row's last word: a blank tab, the start page's. */
+  .browser-tab-new {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    align-self: center;
+    width: 22px;
+    height: 22px;
+    border-radius: var(--cs-radius-control, 4px);
+    color: var(--color-text-tertiary);
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+  .browser-tab-new:hover:not(:disabled) {
+    color: var(--color-text-primary);
+    background-color: var(--color-border-muted);
+  }
+  .browser-tab-new:disabled {
+    cursor: default;
+  }
+  @media (pointer: coarse) {
+    /* Kept off the last tab's close box, 6px to its left. */
+    .browser-tab-new {
+      --tap-target-w: 40px;
+      --tap-target-h: 40px;
+      --tap-target-x: 3px;
+    }
   }
 
   .file-panel-content {

@@ -45,16 +45,25 @@ export function BrowserStartPage({
   computerName: string | null;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const { visiting } = useBrowserViewState(view);
+  const { visiting, tabs, openedTab } = useBrowserViewState(view);
+  const shownTab = tabs.find((tab) => tab.active)?.id ?? null;
   const going = visiting !== null;
-  // A refused visit leaves what was typed to be fixed.
+  // A refused visit leaves what was typed to be fixed; another blank tab starts empty.
   const [draft, setDraft] = useState(() => visiting ?? '');
+  const [draftTab, setDraftTab] = useState(shownTab);
+  if (draftTab !== shownTab) {
+    setDraftTab(shownTab);
+    if (draftTab !== null && shownTab !== null) setDraft('');
+  }
   const field = useRef<HTMLInputElement>(null);
 
-  // Ready to type into, unless the person is already typing somewhere else.
+  // Ready to type into, unless the person is already typing somewhere else,
+  // and for a tab they just opened wherever they were, as a browser's new tab
+  // is: the session names that tab only while it is the one shown.
   useEffect(() => {
-    if (focusIsLost()) field.current?.focus({ preventScroll: true });
-  }, []);
+    if (openedTab !== null || focusIsLost()) field.current?.focus({ preventScroll: true });
+    if (openedTab !== null) view.startPageFocused();
+  }, [view, shownTab, openedTab]);
 
   const go = async () => {
     const typed = draft.trim();

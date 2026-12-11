@@ -1,3 +1,4 @@
+import { clientOs } from '@/lib/clientOs';
 import type { BrowserInput, Modifiers, MouseButton } from '../filePanel/browserProtocol';
 import type { FrameGeometry } from '../filePanel/browserStream';
 
@@ -18,6 +19,19 @@ export function mouseButton(button: number): MouseButton {
 export function isHandBackKey(e: ModifierKeys & { key: string }): boolean {
   return e.key === 'Escape' && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
 }
+
+/** Cmd+T on a Mac, Ctrl+T elsewhere, kept from the page too: it opens a tab, as
+ *  a browser's does. A page outside the app's own window never sees the key,
+ *  which its browser keeps for its own tabs. On a layout with no Latin letters
+ *  it is the key where T sits, as a browser reads it. */
+export function isNewTabKey(e: ModifierKeys & { key: string; code?: string }): boolean {
+  const t = e.key.toLowerCase() === 't' || (e.key.length === 1 && e.key.charCodeAt(0) > 0x7f && e.code === 'KeyT');
+  if (e.altKey || e.shiftKey || !t) return false;
+  return clientOs() === 'mac' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+}
+
+export const newTabShortcutLabel = () => (clientOs() === 'mac' ? '⌘T' : 'Ctrl T');
+export const newTabKeyShortcuts = () => (clientOs() === 'mac' ? 'Meta+T' : 'Control+T');
 
 type KeyEvent = ModifierKeys & { key: string; code: string; keyCode: number; getModifierState?: (key: string) => boolean };
 

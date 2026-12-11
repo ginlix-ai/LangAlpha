@@ -28,6 +28,9 @@ PACKAGE_NAME = "browser_runtime"
 #: The engine's unit in the toolset's table (``toolset_runtime``), which pins
 #: its release once for every computer.
 ENGINE_UNIT = "agent-browser"
+#: The video's encoder there (``video``): PyAV's wheel, which a machine of the
+#: person's own takes from the same table (``install.video_wheel``).
+VIDEO_UNIT = "pyav"
 
 
 @dataclass(frozen=True)
@@ -48,7 +51,7 @@ def engine_release(platform: str) -> EngineRelease | None:
     module. A table that cannot be read raises rather than answering None,
     which an install would report as an unsupported platform.
     """
-    unit = next((u for u in _toolset_runtime("units").load().units if u["name"] == ENGINE_UNIT), None)
+    unit = next((u for u in toolset_runtime("units").load().units if u["name"] == ENGINE_UNIT), None)
     if unit is None:
         raise LookupError(f"the toolset's table has no {ENGINE_UNIT} unit")
     release = unit["platforms"].get(platform)
@@ -62,14 +65,14 @@ def toolset_seen() -> Toolset | None:
     None where the runtime that reads them did not ship beside this one.
     """
     try:
-        units, converge = _toolset_runtime("units"), _toolset_runtime("converge")
+        units, converge = toolset_runtime("units"), toolset_runtime("converge")
     except ImportError:
         return None
     root = units.DEFAULT_ROOT
     return Toolset(converge.read_state(root)["version"], converge.converging(root))
 
 
-def _toolset_runtime(module: str):
+def toolset_runtime(module: str):
     """The toolset runtime's *module*, which ships beside this package:
     top-level on the machine, whose path starts at ``_internal/src``, and in
     the same parent package on the host."""
@@ -285,16 +288,31 @@ def _coordinate(value: object) -> bool:
 
 #: Where the person holding the page can take it from the panel: to an address,
 #: back or forward through the tab's history, or to itself again; or which tab
-#: the browser shows, and which it closes, from the panel's tab list.
-NavigateAction = Literal["open", "back", "forward", "reload", "show_tab", "close_tab"]
-NAVIGATE_ACTIONS: tuple[NavigateAction, ...] = get_args(NavigateAction)
-#: The actions that name a tab, by its DevTools target id.
-TAB_ACTIONS: tuple[NavigateAction, ...] = ("show_tab", "close_tab")
+#: the browser shows, and which it closes, from the panel's tab list, or a
+#: blank one it opens in front.
+NavigateAction = Literal["open", "back", "forward", "reload", "show_tab", "close_tab", "new_tab"]
+#: Those that move the page in the tab the person sees.
+PageAction = Literal["open", "back", "forward", "reload"]
+#: What each action names: an address, a tab by its DevTools target id, or
+#: nothing. The server and the machine each refuse a navigation that names
+#: anything else.
+NavigateArgument = Literal["address", "tab"]
+NAVIGATE_ARGUMENT: dict[NavigateAction, NavigateArgument | None] = {
+    "open": "address",
+    "back": None,
+    "forward": None,
+    "reload": None,
+    "show_tab": "tab",
+    "close_tab": "tab",
+    "new_tab": None,
+}
 TAB_PATTERN = r"^[A-Za-z0-9]{1,64}$"
 
 
 def valid_tab(tab: object) -> bool:
     return isinstance(tab, str) and re.fullmatch(TAB_PATTERN, tab) is not None
+
+
 #: Why a navigation did nothing: the viewer no longer holds the page, no
 #: browser is open, the address is not a web page's, or the engine failed.
 NavigateRefusal = Literal["not_held", "not_running", "bad_address", "failed"]
@@ -313,6 +331,11 @@ BRING_REFUSALS: tuple[BringRefusal, ...] = get_args(BringRefusal)
 #: Chrome-family browser to drive.
 InstallRefusal = Literal["unsupported", "engine", "ports", "no_chrome"]
 INSTALL_REFUSALS: tuple[InstallRefusal, ...] = get_args(InstallRefusal)
+#: What installs Xvfb on a Linux machine of the person's own that lacks it, by
+#: the package manager it has, ``other`` for none of these. Without Xvfb its
+#: browser runs headless: no video, and no Google sign-in (``window.on_own_screen``).
+XvfbInstaller = Literal["apt", "dnf", "yum", "zypper", "pacman", "apk", "other"]
+XVFB_INSTALLERS: tuple[XvfbInstaller, ...] = get_args(XvfbInstaller)
 #: What hosts the open browser: the desktop app on the person's own Mac, which
 #: draws its tabs in its own window, or a Chrome the engine started.
 BrowserHost = Literal["desktop", "engine"]
@@ -581,7 +604,7 @@ CHANGED_MESSAGE = (
     "Read the page again, then repeat the command if it still makes sense."
 )
 REOPEN_MESSAGE = (
-    "browser: the browser restarted for a tool update and could not open {} again. "
+    "browser: the browser restarted to apply a change on this computer and could not open {} again. "
     "Nothing was done. Open that address with `agent-browser open`, then repeat the command."
 )
 #: Set on a command the runtime runs for a person (opening the browser from the
@@ -593,7 +616,7 @@ PERSON_CLOSED_MESSAGE = (
     "had open are gone and this command runs in a new browser. Open again any page you still need."
 )
 TABS_CLOSED_MESSAGE = (
-    "browser: the browser restarted for a tool update and kept only the tab that was "
+    "browser: the browser restarted to apply a change on this computer and kept only the tab that was "
     "showing. It closed these tabs: {}. Open any you still need with `agent-browser tab new <url>`."
 )
 SIGNINS_RESTARTED_MESSAGE = (
@@ -636,7 +659,9 @@ class Status:
     computer with no browser, which its toolset may be bringing, what that
     toolset holds, and None from a runtime that does not report it; ``host``,
     what hosts a running browser, ``engine`` from a runtime that does not say;
-    ``video``, a running browser the bridge can send as video (``VIDEO_SUFFIX``)."""
+    ``video``, a running browser the bridge can send as video (``VIDEO_SUFFIX``);
+    ``no_xvfb``, a Linux machine of the person's own without Xvfb, by what
+    would install it, and None elsewhere."""
 
     installed: bool
     running: bool = False
@@ -648,6 +673,7 @@ class Status:
     toolset: Optional[Toolset] = None
     host: BrowserHost = "engine"
     video: bool = False
+    no_xvfb: Optional[XvfbInstaller] = None
 
     def to_wire(self) -> dict[str, object]:
         return asdict(self)
@@ -675,6 +701,7 @@ class Status:
             toolset=_read_toolset(answer.get("toolset")),
             host="desktop" if running and answer.get("host") == "desktop" else "engine",
             video=running and answer.get("video") is True,
+            no_xvfb=answer.get("no_xvfb") if answer.get("no_xvfb") in XVFB_INSTALLERS else None,
         )
 
 

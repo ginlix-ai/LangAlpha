@@ -22,6 +22,7 @@ import type {
   BrowserControlAction,
   BrowserFit,
   BrowserFitAnswer,
+  BrowserNavigated,
   BrowserNavigation,
   BrowserNavigateRefusal,
   BrowserViewAnswer,
@@ -82,7 +83,7 @@ function harness(answers: BrowserViewAnswer[]) {
     if (controls.at(-1) !== control) controls.push(control);
   });
   const navigate = vi.fn(
-    async (_holder: string, _navigation: BrowserNavigation): Promise<BrowserNavigateRefusal | null> => null,
+    async (_holder: string, _navigation: BrowserNavigation): Promise<BrowserNavigateRefusal | BrowserNavigated | null> => null,
   );
   const watch = (computer: string | null = 'computer-1') => session.watch({ ask, control, fit, close, navigate, local: false, computer });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -327,6 +328,24 @@ describe('BrowserViewSession', () => {
     expect(phases.at(-1)).toBe('connecting');
   });
 
+  it('carries what the server says of Xvfb from each answer, and clears it when an answer lacks it', async () => {
+    const { watch, session, settle } = harness([{ state: 'idle', no_xvfb: 'apt' }, { state: 'idle' }]);
+    expect(session.getSnapshot().noXvfb).toBeNull();
+    watch();
+    await settle();
+    expect(session.getSnapshot().noXvfb).toBe('apt');
+    session.open();
+    await settle();
+    expect(session.getSnapshot().noXvfb).toBeNull();
+  });
+
+  it('carries it while the page is live', async () => {
+    const { watch, session, settle } = harness([{ state: 'running', url: 'https://view.example.com/b/tok', no_xvfb: 'dnf' }]);
+    watch();
+    await settle();
+    expect(session.getSnapshot().noXvfb).toBe('dnf');
+  });
+
   it('never starts a browser unless told to', async () => {
     const { watch, session, ask, settle } = harness([{ state: 'idle' }]);
     watch();
@@ -463,8 +482,8 @@ describe('BrowserViewSession', () => {
     stop();
     watch();
     expect(session.getSnapshot()).toEqual({
-      phase: 'checking', pageUrl: 'https://a.example', pageLoading: false, tabs: [], closedForRoom: null, pending: [], control: 'none', frame: null, agent: null, visiting: null,
-      native: null,
+      phase: 'checking', pageUrl: 'https://a.example', pageLoading: false, tabs: [], closedForRoom: null, pending: [], openedTab: null, control: 'none', frame: null, agent: null, visiting: null,
+      native: null, noXvfb: null,
     });
   });
 
@@ -934,6 +953,72 @@ describe('control of the page', () => {
     expect(controls.at(-1)).toBe('held');
     expect(navigate).toHaveBeenLastCalledWith(session.holder, { action: 'close_tab', tab: 'B' });
     expect(session.getSnapshot().pending).toEqual([]);
+  });
+
+  it('opens a tab for the person, taking the page on the way, and names it once it shows', async () => {
+    const { session, navigate, control, sockets, settle } = await live();
+    const tabs = (list: { targetId: string; url: string; active: boolean }[]) =>
+      sockets[0].onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: list }) });
+    tabs([{ targetId: 'A', url: 'https://a.example', active: true }]);
+    navigate.mockResolvedValueOnce({ tab: 'N' });
+    let opened = false;
+    const opening = session.openTab().then((refusal) => { opened = true; return refusal; });
+    expect(session.getSnapshot().pending).toEqual([{ action: 'new_tab' }]);
+    await settle();
+    expect(control).toHaveBeenLastCalledWith(session.holder, 'take');
+    expect(navigate).toHaveBeenLastCalledWith(session.holder, { action: 'new_tab' });
+    // Answered before the stream shows the tab, which it waits for: another
+    // blank tab coming to the front is not it.
+    tabs([{ targetId: 'A', url: 'https://a.example', active: false }, { targetId: 'B', url: 'about:blank', active: true }]);
+    await settle();
+    expect(opened).toBe(false);
+    expect(session.getSnapshot().openedTab).toBeNull();
+    tabs([{ targetId: 'A', url: 'https://a.example', active: false }, { targetId: 'N', url: 'about:blank', active: true }]);
+    await expect(opening).resolves.toBeNull();
+    expect(session.getSnapshot()).toMatchObject({ pending: [], openedTab: 'N' });
+    // Its start page took the keys.
+    session.startPageFocused();
+    expect(session.getSnapshot().openedTab).toBeNull();
+  });
+
+  it('opens one tab for a key pressed twice, and none with no browser live', async () => {
+    const { session, navigate, sockets, settle } = await live();
+    navigate.mockResolvedValueOnce({ tab: 'N' });
+    const first = session.openTab();
+    await expect(session.openTab()).resolves.toBeNull();
+    await settle();
+    sockets[0].onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: [{ targetId: 'N', url: 'about:blank', active: true }] }) });
+    await first;
+    expect(navigate.mock.calls.map(([, n]) => n)).toEqual([{ action: 'new_tab' }]);
+    sockets[0].onclose?.({ code: 1006 });
+    await expect(session.openTab()).resolves.toBeNull();
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets the tab the person opened once another shows, or the computer named none', async () => {
+    const { session, navigate, sockets, settle } = await live();
+    const tabs = (list: { targetId: string; url: string; active: boolean }[]) =>
+      sockets[0].onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: list }) });
+    navigate.mockResolvedValueOnce({ tab: 'N' });
+    const opening = session.openTab();
+    await settle();
+    tabs([{ targetId: 'A', url: 'https://a.example', active: false }, { targetId: 'N', url: 'about:blank', active: true }]);
+    await opening;
+    expect(session.getSnapshot().openedTab).toBe('N');
+    tabs([{ targetId: 'A', url: 'https://a.example', active: true }, { targetId: 'N', url: 'about:blank', active: false }]);
+    expect(session.getSnapshot().openedTab).toBeNull();
+    // A computer that names no tab answers at once, with none to name.
+    await expect(session.openTab()).resolves.toBeNull();
+    expect(session.getSnapshot()).toMatchObject({ pending: [], openedTab: null });
+  });
+
+  it('names no tab for one that did not open', async () => {
+    const { session, navigate, settle } = await live();
+    navigate.mockResolvedValueOnce('failed');
+    const refused = session.openTab();
+    await settle();
+    await expect(refused).resolves.toBe('failed');
+    expect(session.getSnapshot().openedTab).toBeNull();
   });
 
   it('leaves the tabs as they are when the page could not be taken', async () => {
@@ -1667,8 +1752,8 @@ describe('one notice per change', () => {
     sockets[0].onclose?.({ code: 1008 });
     await settle();
     expect(seen.at(-1)).toEqual({
-      phase: 'stopped', pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, pending: [], control: 'none', frame: null, agent: null, visiting: null,
-      native: null,
+      phase: 'stopped', pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, pending: [], openedTab: null, control: 'none', frame: null, agent: null, visiting: null,
+      native: null, noXvfb: null,
     });
     expect(seen).toHaveLength(2);
     expect(seen[0]).toMatchObject({ phase: 'reconnecting', control: 'held' });

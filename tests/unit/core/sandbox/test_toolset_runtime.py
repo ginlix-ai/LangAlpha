@@ -16,11 +16,12 @@ import stat
 import sys
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from harness.core.sandbox._shared import _internal_package_uploads
-from harness.core.sandbox.browser_runtime import install, protocol
+from harness.core.sandbox.browser_runtime import protocol
 from harness.core.sandbox.toolset_runtime import cli, converge, units
 
 _ROOT = Path(__file__).resolve().parents[4]
@@ -1061,7 +1062,7 @@ def test_a_release_pinned_anew_under_the_same_version_is_installed(box):
     takes the new release rather than keep the old bytes under the new set. It
     installs beside the old one, which a browser that started on it keeps, so
     the engine it records is no longer the one the name resolves to, and the
-    browser is seen to be behind (``engine.stale``)."""
+    browser is seen to be behind (``gate._outdated``)."""
     box.write(box.engine("1.0.0"))
     box.converge()
     started_on = os.path.realpath(box.engine("1.0.0")["expose"][0])
@@ -1427,10 +1428,6 @@ def test_the_shipped_table_is_the_engine_and_policy_the_browser_uses():
     assert protocol.ENGINE_UNIT in shipped
 
 
-def test_the_runtime_names_platforms_as_the_browser_install_does():
-    assert converge.platform_name() == install.platform_name()
-
-
 def test_the_runtime_ships_beside_the_browsers():
     shipped = {str(rel) for _, rel, _ in _internal_package_uploads(_ROOT / "src")}
 
@@ -1638,6 +1635,49 @@ def test_a_wheel_s_metadata_and_own_names_are_not_taken_for_the_standard_library
     )
 
     assert box.converge()[1]["units"] == {"toypkg": "installed"}
+
+
+@pytest.mark.parametrize(
+    ("libc", "python", "runs"),
+    [
+        (("glibc", "2.36"), (3, 12), True),
+        (("glibc", "2.28"), (3, 13), True),
+        # Ubuntu 18.04's: the wheel's libraries would not load.
+        (("glibc", "2.27"), (3, 12), False),
+        # musl reads as no libc at all.
+        (("", ""), (3, 12), False),
+        (("glibc", "2.36"), (3, 11), False),
+    ],
+)
+def test_a_wheel_runs_only_on_a_c_library_and_python_its_tags_allow(monkeypatch, libc, python, runs):
+    monkeypatch.setattr(converge, "platform", SimpleNamespace(libc_ver=lambda: libc))
+    monkeypatch.setattr(converge, "sys", SimpleNamespace(version_info=python))
+    release = {"url": "https://files.example/av-19.0.2-cp312-abi3-manylinux_2_28_x86_64.whl"}
+    assert converge.wheel_runs(release) is runs
+    # A pure wheel runs on any.
+    assert converge.wheel_runs({"url": "https://files.example/toypkg-1.0.0-py3-none-any.whl"}) is True
+
+
+def test_a_wheel_this_python_cannot_load_fails_for_good_before_anything_is_made(box, monkeypatch):
+    box.write(box.wheel("1.0.0"))
+    monkeypatch.setattr(converge, "wheel_runs", lambda release: False)
+
+    code, answer = box.converge("--strict")
+
+    assert code != 0
+    assert answer["units"] == {"toypkg": "failed:python"}
+    assert not (box.root / "toypkg").exists()
+
+
+def test_a_unit_is_current_once_recorded_and_every_name_points_at_it(box):
+    wheel = box.wheel("1.0.0")
+    box.write(wheel)
+    assert not converge.current(str(box.root), wheel)
+    box.converge()
+    assert converge.current(str(box.root), wheel)
+    # A name taken away is no longer in place, though the record still holds it.
+    Path(wheel["expose"][0]).unlink()
+    assert not converge.current(str(box.root), wheel)
 
 
 @pytest.mark.parametrize(

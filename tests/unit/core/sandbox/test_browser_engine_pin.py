@@ -3,6 +3,7 @@ it started on until it closes, since a command on another would restart it."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -196,7 +197,7 @@ def test_a_browser_quiet_past_the_pause_moves_to_the_new_engine_with_its_user_ag
     _check("act", "Agent/1")
     browser["up"] = True
     v2 = toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     moved = _check("look")
     assert (moved.engine, moved.user_agent) == (v2, "Agent/1")
     assert engine_steps == [
@@ -213,7 +214,7 @@ def test_a_browser_on_a_release_pinned_anew_under_its_version_moves_to_the_new_o
     _check("act")
     browser["up"] = True
     new = toolset.install("0.41.1@bbbbbbbbbbbb")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
 
     assert _check("look").engine == new
     assert engine_steps[:2] == [(old, gate._TABS), (old, ("close",))]
@@ -225,12 +226,12 @@ def test_a_browser_in_use_held_or_being_closed_keeps_its_engine(toolset, browser
     browser["up"] = True
     toolset.install("0.42.0")
     # Commands in the last few minutes: the agent may be mid-task on the page.
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S - 30)
+    _quiet_for(gate.MOVE_AFTER_S - 30)
     assert _check("look").engine == v1
     # The person holds the page.
     monkeypatch.setattr(hold, "held", lambda: True)
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
-    assert gate._move_engine(care.look(), launch.current(), "look", gate.ENGINE_MOVE_AFTER_S + 1)[1] == gate._Moved()
+    _quiet_for(gate.MOVE_AFTER_S + 1)
+    assert gate._move_browser(care.look(), launch.current(), "look", gate.MOVE_AFTER_S + 1)[1] == gate._Moved()
     monkeypatch.setattr(hold, "held", lambda: False)
     # A close ends it anyway, on the engine it runs.
     assert _check("close").engine == v1
@@ -244,7 +245,7 @@ def test_a_browser_keeps_its_engine_and_page_while_memory_would_refuse_the_one_o
     _check("act")
     browser["up"] = True
     toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     monkeypatch.setattr(care, "memory_full", lambda: True)
     # A read on the open browser is admitted however full memory is.
     assert _check("look").engine == v1
@@ -258,7 +259,7 @@ def test_a_browser_whose_page_cannot_be_read_keeps_its_engine(toolset, browser, 
     _check("act")
     browser["up"] = True
     toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     monkeypatch.setattr(Launch, "run", lambda self, h, *args, timeout: engine_steps.append(args))
 
     assert _check("look").engine == v1
@@ -275,7 +276,7 @@ def test_a_browser_on_a_page_it_could_not_open_again_keeps_its_engine(toolset, b
     _check("act")
     browser["up"] = True
     toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     monkeypatch.setattr(Launch, "run", lambda self, h, *args, timeout: engine_steps.append(args) or _tabs(shown))
 
     assert _check("look").engine == v1
@@ -289,7 +290,7 @@ def test_a_person_who_takes_the_page_while_its_address_is_read_keeps_it_open(
     _check("act")
     browser["up"] = True
     toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     taken = {"now": False}
     monkeypatch.setattr(hold, "held", lambda: taken["now"])
 
@@ -300,7 +301,7 @@ def test_a_person_who_takes_the_page_while_its_address_is_read_keeps_it_open(
 
     monkeypatch.setattr(Launch, "run", taken_meanwhile)
 
-    assert gate._move_engine(care.look(), launch.current(), "look", gate.ENGINE_MOVE_AFTER_S + 1)[1] == gate._Moved()
+    assert gate._move_browser(care.look(), launch.current(), "look", gate.MOVE_AFTER_S + 1)[1] == gate._Moved()
     assert engine_steps == [gate._TABS]
     assert browser["up"] and launch.current().engine == v1
 
@@ -312,7 +313,7 @@ def test_a_take_while_the_browser_is_closed_to_move_waits_and_finds_it_closed(
     _check("act")
     browser["up"] = True
     toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     took: dict = {}
 
     def take() -> None:
@@ -331,7 +332,7 @@ def test_a_take_while_the_browser_is_closed_to_move_waits_and_finds_it_closed(
 
     monkeypatch.setattr(Launch, "run", closing)
 
-    moved = gate._move_engine(care.look(), launch.current(), "look", gate.ENGINE_MOVE_AFTER_S + 1)[1]
+    moved = gate._move_browser(care.look(), launch.current(), "look", gate.MOVE_AFTER_S + 1)[1]
     took["thread"].join(5)
 
     assert moved.address == "https://example.com/report"
@@ -347,7 +348,7 @@ def test_a_blank_page_moves_and_opens_nothing_again(toolset, browser, engine_ste
     _check("act")
     browser["up"] = True
     v2 = toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     asked = engine_steps
 
     def blank(self, h, *args, timeout):
@@ -372,7 +373,7 @@ def test_a_browser_used_or_short_of_memory_while_its_address_is_read_keeps_it_op
     _check("act")
     browser["up"] = True
     toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     full = {"now": False}
     monkeypatch.setattr(care, "memory_full", lambda: full["now"])
 
@@ -398,7 +399,7 @@ def test_a_browser_whose_close_fails_still_opens_its_page_on_the_new_engine(tool
     _check("act")
     browser["up"] = True
     v2 = toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     shown = Launch.run
 
     def close_times_out(self, h, *args, timeout):
@@ -422,7 +423,7 @@ def test_a_moved_browser_that_cannot_open_its_page_again_refuses_the_command(
     _check("act")
     browser["up"] = True
     v2 = toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     shown = Launch.run
 
     def open_fails(self, h, *args, timeout):
@@ -448,7 +449,7 @@ def test_a_moved_browser_tells_the_agent_which_other_tabs_it_closed(toolset, bro
     _check("act")
     browser["up"] = True
     v2 = toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     shown = Launch.run
 
     def three_tabs(self, h, *args, timeout):
@@ -470,7 +471,7 @@ def test_a_moved_browser_with_one_tab_says_nothing(toolset, browser, engine_step
     _check("act")
     browser["up"] = True
     toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
 
     _check("look")
 
@@ -482,7 +483,7 @@ def test_a_moved_browser_goes_straight_to_the_address_a_command_opens(toolset, b
     _check("act")
     browser["up"] = True
     v2 = toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     launched, release = gate.check("act", opens_page=True)
     release()
     assert launched.engine == v2
@@ -523,7 +524,7 @@ def test_a_page_the_person_left_unread_keeps_the_browser_on_its_engine(toolset, 
     browser["up"] = True
     toolset.install("0.42.0")
     hold.moved()
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
 
     with pytest.raises(gate.Refused, match=protocol.CHANGED_MESSAGE[:40]):
         _check("act")
@@ -771,7 +772,7 @@ def test_a_browser_pinned_to_nothing_keeps_its_daemon_s_engine_once_a_release_re
 def test_a_browser_pinned_to_its_daemon_s_engine_moves_to_the_new_one_after_the_pause(plain, engine_steps):
     v2 = plain.release("0.41.1")
     _check("look")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     moved = _check("look")
     assert moved.engine == v2
     assert engine_steps == [
@@ -861,8 +862,80 @@ def test_the_person_s_use_of_the_page_starts_the_pause_again(toolset, browser, e
     _check("act")
     browser["up"] = True
     toolset.install("0.42.0")
-    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
     assert machine.control("a", "take") is True
     assert machine.control("a", "release") is False
     assert _check("look").engine == v1
     assert engine_steps == []
+
+
+def _xvfb_installed(monkeypatch) -> None:
+    """The person installed Xvfb while the browser ran headless, on a Linux
+    machine of their own."""
+    monkeypatch.setattr(window, "on_own_screen", lambda: True)
+
+
+def test_a_headless_browser_moves_onto_a_screen_xvfb_gave_once_quiet_with_its_page(
+    toolset, browser, engine_steps, monkeypatch
+):
+    v1 = toolset.install("0.41.1")
+    assert _check("act", "Agent/1").screen is False
+    browser["up"] = True
+    _xvfb_installed(monkeypatch)
+    # In use: the person's page and the agent's work stay as they are.
+    _quiet_for(gate.MOVE_AFTER_S - 30)
+    assert _check("look").screen is False
+    assert engine_steps == []
+    _quiet_for(gate.MOVE_AFTER_S + 1)
+    moved = _check("look")
+    assert (moved.screen, moved.user_agent, moved.engine) == (True, "Agent/1", v1)
+    assert engine_steps == [
+        (v1, gate._TABS),
+        (v1, ("close",)),
+        (v1, ("open", "https://example.com/report")),
+    ]
+
+
+def test_a_browser_on_a_screen_or_with_no_screen_to_take_stays_where_it_is(toolset, browser, engine_steps, monkeypatch):
+    toolset.install("0.41.1")
+    _check("act")
+    browser["up"] = True
+    _quiet_for(gate.MOVE_AFTER_S + 1)
+    # Still no Xvfb: the browser it would open is as headless as this one.
+    assert _check("look").screen is False
+    _xvfb_installed(monkeypatch)
+    launch.write(dataclasses.replace(launch.current(), screen=True))
+    _quiet_for(gate.MOVE_AFTER_S + 1)
+    assert _check("look").screen is True
+    assert engine_steps == []
+
+
+def test_a_command_inside_the_pause_never_reads_the_launch_a_browser_would_start_on(
+    toolset, browser, engine_steps, monkeypatch
+):
+    toolset.install("0.41.1")
+    _check("act")
+    browser["up"] = True
+    _xvfb_installed(monkeypatch)
+
+    def chosen(*args, **kwargs):
+        raise AssertionError("read inside the pause")
+
+    monkeypatch.setattr(gate, "_chosen", chosen)
+    assert gate._move_browser(care.look(), launch.current(), "look", gate.MOVE_AFTER_S - 1)[1] == gate._Moved()
+    assert engine_steps == []
+
+
+def test_a_browser_on_a_screen_xvfb_has_left_moves_off_it_once_quiet(toolset, browser, engine_steps, monkeypatch):
+    v1 = toolset.install("0.41.1")
+    _xvfb_installed(monkeypatch)
+    launch.write(dataclasses.replace(_check("act"), screen=True))
+    browser["up"] = True
+    monkeypatch.setattr(window, "on_own_screen", lambda: False)
+    _quiet_for(gate.MOVE_AFTER_S + 1)
+    assert _check("look").screen is False
+    assert engine_steps == [
+        (v1, gate._TABS),
+        (v1, ("close",)),
+        (v1, ("open", "https://example.com/report")),
+    ]

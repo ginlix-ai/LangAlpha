@@ -16,7 +16,7 @@ function show(
   phase: BrowserPhase = 'live',
 ) {
   const state: BrowserViewState = {
-    phase, pageUrl, pageLoading: false, tabs: [], closedForRoom: null, pending: [], control, frame: null, agent: null, visiting: null, native: null,
+    phase, pageUrl, pageLoading: false, tabs: [], closedForRoom: null, pending: [], openedTab: null, control, frame: null, agent: null, visiting: null, native: null, noXvfb: null,
   };
   const view = {
     subscribe: () => () => {},

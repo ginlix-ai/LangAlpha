@@ -5,10 +5,12 @@ import type {
   BrowserControlAction,
   BrowserFit,
   BrowserFitAnswer,
+  BrowserNavigated,
   BrowserNavigateRefusal,
   BrowserNavigation,
   BrowserViewAnswer,
   BrowserViewWant,
+  XvfbInstaller,
 } from '../../utils/api/sandbox';
 import { isClosed, isTransient, type BrowserPhase } from './browserPhase';
 import type { BrowserUse } from '../../session/stream/browserUse';
@@ -23,7 +25,7 @@ import {
 } from './browserProtocol';
 import { NativeSurface, type NativeView } from './browserNativeSurface';
 import { StreamSurface } from './browserStreamSurface';
-import { landed } from './browserTabs';
+import { landed, opensTab } from './browserTabs';
 import type { PageSurface } from './browserSurface';
 
 /**
@@ -95,8 +97,8 @@ const CAPTION_MAX_MS = 60000;
 /** How long a visit waits for someone to watch: a panel opening for it watches
  *  within a moment, and one remounting watches again as fast. */
 const WATCH_WAIT_MS = 10000;
-/** How long a tab switch or close the computer did stays shown as on its way,
- *  waiting for the stream to list the tabs so: the two reach the app apart. */
+/** How long a tab switch, close or new tab the computer did stays shown as on
+ *  its way, waiting for the stream to list the tabs so: the two reach the app apart. */
 const LAND_WAIT_MS = 2000;
 
 /** What the panel shows of the browser. It outlives a watch, as what was on screen does. */
@@ -115,6 +117,9 @@ export interface BrowserViewState {
   /** The person's navigations on their way to the computer, oldest first, which
    *  the panel shows as taken before the page says so. */
   pending: BrowserNavigation[];
+  /** The tab the person opened, from when it shows until its start page takes
+   *  their keys or another tab shows. */
+  openedTab: string | null;
   control: BrowserControl;
   /** The frame on the canvas; input is mapped through it. */
   frame: FrameGeometry | null;
@@ -126,6 +131,9 @@ export interface BrowserViewState {
   /** Set while the desktop app draws the page natively over the view, so there
    *  is no stream, no frame and no input of this view's own. */
   native: NativeView | null;
+  /** The package manager of a machine that lacks Xvfb, so its browser runs
+   *  headless; set from the last view answer, null where there is nothing to say. */
+  noXvfb: XvfbInstaller | null;
 }
 
 /** The server's side of one watch, bound to its workspace. Each may reject; the
@@ -140,8 +148,9 @@ export interface BrowserServer {
   fit: (viewer: string, size: BrowserFit) => Promise<BrowserFitAnswer>;
   /** Close the browser for `viewer`; resolves to why it is still open, or null. */
   close: (viewer: string) => Promise<BrowserCloseRefusal | null>;
-  /** Take the page somewhere for `holder`; resolves to why nothing was done, or null. */
-  navigate: (holder: string, navigation: BrowserNavigation) => Promise<BrowserNavigateRefusal | null>;
+  /** Take the page somewhere for `holder`; resolves to why nothing was done,
+   *  or, once it was, the tab a `new_tab` opened, or null. */
+  navigate: (holder: string, navigation: BrowserNavigation) => Promise<BrowserNavigateRefusal | BrowserNavigated | null>;
   /** The view runs on the computer itself, as the desktop app on this Mac does,
    *  so it opens the stream on the computer's loopback rather than through the
    *  server, and through the server only if that never comes up. */
@@ -178,14 +187,14 @@ type Ask = 'look' | 'start' | 'recheck' | 'chrome';
 
 /** How a take ended; `gone` is a take its watch, or the hold's state, moved past. */
 type Take = 'held' | 'refused' | 'failed' | 'gone';
-type TabNavigation = Extract<BrowserNavigation, { action: 'show_tab' | 'close_tab' }>;
+type TabNavigation = Extract<BrowserNavigation, { action: 'show_tab' | 'close_tab' | 'new_tab' }>;
 
 export class BrowserViewSession {
   /** Whose hold this view's is, for its whole life: a renewal or a release from
    *  it never touches a hold another viewer took. */
   readonly holder = randomUUID();
   private state: BrowserViewState = {
-    phase: 'checking', pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, pending: [], control: 'none', frame: null, agent: null, visiting: null, native: null,
+    phase: 'checking', pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, pending: [], openedTab: null, control: 'none', frame: null, agent: null, visiting: null, native: null, noXvfb: null,
   };
   private readonly listeners = new Set<() => void>();
   /** What a visit waits on, rechecked on every change. */
@@ -282,6 +291,7 @@ export class BrowserViewSession {
    *  fields moved, so nobody reads a half-applied change. */
   private update(patch: Partial<BrowserViewState>): void {
     const next = { ...this.state, ...patch };
+    if (next.openedTab !== null && !next.tabs.some((tab) => tab.active && tab.id === next.openedTab)) next.openedTab = null;
     const keys = Object.keys(patch) as (keyof BrowserViewState)[];
     if (keys.every((key) => next[key] === this.state[key])) return;
     if (this.state.control !== 'none' && next.control === 'none') this.surface.letGo();
@@ -460,10 +470,10 @@ export class BrowserViewSession {
     return this.pend(navigation, () => this.go(navigation));
   }
 
-  /** Show or close one of the browser's tabs for the person, taking the page
-   *  on the way as going to an address does: the row of tabs is where they ask
-   *  for it, with no reason to look for the hold first. Resolves to why
-   *  nothing was done, or null. */
+  /** Show, close or open one of the browser's tabs for the person, taking the
+   *  page on the way as going to an address does: the row of tabs is where
+   *  they ask for it, with no reason to look for the hold first. Resolves to
+   *  why nothing was done, or null. */
   async actOnTab(navigation: TabNavigation): Promise<BrowserNavigateRefusal | null> {
     const server = this.server;
     if (!server || this.state.phase !== 'live') return 'not_running';
@@ -473,6 +483,20 @@ export class BrowserViewSession {
       if (taken === 'gone' || this.server !== server) return null;
       return taken === 'held' ? this.go(navigation) : 'failed';
     });
+  }
+
+  /** Open a blank tab in front for the person, whose start page then takes
+   *  their keys (`openedTab`), as a browser's new tab does. Nothing while no
+   *  browser is live or a tab they opened is still on its way, so a key
+   *  pressed twice opens one. */
+  async openTab(): Promise<BrowserNavigateRefusal | null> {
+    if (this.state.phase !== 'live' || opensTab(this.state.pending)) return null;
+    return this.actOnTab({ action: 'new_tab' });
+  }
+
+  /** The start page of the tab the person opened took their keys. */
+  startPageFocused(): void {
+    this.update({ openedTab: null });
   }
 
   /** Shows *navigation* as on its way for as long as *work* runs. A switch
@@ -506,8 +530,15 @@ export class BrowserViewSession {
       .then(() => (ours() ? server.navigate(this.holder, navigation) : 'not_held' as const))
       .catch(() => 'failed' as const);
     this.going = going;
-    const refusal = await going;
-    if (refusal === null) await this.until(() => (this.server !== server || landed(navigation, this.state.tabs) ? true : undefined), LAND_WAIT_MS);
+    const answer = await going;
+    const refusal = typeof answer === 'string' ? answer : null;
+    if (typeof answer !== 'string') {
+      // A tab the person opened lands once it is the one shown, as a switch to it does.
+      const opened = answer?.tab ?? null;
+      const lands: BrowserNavigation = opened === null ? navigation : { action: 'show_tab', tab: opened };
+      await this.until(() => (this.server !== server || landed(lands, this.state.tabs) ? true : undefined), LAND_WAIT_MS);
+      if (opened !== null && this.server === server && landed(lands, this.state.tabs)) this.update({ openedTab: opened });
+    }
     if (refusal === 'not_held' && ours()) this.update({ control: 'none' });
     return refusal;
   }
@@ -755,14 +786,14 @@ export class BrowserViewSession {
       const server = this.server;
       if (!server) return;
       const surface = server.native && answer.native && this.nativeElsewhere !== server ? this.native : this.stream;
-      this.update(this.showOn(surface));
+      this.update({ ...this.showOn(surface), noXvfb: answer.no_xvfb ?? null });
       surface.show(server, answer);
       return;
     }
     // No browser to hold, and the hold went with it. The next one may start in
     // this run of the app, whichever run hosted the last.
     this.nativeElsewhere = null;
-    this.update({ phase: answer.state, frame: null, pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, control: 'none', ...this.showOn(this.stream) });
+    this.update({ phase: answer.state, frame: null, pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, control: 'none', noXvfb: answer.no_xvfb ?? null, ...this.showOn(this.stream) });
     // A download takes minutes, and nothing else says when it ends.
     if (answer.state === 'installing') {
       this.redial = null;

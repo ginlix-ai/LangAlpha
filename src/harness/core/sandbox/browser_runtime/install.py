@@ -6,36 +6,47 @@ have one, started on a profile of the runtime's, so nothing of their everyday
 browsing is touched. Where they have none, Chrome for Testing is downloaded
 only when they ask (``install chrome``), being several hundred MB. The
 runtime's ports are picked once, so its daemons and the browser always agree on
-them, from a range no system hands out on its own.
+them, from a range no system hands out on its own. On Linux the video's encoder
+(``video``) follows in the background: the toolset's own PyAV wheel, put into
+this Python's environment as the toolset puts it into an image's
+(``video_wheel``).
 """
 
 from __future__ import annotations
 
 import glob
 import hashlib
+import json
 import os
-import platform
 import random
 import shlex
 import socket
 import subprocess
 import sys
+import sysconfig
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import care, daemon, hold, host
 from .browsers import BROWSERS
 from .host import Host
 from .protocol import (
     INSTALL_LOCK,
+    VIDEO_UNIT,
     EngineRelease,
     InstallRefusal,
     engine_release,
     locked,
     state_file,
+    toolset_runtime,
     write_state,
 )
+
+if TYPE_CHECKING:
+    from ..toolset_runtime.units import Table
 
 _ENGINE_DIR = "engine"
 _DOWNLOAD_TIMEOUT_S = 120
@@ -47,6 +58,15 @@ _PORT_TRIES = 200
 #: What the Mac launcher is called, in the machine's state.
 _LAUNCHER = "chrome"
 _LOG = "install.log"
+_VIDEO_LOG = "video-install.log"
+#: Where the video's wheel unpacks, in the environment whose Python takes it,
+#: so every computer on one login shares it and it goes with that environment.
+_WHEEL_ROOT = "langalpha-toolset"
+#: When the video's last converge started, and how long that holds the next off:
+#: counted from the start, so a converge under way, or one that died without a
+#: word (out of memory, the machine asleep), holds it off as one that failed does.
+_VIDEO_TRIED = "video-tried"
+_VIDEO_RETRY_S = 3600
 
 # Where the engine's own ``install`` puts Chrome for Testing: the archive's
 # top folder dropped, under ``chrome-<version>``, or kept, as older engines did.
@@ -83,7 +103,7 @@ def get_chrome() -> None:
 
 
 def _install(chrome: bool) -> dict[str, object]:
-    name = platform_name()
+    name = toolset_runtime("converge").platform_name()
     release = engine_release(name) if name else None
     if release is None:
         return _answer(None, "unsupported")
@@ -121,22 +141,80 @@ def _install(chrome: bool) -> dict[str, object]:
         else:
             host.record(after)
         _drop_older_engines(engine)
+    start_video()
     # A Mac whose app hosts the browser needs a Chrome only for Google's sign-in,
     # which the app opens itself.
     return _answer(found, None if found or after.app_hosts() else "no_chrome")
 
 
+def video_wheel() -> tuple[str, Table] | None:
+    """Where the video's wheel converges, and the toolset table of it alone,
+    exposed in this Python's site-packages; None where it would not run here.
+
+    The wheel is a cloud computer's, so only Linux, on a C library and Python
+    its tags allow (the toolset's ``wheel_runs``). It goes only into an environment of its
+    own, as a machine's install makes, never a system Python's.
+    """
+    if not sys.platform.startswith("linux") or sys.prefix == sys.base_prefix:
+        return None
+    units, converge = toolset_runtime("units"), toolset_runtime("converge")
+    table = units.load()
+    unit = next((u for u in table.units if u["name"] == VIDEO_UNIT), None)
+    release = unit["platforms"].get(converge.platform_name() or "") if unit else None
+    if release is None or not converge.wheel_runs(release):
+        return None
+    site = sysconfig.get_paths()["purelib"]
+    exposed = dict(unit, expose=[os.path.join(site, os.path.basename(path)) for path in unit["expose"]])
+    alone = units.validate({"schema": units.SCHEMA, "revision": table.revision, "units": [exposed]})
+    return os.path.join(sys.prefix, _WHEEL_ROOT), alone
+
+
+def get_video() -> dict[str, object]:
+    """Converge the video's wheel (``video_wheel``) and answer what the
+    converge does; no units where it has no place here. Its own lock, so a
+    person's install never waits on it."""
+    found = video_wheel()
+    if found is None:
+        return {"units": {}}
+    return json.loads(toolset_runtime("converge").converge(*found).to_json())
+
+
+def start_video() -> None:
+    """Start the video's converge in the background where it is due, noting
+    when, so neither a second setup nor the next browser starts another. A
+    toolset table it cannot read, or a log or note it cannot write, leaves
+    the browser to its frames."""
+    try:
+        due = _video_due()
+    except (OSError, ValueError):
+        return
+    if not due:
+        return
+    try:
+        write_state(_VIDEO_TRIED, str(time.time()))
+        daemon.detach("install", "video", log=_VIDEO_LOG)
+    except OSError:
+        # The frames need none of it: a setup or a bridge carries on without.
+        pass
+
+
+def _video_due() -> bool:
+    """Whether an install starts the video's converge: its wheel has a place
+    here and is not in it, and none started within ``_VIDEO_RETRY_S``, which
+    on a lasting cause (a firewall that blocks the release host) would
+    download it again on every acquire."""
+    found = video_wheel()
+    if found is None or toolset_runtime("converge").current(found[0], found[1].units[0]):
+        return False
+    try:
+        tried_at = float(state_file(_VIDEO_TRIED).read_text())
+    except (OSError, ValueError):
+        return True
+    return time.time() - tried_at >= _VIDEO_RETRY_S
+
+
 def _answer(chrome: str | None, refused: InstallRefusal | None) -> dict[str, object]:
     return {"done": refused is None, "reason": refused, "chrome": chrome}
-
-
-def platform_name() -> str | None:
-    """This machine's platform, as the engine's release names it."""
-    system = {"darwin": "darwin", "linux": "linux"}.get(sys.platform)
-    machine = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
-        platform.machine().lower()
-    )
-    return f"{system}-{machine}" if system and machine else None
 
 
 def _engine(release: EngineRelease) -> str:

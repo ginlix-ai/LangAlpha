@@ -28,8 +28,14 @@ export function pendingTabs(tabs: BrowserTab[], pending: BrowserNavigation[]): P
   }));
 }
 
+/** A new tab the person asked for is on its way. */
+export function opensTab(pending: BrowserNavigation[]): boolean {
+  return pending.some((one) => one.action === 'new_tab');
+}
+
 /** Whether the stream's *tabs* show *navigation* done; anything but a tab's is
- *  done once the computer answers, the page then saying it loads. */
+ *  done once the computer answers, the page then saying it loads. A new tab
+ *  lands as a switch to the tab the computer says it opened does. */
 export function landed(navigation: BrowserNavigation, tabs: BrowserTab[]): boolean {
   if (navigation.action === 'show_tab') return tabs.some((tab) => tab.id === navigation.tab && tab.active);
   if (navigation.action === 'close_tab') return !tabs.some((tab) => tab.id === navigation.tab);

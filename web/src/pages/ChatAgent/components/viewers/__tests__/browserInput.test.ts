@@ -1,8 +1,40 @@
 // @vitest-environment node
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { clientOs } from '@/lib/clientOs';
 import { encodeInput } from '../../filePanel/browserProtocol';
 import type { FrameGeometry } from '../../filePanel/browserStream';
-import { keyInput, pagePoint } from '../browserInput';
+import { isNewTabKey, keyInput, newTabShortcutLabel, pagePoint } from '../browserInput';
+
+vi.mock('@/lib/clientOs', () => ({ clientOs: vi.fn(() => 'mac') }));
+
+describe('isNewTabKey', () => {
+  const key = (fields: Partial<{ key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }>) =>
+    isNewTabKey({ key: 't', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...fields });
+
+  it('is Cmd+T on a Mac and Ctrl+T elsewhere, as a browser opens a tab', () => {
+    vi.mocked(clientOs).mockReturnValue('mac');
+    expect(key({ metaKey: true })).toBe(true);
+    expect(key({ key: 'T', metaKey: true })).toBe(true);
+    expect(key({ ctrlKey: true })).toBe(false);
+    expect(key({ metaKey: true, shiftKey: true })).toBe(false);
+    expect(key({ metaKey: true, altKey: true })).toBe(false);
+    expect(key({})).toBe(false);
+    expect(newTabShortcutLabel()).toBe('⌘T');
+    vi.mocked(clientOs).mockReturnValue('windows');
+    expect(key({ ctrlKey: true })).toBe(true);
+    expect(key({ metaKey: true })).toBe(false);
+    expect(key({ ctrlKey: true, metaKey: true })).toBe(false);
+    expect(newTabShortcutLabel()).toBe('Ctrl T');
+  });
+
+  it('is the key where T sits on a layout with no Latin letters, and only there', () => {
+    vi.mocked(clientOs).mockReturnValue('windows');
+    expect(key({ key: 'е', code: 'KeyT', ctrlKey: true })).toBe(true);
+    // Dvorak puts Y where T sits: Ctrl+Y is the page's.
+    expect(key({ key: 'y', code: 'KeyT', ctrlKey: true })).toBe(false);
+    vi.mocked(clientOs).mockReturnValue('mac');
+  });
+});
 
 describe('pagePoint', () => {
   // A 960x600 frame of a page 1280 wide and 800 tall, whose metadata says 943.

@@ -105,6 +105,30 @@ def platform_name() -> str | None:
     return f"{system}-{machine}" if system and machine else None
 
 
+def wheel_runs(release: dict) -> bool:
+    """Whether the wheel *release* names loads on the Python running this, the
+    one whose site-packages takes it, by its file's tags: a ``manylinux_X_Y``
+    build on glibc X.Y or later, and a ``cp3N-abi3`` one on Python 3.N or later."""
+    name = release["url"].rsplit("/", 1)[-1]
+    glibc = re.search(r"manylinux_(\d+)_(\d+)", name)
+    if glibc:
+        libc, version = platform.libc_ver()
+        try:
+            have = tuple(int(part) for part in version.split(".")[:2])
+        except ValueError:
+            return False
+        if libc != "glibc" or have < (int(glibc[1]), int(glibc[2])):
+            return False
+    abi = re.search(r"-cp3(\d+)-abi3-", name)
+    return not abi or sys.version_info[:2] >= (3, int(abi[1]))
+
+
+def current(root: str, unit: Unit) -> bool:
+    """Whether *unit* is in place under *root* as the table pins it, read
+    without the lock: what a converge would find ``CURRENT``."""
+    return read_state(root)["units"].get(unit["name"]) == units.pin(unit) and _Slot(root, unit).in_place()
+
+
 def converge(root: str, table: units.Table) -> Answer:
     """Install every unit that is not current, under the root's lock."""
     # Every link written points at a path under it, which a relative root
@@ -352,6 +376,10 @@ class _Wheel(_Kind):
                 # The image's Python makes its site-packages folder, so one
                 # that is missing is a Python the wheel was not pinned for.
                 raise Failed("python", f"{folder} is not on this machine")
+        release = _release(self.unit)
+        if release is not None and not wheel_runs(release):
+            # A release with none for this platform fails at its fetch.
+            raise Failed("python", f"{release['url']} does not load on this Python")
 
     def _line(self) -> bytes:
         site = os.path.join(self.version_dir, units.WHEEL_SITE)

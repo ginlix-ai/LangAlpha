@@ -59,11 +59,6 @@ def for_launch(record: Launch | None, h: Host) -> str:
     return h.engine
 
 
-def stale(record: Launch, h: Host) -> bool:
-    """Whether *record*'s browser runs a version an update has since replaced."""
-    return bool(record.engine) and record.engine != pinned(h)
-
-
 def files(h: Host, record: Launch | None) -> frozenset[str]:
     """Every file the engine's processes may run from, as the kernel names a
     process's file, by its real path: the host's, the version the open browser

@@ -5,6 +5,7 @@ from __future__ import annotations
 import socket
 import struct
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -230,3 +231,53 @@ def test_a_screen_that_ends_is_gone(serve, call):
     with pytest.raises(xdamage.Gone):
         damage.wait(2.0) if call == "wait" else damage.clear()
     damage.close()
+
+
+class _Socket:
+    """A socket that connects only at *listening*, recording what it was asked."""
+
+    def __init__(self, asked: list[str], listening: set[str]) -> None:
+        self.asked, self.listening, self.closed = asked, listening, False
+
+    def settimeout(self, seconds: float) -> None:
+        pass
+
+    def connect(self, address: str) -> None:
+        self.asked.append(address)
+        if address not in self.listening:
+            raise FileNotFoundError(address)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _sockets(monkeypatch, platform: str, made) -> None:
+    monkeypatch.setattr(xclient, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(
+        xclient,
+        "socket",
+        SimpleNamespace(AF_UNIX=socket.AF_UNIX, SOCK_STREAM=socket.SOCK_STREAM, socket=lambda family, kind: made()),
+    )
+
+
+@pytest.mark.parametrize(
+    ("platform", "listening", "asked"),
+    [
+        # An X server not run as root may have no file where /tmp/.X11-unix is
+        # not its own; on Linux it listens on the abstract name either way.
+        ("linux", {"\0/tmp/.X11-unix/X7"}, ["\0/tmp/.X11-unix/X7"]),
+        ("linux", {"/tmp/.X11-unix/X7"}, ["\0/tmp/.X11-unix/X7", "/tmp/.X11-unix/X7"]),
+        ("darwin", {"/tmp/.X11-unix/X7"}, ["/tmp/.X11-unix/X7"]),
+    ],
+)
+def test_the_screen_is_dialed_as_libxcb_dials_it(monkeypatch, platform, listening, asked):
+    tried: list[str] = []
+    _sockets(monkeypatch, platform, lambda: _Socket(tried, listening))
+    assert not xclient._dial(":7.0").closed
+    assert tried == asked
+
+
+def test_a_screen_with_no_socket_fails_the_dial(monkeypatch):
+    _sockets(monkeypatch, "linux", lambda: _Socket([], set()))
+    with pytest.raises(FileNotFoundError):
+        xclient._dial(":7")
