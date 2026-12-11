@@ -18,7 +18,7 @@ _NAMES = ["report_back_analyst_thread_id", "report_back_ptc_thread_id"]
 @pytest.mark.parametrize("name", _NAMES)
 def test_a_client_cannot_name_the_analyst_a_report_back_consumes(name):
     request = ChatRequest.model_validate({"messages": [], name: "ptc-1"})
-    with patch.object(messaging, "_is_service_request", return_value=False):
+    with patch.object(messaging, "is_server_request", return_value=False):
         cleared = messaging._client_body(request, object())
     assert cleared.report_back_analyst_thread_id is None
     assert "ptc-1" not in cleared.model_dump_json()
@@ -27,6 +27,6 @@ def test_a_client_cannot_name_the_analyst_a_report_back_consumes(name):
 @pytest.mark.parametrize("name", _NAMES)
 def test_the_server_keeps_the_analyst_it_names(name):
     request = ChatRequest.model_validate({"messages": [], name: "ptc-1"})
-    with patch.object(messaging, "_is_service_request", return_value=True):
+    with patch.object(messaging, "is_server_request", return_value=True):
         assert messaging._client_body(request, object()) is request
     assert request.report_back_analyst_thread_id == "ptc-1"

@@ -152,3 +152,105 @@ async def test_a_name_saved_since_the_preview_refuses_the_import_with_a_409(impo
     assert exc.value.status_code == 409
     assert exc.value.detail["code"] == "secret_taken"
     assert exc.value.detail["names"] == ["NEW"]
+
+
+# -- who reaches the vault ------------------------------------------------------
+
+SERVICE_TOKEN = "svc-token"
+
+
+@pytest.fixture
+def vault_app(monkeypatch):
+    """The vault router with its real auth: no dependency overrides, a
+    server that checks sessions (not oss) and has a service token."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from src.server.utils import api
+
+    monkeypatch.setattr(api, "HOST_MODE", "platform")
+    monkeypatch.setattr(api, "_SERVICE_TOKEN", SERVICE_TOKEN)
+    reveal = AsyncMock(return_value="sk-test-value")
+    monkeypatch.setattr(user_vault, "reveal_user_secret", reveal)
+    monkeypatch.setattr(user_vault, "get_user_secrets", AsyncMock(return_value=[]))
+    app = FastAPI()
+    app.include_router(user_vault.router)
+    client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    return client, reveal
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path", ["/api/v1/mcp/vault/secrets/API_KEY/reveal", "/api/v1/mcp/vault/secrets"]
+)
+async def test_service_token_never_reaches_the_vault(vault_app, path):
+    """No service reads a user's secrets through these routes."""
+    client, reveal = vault_app
+    async with client:
+        resp = await client.get(
+            path, headers={"X-Service-Token": SERVICE_TOKEN, "X-User-Id": "user-1"}
+        )
+    assert resp.status_code == 403
+    reveal.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_service_token_writes_no_secret(vault_app, monkeypatch):
+    client, _ = vault_app
+    create = AsyncMock()
+    monkeypatch.setattr(user_vault, "create_user_secret", create)
+    async with client:
+        resp = await client.post(
+            "/api/v1/mcp/vault/secrets",
+            json={"name": "API_KEY", "value": "sk-planted"},
+            headers={"X-Service-Token": SERVICE_TOKEN, "X-User-Id": "user-1"},
+        )
+    assert resp.status_code == 403
+    create.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_service_token_imports_no_secret(vault_app, monkeypatch):
+    client, _ = vault_app
+    save = AsyncMock()
+    monkeypatch.setattr(user_vault.vault_writes, "save", save)
+    async with client:
+        resp = await client.post(
+            "/api/v1/mcp/vault/import",
+            json={"content": "API_KEY=sk-planted\n"},
+            headers={"X-Service-Token": SERVICE_TOKEN, "X-User-Id": "user-1"},
+        )
+    assert resp.status_code == 403
+    save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_wrong_service_token_is_refused_as_before(vault_app):
+    client, reveal = vault_app
+    async with client:
+        resp = await client.get(
+            "/api/v1/mcp/vault/secrets/API_KEY/reveal",
+            headers={"X-Service-Token": "wrong", "X-User-Id": "user-1"},
+        )
+    assert resp.status_code == 401
+    reveal.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bearer",
+    [
+        "lac1.computer-token",  # a computer's ``la`` token
+        "la_pat_personal-token",  # a personal access token
+    ],
+)
+async def test_tokens_never_reveal_a_secret(vault_app, bearer):
+    """Only a session's JWT resolves here; a token is refused before any read."""
+    client, reveal = vault_app
+    async with client:
+        resp = await client.get(
+            "/api/v1/mcp/vault/secrets/API_KEY/reveal",
+            headers={"Authorization": f"Bearer {bearer}"},
+        )
+    assert resp.status_code == 401
+    reveal.assert_not_awaited()

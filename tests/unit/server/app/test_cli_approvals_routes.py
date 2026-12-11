@@ -277,6 +277,62 @@ async def test_a_secret_answer_to_what_does_not_wait_for_one_saves_nothing(
     decide.assert_not_awaited()
 
 
+@pytest.fixture
+def service_api(approvals_api):
+    """The routes as the server's own call reaches them: the service token."""
+    approvals_api.dependency_overrides[get_principal] = lambda: Principal(
+        user_id="test-user-123", auth="service"
+    )
+    return approvals_api
+
+
+@pytest.mark.asyncio
+async def test_the_service_token_answers_no_request_for_a_secret(
+    service_api, monkeypatch, save
+):
+    monkeypatch.setattr(store, "get", AsyncMock(return_value=_secret_request()))
+    decide = AsyncMock()
+    monkeypatch.setattr(store, "decide", decide)
+
+    async with await _client(service_api) as c:
+        resp = await c.post(f"/api/v1/cli/approvals/{APPROVAL}/secret", json={"value": "planted"})
+
+    assert resp.status_code == 403
+    save.assert_not_awaited()
+    decide.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["secret_import", "secret_delete", "secret_request"])
+async def test_the_service_token_approves_no_change_to_the_vault(
+    service_api, monkeypatch, action
+):
+    monkeypatch.setattr(store, "get", AsyncMock(return_value=replace(_approval(), action=action)))
+    decide = AsyncMock()
+    monkeypatch.setattr(store, "decide", decide)
+
+    async with await _client(service_api) as c:
+        resp = await c.post(f"/api/v1/cli/approvals/{APPROVAL}/decision", json={"approve": True})
+
+    assert resp.status_code == 403
+    decide.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_service_token_still_answers_what_leaves_the_vault_alone(
+    service_api, monkeypatch
+):
+    monkeypatch.setattr(store, "get", AsyncMock(return_value=_approval()))
+    decide = AsyncMock(return_value={"approval_id": APPROVAL, "status": "approved"})
+    monkeypatch.setattr(store, "decide", decide)
+
+    async with await _client(service_api) as c:
+        resp = await c.post(f"/api/v1/cli/approvals/{APPROVAL}/decision", json={"approve": True})
+
+    assert resp.status_code == 200
+    decide.assert_awaited_once()
+
+
 @pytest.mark.asyncio
 async def test_a_secret_saved_as_its_request_lapsed_stays_saved(
     approvals_api, monkeypatch, save
