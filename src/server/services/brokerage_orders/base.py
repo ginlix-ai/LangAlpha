@@ -8,6 +8,7 @@ are settled here so an adapter only ever reads its own envelope.
 from __future__ import annotations
 
 import json
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -149,6 +150,9 @@ class OrderAdapter(ABC):
     #: one, under a new id and with nothing linking the two, so a cancel read
     #: back may be an edit rather than an end.
     edits_by_replace: ClassVar[bool] = False
+    #: Keys :meth:`parse_request` reads as one field, the first one present
+    #: winning, in any object of a request (the call's own and each leg's).
+    request_aliases: ClassVar[tuple[tuple[str, ...], ...]] = ()
 
     def parse_result(
         self,
@@ -271,6 +275,58 @@ class OrderAdapter(ABC):
         IBKR refuses an instruction with an error object and Robinhood with
         prose, and neither means the order never reached the venue.
         """
+
+
+def argument_problem(
+    args: Mapping[str, Any],
+    *,
+    parameters: Sequence[str] | None,
+    aliases: Sequence[Sequence[str]] = (),
+) -> str | None:
+    """Why an order call cannot be shown to the user as the order the vendor
+    would run, or None when it can.
+
+    The approval card shows an adapter's reading of the call and the vendor
+    runs its own, so every argument has to mean one thing to both. Refused:
+    a key the tool's input schema does not declare (``parameters``, its
+    top-level property names; None when they are unknown, which refuses),
+    two keys of one object that a lenient parser reads as one
+    (``colliding_keys``), two keys an adapter reads as one field
+    (``aliases``, in any object of the call), and a number JSON cannot carry.
+    """
+    from src.server.services.egress.jsonrpc import colliding_keys
+
+    if parameters is None:
+        return "the tool's parameters are not known, so the order cannot be shown"
+    declared = set(parameters)
+    if extra := sorted(str(k) for k in args if k not in declared):
+        return f"{extra[0]!r} is not a parameter of this tool"
+    if (pair := colliding_keys(dict(args))) is not None:
+        return f"{pair[0]!r} and {pair[1]!r} name the same field; send one"
+    for node in _walk(args):
+        if isinstance(node, float) and not math.isfinite(node):
+            return "a number in the order is not finite"
+        if not isinstance(node, Mapping):
+            continue
+        for group in aliases:
+            present = [key for key in group if key in node]
+            if len(present) > 1:
+                return f"{present[0]!r} and {present[1]!r} are the same field; send one"
+    return None
+
+
+def _walk(value: Any) -> list[Any]:
+    """Every value in a call's arguments, the arguments themselves first."""
+    found: list[Any] = []
+    stack = [value]
+    while stack:
+        node = stack.pop()
+        found.append(node)
+        if isinstance(node, Mapping):
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return found
 
 
 def adapter_for(vendor: str) -> OrderAdapter | None:
