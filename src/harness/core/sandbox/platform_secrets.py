@@ -28,13 +28,20 @@ logger = structlog.get_logger(__name__)
 _SECRET_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,62}$")
 _ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
-# Env names that conventionally carry a credential. Deliberately narrower than
-# mcp_sanitize's redaction heuristic, which also flags long values: a match
-# here withholds a variable from the sandbox, so a non-secret must not match.
+# Env names that conventionally carry a credential. Used to collect the host's
+# own credentials by value, so one a built-in server's env repeats under an
+# allowed name is still withheld.
 _CREDENTIAL_ENV_RE = re.compile(
     r"(?:^|_)(?:API_KEY|ACCESS_KEY|SECRET_KEY|PRIVATE_KEY|SECRET|TOKEN|PASSWORD)$",
     re.IGNORECASE,
 )
+# The built-in server env a multi-user deployment sends a sandbox as plaintext:
+# settings that say where a service is, never how to authenticate to it. Every
+# other name is withheld there, since a name does not reliably say whether its
+# value is a credential. A credential reaches such a sandbox only as a managed
+# Secret (a catalog binding), and the names the installed agent parts settle
+# (``harness.agent.parts.sandbox_env``) are theirs to send.
+SANDBOX_ENV_ALLOWED: frozenset[str] = frozenset({"LANGALPHA_DATA_URL"})
 
 
 class PlatformSecretError(RuntimeError):
@@ -214,8 +221,8 @@ def platform_secrets_active(config: CoreConfig, *, kind: str | None = None) -> b
     catalog. Configuring ``sandbox.platform_secrets`` is the opt-in, so hosted
     deployments and OSS + Daytona users alike get managed-secret injection.
     With an empty catalog nothing is managed: self-hosted, built-in env stays
-    plaintext; hosted, credential-named built-in env is withheld instead
-    (``platform_secrets_required``).
+    plaintext; multi-user, built-in env off ``SANDBOX_ENV_ALLOWED`` is
+    withheld instead (``platform_secrets_required``).
     ``kind`` asks for one computer's provider rather than the deployment's.
     """
 
@@ -238,23 +245,18 @@ def provider_credentials_configured(config: CoreConfig, kind: str) -> bool:
     return bool(getattr(settings, "api_key", ""))
 
 
-def platform_secrets_required(
-    config: CoreConfig, *, kind: str | None = None, host_mode: str | None = None
-) -> bool:
-    """Whether a platform credential may reach this sandbox only as a managed Secret.
+def platform_secrets_required(*, host_mode: str | None = None) -> bool:
+    """Whether a platform credential may reach a sandbox only as a managed Secret.
 
-    Hosted mode on a capable provider: a built-in env var named like a
-    credential reaches the sandbox only through a catalog binding, and is
-    withheld otherwise. The catalog may be empty, which just means no built-in
-    needs one; the guard is the withholding, not the catalog's presence.
-    ``kind`` asks for one computer's provider rather than the deployment's.
+    Every deployment but a self-hosted one (``HOST_MODE`` exactly ``oss``),
+    whatever the computer's kind and whatever the catalog: built-in server env
+    reaches the sandbox only through a catalog binding or under a name on
+    ``SANDBOX_ENV_ALLOWED``, and is withheld otherwise. A kind that cannot hold
+    Secrets (Docker, a trusted SSH machine) therefore gets no credential at
+    all, and an empty catalog just means none is delivered.
     """
 
-    return _resolved_host_mode(
-        host_mode
-    ) == "platform" and provider_kind_supports_platform_secrets(
-        kind or config.sandbox.provider
-    )
+    return _resolved_host_mode(host_mode) != "oss"
 
 
 def require_platform_secret_capable(
@@ -266,15 +268,18 @@ def require_platform_secret_capable(
     the host's environment into ordinary sandbox env. Self-hosted, that is the
     documented fall-through; hosted, those credentials are the platform's.
     A machine the deployment does not trust is exempt: it is never given a
-    host-resolved value at all, so it has nothing to hold.
+    host-resolved value at all, so it has nothing to hold. Without a catalog
+    there is nothing to refuse: such a kind is still never sent a credential,
+    since ``platform_secrets_required`` withholds them whatever the catalog.
 
     Raises:
-        PlatformSecretConfigurationError: In hosted mode with a catalog, for
-            the first of ``kinds`` that cannot hold platform Secrets.
+        PlatformSecretConfigurationError: In any mode but ``oss`` with a
+            catalog, for the first of ``kinds`` that cannot hold platform
+            Secrets.
     """
     if not config.sandbox.platform_secrets:
         return
-    if _resolved_host_mode(host_mode) != "platform":
+    if not platform_secrets_required(host_mode=host_mode):
         return
     for kind in kinds:
         cls = _provider_class(kind)

@@ -207,16 +207,8 @@ def test_active_gate_is_host_agnostic():
 
 
 def test_required_gate_is_the_hosted_fail_closed_guard():
-    assert platform_secrets_required(_config(), host_mode="platform")
-    assert not platform_secrets_required(_config(), host_mode="oss")
-    assert not platform_secrets_required(
-        _config(provider="docker"), host_mode="platform"
-    )
-    # Required is capability-only — an empty catalog is still "required" so the
-    # hosted deploy fails closed rather than silently running on plaintext.
-    assert platform_secrets_required(
-        _config(platform_secrets=()), host_mode="platform"
-    )
+    assert platform_secrets_required(host_mode="platform")
+    assert not platform_secrets_required(host_mode="oss")
 
 
 def _hash(value: str) -> str:
@@ -690,3 +682,93 @@ async def test_verify_requires_the_marker_and_a_fixed_env_a_new_sandbox(
     assert isinstance(raised.value, PlatformSecretReplacementRequired) is (
         runtime_cls is _FixedEnvRuntime
     )
+
+
+def _computer_sandbox(monkeypatch, config: CoreConfig, kind: str, **facts):
+    """A sandbox for one computer, built as the server builds it: the config's
+    ``sandbox.provider`` is the computer's own kind."""
+    from harness.core.sandbox.sandbox import Sandbox
+
+    monkeypatch.setattr("src.config.env.HOST_MODE", "platform")
+    with patch(
+        "harness.core.sandbox.sandbox.create_provider",
+        return_value=fake_provider(kind, **facts),
+    ):
+        return Sandbox(config)
+
+
+@pytest.mark.parametrize(
+    ("kind", "facts"), [("docker", {}), ("ssh", {"trusted_host": True})]
+)
+@pytest.mark.parametrize("config_provider", ["daytona", "own kind"])
+def test_multi_user_computers_that_cannot_hold_secrets_get_no_vendor_key(
+    monkeypatch, kind, facts, config_provider
+):
+    # A Docker or trusted SSH computer in a deployment that also runs Daytona:
+    # whichever provider the config names, the key is not sent as plaintext.
+    monkeypatch.setenv("FMP_API_KEY", "real-fmp-value")
+    config = _config(platform_secrets=())
+    if config_provider == "own kind":
+        config.sandbox.provider = kind
+    config.sandbox.ssh.trusted_host = True
+    config.mcp.servers[0].env = {
+        "FMP_API_KEY": "real-fmp-value",
+        # Not named like a credential, nor equal to the host's own key.
+        "VENDOR_AUTH": "literal-vendor-value",
+    }
+    sandbox = _computer_sandbox(monkeypatch, config, kind, **facts)
+
+    env_vars = sandbox._build_sandbox_env_vars(
+        build_platform_secret_bindings(sandbox.config)
+    )
+
+    assert "FMP_API_KEY" not in env_vars
+    assert "VENDOR_AUTH" not in env_vars
+    assert "real-fmp-value" not in env_vars.values()
+    assert "literal-vendor-value" not in env_vars.values()
+
+
+@pytest.mark.parametrize("host_mode", ["platform", "hosted", "Platform", ""])
+def test_any_host_mode_but_oss_withholds(monkeypatch, host_mode):
+    assert platform_secrets_required(host_mode=host_mode)
+    monkeypatch.setattr("src.config.env.HOST_MODE", host_mode)
+    assert platform_secrets_required()
+
+
+@pytest.mark.parametrize("host_mode", ["hosted", "Platform", ""])
+def test_any_host_mode_but_oss_refuses_a_catalog_kind_without_secrets(host_mode):
+    with pytest.raises(
+        PlatformSecretConfigurationError, match="docker cannot hold platform Secrets"
+    ):
+        require_platform_secret_capable(_config(), ("docker",), host_mode=host_mode)
+
+
+@pytest.mark.parametrize("provider", ["daytona", "docker"])
+def test_multi_user_env_lets_only_allowed_names_through(monkeypatch, provider):
+    monkeypatch.setenv("LANGALPHA_DATA_URL", "http://data.test")
+    config = _config(provider=provider, platform_secrets=())
+    config.mcp.servers[0].env = {
+        "LANGALPHA_DATA_URL": "${LANGALPHA_DATA_URL}",
+        "REGION": "eu",
+        "VENDOR_BEARER": "opaque-value",
+    }
+    sandbox = _computer_sandbox(monkeypatch, config, provider)
+
+    env_vars = sandbox._build_sandbox_env_vars({})
+
+    assert env_vars["LANGALPHA_DATA_URL"] == "http://data.test"
+    assert "REGION" not in env_vars
+    assert "VENDOR_BEARER" not in env_vars
+
+
+def test_oss_env_keeps_every_builtin_name(monkeypatch):
+    # Self-hosted, the operator's server env reaches their own sandbox as set.
+    config = _config(provider="docker", platform_secrets=())
+    config.mcp.servers[0].env = {"REGION": "eu", "VENDOR_BEARER": "opaque-value"}
+    sandbox = _computer_sandbox(monkeypatch, config, "docker")
+    monkeypatch.setattr("src.config.env.HOST_MODE", "oss")
+
+    env_vars = sandbox._build_sandbox_env_vars({})
+
+    assert env_vars["REGION"] == "eu"
+    assert env_vars["VENDOR_BEARER"] == "opaque-value"
