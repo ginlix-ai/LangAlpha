@@ -108,7 +108,7 @@ _SETTINGS_LINK = {"url": "/settings?tab=model", "label": "Open Settings"}
 def enforced() -> bool:
     from src.config import settings
 
-    return settings.HOST_MODE == "platform"
+    return settings.multi_user()
 
 
 def is_operator_endpoint(url: str) -> bool:

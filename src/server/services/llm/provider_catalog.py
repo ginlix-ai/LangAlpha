@@ -21,7 +21,7 @@ def provider_catalog() -> list[dict]:
     access_type, different region) are attached as ``region_variants`` on the
     parent's entry so the wizard can show an inline region toggle.
     """
-    from src.config.settings import HOST_MODE
+    from src.config.settings import multi_user
     from src.llms.llm import LLM
 
     config = LLM.get_model_config()
@@ -93,7 +93,7 @@ def provider_catalog() -> list[dict]:
         if info.get("platform"):
             continue
         # Local providers (Ollama, LM Studio, vLLM) are OSS-only
-        if info.get("access_type") == "local" and HOST_MODE == "platform":
+        if info.get("access_type") == "local" and multi_user():
             continue
         if not config.provider_listed(info):
             continue

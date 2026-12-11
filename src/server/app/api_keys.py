@@ -236,14 +236,14 @@ class UpdateApiKeysRequest(BaseModel):
     def validate_api_keys(cls, v):
         if v is None:
             return v
-        from src.config.settings import HOST_MODE
+        from src.config.settings import multi_user
         for provider, key in v.items():
             if key is not None:
                 if len(key) > 4096:
                     raise ValueError(f"API key for {provider} must be under 4096 chars")
                 if key and not key.isascii():
                     raise ValueError(f"API key for {provider} must be ASCII")
-                if HOST_MODE == "platform" and key and len(key) < 8:
+                if multi_user() and key and len(key) < 8:
                     raise ValueError(f"API key for {provider} must be at least 8 chars")
         return v
 
