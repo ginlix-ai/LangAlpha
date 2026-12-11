@@ -88,6 +88,11 @@ Use for: disposable one-shots — quick MCP calls, small transforms, sanity chec
 Do not use for iterative or reusable code - write to a file and run via Bash instead.
 Import MCP tools: from tools.{server} import {tool}
 
+When the code will take more than about half a minute, make it report
+progress so the user sees a bar: import job_progress, then for item in
+job_progress.track(items, label="Download"): ... For several bars, read
+.agents/skills/langalpha-doc/references/progress.md
+
 Args:
     code: Python code to execute. Print a summary to stdout. It runs in
         your workspace folder, so use RELATIVE paths (<task>/,
@@ -97,11 +102,6 @@ Args:
 
 Returns:
     SUCCESS or ERROR, then what it printed, stdout and stderr together.{after}
-
-Code you expect to take more than about half a minute can show the user a
-progress bar: import job_progress, then for item in job_progress.track(items,
-label="Download"): ... For several bars, read
-.agents/skills/langalpha-doc/references/progress.md
 """
 # The main agent's run moves to the background past the wait; a subagent's
 # call waits until its run ends. The hand-off result and the notice tell the

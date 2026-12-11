@@ -17,7 +17,7 @@ for i, day in enumerate(days, 1):
     job_progress.update(done=i, total=len(days), label="Backtest", message=str(day))
 ```
 
-- `track(iterable, label=..., total=None)` wraps a loop, takes `total` from `len()` when it can, and ends the bar as done when the loop finishes or as failed when it raises.
+- `track(iterable, label=..., total=None)` wraps a loop, takes `total` from `len()` when it can, and ends the bar as done when the loop finishes or as failed when it raises. A `break` also ends it as failed, so after a `break` that found what it wanted, end it yourself: `job_progress.update("Download", label="Download", state="done")`, the label as its id. A `track` kept in a variable stays open after a `break`: call its `close()` first, or closing it later marks the bar failed again.
 - `update(id="", *, done, total, percent, label, message, state)` sets a bar. Each call replaces all of that bar's fields, so pass every field you want shown. `state="done"` or `"error"` ends the bar early.
 - Calls are throttled to 4 writes a second per bar, so call on every step.
 
