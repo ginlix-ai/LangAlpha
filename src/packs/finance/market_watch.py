@@ -58,9 +58,9 @@ from harness.agent.provenance.types import (
 from src.config.settings import get_market_watch_min_interval
 from src.data_client.instrument_clock import clock_for_ref
 from src.data_client.registry import get_market_data_provider
-from market_protocol import AssetClass, MarketPhase
+from market_protocol import TRADING_PHASES, AssetClass
 from src.tools.market_data.display import resolve_ref
-from src.tools.market_data.quote_format import current_price, format_quote_block
+from src.tools.market_data.quote_format import current_price, format_quote_block, holds_last_print
 from src.packs.finance.watch_list import get_watchlist
 
 logger = logging.getLogger(__name__)
@@ -73,10 +73,11 @@ _STAMP_NOTE = "Automated live-price feed (not a user message)."
 # one call; 3 the same block kept as history (``MARKET_WATCH_KEPT_SINCE``).
 _STAMP_SCHEMA_VERSION = MARKET_WATCH_KEPT_SINCE
 
-# Phases in which a watched price can move. A lunch break holds the morning
-# close and an index's extended hours hold the regular close, so a stamp then
-# would only repeat a price the venue is not changing.
-_MOVING_PHASES = (MarketPhase.PRE, MarketPhase.REGULAR, MarketPhase.POST)
+# Phases in which a watched price can move (``TRADING_PHASES``). A lunch
+# break holds the morning close and an index's extended hours hold the
+# regular close, so a stamp then would only repeat a price the venue is not
+# changing. The US overnight session moves prices, if thinly: the block is
+# written only once something watched has traded in it (:func:`_all_held`).
 
 # Direct tools whose call already puts a fresh price for the symbol in front of
 # the model; when the current batch has one for a watched ticker we skip the
@@ -99,9 +100,35 @@ def _any_venue_open(symbols: list[str]) -> bool:
         ref = resolve_ref(sym, AssetClass.EQUITY)
         if ref is None:
             return True
-        if clock_for_ref(ref).phase(now) in _MOVING_PHASES:
+        if clock_for_ref(ref).phase(now) in TRADING_PHASES:
             return True
     return False
+
+
+def _all_held(snaps: list[dict[str, Any]]) -> bool:
+    """Whether every watched row holds its last print through the overnight
+    session (:func:`holds_last_print`), so a block would repeat old prices.
+
+    ``holds_last_print`` answers only for a row on an overnight venue, so a
+    row whose own venue is not trading (an index, a venue shut at this hour)
+    holds its print too. Without one quiet overnight row nothing is held and
+    no clock is read; a row with no readable clock counts as moving.
+    """
+    refs = [resolve_ref(s.get("symbol"), AssetClass.EQUITY) for s in snaps]
+    quiet = [ref is not None and holds_last_print(s, ref) for s, ref in zip(snaps, refs)]
+    if not any(quiet):
+        return False
+    now = datetime.now(timezone.utc)
+
+    def shut(ref: Any) -> bool:
+        if ref is None:
+            return False
+        try:
+            return clock_for_ref(ref).phase(now) not in TRADING_PHASES
+        except Exception:
+            return False
+
+    return all(q or shut(ref) for q, ref in zip(quiet, refs))
 
 
 def _trailing_tool_batch(messages: list[Any]) -> list[ToolMessage]:
@@ -262,9 +289,11 @@ class MarketWatchMiddleware(AgentMiddleware):
             if (
                 self._last_fetched_at is not None
                 and time.monotonic() - self._last_fetched_at < self._min_interval
-                and self._last_block
+                and self._last_block is not None
                 and watched == self._last_symbols
             ):
+                if not self._last_block:
+                    return None  # nothing watched has traded tonight
                 # The writer stores the uppercased list sorted.
                 if last_stated(state, MARKET_WATCH_ROW_KIND, "symbols") == sorted(
                     watched
@@ -277,6 +306,8 @@ class MarketWatchMiddleware(AgentMiddleware):
                 return None
             self._last_block = block
             self._last_symbols = watched
+            if not block:
+                return None
             try:
                 runtime.stream_writer(
                     {
@@ -319,7 +350,8 @@ class MarketWatchMiddleware(AgentMiddleware):
         return update
 
     async def _fetch_block(self, symbols: list[str], user_id: Any) -> str | None:
-        """Fetch + format a quote block; None on failure/empty. Updates throttle state."""
+        """Fetch + format a quote block; None on failure/empty, '' when every row
+        holds its last print overnight. Updates throttle state."""
         try:
             provider = get_market_data_provider()
             if inspect.isawaitable(provider):
@@ -329,6 +361,9 @@ class MarketWatchMiddleware(AgentMiddleware):
             )
             if not snaps:
                 return None
+            if _all_held(snaps):
+                self._last_fetched_at = time.monotonic()
+                return ""
             block = format_quote_block(
                 snaps, prev_prices=self._last_prices, asset_class=AssetClass.EQUITY
             )

@@ -8,17 +8,14 @@ import time
 from bisect import bisect_left
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
-from zoneinfo import ZoneInfo
 
 from src.config.core import get_infrastructure_config
 from src.data_client.normalize import ref_for_key, series_lineage
 from market_protocol import to_canonical
 from market_protocol.enums import AssetClass, PriceTreatment, Tier
 from market_protocol.intervals import schema_for_legacy
-from src.data_client.instrument_clock import clock_for
+from src.data_client.instrument_clock import InstrumentClock, clock_for
 from src.packs.finance.market_hours import current_trading_date, interval_seconds
-
-_ET = ZoneInfo("America/New_York")
 
 # v4 (Phase 3): protocol Series container — header + records, keyed on
 # instrument_key. v3 (legacy source-segmented keys) remains readable for
@@ -52,8 +49,11 @@ _STALE_REFETCH_COOLDOWN = 120
 # envelope written in a less-settled phase than the venue is in now holds a
 # partial-day head candle frozen at fetch time; each rung climbed forces one
 # refetch (cooldown-bounded) so the bar settles at the official close (post)
-# and again at the consolidated close (closed).
-_PHASE_SETTLEDNESS = {"pre": 0, "open": 0, "post": 1, "closed": 2}
+# and again at the consolidated close (closed). Overnight opens the next trade
+# date, so it ranks with pre-market: a series settled in the closed hour
+# before it is not refetched for the phase change (the trading date's roll at
+# the overnight open refetches it once).
+_PHASE_SETTLEDNESS = {"overnight": 0, "pre": 0, "open": 0, "post": 1, "closed": 2}
 
 def series_identity(symbol: str, interval: str, is_index: bool = False) -> tuple[str, str]:
     """(instrument_key, schema) for a legacy symbol + interval pair.
@@ -244,13 +244,24 @@ def union_window(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
     return {"from": min(starts) if starts else None, "default": bool(a.get("default") or b.get("default"))}
 
 
+def bar_trading_date(ms: Any, clock: InstrumentClock) -> Optional[str]:
+    """The trading date *clock* files a bar stamped *ms* under, as ``YYYY-MM-DD``.
+
+    A window's dates are trading dates: a US overnight bar belongs to the next
+    day's (``InstrumentClock.trading_date_of``).
+    """
+    if not ms or not isinstance(ms, (int, float)) or ms <= 0:
+        return None
+    return clock.trading_date_of(int(ms))
+
+
 def window_covers(
-    envelope: Dict[str, Any], from_date: Optional[str], tz: Optional[ZoneInfo] = None,
+    envelope: Dict[str, Any], from_date: Optional[str], clock: InstrumentClock,
 ) -> bool:
     """Whether the stored series holds everything a fetch from *from_date* returns.
 
-    A default-window series covers any start on or after its first bar: the
-    provider had nothing older to give inside that window.
+    A default-window series covers any start on or after its first bar's
+    trading date: the provider had nothing older to give inside that window.
     """
     window = envelope["window"]
     if from_date is None:
@@ -260,27 +271,26 @@ def window_covers(
         return True
     bars = envelope.get("bars")
     if window.get("default") and bars:
-        first = watermark_to_date_str(_bar_time(bars[0]), tz=tz)
+        first = bar_trading_date(_bar_time(bars[0]), clock)
         return first is not None and start >= first
     return False
 
 
 def bars_from(
-    bars: List[Dict[str, Any]], from_date: Optional[str], tz: Optional[ZoneInfo] = None,
+    bars: List[Dict[str, Any]], from_date: Optional[str], clock: InstrumentClock,
 ) -> List[Dict[str, Any]]:
-    """The bars on or after *from_date* in the instrument's calendar.
+    """The bars of trading date *from_date* on, in the instrument's calendar.
 
     A live series can reach back past the window a request asked for, so the
-    response is cut to that window and stays a function of the request.
+    response is cut to that window and stays a function of the request. The
+    cut is by trading date, so a window from Tuesday keeps the overnight bars
+    from Monday 21:00 New York that the provider returned for it.
     """
     if not from_date or not bars:
         return bars
-    start = from_date[:10]
-    for i, bar in enumerate(bars):
-        day = watermark_to_date_str(_bar_time(bar), tz=tz)
-        if day is not None and day >= start:
-            return bars[i:] if i else bars
-    return []
+    start_ms = clock.trading_day_start_ms(from_date)
+    i = bisect_left(bars, start_ms, key=_bar_time)
+    return bars[i:] if i else bars
 
 
 def extend_series(
@@ -289,8 +299,8 @@ def extend_series(
     source: Optional[str],
     from_date: Optional[str],
     *,
+    clock: InstrumentClock,
     cut: bool = False,
-    tz: Optional[ZoneInfo] = None,
 ) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """``(bars, window)`` for a fetch from *from_date* landing on *stored*.
 
@@ -324,7 +334,7 @@ def extend_series(
     if _bar_time(merged[0]) <= _bar_time(old[0]):
         window = union_window(window, stored["window"])
         if cut and older:
-            day = date.fromisoformat(watermark_to_date_str(_bar_time(older[0]), tz=tz))
+            day = date.fromisoformat(bar_trading_date(_bar_time(older[0]), clock))
             window = {**window, "from": (day + timedelta(days=1)).isoformat()}
     return merged, window
 
@@ -370,7 +380,7 @@ def fill_keeps_stored(
     return not (source == publisher and splice_is_discontinuous(held, fetched, stored.get("watermark")))
 
 
-def refill_from(envelope: Optional[Dict[str, Any]], tz: Optional[ZoneInfo] = None) -> Optional[str]:
+def refill_from(envelope: Optional[Dict[str, Any]], clock: InstrumentClock) -> Optional[str]:
     """Start date for refetching a stored live series whole.
 
     The window's own start, reached back to the first stored bar when the
@@ -384,7 +394,7 @@ def refill_from(envelope: Optional[Dict[str, Any]], tz: Optional[ZoneInfo] = Non
     start = window.get("from")
     bars = envelope["bars"]
     if start and window.get("default") and bars:
-        head = watermark_to_date_str(_bar_time(bars[0]), tz=tz)
+        head = bar_trading_date(_bar_time(bars[0]), clock)
         return min(start, head) if head else start
     return start
 
@@ -472,19 +482,6 @@ def splice_is_discontinuous(
     return False
 
 
-def watermark_to_date_str(watermark, tz: Optional[ZoneInfo] = None) -> Optional[str]:
-    """Convert a watermark (Unix ms) to an exchange-local date string (YYYY-MM-DD).
-
-    ``tz`` is the symbol's exchange timezone — delta-refresh from_date windows
-    must be exchange-local or non-US deltas start on the wrong trading date.
-    Defaults to ET for callers that are US-only by construction.
-    """
-    if not watermark or not isinstance(watermark, (int, float)) or watermark <= 0:
-        return None
-    dt_local = datetime.fromtimestamp(watermark / 1000, tz=timezone.utc).astimezone(tz or _ET)
-    return dt_local.strftime("%Y-%m-%d")
-
-
 def _is_stale_date(
     envelope: Dict[str, Any], now: Optional[datetime] = None, clock=None,
 ) -> bool:
@@ -492,12 +489,16 @@ def _is_stale_date(
 
     The trading date comes from the instrument's clock (calendar-correct for
     non-US symbols; XNYS by default) and is valid in every market
-    phase, including weekends and holidays — no phase gate needed.
+    phase, including weekends and holidays, so no phase gate is needed. Only an
+    older date is stale: during a rolling deploy overnight a worker that
+    already dates the night as tomorrow shares the cache with one that does
+    not, and reading a newer date as stale would have each discard the
+    other's envelope on every read.
     """
     data_date = envelope.get("data_date")
     if not data_date:
         return True  # missing data_date — treat as stale
-    return data_date != (clock or clock_for(None)).current_trading_date(now)
+    return data_date < (clock or clock_for(None)).current_trading_date(now)
 
 
 def is_watermark_stale(
@@ -514,7 +515,7 @@ def is_watermark_stale(
     Catches mid-session stagnation — when ``data_date`` still matches the
     current trading date but the watermark hasn't advanced because a prior
     delta-refresh failed or returned an empty / truncated response. Also
-    catches the overnight case where the cache's last bar is from several
+    catches a closed stretch where the cache's last bar is from several
     trading days ago even though the date-level check alone might miss it
     (e.g. a ``data_date`` that got refreshed without the bars advancing).
 
@@ -539,7 +540,9 @@ def is_watermark_stale(
     if interval == "1day":
         # Date-level: stale when the newest bar's trading date is behind the
         # newest daily bar that should exist now. Uses the same watermark→date
-        # conversion the daily delta-refresh trusts for its from_date.
+        # conversion the daily delta-refresh trusts for its from_date, by
+        # trade date: a US daily bar may be stamped 21:00 the evening before
+        # its session or 00:00 of it, and both file under the session.
         if symbol is None and clock is None:
             # Unclassifiable — fail closed.
             return False
@@ -554,7 +557,7 @@ def is_watermark_stale(
             # Deliberately ahead of the corrupt-watermark check: a persistently
             # corrupt feed re-fetches once per cooldown, not per request.
             return False
-        last_bar_date = watermark_to_date_str(envelope.get("watermark"), tz=clock.tz)
+        last_bar_date = bar_trading_date(envelope.get("watermark"), clock)
         if last_bar_date is None:
             return True  # bars present but unusable watermark — corrupt
         if last_bar_date < clock.expected_latest_daily_date(now):

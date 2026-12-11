@@ -66,9 +66,10 @@ export function formatTrayLine(
 }
 
 /**
- * How often the shell should ask for fresh lines: often while any US session
- * trades, rarely when none does, and in between while the session is not
- * known (the status read failed), so the next ask can find out.
+ * How often the shell should ask for fresh lines: often while a US day
+ * session trades, rarely when none does, and in between overnight (thin, and
+ * no index prints) and while the session is not known (the status read
+ * failed), so the next ask can find out.
  */
 export function trayRefreshMs(phase: MarketPhase): number {
   if (phase === 'open' || phase === 'pre' || phase === 'after') return 15_000;

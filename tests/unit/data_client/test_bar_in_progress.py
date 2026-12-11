@@ -167,3 +167,29 @@ def test_series_labels_name_the_treatment_and_the_forming_bar(monkeypatch):
     }
     assert series_labels("fmp", MOUTAI, "1day", None) == {"price_treatment": "raw"}
     assert "volume" in series_labels("fmp", MOUTAI, "1hour", None)["volume_note"]
+
+
+GSPC = to_canonical("^GSPC")
+
+
+@pytest.mark.parametrize(
+    "label, ref, interval, now, forming",
+    [
+        # The US overnight session (from 2026-12-07): a minute bar forms for its
+        # width; the trade date still ends at 20:00.
+        ("2026-12-07 22:00:00", AAPL, "1min", at(NY, 2026, 12, 7, 22, 0, 30), True),
+        ("2026-12-07 22:00:00", AAPL, "1min", at(NY, 2026, 12, 7, 22, 1), False),
+        ("2026-12-08 03:59:00", AAPL, "1min", at(NY, 2026, 12, 8, 3, 59, 30), True),
+        ("2026-12-07 21:00:00", AAPL, "1hour", at(NY, 2026, 12, 7, 21, 30), True),
+        # At 21:30 Monday, Monday's daily bar has settled and Tuesday's forms.
+        ("2026-12-07", AAPL, "1day", at(NY, 2026, 12, 7, 21, 30), False),
+        ("2026-12-08", AAPL, "1day", at(NY, 2026, 12, 7, 21, 30), True),
+        ("2026-12-07", AAPL, "1day", at(NY, 2026, 12, 7, 20, 30), False),
+        ("2026-12-14", AAPL, "1day", at(NY, 2026, 12, 13, 22, 0), True),
+        ("2026-12-11", AAPL, "1day", at(NY, 2026, 12, 11, 22, 0), False),
+        # An index's Monday bar settled at the regular close.
+        ("2026-12-07", GSPC, "1day", at(NY, 2026, 12, 7, 22, 0), False),
+    ],
+)
+def test_us_overnight(label, ref, interval, now, forming):
+    assert bar_in_progress(label, ref, interval, now) is forming

@@ -13,7 +13,8 @@ three access modes over the same envelope-v4 cache the legacy router uses:
 """
 
 import logging
-from datetime import date, datetime, timedelta, timezone
+from bisect import bisect_left
+from datetime import date, timedelta
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -79,11 +80,6 @@ def resolve_instrument(instrument: str, asset_class: Optional[AssetClass] = None
 def _bar_time(bar: dict[str, Any]) -> int:
     """Bar anchor ms: ``ts_event`` (protocol) with legacy ``time`` fallback."""
     return bar.get("ts_event") or bar.get("time") or 0
-
-
-def _local_date(ms: int, tz) -> str:
-    """ISO date of a Unix-ms instant in the instrument's calendar tz."""
-    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).astimezone(tz).date().isoformat()
 
 
 def _period_start(right_edge: date, schema: str) -> date:
@@ -270,6 +266,11 @@ async def get_bars(
     clock = clock_for(legacy_symbol, is_index)
     phase = result.market_phase or clock.market_phase()
     bars = result.data or []
+    if mode == "before":
+        # A page holds trade dates strictly before its cursor. A window that
+        # reaches the venue's today is widened upstream to the trade date in
+        # progress, which from a US overnight open is the cursor's own.
+        bars = bars[:bisect_left(bars, clock.trading_day_start_ms(before), key=_bar_time)]
     if mode == "after":
         # Inclusive of the cursor bar: the bar AT `after` was the forming bar
         # when the client last polled, so its OHLCV may have moved (or settled)
@@ -288,13 +289,19 @@ async def get_bars(
     # --- paging block ---
     # next_cursor is the oldest date this response covers (its inclusive left
     # edge); the client passes it back as `before=` to page strictly older.
+    # It is the oldest bar's trading date, not its local date: a US overnight
+    # bar opens the evening before its trading date, and a page ending the day
+    # before its local date would skip the trading date it belongs to.
     if mode == "before":
+        # Counted before the trim: a page whose only bars were the cursor's
+        # own trade date still has older ones behind it. The next cursor is
+        # the window's start, always before this one, so paging never repeats.
         has_more = len(result.data or []) > 0
         page = {"next_cursor": next_cursor if has_more else None, "has_more": has_more}
     elif mode == "after":
         page = {"next_cursor": None, "has_more": False}
     elif bars:
-        page = {"next_cursor": _local_date(_bar_time(bars[0]), tz=clock.tz), "has_more": True}
+        page = {"next_cursor": clock.trading_date_of(_bar_time(bars[0])), "has_more": True}
     else:
         page = {"next_cursor": None, "has_more": False}
 

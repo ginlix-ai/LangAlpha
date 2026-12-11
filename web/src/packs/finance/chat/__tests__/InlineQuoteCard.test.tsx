@@ -7,6 +7,7 @@ import enToolArtifact from '../../locales/+toolArtifact/en-US.json';
 // Drive the extended-hours label assertion off the real i18n value, not a
 // literal — the card now renders it via `toolArtifact:extendedHours.*`.
 const AFTER_HOURS_LONG = enToolArtifact.extendedHours.afterHours.long;
+const OVERNIGHT_LONG = enToolArtifact.extendedHours.overnight.long;
 
 // Unified snapshot shape (snake_case) from the backend provider chain.
 // Neutral placeholder symbols and fabricated numbers only.
@@ -46,6 +47,23 @@ const NVDA_AFTER_HOURS = {
   regular_trading_change_percent: 2.31,
   late_trading_change: 1.85,
   late_trading_change_percent: 0.79,
+};
+
+// Overnight (21:00-04:00 ET): the row has rolled to the coming trade date, so
+// its previous close is the evening's regular close and its price (which the
+// producer also fills regular_close from) is the night's print.
+const NVDA_OVERNIGHT = {
+  ...NVDA_REGULAR,
+  market_status: 'overnight_trading',
+  price: 235.3,
+  regular_close: 235.3,
+  change: 1.85,
+  change_percent: 0.79,
+  previous_close: 233.45,
+  last_trade_price: 235.3,
+  last_trade_at: Date.UTC(2026, 6, 15, 3, 30), // 23:30 ET
+  overnight_trading_change: 1.85,
+  overnight_trading_change_percent: 0.79,
 };
 
 // Non-US listing: backend stamps it with the venue-local retrieval clock.
@@ -176,6 +194,113 @@ describe('InlineQuoteCard', () => {
     expect(extLabel.nextElementSibling).toHaveTextContent('235.30');
     expectMove('0.79%', 'up');
     expect(screen.getByText('After-Hours')).toBeInTheDocument();
+  });
+
+  it('names an overnight row Overnight and splits the overnight move off the previous close', () => {
+    render(<InlineQuoteCard artifact={quoteArtifact([NVDA_OVERNIGHT])} />);
+
+    // The close leads (it is the previous close as well, so it prints twice).
+    expect(screen.getAllByText('233.45')).toHaveLength(2);
+    const extLabel = screen.getAllByText(OVERNIGHT_LONG).find((el) => el.nextElementSibling?.textContent === '235.30');
+    expect(extLabel).toBeDefined();
+    expectMove('0.79%', 'up');
+    expect(screen.queryByText('overnight_trading')).not.toBeInTheDocument();
+    expect(screen.queryByText(AFTER_HOURS_LONG)).not.toBeInTheDocument();
+  });
+
+  it('computes the overnight move from a night print when the overnight fields are absent', () => {
+    // The quote's own time says the print was that night's, not the reader's clock.
+    const row = { ...NVDA_OVERNIGHT, overnight_trading_change: undefined, overnight_trading_change_percent: undefined, as_of: Date.UTC(2026, 6, 15, 4, 0) };
+    render(<InlineQuoteCard artifact={quoteArtifact([row])} />);
+    expect(screen.getAllByText(OVERNIGHT_LONG).length).toBeGreaterThan(0);
+    expect(screen.getByText('235.30')).toBeInTheDocument();
+    expectMove('0.79%', 'up');
+  });
+
+  it('reads a saved overnight quote the same when reopened the next day', () => {
+    const row = { ...NVDA_OVERNIGHT, overnight_trading_change: undefined, overnight_trading_change_percent: undefined, as_of: Date.UTC(2026, 6, 15, 4, 0) };
+    const { container, unmount } = render(<InlineQuoteCard artifact={quoteArtifact([row])} />);
+    const thatNight = container.innerHTML;
+    unmount();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.UTC(2026, 6, 16, 16, 0)); // 12:00 ET the next day
+    try {
+      const next = render(<InlineQuoteCard artifact={quoteArtifact([row])} />);
+      expect(next.container.innerHTML).toBe(thatNight);
+      expect(screen.getByText('235.30')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows no overnight move for a name whose last trade is the evening\'s', () => {
+    const row = {
+      ...NVDA_OVERNIGHT,
+      overnight_trading_change: undefined,
+      overnight_trading_change_percent: undefined,
+      last_trade_at: Date.UTC(2026, 6, 14, 23, 59), // 19:59 ET
+    };
+    render(<InlineQuoteCard artifact={quoteArtifact([row])} />);
+    // The close leads (it is the previous close as well, so it prints twice).
+    expect(screen.getAllByText('233.45')).toHaveLength(2);
+    expect(screen.queryByText('235.30')).not.toBeInTheDocument();
+  });
+
+  it('shows no overnight move off a quote update in the night: only the trade time counts', () => {
+    // as_of is the latest of the trade, quote and update stamps.
+    const row = {
+      ...NVDA_OVERNIGHT,
+      overnight_trading_change: undefined,
+      overnight_trading_change_percent: undefined,
+      last_trade_at: undefined,
+      as_of: Date.UTC(2026, 6, 15, 3, 30), // 23:30 ET
+    };
+    render(<InlineQuoteCard artifact={quoteArtifact([row])} />);
+    expect(screen.getAllByText('233.45')).toHaveLength(2);
+    expect(screen.queryByText('235.30')).not.toBeInTheDocument();
+  });
+
+  it('leads an unrolled row overnight with its regular close and the day\'s move', () => {
+    // A regular-only row never rolls: its price is the regular close and its
+    // change the day's, while its previous close is the day before's.
+    const row = { ...NVDA_REGULAR, market_status: 'overnight_trading', regular_only: true };
+    render(<InlineQuoteCard artifact={quoteArtifact([row])} />);
+    expect(screen.getByText('233.45')).toBeInTheDocument();
+    expect(screen.getByText('228.18')).toBeInTheDocument();
+    expectMove('2.31%', 'up');
+  });
+
+  it('before the open, leads a rolled row with the previous close and splits the early move off it', () => {
+    const row = {
+      ...NVDA_REGULAR, market_status: 'early_trading', price: 235.3, change: 1.85, change_percent: 0.79,
+      previous_close: 233.45, last_trade_price: 235.3, early_trading_change: 1.85, early_trading_change_percent: 0.79,
+    };
+    render(<InlineQuoteCard artifact={quoteArtifact([row])} />);
+    // The close leads (it is the previous close as well, so it prints twice).
+    expect(screen.getAllByText('233.45')).toHaveLength(2);
+    // The headline has no change yet; the one move is the early one.
+    expect(screen.getAllByText('+1.85')).toHaveLength(1);
+    expect(screen.getByText('235.30')).toBeInTheDocument();
+    expectMove('0.79%', 'up');
+  });
+
+  it('before the open, leads an unrolled row with its regular close and the day\'s move, not the close before last', () => {
+    // The vendor has not rolled it: previous close is two sessions back, and
+    // its last trade is the regular close.
+    const row = { ...NVDA_AFTER_HOURS, market_status: 'early_trading', last_trade_price: 233.45, late_trading_change: undefined, late_trading_change_percent: undefined };
+    render(<InlineQuoteCard artifact={quoteArtifact([row])} />);
+    expect(screen.getByText('233.45')).toBeInTheDocument();
+    expect(screen.getByText('+5.27')).toBeInTheDocument();
+    expectMove('2.31%', 'up');
+    expect(screen.queryByText(enToolArtifact.extendedHours.preMarket.long)).not.toBeInTheDocument();
+  });
+
+  it('falls back to the row\'s own change for a close with nothing to measure it against', () => {
+    const row = { ...NVDA_AFTER_HOURS, previous_close: undefined, regular_trading_change: undefined, regular_trading_change_percent: undefined };
+    render(<InlineQuoteCard artifact={quoteArtifact([row])} />);
+    expect(screen.getByText('233.45')).toBeInTheDocument();
+    expect(screen.getByText('+5.27')).toBeInTheDocument();
+    expectMove('2.31%', 'up');
   });
 
   it('leads a closed venue with the regular close, not the after-hours print', () => {

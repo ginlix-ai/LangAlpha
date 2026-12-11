@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from src.data_client.base import FetchResult, IntervalNotSupported
@@ -121,13 +121,28 @@ class LangAlphaDataSource:
 
     @staticmethod
     def _default_dates(
-        from_date: str | None, to_date: str | None, lookback_days: int
+        from_date: str | None,
+        to_date: str | None,
+        lookback_days: int,
+        symbol: str | None = None,
+        is_index: bool = False,
     ) -> tuple[str, str]:
-        """LangAlpha Data requires from/to — supply sensible defaults."""
-        if to_date is None:
-            to_date = date.today().strftime("%Y-%m-%d")
+        """LangAlpha Data requires from/to — supply sensible defaults.
+
+        They are the venue's dates, not the host's. The service reads both as
+        trading dates, and a US trading date starts at the overnight open the
+        evening before, so a window reaching the venue's today must reach the
+        trading date in progress: ``to=<Monday>`` asked at 22:00 Monday would
+        leave out the night's bars, which are Tuesday's.
+        """
+        clock = clock_for(symbol, is_index)
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        today = datetime.fromtimestamp(now_ms / 1000, clock.tz).date().isoformat()
+        trading = clock.trading_date_of(now_ms)
+        if to_date is None or to_date[:10] >= today:
+            to_date = max(to_date or trading, trading)
         if from_date is None:
-            from_date = (date.today() - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
+            from_date = (date.fromisoformat(today) - timedelta(days=lookback_days)).isoformat()
         return from_date, to_date
 
     async def get_intraday(
@@ -145,7 +160,9 @@ class LangAlphaDataSource:
             raise IntervalNotSupported(f"Unsupported interval: {interval}")
         timespan, multiplier = INTERVAL_MAP[interval]
         lookback = self._LOOKBACK_BY_INTERVAL.get(interval, 7)
-        from_date, to_date = self._default_dates(from_date, to_date, lookback)
+        from_date, to_date = self._default_dates(
+            from_date, to_date, lookback, symbol, is_index,
+        )
         limit = self._DEFAULT_LIMIT
         logger.info(
             "get_intraday %s %s from=%s to=%s limit=%d",
@@ -182,7 +199,7 @@ class LangAlphaDataSource:
         market = "index" if is_index else "stock"
         api_symbol = index_ticker(symbol) if is_index else symbol
         from_date, to_date = self._default_dates(
-            from_date, to_date, self._DAILY_LOOKBACK_DAYS
+            from_date, to_date, self._DAILY_LOOKBACK_DAYS, symbol, is_index,
         )
         limit = self._DEFAULT_LIMIT
         raw, truncated = await self.client.get_aggregates(
@@ -288,6 +305,9 @@ class LangAlphaDataSource:
             "early_trading_change_percent": session.get("early_trading_change_percent"),
             "late_trading_change": session.get("late_trading_change"),
             "late_trading_change_percent": session.get("late_trading_change_percent"),
+            # Absent for a listing that has not traded in the overnight session.
+            "overnight_trading_change": session.get("overnight_trading_change"),
+            "overnight_trading_change_percent": session.get("overnight_trading_change_percent"),
             # When the last trade printed: the shown price's own time, which a
             # thin name's newer quote stamp in ``as_of`` does not share.
             "last_trade_at": vendor_epoch_ms((last_trade or {}).get("last_updated")),

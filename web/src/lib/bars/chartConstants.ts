@@ -84,7 +84,10 @@ export const WS_RECONCILE_POLL_MS = 60_000;
 // poll skip (except for the periodic reconcile above).
 export const WS_STALE_WINDOW_MS = 5000;
 
-// Approximate trading bars per day per interval (extended hours: 4AM-8PM = 16h)
+// Bars per day per interval, as the days of history to fetch for MA/RSI warmup
+// read it. 16 h a day (the US 04:00-20:00 extended day): a liquid US name now
+// prints about 23 h with overnight, but a lower figure only fetches more days,
+// which thin overnight names and 6.5 h venues need anyway.
 export const BARS_PER_DAY: Record<string, number> = {
   '1min': 960, '5min': 192, '15min': 64, '30min': 32,
   '1hour': 16, '4hour': 4, '1day': 1,

@@ -64,6 +64,11 @@ export async function fetchSnapshot(symbol: string, { signal }: { signal?: Abort
  * A null/price-less snapshot yields the fallback shape (no realTimePrice). Kept
  * side-effect-free so both `fetchStockQuote` and the quote-layer-driven
  * `useStockData` derive an identical result from the same snapshot.
+ *
+ * A row rolled to the coming trade date has no price of its own until its
+ * regular session trades (overnight, pre-market, and the closed hour before
+ * them). It holds the last official close, its previous close, which is what
+ * the header leads with then; the row's change is the extended session's.
  */
 export function mapSnapshotToStockQuote(symbol: string, snap: SnapshotData | null): StockQuoteResult {
   const symbolUpper = symbol.trim().toUpperCase();
@@ -85,16 +90,20 @@ export function mapSnapshotToStockQuote(symbol: string, snap: SnapshotData | nul
     DividendYield: null,
   };
 
-  if (!snap || snap.price == null) {
+  const price = snap?.price ?? snap?.previous_close ?? null;
+  if (!snap || price == null) {
     return { stockInfo: fallbackInfo, realTimePrice: null, snapshot: null };
   }
 
-  const price = snap.price;
   const previousClose = snap.previous_close ?? 0;
-  const change = snap.change ?? (price - previousClose);
+  // A held close has no move of its own: no change rather than a zero one.
+  const held = snap.price == null;
+  const derived = held ? null : price - previousClose;
+  const change = snap.change ?? derived;
   const changePct = snap.change_percent != null
     ? parseFloat(snap.change_percent.toFixed(2))
-    : (previousClose ? parseFloat(((change / previousClose) * 100).toFixed(2)) : 0);
+    : derived == null ? null
+      : (previousClose ? parseFloat((((snap.change ?? derived) / previousClose) * 100).toFixed(2)) : 0);
 
   const stockInfo: StockInfo = {
     Symbol: symbolUpper,
@@ -103,9 +112,9 @@ export function mapSnapshotToStockQuote(symbol: string, snap: SnapshotData | nul
     NameEn: snap.name_en,
     Exchange: '',
     Price: price,
-    Open: snap.open ?? 0,
-    High: snap.high ?? 0,
-    Low: snap.low ?? 0,
+    Open: snap.open ?? null,
+    High: snap.high ?? null,
+    Low: snap.low ?? null,
     Volume: snap.volume ?? 0,
     '52WeekHigh': null,
     '52WeekLow': null,
@@ -118,9 +127,9 @@ export function mapSnapshotToStockQuote(symbol: string, snap: SnapshotData | nul
   const realTimePrice: RealTimePrice = {
     symbol: symbolUpper,
     price,
-    open: snap.open ?? 0,
-    high: snap.high ?? 0,
-    low: snap.low ?? 0,
+    open: snap.open ?? null,
+    high: snap.high ?? null,
+    low: snap.low ?? null,
     change,
     changePercent: changePct,
     volume: snap.volume ?? 0,

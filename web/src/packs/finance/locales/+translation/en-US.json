@@ -384,6 +384,7 @@
       "open": "Market open",
       "pre": "Pre-market",
       "after": "After hours",
+      "overnight": "Overnight",
       "closed": "Market closed",
       "unknown": "Market",
       "closesIn": "Closes in {{time}}",

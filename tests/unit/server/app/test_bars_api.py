@@ -403,6 +403,7 @@ async def test_phaseless_result_falls_back_to_the_clock(client):
     stub_clock = MagicMock()
     stub_clock.market_phase.return_value = "open"
     stub_clock.next_phase_change_ms.return_value = 1_800_000_000_000
+    stub_clock.trading_day_start_ms.return_value = 1_800_000_000_000
     with (
         _stub(intraday_result=_intraday_result([_bar(_MS)], phase=None, cache_key="hist")),
         patch("src.server.app.bars.clock_for", return_value=stub_clock),
@@ -464,3 +465,51 @@ async def test_equity_asset_class_hints_pass_validation(client, ok):
     with _stub(intraday_result=_intraday_result([_bar(_MS)])):
         resp = await client.get(f"/api/v1/market-data/bars/AAPL?schema=ohlcv-1m&asset_class={ok}")
     assert resp.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# The US overnight session (21:00 to 04:00 New York from 2026-12-07)
+# ---------------------------------------------------------------------------
+
+def _et_ms(*args) -> int:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    return int(datetime(*args, tzinfo=ZoneInfo("America/New_York")).timestamp() * 1000)
+
+
+async def test_overnight_the_forming_bar_is_not_final(client):
+    bars = [_bar(_et_ms(2026, 12, 7, 21, 0)), _bar(_et_ms(2026, 12, 7, 21, 1))]
+    with _stub(intraday_result=_intraday_result(bars, phase="overnight")):
+        resp = await client.get("/api/v1/market-data/bars/AAPL?schema=ohlcv-1m")
+    body = resp.json()
+    assert body["cache"]["market_phase"] == "overnight"
+    assert [r["is_final"] for r in body["series"]["records"]] == [True, False]
+
+
+async def test_the_cursor_names_the_oldest_bars_trading_date(client):
+    """The series opens on Monday 21:00, which is Tuesday's trade date: a page
+    ending Monday would leave out Monday's own trade date."""
+    bars = [_bar(_et_ms(2026, 12, 7, 21, 0)), _bar(_et_ms(2026, 12, 8, 9, 30))]
+    with _stub(intraday_result=_intraday_result(bars, phase="open")):
+        resp = await client.get("/api/v1/market-data/bars/AAPL?schema=ohlcv-1m")
+    assert resp.json()["page"] == {"next_cursor": "2026-12-08", "has_more": True}
+    bars = [_bar(_et_ms(2026, 12, 7, 4, 0))]
+    with _stub(intraday_result=_intraday_result(bars, phase="open")):
+        resp = await client.get("/api/v1/market-data/bars/AAPL?schema=ohlcv-1m")
+    assert resp.json()["page"]["next_cursor"] == "2026-12-07"
+
+
+async def test_a_history_page_holds_only_trade_dates_before_its_cursor(client):
+    """At 22:00 on Sunday the window ending Sunday is widened upstream to the
+    trade date in progress, Monday, and comes back with the night's bars:
+    they are Monday's, the cursor's own, and stay out of the page."""
+    friday = [_bar(_et_ms(2026, 12, 11, 15, 59))]
+    night = [_bar(_et_ms(2026, 12, 13, 21, 0)), _bar(_et_ms(2026, 12, 13, 21, 59))]
+    for bars, kept in ((night, 0), (friday + night, 1)):
+        with _stub(intraday_result=_intraday_result(bars, cache_key="hist")):
+            resp = await client.get("/api/v1/market-data/bars/AAPL?schema=ohlcv-1m&before=2026-12-14")
+        body = resp.json()
+        assert [r["ts_event"] for r in body["series"]["records"]] == [b["time"] for b in bars[:kept]]
+        # The next page starts before this one, so paging moves on.
+        assert body["page"] == {"next_cursor": "2026-12-07", "has_more": True}

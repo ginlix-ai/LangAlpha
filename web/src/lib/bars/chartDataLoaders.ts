@@ -12,6 +12,7 @@ import { dateStrInTz } from '@/lib/utils';
 import { BarsNotAvailableError, fetchBarsSeries, headerToMeta, toChartBars } from './barsClient';
 import { timezoneForSymbol, US_MARKET_TZ } from './exchanges';
 import { intervalToSchema } from './marketProtocol';
+import { onUSTradeCalendar, venueTradeDate, venueTradeDateOfChartSec } from './marketSession';
 import type { ChartBar, LoaderMeta } from './marketProtocol';
 import {
   BARS_PER_DAY,
@@ -49,7 +50,8 @@ export function etDateStr(d: Date = new Date()): string {
  * without waiting for the backfill — pass 0 (or omit) when the caller has
  * no MAs to warm up (the dashboard widget's case). `tz` is the symbol's
  * venue timezone — "today" must be the venue's trading date (an ET "today"
- * excludes the session an Asian venue is currently trading).
+ * excludes the session an Asian venue is currently trading, and a New York
+ * evening's calendar date excludes the overnight session already trading).
  *
  * Returns `{ fromStr: undefined, toStr: undefined }` when `days === 0`,
  * which the backend treats as "full available history".
@@ -68,7 +70,7 @@ export function computeInitialLoadRange(
     ? Math.ceil((maxMaPeriod / (BARS_PER_DAY[interval] || 1)) * 1.5)
     : 0;
 
-  const toStr = dateStrInTz(now, tz);
+  const toStr = venueTradeDate(now, tz);
   const from = new Date(now);
   from.setDate(from.getDate() - days - overheadDays);
   return { fromStr: dateStrInTz(from, tz), toStr, days };
@@ -186,19 +188,19 @@ export function dedupeMergeByTime<T extends TimedBar>(
 }
 
 /**
- * Given the unix-seconds timestamp of the current oldest bar, produce the
- * YYYY-MM-DD from/to date strings for a fetch that asks for `days` worth of
- * bars *before* that point. There's a 1-day gap between `toDate` and the
- * oldest bar so the new range doesn't overlap with what we already have.
+ * Given the chart timestamp of the current oldest bar, produce the YYYY-MM-DD
+ * from/to date strings for a fetch that asks for `days` worth of bars
+ * *before* that point: `to` is the trade date before the oldest bar's, so the
+ * new range doesn't overlap with what we already have. Request dates select
+ * by trade date, and a New York trade date opens at 21:00 the evening before
+ * (`tz` is the venue's), so the oldest bar's calendar date would skip a day.
  */
 export function rangeBeforeOldest(
   oldestSec: number,
   days: number,
+  tz: string,
 ): { fromStr: string; toStr: string } {
-  // Chart timestamps encode venue wall clock as fake UTC, so reading them
-  // with UTC arithmetic yields the venue's calendar date directly.
-  const oldest = new Date(oldestSec * 1000);
-  const to = new Date(oldest);
+  const to = new Date(`${venueTradeDateOfChartSec(oldestSec, tz)}T00:00:00Z`);
   to.setUTCDate(to.getUTCDate() - 1);
   const from = new Date(to);
   from.setUTCDate(from.getUTCDate() - days);
@@ -281,17 +283,18 @@ export async function fetchBarsDelta(
       signal,
     });
     return {
-      bars: toChartBars(res.series.records, tz),
+      bars: toChartBars(res.series.records, tz, { usTradeDate: schema === 'ohlcv-1d' && onUSTradeCalendar(instrument) }),
       meta: headerToMeta(res.series.header, res.cache),
       source: 'protocol',
     };
   } catch (err) {
     if (!(err instanceof BarsNotAvailableError)) throw err;
     // Legacy fallback — one full re-fetch.
-    const toStr = dateStrInTz(new Date(), tz);
+    const usTradeDate = onUSTradeCalendar(instrument);
+    const toStr = venueTradeDate(Date.now(), tz, usTradeDate);
     let fromStr: string;
     if (watermark != null) {
-      fromStr = dateStrInTz(watermark, tz);
+      fromStr = venueTradeDate(watermark, tz, usTradeDate);
     } else {
       const d = new Date();
       d.setDate(d.getDate() - 3);

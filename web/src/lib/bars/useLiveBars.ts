@@ -77,7 +77,7 @@ export interface UseLiveBarsOptions {
    */
   onMeta?: (meta: LiveBarsMeta) => void;
   /**
-   * Venue market phase (`pre|open|post|closed`) from the loader seed or a
+   * Venue market phase (`overnight|pre|open|post|closed`) from the loader seed or a
    * delta poll — calendar-derived server-side. Fires only when a payload
    * carries one; drives closed-market presentation (price-line label,
    * header badge).

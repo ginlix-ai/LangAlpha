@@ -85,6 +85,15 @@ describe('minutesLeftInPhase', () => {
     expect(minutesLeftInPhase('after', '19:30')).toBe(30);
   });
 
+  it('counts overnight down to 04:00 across midnight', () => {
+    expect(minutesLeftInPhase('overnight', '21:00')).toBe(420);
+    expect(minutesLeftInPhase('overnight', '23:30')).toBe(270);
+    expect(minutesLeftInPhase('overnight', '00:00')).toBe(240);
+    expect(minutesLeftInPhase('overnight', '24:10')).toBe(230);
+    expect(minutesLeftInPhase('overnight', '03:59')).toBe(1);
+    expect(minutesLeftInPhase('overnight', '04:00')).toBeNull();
+  });
+
   it('is null when closed, past the end, or unreadable', () => {
     expect(minutesLeftInPhase('closed', '12:00')).toBeNull();
     expect(minutesLeftInPhase('open', '16:05')).toBeNull();

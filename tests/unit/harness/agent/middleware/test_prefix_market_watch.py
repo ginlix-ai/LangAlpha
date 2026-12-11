@@ -56,6 +56,9 @@ def _market(prices: list[float]):
         stack.enter_context(patch(f"{_MOD}.get_watchlist", AsyncMock(return_value=["NVDA"])))
         stack.enter_context(patch(f"{_MOD}.get_market_data_provider", return_value=provider))
         stack.enter_context(patch(f"{_MOD}._any_venue_open", return_value=True))
+        # A run at night reads the row's venue as overnight, where a row with
+        # no print tonight holds its last one and no block is written.
+        stack.enter_context(patch(f"{_MOD}._all_held", return_value=False))
         stack.enter_context(
             patch(
                 "src.tools.market_data.quote_format.get_market_session",

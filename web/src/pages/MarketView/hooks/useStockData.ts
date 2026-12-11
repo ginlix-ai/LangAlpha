@@ -3,17 +3,9 @@ import { useQuery } from '@tanstack/react-query';
 import { mapSnapshotToStockQuote, fetchCompanyOverview, fetchAnalystData } from '../utils/api';
 import { useQuote } from '@/lib/quotes';
 import { isIndexFamilySpelling, isUSEquity } from '@/lib/bars/exchanges';
-import { marketStatusQuery } from '@/lib/marketUtils';
+import { marketStatusQuery, type MarketStatusData } from '@/lib/marketUtils';
 import type { StockInfo, RealTimePrice, SnapshotData } from '@/types/market';
 import type { CompanyOverviewArtifact } from '@/lib/quotes/overview';
-
-/** Market status shape returned by fetchMarketStatus */
-interface MarketStatusData {
-    market?: string;
-    afterHours?: boolean;
-    earlyHours?: boolean;
-    [key: string]: unknown;
-}
 
 interface UseStockDataOptions {
     selectedStock: string | null;

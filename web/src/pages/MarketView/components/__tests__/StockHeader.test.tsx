@@ -335,6 +335,20 @@ describe('StockHeader price section (market convention)', () => {
     expect(ext?.textContent).toContain('(+2.00%)');
   });
 
+  it('overnight headlines the previous close with the overnight move on its own line, under a moon', () => {
+    const onStatus = { market: 'extended-hours', overnight: true, providers: [] } as Record<string, unknown>;
+    const onSnap: SnapshotData = { symbol: 'AMD', price: 101, previous_close: 100, overnight_trading_change_percent: 1.0, source: 'x' };
+    const { container } = render(
+      <Header inputs={{ marketStatus: onStatus, marketPhase: 'overnight', snapshot: onSnap, realTimePrice: { ...quoteRow, price: 101 } }} />,
+    );
+    expect(headlineFigure(container)).toBe('100.00');
+    const ext = container.querySelector('.stock-extended-hours');
+    expect(ext?.textContent).toContain('101.00');
+    expect(ext?.textContent).toContain('(+1.00%)');
+    expect(ext?.querySelector('.lucide-moon')).not.toBeNull();
+    expect((ext as HTMLElement).style.color).toBe('var(--color-ext-overnight)');
+  });
+
   it('regular session renders the row price and change pair unchanged', () => {
     const openStatus = { market: 'open', afterHours: false, earlyHours: false, providers: [] } as Record<string, unknown>;
     render(
@@ -378,6 +392,14 @@ describe('StockHeader market status badge', () => {
     expect(screen.getByText('HK Pre-market')).toBeInTheDocument();
     rerender(<Header inputs={{ symbol: '0700.HK', marketPhase: null }} />);
     expect(screen.getByText('HK Delayed')).toBeInTheDocument();
+  });
+
+  it('names the overnight session, never Live or Delayed', () => {
+    const { rerender } = render(<Header inputs={{ marketPhase: 'overnight' }} />);
+    expect(screen.getByText('Overnight')).toBeInTheDocument();
+    rerender(<Header inputs={{ wsStatus: 'connected', wsHasData: true, marketPhase: 'overnight' }} wsDataLevel="second" />);
+    expect(screen.getByText('Overnight')).toBeInTheDocument();
+    expect(screen.queryByText('Live')).not.toBeInTheDocument();
   });
 
   it('names an extended session over a live feed and keeps the pulsing dot', () => {

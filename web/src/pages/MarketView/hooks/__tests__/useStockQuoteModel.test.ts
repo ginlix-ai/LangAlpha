@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { deriveStockQuote, quoteDotState, type StockQuoteInputs } from '../useStockQuoteModel';
+import type { TFunction } from 'i18next';
+import { QueryClient } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/queryKeys';
+import { writeQuoteFromWs } from '@/lib/quotes/quoteWriteThrough';
+import type { SnapshotData } from '@/types/market';
+import { deriveStockQuote, quoteDotState, quoteSessionText, type StockQuoteInputs } from '../useStockQuoteModel';
 
 const base: StockQuoteInputs = {
   symbol: 'AMD',
@@ -57,6 +62,44 @@ describe('deriveStockQuote', () => {
     expect(deriveStockQuote({ ...base, symbol: '0700.HK', wsStatus: 'connected', wsHasData: true }).status).toBe('delayed');
   });
 
+  it('overnight: headlines the previous close and keeps the overnight move in ext', () => {
+    const q = deriveStockQuote({
+      ...base,
+      marketStatus: { market: 'extended-hours', overnight: true, providers: [] },
+      marketPhase: 'overnight',
+      snapshot: { symbol: 'AMD', price: 102, previous_close: 100, overnight_trading_change: 2, overnight_trading_change_percent: 2, last_minute_close: 102, source: 'x' },
+      realTimePrice: { ...row, price: 102, change: 2, changePercent: 2 },
+    });
+    expect(q.ext).toMatchObject({ type: 'overnight', label: 'Overnight', price: 102, change: 2 });
+    expect(q.headline).toEqual({ price: 100, change: null, pct: null, tone: '' });
+    expect(q.status).toBe('delayed');
+    expect(q.phase).toBe('overnight');
+  });
+
+  it('overnight: a regular-only row keeps its close as the headline once a tick replaces its price', () => {
+    // A source that stops at the regular close prices the row at it (105);
+    // the night's first tick (106) is written through into the same row.
+    const qc = new QueryClient();
+    const key = queryKeys.quote.detail('AMD');
+    qc.setQueryData(key, { symbol: 'AMD', price: 105, previous_close: 100, change: 5, change_percent: 5, regular_only: true, source: 'fmp' });
+    writeQuoteFromWs(qc, 'AMD', { price: 106, change: 1, changePercent: 100 / 105, extended: true });
+    const q = deriveStockQuote({
+      ...base,
+      marketStatus: { market: 'extended-hours', overnight: true, providers: [] },
+      marketPhase: 'overnight',
+      snapshot: qc.getQueryData<SnapshotData>(key)!,
+      realTimePrice: { ...row, price: 106, change: 1, changePercent: 100 / 105, timestamp: Date.parse('2026-12-07T21:05:00-05:00') },
+    });
+    expect(q.headline).toMatchObject({ price: 105, change: 5 });
+    expect(q.ext).toMatchObject({ type: 'overnight', price: 106, change: 1 });
+  });
+
+  it('overnight: an index, which never trades then, reads closed', () => {
+    const q = deriveStockQuote({ ...base, symbol: '^GSPC', marketPhase: 'overnight' });
+    expect(q.status).toBe('closed');
+    expect(q.phase).toBe('closed');
+  });
+
   it('carries the live tick time only when the row is a tick', () => {
     expect(deriveStockQuote({ ...base, realTimePrice: row }).tickAt).toBeNull();
     expect(deriveStockQuote({ ...base, realTimePrice: { ...row, timestamp: 1700000000000 } }).tickAt).toBe(1700000000000);
@@ -76,5 +119,15 @@ describe('quoteDotState', () => {
   it('reads a current REST print as realtime and leaves the venue states alone', () => {
     expect(dot({ symbol: 'AMD', freshness: { label: 'live', measured: true } })).toBe('realtime');
     expect(quoteDotState(deriveStockQuote({ ...base, marketPhase: 'closed', snapshot: { symbol: 'AMD', freshness: { label: 'stale', measured: true } } }))).toBe('closed');
+  });
+});
+
+describe('quoteSessionText', () => {
+  const t = ((key: string) => key) as unknown as TFunction;
+  it('names the overnight session, live feed or not, rather than reading Live or Delayed', () => {
+    const live = deriveStockQuote({ ...base, wsStatus: 'connected', wsHasData: true, marketPhase: 'overnight' });
+    expect(live.status).toBe('live');
+    expect(quoteSessionText(t, live)).toBe('marketView:quote.overnight');
+    expect(quoteSessionText(t, deriveStockQuote({ ...base, marketPhase: 'overnight' }))).toBe('marketView:quote.overnight');
   });
 });

@@ -98,6 +98,67 @@ describe('useMarketDataWS day figures', () => {
     expect(result.current.prices.get('AAPL')).toMatchObject({ open: 99, high: 105, low: 98 });
   });
 
+  it('counts an evening print toward the coming trade date, so the night is one day that midnight does not split', async () => {
+    const { result } = await mountHook();
+    push(tick(101, 101, 101, et(19, 59)));
+    expect(result.current.prices.get('AAPL')?.volume).toBe(100);
+    // 21:05 opens Wednesday's overnight session: a new day, its range untouched.
+    push(tick(102, 102, 102, et(21, 5)));
+    expect(result.current.prices.get('AAPL')).toMatchObject({ volume: 100, open: null, high: null, low: null, change: 2 });
+    // 00:30 Wednesday is the same night.
+    push(tick(103, 103, 103, Date.UTC(2026, 10, 4, 5, 30)));
+    expect(result.current.prices.get('AAPL')).toMatchObject({ volume: 200, high: null, low: null });
+  });
+
+  it("measures an overnight print against a rolled row's previous close", async () => {
+    // After 21:00 the row is the coming trade date's: no open yet, and the
+    // evening's regular close as its previous close.
+    qc.setQueryData(queryKeys.quote.detail('AAPL'), {
+      ...ROW, price: null, previous_close: 110, regular_close: null, open: 0, high: 0, low: 0, as_of: et(21, 30),
+    } as unknown as QuoteRow);
+    const { result } = await mountHook();
+    push(tick(121, 121, 121, et(22, 0)));
+    expect(result.current.prices.get('AAPL')).toMatchObject({ change: 11, open: null, high: null, low: null });
+    expect(result.current.prices.get('AAPL')?.changePercent).toBeCloseTo(10);
+  });
+
+  it('reads a row that has not rolled as the day that just ended, though its stamp is tonight\'s', async () => {
+    // Quote updates move as_of past 21:00 while the row still describes the
+    // regular session: its open, high and low are not the coming day's, and
+    // the night's move is measured from its regular close.
+    qc.setQueryData(queryKeys.quote.detail('AAPL'), {
+      symbol: 'AAPL', price: 110, previous_close: 100, regular_close: 110, regular_trading_change: 10,
+      open: 101, high: 111, low: 99, as_of: et(21, 30),
+    } as unknown as QuoteRow);
+    const { result } = await mountHook();
+    push(tick(121, 121, 121, et(22, 0)));
+    expect(result.current.prices.get('AAPL')).toMatchObject({ change: 11, open: null, high: null, low: null });
+  });
+
+  it('keeps that row the ended day\'s when it is still cached at the next regular open', async () => {
+    qc.setQueryData(queryKeys.quote.detail('AAPL'), {
+      symbol: 'AAPL', price: 110, previous_close: 100, regular_close: 110, regular_trading_change: 10,
+      open: 101, high: 111, low: 99, as_of: et(21, 30),
+    } as unknown as QuoteRow);
+    const { result } = await mountHook();
+    // 09:31 the next morning: the open is this print's, the move from 110.
+    push(tick(112, 113, 112, et(21, 30) + 12 * 3600_000 + 60_000));
+    expect(result.current.prices.get('AAPL')).toMatchObject({ change: 2, open: 112, high: 113, low: 112 });
+  });
+
+  it("measures the night's prints against a regular-only row's close, which the first tick pins", async () => {
+    // A source that stops at the regular close: no regular_close field, its price the close.
+    qc.setQueryData(queryKeys.quote.detail('AAPL'), {
+      symbol: 'AAPL', price: 105, previous_close: 100, change: 5, change_percent: 5, regular_only: true, as_of: et(16, 0),
+    } as unknown as QuoteRow);
+    const { result } = await mountHook();
+    push(tick(106, 106, 106, et(21, 5)));
+    expect(result.current.prices.get('AAPL')?.change).toBeCloseTo(1);
+    push(tick(107, 107, 107, et(21, 6)));
+    expect(result.current.prices.get('AAPL')?.change).toBeCloseTo(2);
+    expect(cachedRow()).toMatchObject({ price: 107, regular_close: 105, change: expect.closeTo(2) });
+  });
+
   it('drops a print older than five minutes while keepalives keep the socket up, and clears on close', async () => {
     const { result } = await mountHook();
     push(tick(104, 104, 103, et(12, 0)));

@@ -210,6 +210,7 @@ class LangAlphaDataCnSource:
             "as_of": q.get("as_of"),
             "early_trading_change_percent": None,
             "late_trading_change_percent": None,
+            "overnight_trading_change_percent": None,
         }
         # A quote without a tier gets the chain's declared tier for this source;
         # claiming one here would pre-empt it.

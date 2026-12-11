@@ -5,6 +5,7 @@
     "live": "实时",
     "preMarket": "盘前",
     "afterHours": "盘后",
+    "overnight": "夜盘",
     "closed": "已收盘",
     "delayed": "延迟",
     "source": "数据源：{{label}}",
@@ -17,7 +18,7 @@
     "prevClose": "昨收",
     "range52w": "52 周",
     "change": "涨跌",
-    "changeExt": "涨跌（含盘前盘后）"
+    "changeExt": "涨跌（含盘前盘后及夜盘）"
   },
   "header": {
     "watchlist": "自选股",
@@ -58,7 +59,7 @@
     "volume": "成交量",
     "dayRange": "日内区间",
     "changePct": "涨跌幅",
-    "changePctExt": "涨跌幅（含盘前盘后）"
+    "changePctExt": "涨跌幅（含盘前盘后及夜盘）"
   },
   "symbolSearch": {
     "switchSymbol": "切换标的，当前为 {{symbol}}",
@@ -218,7 +219,8 @@
     "closeTip": "收盘 {{price}} {{pct}}",
     "session": {
       "pre": "盘前",
-      "post": "盘后"
+      "post": "盘后",
+      "overnight": "夜盘"
     },
     "col": {
       "symbol": "代码",

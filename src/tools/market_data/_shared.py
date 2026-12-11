@@ -3,7 +3,6 @@
 FMP-request helpers shared by the market-data tool implementations."""
 
 from typing import Optional, Dict, Any, List
-from datetime import datetime, timezone
 import functools
 import logging
 
@@ -12,7 +11,7 @@ from langchain_core.runnables import RunnableConfig
 from .utils import finite_or_none
 from src.data_client.fallbacks import Fallback, recording
 from src.data_client.market_data_provider import MarketNotCovered
-from src.data_client.normalize import symbol_timezone
+from src.data_client.normalize import bar_date_labeler
 from src.observability import mark_tool_failed, mark_tool_unavailable
 from market_protocol import InvalidSymbol
 
@@ -106,17 +105,12 @@ def _normalize_market_bars(
     result: List[Dict[str, Any]] = []
     prev_close: Optional[float] = None
 
-    tz = symbol_timezone(symbol)
+    label = bar_date_labeler(symbol, intraday=datetime_format)
 
     for bar in sorted_bars:
         ts = bar.get("time")
         if ts is not None and isinstance(ts, (int, float)) and ts > 0:
-            dt = datetime.fromtimestamp(ts / 1000, tz=timezone.utc).astimezone(tz)
-            date_str = (
-                dt.strftime("%Y-%m-%d %H:%M:%S")
-                if datetime_format
-                else dt.strftime("%Y-%m-%d")
-            )
+            date_str = label(ts)
         else:
             date_str = bar.get("date", "N/A")
 

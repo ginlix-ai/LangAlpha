@@ -13,11 +13,11 @@ import {
   dedupeMergeByTime,
   rangeBeforeOldest,
 } from '../utils/chartDataLoaders';
-import { applyQuoteToDailyBar, chartPriceFormat, deriveMarketSession, foldMinuteBar, useCurrencyDisplay, useLiveBars } from '@/lib/bars';
+import { applyQuoteToDailyBar, chartPriceFormat, deriveMarketSession, foldMinuteBar, useCurrencyDisplay, useLiveBars, symbolTradeDate, symbolTradeDateOfChartSec } from '@/lib/bars';
 import { isIndexFamilySpelling, timezoneForSymbol } from '@/lib/bars/exchanges';
 import { RANGE_PRESETS, rangeStartChartSec } from '@/lib/bars/rangePresets';
 import type { RangePreset } from '@/lib/bars/rangePresets';
-import { chartSecToDateStr, cn, dateStrInTz } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import VenueClock from './VenueClock';
 import { useQuote } from '@/lib/quotes';
 import { calculateMA, calculateRSI, updateRSIIncremental } from '../utils/chartHelpers';
@@ -31,11 +31,12 @@ import {
   INTERVAL_SECONDS, WS_FOLD_INTERVALS,
   OVERLAY_COLORS, OVERLAY_LABELS,
   EXTENDED_HOURS_INTERVALS, getExtendedHoursType, computeExtendedHoursRegions,
-  EXT_COLOR_PRE, EXT_COLOR_POST, CLOSE_LINE_COLOR,
+  CLOSE_LINE_COLOR, extBgColors,
   isUSEquity,
 } from '../utils/chartConstants';
 import type { ChartDataPoint as ChartConstDataPoint } from '../utils/chartConstants';
 import { ExtendedHoursBgPrimitive } from '../utils/extendedHoursBg';
+import { PRICE_LINE_RESET, sessionPresentation } from '../utils/sessionPresentation';
 import { PaneLabelPrimitive } from '../utils/paneLabelPrimitive';
 import { selectToolbarTier, type ToolbarTier } from '../utils/toolbarTiers';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -171,15 +172,6 @@ export interface MarketChartHandle {
 }
 
 const scrollWidthOf = (el: HTMLElement): number => el.scrollWidth;
-
-/**
- * Restore the series' default last-value styling. lightweight-charts'
- * applyOptions merge SKIPS undefined values, so the reset must pass '' —
- * priceLineColor's true default, which falls back to the last-bar color.
- * Passing undefined leaves the previous color stuck (a grey "Close" pill
- * surviving a symbol switch).
- */
-const PRICE_LINE_RESET = { priceLineColor: '', title: '' } as const;
 
 /** Why the chart has no bars to show, each with its own copy. A failed read
  *  shows ours, never the transport's text ("Network Error", a status code). */
@@ -463,10 +455,11 @@ const MarketChart = React.memo(function MarketChart({
 
   // --- Session presentation (the one writer) ---
   // deriveMarketSession (lib/bars/marketSession) makes every "what does the
-  // price on screen represent" decision; this callback is the only writer of
-  // the series' last-value line styling and the after-hours official-close
-  // reference line. Idempotent via appliedSessionRef, so state-driven effects
-  // and the imperative data paths can all call it freely.
+  // price on screen represent" decision and sessionPresentation (utils) words
+  // it; this callback is the only writer of the series' last-value line
+  // styling and the official-close reference line. Idempotent via
+  // appliedSessionRef, so state-driven effects and the imperative data paths
+  // can all call it freely.
   const applySessionPresentation = useCallback((lastBarTime: number | null) => {
     const series = candlestickSeriesRef.current;
     if (!series) return;
@@ -477,43 +470,10 @@ const MarketChart = React.memo(function MarketChart({
       phase: marketPhaseRef.current,
       headBarTime: lastBarTime,
     });
-
-    // Official-close reference line while the head bar is after-hours (live
-    // or settled): the provider-exact regular_close, falling back to
-    // previous_close + regular_trading_change (1dp-rounded, cents off).
-    // Pre-market shows no line — the "Prev Close" annotation already marks
-    // the same value.
-    const snap = snapshotRef.current;
-    const prevClose = snap?.previous_close;
-    const regChange = snap?.regular_trading_change as number | undefined;
-    const regularClose = (snap?.regular_close as number | undefined)
-      ?? (prevClose != null && regChange != null ? (prevClose as number) + regChange : undefined);
-    const closePrice = session.showRegularCloseLine && regularClose != null ? regularClose : null;
-
-    const signature = `${session.priceMark}|${closePrice ?? ''}`;
+    const { line, closePrice, signature } = sessionPresentation(session, marketPhaseRef.current, snapshotRef.current);
     if (signature === appliedSessionRef.current) return;
     appliedSessionRef.current = signature;
-
-    if (session.priceMark === 'ext-pre' || session.priceMark === 'ext-post') {
-      const pre = session.priceMark === 'ext-pre';
-      series.applyOptions({
-        priceLineColor: pre ? EXT_COLOR_PRE : EXT_COLOR_POST,
-        title: pre ? 'Pre' : 'After',
-      });
-    } else if (
-      session.priceMark === 'settled-close'
-      || session.priceMark === 'settled-ext-pre'
-      || session.priceMark === 'settled-ext-post'
-    ) {
-      // A settled ext-hours head bar is NOT the official close — say which
-      // tape ended here, and let the reference line carry the real close.
-      const title = session.priceMark === 'settled-ext-post' ? 'AH Close'
-        : session.priceMark === 'settled-ext-pre' ? 'PM Close'
-          : 'Close';
-      series.applyOptions({ priceLineColor: CLOSE_LINE_COLOR, title });
-    } else {
-      series.applyOptions(PRICE_LINE_RESET);
-    }
+    series.applyOptions(line);
 
     if (extCloseLineRef.current) {
       try { series.removePriceLine(extCloseLineRef.current); } catch (_) { /* ok */ }
@@ -605,10 +565,10 @@ const MarketChart = React.memo(function MarketChart({
           gapFillInProgressRef.current = true;
           (async () => {
             try {
-              // lastDataTime is a chart time (venue wall clock as fake UTC) —
-              // decode its date by reading it in UTC, never via a real tz.
-              const fromDate = chartSecToDateStr(lastDataTime);
-              const toDate = dateStrInTz(new Date(), timezoneForSymbol(symbol));
+              // lastDataTime is a chart time (venue wall clock as fake UTC);
+              // requests select by trade date, which starts the evening before.
+              const fromDate = symbolTradeDateOfChartSec(lastDataTime, symbol);
+              const toDate = symbolTradeDate(Date.now(), symbol);
               const sym = symbol;
               const iv = interval;
               const result = await fetchStockData(sym, iv, fromDate, toDate);
@@ -860,7 +820,7 @@ const MarketChart = React.memo(function MarketChart({
     if (extHoursBgRef.current) {
       if (applyExt) {
         extHoursBgRef.current.setRegions(computeExtendedHoursRegions(data as unknown as ChartConstDataPoint[]));
-        extHoursBgRef.current.setColors({ pre: ct.extBgPre, post: ct.extBgPost });
+        extHoursBgRef.current.setColors(extBgColors(ct));
       } else {
         extHoursBgRef.current.setRegions([]);
       }
@@ -958,7 +918,7 @@ const MarketChart = React.memo(function MarketChart({
   const fetchAndPrepend = async (days: number) => {
     if (!oldestDateRef.current) return;
     const sym = symbol;
-    const { fromStr, toStr } = rangeBeforeOldest(oldestDateRef.current, days);
+    const { fromStr, toStr } = rangeBeforeOldest(oldestDateRef.current, days, timezoneForSymbol(sym));
 
     const iv = interval;
     const result = await fetchStockData(sym, iv, fromStr, toStr);
@@ -1256,7 +1216,7 @@ const MarketChart = React.memo(function MarketChart({
       }
       // Update extended-hours background color on theme change
       if (extHoursBgRef.current) {
-        extHoursBgRef.current.setColors({ pre: ct.extBgPre, post: ct.extBgPost });
+        extHoursBgRef.current.setColors(extBgColors(ct));
       }
     }
     if (rsiSeriesRef.current) {
@@ -1483,7 +1443,7 @@ const MarketChart = React.memo(function MarketChart({
               // --- Backwards backfill: fetch prior days (+ MA lookback overhead) ---
               const maxMaPeriod = Math.max(...enabledMaPeriodsRef.current, 0);
               const maOverhead = Math.ceil((maxMaPeriod / (BARS_PER_DAY[interval] || 1)) * 1.5);
-              const { fromStr, toStr } = rangeBeforeOldest(oldestDateRef.current!, backfillDays + maOverhead);
+              const { fromStr, toStr } = rangeBeforeOldest(oldestDateRef.current!, backfillDays + maOverhead, timezoneForSymbol(capturedSym));
 
               try {
                 const result = await fetchStockData(capturedSym, interval, fromStr, toStr, { signal: stage2Abort.signal });

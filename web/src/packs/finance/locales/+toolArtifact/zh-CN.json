@@ -89,7 +89,7 @@
     "change": "涨跌",
     "mktCap": "市值",
     "dayRange": "日内区间",
-    "extended": "盘前盘后",
+    "extended": "盘前盘后/夜盘",
     "filed": "提交日期",
     "items": "事项",
     "press": "新闻稿",
@@ -134,9 +134,14 @@
     "afterHours": {
       "long": "盘后",
       "short": "盘后"
+    },
+    "overnight": {
+      "long": "夜盘",
+      "short": "夜盘"
     }
   },
   "marketStatus": {
+    "overnight_trading": "夜盘",
     "early_trading": "盘前",
     "open": "盘中",
     "late_trading": "盘后",

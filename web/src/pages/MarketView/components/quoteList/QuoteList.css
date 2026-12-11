@@ -115,6 +115,10 @@
   color: var(--color-ext-post);
 }
 
+.quote-list-session--overnight svg {
+  color: var(--color-ext-overnight);
+}
+
 .quote-list-live {
   width: 5px;
   height: 5px;

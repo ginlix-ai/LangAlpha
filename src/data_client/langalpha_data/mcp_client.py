@@ -19,7 +19,7 @@ import httpx
 
 from ..base import FetchResult
 from ..market_data_provider import is_us_symbol
-from ..normalize import normalize_bars, symbol_timezone
+from ..normalize import normalize_bars, symbol_timezone, symbol_trade_date
 from .pagination import follow_cursor, unique_by_time
 from .symbols import stock_ticker
 from .v2_routes import LangAlphaDataV2Routes, path_segment
@@ -92,6 +92,11 @@ def _bound(value: str | None, zone: tzinfo) -> datetime | None:
     if moment.tzinfo is not None:
         moment = moment.astimezone(zone).replace(tzinfo=None)
     return moment
+
+
+def _wall_ms(moment: datetime, zone: tzinfo) -> int:
+    """Unix ms of a wall-clock *moment* read in *zone*."""
+    return int(moment.replace(tzinfo=zone).timestamp() * 1000)
 
 
 def intraday_bounds(
@@ -345,9 +350,18 @@ class LangAlphaDataMCPClient(LangAlphaDataV2Routes):
             if start is None or stop is None or start >= stop:
                 return None
             # The route takes days in the bars' zone, which a bound with an
-            # offset need not share.
-            from_day = start.date().isoformat()
-            to_day = (stop - timedelta(microseconds=1)).date().isoformat()
+            # offset need not share. A stock's days are trade dates: from the
+            # overnight open (21:00 New York) the evening's bars are the next
+            # day's, so the window asks for the trade dates its bounds fall
+            # in. That can reach earlier or later than the window; the bars
+            # are cut to it below.
+            last = stop - timedelta(microseconds=1)
+            if market == "stock":
+                zone = symbol_timezone(symbol)
+                from_day = symbol_trade_date(symbol, _wall_ms(start, zone)).isoformat()
+                to_day = symbol_trade_date(symbol, _wall_ms(last, zone)).isoformat()
+            else:
+                from_day, to_day = start.date().isoformat(), last.date().isoformat()
         else:
             first, last = _day(start_date), _day(end_date)
             if first is None or last is None or first > last:

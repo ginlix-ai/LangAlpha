@@ -519,6 +519,37 @@ class TestQuoteTTL:
         assert ttl(20, None) == qcs._TTL_CLOSED_MIN
         assert ttl(31, "delayed_15m") > 24 * 3600
 
+    # The US overnight session runs 21:00 to 04:00 from 2026-12-07.
+    @staticmethod
+    def _et(*args):
+        from zoneinfo import ZoneInfo
+
+        return datetime(*args, tzinfo=ZoneInfo("America/New_York"))
+
+    def test_overnight_a_listing_refreshes_as_in_extended_hours(self):
+        ref = to_canonical("AAPL")
+        for at in (self._et(2026, 12, 7, 22, 0), self._et(2026, 12, 8, 2, 0), self._et(2026, 12, 13, 22, 0)):
+            assert _quote_ttl(ref, at, tier="realtime") == qcs._TTL_EXTENDED
+
+    def test_overnight_an_index_or_a_regular_only_row_holds_to_the_premarket_open(self):
+        at = self._et(2026, 12, 7, 22, 0)
+        index = to_canonical("^GSPC")
+        assert _quote_ttl(index, at, tier="delayed_15m") == 6 * 3600
+        stock = to_canonical("AAPL")
+        assert _quote_ttl(stock, at, tier="realtime", regular_only=True) == 6 * 3600
+        # One that has not rolled to the last session is still refetched.
+        friday = int(self._et(2026, 12, 4, 16, 0).timestamp() * 1000)
+        assert _quote_ttl(index, at, tier="delayed_15m", as_of=friday) == qcs._TTL_CLOSED_MIN
+
+    def test_the_dark_hour_holds_to_the_overnight_open(self):
+        ref = to_canonical("AAPL")
+        assert _quote_ttl(ref, self._et(2026, 12, 7, 20, 5), tier="realtime") == qcs._TTL_CLOSED_MIN
+        assert _quote_ttl(ref, self._et(2026, 12, 7, 20, 30), tier="realtime") == 30 * 60
+
+    def test_friday_night_holds_to_sunday_evening(self):
+        ref = to_canonical("AAPL")
+        assert _quote_ttl(ref, self._et(2026, 12, 11, 22, 0), tier="realtime") == 47 * 3600
+
 
 @pytest.mark.asyncio
 async def test_a_row_from_an_earlier_session_is_not_held_to_the_open(service, monkeypatch):
@@ -573,3 +604,31 @@ async def test_daily_fallback_rows_get_display_names(service, monkeypatch):
 
     [(_, row)] = await svc.get_quotes([bj], daily_fallback=True)
     assert (row["name"], row["name_local"], row["name_en"]) == ("Alpha Co.", "甲公司", "Alpha Co.")
+
+
+class TestServedSessionStatus:
+    """Overnight a US listing's row names the overnight session when served,
+    whatever the vendor stored, so a row cached before 21:00 reads right."""
+
+    _ZONE = __import__("zoneinfo").ZoneInfo("America/New_York")
+
+    def _served(self, row, ref, *at):
+        now = datetime(*at, tzinfo=self._ZONE)
+        return qcs._with_session_status([(ref, row)], now)[0][1]
+
+    def test_a_row_cached_before_the_overnight_open_names_it_when_read_after(self):
+        aapl = to_canonical("AAPL")
+        evening = {"symbol": "AAPL", "market_status": "late_trading"}
+        assert self._served(evening, aapl, 2026, 12, 7, 20, 59)["market_status"] == "late_trading"
+        assert self._served(evening, aapl, 2026, 12, 7, 21, 0, 10)["market_status"] == "overnight_trading"
+        assert evening["market_status"] == "late_trading"  # the cached row is not rewritten
+        # A vendor that names no status at all, overnight and pre-market.
+        assert self._served({"symbol": "AAPL"}, aapl, 2026, 12, 8, 2, 0)["market_status"] == "overnight_trading"
+        assert self._served({"symbol": "AAPL"}, aapl, 2026, 12, 8, 5, 0).get("market_status") is None
+
+    def test_an_index_and_a_regular_only_row_keep_their_own(self):
+        spx = to_canonical("^GSPC", asset_class=qcs.AssetClass.INDEX)
+        index = {"symbol": "GSPC", "market_status": "closed"}
+        assert self._served(index, spx, 2026, 12, 7, 22, 0)["market_status"] == "closed"
+        fmp = {"symbol": "AAPL", "market_status": None, "regular_only": True}
+        assert self._served(fmp, to_canonical("AAPL"), 2026, 12, 7, 22, 0)["market_status"] is None

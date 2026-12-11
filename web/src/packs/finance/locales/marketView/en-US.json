@@ -5,6 +5,7 @@
     "live": "Live",
     "preMarket": "Pre-market",
     "afterHours": "After hours",
+    "overnight": "Overnight",
     "closed": "Closed",
     "delayed": "Delayed",
     "source": "Source: {{label}}",
@@ -219,7 +220,8 @@
     "closeTip": "Close {{price}} {{pct}}",
     "session": {
       "pre": "Pre-market",
-      "post": "After hours"
+      "post": "After hours",
+      "overnight": "Overnight"
     },
     "col": {
       "symbol": "Symbol",

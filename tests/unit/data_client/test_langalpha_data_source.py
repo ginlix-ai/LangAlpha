@@ -146,3 +146,53 @@ def test_an_unmoved_index_on_a_rolled_previous_close_has_no_move_yet(monkeypatch
 def test_a_stock_keeps_the_vendor_move():
     row = LangAlphaDataSource._normalize_snapshot(_raw_snapshot())
     assert (row["change"], row["change_percent"]) == (-10.0, -5.0)
+
+
+def test_the_overnight_move_is_mapped_when_the_listing_traded_overnight():
+    raw = _raw_snapshot()
+    raw["market_status"] = "overnight_trading"
+    raw["session"] |= {"overnight_trading_change": 1.25, "overnight_trading_change_percent": 0.66}
+    row = LangAlphaDataSource._normalize_snapshot(raw)
+    assert (row["overnight_trading_change"], row["overnight_trading_change_percent"]) == (1.25, 0.66)
+    assert row["market_status"] == "overnight_trading"
+    quiet = LangAlphaDataSource._normalize_snapshot(_raw_snapshot())
+    assert quiet["overnight_trading_change"] is None
+    assert quiet["overnight_trading_change_percent"] is None
+
+
+def _pin_now(monkeypatch, *parts, tz="America/New_York"):
+    from datetime import datetime
+
+    at = datetime(*parts, tzinfo=ZoneInfo(tz))
+
+    class _Pinned(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return at if tz is None else at.astimezone(tz)
+
+    monkeypatch.setattr(data_source, "datetime", _Pinned)
+
+
+def test_a_window_reaching_today_reaches_the_trading_date_in_progress(monkeypatch):
+    """The service reads from/to as trading dates, and Tuesday's starts at
+    21:00 Monday: to=Monday asked at 22:00 Monday would drop the night's bars."""
+    dates = LangAlphaDataSource._default_dates
+    _pin_now(monkeypatch, 2026, 12, 7, 22, 0)
+    assert dates(None, None, 5, "AAPL") == ("2026-12-02", "2026-12-08")
+    assert dates("2026-12-07", "2026-12-07", 5, "AAPL") == ("2026-12-07", "2026-12-08")
+    # A window that ended before today is left as asked.
+    assert dates("2026-12-01", "2026-12-04", 5, "AAPL") == ("2026-12-01", "2026-12-04")
+    _pin_now(monkeypatch, 2026, 12, 8, 2, 0)
+    assert dates(None, None, 5, "AAPL")[1] == "2026-12-08"
+    # The dark hour and a Friday night stay on the day.
+    _pin_now(monkeypatch, 2026, 12, 7, 20, 30)
+    assert dates(None, None, 5, "AAPL")[1] == "2026-12-07"
+    _pin_now(monkeypatch, 2026, 12, 11, 22, 0)
+    assert dates(None, None, 5, "AAPL")[1] == "2026-12-11"
+
+
+def test_default_dates_are_the_venues_own(monkeypatch):
+    # 23:00 in New York is already the next day in Hong Kong.
+    _pin_now(monkeypatch, 2026, 12, 3, 23, 0)
+    assert LangAlphaDataSource._default_dates(None, None, 5, "0700.HK")[1] == "2026-12-04"
+    assert LangAlphaDataSource._default_dates(None, None, 5, "AAPL")[1] == "2026-12-03"

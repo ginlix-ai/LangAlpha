@@ -1,10 +1,10 @@
 import { sessionQuote, type MarketStatusData, type SessionRow } from '@/lib/marketUtils';
-import { displaySpelling } from '@/lib/bars';
+import { displaySpelling, type ExtendedHoursType } from '@/lib/bars';
 import { costBasis, summarizePortfolioByCurrency, type CurrencyPortfolioSummary } from '@/pages/Dashboard/utils/portfolioSummary';
 import type { PortfolioRow } from '@/pages/Dashboard/hooks/usePortfolioData';
 
 export type QuoteListTab = 'watchlist' | 'holdings';
-export type QuoteListSession = 'pre' | 'post';
+export type QuoteListSession = ExtendedHoursType;
 export type SortKey = 'symbol' | 'price' | 'pct' | 'value' | 'pl';
 export interface SortState { key: SortKey; dir: 'asc' | 'desc' }
 
@@ -12,12 +12,12 @@ export interface QuoteListRow {
   /** The watchlist item or holding id, which removing it takes. */
   id: string;
   symbol: string;
-  /** The figure the row leads with: the extended print in pre or post market, else the last price. */
+  /** The figure the row leads with: the extended print overnight, pre or post market, else the last price. */
   price: number | null;
   /** `price`'s move since the previous close, in every session. */
   pct: number | null;
   /** Which extended session `price` is from, when it is from one. */
-  ext: 'pre' | 'post' | null;
+  ext: ExtendedHoursType | null;
   /** The official close and its move, which an extended row gives up its place to. */
   close: { price: number | null; pct: number | null };
   places: number;
@@ -76,14 +76,14 @@ export function quoteRow(row: SourceRow, id: string, status: MarketStatusData | 
   const live = ws ? { ...row, price: ws.price, changePercent: ws.changePercent ?? row.changePercent } : row;
   const hasQuote = row.quoteAvailable !== false || ws != null;
   const { headline, ext } = sessionQuote(status, live, { livePrice: ws?.price ?? null, shortLabels: true });
-  // A pre-market move is declared against the previous close and an
-  // after-hours one against today's, so the latter is re-based: otherwise a
+  // A pre-market or overnight move is declared against the previous close and
+  // an after-hours one against today's, so the latter is re-based: otherwise a
   // holding's Today shows only the evening's move beside a value that holds
   // the whole day's. With no previous close to re-base on, there is no day's
   // move to show.
   const prevClose = ext?.type === 'post' && headline.price != null && headline.change != null ? headline.price - headline.change : null;
   const pct = !ext ? headline.pct
-    : ext.type === 'pre' ? ext.pct
+    : ext.type !== 'post' ? ext.pct
       : prevClose ? ((ext.price - prevClose) / prevClose) * 100 : null;
   return {
     id,
@@ -121,10 +121,10 @@ export function valueHoldings(
 /**
  * The extended session the rows' figures come from, named once above them;
  * none when every row shows a regular-session price. It follows the rows, not
- * the US clock, which neither knows a list of Hong Kong names is trading nor
- * that the evening's after-hours prints still stand overnight.
+ * the US clock, which does not know a list of Hong Kong names is trading.
  */
 export function listSession(rows: readonly QuoteListRow[]): QuoteListSession | null {
+  if (rows.some((r) => r.ext === 'overnight')) return 'overnight';
   if (rows.some((r) => r.ext === 'pre')) return 'pre';
   if (rows.some((r) => r.ext === 'post')) return 'post';
   return null;

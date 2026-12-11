@@ -798,3 +798,140 @@ def test_an_intraday_series_that_stopped_printing_is_not_refetched_per_read():
     assert stale(fetched_ago=600) is True  # past it, stagnation is still caught
     # The session's final form, read after the close, waits for the next open.
     assert stale(fetched_ago=600, complete=True, at=datetime(2026, 9, 23, 20, 0, tzinfo=cst)) is False
+
+
+# ---------------------------------------------------------------------------
+# The US overnight session (21:00 to 04:00 New York from 2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+class TestUsOvernight:
+    MON_DARK = datetime(2026, 12, 7, 20, 30, tzinfo=ET)
+    MON_NIGHT = datetime(2026, 12, 7, 22, 0, tzinfo=ET)
+    TUE_NIGHT = datetime(2026, 12, 8, 2, 0, tzinfo=ET)
+
+    @staticmethod
+    def _ms(*args) -> int:
+        return int(datetime(*args, tzinfo=ET).timestamp() * 1000)
+
+    def _daily(self, stored_phase: str, *, complete: bool) -> dict:
+        wm = self._ms(2026, 12, 7)
+        return {"watermark": wm, "bars": [{"time": wm}], "market_phase": stored_phase,
+                "complete": complete, "data_date": "2026-12-07"}
+
+    def test_the_trading_date_rolls_once_at_the_overnight_open(self):
+        env = {"data_date": "2026-12-07"}
+        assert _is_stale_date(env, now=self.MON_DARK) is False
+        assert _is_stale_date(env, now=self.MON_NIGHT) is True
+        assert _is_stale_date({"data_date": "2026-12-08"}, now=self.MON_NIGHT) is False
+        assert _is_stale_date({"data_date": "2026-12-08"}, now=self.TUE_NIGHT) is False
+
+    def test_a_daily_series_settled_in_the_dark_hour_is_not_refetched_for_the_phase(self):
+        env = self._daily("closed", complete=True)
+        for now in (self.MON_NIGHT, self.TUE_NIGHT):
+            assert is_watermark_stale(env, "1day", now=now, symbol="AAPL") is False
+
+    def test_an_overnight_daily_series_settles_into_the_next_session_as_pre_does(self):
+        env = self._daily("overnight", complete=False)
+        assert is_watermark_stale(env, "1day", now=self.TUE_NIGHT, symbol="AAPL") is False
+        assert is_watermark_stale(env, "1day", now=datetime(2026, 12, 8, 8, 0, tzinfo=ET), symbol="AAPL") is False
+        # Tuesday's bar is due from the regular open.
+        assert is_watermark_stale(env, "1day", now=datetime(2026, 12, 8, 10, 0, tzinfo=ET), symbol="AAPL") is True
+
+    def test_an_intraday_series_is_never_stale_for_want_of_an_overnight_print(self):
+        last = self._ms(2026, 12, 7, 19, 59)
+        env = {"watermark": last, "bars": [{"time": last}], "complete": False, "fetched_at": 0}
+        for now in (self.MON_NIGHT, self.TUE_NIGHT):
+            assert is_watermark_stale(env, "1min", now=now, symbol="AAPL") is False
+        short = self._ms(2026, 12, 7, 15, 0)
+        env = {"watermark": short, "bars": [{"time": short}], "complete": False, "fetched_at": 0}
+        assert is_watermark_stale(env, "1min", now=self.MON_NIGHT, symbol="AAPL") is True
+
+    def test_settling_waits_for_the_closed_phase(self):
+        bars = [{"time": 1}]
+        aapl, gspc = clock_for("AAPL"), clock_for("^GSPC", True)
+
+        def settled(clock, now):
+            return is_settled_complete(clock.market_phase(now), bars, clock, Tier.REALTIME, now=now)
+
+        assert settled(aapl, self.MON_DARK) is True
+        assert settled(aapl, self.MON_NIGHT) is False  # trading: nothing is final
+        assert settled(gspc, self.MON_NIGHT) is True
+        assert settled(aapl, datetime(2026, 12, 11, 22, 0, tzinfo=ET)) is True
+
+    def test_windows_are_read_by_trading_date(self):
+        from src.server.services.cache._ohlcv_envelope import bars_from, window_covers
+
+        clock = clock_for("AAPL")
+        bars = [{"time": t} for t in (
+            self._ms(2026, 12, 7, 15, 59), self._ms(2026, 12, 7, 19, 59),
+            self._ms(2026, 12, 7, 21, 0), self._ms(2026, 12, 8, 3, 59), self._ms(2026, 12, 8, 9, 30),
+        )]
+        assert bars_from(bars, "2026-12-08", clock) == bars[2:]
+        assert bars_from(bars, "2026-12-07", clock) == bars
+        assert bars_from(bars, "2026-12-09", clock) == []
+        env = {"window": {"from": None, "default": True}, "bars": bars[2:]}
+        assert window_covers(env, "2026-12-08", clock) is True
+        assert window_covers(env, "2026-12-07", clock) is False
+
+    def test_a_daily_bar_is_filed_under_its_trade_date_under_either_stamp(self):
+        """The vendor stamps a daily bar 21:00 the evening before its trade
+        date; a restamped feed uses 00:00 of it. Read by local date, Tuesday's
+        bar stamped Monday 21:00 was behind from Tuesday's open and refetched
+        on every read past the cooldown."""
+        for tuesday in (self._ms(2026, 12, 8), self._ms(2026, 12, 7, 21, 0)):
+            env = {"watermark": tuesday, "bars": [{"time": tuesday}], "market_phase": "open",
+                   "complete": False, "data_date": "2026-12-08", "fetched_at": 0}
+            assert is_watermark_stale(env, "1day", now=datetime(2026, 12, 8, 11, 0, tzinfo=ET), symbol="AAPL") is False, tuesday
+        for monday in (self._ms(2026, 12, 7), self._ms(2026, 12, 6, 21, 0)):
+            env = {"watermark": monday, "bars": [{"time": monday}], "market_phase": "open",
+                   "complete": False, "data_date": "2026-12-08", "fetched_at": 0}
+            assert is_watermark_stale(env, "1day", now=datetime(2026, 12, 8, 11, 0, tzinfo=ET), symbol="AAPL") is True, monday
+
+
+class TestCoverageGapOvernight:
+    """The coverage-gap check holds a live series' first bar to the regular open
+    of the trade date in progress. From 21:00 New York that date is tomorrow's
+    and its open is ahead: a window from it starts at 21:00, which is no gap."""
+
+    @staticmethod
+    def _env(first: datetime, data_date: str) -> dict:
+        ms = int(first.timestamp() * 1000)
+        return {"bars": [{"time": ms}], "watermark": ms, "fetched_at": time.time(),
+                "market_phase": "open", "complete": False, "data_date": data_date}
+
+    def _discard(self, monkeypatch, now, first, data_date, **kw):
+        from src.server.services.cache import intraday_cache_service as ic
+
+        _freeze(monkeypatch, now)
+        env = self._env(first, data_date)
+        return ic._should_discard_envelope(env, interval="5min", clock=clock_for("AAPL"), **kw)
+
+    def test_a_window_from_the_nights_trade_date_is_kept_overnight(self, monkeypatch):
+        first = datetime(2026, 12, 7, 21, 0, tzinfo=ET)
+        for now in (datetime(2026, 12, 7, 22, 0, tzinfo=ET), datetime(2026, 12, 8, 2, 0, tzinfo=ET)):
+            assert self._discard(monkeypatch, now, first, "2026-12-08") is False, now
+
+    def test_a_series_starting_after_the_open_is_still_a_gap(self, monkeypatch):
+        now = datetime(2026, 12, 8, 10, 0, tzinfo=ET)
+        late = datetime(2026, 12, 8, 9, 50, tzinfo=ET)
+        assert self._discard(monkeypatch, now, late, "2026-12-08", elapsed=5, gap_grace_s=10) is False
+        assert self._discard(monkeypatch, now, late, "2026-12-08", elapsed=60, gap_grace_s=10) is True
+        # The night's bars lead the session: no gap.
+        night = datetime(2026, 12, 7, 21, 0, tzinfo=ET)
+        assert self._discard(monkeypatch, now, night, "2026-12-08", elapsed=60, gap_grace_s=10) is False
+
+
+def test_only_an_older_data_date_is_stale():
+    """During a rolling deploy overnight an old worker (trade date still
+    Monday) and a new one (Tuesday) share the cache: neither may discard the
+    other's envelope on every read."""
+    from src.data_client.instrument_clock import clock_for
+    from src.server.services.cache._ohlcv_envelope import _is_stale_date
+
+    clock = clock_for("AAPL", False)
+    night = datetime(2026, 12, 7, 22, 0, tzinfo=ZoneInfo("America/New_York"))
+    assert clock.current_trading_date(night) == "2026-12-08"
+    assert _is_stale_date({"data_date": "2026-12-08"}, night, clock=clock) is False
+    assert _is_stale_date({"data_date": "2026-12-09"}, night, clock=clock) is False
+    assert _is_stale_date({"data_date": "2026-12-07"}, night, clock=clock) is True

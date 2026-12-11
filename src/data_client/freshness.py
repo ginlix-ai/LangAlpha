@@ -17,6 +17,7 @@ from enum import StrEnum
 from typing import Any, Callable, Iterable, Optional
 
 from market_protocol import Tier
+from market_protocol.enums import MarketPhase
 from market_protocol.freshness import DELAYED_LAG_CEILING_S, MIN_CREDIBLE_LAG_S, QUOTE_LIVE_S
 from pydantic import BaseModel, Field
 
@@ -45,7 +46,7 @@ class Freshness(BaseModel):
     actual_latest: Optional[int] = Field(None, description="Newest bar/print actually served (Unix ms)")
     lag_s: Optional[int] = Field(None, description="Seconds behind the expectation; on a closed venue, the shortfall against the session's final bar, except while a delayed feed is still inside its delay after the close")
     label: FreshnessLabel = Field(FreshnessLabel.UNKNOWN, description="live / delayed / stale / incomplete / unknown")
-    measured: bool = Field(False, description="False when nothing carried a timestamp and the label came from the declared tier")
+    measured: bool = Field(False, description="False when the label came from the declared tier: nothing carried a timestamp, or the measurement could not show the declared delay")
     source: Optional[str] = Field(None, description="Provider that filled the measured series or quote")
     interval: Optional[str] = Field(None, description="Bar interval the measurement is against; null for quotes")
     closed: Optional[bool] = Field(None, description="Venue fully closed at measurement time, so a live row holds the session's final print rather than a moving price; null when no venue resolved")
@@ -109,6 +110,34 @@ def _now(now: datetime | None) -> datetime:
     return now or datetime.now(timezone.utc)
 
 
+def _settled(clock: InstrumentClock, moment: datetime, closed: bool) -> bool:
+    """Whether a print or series is held to the last session's close, not to now.
+
+    True when the venue is closed, and through the US overnight session: it is
+    thin, so no print is due, and a listing quiet since the close is current
+    while one that printed overnight is live. The venue is trading then, so
+    the reported ``closed`` stays false.
+    """
+    return closed or clock.phase(moment) is MarketPhase.OVERNIGHT
+
+
+def _declared_delay_stands(
+    tier: Tier | None, clock: InstrumentClock, moment: datetime, label: FreshnessLabel,
+) -> bool:
+    """Whether a delayed feed's ``live`` reading overnight is silent, not proven.
+
+    Overnight a series is held to the last close and no print is due, so a
+    feed 15 minutes behind and a realtime one measure the same: the
+    measurement is real but silent, and the declaration stands. A closed
+    venue is different: once the delay has passed, its final print is live.
+    """
+    return (
+        tier == Tier.DELAYED_15M
+        and label == FreshnessLabel.LIVE
+        and clock.phase(moment) is MarketPhase.OVERNIGHT
+    )
+
+
 def _venue_closed(
     symbol: str | None, is_index: bool, moment: datetime, regular_only: bool = False,
 ) -> Optional[bool]:
@@ -170,7 +199,8 @@ def measure_bars(
     Open venue: lag is the expectation minus the last bar — within one interval
     is ``live``, within 15 minutes ``delayed``, beyond that ``stale``. Closed
     venue: the question is completeness, not lag, so the last bar is compared to
-    the session's final anchor with one interval of tolerance. That tolerance is
+    the session's final anchor with one interval of tolerance; so is a US
+    series overnight, though its venue reads open. That tolerance is
     what absorbs the Shanghai closing auction, which providers label 14:59 or
     15:00 by their own convention; ``lag_s`` then carries the shortfall past it,
     unless a delayed feed is still inside its delay, when it stays the lag to
@@ -181,6 +211,8 @@ def measure_bars(
     A *source* whose bars stop at the regular session is read on the
     regular-only clock: a complete series ending at the close is not stale
     through the after-hours and pre-market it never covers.
+    Overnight a delayed feed that measures ``live`` reads ``delayed`` with
+    ``measured`` false: no bar is due, so the measurement cannot show the delay.
     """
     clock = clock_for(symbol, is_index, regular_only=bars_regular_only(source))
     period = max(1, interval_seconds(interval))
@@ -202,7 +234,7 @@ def measure_bars(
     catching_up = delayed_lag is not None and delayed_lag <= _delayed_ceiling(period)
 
     measured = True
-    if closed:
+    if _settled(clock, moment, closed):
         shortfall = max(0, lag - period)
         if shortfall and catching_up:
             # Inside the delay after the close a delayed feed has not shown
@@ -212,6 +244,9 @@ def measure_bars(
         else:
             label = FreshnessLabel.LIVE if shortfall == 0 else FreshnessLabel.INCOMPLETE
             lag = shortfall
+            if _declared_delay_stands(tier, clock, moment, label):
+                label = FreshnessLabel.DELAYED
+                measured = False
     elif lag <= period:
         label = FreshnessLabel.LIVE
         if tier == Tier.DELAYED_15M and period >= DELAYED_LAG_CEILING_S:
@@ -275,6 +310,10 @@ def measure_quote(
     render "Realtime" off a measurement that never happened. A row that only
     quotes the regular session (``regular_only``) is measured as an index is:
     extended hours read as closed, so its last regular print is not stale then.
+    Overnight a US row is measured as a closed venue's, against the last
+    regular close, though ``closed`` reads false: nothing is due, and a print
+    since the close is live, except on a delayed feed, whose declared delay
+    stands (``delayed``, ``measured`` false).
     """
     moment = _now(now)
     if not as_of or as_of <= 0:
@@ -300,13 +339,17 @@ def measure_quote(
         if tier == Tier.DELAYED_15M else None
     )
     catching_up = delayed_lag is not None and delayed_lag <= _delayed_ceiling(QUOTE_LIVE_S)
-    if closed:
+    measured = True
+    if _settled(clock, moment, closed):
         # A print past the anchor is still the session's last one: Hong Kong's
         # closing auction settles after 16:00, a US after-hours trade after the
         # regular close. Short of it, a delayed feed inside its delay is still
         # catching up; anything else is stale.
         if lag <= QUOTE_LIVE_S:
             label = FreshnessLabel.LIVE
+            if _declared_delay_stands(tier, clock, moment, label):
+                label = FreshnessLabel.DELAYED
+                measured = False
         elif catching_up:
             label = FreshnessLabel.DELAYED
         else:
@@ -327,7 +370,7 @@ def measure_quote(
         actual_latest=int(as_of),
         lag_s=int(max(0, lag)),
         label=label,
-        measured=True,
+        measured=measured,
         source=source,
         closed=closed,
     )
@@ -354,7 +397,9 @@ def measure_daily(
 
     moment = _now(now)
     expected_date = date.fromisoformat(clock.expected_latest_daily_date(moment))
-    actual_date = datetime.fromtimestamp(actual / 1000, tz=timezone.utc).astimezone(clock.tz).date()
+    # By trade date: a US daily bar may be stamped 21:00 the evening before
+    # the session it holds, or 00:00 of it; both file under the session.
+    actual_date = date.fromisoformat(clock.trading_date_of(actual))
     if actual_date > date.fromisoformat(clock.current_trading_date(moment)):
         # A session the venue has not reached yet: a mis-stamped bar, not a current one.
         return _unmeasured(actual, source, clock.is_closed(moment), "1day")

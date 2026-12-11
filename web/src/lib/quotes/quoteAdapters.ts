@@ -4,7 +4,7 @@
  * trivially unit-testable and reusable by any consumer of the quote layer.
  */
 import { quotePlaces } from '@/lib/bars/currencyDisplay';
-import type { StockPrice } from '@/types/market';
+import type { ExtendedSessionFields, SnapshotData, StockPrice } from '@/types/market';
 import type { QuoteRow } from './quoteBatcher';
 
 /** Every spelling a batch row answers: the one it shows, plus the spellings
@@ -37,17 +37,35 @@ export function snapshotToStockPrice(symbol: string, snap: QuoteRow | undefined 
       isPositive: change >= 0,
       quoteAvailable: true,
       places: quotePlaces(symbol, { currency: snap.currency, assetClass: snap.asset_class, price: snap.previous_close ?? price }),
-      session: {
-        previousClose: snap.previous_close ?? null,
-        regularClose: snap.regular_close ?? null,
-        regularTradingChange: snap.regular_trading_change ?? null,
-        lastMinuteClose: snap.last_minute_close ?? null,
-        earlyTradingChange: snap.early_trading_change ?? null,
-        lateTradingChange: snap.late_trading_change ?? null,
-        earlyTradingChangePercent: snap.early_trading_change_percent ?? null,
-        lateTradingChangePercent: snap.late_trading_change_percent ?? null,
-      },
+      session: sessionFields(snap),
     };
   }
   return { symbol, price: 0, change: 0, changePercent: 0, isPositive: true, quoteAvailable: false, places: quotePlaces(symbol, {}) };
+}
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/**
+ * A snapshot row's extended-session fields as the session split reads them
+ * (`splitSession`, packs/finance/quotes). Untyped rows (a tool artifact's) are read
+ * defensively: a field that is no finite number is absent.
+ */
+export function sessionFields(snap: SnapshotData | Record<string, unknown>): ExtendedSessionFields {
+  return {
+    price: num(snap.price),
+    previousClose: num(snap.previous_close),
+    regularClose: num(snap.regular_close),
+    regularTradingChange: num(snap.regular_trading_change),
+    regularTradingChangePercent: num(snap.regular_trading_change_percent),
+    lastMinuteClose: num(snap.last_minute_close),
+    earlyTradingChange: num(snap.early_trading_change),
+    lateTradingChange: num(snap.late_trading_change),
+    earlyTradingChangePercent: num(snap.early_trading_change_percent),
+    lateTradingChangePercent: num(snap.late_trading_change_percent),
+    overnightTradingChange: num(snap.overnight_trading_change),
+    overnightTradingChangePercent: num(snap.overnight_trading_change_percent),
+    lastTradeAt: num(snap.last_trade_at),
+    lastTradePrice: num((snap as Record<string, unknown>).last_trade_price),
+    regularOnly: typeof snap.regular_only === 'boolean' ? snap.regular_only : null,
+  };
 }

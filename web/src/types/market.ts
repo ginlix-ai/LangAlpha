@@ -85,15 +85,23 @@ export interface SnapshotData {
   last_minute_close?: number | null;
   regular_close?: number | null;
   regular_trading_change?: number | null;
+  regular_trading_change_percent?: number | null;
   early_trading_change?: number | null;
   early_trading_change_percent?: number | null;
   late_trading_change?: number | null;
   late_trading_change_percent?: number | null;
+  /** Absent for a name that has not traded overnight. */
+  overnight_trading_change?: number | null;
+  overnight_trading_change_percent?: number | null;
   source?: string | null;
   /** Freshness the filling provider declares; the quote batcher narrows it with `asQuoteTier`. */
   tier?: QuoteTier | null;
-  /** Time of the quoted print (Unix ms) when the provider reports one. */
+  /** Time of the quoted print (Unix ms) when the provider reports one: the latest of the trade, quote and update stamps. */
   as_of?: number | null;
+  /** When the last trade printed (Unix ms); null when unknown. */
+  last_trade_at?: number | null;
+  /** The row quotes the regular session alone and does not roll overnight (FMP, yfinance, a daily bar). */
+  regular_only?: boolean | null;
   /** Freshness measured for this quote at response time. */
   freshness?: Freshness | null;
   [key: string]: unknown;
@@ -108,16 +116,27 @@ export interface SnapshotBatchResponse {
 
 // --- Stock Price ---
 
-/** A quote row's fields an extended-hours split reads (lib/marketUtils `sessionQuote`). */
+/** A quote row's fields an extended-hours split reads (`splitSession`), as `sessionFields` reads them off a snapshot. */
 export interface ExtendedSessionFields {
+  /** The row's own price as served, before a live tick is laid over it. */
+  price?: number | null;
   previousClose?: number | null;
   regularClose?: number | null;
   regularTradingChange?: number | null;
+  regularTradingChangePercent?: number | null;
   lastMinuteClose?: number | null;
   earlyTradingChange?: number | null;
   lateTradingChange?: number | null;
   earlyTradingChangePercent?: number | null;
   lateTradingChangePercent?: number | null;
+  overnightTradingChange?: number | null;
+  overnightTradingChangePercent?: number | null;
+  /** When the last trade printed (Unix ms). */
+  lastTradeAt?: number | null;
+  /** That trade's price, on a row that carries it (a tool's; the quote route's rows do not). */
+  lastTradePrice?: number | null;
+  /** The row quotes the regular session alone and does not roll overnight. */
+  regularOnly?: boolean | null;
 }
 
 export interface StockPrice {
@@ -163,9 +182,9 @@ export interface StockInfo {
   NameEn?: string | null;
   Exchange: string;
   Price: number;
-  Open: number;
-  High: number;
-  Low: number;
+  Open: number | null;
+  High: number | null;
+  Low: number | null;
   Volume?: number;
   '52WeekHigh': number | null;
   '52WeekLow': number | null;
@@ -178,11 +197,13 @@ export interface StockInfo {
 export interface RealTimePrice {
   symbol: string;
   price: number;
-  open: number;
-  high: number;
-  low: number;
-  change: number;
-  changePercent: number;
+  /** The regular session's; null before it opens. */
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  /** Null for a row that holds its last close and states no move. */
+  change: number | null;
+  changePercent: number | null;
   volume: number;
   previousClose: number;
 }

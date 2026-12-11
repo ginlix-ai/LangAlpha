@@ -138,6 +138,11 @@ def _patched(watchlist, snaps=_SNAPS, phase=MarketPhase.REGULAR, cfg=_CFG):
         stack.enter_context(
             patch(f"{_MOD}.clock_for_ref", return_value=_fake_clock(phase))
         )
+        # The rows' own venue clock too: a run at night reads it as overnight,
+        # where a row with no print tonight holds its last one.
+        stack.enter_context(
+            patch("src.tools.market_data.quote_format.venue_phase", return_value=phase)
+        )
         stack.enter_context(
             patch(
                 "harness.agent.middleware.utils.get_config",
@@ -398,6 +403,7 @@ async def test_watchlist_change_mid_window_refetches(recording_handler):
             "src.tools.market_data.quote_format.get_market_session",
             return_value=("REGULAR_HOURS", _FIXED_ET),
         ),
+        patch("src.tools.market_data.quote_format.venue_phase", return_value=MarketPhase.REGULAR),
         patch(f"{_MOD}.clock_for_ref", return_value=_fake_clock(MarketPhase.REGULAR)),
         patch(
             "harness.agent.middleware.utils.get_config", MagicMock(return_value=_CFG)
@@ -437,6 +443,7 @@ async def test_venue_close_mid_window_stops_injection(recording_handler):
                 _fake_clock(MarketPhase.CLOSED),
             ],
         ),
+        patch("src.tools.market_data.quote_format.venue_phase", return_value=MarketPhase.REGULAR),
         patch(
             "harness.agent.middleware.utils.get_config", MagicMock(return_value=_CFG)
         ),
@@ -533,6 +540,33 @@ async def test_stamps_when_hk_open_while_us_closed(recording_handler):
         (
             "^GSPC",
             datetime(2026, 10, 1, 17, 30, tzinfo=ZoneInfo("America/New_York")),
+            False,
+        ),
+        # The overnight session moves a stock, thinly; an index has none, and
+        # the hour before it and a Friday evening are closed.
+        (
+            "AAPL",
+            datetime(2026, 12, 7, 22, 0, tzinfo=ZoneInfo("America/New_York")),
+            True,
+        ),
+        (
+            "AAPL",
+            datetime(2026, 12, 13, 22, 0, tzinfo=ZoneInfo("America/New_York")),
+            True,
+        ),
+        (
+            "^GSPC",
+            datetime(2026, 12, 7, 22, 0, tzinfo=ZoneInfo("America/New_York")),
+            False,
+        ),
+        (
+            "AAPL",
+            datetime(2026, 12, 7, 20, 30, tzinfo=ZoneInfo("America/New_York")),
+            False,
+        ),
+        (
+            "AAPL",
+            datetime(2026, 12, 11, 22, 0, tzinfo=ZoneInfo("America/New_York")),
             False,
         ),
     ],
@@ -755,3 +789,59 @@ async def test_provenance_failure_never_blocks_injection(recording_handler):
 
     assert result == "MODEL_RESPONSE"
     _assert_stamped(request, recording_handler.seen[0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held, stamped", [((True, True), False), ((True, False), True)])
+async def test_overnight_the_block_waits_for_a_watched_trade(recording_handler, held, stamped):
+    """Overnight a block where every watched row holds its last print would
+    only repeat old prices, on every model call all night."""
+    snaps = [{**_SNAPS[0], "symbol": "NVDA"}, {**_SNAPS[0], "symbol": "AAPL"}]
+    holds = dict(zip(("NVDA", "AAPL"), held))
+    mw = _mw()
+    with (
+        _patched(["NVDA", "AAPL"], snaps=snaps, phase=MarketPhase.OVERNIGHT) as ctx,
+        patch(f"{_MOD}.holds_last_print", side_effect=lambda snap, ref: holds[snap["symbol"]]),
+    ):
+        for _ in range(2):
+            request = _human_request()
+            await _call(mw, request, recording_handler)
+        # Within the interval the quiet answer is reused, not refetched.
+        assert ctx.provider.get_snapshots.await_count == 1
+    if stamped:
+        _assert_stamped(request, recording_handler.seen[0])
+    else:
+        assert all(seen.messages == _human_request().messages for seen in recording_handler.seen)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("nvda_held, stamped", [(True, False), (False, True)])
+async def test_overnight_a_row_whose_venue_is_shut_never_forces_the_block(
+    recording_handler, nvda_held, stamped
+):
+    """An index (regular hours only) and a venue shut at this hour have no
+    overnight print to wait for, so they hold their last one: only NVDA's
+    night trade decides whether the block is written."""
+    watched = ["NVDA", "^GSPC", "VOD.L"]
+    snaps = [{**_SNAPS[0], "symbol": sym} for sym in watched]
+    phases = {
+        "NVDA.XNAS": MarketPhase.OVERNIGHT,
+        "SPX.INDEX": MarketPhase.CLOSED,
+        "VOD.XLON": MarketPhase.CLOSED,
+    }
+    mw = _mw()
+    with (
+        _patched(watched, snaps=snaps),
+        patch(f"{_MOD}.clock_for_ref", side_effect=lambda ref: _fake_clock(phases[ref.instrument_key])),
+        # As it answers: only a row on an overnight venue can hold its print.
+        patch(
+            f"{_MOD}.holds_last_print",
+            side_effect=lambda snap, ref: nvda_held and snap["symbol"] == "NVDA",
+        ),
+    ):
+        request = _human_request()
+        await _call(mw, request, recording_handler)
+    if stamped:
+        _assert_stamped(request, recording_handler.seen[0])
+    else:
+        assert recording_handler.seen[0].messages == _human_request().messages

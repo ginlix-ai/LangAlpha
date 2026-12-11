@@ -384,6 +384,7 @@
       "open": "交易中",
       "pre": "盘前",
       "after": "盘后",
+      "overnight": "夜盘",
       "closed": "已休市",
       "unknown": "市场",
       "closesIn": "{{time}}后收盘",

@@ -15,7 +15,7 @@ import asyncio
 
 from langchain_core.runnables import RunnableConfig
 
-from .currency import DisplaySpec, fmt_count, fmt_money, fmt_price, fmt_quote, quote_spec
+from .currency import DisplaySpec, fmt_count, fmt_money, fmt_price, fmt_quote
 from .earnings import (
     EarningsReport,
     diluted_eps,
@@ -26,32 +26,24 @@ from .earnings import (
 )
 from .fiscal_periods import fiscal_period_lookup, period_name
 from .display import (
-    _is_us_clock,
-    _market_status_line,
     _symbol_currency,
     resolve_listing,
-    venue_phase,
 )
+from .company_quote import kv_table, plus, price_note, quote_lines, quote_precision
 from .index_overview import fetch_index_overview, index_overview_text
 from .quote_format import (
-    FRESHNESS_WORDS,
     build_live_stamp,
     current_price,
-    close_settled,
-    holds_close,
-    price_clock,
-    print_time,
     stamp_provider_quote,
     stamp_quote,
 )
 from .sec_filings import PeriodicFiling, fetch_periodic_filings
 from .segments import SegmentBreakdown, fetch_segments, segment_lines
-from .utils import finite_or_none, format_percentage, get_market_session
+from .utils import finite_or_none, format_percentage
 from src.data_client import get_financial_data_provider, get_market_data_provider
 from src.data_client.fmp.analyst import price_targets
 from src.data_client.langalpha_data.directory import display_names, profile_name
-from src.data_client.normalize import change_from, minor_unit_places
-from src.packs.finance.market_hours import ET
+from src.data_client.normalize import minor_unit_places
 from market_protocol import AssetClass, InstrumentRef
 
 from ._shared import _fmp_request, _get_user_id, _mark_failure, _mark_no_data, _safe_result
@@ -70,13 +62,6 @@ _RATINGS = (
     ("sell", "Sell"), ("strongSell", "Strong Sell"),
 )
 _FORM_LABELS = {"10-K": "**10-K** (Annual)", "10-Q": "**10-Q** (Quarterly)"}
-# A snapshot's market_status -> the "Market Status:" label.
-_STATUS_LABELS = {
-    "early_trading": "Pre-Market",
-    "open": "Regular Hours",
-    "late_trading": "After-Hours",
-    "closed": "Market Closed",
-}
 
 
 def _reported_currency(rows: List[Dict], fallback: Optional[str]) -> Optional[str]:
@@ -114,24 +99,8 @@ def _first(rows: Any) -> Optional[Dict[str, Any]]:
     return rows[0] if rows else None
 
 
-def _quote_precision(cur: DisplaySpec, symbol: str) -> DisplaySpec:
-    """`cur` widened by the places a minor-unit listing needs in its major unit.
-
-    A 0.35p move is £0.0035: at the currency's own two places it would read +0.00.
-    """
-    return cur._replace(decimals=cur.decimals + minor_unit_places(symbol))
-
-
-def _plus(value: float) -> str:
-    return "+" if value >= 0 else ""
-
-
 def _utc_stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-
-
-def _kv_table(rows: List[Tuple[str, str]]) -> List[str]:
-    return ["| Metric | Value |", "|--------|-------|", *(f"| {m} | {v} |" for m, v in rows)]
 
 
 @dataclass
@@ -337,6 +306,10 @@ def _artifact_quote(inp: CompanyInputs) -> Optional[Dict[str, Any]]:
             "price": current_price(snap),
             "regularClose": snap.get("price"),
             "lastTradePrice": snap.get("last_trade_price"),
+            # When the last trade printed and when the block was read: a
+            # reader tells tonight's print from an earlier session's by them.
+            "lastTradeAt": snap.get("last_trade_at"),
+            "asOfTs": int(datetime.now(timezone.utc).timestamp() * 1000),
             "marketStatus": snap.get("market_status"),
             "change": snap.get("change"),
             "changePct": snap.get("change_percent"),
@@ -344,6 +317,8 @@ def _artifact_quote(inp: CompanyInputs) -> Optional[Dict[str, Any]]:
             "regularChangePct": snap.get("regular_trading_change_percent"),
             "earlyTradingChangePct": snap.get("early_trading_change_percent"),
             "lateTradingChangePct": snap.get("late_trading_change_percent"),
+            "overnightTradingChange": snap.get("overnight_trading_change"),
+            "overnightTradingChangePct": snap.get("overnight_trading_change_percent"),
             "dayHigh": snap.get("high"),
             "dayLow": snap.get("low"),
             "yearHigh": fmp.get("yearHigh"),
@@ -451,197 +426,6 @@ def _company_artifact(inp: CompanyInputs) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _quote_detail_rows(
-    cur: DisplaySpec, open_: Any, prev_close: Any, low: Any, high: Any,
-    year_low: Any, year_high: Any, volume: Any, avg_volume: Any,
-) -> List[Tuple[str, str]]:
-    rows = []
-    if open_:
-        rows.append(("Open", fmt_quote(open_, cur)))
-    if prev_close:
-        rows.append(("Previous Close", fmt_quote(prev_close, cur)))
-    if low and high:
-        rows.append(("Day Range", f"{fmt_quote(low, cur)} - {fmt_quote(high, cur)}"))
-    if year_low and year_high:
-        rows.append(("52-Week Range", f"{fmt_quote(year_low, cur)} - {fmt_quote(year_high, cur)}"))
-    if volume:
-        vol_str = fmt_count(volume)
-        rows.append(("Volume", f"{vol_str} (Avg: {fmt_count(avg_volume)})" if avg_volume else vol_str))
-    return rows
-
-
-# market_status -> what its last trade is called, and the session whose change it carries.
-_EXTENDED_SESSIONS = {
-    "early_trading": ("Pre-Market", "early_trading"),
-    "late_trading": ("After-Hours", "late_trading"),
-    # After the late session ends its print is still the last trade.
-    "closed": ("Last Extended-Hours", "late_trading"),
-}
-
-
-def _extended_session(snap: Dict[str, Any]) -> Optional[Tuple[str, str]]:
-    """``(label, session)`` for a last trade that is an extended-hours print.
-
-    Outside the regular session the last trade is one, and stays one after the
-    late session ends, so a closed market still names it rather than letting it
-    pass as the day's price beside the close. Only a snapshot that names its
-    session (LangAlpha Data's US rows) is labeled, and only when that session
-    moved the price: an odd-lot print a cent off the close is no extended trade.
-    """
-    named = _EXTENDED_SESSIONS.get(snap.get("market_status") or "")
-    last, close = finite_or_none(snap.get("last_trade_price")), finite_or_none(snap.get("price"))
-    if named is None or last is None or last == close:
-        return None
-    return None if finite_or_none(snap.get(f"{named[1]}_change")) == 0 else named
-
-
-def _running_price_lines(snap: Dict[str, Any], cur: DisplaySpec) -> List[str]:
-    """The last trade and its move from the previous close, until the session settles.
-
-    Until then the snapshot's close is a running figure behind the last trade,
-    and before the open there is none yet.
-    """
-    price = current_price(snap)
-    named = _extended_session(snap)
-    printed = print_time(snap)
-    if named and named[1] == "early_trading" and printed and printed.astimezone(ET).date() < datetime.now(ET).date():
-        named = None  # no pre-market trade yet: the last one is a previous day's
-    label = (named or ("Last", None))[0]
-    change, change_pct = change_from(price, snap.get("previous_close")) if price is not None else (None, None)
-    if change is None:
-        change, change_pct = snap.get("change"), snap.get("change_percent")
-    return [f"**{label} Price:** {fmt_price(price, cur)}", *_day_change_line(change, change_pct, cur), ""]
-
-
-def _settled_price_lines(snap: Dict[str, Any], reg_close: float, cur: DisplaySpec) -> List[str]:
-    """The regular close, any extended-hours trade off it, and the day's move."""
-    out = []
-    last_price = snap.get("last_trade_price")  # actual current price
-    reg_change = snap.get("regular_trading_change")
-    reg_change_pct = snap.get("regular_trading_change_percent")
-    if reg_change is not None and reg_change_pct is not None:
-        sign = _plus(reg_change)
-        out.append(
-            f"**Regular Close:** {fmt_quote(reg_close, cur)} ({sign}{reg_change:.{cur.decimals}f} / {sign}{reg_change_pct:.3f}%)"
-        )
-    else:
-        out.append(f"**Regular Close:** {fmt_quote(reg_close, cur)}")
-
-    extended = _extended_session(snap)
-    if extended is not None:
-        ext_label, session = extended
-        ext_change = snap.get(f"{session}_change")
-        ext_change_pct = snap.get(f"{session}_change_percent")
-        if ext_change is not None and ext_change_pct is not None:
-            sign = _plus(ext_change)
-            out.append(
-                f"**{ext_label} Price:** {fmt_price(last_price, cur)} ({sign}{ext_change:.{cur.decimals}f} / {sign}{ext_change_pct:.3f}% from close)"
-            )
-        else:
-            diff = last_price - reg_close
-            diff_pct = (diff / reg_close * 100) if reg_close else 0
-            sign = _plus(diff)
-            out.append(
-                f"**{ext_label} Price:** {fmt_price(last_price, cur)} ({sign}{diff:.{cur.decimals}f} / {sign}{diff_pct:.2f}% from close)"
-            )
-
-    return out + _day_change_line(snap.get("change"), snap.get("change_percent"), cur) + [""]
-
-
-def _day_change_line(change: Any, change_pct: Any, cur: DisplaySpec) -> List[str]:
-    """The move from the previous close, as one line; none without both figures."""
-    if change is None or change_pct is None:
-        return []
-    sign = _plus(change)
-    return [f"**Day Change (from prev close):** {sign}{change:.{cur.decimals}f} / {sign}{change_pct:.3f}%"]
-
-
-def _quote_heading(freshness: Dict[str, Any]) -> str:
-    """The quote section's title, naming any freshness short of current.
-
-    Only a row measured or declared current is called real-time. A delayed one
-    says so, and a provider quote that carries neither a tier nor a print time
-    reads as unknown rather than borrowing the title. A row that holds the
-    session's final price (:func:`holds_close`) is the last close.
-    """
-    if holds_close(freshness):
-        return "### Quote (last close)"
-    words = FRESHNESS_WORDS.get(freshness.get("label"))
-    return f"### Quote ({words})" if words else "### Real-Time Quote"
-
-
-def _provider_price_line(fmp: Dict[str, Any], cur: DisplaySpec) -> Optional[str]:
-    """The provider quote's price and move; a null field drops out, never 0."""
-    price = finite_or_none(fmp.get("price"))
-    if price is None:
-        return None
-    change = finite_or_none(fmp.get("change"))
-    change_pct = finite_or_none(fmp.get("changePercentage"))
-    move = [
-        *([f"{_plus(change)}{change:.{cur.decimals}f}"] if change is not None else []),
-        *([f"{_plus(change_pct)}{change_pct:.2f}%"] if change_pct is not None else []),
-    ]
-    line = f"**Price:** {fmt_price(price, cur)}"
-    return f"{line} ({' / '.join(move)})" if move else line
-
-
-def _quote_lines(inp: CompanyInputs) -> List[str]:
-    """The quote: the snapshot's extended-hours breakdown when it priced, else
-    the provider quote, titled by how current the shown row is."""
-    snap = inp.snapshot if inp.has_snapshot else None
-    fmp = inp.quote
-    if snap is None and fmp is None:
-        return []
-    price = current_price(snap) if snap is not None else finite_or_none(fmp.get("price"))
-    # The detail rows judge each figure's precision by its own size; the price
-    # lines and their moves take the shown price's.
-    base = _quote_precision(inp.cur, inp.symbol)
-    cur = quote_spec(base, price)
-    session_name, current_time_et = get_market_session()
-    status = snap.get("market_status", "") if snap is not None else ""
-    label = _STATUS_LABELS.get(status, session_name.replace("_", " ").title())
-    stamp = (
-        stamp_quote(snap, ref=inp.ref) if snap is not None
-        else stamp_provider_quote(fmp, inp.symbol, inp.ref)
-    )
-    freshness = stamp["freshness"]
-    out = [_quote_heading(freshness)]
-    # US: snapshot/session label + ET clock. Non-US: phase from the exchange
-    # calendar + exchange-local clock (the US-Eastern phase is meaningless for a
-    # foreign listing; snapshot.market_status is US-centric).
-    is_us = _is_us_clock(inp.ref)
-    status_line = _market_status_line(
-        inp.ref, is_us, label, current_time_et,
-        price_clock(snap, inp.ref, freshness) if is_us and snap is not None
-        else stamp.get("as_of_local") if stamp.get("printed") else None,
-    )
-    if status_line:
-        out.append(status_line)
-    out.append("")
-
-    if snap is not None:
-        reg_close = finite_or_none(snap.get("price"))
-        settled = reg_close is not None and close_settled(venue_phase(inp.ref), freshness)
-        out += _settled_price_lines(snap, reg_close, cur) if settled else _running_price_lines(snap, cur)
-        # The snapshot has no 52-week range or average volume; the provider quote does.
-        fmp = fmp or {}
-        rows = _quote_detail_rows(
-            base, snap.get("open"), snap.get("previous_close"), snap.get("low"), snap.get("high"),
-            fmp.get("yearLow"), fmp.get("yearHigh"), snap.get("volume"), fmp.get("avgVolume"),
-        )
-    else:
-        price_line = _provider_price_line(fmp, cur)
-        if price_line:
-            out += [price_line, ""]
-        rows = _quote_detail_rows(
-            base, fmp.get("open"), fmp.get("previousClose"), fmp.get("dayLow"), fmp.get("dayHigh"),
-            fmp.get("yearLow"), fmp.get("yearHigh"), fmp.get("volume"), fmp.get("avgVolume"),
-        )
-    if rows:
-        out += _kv_table(rows) + [""]
-    return out
-
-
 def _share_structure_lines(inp: CompanyInputs) -> List[str]:
     share_float, si, sv = inp.share_float, inp.short_interest, inp.short_volume
     if share_float is None and si is None and sv is None:
@@ -670,7 +454,7 @@ def _share_structure_lines(inp: CompanyInputs) -> List[str]:
         rows.append(("Short Volume Ratio", f"{sv_ratio:.1f}% (as of {sv_date})" if sv_date else f"{sv_ratio:.1f}%"))
     out = ["### Share Structure", ""]
     if rows:
-        out += _kv_table(rows) + [""]
+        out += kv_table(rows) + [""]
     return out
 
 
@@ -731,7 +515,7 @@ def _metrics_lines(inp: CompanyInputs) -> List[str]:
     row("Interest Coverage", ratios.get("interestCoverageRatioTTM"), "{:.2f}x")
 
     out = ["### Key Financial Metrics (TTM)", "*Data based on Trailing Twelve Months*", ""]
-    out += _kv_table(rows) if rows else ["*No financial metrics available*"]
+    out += kv_table(rows) if rows else ["*No financial metrics available*"]
     return out + [""]
 
 
@@ -791,7 +575,7 @@ def _analyst_lines(inp: CompanyInputs) -> List[str]:
         if median and price:
             upside = (median - price) / price * 100
             pt_rows.append(
-                ("Consensus Target", f"{fmt_price(median, cur)} ({_plus(upside)}{upside:.1f}% from current)")
+                ("Consensus Target", f"{fmt_price(median, cur)} ({plus(upside)}{upside:.1f}% from current)")
             )
         if low and high:
             pt_rows.append(("Target Range", f"{fmt_price(low, cur)} - {fmt_price(high, cur)}"))
@@ -850,8 +634,7 @@ def _company_text(inp: CompanyInputs) -> str:
     """The agent's markdown overview, led by a live stamp while the venue is open."""
     cur, price = inp.cur, inp.price
     profile = inp.profile
-    extended = inp.has_snapshot and _extended_session(inp.snapshot) is not None
-    price_note = " (extended-hours trade; see Quote)" if extended else ""
+    note = price_note(inp.snapshot, inp.ref) if inp.has_snapshot else ""
     market_cap = fmt_money(profile.get("marketCap"), cur)
     out = [
         f"## Company Overview: {inp.symbol}",
@@ -861,11 +644,11 @@ def _company_text(inp: CompanyInputs) -> str:
         "",
         f"Company: {inp.name} ({inp.symbol})",
         f"Sector: {profile.get('sector') or 'N/A'} | Industry: {profile.get('industry') or 'N/A'}",
-        f"Market Cap: {market_cap} | Current Price: {fmt_quote(price, _quote_precision(cur, inp.symbol))}{price_note}"
+        f"Market Cap: {market_cap} | Current Price: {fmt_quote(price, quote_precision(cur, inp.symbol))}{note}"
         if price
         else f"Market Cap: {market_cap}",
         "",
-        *_quote_lines(inp),
+        *quote_lines(inp),
         *_share_structure_lines(inp),
         *_performance_lines(inp),
         *_metrics_lines(inp),

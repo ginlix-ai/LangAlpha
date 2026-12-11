@@ -218,6 +218,8 @@ html {
   /* An extended-hours price as text: the hue of its chart line, held to 4.5:1. */
   --color-ext-pre: #FBBF24;
   --color-ext-post: #60A5FA;
+  /* Overnight: violet, a night hue clear of amber, blue and profit/loss. */
+  --color-ext-overnight: #A78BFA;
   --color-success: #3FB950;
   --color-success-soft: rgba(63, 185, 80, 0.12);
   /* The parts of the context window, in the composer's context panel: a hue
@@ -455,6 +457,7 @@ html {
   --color-info-soft: rgba(68, 119, 212, 0.08);
   --color-ext-pre: #B45309;
   --color-ext-post: #2563EB;
+  --color-ext-overnight: #7C3AED;
   --color-success: #1A7F37;
   --color-success-soft: rgba(26, 127, 55, 0.08);
   --color-context-system: #2A78D6;

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+import pytest
 import pytz
 
 from market_protocol import AssetClass, MarketPhase
@@ -442,3 +443,146 @@ class TestKnownAssetClass:
         )
         assert stamp.startswith("[Live: COMP $9.12 ")
         assert "after-hours" in stamp
+
+
+class TestTheOvernightSession:
+    """US equities trade 21:00 to 04:00 ET from the session of 2026-12-07; an
+    index is not calculated then. Freshness is set by hand where the row's
+    measurement is not the point: overnight, a print since the last regular
+    close is current and the venue is not closed."""
+
+    _ZONE = ZoneInfo("America/New_York")
+    _CURRENT = {"label": "live", "measured": True, "closed": False}
+
+    @classmethod
+    def _at(cls, *args):
+        return datetime(*args, tzinfo=cls._ZONE)
+
+    def _row(self, printed, **overrides):
+        stamp = int(printed.timestamp() * 1000)
+        return _snap(**{
+            "last_trade_at": stamp, "as_of": stamp, "freshness": self._CURRENT,
+            "market_status": "overnight_trading", **overrides,
+        })
+
+    def test_a_row_that_traded_tonight_is_live_and_says_today(self):
+        at = self._at(2026, 12, 7, 22, 0)
+        traded = self._row(self._at(2026, 12, 7, 21, 59))
+        block = format_quote_block([traded], at=at)
+        assert block == (
+            "Retrieved 2026-12-07 22:00:00 ET (overnight)\n"
+            "NVDA  $233.45  +2.31% today  vol 187.2M (overnight)"
+        )
+        assert build_live_stamp([traded], at=at) == (
+            "[Live: NVDA $233.45 (+2.31%) — as of 22:00:00 ET, overnight]"
+        )
+
+    # A row that still carries the session's regular close, whose change is
+    # that session's move, and one the vendor has rolled to the next trade
+    # date, whose change is measured from that close.
+    _UNROLLED = {"price": 231.00, "regular_close": 231.00, "regular_trading_change": 5.21}
+    _ROLLED = {"price": None, "regular_close": None, "change_percent": 0.22}
+    # Rolled, and traded overnight: the producer fills its regular close
+    # from the night's print.
+    _ROLLED_TRADED = {"price": 233.45, "regular_close": 233.45, "change_percent": 0.22}
+
+    def test_a_row_that_has_not_traded_tonight_keeps_its_print_and_its_day(self):
+        at = self._at(2026, 12, 7, 22, 0)
+        held = self._row(self._at(2026, 12, 7, 19, 58), **self._UNROLLED)
+        assert format_quote_line(held, at=at) == (
+            "NVDA  $233.45  +2.31% on 2026-12-07  vol 187.2M (overnight, 2026-12-07 19:58:00 ET)"
+        )
+        # Neither moving nor stale: it is no quote of an open venue.
+        assert build_live_stamp([held], at=at) is None
+        traded = self._row(self._at(2026, 12, 7, 21, 59), symbol="AAPL")
+        assert build_live_stamp([held, traded], at=at).startswith("[Live: AAPL ")
+
+    def test_a_rolled_row_that_has_not_traded_tonight_moves_today(self):
+        at = self._at(2026, 12, 7, 22, 0)
+        held = self._row(self._at(2026, 12, 7, 19, 58), **self._ROLLED)
+        assert format_quote_line(held, at=at) == (
+            "NVDA  $233.45  +0.22% today  vol 187.2M (overnight, 2026-12-07 19:58:00 ET)"
+        )
+
+    def test_a_rolled_row_whose_last_trade_was_in_regular_hours_moves_today(self):
+        at = self._at(2026, 12, 7, 22, 0)
+        held = self._row(self._at(2026, 12, 7, 16, 0), **{**self._ROLLED, "change_percent": 0.0})
+        assert "+0.00% today" in format_quote_line(held, at=at)
+
+    def test_a_pre_market_row_reads_its_day_from_its_base(self):
+        at = self._at(2026, 12, 8, 5, 0)
+        evening = self._at(2026, 12, 7, 19, 58)
+        unrolled = self._row(evening, market_status="early_trading", **self._UNROLLED)
+        assert "+2.31% on 2026-12-07" in format_quote_line(unrolled, at=at)
+        rolled = self._row(evening, market_status="early_trading", **self._ROLLED)
+        assert "+0.22% today" in format_quote_line(rolled, at=at)
+
+    @pytest.mark.parametrize("at", [(2026, 12, 7, 22, 30), (2026, 12, 8, 5, 0)], ids=["22:30", "05:00"])
+    def test_the_roll_is_read_from_the_days_change_not_the_close_field(self, at):
+        at = self._at(*at)
+        status = "overnight_trading" if at.hour >= 21 else "early_trading"
+        evening = self._at(2026, 12, 7, 19, 58)
+        unrolled = self._row(evening, market_status=status, **self._UNROLLED)
+        assert "+2.31% on 2026-12-07" in format_quote_line(unrolled, at=at)
+        for rolled in (self._ROLLED, self._ROLLED_TRADED):
+            row = self._row(evening, market_status=status, **rolled)
+            assert "+0.22% today" in format_quote_line(row, at=at)
+
+    @pytest.mark.parametrize("printed", [(2026, 12, 7, 22, 0), (2026, 12, 8, 3, 0)])
+    def test_a_pre_market_row_whose_last_print_was_overnight_moves_today(self, printed):
+        at = self._at(2026, 12, 8, 5, 0)
+        row = self._row(self._at(*printed), market_status="early_trading", **self._ROLLED)
+        assert "+0.22% today" in format_quote_line(row, at=at)
+
+    def test_a_row_that_names_no_regular_close_is_dated_by_its_print(self):
+        # Other providers' rows (and the daily fallback) carry the last
+        # session's own move: before the open it is that day's.
+        at = self._at(2026, 12, 8, 5, 0)
+        row = self._row(self._at(2026, 12, 7, 16, 0), market_status=None, source="daily")
+        assert "+2.31% on 2026-12-07" in format_quote_line(row, at=at)
+
+    def test_a_print_before_midnight_is_the_trade_date_it_ends_on(self):
+        at = self._at(2026, 12, 8, 2, 0)
+        line = format_quote_line(self._row(self._at(2026, 12, 7, 21, 30)), at=at)
+        assert "+2.31% today" in line
+        assert line.endswith("(overnight, 2026-12-07 21:30:00 ET)")
+        assert build_live_stamp([self._row(self._at(2026, 12, 7, 21, 30))], at=at).startswith(
+            "[Live: NVDA $233.45 (+2.31%) @ 2026-12-07 21:30:00 ET"
+        )
+
+    def test_last_nights_print_is_not_tonights(self):
+        at = self._at(2026, 12, 8, 22, 0)
+        old = self._row(self._at(2026, 12, 7, 23, 0))
+        assert "+2.31% on 2026-12-08" in format_quote_line(old, at=at)
+        assert build_live_stamp([old], at=at) is None
+
+    def test_the_dark_hour_is_closed(self):
+        at = self._at(2026, 12, 7, 20, 30)
+        held = self._row(
+            self._at(2026, 12, 7, 19, 58),
+            freshness={"label": "live", "measured": True, "closed": True},
+        )
+        assert format_quote_block([held], at=at) == (
+            "Retrieved 2026-12-07 20:30:00 ET (market closed)\n"
+            "NVDA  $233.45  +2.31% today  vol 187.2M (closed, 2026-12-07 19:58:00 ET)"
+        )
+        assert build_live_stamp([held], at=at) is None
+
+    def test_a_friday_evening_is_closed(self):
+        at = self._at(2026, 12, 11, 22, 0)
+        assert format_quote_block([], at=at) == "Retrieved 2026-12-11 22:00:00 ET (market closed)"
+
+    def test_a_sunday_evening_trades(self):
+        at = self._at(2026, 12, 13, 22, 0)
+        traded = self._row(self._at(2026, 12, 13, 21, 59))
+        assert "+2.31% today" in format_quote_line(traded, at=at)
+        assert build_live_stamp([traded], at=at).endswith("as of 22:00:00 ET, overnight]")
+
+    def test_an_index_has_no_overnight_session(self):
+        at = self._at(2026, 12, 7, 22, 0)
+        close = self._at(2026, 12, 7, 16, 0)
+        index = {"symbol": "^GSPC", "last_trade_price": 6800.0, "tier": "realtime",
+                 "as_of": int(close.timestamp() * 1000)}
+        line = format_quote_line(index, at=at, asset_class=AssetClass.INDEX)
+        assert line.endswith("(closed, 2026-12-07 16:00:00 ET)")
+        assert build_live_stamp([index], at=at, asset_class=AssetClass.INDEX) is None

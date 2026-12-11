@@ -12,7 +12,10 @@ import pytest
 
 from src.server.services.cache import _series_cache_core as mod
 from tests.unit.server.services import test_series_cache_core as core
+from src.data_client.instrument_clock import clock_for
 from tests.unit.server.services.test_series_cache_core import _DAY_MS, _DAYS, _ClosedClock, _bar
+
+_US = clock_for("AAPL", False)
 
 _daily_svc = core._daily_svc
 
@@ -26,6 +29,7 @@ def _closed_daily(_daily_svc, monkeypatch):
     svc, cache = _daily_svc
     clock = _ClosedClock()
     monkeypatch.setattr(mod, "clock_for", lambda *a, **k: clock)
+    monkeypatch.setattr(mod, "series_clock", lambda *a, **k: clock)
     monkeypatch.setattr(dcs, "clock_for", lambda *a, **k: clock)
     history = [_bar(t, 100.0 + i) for i, t in enumerate(_DAYS)]
     calls: list = []
@@ -297,6 +301,7 @@ class TestLiveWindow:
 
         svc, cache = _daily_svc
         monkeypatch.setattr(mod, "clock_for", lambda *a, **k: _ClosedClock())
+        monkeypatch.setattr(mod, "series_clock", lambda *a, **k: _ClosedClock())
         key = "ohlcv:AAPL.XNAS:ohlcv-1d"
         cache.store[key] = _build_envelope(
             [_bar(t, 100.0) for t in _DAYS[1:]], "closed", complete=False, stored_ttl=600,
@@ -336,7 +341,7 @@ class TestExtendSeries:
         from src.server.services.cache._ohlcv_envelope import extend_series
 
         stored = self._stored([_bar(t, 100.0) for t in _DAYS[1:]])
-        merged, window = extend_series(stored, [_bar(t, 100.0) for t in _DAYS[:4]], "fmp", "2026-06-22")
+        merged, window = extend_series(stored, [_bar(t, 100.0) for t in _DAYS[:4]], "fmp", "2026-06-22", clock=_US)
 
         assert [b["time"] for b in merged] == _DAYS
         assert window == {"from": "2026-06-22", "default": False}
@@ -345,7 +350,7 @@ class TestExtendSeries:
         from src.server.services.cache._ohlcv_envelope import extend_series
 
         stored = self._stored([_bar(t, 100.0) for t in _DAYS])
-        merged, _ = extend_series(stored, [_bar(_DAYS[4], 50.0)], "fmp", "2026-06-26")
+        merged, _ = extend_series(stored, [_bar(_DAYS[4], 50.0)], "fmp", "2026-06-26", clock=_US)
 
         assert [b["time"] for b in merged] == [_DAYS[4]]
 
@@ -353,7 +358,7 @@ class TestExtendSeries:
         from src.server.services.cache._ohlcv_envelope import extend_series
 
         stored = self._stored([_bar(t, 100.0) for t in _DAYS[2:]], window={"from": "2020-01-01", "default": False})
-        merged, window = extend_series(stored, [_bar(t, 100.0) for t in _DAYS], "yfinance", None)
+        merged, window = extend_series(stored, [_bar(t, 100.0) for t in _DAYS], "yfinance", None, clock=_US)
 
         assert len(merged) == 5
         assert window == {"from": None, "default": True}

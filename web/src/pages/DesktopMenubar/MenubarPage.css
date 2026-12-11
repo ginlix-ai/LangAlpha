@@ -230,6 +230,10 @@ html:has(.mb-root) body {
   background: var(--color-warning);
 }
 
+.mb-status-dot[data-phase='overnight'] {
+  background: var(--color-ext-overnight);
+}
+
 .mb-status-label {
   font-weight: 500;
   white-space: nowrap;
