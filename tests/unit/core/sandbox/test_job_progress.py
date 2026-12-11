@@ -566,6 +566,14 @@ def test_the_stream_names_every_fitting_files_first_line_by_its_checksum():
     assert f"[ $z -gt 0 ] && [ $z -le {progress.PROGRESS_READ_MAX + 1} ]" in script
 
 
+def test_the_stream_discards_what_tail_says_about_its_files():
+    # Nothing reads the stream's stderr, so what tail writes there when a job
+    # cuts or replaces its file would pile up in the server until the stream
+    # fails.
+    script = progress.progress_stream_script(["/s/a"], "n", life_s=60)
+    assert script.rstrip().endswith('-F "$@" /dev/null 2>/dev/null')
+
+
 def test_a_character_tail_cut_between_files_reads_whole():
     # tail switched files after the first byte of "é" and came back for the
     # second: the two parts are one line, and one character.

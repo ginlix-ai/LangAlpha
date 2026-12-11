@@ -508,7 +508,9 @@ def progress_stream_script(state_dirs: Sequence[str], nonce: str, *, life_s: int
     lines.append(
         'printf "%s B\\n" "$N"\n'
         "T=; ! tail -s 0.1 -c 0 /dev/null >/dev/null 2>&1 || T='-s 0.1'\n"
-        f'exec tail $T -c {_STREAM_READ} -F "$@" /dev/null\n'
+        # Its stderr goes nowhere: nothing reads it, and tail writes a line
+        # there each time a file is cut or replaced, which the job controls.
+        f'exec tail $T -c {_STREAM_READ} -F "$@" /dev/null 2>/dev/null\n'
     )
     return "".join(lines)
 
