@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, Check, Copy } from 'lucide-react';
 import { copyText } from '@/lib/clipboard';
+import { webHref } from '@/lib/webHref';
 import { BracketTitle, TermCard } from './TermCard';
 import { TermPanelContext, useTermPanel } from './termContext';
 import './termPanel.css';
@@ -61,9 +62,14 @@ export function TermLink({
       <ArrowUpRight className="term-link-mark" aria-hidden="true" />
     </>
   );
-  return href ? (
-    <a className="term-link" href={href} target="_blank" rel="noopener noreferrer">{body}</a>
-  ) : (
+  // A link the result supplied opens only as a web page; any other scheme shows as text.
+  if (href) {
+    const web = webHref(href);
+    return web
+      ? <a className="term-link" href={web} target="_blank" rel="noopener noreferrer">{body}</a>
+      : <span className="term-link">{body}</span>;
+  }
+  return (
     <button type="button" className="term-link" onClick={onClick}>{body}</button>
   );
 }

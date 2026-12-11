@@ -11,6 +11,7 @@ import { formatTimestamp } from '@/lib/format';
 import { tickerImpactRows, type NewsSentiment } from '../Dashboard/utils/tickerImpact';
 import './NewsDetailPage.css';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { webHref } from '@/lib/webHref';
 import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
 
 interface ArticleSource {
@@ -264,10 +265,10 @@ function NewsArticleView() {
       )}
 
       {/* Read Full Article */}
-      {article.article_url && (
+      {webHref(article.article_url) && (
         <div className="news-page-foot rule-t">
           <a
-            href={article.article_url}
+            href={webHref(article.article_url)}
             target="_blank"
             rel="noopener noreferrer"
             {...buttonSlot()}
