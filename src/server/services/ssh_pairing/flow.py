@@ -41,7 +41,7 @@ from src.server.services.ssh_computers import (
 )
 from src.server.services.ssh_pairing import dial, state
 from src.server.services.ssh_pairing.dial import Candidate, Missed, Reached
-from src.server.services.ssh_pairing.script import TUNNEL_CUE
+from src.server.services.ssh_pairing.script import KEY_CUE, TUNNEL_CUE
 from src.server.services.ssh_pairing.state import (
     SCRIPT_FAILED,
     PairingNotFound,
@@ -65,6 +65,12 @@ logger = logging.getLogger(__name__)
 _TUNNEL_REASON = (
     "This machine cannot be reached from the internet, so it will connect out "
     "to {product} instead."
+)
+# The second line of the report's 202 after KEY_CUE.
+_OLDER_LINE = (
+    "This machine's SSH server turned away the line {product} adds for its "
+    "key, so the older form of the line, with only agent and X11 forwarding "
+    "turned off, takes its place."
 )
 # The sentence a stopped script printed is capped like any field it sends.
 _MAX_MESSAGE = 500
@@ -124,8 +130,10 @@ async def report(
     out is waited for; an older one is tried once, and when it is not
     connected the script sets it up again. A machine nothing reached answers
     202 when it may connect out instead, as a ``tunnel_only`` one, which has
-    no SSH server to dial, always does. A ``failed`` field, sent alone, is
-    the script saying it stopped, and why.
+    no SSH server to dial, always does. One whose SSH server turned the key's
+    line away, and may take its older form, answers 202 for the script to put
+    that in its place and report again (``key_line``). A ``failed`` field,
+    sent alone, is the script saying it stopped, and why.
 
     Raises:
         SSHUnavailable: As for :func:`client_key`.
@@ -213,6 +221,14 @@ async def report(
         )
     else:
         reached, missed = None, [dial.no_address()]
+    on_older = form.key_line.strip() == "older"
+    if reached is None and dial.older_line_asked(
+        missed, settings.login_from, asked_before=on_older
+    ):
+        logger.info("SSH pairing %s: asking for the older key line", token[:6])
+        return 202, f"{KEY_CUE}\n{_named(_OLDER_LINE)}"
+    if on_older:
+        missed = dial.on_the_older_line(missed)
     # Through a tunnel, only one that was not up is set up again: any other
     # failure is the machine's answer.
     if (

@@ -48,6 +48,8 @@ _OPTIONS = 'restrict,port-forwarding,permitopen="127.0.0.1:*"'
 _LEGACY_OPTIONS = "no-agent-forwarding,no-X11-forwarding"
 # How Dropbear names itself in its handshake ("SSH-2.0-dropbear_2022.83").
 _DROPBEAR = "SSH-2.0-dropbear"
+# The helper app's own sshd, as ``_ssh_connect.HELPER_ID_PREFIX`` names it.
+_HELPER = "SSH-2.0-LangAlphaHelper_"
 # How an OpenSSH sshd names itself in its handshake ("SSH-2.0-OpenSSH_9.6p1",
 # "SSH-2.0-OpenSSH_for_Windows_8.1").
 _OPENSSH = re.compile(r"SSH-2\.0-OpenSSH_(?:for_Windows_)?(\d+)\.(\d+)")
@@ -102,8 +104,13 @@ def known_to_restrict(server_version: str) -> bool:
 def may_take_older(login_from: Sequence[str], server_version: str) -> bool:
     """Whether a server that turned the current line away may take the older
     one: any that answered but an OpenSSH known to take the current, and
-    Dropbear only while no ``login_from`` asks for ``from=``."""
-    if not server_version or known_to_restrict(server_version):
+    Dropbear only while no ``login_from`` asks for ``from=``. The helper's
+    takes either line, so a refusal there is not the line's form."""
+    if (
+        not server_version
+        or known_to_restrict(server_version)
+        or server_version.startswith(_HELPER)
+    ):
         return False
     return not (login_from and is_dropbear(server_version))
 
@@ -187,8 +194,10 @@ def converge_script(line: str) -> str:
     changed, by commenting it out or giving it options of their own, which
     is theirs to keep. Only a line as this module writes it, current or
     older (``restrict`` False, or from before ``restrict``), or the key
-    bare, is ours to replace, and one with ``from=`` only by a line with
-    ``from=`` too: an owner narrows ours by putting a ``from=`` before it.
+    bare, is ours to replace, and one with ``from=`` only when its list ends
+    with the machine's own addresses, as this module writes it, and only by
+    a line with ``from=`` too: an owner narrows ours by putting a ``from=``
+    of their own before it.
     The file is replaced whole, and only when the new one holds every other
     line byte for byte, so a failure part way, or a grep that reads the file
     as binary, leaves it as it was. Rewrites on one login take turns, and
@@ -221,6 +230,11 @@ def _rewrite_script(key_type: str, blob: str, line: str | None) -> str:
     # Set when ``line`` admits any address, which never replaces a line
     # with from=; a removal takes such a line all the same.
     wide = "1" if keep and not line.startswith("from=") else ""
+    # A from= list this module writes ends with the machine's own addresses;
+    # one that does not is the owner's, and a rewrite keeps it.
+    owned_from = (
+        f"        case $a in *,{','.join(LOOPBACK)}) ;; *) exit 3 ;; esac\n" if keep else ""
+    )
     k = f"k={shlex.quote(line)}\n" if keep else ""
     current = (
         'if [ "$m" = 1 ] && grep -aqxF -- "$k" "$f"; then echo current; exit 0; fi\n'
@@ -279,7 +293,7 @@ grep -aF -- "$b" "$f" | (
         [ -z "$w" ] || exit 3
         a=${{1#from=\\"}}; a=${{a%\\","$o"}}; a=${{a%\\","$p"}}
         case $a in *\\"*) exit 3 ;; esac
-        [ "$2 $3" = "$y $b" ] || exit 3 ;;
+{owned_from}        [ "$2 $3" = "$y $b" ] || exit 3 ;;
       *) exit 3 ;;
     esac
   done
