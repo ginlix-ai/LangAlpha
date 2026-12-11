@@ -15,7 +15,7 @@ import pytest
 from harness.agent.tools.bash import create_execute_bash_tool
 from harness.agent.tools.code_execution import create_execute_code_tool
 from harness.core.paths import SandboxLayout, WorkspaceLayout
-from tests.unit.harness.agent.job_fakes import outcome
+from tests.unit.harness.agent.job_fakes import invoked, outcome
 
 ONLY = (SandboxLayout.CHANNELS_DIR,)
 
@@ -75,7 +75,7 @@ class TestBash:
     async def test_a_command_naming_the_folder_is_refused(self, sandbox, command):
         tool = create_execute_bash_tool(sandbox(), file_tools_only=ONLY)
 
-        result = await tool.ainvoke({"command": command})
+        result = await invoked(tool, command=command)
 
         assert result == (
             "ERROR: .agents/user/channels/ is reachable only through the file tools. Use Read, "
@@ -87,7 +87,7 @@ class TestBash:
         backend = _Mounted()
         tool = create_execute_bash_tool(backend, file_tools_only=ONLY)
 
-        await tool.ainvoke({"command": "ls .agents/user/profile"})
+        await invoked(tool, command="ls .agents/user/profile")
 
         assert backend.ran == ["ls .agents/user/profile"]
 
@@ -96,7 +96,7 @@ class TestBash:
         backend = _Mounted()
         tool = create_execute_bash_tool(backend, file_tools_only=ONLY)
 
-        await tool.ainvoke({"command": "cat .agents/user/channels-old/notes.md"})
+        await invoked(tool, command="cat .agents/user/channels-old/notes.md")
 
         assert backend.ran == ["cat .agents/user/channels-old/notes.md"]
 
@@ -105,7 +105,7 @@ class TestBash:
         backend = _Mounted()
         tool = create_execute_bash_tool(backend)
 
-        await tool.ainvoke({"command": COMMANDS[0]})
+        await invoked(tool, command=COMMANDS[0])
 
         assert backend.ran == [COMMANDS[0]]
 
@@ -118,9 +118,7 @@ class TestExecuteCode:
     async def test_code_naming_the_folder_is_refused(self, sandbox):
         tool = create_execute_code_tool(sandbox(), None, file_tools_only=ONLY)
 
-        result = await tool.ainvoke(
-            {"code": "open('.agents/user/channels/channels.json').read()"}
-        )
+        result = await invoked(tool, code="open('.agents/user/channels/channels.json').read()")
 
         assert result.startswith(
             "ERROR: .agents/user/channels/ is reachable only through the file tools."
@@ -132,7 +130,7 @@ class TestExecuteCode:
         backend = _Mounted()
         tool = create_execute_code_tool(backend, None)
 
-        await tool.ainvoke({"code": "print(open('.agents/user/channels/x').read())"})
+        await invoked(tool, code="print(open('.agents/user/channels/x').read())")
 
         assert len(backend.ran) == 1
 
@@ -149,7 +147,7 @@ class TestAMembersMemory:
     async def test_bash_names_no_tool_that_would_be_refused(self):
         tool = create_execute_bash_tool(_Untouchable(), file_tools_only=self.ONLY)
 
-        result = await tool.ainvoke({"command": self.COMMAND})
+        result = await invoked(tool, command=self.COMMAND)
 
         assert result == (
             "ERROR: .agents/members/ is reachable only through Read and Glob, and is "
@@ -160,7 +158,7 @@ class TestAMembersMemory:
     async def test_code_is_told_to_keep_it_out_rather_than_pass_it_in(self):
         tool = create_execute_code_tool(_Untouchable(), None, file_tools_only=self.ONLY)
 
-        result = await tool.ainvoke({"code": f"open('{self.COMMAND.split()[1]}').read()"})
+        result = await invoked(tool, code=f"open('{self.COMMAND.split()[1]}').read()")
 
         assert result.startswith("ERROR: .agents/members/ is reachable only through Read and Glob")
         assert "keep what it says out of your code" in result
@@ -170,6 +168,6 @@ class TestAMembersMemory:
     async def test_the_chat_app_folder_keeps_its_own(self):
         tool = create_execute_bash_tool(_Untouchable(), file_tools_only=self.ONLY)
 
-        result = await tool.ainvoke({"command": COMMANDS[0]})
+        result = await invoked(tool, command=COMMANDS[0])
 
         assert "Use Read, Edit and Write" in result

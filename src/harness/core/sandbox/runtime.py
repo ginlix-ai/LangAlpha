@@ -503,7 +503,7 @@ class SandboxRuntime(ABC):
         keeps this default."""
         return await self.exec(command, timeout, env=env)
 
-    async def open_stream(self, command: str) -> StreamProcess:
+    async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
         """Start ``bash -c command`` as the user ``exec`` runs as, its pipes
         streaming both ways until it ends.
 
@@ -517,6 +517,11 @@ class SandboxRuntime(ABC):
         ``/etc/zshenv`` and ``~/.zshenv`` as it starts, and Daytona's API has no
         way to start without it. A runtime with no way to stream raises
         NotImplementedError.
+
+        An open stream counts as use where the provider stops a computer on
+        its own idle deadline; ``keep_awake`` False opens one that does not,
+        so a reader that only watches, such as a job's progress, never keeps
+        a computer from stopping. Kinds without such a deadline ignore it.
         """
         raise NotImplementedError(
             f"{type(self).__name__} does not support streaming a process"

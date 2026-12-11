@@ -2541,6 +2541,7 @@ def _start_supervisor(path: str) -> bool:
             "LANGALPHA_ALLOWED_SERVERS",
             "PTC_ALLOWED_SERVERS",
             "LANGALPHA_OUTBOX_FILE",
+            "LANGALPHA_PROGRESS_FILE",
             "PTC_CHART_FILE",
         )
         env = {k: v for k, v in os.environ.items() if k not in _CALLER_ONLY_ENV}

@@ -24,6 +24,7 @@ from harness.core.sandbox.jobs.runner import Running
 
 if TYPE_CHECKING:
     from harness.agent.tools.command_handoff import CommandCall, Render
+    from harness.agent.tools.job_following import ProgressWatch
 
 logger = structlog.get_logger(__name__)
 
@@ -42,6 +43,8 @@ class Aside:
     log: str
     #: Done once the command is no longer running; its end is still unread.
     follow: asyncio.Future[None]
+    #: The watch on its live progress, which the call that ends it ends.
+    progress: ProgressWatch
 
 
 class CommandShelf:
@@ -51,10 +54,16 @@ class CommandShelf:
         self._held: dict[str, Aside] = {}
 
     def keep(
-        self, backend: Any, call: CommandCall, running: Running, render: Render, log: str
+        self,
+        backend: Any,
+        call: CommandCall,
+        running: Running,
+        render: Render,
+        log: str,
+        progress: ProgressWatch,
     ) -> None:
         self._held[running.ref.command_id] = Aside(
-            running, backend, call, render, log, _follow(backend, running)
+            running, backend, call, render, log, _follow(backend, running), progress
         )
 
     def get(self, command_id: str) -> Aside | None:

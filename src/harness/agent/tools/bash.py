@@ -115,6 +115,12 @@ and running Python scripts written to files.
 NOT for: reading/writing/editing files - use Read/Write/Edit tools instead
 """
 
+_PROGRESS_NOTE = """\
+A command you expect to take more than about half a minute can show the user
+a progress bar: echo "3/20 fetching AAPL" >> "$LANGALPHA_PROGRESS_FILE". For
+several bars or Python, read .agents/skills/langalpha-doc/references/progress.md
+"""
+
 # The main agent's: a command still running at the wait moves to the
 # background and reports back to the thread. The hand-off result and the
 # notice tell the agent what then becomes of it, so this keeps only what
@@ -136,9 +142,10 @@ Args:
 Returns:
     Combined stdout and stderr, or an ERROR message.
 
-Write a job that may run for hours so it saves its progress as it goes and a
+Write a job that may run for hours so it saves its work as it goes and a
 rerun resumes where it stopped.
-"""
+
+""" + _PROGRESS_NOTE
 )
 
 # A subagent's: it already runs in the background, so its call waits until
@@ -165,7 +172,8 @@ time limit runs out first, the command is stopped. A message sent to you
 meanwhile may set the command aside, still running, so you can read it. To
 leave a server running, end the command with & and send its output to a
 file, as in nohup python -m http.server 8050 > server.log 2>&1 &
-"""
+
+""" + _PROGRESS_NOTE
 )
 
 
@@ -303,6 +311,7 @@ def create_execute_bash_tool(
         timeout: Any = _NOT_GIVEN,
         *,
         config: RunnableConfig,
+        tool_call_id: Annotated[str, InjectedToolCallId],
     ) -> tuple[str, dict[str, Any]]:
         refused = subagent_refusal(run_in_background=run_in_background, timeout=timeout)
         if refused is not None:
@@ -318,7 +327,7 @@ def create_execute_bash_tool(
         except Exception as e:
             return _raised(e)
         assert command is not None
-        call = CommandCall("Bash", command, description, config, None, session)
+        call = CommandCall("Bash", command, description, config, tool_call_id, session)
         return await _guarded(
             command, working_dir, config, lambda call_id: _run(call, working_dir, call_id)
         )
@@ -370,6 +379,7 @@ def create_execute_bash_tool(
                         call_id=call_id,
                         allowed_servers=allowed_servers,
                         env=command_handoff.turn_job_env(call.config),
+                        on_launch=call.progress.launched,
                     ),
                     until=until,
                 )

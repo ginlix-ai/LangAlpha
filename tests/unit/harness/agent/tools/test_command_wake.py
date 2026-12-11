@@ -20,7 +20,7 @@ from harness.agent.tools.bash import create_execute_bash_tool
 from harness.agent.tools.command_handoff import HandOff, run_shelf
 from harness.agent.tools.waiting import is_waiting
 from harness.core.sandbox.jobs.protocol import StoppedJob
-from tests.unit.harness.agent.job_fakes import COMMAND_ID, LOG, outcome, tool_call
+from tests.unit.harness.agent.job_fakes import COMMAND_ID, LOG, invoked, outcome, tool_call
 
 _RECORD = "src.server.database.runs.command_runs.record_handoff"
 _GET_COMPUTER = "src.server.database.computer.get_computer"
@@ -215,7 +215,7 @@ class TestASubagent:
         backend.continue_job.return_value = outcome(output="all done")
         tool = create_execute_bash_tool(backend, wake=None)
         async with run_shelf() as shelf:
-            msg = await tool.ainvoke({"command": "python train.py"})
+            msg = await invoked(tool, command="python train.py")
             assert msg.startswith("Set aside after 17s so you can read the message just sent")
             assert f'wait_for="{COMMAND_ID}"' in msg
             assert shelf.get(COMMAND_ID) is not None
@@ -223,18 +223,32 @@ class TestASubagent:
             backend.continue_job.assert_not_awaited()
 
             ended.set()
-            again = await tool.ainvoke({"wait_for": COMMAND_ID})
+            again = await invoked(tool, wait_for=COMMAND_ID)
             assert again == "all done"
             assert backend.continue_job.await_args.args[1] == 0
             assert shelf.get(COMMAND_ID) is None
+
+    @pytest.mark.asyncio
+    async def test_a_command_set_aside_again_is_named_on_each_result(self):
+        """Each result that returns with the command still running names it
+        and says it was set aside, so the app reads neither as its end."""
+        backend = _backend(_woken())
+        tool = create_execute_bash_tool(backend, wake=_Wake())
+        aside = {"mcp_trace": [], "command_id": COMMAND_ID, "set_aside": True}
+        async with run_shelf():
+            first = await tool.ainvoke(tool_call("Bash", command="python train.py"))
+            again = await tool.ainvoke(tool_call("Bash", call_id="call-2", wait_for=COMMAND_ID))
+            assert again.content.startswith("Still running after 17s, and set aside again")
+        assert {k: first.artifact.get(k) for k in aside} == aside
+        assert {k: again.artifact.get(k) for k in aside} == aside
 
     @pytest.mark.asyncio
     async def test_stop_ends_a_set_aside_command_and_names_its_log(self):
         backend = _backend(_woken())
         tool = create_execute_bash_tool(backend, wake=None)
         async with run_shelf():
-            await tool.ainvoke({"command": "python train.py"})
-            msg = await tool.ainvoke({"stop": COMMAND_ID})
+            await invoked(tool, command="python train.py")
+            msg = await invoked(tool, stop=COMMAND_ID)
         assert msg.startswith(f"Stopped command_id {COMMAND_ID} after ")
         assert msg.endswith(f"What it wrote is in {LOG}.")
         backend.stop_job_with_trace.assert_awaited_once()
@@ -244,9 +258,9 @@ class TestASubagent:
         backend = _backend(_woken())
         tool = create_execute_bash_tool(backend, wake=None)
         async with run_shelf():
-            await tool.ainvoke({"command": "python train.py"})
+            await invoked(tool, command="python train.py")
             stopped, waited = await asyncio.gather(
-                tool.ainvoke({"stop": COMMAND_ID}), tool.ainvoke({"wait_for": COMMAND_ID})
+                invoked(tool, stop=COMMAND_ID), invoked(tool, wait_for=COMMAND_ID)
             )
         assert stopped.startswith(f"Stopped command_id {COMMAND_ID}")
         assert waited.startswith(f"ERROR: No command {COMMAND_ID} is set aside")
@@ -261,8 +275,8 @@ class TestASubagent:
         ]
         tool = create_execute_bash_tool(backend, wake=None)
         async with run_shelf() as shelf:
-            await tool.ainvoke({"command": "python train.py"})
-            msg = await tool.ainvoke({"stop": COMMAND_ID})
+            await invoked(tool, command="python train.py")
+            msg = await invoked(tool, stop=COMMAND_ID)
             assert msg.startswith("ERROR")
             assert shelf.get(COMMAND_ID) is not None
         assert backend.stop_job_with_trace.await_count == 2
@@ -276,9 +290,9 @@ class TestASubagent:
         ]
         tool = create_execute_bash_tool(backend, wake=None)
         async with run_shelf() as shelf:
-            await tool.ainvoke({"command": "python train.py"})
-            assert (await tool.ainvoke({"stop": COMMAND_ID})).startswith("ERROR")
-            again = await tool.ainvoke({"stop": COMMAND_ID})
+            await invoked(tool, command="python train.py")
+            assert (await invoked(tool, stop=COMMAND_ID)).startswith("ERROR")
+            again = await invoked(tool, stop=COMMAND_ID)
             assert again.startswith(f"Stopped command_id {COMMAND_ID}")
             assert shelf.get(COMMAND_ID) is None
         backend.continue_job.assert_not_awaited()
@@ -288,7 +302,7 @@ class TestASubagent:
         backend = _backend(_woken())
         tool = create_execute_bash_tool(backend, wake=None)
         async with run_shelf():
-            await tool.ainvoke({"command": "python train.py"})
+            await invoked(tool, command="python train.py")
         # A stop with its trace reaps nothing: the log stays at its path.
         backend.stop_job_with_trace.assert_awaited_once()
         backend.continue_job.assert_not_awaited()
@@ -296,11 +310,11 @@ class TestASubagent:
     @pytest.mark.asyncio
     async def test_a_command_not_set_aside_in_this_run_is_named_as_gone(self):
         tool = create_execute_bash_tool(_backend(), wake=None)
-        msg = await tool.ainvoke({"wait_for": "bg-000000000000"})
+        msg = await invoked(tool, wait_for="bg-000000000000")
         assert msg.startswith("ERROR: No command bg-000000000000 is set aside in this run.")
 
     @pytest.mark.asyncio
     async def test_a_call_gives_exactly_one_of_command_wait_for_and_stop(self):
         tool = create_execute_bash_tool(_backend(), wake=None)
-        msg = await tool.ainvoke({"command": "ls", "wait_for": COMMAND_ID})
+        msg = await invoked(tool, command="ls", wait_for=COMMAND_ID)
         assert msg.startswith("ERROR: Give exactly one of command, wait_for or stop")

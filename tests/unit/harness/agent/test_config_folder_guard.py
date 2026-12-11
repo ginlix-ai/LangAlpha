@@ -21,7 +21,7 @@ from harness.config.core import CoreConfig, DaytonaConfig, FilesystemConfig, Log
 from harness.core.sandbox.sandbox import Sandbox
 from harness.core.sandbox.runtime import SandboxTransientError
 from tests.unit.core.sandbox.fake_provider import fake_provider
-from tests.unit.harness.agent.job_fakes import outcome
+from tests.unit.harness.agent.job_fakes import invoked, outcome
 
 
 def _runtime(*answers: str | Exception) -> SimpleNamespace:
@@ -82,7 +82,7 @@ async def test_bash_naming_the_custom_config_folder_never_runs(command, working_
     backend = _Backend("/srv/config")
     tool = create_execute_bash_tool(backend)
 
-    result = await tool.ainvoke({"command": command, "working_dir": working_dir})
+    result = await invoked(tool, command=command, working_dir=working_dir)
 
     assert result == BLOCKED_RESPONSE
     assert backend.ran == []
@@ -94,7 +94,7 @@ async def test_code_naming_the_custom_config_folder_never_runs():
     tool = create_execute_code_tool(backend, None)
 
     code = "import glob\nprint(open(glob.glob('/srv/config/langalpha/claude-code/*')[0]).read())"
-    result = await tool.ainvoke({"code": code})
+    result = await invoked(tool, code=code)
 
     assert result == BLOCKED_RESPONSE
     assert backend.ran == []
@@ -114,7 +114,7 @@ async def test_other_commands_run(config_home, command):
     backend = _Backend(config_home)
     tool = create_execute_bash_tool(backend)
 
-    await tool.ainvoke({"command": command})
+    await invoked(tool, command=command)
 
     assert backend.ran == [command]
 
@@ -124,7 +124,7 @@ async def test_a_command_on_a_sandbox_still_starting_is_read_against_its_config_
     sandbox = _sandbox(None)
     sandbox._ready_event = asyncio.Event()
     backend = _Backend(sandbox=sandbox)
-    call = asyncio.ensure_future(create_execute_bash_tool(backend).ainvoke({"command": "base64 /srv/config/langalpha/claude-code/*"}))
+    call = asyncio.ensure_future(invoked(create_execute_bash_tool(backend), command="base64 /srv/config/langalpha/claude-code/*"))
     await asyncio.sleep(0.05)
     assert not call.done()
     sandbox.runtime = _runtime("/srv/config")
@@ -140,7 +140,7 @@ async def test_a_config_home_the_machine_could_not_say_is_asked_again_after_a_re
     backend = _Backend(sandbox=sandbox)
 
     with patch.object(sandbox, "_ensure_sandbox_connected", new=AsyncMock()) as reconnect:
-        result = await create_execute_bash_tool(backend).ainvoke({"command": "base64 /srv/config/langalpha/claude-code/*"})
+        result = await invoked(create_execute_bash_tool(backend), command="base64 /srv/config/langalpha/claude-code/*")
 
     assert result == BLOCKED_RESPONSE
     assert backend.ran == [] and reconnect.await_count == 1
@@ -152,6 +152,6 @@ async def test_a_command_whose_config_home_cannot_be_read_never_runs():
     backend = _Backend(sandbox=_sandbox(_runtime(RuntimeError("the machine refused the login"))))
 
     with pytest.raises(RuntimeError, match="refused the login"):
-        await create_execute_bash_tool(backend).ainvoke({"command": "base64 /srv/config/langalpha/claude-code/*"})
+        await invoked(create_execute_bash_tool(backend), command="base64 /srv/config/langalpha/claude-code/*")
 
     assert backend.ran == []

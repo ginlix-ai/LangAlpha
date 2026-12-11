@@ -32,6 +32,7 @@ from harness.core.sandbox.runtime import (
     SandboxProvider,
     SandboxRuntime,
 )
+from tests.unit.harness.agent.job_fakes import invoked
 
 ENV = ALLOWED_SERVERS_ENV
 PREVIOUS = PREVIOUS_ENV_NAMES[ALLOWED_SERVERS_ENV]
@@ -175,7 +176,7 @@ class TestTheExport:
     async def test_execute_code(self, sandbox, runtime, allowed, exported):
         tool = create_execute_code_tool(SandboxBackend(sandbox), None, allowed_servers=allowed)
 
-        await tool.ainvoke({"code": "print(1)"})
+        await invoked(tool, code="print(1)")
 
         env = _launch_env(runtime)
         # The earlier name alone, which a client of either release reads.
@@ -186,7 +187,7 @@ class TestTheExport:
     async def test_bash(self, sandbox, runtime, allowed, exported):
         tool = create_execute_bash_tool(SandboxBackend(sandbox), allowed_servers=allowed)
 
-        await tool.ainvoke({"command": "pwd"})
+        await invoked(tool, command="pwd")
 
         env = _launch_env(runtime)
         # The earlier name alone, which a client of either release reads.

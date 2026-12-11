@@ -97,6 +97,11 @@ Args:
 
 Returns:
     SUCCESS or ERROR, then what it printed, stdout and stderr together.{after}
+
+Code you expect to take more than about half a minute can show the user a
+progress bar: import job_progress, then for item in job_progress.track(items,
+label="Download"): ... For several bars, read
+.agents/skills/langalpha-doc/references/progress.md
 """
 # The main agent's run moves to the background past the wait; a subagent's
 # call waits until its run ends. The hand-off result and the notice tell the
@@ -163,8 +168,9 @@ def create_execute_code_tool(
         description: str | None = None,
         *,
         config: RunnableConfig,
+        tool_call_id: Annotated[str, InjectedToolCallId],
     ) -> tuple[str, dict[str, Any]]:
-        call = CommandCall("ExecuteCode", code, description, config, None, session)
+        call = CommandCall("ExecuteCode", code, description, config, tool_call_id, session)
         return await _guarded(code, config, lambda call_id: _run(call, call_id))
 
     async def _guarded(code: str, config: RunnableConfig, run: Any) -> tuple[str, dict[str, Any]]:
@@ -208,6 +214,7 @@ def create_execute_code_tool(
                     call_id=call_id,
                     allowed_servers=allowed_servers,
                     env=command_handoff.turn_job_env(call.config),
+                    on_launch=call.progress.launched,
                 ),
                 until=until,
             )
