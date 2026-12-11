@@ -28,8 +28,10 @@ import logging
 import os
 import certifi
 
-os.environ["SSL_CERT_FILE"] = certifi.where()
-os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
+# certifi's bundle, unless the deployment names one of its own (a private CA
+# appended to the system bundle).
+os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+os.environ.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
 
 from fastapi import FastAPI
 

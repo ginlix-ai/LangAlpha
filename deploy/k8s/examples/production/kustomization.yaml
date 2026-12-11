@@ -1,6 +1,7 @@
 # A minimal production overlay: your registry, the app's host on a private
 # entry point, the sandbox-facing host on a public one, TLS, and external
-# Postgres and Redis (in the Secret, secret.env.example). It changes no file
+# Postgres and Redis over verified TLS (in the Secret, secret.env.example,
+# with the database's CA from patches/db-ca.yaml). It changes no file
 # under ../../base or ../../components. Copy this folder to a repository of
 # your own and point the paths below at this kit (a relative path, or a
 # remote URL pinned to a release tag).
@@ -49,3 +50,4 @@ patches:
     target:
       kind: Ingress
       name: langalpha-sandbox
+  - path: patches/db-ca.yaml

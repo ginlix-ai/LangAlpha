@@ -365,6 +365,14 @@ async def _lifespan(
             "Set a unique BYOK_ENCRYPTION_KEY (openssl rand -hex 32)."
         )
 
+    # A multi-user server whose Postgres or Redis connection does not verify
+    # the other end's certificate, warned once here rather than per connection.
+    from src.config import connection_tls
+    from src.utils.cache.redis_cache import get_cache_client
+
+    redis_cache = get_cache_client()
+    connection_tls.check_at_boot(redis_cache.url if redis_cache.enabled else None)
+
     # What a part will not start with fails the boot here, before the pools
     # open.
     for part in (*_builtin_parts, *_pack_parts):

@@ -1,0 +1,29 @@
+# The CA bundle that signed your Postgres server's certificate, mounted where
+# DB_SSLROOTCERT (secret.env.example) points, in both containers that connect.
+# Create the ConfigMap from your provider's bundle (README.md, "Database and
+# Redis transport"):
+#   kubectl -n langalpha create configmap langalpha-db-ca --from-file=ca.pem=<bundle.pem>
+# With components/ssh-gateway, patch deployment/ssh-gateway the same way.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: migrate
+          volumeMounts:
+            - name: db-ca
+              mountPath: /etc/langalpha/db-ca
+              readOnly: true
+      containers:
+        - name: backend
+          volumeMounts:
+            - name: db-ca
+              mountPath: /etc/langalpha/db-ca
+              readOnly: true
+      volumes:
+        - name: db-ca
+          configMap:
+            name: langalpha-db-ca
