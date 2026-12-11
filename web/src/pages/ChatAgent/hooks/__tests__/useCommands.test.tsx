@@ -128,6 +128,25 @@ describe('useStopCommand', () => {
     expect(getJobProgress('bg-3f9a1c2e7d10')?.ended).toBe(true);
   });
 
+  it('drops a stop answer that lands after a sign-out or an account switch', async () => {
+    const client = keepingClient();
+    client.setQueryData(queryKeys.threads.commands(THREAD), answer([RUNNING]));
+    let land: (value: unknown) => void = () => {};
+    mockStop.mockReturnValue(new Promise((resolve) => { land = resolve; }));
+    const { result } = renderHookWithProviders(() => useStopCommand(THREAD), { queryClient: client });
+    let stopping: Promise<unknown> = Promise.resolve();
+    act(() => { stopping = result.current.mutateAsync('bg-3f9a1c2e7d10'); });
+    await waitFor(() => expect(mockStop).toHaveBeenCalledTimes(1));
+    runAuthResets();
+    client.clear();
+    await act(async () => {
+      land({ stopped: true, command: command({ status: 'stopped', ended_at: '2030-01-01T10:20:00Z' }) });
+      await stopping;
+    });
+    expect(__keptBesideJobsForTests()).toMatchObject({ settled: 0 });
+    expect(client.getQueryState(queryKeys.threads.commands(THREAD))).toBeUndefined();
+  });
+
   it('reads the listing again when the answer carries no row', async () => {
     const client = keepingClient();
     client.setQueryData(queryKeys.threads.commands(THREAD), answer([RUNNING]));

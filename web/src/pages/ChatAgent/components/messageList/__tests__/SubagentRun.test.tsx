@@ -7,7 +7,7 @@
 import { llmProviderArt } from '@/lib/providerArt';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
@@ -18,6 +18,25 @@ import { SubagentRun, type SubagentRunMember } from '../SubagentRun';
 import { MessageContentSegments } from '../MessageContentSegments';
 import { MessageActionsProvider } from '../MessageActionsContext';
 import type { ToolCallProcessRecord } from '../types';
+import { applyLiveProgress, resetJobProgress } from '@/lib/jobProgress/store';
+import { ThreadCommandsContext } from '../../commands/threadCommandsContext';
+
+// A pack kind whose renderer draws a control of its own.
+vi.mock('@/components/jobProgress/progressKinds', () => ({
+  progressKind: (kind: string) => (kind === 'p.open'
+    ? { Render: () => <button type="button">More</button> }
+    : undefined),
+}));
+
+/** Whether an element, or one it sits in, would announce its changes. */
+function inLiveRegion(element: Element | null): boolean {
+  for (let el = element; el; el = el.parentElement) {
+    const live = el.getAttribute('aria-live');
+    if (live && live !== 'off') return true;
+    if (['status', 'alert', 'log', 'marquee', 'timer'].includes(el.getAttribute('role') ?? '')) return true;
+  }
+  return false;
+}
 
 const NOW = Date.UTC(2026, 9, 21, 14, 0, 0);
 const ZERO = { input: 0, output: 0, total: 0 };
@@ -104,6 +123,91 @@ describe('a lone subagent', () => {
     expect(detail()).not.toBe('');
     expect(detail()).not.toBe('Running');
     expect(elapsed()).toBe('1:05');
+  });
+
+  it("draws the live progress of its current call's job in its own lane, not the main agent's call of the same id", () => {
+    const records = [{ kind: 'progress', id: '', label: 'Sub step' }];
+    applyLiveProgress({ commandId: 'bg-main', threadId: 't1', agent: 'main', toolCallId: 'functions.Bash:0' }, [{ kind: 'progress', id: '', label: 'Main step' }], 1);
+    applyLiveProgress({ commandId: 'bg-sub', threadId: 't1', agent: 'task:a1', toolCallId: 'functions.Bash:0' }, records, 1);
+    try {
+      const { container } = render(
+        <ThreadCommandsContext value="t1">
+          {ui([member('a')], {
+            a: { ...BEGUN, currentToolCall: { toolName: 'Bash', args: { command: 'ls' }, id: 'functions.Bash:0', agent: 'task:a1' } },
+          })}
+        </ThreadCommandsContext>,
+      );
+      expect(container.querySelector('[data-job-progress]')?.textContent).toBe('Sub step');
+    } finally {
+      resetJobProgress();
+    }
+  });
+
+  it('says the progress it draws in the description of its button, which is heard on focus', () => {
+    applyLiveProgress({ commandId: 'bg-sub', threadId: 't1', agent: 'task:a1', toolCallId: 'call_a' }, [{ kind: 'progress', id: '', label: 'Sub step', done: 1, total: 4 }], 1);
+    try {
+      render(
+        <ThreadCommandsContext value="t1">
+          {ui([member('a')], {
+            a: { ...BEGUN, currentToolCall: { toolName: 'Bash', args: { command: 'ls' }, id: 'call_a', agent: 'task:a1' } },
+          }, { onOpen: vi.fn() })}
+        </ThreadCommandsContext>,
+      );
+      const row = screen.getByRole('button');
+      expect(row).toHaveAccessibleDescription(expect.stringContaining('Sub step'));
+      expect(row).toHaveAccessibleDescription(expect.stringContaining('1/4'));
+      // Never announced as it changes: heard when the row is focused.
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(inLiveRegion(row.querySelector('[data-job-progress]'))).toBe(false);
+    } finally {
+      resetJobProgress();
+    }
+  });
+
+  it("draws a pack kind's progress as the generic line, so no control sits inside its button", () => {
+    applyLiveProgress({ commandId: 'bg-sub', threadId: 't1', agent: 'task:a1', toolCallId: 'call_a' }, [{ kind: 'p.open', id: '', label: 'Pack step', done: 1, total: 4 }], 1);
+    try {
+      render(
+        <ThreadCommandsContext value="t1">
+          {ui([member('a')], {
+            a: { ...BEGUN, currentToolCall: { toolName: 'Bash', args: { command: 'ls' }, id: 'call_a', agent: 'task:a1' } },
+          }, { onOpen: vi.fn() })}
+        </ThreadCommandsContext>,
+      );
+      const row = screen.getByRole('button');
+      expect(row.querySelector('button')).toBeNull();
+      expect(row).toHaveAccessibleDescription(expect.stringContaining('Pack step'));
+    } finally {
+      resetJobProgress();
+    }
+  });
+
+  it("draws the progress of the call its line names, switching with the line's words", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    applyLiveProgress({ commandId: 'bg-a', threadId: 't1', agent: 'task:a1', toolCallId: 'call_a' }, [{ kind: 'progress', id: '', label: 'A step' }], 1);
+    applyLiveProgress({ commandId: 'bg-b', threadId: 't1', agent: 'task:a1', toolCallId: 'call_b' }, [{ kind: 'progress', id: '', label: 'B step' }], 1);
+    const running = (id: string, toolName: string, args: Record<string, unknown>) => ({
+      a: { ...BEGUN, currentToolCall: { toolName, args, id, agent: 'task:a1' } },
+    });
+    const progress = () => document.querySelector('[data-job-progress]')?.textContent;
+    try {
+      const { rerender } = render(<ThreadCommandsContext value="t1">{ui([member('a')], running('call_a', 'Bash', { command: 'make' }))}</ThreadCommandsContext>);
+      const first = detail();
+      expect(progress()).toBe('A step');
+      rerender(<ThreadCommandsContext value="t1">{ui([member('a')], running('call_b', 'WebSearch', { query: 'rates' }))}</ThreadCommandsContext>);
+      // The line still names the first call, and so does its progress.
+      expect(detail()).toBe(first);
+      expect(progress()).toBe('A step');
+      act(() => { vi.advanceTimersByTime(5_000); });
+      // The new words take the line (the old crossfading out), and the new
+      // call's progress with them.
+      const shown = screen.getAllByTestId('subagent-row-detail').map((el) => (el.textContent ?? '').trim());
+      expect(shown.some((words) => words && words !== first)).toBe(true);
+      expect(progress()).toBe('B step');
+    } finally {
+      resetJobProgress();
+    }
   });
 
   it('says the run is thinking, or writing, between calls', () => {
