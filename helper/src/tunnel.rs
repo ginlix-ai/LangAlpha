@@ -22,7 +22,7 @@ use tokio::time::Sleep;
 use tracing::{info, warn};
 
 use crate::folder::{Connection, Paired};
-use crate::server::Machine;
+use crate::server::{self, Machine};
 
 // The forward the gateway expects, the one `ssh -R langalpha:22:...` asks for.
 const FORWARD_HOST: &str = "langalpha";
@@ -102,6 +102,7 @@ impl Gateway {
             keepalive_interval: Some(Duration::from_secs(15)),
             keepalive_max: 3,
             inactivity_timeout: None,
+            preferred: server::preferred(),
             ..Default::default()
         };
         let client = Client {
@@ -132,7 +133,11 @@ impl Gateway {
         self.superseded.store(true, Ordering::Relaxed);
         let ran = async {
             let pinned = Pinned(self.pin.clone());
-            let Some(handle) = self.log_in(client::Config::default(), pinned).await? else {
+            let config = client::Config {
+                preferred: server::preferred(),
+                ..Default::default()
+            };
+            let Some(handle) = self.log_in(config, pinned).await? else {
                 bail!("the gateway refused the old tunnel's login");
             };
             let mut channel = handle.channel_open_session().await?;
@@ -441,11 +446,21 @@ mod tests {
         key: PublicKey,
         answer: u32,
     ) -> Result<(Paired, mpsc::UnboundedReceiver<String>)> {
+        gateway_offering(key, answer, russh::Preferred::default()).await
+    }
+
+    /// As [`gateway`], negotiating only what `preferred` lists.
+    async fn gateway_offering(
+        key: PublicKey,
+        answer: u32,
+        preferred: russh::Preferred,
+    ) -> Result<(Paired, mpsc::UnboundedReceiver<String>)> {
         let host_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let pin = format!("[127.0.0.1]:0 {}", host_key.public_key().to_openssh()?);
         let config = Arc::new(server::Config {
             methods: MethodSet::from(&[MethodKind::PublicKey][..]),
             keys: vec![host_key],
+            preferred,
             ..Default::default()
         });
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -507,6 +522,20 @@ mod tests {
         let (paired, _ran) = gateway(key.public_key().clone(), 1).await?;
 
         assert!(Gateway::new(&paired, key)?.supersede().await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn refuses_a_gateway_that_offers_only_compression() -> Result<()> {
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let compressed = russh::Preferred {
+            compression: std::borrow::Cow::Borrowed(&[russh::compression::ZLIB]),
+            ..Default::default()
+        };
+        let (paired, mut ran) = gateway_offering(key.public_key().clone(), 0, compressed).await?;
+
+        assert!(Gateway::new(&paired, key)?.supersede().await.is_err());
+        assert!(ran.try_recv().is_err(), "the login went ahead compressed");
         Ok(())
     }
 

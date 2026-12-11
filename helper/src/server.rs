@@ -11,9 +11,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use russh::keys::{PrivateKey, PublicKey};
+use russh::keys::{Algorithm, EcdsaCurve, HashAlg, PrivateKey, PublicKey};
 use russh::server::{self, Auth, Msg, Session};
-use russh::{Channel, ChannelId, ChannelOpenFailure, MethodKind, MethodSet, SshId};
+use russh::{
+    Channel, ChannelId, ChannelOpenFailure, MethodKind, MethodSet, Preferred, SshId, cipher,
+    compression, kex,
+};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tracing::{info, warn};
@@ -35,6 +38,65 @@ const SFTP_SERVERS: &[&str] = &[
 // What the backend reads at its probe to know the helper, not an sshd,
 // answers for the machine.
 const SERVER_ID: &str = concat!("SSH-2.0-LangAlphaHelper_", env!("CARGO_PKG_VERSION"));
+
+// russh's key and signature algorithms less `ssh-rsa`, whose signatures are
+// SHA-1. RSA keys still sign, with SHA-2.
+const KEY_ALGORITHMS: &[Algorithm] = &[
+    Algorithm::Ed25519,
+    Algorithm::Ecdsa {
+        curve: EcdsaCurve::NistP256,
+    },
+    Algorithm::Ecdsa {
+        curve: EcdsaCurve::NistP384,
+    },
+    Algorithm::Ecdsa {
+        curve: EcdsaCurve::NistP521,
+    },
+    Algorithm::Rsa {
+        hash: Some(HashAlg::Sha512),
+    },
+    Algorithm::Rsa {
+        hash: Some(HashAlg::Sha256),
+    },
+];
+
+// russh's key exchanges less finite-field Diffie-Hellman, which no peer of
+// the helper's needs: the post-quantum hybrid, then P-384 and X25519 for a
+// backend or gateway too old for it. The extension flags keep ext-info and
+// strict key exchange on.
+const KEX_ALGORITHMS: &[kex::Name] = &[
+    kex::MLKEM768X25519_SHA256,
+    kex::ECDH_SHA2_NISTP384,
+    kex::CURVE25519,
+    kex::CURVE25519_PRE_RFC_8731,
+    kex::EXTENSION_SUPPORT_AS_CLIENT,
+    kex::EXTENSION_SUPPORT_AS_SERVER,
+    kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
+    kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
+];
+
+// russh's ciphers less AES-128 and AES-192.
+const CIPHERS: &[cipher::Name] = &[
+    cipher::CHACHA20_POLY1305,
+    cipher::AES_256_GCM,
+    cipher::AES_256_CTR,
+];
+
+/// What every SSH connection of the helper's negotiates, the backend's logins
+/// and the tunnel to the gateway alike: russh's own preferences, which lead
+/// with the post-quantum hybrid key exchange (`mlkem768x25519-sha256`) and
+/// keep SHA-1 out of key exchange and MACs, less what they still allow that
+/// nothing here needs: SHA-1 signatures, compression, finite-field groups of
+/// 2048 bits and AES under 256 bits.
+pub fn preferred() -> Preferred {
+    Preferred {
+        kex: Cow::Borrowed(KEX_ALGORITHMS),
+        key: Cow::Borrowed(KEY_ALGORITHMS),
+        cipher: Cow::Borrowed(CIPHERS),
+        compression: Cow::Borrowed(&[compression::NONE]),
+        ..Preferred::default()
+    }
+}
 
 pub struct Machine {
     pub account: Account,
@@ -64,6 +126,7 @@ impl Machine {
             auth_rejection_time: Duration::from_millis(200),
             auth_rejection_time_initial: Some(Duration::ZERO),
             max_auth_attempts: 3,
+            preferred: preferred(),
             ..Default::default()
         };
         info!(account = %account.name, "Serving logins for this account");

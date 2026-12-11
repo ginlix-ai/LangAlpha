@@ -11,10 +11,13 @@ clap = { version = "4", features = ["derive"] }
 libc = "0.2"
 rand = "0.10"
 russh = "0.64.1"
+# HTTPS runs on aws-lc-rs (already here for russh) rather than ureq's default
+# ring, which has no post-quantum key exchange; `tls::config` hands it to ureq.
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 tokio = { version = "1.54", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ureq = { version = "3", features = ["platform-verifier"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier", "gzip"] }
 
 [dev-dependencies]
 tempfile = "3"

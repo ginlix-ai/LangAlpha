@@ -8,6 +8,7 @@
 //! machine's own.
 
 mod account;
+mod address;
 mod desktop;
 mod folder;
 mod keys;
@@ -19,6 +20,7 @@ mod server;
 mod service;
 #[cfg(test)]
 mod tests;
+mod tls;
 mod tunnel;
 mod update;
 
