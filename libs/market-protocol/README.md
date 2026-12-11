@@ -142,6 +142,17 @@ skips it would miss them.
 
 A bar can say whether its instrument could trade in the session
 (`trade_status`); `Series` states what a series that carries it promises.
+Where a venue's own flag starts partway through a key's history, the header's
+`trade_status_from` names the first date it holds; bars before it carry none,
+and `build_series` leaves a status off them. A bar is placed against that date
+by its trade date on the instrument's calendar (`trade_date_of`), not by its
+local date, so an overnight session's bars belong to the next trade date. The
+promise of a bar for every session runs from that date or the first bar
+served, whichever is later, through the last bar served, and a session inside
+a gap the header's coverage lists is stated missing, not promised. The promise
+is per answer: an answer whose statuses could not be kept carries neither
+them nor the date, and a reader merging answers of one key treats that
+answer's bars as carrying no status.
 
 ## Installing
 
@@ -222,7 +233,10 @@ on what they mean.
   itself: a producer that starts supplying `trade_status` also starts sending
   a bar for each suspended session, which a reader that ignores the field
   shows as a session with no trades, so it adopts the field only once its
-  readers are ready for those bars.
+  readers are ready for those bars. Likewise a reader written before
+  `trade_status_from` sees statuses on only some bars of a series that sets
+  it, which breaks the every-bar promise it was written for, so a producer
+  sets the date only for readers that know it.
 - **Versions.** `models.SCHEMA_VERSION` versions the wire models and
   `routing.RULESET_VERSION` the routing file. `load_ruleset` reads the current
   version, migrates the older ones it knows, and returns `None` for anything

@@ -11,10 +11,12 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable
+from datetime import date
 from typing import Any, assert_never
 
+from .calendars import get_calendar
 from .enums import PriceTreatment, Tier, TradeStatus
-from .models import InstrumentRef, OhlcvBar, Series, SeriesHeader
+from .models import InstrumentRef, OhlcvBar, Series, SeriesHeader, _trade_date
 from .symbology import MINOR_UNIT_PLACES, display_decimals_for, to_major_units
 
 
@@ -125,6 +127,7 @@ def build_series(
     ts_of: Callable[[dict[str, Any]], int] = _time,
     price_basis_date: str | None = None,
     basis_factor: float | None = None,
+    trade_status_from: str | date | None = None,
 ) -> Series:
     """Canonical ``{time, open, high, low, close, volume}`` rows, with any optional :class:`OhlcvBar` field, to a Series.
 
@@ -139,14 +142,29 @@ def build_series(
     that is not finite and non-negative, an unknown ``trade_status``) is left
     off its bar, and the bar is kept. ``trade_status`` is kept only when every
     bar has one and no row was dropped, so the builder never breaks the
-    promise :class:`Series` describes. It sees only the rows it is given: a
-    session the caller's rows lack is the caller's to notice. *price_basis_date* and
+    promise :class:`Series` describes. With *trade_status_from* (a ``date``
+    or YYYY-MM-DD, a trade date on ``ref.calendar_id``; anything else raises
+    ValueError) that rule covers the bars from the start of that trade date
+    on, its overnight session included. A status on an earlier bar is left
+    off it and the bar kept, as with any other unusable optional field, and a
+    row dropped before it clears nothing. When the rule clears the statuses, the header leaves
+    ``trade_status_from`` off too, since it would promise them. The builder
+    sees only the rows it is given: a session the caller's rows lack is the
+    caller's to notice. *price_basis_date* and
     *basis_factor* pass to the header of an adjusted series; a raw series
     carries no basis.
     """
     # A decimal shift, since binary division by 100 still leaves noise
     # (122.1 / 100 is 1.2209999999999999).
     places = MINOR_UNIT_PLACES.get(ref.display_unit or "", 0)
+    # Where the trade date starts: its overnight open on the evening before
+    # where it has one, so an intraday bar of that session counts as the date's.
+    status_from: str | None = None
+    status_from_ms = 0
+    if trade_status_from is not None:
+        day = _trade_date(trade_status_from)
+        status_from = day.isoformat()
+        status_from_ms = get_calendar(ref.calendar_id).trade_date_start_ms(day)
     fields_by_ts: dict[int, dict[str, Any]] = {}
     dropped = False
     for row in rows:
@@ -157,8 +175,10 @@ def build_series(
         except (KeyError, TypeError, ValueError, OverflowError):
             ts = None
         o, h, lo, c = (_finite(row.get(k)) for k in ("open", "high", "low", "close"))
-        if ts is None or not 0 < ts <= _MAX_TS_MS or None in (o, h, lo, c):
-            dropped = True
+        bad_ts = ts is None or not 0 < ts <= _MAX_TS_MS
+        if bad_ts or None in (o, h, lo, c):
+            # A row without a usable time may have been anywhere.
+            dropped = dropped or bad_ts or ts >= status_from_ms
             continue
         vwap = _finite(row.get("vwap"))
         amount = _non_negative(row.get("amount"))
@@ -179,11 +199,13 @@ def build_series(
             # Ratios, so the pence-to-pounds shift leaves them as they are.
             adj_factor=_positive(row.get("adj_factor")),
             split_factor=_positive(row.get("split_factor")),
-            trade_status=_trade_status(row.get("trade_status")),
+            trade_status=_trade_status(row.get("trade_status")) if ts >= status_from_ms else None,
         )
-    if dropped or any(f["trade_status"] is None for f in fields_by_ts.values()):
-        for fields in fields_by_ts.values():
+    flagged = [f for ts, f in fields_by_ts.items() if ts >= status_from_ms]
+    if dropped or any(f["trade_status"] is None for f in flagged):
+        for fields in flagged:
             fields["trade_status"] = None
+        status_from = None
     records = [OhlcvBar(**fields_by_ts[ts]) for ts in sorted(fields_by_ts)]
     # The header describes the prices as served: GBX rows leave here in GBP,
     # and a USD-quoted listing on a GBP venue serves USD.
@@ -204,5 +226,6 @@ def build_series(
         watermark=records[-1].ts_event if records else None,
         price_basis_date=price_basis_date if adjusted else None,
         basis_factor=basis_factor if adjusted else None,
+        trade_status_from=status_from,
     )
     return Series(header=header, records=records)
