@@ -23,12 +23,19 @@ named.
 - **Venues and calendars** (`market_protocol.calendars`): exchange calendars
   keyed by calendar id (`InstrumentRef.calendar_id`, not the MIC: XNAS trades
   on the XNYS calendar), session bounds, lunch breaks, early closes, the
-  market phase (pre, regular, lunch, post, closed) at any instant, and the
-  next and previous session. FX trades on UTC weekdays, Monday 00:00 to
-  Saturday 00:00 UTC, so that a session is one trade date of the vendors' UTC
-  daily bars; the real market opens about 17:00 New York on Sunday and closes
-  at the same hour on Friday, so the phase reads closed for Sunday evening
-  and open for late Friday.
+  market phase (overnight, pre, regular, lunch, post, closed) at any instant,
+  and the next and previous session. US equities trade overnight from 21:00
+  New York on the evening before a trade date to its 04:00 pre-market open,
+  since the session of 2026-12-07: the evening belongs to the next trade
+  date, 20:00 to 21:00 is closed, and a Friday evening has no session. The
+  phase says a listing may trade, not that it does: many print nothing
+  overnight, and an index is not calculated. `trade_date_of` names the trade
+  date a moment or bar stamp belongs to and `trade_date_start_ms` when a
+  trade date starts. FX trades on UTC weekdays,
+  Monday 00:00 to Saturday 00:00 UTC, so that a session is one trade date of
+  the vendors' UTC daily bars; the real market opens about 17:00 New York on
+  Sunday and closes at the same hour on Friday, so the phase reads closed for
+  Sunday evening and open for late Friday.
 - **Bar, quote and series types** (`market_protocol.models`): `OhlcvBar`,
   `Quote`, `Series`, `SeriesHeader`, `Coverage`, `Gap` and `InstrumentRef`, with
   timestamps in Unix milliseconds UTC. A bar is stamped at the open of its
@@ -43,7 +50,8 @@ named.
   series' adjustment factors (below).
 - **Lineage enums** (`market_protocol.enums`): `AssetClass`, `MarketPhase`,
   `TradeStatus`, `PriceTreatment`, `Tier`, `FeedScope` and the canonical
-  interval schemas.
+  interval schemas. Named phase groups sit beside `MarketPhase`:
+  `PRE_OPEN_PHASES` (overnight, pre), `EXTENDED_PHASES` and `TRADING_PHASES`.
 - **Interval helpers** (`market_protocol.intervals`): canonical bar schemas
   (`ohlcv-1m`) and conversions from the bare (`1m`) and legacy (`1min`)
   spellings.
@@ -142,6 +150,11 @@ on what they mean.
   depends on the seed table as well as the code. A seed row that moves an
   existing symbol to another venue changes that symbol's key, which makes it a
   breaking change even though no code changed.
+- **A calendar's answers are part of the contract.** Services that exchange
+  trade dates or compare phases move their pins together when a revision
+  changes what a calendar answers. The US overnight session is one: from it
+  on, XNYS answers `overnight` between 21:00 and 04:00 New York and its trade
+  date turns at 21:00, where an older pin answers closed and turns at 04:00.
 - **An unseeded symbol keeps the venue it is spelled with.** `SBUX` resolves to
   the US default venue (`SBUX.XNYS`) while `SBUX.XNAS` stays on XNAS, so one
   listing can carry two keys. Seed a symbol that producers may spell

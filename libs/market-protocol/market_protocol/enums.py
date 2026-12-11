@@ -29,6 +29,20 @@ class MarketPhase(StrEnum):
     POST = "post"
     CLOSED = "closed"
     HALTED = "halted"
+    # The session between one day's after-hours and the next day's pre-market
+    # (US equities, 21:00 to 04:00 New York), part of the trade date it ends
+    # on. Thin: many listings print nothing in it and an index is not
+    # calculated, so the phase says a listing may trade, never that a print
+    # is due.
+    OVERNIGHT = "overnight"
+
+
+# The new trade date has begun and its regular session has not.
+PRE_OPEN_PHASES = frozenset({MarketPhase.OVERNIGHT, MarketPhase.PRE})
+# Outside the regular session but still trading: the venue's extended hours.
+EXTENDED_PHASES = frozenset({MarketPhase.OVERNIGHT, MarketPhase.PRE, MarketPhase.POST})
+# Every phase a listing may print in.
+TRADING_PHASES = EXTENDED_PHASES | {MarketPhase.REGULAR}
 
 
 class TradeStatus(StrEnum):
