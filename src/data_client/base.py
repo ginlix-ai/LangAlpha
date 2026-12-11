@@ -60,7 +60,11 @@ class FetchResult:
     """
 
     bars: list[dict[str, Any]]
+    # A size cap cut an end of the window.
     truncated: bool = False
+    # Sessions inside the window are missing (a refetch that failed, a hole
+    # the source names); not a cap, and names no end.
+    incomplete: bool = False
     # What the series' own header stated about it; None for a source whose
     # answer states nothing, which its publisher's declaration then labels.
     lineage: StatedLineage | None = None

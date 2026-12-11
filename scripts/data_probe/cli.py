@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -48,6 +49,7 @@ PROVIDER_ENV: dict[str, Optional[str]] = {
     "fmp": "FMP_API_KEY",
     "tushare": None,
     "langalpha-data": None,
+    "langalpha-data-bars": None,
     "yfinance": None,
 }
 
@@ -158,18 +160,27 @@ async def build_sources(only: list[str] | None = None) -> dict[str, Any]:
     Deliberately bypasses ``config.yaml`` routing: the probe's job is to find
     out what a token can do, not to re-ask what someone already assumed.
     """
-    from src.data_client.registry import _SOURCE_REGISTRY
+    from src.config.settings import get_market_data_providers
+    from src.data_client import registry
+
+    registrations = dict(registry._SOURCE_REGISTRY)
+    entries = get_market_data_providers()
+    for name, (available, build) in registry._MARKET_SCOPED_SOURCE_REGISTRY.items():
+        # Built for the markets its entries name, as the chain builds it, or
+        # for every market where none does, as any unlisted provider is probed.
+        markets = registry._entry_markets(entries, name) or frozenset({"all"})
+        registrations[name] = (available, functools.partial(build, markets))
 
     wanted = set(only) if only else None
     if wanted:
-        unknown = wanted - set(_SOURCE_REGISTRY)
+        unknown = wanted - set(registrations)
         if unknown:
             raise SystemExit(
                 f"unknown provider(s): {', '.join(sorted(unknown))} "
-                f"(known: {', '.join(sorted(_SOURCE_REGISTRY))})"
+                f"(known: {', '.join(sorted(registrations))})"
             )
     sources: dict[str, Any] = {}
-    for name, (available, build) in _SOURCE_REGISTRY.items():
+    for name, (available, build) in registrations.items():
         if wanted is not None and name not in wanted:
             continue
         try:
@@ -206,11 +217,11 @@ def sources_for_market(
     A provider config does not list at all has no stated markets and is probed
     everywhere; the chain ignores its verdicts until config names it.
     """
-    from src.data_client.market_data_provider import _market_matches
+    from src.data_client.market_data_provider import market_matches
 
     return {
         name: source for name, source in sources.items()
-        if name not in scopes or _market_matches(scopes[name], market)
+        if name not in scopes or market_matches(scopes[name], market)
     }
 
 

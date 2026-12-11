@@ -320,9 +320,10 @@ async def _fetch_stock_bars(
                 "interval": canonical,
                 "currency": currency,
                 "timezone": timezone,
-                # The series' coverage flag marks sessions missing inside the
-                # window (a refetch that failed), not a cap cutting either end.
-                "incomplete": fetched.truncated,
+                # A cap cutting an end and sessions missing inside the window
+                # are two facts (``AGENT_CONTRACT.md``), each named as such.
+                "truncated": fetched.truncated,
+                "incomplete": fetched.incomplete,
             }, ref, fetched.lineage), None
         return await _fetch_chain_bars(resolved, canonical, start_date, end_date, names)
     # A failed tushare read is not a miss: the chain's rows name it, and with

@@ -85,6 +85,13 @@ async def _build_tushare_source() -> MarketDataSource:
     return LangAlphaDataCnSource(await get_langalpha_data_client())
 
 
+async def _build_langalpha_data_bars_source(markets: frozenset[str]) -> MarketDataSource:
+    from .langalpha_data import get_langalpha_data_client
+    from .langalpha_data.bars_source import LangAlphaDataBarsSource
+
+    return LangAlphaDataBarsSource(await get_langalpha_data_client(), markets=markets)
+
+
 async def _build_langalpha_data_news_source() -> NewsDataSource:
     from .langalpha_data import get_langalpha_data_client
     from .langalpha_data.news_source import LangAlphaDataNewsSource
@@ -134,6 +141,41 @@ _SOURCE_REGISTRY: dict[str, tuple[Any, Any]] = {
     "fmp": (_fmp_available, _build_fmp_source),
     "yfinance": (_yfinance_available, _build_yfinance_source),
 }
+
+# Sources built for the markets their chain entries name, which they refuse
+# to answer outside of: a routing cell can reach a source for any market.
+_MARKET_SCOPED_SOURCE_REGISTRY: dict[str, tuple[Any, Any]] = {
+    "langalpha-data-bars": (_langalpha_data_available, _build_langalpha_data_bars_source),
+}
+
+
+def _entry_scope(cfg: dict) -> list[str]:
+    """The markets a chain entry serves: every one, unless it names them."""
+    return cfg.get("markets", ["all"])
+
+
+def _entry_markets(provider_configs: list[dict], name: str) -> frozenset[str]:
+    """Every market the chain entries named *name* serve, of any kind: the
+    markets a routing cell may promote them to (``ProviderEntry.scope``)."""
+    return frozenset(
+        market
+        for cfg in provider_configs if cfg["name"] == name
+        for markets in (
+            _entry_scope(cfg), cfg.get("intraday_markets"), cfg.get("daily_markets"),
+            cfg.get("snapshot_markets"),
+        )
+        for market in (markets or [])
+    )
+
+
+def _registered(name: str, provider_configs: list[dict]) -> tuple[Any, Any] | None:
+    """``(available, build)`` for the source a chain entry names; a
+    market-scoped source is built for the markets its entries name."""
+    if (scoped := _MARKET_SCOPED_SOURCE_REGISTRY.get(name)):
+        available, build = scoped
+        return available, functools.partial(build, _entry_markets(provider_configs, name))
+    return _SOURCE_REGISTRY.get(name)
+
 
 @dataclass(frozen=True)
 class NewsGate:
@@ -305,8 +347,8 @@ async def get_market_data_provider() -> MarketDataSource:
 
         for cfg in provider_configs:
             name = cfg["name"]
-            markets = set(cfg.get("markets", ["all"]))
-            reg = _SOURCE_REGISTRY.get(name)
+            markets = set(_entry_scope(cfg))
+            reg = _registered(name, provider_configs)
             if reg and reg[0]():  # availability check
                 # A provider may appear multiple times (per-capability chain
                 # positions) — all its entries share one source instance.

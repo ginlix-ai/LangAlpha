@@ -130,6 +130,10 @@ async def test_a_series_short_of_its_window_reaches_the_chain_as_truncated():
     bars, source, truncated = await chain.get_daily_with_source("600519.SH")
 
     assert (len(bars), source, truncated) == (2, "tushare", True)
+    # The CN route's flag names sessions missing inside the window (a
+    # refetch that failed), not a cap.
+    result = await LangAlphaDataCnSource(_Routes(body=wire)).get_daily("600519.SH")
+    assert (result.truncated, result.incomplete) == (False, True)
 
 
 @pytest.mark.asyncio

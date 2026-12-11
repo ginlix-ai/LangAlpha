@@ -39,7 +39,7 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
         ("LangAlpha", "You are LangAlpha Agent, created by Ginlix AI."),
         "the default name and first sentence themselves",
     ),
-    "src/data_client/langalpha_data/cn_source.py": (("LangAlpha Data served",), _DATA_SERVICE),
+    "src/data_client/langalpha_data/bars_source.py": (("LangAlpha Data served",), _DATA_SERVICE),
     "src/data_client/langalpha_data/mcp_client.py": (
         (
             "LangAlpha Data client not initialized",

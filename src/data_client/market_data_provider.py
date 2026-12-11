@@ -95,7 +95,8 @@ _ROUTED_SURFACES = frozenset({Surface.INTRADAY, Surface.DAILY, Surface.SNAPSHOT}
 def _series_fetch(result: Any, source: str) -> SeriesFetch:
     """A source's answer as the chain hands it on, with what the series stated."""
     if isinstance(result, FetchResult):
-        return SeriesFetch(result.bars, source, result.truncated, result.lineage)
+        # Either fact leaves the series short of its window.
+        return SeriesFetch(result.bars, source, result.truncated or result.incomplete, result.lineage)
     return SeriesFetch(result, source, False)
 
 
@@ -145,7 +146,7 @@ def calendar_market_status(market: str) -> dict[str, Any]:
     }
 
 
-def _market_matches(markets: set[str], market: str) -> bool:
+def market_matches(markets: set[str], market: str) -> bool:
     """True if a provider's market set covers *market*.
 
     ``"all"`` matches everything; ``"non-us"`` matches any market except
@@ -229,7 +230,7 @@ class MarketDataProvider:
         intraday), never to a market: a CN-only source that answers a US canary
         is serving someone else's feed under its own name.
         """
-        return any(e.name == name and _market_matches(e.scope, market) for e in self.entries)
+        return any(e.name == name and market_matches(e.scope, market) for e in self.entries)
 
     @functools.cached_property
     def _verdicts(self) -> RoutingTable:
@@ -342,7 +343,7 @@ class MarketDataProvider:
         candidates = []
         seen: set[str] = set()
         for e in self.entries:
-            if e.name not in seen and _market_matches(e.markets_for(capability), market):
+            if e.name not in seen and market_matches(e.markets_for(capability), market):
                 candidates.append(e)
                 seen.add(e.name)
         routed = self._routed_names(symbol, capability, candidates, interval, is_index)
@@ -678,7 +679,7 @@ class MarketDataProvider:
             fn = getattr(entry.source, "get_market_status", None)
             if fn is None or entry.name in tried:
                 continue
-            if not _market_matches(entry.markets_for(None), market):
+            if not market_matches(entry.markets_for(None), market):
                 continue
             tried.add(entry.name)
             try:
@@ -707,7 +708,7 @@ class MarketDataProvider:
 
     def source_names_for_market(self, market: str) -> list[str]:
         """Provider names configured for *market* under any capability, in chain order."""
-        covering = {e.name for e in self.entries if _market_matches(e.scope, market)}
+        covering = {e.name for e in self.entries if market_matches(e.scope, market)}
         return [name for name in self.source_names if name in covering]
 
     def source_names_for(
