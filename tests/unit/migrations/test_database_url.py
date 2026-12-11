@@ -10,10 +10,20 @@ _ODD = "p a+s@s/w%rd:x"
 
 
 def _set(monkeypatch, **values):
-    for key in ("DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_SSLMODE"):
+    for key in ("DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_SSLMODE", "DB_SSLROOTCERT"):
         monkeypatch.delenv(key, raising=False)
     for key, value in values.items():
         monkeypatch.setenv(key, value)
+
+
+def test_the_tls_settings_reach_the_driver(monkeypatch):
+    """The chains connect as the server does: DB_SSLROOTCERT alone verifies
+    the server's full certificate, and the path comes back exact."""
+    _set(monkeypatch, DB_SSLROOTCERT="/etc/ssl/db ca+1.pem")
+    url = make_url(_database_module().database_url())
+    assert dict(url.query) == {"sslmode": "verify-full", "sslrootcert": "/etc/ssl/db ca+1.pem"}
+    _set(monkeypatch)
+    assert dict(make_url(_database_module().database_url()).query) == {"sslmode": "prefer"}
 
 
 def test_a_user_and_password_with_reserved_characters_come_back_exact(monkeypatch):
@@ -52,3 +62,29 @@ def test_the_environment_loads_with_no_former_name_set(monkeypatch):
     for former in RENAMED_SETTINGS:
         monkeypatch.delenv(former, raising=False)
     module.load_environment()
+
+
+def test_the_first_migration_hands_the_checkpointer_the_path_exact(monkeypatch):
+    """Its psycopg connection is the bind's own, with a CA path that has a
+    space and an odd password exactly as set."""
+    import importlib.util
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from psycopg.conninfo import conninfo_to_dict
+
+    _set(monkeypatch, DB_SSLROOTCERT="/etc/db ca+1.pem", DB_PASSWORD=_ODD)
+    path = Path(__file__).resolve().parents[3] / "migrations" / "versions" / "001_initial_schema.py"
+    spec = importlib.util.spec_from_file_location("migration_001", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    # The bind's database, which a caller may have set apart from DB_*.
+    url = make_url(_database_module().database_url()).set(database="bound_elsewhere")
+    bind = SimpleNamespace(engine=SimpleNamespace(url=url))
+    monkeypatch.setattr(migration, "op", SimpleNamespace(get_bind=lambda: bind))
+
+    parsed = conninfo_to_dict(migration._get_psycopg_url())
+
+    assert parsed["sslrootcert"] == "/etc/db ca+1.pem"
+    assert parsed["password"] == _ODD
+    assert parsed["dbname"] == "bound_elsewhere"

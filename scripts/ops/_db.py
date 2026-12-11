@@ -2,15 +2,17 @@
 
 Read from the environment directly rather than importing ``src.config``: that
 fires the app's ``load_dotenv()`` and would silently retarget a mutating script
-at whatever ``.env`` happens to be on disk.
+at whatever ``.env`` happens to be on disk. ``src.utils.postgres_conninfo``,
+which builds the server's own connections, imports nothing of the app.
 """
 
 from __future__ import annotations
 
 import os
-from urllib.parse import quote_plus
 
 from psycopg.conninfo import conninfo_to_dict
+
+from src.utils.postgres_conninfo import connection_url, postgres_target
 
 
 def build_db_uri(prefix: str = "DB_") -> str:
@@ -18,18 +20,9 @@ def build_db_uri(prefix: str = "DB_") -> str:
 
     ``prefix`` picks the pool: the app data database is ``DB_``, the LangGraph
     checkpointer ``MEMORY_DB_``. TLS policy is one setting for the server, so
-    ``DB_SSLMODE`` is read unprefixed either way.
+    ``DB_SSLMODE`` and ``DB_SSLROOTCERT`` are read unprefixed either way.
     """
-    host = os.getenv(f"{prefix}HOST", "localhost")
-    port = os.getenv(f"{prefix}PORT", "5432")
-    name = os.getenv(f"{prefix}NAME", "postgres")
-    user = os.getenv(f"{prefix}USER", "postgres")
-    password = os.getenv(f"{prefix}PASSWORD", "postgres")
-    sslmode = os.getenv("DB_SSLMODE", "prefer")
-    return (
-        f"postgresql://{quote_plus(user)}:{quote_plus(password)}"
-        f"@{host}:{port}/{name}?sslmode={sslmode}"
-    )
+    return connection_url(postgres_target(prefix))
 
 
 def point_app_pool_at(conninfo: str) -> None:
@@ -44,6 +37,12 @@ def point_app_pool_at(conninfo: str) -> None:
         ("DB_USER", "user"),
         ("DB_PASSWORD", "password"),
         ("DB_SSLMODE", "sslmode"),
+        ("DB_SSLROOTCERT", "sslrootcert"),
     ):
         if params.get(param):
             os.environ[key] = str(params[param])
+    # A URI that chooses its sslmode chooses its root certificate with it, none
+    # included: an inherited DB_SSLROOTCERT would otherwise meet a mode it does
+    # not go with (system takes verify-full only).
+    if params.get("sslmode") and not params.get("sslrootcert"):
+        os.environ["DB_SSLROOTCERT"] = ""

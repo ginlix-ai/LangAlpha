@@ -377,6 +377,7 @@ def test_every_connection_reads_the_host_as_the_url_carries_it(monkeypatch, host
     }.items():
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("DB_SSLMODE", raising=False)
+    monkeypatch.delenv("DB_SSLROOTCERT", raising=False)
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     url = migrate.database_url()
     _, params = create_engine(url).dialect.create_connect_args(make_url(url))
