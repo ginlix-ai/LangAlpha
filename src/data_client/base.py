@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol, TypedDict
 
+from .normalize import StatedLineage
+
 
 class IntervalNotSupported(ValueError):
     """The source has no bars of the asked width, whatever the symbol.
@@ -59,6 +61,34 @@ class FetchResult:
 
     bars: list[dict[str, Any]]
     truncated: bool = False
+    # What the series' own header stated about it; None for a source whose
+    # answer states nothing, which its publisher's declaration then labels.
+    lineage: StatedLineage | None = None
+
+
+class SeriesFetch(tuple):
+    """A chain's answer: ``(bars, source, truncated)``, unpacking as it always
+    has, with the ``lineage`` the series stated about itself (None: nothing)."""
+
+    lineage: StatedLineage | None
+
+    def __new__(
+        cls, bars: list[dict[str, Any]], source: str, truncated: bool,
+        lineage: StatedLineage | None = None,
+    ) -> "SeriesFetch":
+        fetched = super().__new__(cls, (bars, source, truncated))
+        fetched.lineage = lineage
+        return fetched
+
+    def __getnewargs__(self) -> tuple:
+        # tuple's own passes the tuple as one argument, which copy and pickle
+        # would hand to __new__.
+        return (*self, self.lineage)
+
+
+def stated_of(fetched: tuple) -> StatedLineage | None:
+    """The lineage a chain answer's series stated; None for a plain tuple."""
+    return getattr(fetched, "lineage", None)
 
 
 class MarketDataSource(Protocol):

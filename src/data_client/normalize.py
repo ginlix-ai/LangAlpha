@@ -15,7 +15,7 @@ chain, so conversion happens exactly once per path.
 from __future__ import annotations
 
 import calendar
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
@@ -29,7 +29,7 @@ from market_protocol import (
 )
 from market_protocol import build_series as _build_series
 from market_protocol.calendars import get_calendar
-from market_protocol.enums import AssetClass, PriceTreatment, Tier
+from market_protocol.enums import AssetClass, FeedScope, PriceTreatment, Tier
 from market_protocol.symbology import FUTURES_MIC, MINOR_UNIT_PLACES, UNKNOWN_MIC
 
 # Snapshot fields whose values carry a price and therefore scale with the
@@ -60,7 +60,9 @@ class _Declared(NamedTuple):
 
 # What each publisher's feed declares, ONE source of truth: the cache header
 # builder, every boundary and the snapshot stamp resolve it through
-# ``series_lineage`` / ``snapshot_tier``, so no layer re-mirrors these.
+# ``series_lineage`` / ``snapshot_tier``, so no layer re-mirrors these. A bar
+# series that states its own lineage (a protocol header) knows it better than
+# this table; the table labels only what a series leaves unsaid.
 _DECLARED: dict[str, _Declared] = {
     "langalpha-data": _Declared(PriceTreatment.SPLIT_ADJUSTED, Tier.REALTIME, Tier.REALTIME),
     "fmp": _Declared(PriceTreatment.SPLIT_ADJUSTED, Tier.REALTIME, Tier.REALTIME),
@@ -195,17 +197,63 @@ def publisher_lineage(
     return treatment, tier
 
 
+class StatedLineage(NamedTuple):
+    """What a series' own header says it is; None where it says nothing."""
+
+    treatment: PriceTreatment | None = None
+    tier: Tier | None = None
+    feed_scope: FeedScope | None = None
+
+    def filled_from(self, rest: StatedLineage | None) -> StatedLineage:
+        """This statement, with what it leaves unsaid taken from *rest*."""
+        if rest is None:
+            return self
+        return StatedLineage(*(said or other for said, other in zip(self, rest)))
+
+
+def _member(enum: type, field: str, value: Any) -> Any:
+    if value is None:
+        return None
+    try:
+        return enum(value)
+    except ValueError:
+        raise ValueError(f"series header states an unknown {field}: {value!r}") from None
+
+
+def stated_lineage(header: Mapping[str, Any] | None) -> StatedLineage | None:
+    """The lineage *header* (a protocol series header) states; None when it
+    states none. An absent or null field is unsaid; a value the protocol does
+    not know raises, since filling it from a table could read a series as
+    fresher or differently adjusted than it says it is."""
+    if not isinstance(header, Mapping):
+        return None
+    stated = StatedLineage(
+        _member(PriceTreatment, "price_treatment", header.get("price_treatment")),
+        _member(Tier, "tier", header.get("tier")),
+        _member(FeedScope, "feed_scope", header.get("feed_scope")),
+    )
+    return stated if any(stated) else None
+
+
 def series_lineage(
-    publisher: str | None, ref: InstrumentRef | None
+    publisher: str | None,
+    ref: InstrumentRef | None,
+    stated: StatedLineage | None = None,
 ) -> tuple[PriceTreatment, Tier]:
     """(price_treatment, tier) of *publisher*'s series for *ref*.
 
-    Lineage is per series, not per publisher. None (an unresolvable symbol)
-    keeps the publisher-wide declaration.
+    Lineage is per series, not per publisher: what the series *stated* about
+    itself wins, and the publisher's declaration fills only what it left
+    unsaid. None (an unresolvable symbol) keeps the publisher-wide declaration.
     """
     if ref is None:
-        return publisher_lineage(publisher)
-    return publisher_lineage(publisher, ref.asset_class, declared_venue(ref))
+        treatment, tier = publisher_lineage(publisher)
+    else:
+        treatment, tier = publisher_lineage(publisher, ref.asset_class, declared_venue(ref))
+    if stated is not None:
+        filled = stated.filled_from(StatedLineage(treatment, tier))
+        treatment, tier = filled.treatment, filled.tier
+    return treatment, tier
 
 
 # Widths of the intraday intervals, by their legacy spelling and yfinance's
@@ -282,12 +330,13 @@ def bar_in_progress(
     session it covers ends, after-hours included, since a US daily aggregate
     keeps taking after-hours prints until 20:00 ET. An index, or a
     *regular_only* series, settles at the regular close. A delayed *tier* reaches
-    each of those moments its delay late. No vendor marks this, so it comes
+    each of those moments its delay late; an end-of-day *tier* holds only
+    sessions that have ended, so none of its bars forms. No vendor marks this, so it comes
     from the venue calendar; a runtime without ``exchange_calendars`` takes
     the venue's fixed weekday close instead. At an unknown venue a bar is
     forming while its period reaches the venue's today.
     """
-    if not label or ref is None:
+    if not label or ref is None or tier is Tier.EOD:
         return False
     now = (now or datetime.now(timezone.utc)) - timedelta(seconds=_TIER_LAG_S.get(tier, 0))
     tz = ZoneInfo(ref.tz)
@@ -325,13 +374,17 @@ def bar_in_progress(
 
 
 def series_in_progress(
-    publisher: str | None, ref: InstrumentRef | None, label: str | None, interval: str
+    publisher: str | None,
+    ref: InstrumentRef | None,
+    label: str | None,
+    interval: str,
+    stated: StatedLineage | None = None,
 ) -> bool:
     """:func:`bar_in_progress` for *publisher*'s series of *ref*: late by its
     tier's delay, and ending at the regular close where its bars do."""
     return bar_in_progress(
         label, ref, interval,
-        tier=series_lineage(publisher, ref)[1], regular_only=bars_regular_only(publisher),
+        tier=series_lineage(publisher, ref, stated)[1], regular_only=bars_regular_only(publisher),
     )
 
 
@@ -349,12 +402,14 @@ def series_labels(
     ref: InstrumentRef | None,
     interval: str,
     newest: str | None,
+    stated: StatedLineage | None = None,
 ) -> dict[str, str]:
-    """Envelope keys for a bar series: the price treatment *publisher* declares
-    for *ref*, ``in_progress`` naming the newest bar while it still forms, and
-    ``volume_note`` where the volume is known to be unreliable."""
-    labels = {"price_treatment": series_lineage(publisher, ref)[0].value}
-    if series_in_progress(publisher, ref, newest, interval):
+    """Envelope keys for a bar series: its price treatment (as the series
+    *stated* it, else as *publisher* declares it for *ref*), ``in_progress``
+    naming the newest bar while it still forms, and ``volume_note`` where the
+    volume is known to be unreliable."""
+    labels = {"price_treatment": series_lineage(publisher, ref, stated)[0].value}
+    if series_in_progress(publisher, ref, newest, interval, stated):
         labels["in_progress"] = newest
     if (
         publisher == "fmp"
