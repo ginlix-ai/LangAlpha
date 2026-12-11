@@ -14,6 +14,7 @@ from typing import Any, AsyncIterator, Dict, Optional
 
 from psycopg.rows import dict_row
 
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 from src.server.database.sql_fences import advisory_key
 from src.config.encryption import get_encryption_key as _get_encryption_key
@@ -92,9 +93,9 @@ async def upsert_api_key(
     async with get_db_connection(conn) as conn:
         async with conn.cursor() as cur:
             await cur.execute(
-                """
+                f"""
                 INSERT INTO user_api_keys (user_id, provider, api_key, base_url, created_at, updated_at)
-                VALUES (%s, %s, pgp_sym_encrypt(%s, %s), %s, NOW(), NOW())
+                VALUES (%s, %s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), %s, NOW(), NOW())
                 ON CONFLICT (user_id, provider) DO UPDATE
                 SET api_key = EXCLUDED.api_key,
                     base_url = EXCLUDED.base_url,

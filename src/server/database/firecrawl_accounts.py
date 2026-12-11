@@ -7,6 +7,7 @@ only the egress relay ever reads it back.
 from psycopg.rows import dict_row
 
 from src.config.encryption import get_encryption_key
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 
 
@@ -37,10 +38,10 @@ async def save_account(
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 INSERT INTO user_firecrawl_accounts
                     (user_id, api_key, contact_email, gateway_status)
-                VALUES (%s, pgp_sym_encrypt(%s, %s), %s, %s)
+                VALUES (%s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), %s, %s)
                 ON CONFLICT (user_id) DO NOTHING
                 """,
                 (user_id, api_key, enc_key, contact_email, gateway_status),
@@ -65,9 +66,9 @@ async def replace_account_key(user_id: str, *, rejected: str, api_key: str) -> s
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 UPDATE user_firecrawl_accounts
-                SET api_key = pgp_sym_encrypt(%s, %s), updated_at = NOW()
+                SET api_key = pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), updated_at = NOW()
                 WHERE user_id = %s AND pgp_sym_decrypt(api_key, %s) = %s
                 """,
                 (api_key, enc_key, user_id, enc_key, rejected),

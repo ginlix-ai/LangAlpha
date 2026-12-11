@@ -18,6 +18,7 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from src.config.encryption import get_encryption_key
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 from src.server.database.sql_fences import advisory_key
 
@@ -67,7 +68,7 @@ async def store_pending(
                     (advisory_key("mcp_oauth_pending", user_id),),
                 )
                 await cur.execute(
-                    """
+                    f"""
                     WITH evicted AS (
                         DELETE FROM mcp_oauth_pending
                         WHERE user_id = %(user_id)s
@@ -82,7 +83,7 @@ async def store_pending(
                         (state_sha256, user_id, kind, server_name, payload,
                          expires_at)
                     VALUES (%(state)s, %(user_id)s, %(kind)s, %(server_name)s,
-                            pgp_sym_encrypt(%(payload)s, %(key)s),
+                            pgp_sym_encrypt(%(payload)s, %(key)s, '{PGP_SYM_OPTIONS}'),
                             NOW() + make_interval(secs => %(ttl)s))
                     """,
                     {

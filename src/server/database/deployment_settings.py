@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from psycopg.errors import ExternalRoutineInvocationException
 
 from src.config.encryption import encryption_configured, get_encryption_key
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
@@ -71,9 +72,9 @@ async def write_deployment_settings(values: Mapping[str, str | None]) -> None:
                         )
                         continue
                     await cur.execute(
-                        """
+                        f"""
                         INSERT INTO deployment_settings (name, value, updated_at)
-                        VALUES (%s, pgp_sym_encrypt(%s, %s), NOW())
+                        VALUES (%s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), NOW())
                         ON CONFLICT (name) DO UPDATE
                         SET value = EXCLUDED.value, updated_at = NOW()
                         """,
@@ -87,9 +88,9 @@ async def add_deployment_setting(name: str, value: str) -> None:
     async with get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
-                """
+                f"""
                 INSERT INTO deployment_settings (name, value)
-                VALUES (%s, pgp_sym_encrypt(%s, %s))
+                VALUES (%s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'))
                 ON CONFLICT (name) DO NOTHING
                 """,
                 (name, value, get_encryption_key()),

@@ -15,6 +15,7 @@ from src.config.encryption import (
     encryption_configured,
     get_encryption_key as _get_encryption_key,
 )
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 from src.server.database.user_lock import lock_user_writes
 
@@ -294,10 +295,10 @@ async def create_user_secret(
                     raise SecretLimitReached(row["cnt"], 1)
 
                 await cur.execute(
-                    """
+                    f"""
                     INSERT INTO user_vault_secrets
                         (user_id, name, value, description, created_at, updated_at)
-                    VALUES (%s, %s, pgp_sym_encrypt(%s, %s), %s, NOW(), NOW())
+                    VALUES (%s, %s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), %s, NOW(), NOW())
                     ON CONFLICT (user_id, name) DO NOTHING
                     RETURNING user_vault_secret_id
                     """,
@@ -353,10 +354,10 @@ async def put_user_secrets(
                 check_room(held, secrets)
                 for name, value in secrets.items():
                     await cur.execute(
-                        """
+                        f"""
                         INSERT INTO user_vault_secrets
                             (user_id, name, value, description, created_at, updated_at)
-                        VALUES (%s, %s, pgp_sym_encrypt(%s, %s), %s, NOW(), NOW())
+                        VALUES (%s, %s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), %s, NOW(), NOW())
                         ON CONFLICT (user_id, name) DO UPDATE SET
                             value = EXCLUDED.value,
                             description = CASE
@@ -393,7 +394,7 @@ async def update_user_secret(
             parts: list[str] = []
             params: list[Any] = []
             if value is not None:
-                parts.append("value = pgp_sym_encrypt(%s, %s)")
+                parts.append(f"value = pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}')")
                 params.extend([value, enc_key])
             if description is not None:
                 parts.append("description = %s")
