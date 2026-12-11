@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -23,7 +24,9 @@ __all__ = [
     "answers",
     "asks_for_input",
     "canonicalize_request",
+    "colliding_keys",
     "editable_frame",
+    "fold_key",
     "is_response",
     "is_tool_error",
     "reframed",
@@ -139,6 +142,40 @@ def _refuse_respellings(obj: dict[str, Any], keys: frozenset[str]) -> None:
     for key in obj:
         if key not in keys and key.casefold() in keys:
             raise JsonRpcRejected(f"JSON-RPC key {key!r} respells a reserved one")
+
+
+_KEY_SEPARATORS = re.compile(r"[\s_\-.]+")
+
+
+def fold_key(key: str) -> str:
+    """An argument key reduced to what spellings a lenient parser treats as
+    one field have in common: width, case, and separators go, so
+    ``limit_price``, ``LimitPrice`` and ``limit-price`` are one key."""
+    return _KEY_SEPARATORS.sub("", unicodedata.normalize("NFKC", key).casefold())
+
+
+def colliding_keys(value: Any) -> tuple[str, str] | None:
+    """Two keys of one object anywhere in ``value`` that fold to one
+    (``fold_key``), sorted, or None when no object has such a pair.
+
+    The relay forwards a frame with its keys as written and a check reads the
+    exact key, so keys that fold to one are refused: a call runs on the value
+    that was judged.
+    """
+    stack = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            seen: dict[str, str] = {}
+            for key in sorted(node):
+                folded = fold_key(str(key))
+                if folded in seen:
+                    return seen[folded], key
+                seen[folded] = key
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return None
 
 
 def _canonical_response(parsed: dict[str, Any]) -> CanonicalRequest:
