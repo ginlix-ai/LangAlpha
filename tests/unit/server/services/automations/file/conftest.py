@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from dataclasses import replace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
@@ -11,16 +12,21 @@ import pytest
 
 from src.server.agent_files import db_json_route
 from src.server.agent_files.automations import AutomationsBackend
-from src.server.services.automations import file, lifecycle
+from src.server.database.turn_targets import Place
+from src.server.dependencies import cli_approval
+from src.server.services.automations import file, held, lifecycle
 from src.server.services.llm.user_models import ModelSource
 from tests.unit.server.services.automations._fake_db import FakeAutomationsDb
 from tests.unit.server.services.automations.file._support import (
     CALL,
+    COMPUTER,
     CREATED,
     CREATED_NEXT,
+    ELSEWHERE,
     FOREIGN_WORKSPACE,
     HOME,
     NEXT_RUN,
+    OTHER_COMPUTER,
     PINNED,
     STRANGER,
     THREAD,
@@ -40,7 +46,10 @@ def db(monkeypatch) -> FakeAutomationsDb:
     async def connection():
         yield db.conn
 
-    workspaces = {WORKSPACE: USER, FOREIGN_WORKSPACE: STRANGER, HOME: USER}
+    workspaces = {WORKSPACE: USER, FOREIGN_WORKSPACE: STRANGER, HOME: USER, ELSEWHERE: USER}
+    # The computer each of the user's workspaces runs on, which decides what
+    # ``la`` would hold for the user's OK (``held.automation_held``).
+    db.computers = {WORKSPACE: COMPUTER, HOME: COMPUTER, ELSEWHERE: OTHER_COMPUTER}
     # Each thread's owner and the workspace it is in: this conversation is in
     # the workspace the agent writes from, and the pinned one in Home, where
     # the fixtures' rows run.
@@ -89,6 +98,15 @@ def db(monkeypatch) -> FakeAutomationsDb:
     monkeypatch.setattr(lifecycle, "get_workspace", get_workspace)
     monkeypatch.setattr("src.server.database.conversation.get_thread_owner_id", get_thread_owner_id)
     monkeypatch.setattr("src.server.database.conversation.get_thread_auth_meta", get_thread_auth_meta)
+    async def turn_place(user_id: str, *, workspace_id: str | None = None) -> Place | None:
+        key = str(workspace_id).lower() if workspace_id else None
+        if user_id != USER or key not in db.computers:
+            return None
+        return Place(key, None, db.computers[key], None, key == HOME)
+
+    monkeypatch.setattr(cli_approval, "_turn_place", turn_place)
+    monkeypatch.setattr(held, "get_automation", db.get_automation)
+    monkeypatch.setattr(held, "get_thread_auth_meta", get_thread_auth_meta)
     monkeypatch.setattr(lifecycle, "AutomationScheduler", scheduler)
     monkeypatch.setattr(lifecycle, "settings", MagicMock(AUTOMATION_WEBHOOK_URL="https://hooks.example.com/x"))
     monkeypatch.setattr(lifecycle, "user_models", models)
@@ -101,3 +119,9 @@ def db(monkeypatch) -> FakeAutomationsDb:
 @pytest.fixture
 def backend(db) -> AutomationsBackend:
     return _backend(CALL)
+
+
+@pytest.fixture
+def mount(db) -> AutomationsBackend:
+    """The route as the file mount builds it: the computer is the token's."""
+    return _backend(replace(CALL, computer_id=COMPUTER))

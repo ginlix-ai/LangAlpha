@@ -160,7 +160,7 @@ class TestUpdate:
         [(path, message)] = error.problems
         assert path == "status"
         assert message.startswith("can't go from \"disabled\" to \"paused\":")
-        assert '"active" to resume a paused or disabled one, or "deleted" to delete it' in message
+        assert '"active" to resume a paused or disabled one; `la automations delete` deletes one' in message
 
     @pytest.mark.asyncio
     async def test_the_trigger_type_is_fixed(self, db, backend):
