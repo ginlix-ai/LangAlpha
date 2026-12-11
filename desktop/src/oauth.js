@@ -6,7 +6,7 @@ const { ipcMain, shell } = require('electron')
 const origins = require('./origins')
 const { navigate } = require('./navigate')
 const { forDisplay } = require('./redact')
-const { senderWindow } = require('./sender')
+const { oursSenderWindow } = require('./sender')
 
 // ---------------------------------------------------------------------------
 // System-browser OAuth (RFC 8252), intercepted in the shell.
@@ -723,10 +723,13 @@ function registerIpc() {
   // URL rather than anything secret. Our own sign-in stays intercepted and
   // unreachable from here; this is for a connector whose authorization server
   // refuses a hosted callback, where the page has to name the loopback URI when
-  // it asks its backend to mint the flow. `beginMcp` re-checks the asking
-  // window itself, so a message from anywhere unexpected is refused there.
+  // it asks its backend to mint the flow. Only the main frame of one of our
+  // pages is answered, judged by the origin that frame runs as and not only by
+  // the window's URL: a document served with a sandboxing CSP keeps our URL but
+  // runs as no origin, and a file the agent wrote can be served that way.
+  // `beginMcp` re-checks the asking window itself too.
   ipcMain.handle('shell:mcp-oauth-begin', (event, returnUrl) => {
-    const win = senderWindow(event)
+    const win = oursSenderWindow(event)
     return win ? beginMcp(returnUrl, win) : null
   })
 
@@ -734,7 +737,7 @@ function registerIpc() {
   // backend has minted it, and until the shell has been told it, the armed flow
   // accepts no callback. `bindMcp` re-checks the window and the flow id.
   ipcMain.handle('shell:mcp-oauth-bind', (event, flowId, state) => {
-    const win = senderWindow(event)
+    const win = oursSenderWindow(event)
     return win ? bindMcp(win, flowId, state) : false
   })
 
@@ -743,7 +746,7 @@ function registerIpc() {
   // Named by flow id, so a start that failed cannot stand down a later connect
   // that is still running.
   ipcMain.handle('shell:mcp-oauth-cancel', (event, flowId) => {
-    const win = senderWindow(event)
+    const win = oursSenderWindow(event)
     return win ? cancelMcp(win, flowId) : false
   })
 }

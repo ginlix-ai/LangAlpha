@@ -1066,6 +1066,39 @@ describe('an MCP connector whose provider allows only a loopback callback', () =
     assert.equal(await oauth.beginMcp(RETURN, windowStub([], 'https://evil.example.com/page')), null)
   })
 
+  // A document at our address served with a sandboxing CSP runs as no origin,
+  // and a file the agent wrote can be served that way: the window's URL alone
+  // would vouch for it. Asked over the bridge, as the page asks.
+  test('over the bridge, only the main frame of one of our pages is answered', async () => {
+    const { ipcHandlers, from } = require('./helpers')
+    oauth.registerIpc()
+    const begin = ipcHandlers.get('shell:mcp-oauth-begin')
+    const bind = ipcHandlers.get('shell:mcp-oauth-bind')
+    const cancel = ipcHandlers.get('shell:mcp-oauth-cancel')
+
+    const app = new electronStub.BrowserWindow()
+    const flow = await begin(from(app, PLUGINS), RETURN)
+    assert.ok(flow && flow.redirectUri, 'the app itself was refused')
+    const account = new electronStub.BrowserWindow()
+    const fromConsole = await begin(from(account, 'https://platform.example.com/integrations'), RETURN)
+    assert.ok(fromConsole, 'the console was refused')
+    oauth.cancelMcp(account, fromConsole.flowId)
+
+    const sandboxed = new electronStub.BrowserWindow()
+    const opaque = from(sandboxed, 'https://app.example.com/api/v1/files/report.html', 'null')
+    assert.equal(await begin(opaque, RETURN), null)
+    const framed = from(app, PLUGINS)
+    assert.equal(await begin({ ...framed, senderFrame: { origin: 'https://app.example.com' } }, RETURN), null, 'a frame that is not the main one')
+    // Nor can it reach a flow its own window armed while it showed the app.
+    const armedThere = await begin(from(sandboxed, PLUGINS), RETURN)
+    from(sandboxed, 'https://app.example.com/api/v1/files/report.html', 'null')
+    assert.equal(await bind(opaque, armedThere.flowId, 'its-state'), false)
+    assert.equal(await cancel(opaque, armedThere.flowId), false)
+    assert.equal(await bind(from(app, PLUGINS), flow.flowId, 'real-state'), true)
+    oauth.cancelMcp(app, flow.flowId)
+    oauth.cancelMcp(sandboxed, armedThere.flowId)
+  })
+
   // One slot, two flows. A code for one is redeemable only by the party that
   // holds the other end of that flow, so handing it to whatever happens to be
   // waiting could not work and would consume the slot on the way.
@@ -1647,6 +1680,23 @@ describe('packaging a saas build', () => {
       assert.equal(fs.existsSync(written), before, 'and wrote nothing')
     })
   }
+
+  // What an unsigned Windows build and an AppImage hold an update to, so never
+  // cleartext past this machine (scripts/feed-url.mjs).
+  test('a cleartext update feed is refused at package time', () => {
+    const before = fs.existsSync(written)
+    const run = spawnSync(process.execPath, [script], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        DESKTOP_EDITION: 'oss',
+        DESKTOP_UPDATE_FEED: 'http://updates.example.com/desktop',
+      },
+    })
+    assert.equal(run.status, 1)
+    assert.match(run.stderr, /must be an https:\/\/ feed/)
+    assert.equal(fs.existsSync(written), before, 'and wrote nothing')
+  })
 
   test('an origin carrying credentials is refused at package time', () => {
     const before = fs.existsSync(written)

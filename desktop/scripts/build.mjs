@@ -20,6 +20,7 @@ import { createRequire } from 'node:module'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { feedProblem } from './feed-url.mjs'
 import { helperExtraFiles, helperProblem } from './helper-bundle.mjs'
 import { HELPER_BINARY, launchAgentPlist } from './launch-agent.mjs'
 import { notarize, notarizeAuth as findNotarizeAuth, staple } from './notarize.mjs'
@@ -72,10 +73,9 @@ const replace = (marker, replacement, what) => {
 }
 
 if (feed) {
-  try {
-    new URL(feed)
-  } catch {
-    console.error(`[build] DESKTOP_UPDATE_FEED='${feed}' is not a valid URL`)
+  const problem = feedProblem(feed)
+  if (problem) {
+    console.error(`[build] DESKTOP_UPDATE_FEED='${feed}' ${problem}`)
     process.exit(1)
   }
   // A function replacement, and quoted: `$&`, `` $` `` and `$'` in a URL are

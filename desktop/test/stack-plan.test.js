@@ -109,7 +109,34 @@ describe('what the plan decides', () => {
     const required = plan.parseDbUrl('postgresql://u:p@db.example.com:5433/app?sslmode=require')
     assert.equal(plan.backendEnv({ ...args, db: required }).DB_SSLMODE, 'require')
     assert.equal(plan.parseDbUrl('postgres://u:p@db.example.com/app').sslmode, 'prefer')
-    assert.throws(() => plan.parseDbUrl('postgres://u:p@db.example.com/app?sslmode=verify-full&sslrootcert=/ca.pem'), /sslrootcert.*only sslmode/)
+    assert.throws(() => plan.parseDbUrl('postgres://u:p@db.example.com/app?application_name=x'), /application_name.*only sslmode and sslrootcert/)
+    const ca = plan.parseDbUrl('postgres://u:p@db.example.com/app?sslmode=verify-full&sslrootcert=/etc/ca.pem')
+    assert.equal(ca.sslrootcert, '/etc/ca.pem')
+    assert.equal(plan.backendEnv({ ...args, db: ca }).DB_SSLROOTCERT, '/etc/ca.pem')
+    assert.equal(plan.backendEnv({ ...args, db: required }).DB_SSLROOTCERT, undefined)
+    // With no sslmode named, a root certificate means verify-full, as the backend reads it.
+    assert.equal(plan.parseDbUrl('postgres://u:p@db.example.com/app?sslrootcert=/etc/ca.pem').sslmode, 'verify-full')
+    assert.equal(plan.parseDbUrl('postgres://u:p@db.example.com/app?sslmode=require&sslrootcert=/etc/ca.pem').sslmode, 'require')
+    assert.equal(plan.parseDbUrl('postgres://u:p@db.example.com/app?sslrootcert=C:%5Ccerts%5Cca.pem').sslrootcert, 'C:\\certs\\ca.pem')
+    assert.equal(plan.parseDbUrl('postgres://u:p@db.example.com/app?sslrootcert=C:/certs/ca.pem').sslrootcert, 'C:/certs/ca.pem')
+    // Percent-decoded once, and a `+` stays a plus.
+    assert.equal(plan.parseDbUrl('postgres://u:p@db.example.com/app?sslrootcert=%2Fetc%2Fmy%20certs%2Fa+b.pem').sslrootcert, '/etc/my certs/a+b.pem')
+    assert.throws(() => plan.parseDbUrl('postgres://u:p@db.example.com/app?sslrootcert=%252Fca.pem'), /neither an absolute path/)
+    // A `?` after the one that starts the query is part of the path, written as it is or escaped.
+    assert.equal(plan.parseDbUrl('postgres://u:p@db.example.com/app?sslrootcert=/etc/ca?.pem').sslrootcert, '/etc/ca?.pem')
+    assert.equal(plan.parseDbUrl('postgres://u:p@db.example.com/app?sslrootcert=/etc/ca%3F.pem').sslrootcert, '/etc/ca?.pem')
+    // A percent-encoded name is the same parameter, as libpq and the validation above read it.
+    const encoded = plan.parseDbUrl('postgres://u:p@db.example.com/app?%73slrootcert=system')
+    assert.equal(encoded.sslrootcert, 'system')
+    assert.equal(encoded.sslmode, 'verify-full')
+    // `system` is the operating system's store and takes verify-full and nothing weaker.
+    assert.equal(plan.parseDbUrl('postgres://u:p@db.example.com/app?sslmode=verify-full&sslrootcert=system').sslrootcert, 'system')
+    assert.equal(plan.parseDbUrl('postgres://u:p@db.example.com/app?sslrootcert=system').sslmode, 'verify-full')
+    assert.throws(() => plan.parseDbUrl('postgres://u:p@db.example.com/app?sslmode=require&sslrootcert=system'), /system.*verify-full/)
+    assert.throws(() => plan.parseDbUrl('postgres://u:p@db.example.com/app?sslmode=verify-ca&sslrootcert=system'), /system.*verify-full/)
+    assert.throws(() => plan.parseDbUrl('postgres://u:p@db.example.com/app?sslrootcert=ca.pem'), /neither an absolute path nor "system"/)
+    assert.throws(() => plan.parseDbUrl('postgres://u:p@db.example.com/app?sslrootcert=../ca.pem'), /neither an absolute path/)
+    assert.throws(() => plan.parseDbUrl('postgres://u:p@db.example.com/app?sslrootcert=/a.pem&sslrootcert=/b.pem'), /more than once/)
     assert.equal(plan.backendEnv({ ...args, db: { host: 'h', port: 1, user: 'u', password: 'p', name: 'n' } }).DB_SSLMODE, 'disable')
   })
 
