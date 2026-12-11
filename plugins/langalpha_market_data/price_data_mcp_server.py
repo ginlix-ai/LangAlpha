@@ -47,6 +47,7 @@ from data_client.langalpha_data import (
 )
 from data_client.market_data_provider import symbol_market
 from data_client.normalize import (
+    StatedLineage,
     listing_currency,
     minor_unit_places,
     normalize_bars,
@@ -204,10 +205,19 @@ def _display_rows(
     return normalized
 
 
-def _series_labels(env: dict, ref: Optional[InstrumentRef], interval: str) -> dict:
-    """:func:`series_labels` for an ascending envelope."""
+def _series_labels(
+    env: dict, ref: Optional[InstrumentRef], interval: str,
+    stated: Optional[StatedLineage] = None,
+) -> dict:
+    """:func:`series_labels` for an ascending envelope, by what its series
+    *stated* else by what its source declares."""
     newest = env["data"][-1]["date"] if env["data"] else None
-    return series_labels(env["source"], ref, interval, newest)
+    return series_labels(env["source"], ref, interval, newest, stated)
+
+
+def _labelled(env: dict, ref: Optional[InstrumentRef], stated: Optional[StatedLineage] = None) -> dict:
+    """*env* with its series labels."""
+    return {**env, **_series_labels(env, ref, env["interval"], stated)}
 
 
 _names = NameDirectory(_langalpha_data.get_instruments_v2, deadline=2.0)
@@ -244,10 +254,8 @@ async def _fetch_stock_series(
         _names.display_names(resolved[1]),
         _fetch_stock_bars(resolved, interval, start_date, end_date, names),
     )
-    if ok is not None:
-        ok.update(_series_labels(ok, resolved[4], ok["interval"]))
-        if name:
-            ok["name"] = name
+    if ok is not None and name:
+        ok["name"] = name
     return ok, err
 
 
@@ -305,7 +313,7 @@ async def _fetch_stock_bars(
         logger.warning("LangAlpha Data CN daily failed for %s", display, exc_info=True)
     else:
         if fetched.bars:
-            return {
+            return _labelled({
                 "data": _display_rows(fetched.bars, legacy, intraday=False),
                 "source": "tushare",
                 "symbol": display,
@@ -315,7 +323,7 @@ async def _fetch_stock_bars(
                 # The series' coverage flag marks sessions missing inside the
                 # window (a refetch that failed), not a cap cutting either end.
                 "incomplete": fetched.truncated,
-            }, None
+            }, ref, fetched.lineage), None
         return await _fetch_chain_bars(resolved, canonical, start_date, end_date, names)
     # A failed tushare read is not a miss: the chain's rows name it, and with
     # none the read is an error.
@@ -390,7 +398,7 @@ async def _fetch_chain_bars(
         miss = None, err
     elif langalpha_data_result is not None:
         # Already-normalized display rows, descending → flip to ascending.
-        tier = {
+        tier = _labelled({
             "data": list(reversed(langalpha_data_result.bars)),
             "source": "langalpha-data",
             "symbol": display,
@@ -398,7 +406,7 @@ async def _fetch_chain_bars(
             "currency": currency,
             "timezone": timezone,
             "truncated": langalpha_data_result.truncated,
-        }
+        }, ref)
         if populated(langalpha_data_result.bars):
             return tier, None
         # No bars is a miss too: Massive answers a range older than its history
@@ -446,7 +454,7 @@ async def _fetch_chain_bars(
     data = _display_rows(rows or [], legacy, intraday=intraday, places=places)
     if miss and not data:
         return miss
-    return {
+    return _labelled({
         "data": data,
         "source": "fmp",
         "symbol": display,
@@ -454,7 +462,7 @@ async def _fetch_chain_bars(
         "currency": currency,
         "timezone": timezone,
         "truncated": truncated,
-    }, None
+    }, ref), None
 
 
 # ---------------------------------------------------------------------------
@@ -656,7 +664,7 @@ async def get_asset_data(
         "truncated": truncated,
         "asset_type": at,
     }
-    return make_response(**env, **_series_labels(env, ref, canonical))
+    return make_response(**_labelled(env, ref))
 
 
 _OUT_GET_SHORT_DATA = output_model(

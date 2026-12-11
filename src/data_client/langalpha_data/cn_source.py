@@ -1,9 +1,10 @@
 """CN A-share market data served by LangAlpha Data's protocol (v2) routes.
 
 The upstream vendor is still Tushare, so this source sits in the chain under
-the ``tushare`` name and every lineage, tier and envelope rule keyed on that
-publisher keeps holding: prices are qfq (dividend-adjusted), quotes are the
-realtime print.
+the ``tushare`` name and serves only series published under it. A series
+states its own treatment and tier in its header, and what it states labels it;
+what a header leaves unsaid takes the ``tushare`` declaration (qfq,
+dividend-adjusted). Quotes are the realtime print.
 
 A series LangAlpha Data does not have (an index's minutes, intraday older than
 its history) returns empty, so the chain falls through exactly as before; an
@@ -20,7 +21,7 @@ from market_protocol import InstrumentRef, OhlcvBar, market_home, market_of, to_
 from market_protocol.intervals import schema_for_legacy
 
 from src.data_client.base import FetchResult, IntervalNotSupported
-from src.data_client.normalize import series_lineage
+from src.data_client.normalize import stated_lineage
 
 from .v2_routes import LangAlphaDataV2Routes
 
@@ -51,20 +52,17 @@ def _cn_ref(symbol: str) -> InstrumentRef | None:
     return ref if market_of(ref) == "cn" else None
 
 
-def _check_lineage(header: dict[str, Any], ref: InstrumentRef) -> None:
-    """Refuse a series whose header declares another publisher or price treatment.
+def _check_publisher(header: dict[str, Any], ref: InstrumentRef) -> None:
+    """Refuse a series another publisher published, so the chain falls back.
 
-    Every cache and envelope reads a series' lineage from the name it was
-    published under, so a raw series served under ``tushare`` would be cached
-    as qfq. A header without the fields keeps that declaration.
+    It would be cached, pinned and credited as ``tushare``'s, and what it
+    leaves unsaid filled from ``tushare``'s declaration. A header naming no
+    publisher is ``tushare``'s.
     """
     publisher = header.get("publisher")
-    treatment = header.get("price_treatment")
-    declared = series_lineage(_PUBLISHER, ref)[0]
-    if (publisher and publisher != _PUBLISHER) or (treatment and treatment != declared):
+    if publisher and publisher != _PUBLISHER:
         raise ValueError(
-            f"LangAlpha Data served {ref.instrument_key} as {publisher}/{treatment}, "
-            f"not {_PUBLISHER}/{declared.value}"
+            f"LangAlpha Data served {ref.instrument_key} as {publisher}'s, not {_PUBLISHER}'s"
         )
 
 
@@ -111,7 +109,8 @@ class LangAlphaDataCnSource:
         if not wire:
             return FetchResult(bars=[])
         header = wire.get("header") or {}
-        _check_lineage(header, ref)
+        _check_publisher(header, ref)
+        lineage = stated_lineage(header)
         # A record the protocol refuses (a missing or null price) fails the whole
         # series, so the chain falls back instead of caching a bar every reader
         # of it would refuse.
@@ -134,7 +133,9 @@ class LangAlphaDataCnSource:
         # missing from the minute archive) is cached for a shorter time and
         # refilled whole rather than from its last bar.
         coverage = header.get("coverage") or {}
-        return FetchResult(bars=rows, truncated=bool(coverage.get("truncated")))
+        return FetchResult(
+            bars=rows, truncated=bool(coverage.get("truncated")), lineage=lineage,
+        )
 
     async def get_daily(
         self,

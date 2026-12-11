@@ -72,6 +72,22 @@ class TestCnDailyBranch:
         daily.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_cn_daily_is_labelled_as_its_series_states(self):
+        # Served under tushare's name, an unadjusted series reads unadjusted;
+        # one stating nothing keeps tushare's qfq declaration.
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+        from src.data_client.normalize import stated_lineage
+
+        stated = stated_lineage({"price_treatment": "raw", "tier": "eod", "feed_scope": "venue"})
+        for lineage, treatment in ((stated, "raw"), (None, "dividend_adjusted")):
+            fetched = FetchResult(bars=_CN_BARS, lineage=lineage)
+            with patch.object(mod._cn, "get_daily", return_value=fetched):
+                result = await mod.get_stock_data("600519.SS", interval="1day")
+            assert_ok_envelope(result, source="tushare", count=2)
+            assert result["price_treatment"] == treatment
+            assert "_stated" not in result
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("gap", [True, False])
     async def test_sessions_missing_inside_the_window_say_incomplete_not_truncated(self, gap):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
