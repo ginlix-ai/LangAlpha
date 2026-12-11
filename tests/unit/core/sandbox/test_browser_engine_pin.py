@@ -3,6 +3,7 @@ it started on until it closes, since a command on another would restart it."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -865,4 +866,45 @@ def test_the_person_s_use_of_the_page_starts_the_pause_again(toolset, browser, e
     assert machine.control("a", "take") is True
     assert machine.control("a", "release") is False
     assert _check("look").engine == v1
+    assert engine_steps == []
+
+
+def _xvfb_installed(monkeypatch) -> None:
+    """The person installed Xvfb while the browser ran headless, on a Linux
+    machine of their own."""
+    monkeypatch.setattr(window, "on_own_screen", lambda: True)
+
+
+def test_a_headless_browser_moves_onto_a_screen_xvfb_gave_once_quiet_with_its_page(
+    toolset, browser, engine_steps, monkeypatch
+):
+    v1 = toolset.install("0.41.1")
+    assert _check("act", "Agent/1").screen is False
+    browser["up"] = True
+    _xvfb_installed(monkeypatch)
+    # In use: the person's page and the agent's work stay as they are.
+    _quiet_for(gate.ENGINE_MOVE_AFTER_S - 30)
+    assert _check("look").screen is False
+    assert engine_steps == []
+    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    moved = _check("look")
+    assert (moved.screen, moved.user_agent, moved.engine) == (True, "Agent/1", v1)
+    assert engine_steps == [
+        (v1, gate._TABS),
+        (v1, ("close",)),
+        (v1, ("open", "https://example.com/report")),
+    ]
+
+
+def test_a_browser_on_a_screen_or_with_no_screen_to_take_stays_where_it_is(toolset, browser, engine_steps, monkeypatch):
+    toolset.install("0.41.1")
+    _check("act")
+    browser["up"] = True
+    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    # Still no Xvfb: the browser it would open is as headless as this one.
+    assert _check("look").screen is False
+    _xvfb_installed(monkeypatch)
+    launch.write(dataclasses.replace(launch.current(), screen=True))
+    _quiet_for(gate.ENGINE_MOVE_AFTER_S + 1)
+    assert _check("look").screen is True
     assert engine_steps == []

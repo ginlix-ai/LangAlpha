@@ -37,7 +37,7 @@ def state(tmp_path, monkeypatch):
 
 
 def test_a_browser_drawn_on_the_runtime_s_screen_can_be_watched_as_video(monkeypatch):
-    monkeypatch.setattr(video, "_encoder_installed", lambda: True)
+    monkeypatch.setattr(video, "encoder_installed", lambda: True)
     assert video.available(_ON_SCREEN) is True
 
 
@@ -52,19 +52,19 @@ def test_a_browser_drawn_on_the_runtime_s_screen_can_be_watched_as_video(monkeyp
     ids=["none", "no display"],
 )
 def test_a_browser_off_the_runtime_s_screen_cannot_be_watched_as_video(monkeypatch, launched):
-    monkeypatch.setattr(video, "_encoder_installed", lambda: True)
+    monkeypatch.setattr(video, "encoder_installed", lambda: True)
     assert video.available(launched) is False
 
 
 def test_no_video_without_the_encoder(monkeypatch):
-    monkeypatch.setattr(video, "_encoder_installed", lambda: False)
+    monkeypatch.setattr(video, "encoder_installed", lambda: False)
     assert video.available(_ON_SCREEN) is False
 
 
 @pytest.mark.parametrize("found", [lambda name: None, Mock(side_effect=ValueError), Mock(side_effect=ImportError)])
 def test_an_encoder_that_cannot_be_found_is_not_installed(monkeypatch, found):
     monkeypatch.setattr(video.importlib.util, "find_spec", found)
-    assert video._encoder_installed() is False
+    assert video.encoder_installed() is False
 
 
 # -- a viewer's input ------------------------------------------------------------

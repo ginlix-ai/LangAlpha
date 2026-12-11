@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import socket
 import struct
+import sys
 
 from . import screen
 
@@ -26,15 +27,24 @@ class XError(Exception):
 
 
 def _dial(display: str) -> socket.socket:
+    """The display's socket: on Linux first the abstract one every X server
+    there also listens on, as libxcb dials, since a server not run as root
+    makes no file where the folder for it is not its own to write."""
     number = display.lstrip(":").split(".", 1)[0]
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.settimeout(TIMEOUT_S)
-    try:
-        sock.connect(f"/tmp/.X11-unix/X{number}")
-    except OSError:
-        sock.close()
-        raise
-    return sock
+    path = f"/tmp/.X11-unix/X{number}"
+    addresses = ["\0" + path, path] if sys.platform.startswith("linux") else [path]
+    failed = OSError(f"no socket for {display}")
+    for address in addresses:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(TIMEOUT_S)
+        try:
+            sock.connect(address)
+        except OSError as e:
+            sock.close()
+            failed = e
+            continue
+        return sock
+    raise failed
 
 
 class XClient:

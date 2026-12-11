@@ -38,9 +38,10 @@ from .protocol import (
 
 #: How long the page goes unused, by the agent's commands and the person alike,
 #: before the next command moves the browser onto the engine a tool update
-#: installed since it started. A pause stands in for the end of a turn, which the
-#: machine does not see: long enough that a turn waiting on a subagent or a long
-#: command keeps its browser, well short of its idle close.
+#: installed since it started, or onto a screen Xvfb gave since. A pause stands
+#: in for the end of a turn, which the machine does not see: long enough that a
+#: turn waiting on a subagent or a long command keeps its browser, well short
+#: of its idle close.
 ENGINE_MOVE_AFTER_S = 300.0
 #: What the engine is given to close its browser, or to open the page again.
 _ENGINE_STEP_S = 20.0
@@ -280,9 +281,10 @@ class _Moved:
 
 
 def _move_engine(seen: Look, record: Launch | None, use: str, quiet_s: float) -> tuple[Look, _Moved]:
-    """Close a browser still on an engine a tool update has replaced, once its
-    page has gone a while unused, so this command opens it on the new
-    one with its user agent and page. Not while the person holds the page or
+    """Close a browser still on an engine a tool update has replaced, or
+    headless where a screen has since come (``_screen_since``), once its page
+    has gone a while unused, so this command opens it on the new engine or the
+    screen with its user agent and page. Not while the person holds the page or
     another command runs, nor for a command that closes or reopens it anyway,
     nor while memory is short: the browser this command opens would be
     refused, and the one closed for it lost with its page. Nor while the person
@@ -294,7 +296,7 @@ def _move_engine(seen: Look, record: Launch | None, use: str, quiet_s: float) ->
         record is None
         or record.closing
         or use in ("close", "closes", "reopen")
-        or not engine.stale(record, seen.host)
+        or not (engine.stale(record, seen.host) or _screen_since(record))
         or quiet_s < ENGINE_MOVE_AFTER_S
         or hold.held()
         or hold.unseen()
@@ -323,6 +325,13 @@ def _move_engine(seen: Look, record: Launch | None, use: str, quiet_s: float) ->
         seen = seen.shut(record, timeout=_ENGINE_STEP_S)
     closed = tuple(url for url in tabs[1] if url not in _BLANK_PAGES)
     return seen, _Moved(record.user_agent, address, closed)
+
+
+def _screen_since(record: Launch) -> bool:
+    """Whether *record*'s browser runs headless where one starting now would
+    run on a screen of its own: Xvfb installed on a person's own machine while
+    it was open (``window.missing_xvfb``)."""
+    return not (record.screen or record.window or record.attach) and window.on_own_screen()
 
 
 def _tabs(record: Launch, h: Host) -> tuple[str, list[str]] | None:

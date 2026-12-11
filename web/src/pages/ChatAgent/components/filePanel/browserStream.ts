@@ -9,6 +9,7 @@ import type {
   BrowserNavigation,
   BrowserViewAnswer,
   BrowserViewWant,
+  XvfbInstaller,
 } from '../../utils/api/sandbox';
 import { isClosed, isTransient, type BrowserPhase } from './browserPhase';
 import type { BrowserUse } from '../../session/stream/browserUse';
@@ -126,6 +127,9 @@ export interface BrowserViewState {
   /** Set while the desktop app draws the page natively over the view, so there
    *  is no stream, no frame and no input of this view's own. */
   native: NativeView | null;
+  /** The package manager of a machine that lacks Xvfb, so its browser runs
+   *  headless; set from the last view answer, null where there is nothing to say. */
+  noXvfb: XvfbInstaller | null;
 }
 
 /** The server's side of one watch, bound to its workspace. Each may reject; the
@@ -185,7 +189,7 @@ export class BrowserViewSession {
    *  it never touches a hold another viewer took. */
   readonly holder = randomUUID();
   private state: BrowserViewState = {
-    phase: 'checking', pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, pending: [], control: 'none', frame: null, agent: null, visiting: null, native: null,
+    phase: 'checking', pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, pending: [], control: 'none', frame: null, agent: null, visiting: null, native: null, noXvfb: null,
   };
   private readonly listeners = new Set<() => void>();
   /** What a visit waits on, rechecked on every change. */
@@ -778,14 +782,14 @@ export class BrowserViewSession {
       const server = this.server;
       if (!server) return;
       const surface = server.native && answer.native && this.nativeElsewhere !== server ? this.native : this.stream;
-      this.update(this.showOn(surface));
+      this.update({ ...this.showOn(surface), noXvfb: answer.no_xvfb ?? null });
       surface.show(server, answer);
       return;
     }
     // No browser to hold, and the hold went with it. The next one may start in
     // this run of the app, whichever run hosted the last.
     this.nativeElsewhere = null;
-    this.update({ phase: answer.state, frame: null, pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, control: 'none', ...this.showOn(this.stream) });
+    this.update({ phase: answer.state, frame: null, pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, control: 'none', noXvfb: answer.state === 'idle' ? answer.no_xvfb ?? null : null, ...this.showOn(this.stream) });
     // A download takes minutes, and nothing else says when it ends.
     if (answer.state === 'installing') {
       this.redial = null;

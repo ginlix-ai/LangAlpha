@@ -77,10 +77,13 @@ _joining = asyncio.Lock()
 def available(launched: Launch | None) -> bool:
     """Whether *launched*'s browser can be watched as video: one drawn on the
     runtime's screen, which the encoder is here to read."""
-    return launched is not None and bool(launched.display) and _encoder_installed()
+    return launched is not None and bool(launched.display) and encoder_installed()
 
 
-def _encoder_installed() -> bool:
+def encoder_installed() -> bool:
+    """Whether this Python finds PyAV, as a process started now would: one
+    started before a machine of the person's own got it does not
+    (``install.video_wheel``)."""
     try:
         return importlib.util.find_spec("av") is not None
     except (ImportError, ValueError):

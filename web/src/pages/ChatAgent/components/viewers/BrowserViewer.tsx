@@ -10,6 +10,7 @@ import { useBrowserViewState } from '../filePanel/useBrowserView';
 import { BrowserNativeStage } from './BrowserNativeStage';
 import { BrowserStartPage } from './BrowserStartPage';
 import { BrowserStreamStage } from './BrowserStreamStage';
+import { XvfbStrip } from './XvfbStrip';
 import { isNewTabKey } from './browserInput';
 import { StatusCard } from './StatusCard';
 import './BrowserViewer.css';
@@ -25,7 +26,9 @@ export function BrowserViewer({
   computerName: string | null;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const { phase, control, pageUrl, visiting, native, tabs } = useBrowserViewState(view);
+  const { phase, control, pageUrl, visiting, native, tabs, noXvfb } = useBrowserViewState(view);
+  // The note goes for the rest of this view once the person has seen it.
+  const [xvfbDismissed, setXvfbDismissed] = useState(false);
   const pageHidden = useSyncExternalStore(onPageUnseenChange, isPageUnseen);
 
   // No page to show: a blank tab, no browser open, or no computer running,
@@ -57,6 +60,7 @@ export function BrowserViewer({
           <span className="browser-viewer-strip-keys">{t('filePanel:browser.heldKeys', 'Shift+Esc to hand back')}</span>
         </div>
       )}
+      {noXvfb && !xvfbDismissed && <XvfbStrip installer={noXvfb} onDismiss={() => setXvfbDismissed(true)} />}
       {native
         ? <BrowserNativeStage view={view} native={native} shown={showing && !pageHidden}>{over}</BrowserNativeStage>
         : <BrowserStreamStage view={view} showing={showing}>{over}</BrowserStreamStage>}

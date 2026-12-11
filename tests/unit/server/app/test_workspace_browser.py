@@ -76,7 +76,7 @@ async def test_a_person_who_has_not_turned_the_browser_on_is_shown_none(start: b
         control = await _post(*CONTROL, *patches)
         navigate = await _post(*NAVIGATE, *patches)
 
-    assert view.json() == {"state": "unavailable", "url": None, "expires_in": None, "local_url": None, "native": False, "video_url": None}
+    assert view.json() == {"state": "unavailable", "url": None, "expires_in": None, "local_url": None, "native": False, "video_url": None, "no_xvfb": None}
     assert control.json() == {"held": False}
     assert navigate.json() == {"done": False, "reason": "not_running"}
     acquire.assert_not_awaited()
@@ -94,7 +94,7 @@ async def test_a_stopped_computer_is_read_as_stopped_and_never_started():
 
     assert (view.status_code, view.json()) == (
         200,
-        {"state": "stopped", "url": None, "expires_in": None, "local_url": None, "native": False, "video_url": None},
+        {"state": "stopped", "url": None, "expires_in": None, "local_url": None, "native": False, "video_url": None, "no_xvfb": None},
     )
     assert control.json() == {"held": False}
     assert navigate.json() == {"done": False, "reason": "not_running"}
@@ -109,7 +109,7 @@ async def test_only_a_start_acquires_and_access_is_checked_once():
     with patch.object(module, "browser_view", view):
         resp = await _post("/browser-view", {"start": True}, *patches)
 
-    assert resp.json() == {"state": "running", "url": "https://p.example.com/b/t", "expires_in": 3600, "local_url": None, "native": False, "video_url": None}
+    assert resp.json() == {"state": "running", "url": "https://p.example.com/b/t", "expires_in": 3600, "local_url": None, "native": False, "video_url": None, "no_xvfb": None}
     reach.assert_awaited_once_with(WS, USER)
     acquire.assert_awaited_once_with(WS, USER, "browser_view")
     if_running.assert_not_awaited()

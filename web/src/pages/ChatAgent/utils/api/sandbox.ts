@@ -41,7 +41,13 @@ export async function getPreviewUrl(workspaceId: string, port: number, command?:
   return data;
 }
 
-/** Only a running browser has somewhere to watch it. */
+/** The package manager a Linux machine of the user's own has, when it lacks Xvfb;
+ *  `other` where none is one the tab knows. */
+export type XvfbInstaller = 'apt' | 'dnf' | 'yum' | 'zypper' | 'pacman' | 'apk' | 'other';
+
+/** Only a running browser has somewhere to watch it. `no_xvfb`, to the owner of a
+ *  Linux machine of their own without Xvfb, whose browser runs headless until
+ *  they install it: what installs it there. */
 export type BrowserViewAnswer =
   | {
     state: 'running';
@@ -56,11 +62,13 @@ export type BrowserViewAnswer =
     /** The desktop app on that Mac hosts the browser as native tabs, which it
      *  draws in its own window. Absent from an older server, which means no. */
     native?: boolean;
+    no_xvfb?: XvfbInstaller | null;
   }
+  | { state: 'idle'; no_xvfb?: XvfbInstaller | null }
   /** `low_memory`: an open the computer refused because its memory is short.
    *  `no_chrome`: a machine of the user's own with no Chrome-family browser,
    *  and `installing` one downloading Chrome for Testing. */
-  | { state: 'idle' | 'low_memory' | 'stopped' | 'outdated' | 'no_chrome' | 'installing' | 'unavailable' };
+  | { state: 'low_memory' | 'stopped' | 'outdated' | 'no_chrome' | 'installing' | 'unavailable' };
 
 /** A server that has no browser routes yet, as a web deployed ahead of its backend
  *  meets. Asking again cannot help there, so it reads as a browser not on offer.

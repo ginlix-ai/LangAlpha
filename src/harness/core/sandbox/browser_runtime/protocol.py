@@ -28,6 +28,9 @@ PACKAGE_NAME = "browser_runtime"
 #: The engine's unit in the toolset's table (``toolset_runtime``), which pins
 #: its release once for every computer.
 ENGINE_UNIT = "agent-browser"
+#: The video's encoder there (``video``): PyAV's wheel, which a machine of the
+#: person's own takes from the same table (``install.video_wheel``).
+VIDEO_UNIT = "pyav"
 
 
 @dataclass(frozen=True)
@@ -48,7 +51,7 @@ def engine_release(platform: str) -> EngineRelease | None:
     module. A table that cannot be read raises rather than answering None,
     which an install would report as an unsupported platform.
     """
-    unit = next((u for u in _toolset_runtime("units").load().units if u["name"] == ENGINE_UNIT), None)
+    unit = next((u for u in toolset_runtime("units").load().units if u["name"] == ENGINE_UNIT), None)
     if unit is None:
         raise LookupError(f"the toolset's table has no {ENGINE_UNIT} unit")
     release = unit["platforms"].get(platform)
@@ -62,14 +65,14 @@ def toolset_seen() -> Toolset | None:
     None where the runtime that reads them did not ship beside this one.
     """
     try:
-        units, converge = _toolset_runtime("units"), _toolset_runtime("converge")
+        units, converge = toolset_runtime("units"), toolset_runtime("converge")
     except ImportError:
         return None
     root = units.DEFAULT_ROOT
     return Toolset(converge.read_state(root)["version"], converge.converging(root))
 
 
-def _toolset_runtime(module: str):
+def toolset_runtime(module: str):
     """The toolset runtime's *module*, which ships beside this package:
     top-level on the machine, whose path starts at ``_internal/src``, and in
     the same parent package on the host."""
@@ -314,6 +317,11 @@ BRING_REFUSALS: tuple[BringRefusal, ...] = get_args(BringRefusal)
 #: Chrome-family browser to drive.
 InstallRefusal = Literal["unsupported", "engine", "ports", "no_chrome"]
 INSTALL_REFUSALS: tuple[InstallRefusal, ...] = get_args(InstallRefusal)
+#: What installs Xvfb on a Linux machine of the person's own that lacks it, by
+#: the package manager it has, ``other`` for none of these. Without Xvfb its
+#: browser runs headless: no video, and no Google sign-in (``window.on_own_screen``).
+XvfbInstaller = Literal["apt", "dnf", "yum", "zypper", "pacman", "apk", "other"]
+XVFB_INSTALLERS: tuple[XvfbInstaller, ...] = get_args(XvfbInstaller)
 #: What hosts the open browser: the desktop app on the person's own Mac, which
 #: draws its tabs in its own window, or a Chrome the engine started.
 BrowserHost = Literal["desktop", "engine"]
@@ -637,7 +645,9 @@ class Status:
     computer with no browser, which its toolset may be bringing, what that
     toolset holds, and None from a runtime that does not report it; ``host``,
     what hosts a running browser, ``engine`` from a runtime that does not say;
-    ``video``, a running browser the bridge can send as video (``VIDEO_SUFFIX``)."""
+    ``video``, a running browser the bridge can send as video (``VIDEO_SUFFIX``);
+    ``no_xvfb``, a Linux machine of the person's own without Xvfb, by what
+    would install it, and None elsewhere."""
 
     installed: bool
     running: bool = False
@@ -649,6 +659,7 @@ class Status:
     toolset: Optional[Toolset] = None
     host: BrowserHost = "engine"
     video: bool = False
+    no_xvfb: Optional[XvfbInstaller] = None
 
     def to_wire(self) -> dict[str, object]:
         return asdict(self)
@@ -676,6 +687,7 @@ class Status:
             toolset=_read_toolset(answer.get("toolset")),
             host="desktop" if running and answer.get("host") == "desktop" else "engine",
             video=running and answer.get("video") is True,
+            no_xvfb=answer.get("no_xvfb") if answer.get("no_xvfb") in XVFB_INSTALLERS else None,
         )
 
 

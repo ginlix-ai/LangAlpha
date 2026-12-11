@@ -401,6 +401,30 @@ async def test_a_browser_that_is_not_running_offers_no_video():
     assert idle.state == "idle" and idle.video_url is None
 
 
+@pytest.mark.parametrize("running", [True, False])
+@pytest.mark.asyncio
+async def test_the_owner_of_a_machine_without_xvfb_is_told_what_installs_it(running: bool):
+    """Open or not: the person can install it before the browser next starts."""
+    fields = {"running": True, "token": TOKEN} if running else {}
+    view = await browser_view(_own_machine(_status(no_xvfb="dnf", **fields)), "ws-1", "c-1")
+    assert (view.state, view.no_xvfb) == ("running" if running else "idle", "dnf")
+
+
+@pytest.mark.parametrize("installer", ["brew", 1, None])
+@pytest.mark.asyncio
+async def test_no_xvfb_names_only_a_package_manager_the_tab_knows(installer):
+    view = await browser_view(_own_machine(_status(no_xvfb=installer)), "ws-1", "c-1")
+    assert view.no_xvfb is None
+
+
+@pytest.mark.asyncio
+async def test_no_xvfb_is_for_the_owner_of_their_own_machine_alone():
+    """A member cannot install anything there, and a cloud image has Xvfb."""
+    member = await browser_view(_own_machine(_status(no_xvfb="apt")), "ws-1", "c-1", viewer_id="u-2")
+    cloud = await browser_view(_sandbox(_status(no_xvfb="apt")), "ws-1", "c-1")
+    assert (member.no_xvfb, cloud.no_xvfb) == (None, None)
+
+
 @pytest.mark.asyncio
 async def test_reading_starts_nothing_and_only_start_opens_a_browser():
     reading = _sandbox(_status())

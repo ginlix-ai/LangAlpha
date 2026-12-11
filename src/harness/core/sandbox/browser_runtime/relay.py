@@ -34,7 +34,8 @@ _LOG = "bridge.log"
 # as long as its browser, so it can be older than the files beside it (a paused
 # computer resumes with its processes), and one from before the video records
 # nothing here, which keeps a status read from newer files from offering video
-# that bridge would refuse.
+# that bridge would refuse; so does one whose Python had no PyAV when it
+# started, which it keeps until it ends.
 _VIDEO_FILE = "bridge-video"
 _HEAD_LIMIT = 16 * 1024
 _HEAD_TIMEOUT_S = 5.0
@@ -154,7 +155,7 @@ def serve() -> int:
     # Written by the one that listens, never by a start that lost the race.
     token = secrets.token_urlsafe(32)
     # Before the token, so a status that reads the token finds this too.
-    write_state(_VIDEO_FILE, _mark(token))
+    write_state(_VIDEO_FILE, _mark(token) if video.encoder_installed() else "")
     write_state(TOKEN_FILE, token)
     # The stream it relays shows the tab a page opens only once a command runs.
     tabs.start()

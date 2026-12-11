@@ -6,7 +6,10 @@ have one, started on a profile of the runtime's, so nothing of their everyday
 browsing is touched. Where they have none, Chrome for Testing is downloaded
 only when they ask (``install chrome``), being several hundred MB. The
 runtime's ports are picked once, so its daemons and the browser always agree on
-them, from a range no system hands out on its own.
+them, from a range no system hands out on its own. On Linux the video's encoder
+(``video``) follows in the background: the toolset's own PyAV wheel, put into
+this Python's environment as the toolset puts it into an image's
+(``video_wheel``).
 """
 
 from __future__ import annotations
@@ -16,10 +19,12 @@ import hashlib
 import os
 import platform
 import random
+import re
 import shlex
 import socket
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -29,11 +34,13 @@ from .browsers import BROWSERS
 from .host import Host
 from .protocol import (
     INSTALL_LOCK,
+    VIDEO_UNIT,
     EngineRelease,
     InstallRefusal,
     engine_release,
     locked,
     state_file,
+    toolset_runtime,
     write_state,
 )
 
@@ -47,6 +54,10 @@ _PORT_TRIES = 200
 #: What the Mac launcher is called, in the machine's state.
 _LAUNCHER = "chrome"
 _LOG = "install.log"
+_VIDEO_LOG = "video-install.log"
+#: Where the video's wheel unpacks, in the environment whose Python takes it,
+#: so every computer on one login shares it and it goes with that environment.
+_WHEEL_ROOT = "langalpha-toolset"
 
 # Where the engine's own ``install`` puts Chrome for Testing: the archive's
 # top folder dropped, under ``chrome-<version>``, or kept, as older engines did.
@@ -121,9 +132,77 @@ def _install(chrome: bool) -> dict[str, object]:
         else:
             host.record(after)
         _drop_older_engines(engine)
+    if not _video_current():
+        daemon.detach("install", "video", log=_VIDEO_LOG)
     # A Mac whose app hosts the browser needs a Chrome only for Google's sign-in,
     # which the app opens itself.
     return _answer(found, None if found or after.app_hosts() else "no_chrome")
+
+
+def video_wheel() -> tuple[str, object] | None:
+    """Where the video's wheel converges, and the toolset table of it alone,
+    exposed in this Python's site-packages; None where it would not run here.
+
+    The wheel is a cloud computer's, so only Linux on a C library as new as
+    its build's, and a Python at least its ABI's. It goes only into an
+    environment of its own, as a machine's install makes, never a system
+    Python's.
+    """
+    if not sys.platform.startswith("linux") or sys.prefix == sys.base_prefix:
+        return None
+    units = toolset_runtime("units")
+    table = units.load()
+    unit = next((u for u in table.units if u["name"] == VIDEO_UNIT), None)
+    release = unit["platforms"].get(platform_name() or "") if unit else None
+    if release is None or not _wheel_runs(os.path.basename(release["url"])):
+        return None
+    site = sysconfig.get_paths()["purelib"]
+    exposed = dict(unit, expose=[os.path.join(site, os.path.basename(path)) for path in unit["expose"]])
+    return os.path.join(sys.prefix, _WHEEL_ROOT), units.Table(table.revision, (exposed,))
+
+
+def get_video() -> dict[str, object]:
+    """Converge the video's wheel (``video_wheel``); what the toolset answers,
+    or nothing to do. Its own lock, so a person's install never waits on it."""
+    found = video_wheel()
+    if found is None:
+        return {"done": False}
+    root, table = found
+    answer = toolset_runtime("converge").converge(root, table)
+    return {"done": not answer.failed, "units": {**answer.units, **answer.failures}}
+
+
+def _video_current() -> bool:
+    """Whether the video's wheel is in place, or has no place here: read
+    before starting a converge that would only find so."""
+    try:
+        found = video_wheel()
+        if found is None:
+            return True
+        root, table = found
+        (unit,) = table.units
+        held = toolset_runtime("converge").read_state(root)["units"].get(unit["name"])
+        pinned = toolset_runtime("units").pin(unit)
+    except (ImportError, OSError, ValueError, LookupError):
+        # A table this runtime cannot read: nothing a converge could do either.
+        return True
+    return held == pinned and all(os.path.isfile(path) for path in unit["expose"])
+
+
+def _wheel_runs(name: str) -> bool:
+    """Whether wheel *name* loads here, by its tags: a ``manylinux_X_Y`` build
+    on glibc X.Y or later, and a ``cp3N-abi3`` one on Python 3.N or later."""
+    glibc = re.search(r"manylinux_(\d+)_(\d+)", name)
+    if glibc:
+        libc, version = platform.libc_ver()
+        try:
+            have = tuple(int(part) for part in version.split(".")[:2])
+        except ValueError:
+            return False
+        if libc != "glibc" or have < (int(glibc[1]), int(glibc[2])):
+            return False
+    abi = re.search(r"-cp3(\d+)-abi3-", name)
+    return not abi or sys.version_info[:2] >= (3, int(abi[1]))
 
 
 def _answer(chrome: str | None, refused: InstallRefusal | None) -> dict[str, object]:

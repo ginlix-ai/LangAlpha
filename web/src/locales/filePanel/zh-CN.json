@@ -101,6 +101,12 @@
     "openChrome": "打开 Chrome",
     "chromeSigningIn": "请在 Chrome 窗口中登录，登录后此页面会继续。",
     "noChrome": "Google 只允许在 Chrome 中登录，但这台 Mac 上没有 Chrome。",
+    "xvfbNote": "安装 Xvfb 即可使用 Google 登录和更流畅的视频：",
+    "xvfbWhy": "没有它时，这台机器上的浏览器以无头模式运行，下次启动时会自动改用 Xvfb。",
+    "xvfbOther": "在这台机器上安装 Xvfb，即可使用 Google 登录和更流畅的视频。",
+    "xvfbCopy": "复制",
+    "xvfbCopied": "已复制",
+    "xvfbDismiss": "关闭",
     "agent": "Agent",
     "doing": {
       "opening": "正在打开 {{detail}}",

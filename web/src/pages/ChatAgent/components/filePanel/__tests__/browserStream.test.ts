@@ -327,6 +327,24 @@ describe('BrowserViewSession', () => {
     expect(phases.at(-1)).toBe('connecting');
   });
 
+  it('carries what the server says of Xvfb from each answer, and clears it when an answer lacks it', async () => {
+    const { watch, session, settle } = harness([{ state: 'idle', no_xvfb: 'apt' }, { state: 'idle' }]);
+    expect(session.getSnapshot().noXvfb).toBeNull();
+    watch();
+    await settle();
+    expect(session.getSnapshot().noXvfb).toBe('apt');
+    session.open();
+    await settle();
+    expect(session.getSnapshot().noXvfb).toBeNull();
+  });
+
+  it('carries it while the page is live', async () => {
+    const { watch, session, settle } = harness([{ state: 'running', url: 'https://view.example.com/b/tok', no_xvfb: 'dnf' }]);
+    watch();
+    await settle();
+    expect(session.getSnapshot().noXvfb).toBe('dnf');
+  });
+
   it('never starts a browser unless told to', async () => {
     const { watch, session, ask, settle } = harness([{ state: 'idle' }]);
     watch();
@@ -464,7 +482,7 @@ describe('BrowserViewSession', () => {
     watch();
     expect(session.getSnapshot()).toEqual({
       phase: 'checking', pageUrl: 'https://a.example', pageLoading: false, tabs: [], closedForRoom: null, pending: [], control: 'none', frame: null, agent: null, visiting: null,
-      native: null,
+      native: null, noXvfb: null,
     });
   });
 
@@ -1703,7 +1721,7 @@ describe('one notice per change', () => {
     await settle();
     expect(seen.at(-1)).toEqual({
       phase: 'stopped', pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, pending: [], control: 'none', frame: null, agent: null, visiting: null,
-      native: null,
+      native: null, noXvfb: null,
     });
     expect(seen).toHaveLength(2);
     expect(seen[0]).toMatchObject({ phase: 'reconnecting', control: 'held' });

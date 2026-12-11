@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import care, choices, daemon, desktop_host, everyday, fit, gate, hold, host, install, launch, proxy, relay, signin, tabs, video, xinput
+from . import care, choices, daemon, desktop_host, everyday, fit, gate, hold, host, install, launch, proxy, relay, signin, tabs, video, window, xinput
 from .devtools import DevToolsError
 from .protocol import (
     FOR_PERSON_ENV,
@@ -106,6 +106,7 @@ def status(wait_s: float = 0.0) -> Status:
         kept=bool(launched and launched.kept),
         host=launched.host if launched else "engine",
         video=token is not None and relay.serves_video(token) and video.available(launched),
+        no_xvfb=window.missing_xvfb(h.own),
         port=h.bridge_port,
         installing=not ready and installing(),
         # Only where the server would ask next: a cloud computer with no
@@ -626,6 +627,8 @@ def _install_command(args: list[str]) -> object | None:
     if args == ["chrome"]:
         install.get_chrome()
         return {"done": True}
+    if args == ["video"]:
+        return install.get_video()
     return None
 
 
@@ -681,7 +684,7 @@ def _usage() -> int:
         " | navigate <holder> open <address>|back|forward|reload | fit <viewer> <width> <height> | close <viewer>"
         ' | choices \'{"quality": light|standard|sharp|retina|null, "window": bool,'
         ' "signins": bool, "signins_revision": <revision>, "revision": <revision>}\''
-        " | install [chrome [--wait]] | everyday list | everyday bring <browser> <profile>"
+        " | install [chrome [--wait] | video] | everyday list | everyday bring <browser> <profile>"
         " | serve | proxy",
         file=sys.stderr,
     )

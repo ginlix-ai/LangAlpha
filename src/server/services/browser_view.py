@@ -24,6 +24,7 @@ from harness.core.sandbox.browser_runtime.protocol import (
     InstallRefusal,
     NavigateAction,
     NavigateRefusal,
+    XvfbInstaller,
 )
 from harness.core.sandbox.runtime import RuntimeState
 from src.server.services import data_token_sweep, toolset
@@ -101,7 +102,9 @@ class BrowserView:
     ``native`` is a browser the desktop app on that machine hosts, which the
     app shows its owner in place of the stream, also for its owner only.
     ``video_url`` is the same page as H.264 video, on the same link, where the
-    machine can send it so (``protocol.VIDEO_SUFFIX``)."""
+    machine can send it so (``protocol.VIDEO_SUFFIX``). ``no_xvfb`` is a Linux
+    machine of the person's own without Xvfb, whose browser runs headless until
+    they install it, by what would: for its owner only, who can."""
 
     state: ViewState
     url: str | None = None
@@ -109,6 +112,7 @@ class BrowserView:
     local_url: str | None = None
     native: bool = False
     video_url: str | None = None
+    no_xvfb: XvfbInstaller | None = None
 
 
 async def browser_view(
@@ -165,8 +169,9 @@ async def browser_view(
         )
     if status.low_memory:
         return BrowserView("low_memory")
+    no_xvfb = status.no_xvfb if sandbox.installs_browser and viewer_id is None else None
     if not status.running or status.token is None:
-        return BrowserView("idle")
+        return BrowserView("idle", no_xvfb=no_xvfb)
     # Only a machine that sets its browser up itself picks its ports. A cloud
     # image's are fixed, and a port its agent reports otherwise is not one a
     # preview link, which members may hold, should open.
@@ -188,6 +193,7 @@ async def browser_view(
         local,
         native=owner_on_own_machine and status.host == "desktop",
         video_url=_video_url(url) if status.video else None,
+        no_xvfb=no_xvfb,
     )
 
 

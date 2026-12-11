@@ -774,6 +774,8 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setattr(care, "_GONE_S", 0)
     # No process of the host's: the gate ends a browserless daemon it finds.
     _read_proc(monkeypatch, tmp_path / "no-proc")
+    # No video wheel to fetch for this Python, wherever the tests run.
+    monkeypatch.setattr(install, "video_wheel", lambda: None)
     return directory
 
 
@@ -1957,10 +1959,30 @@ def test_a_bridge_records_its_video_before_its_token(state, monkeypatch):
 
     monkeypatch.setattr(relay, "write_state", recording)
     monkeypatch.setattr(relay.tabs, "start", listening)
+    monkeypatch.setattr(video, "encoder_installed", lambda: True)
     with pytest.raises(_Listening):
         relay.serve()
     assert written == [relay._VIDEO_FILE, protocol.TOKEN_FILE]
     assert relay.serves_video((state / protocol.TOKEN_FILE).read_text())
+
+
+def test_a_bridge_whose_python_has_no_pyav_serves_no_video_until_it_ends(state, monkeypatch):
+    """A machine of the person's own gets PyAV after its bridge may have
+    started, whose own path never takes it: a status read in a newer process
+    would find it and offer video that bridge refuses."""
+    monkeypatch.setattr(relay.daemon, "bind", lambda address, port, backlog: object())
+
+    class _Listening(Exception):
+        pass
+
+    def listening():
+        raise _Listening
+
+    monkeypatch.setattr(relay.tabs, "start", listening)
+    monkeypatch.setattr(video, "encoder_installed", lambda: False)
+    with pytest.raises(_Listening):
+        relay.serve()
+    assert relay.serves_video((state / protocol.TOKEN_FILE).read_text()) is False
 
 
 def test_a_second_viewer_holds_until_both_let_go(state):
@@ -2925,6 +2947,25 @@ def test_an_engine_upgrade_ends_what_the_old_engine_runs_before_removing_it(stat
     assert ended == [(True, ["in"])]
     assert navigating == ["in", "out"]
     assert sorted(path.name for path in engines.iterdir()) == [new.name]
+
+
+@pytest.mark.parametrize("current", [True, False])
+def test_an_install_fetches_the_video_s_wheel_in_the_background_until_it_is_in_place(state, monkeypatch, current):
+    """Never inside the install the person may be waiting on: the wheel is
+    tens of MB, and the browser runs without it."""
+    chrome = state / "chrome-bin"
+    monkeypatch.setattr(install, "platform_name", lambda: "linux-x64")
+    monkeypatch.setattr(install, "_engine", lambda release: "/opt/engine")
+    monkeypatch.setattr(install, "find_chrome", lambda: str(chrome))
+    monkeypatch.setattr(install, "_executable", lambda found: found)
+    monkeypatch.setattr(install, "_ports", lambda seen, before: (21001, 21002, 21003))
+    monkeypatch.setattr(install, "_drop_older_engines", lambda engine: None)
+    monkeypatch.setattr(host, "record", lambda recorded: None)
+    monkeypatch.setattr(install, "_video_current", lambda: current)
+    started: list[tuple[str, ...]] = []
+    monkeypatch.setattr(daemon, "detach", lambda *argv, log=None, env=None: started.append(argv))
+    assert install._install(False)["done"] is True
+    assert started == ([] if current else [("install", "video")])
 
 
 class _Seen:
@@ -4513,7 +4554,7 @@ def watchable(state, monkeypatch):
     """A running browser on the runtime's screen, with the encoder installed:
     everything video needs but the bridge's own record."""
     monkeypatch.setattr(machine, "_browser_up", lambda deadline: True)
-    monkeypatch.setattr(video, "_encoder_installed", lambda: True)
+    monkeypatch.setattr(video, "encoder_installed", lambda: True)
     token = "t" * 43
     protocol.write_state(protocol.TOKEN_FILE, token)
     launch.write(_ON_SCREEN)

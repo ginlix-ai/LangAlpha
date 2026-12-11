@@ -23,6 +23,7 @@ from harness.core.sandbox.browser_runtime.protocol import (
     HoldAction,
     NavigateAction,
     NavigateRefusal,
+    XvfbInstaller,
 )
 
 from src.server.services.browser_view import (
@@ -116,6 +117,9 @@ class BrowserViewResponse(BaseModel):
     native: bool = False
     # The same page as H.264 video, where the machine can send it so.
     video_url: str | None = None
+    # A Linux machine of the owner's own without Xvfb, by the package manager
+    # that would install it: its browser runs headless until they do.
+    no_xvfb: XvfbInstaller | None = None
 
 
 class BrowserControlRequest(BaseModel):
@@ -332,4 +336,5 @@ async def get_browser_view(
         local_url=view.local_url,
         native=view.native,
         video_url=view.video_url,
+        no_xvfb=view.no_xvfb,
     )

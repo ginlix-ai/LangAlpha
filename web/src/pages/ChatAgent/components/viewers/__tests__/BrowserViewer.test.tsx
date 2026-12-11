@@ -23,6 +23,20 @@ afterEach(() => {
   stopWatching = null;
 });
 
+describe('the Xvfb note', () => {
+  it('shows on the start page, and stays gone once dismissed', async () => {
+    await watched(async () => ({ state: 'idle' as const, no_xvfb: 'apt' as const }));
+    expect(screen.getByText('sudo apt install xvfb')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText('sudo apt install xvfb')).toBeNull();
+  });
+
+  it('is absent where the server says nothing', async () => {
+    await watched(async () => ({ state: 'idle' as const }));
+    expect(screen.queryByText(/Xvfb/)).toBeNull();
+  });
+});
+
 describe('the browser view with no page to show', () => {
   it.each([
     ['idle', 'Not open', 'Opens the browser and takes control from the agent. Shift+Esc hands it back.'],
