@@ -425,7 +425,9 @@ image's OpenSSL 3.5 and psycopg's own bundled OpenSSL; `curl_cffi` and
 
 **Inside the cluster** these hops are plaintext HTTP: the edge to Caddy (the
 `web` pod, port 8080), Caddy to uvicorn and the edge to the backend (port
-8000), and, with `try-it-data`, the backend to its Postgres and Redis. Where the pod network is shared or untrusted, run a service
+8000), and, with `try-it-data`, the backend to its Postgres and Redis. The
+backend's logins to the SSH gateway's dial port are SSH, with ML-KEM hybrid
+key exchange. Where the pod network is shared or untrusted, run a service
 mesh with mutual TLS between the pods (Istio, Linkerd, Cilium).
 
 ## Postgres connections
@@ -576,6 +578,17 @@ works with it, so the kit does not pin it apart. A change to the backend's
 settings does not restart it. A pod cannot set its own open-file limit; the
 gateway's ceiling is the container runtime's, and it logs a warning at start
 when that is below what it is sized for.
+
+Machines and the gateway agree on a post-quantum hybrid key exchange (ML-KEM
+with X25519) where the machine's OpenSSH is 9.9 or later, and on X25519 or
+another classical exchange with an older one: the image's SSH library offers
+Streamlined NTRU Prime, OpenSSH 9.0's hybrid, only with liboqs, which Debian
+does not package, so the image does not ship it. Each login logs what it
+agreed, as a warning when it is not post-quantum. The backend's own
+connections to machines offer the same, and keep every classical algorithm
+that is not broken after the stronger ones, so an older or hardened SSH server
+still connects; what is broken is refused: SHA-1 key exchanges and
+signatures, CBC, RC4 and 3DES ciphers, and MD5.
 
 ## Restarts: how a pod stops without cutting turns
 

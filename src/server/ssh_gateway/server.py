@@ -13,7 +13,6 @@ import weakref
 from typing import NoReturn
 
 import asyncssh
-from asyncssh.kex import get_kex_algs
 from psycopg import AsyncConnection
 
 from harness.core.sandbox.providers._ssh_connect import (
@@ -28,7 +27,7 @@ from src.observability.event_log import write_event
 from src.server.database import ssh_tunnels as tunnels_db
 from src.config.encryption import check_key_at_boot, encryption_configured
 from src.server.database.pool import get_db_connection, get_or_create_pool
-from src.server.ssh_gateway import admission
+from src.server.ssh_gateway import admission, algorithms
 from src.server.ssh_gateway.admission import Admission
 from src.server.ssh_gateway.relay import AbandonedOpens, open_relay
 from src.server.ssh_gateway.tally import Tally
@@ -73,26 +72,6 @@ KEEPALIVE_COUNT_MAX = 2
 # closed, so a machine stuck reconnecting, or a tunnel's key used to open
 # logins that never forward, cannot pile connections up.
 MAX_CONNECTIONS_PER_TUNNEL = 4
-# What a connection may negotiate. asyncssh's defaults also offer an RSA key
-# exchange, which makes a new RSA key per connection, and Diffie-Hellman
-# groups up to 8192 bits: tens of milliseconds of the gateway's one loop each,
-# which anyone may ask for before logging in. These cost well under one, and
-# OpenSSH has offered them since 6.5. No compression: zlib inflates what a
-# stranger sends.
-_KEX_ALGS = (
-    "mlkem768x25519-sha256",
-    "curve25519-sha256",
-    "curve25519-sha256@libssh.org",
-    "ecdh-sha2-nistp256",
-)
-_ENCRYPTION_ALGS = (
-    "chacha20-poly1305@openssh.com",
-    "aes256-gcm@openssh.com",
-    "aes128-gcm@openssh.com",
-    "aes256-ctr",
-    "aes128-ctr",
-)
-_MAC_ALGS = ("hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com")
 # How long a shutdown waits for connections to close and writes to land.
 _SHUTDOWN_GRACE_S = 5
 # A lock session that does not answer in this long is taken as gone: Postgres
@@ -143,13 +122,6 @@ def _dial_lookup_slots() -> int:
     answer that cannot be had in time is only "not connected".
     """
     return max(1, (get_conversation_pool_max() - 1) // 6)
-
-
-def _kex_algs() -> list[str]:
-    """The key exchanges above this asyncssh can do: the ML-KEM hybrid needs
-    a crypto library that has it."""
-    available = get_kex_algs()
-    return [alg for alg in _KEX_ALGS if alg.encode() in available]
 
 
 class _Forward(asyncssh.SSHListener):
@@ -493,8 +465,11 @@ class Gateway:
 
     # -- Serving ----------------------------------------------------------------
 
-    async def listen(self, host_key: asyncssh.SSHKey) -> asyncssh.SSHAcceptor:
-        """Bind the gateway's addresses; logins are taken from here on.
+    async def listen(
+        self, host_key: asyncssh.SSHKey, kex_algs: list[str]
+    ) -> asyncssh.SSHAcceptor:
+        """Bind the gateway's addresses, offering ``kex_algs``
+        (``algorithms.kex_algs``); logins are taken from here on.
 
         With ``SSH_GATEWAY_DIAL_LISTEN`` set, the workers' login has an
         address of its own, one the deployment keeps off the internet, and
@@ -506,12 +481,16 @@ class Gateway:
         """
         dial_address = gateway_dial_listen()
         acceptors = [
-            await self._listen(host_key, gateway_listen(), dialer=dial_address is None)
+            await self._listen(
+                host_key, gateway_listen(), kex_algs, dialer=dial_address is None
+            )
         ]
         if dial_address is not None:
             try:
                 acceptors.append(
-                    await self._listen(host_key, dial_address, machines=False)
+                    await self._listen(
+                        host_key, dial_address, kex_algs, machines=False
+                    )
                 )
             except BaseException:
                 acceptors[0].close()
@@ -522,6 +501,7 @@ class Gateway:
         self,
         host_key: asyncssh.SSHKey,
         address: GatewayAddress,
+        kex_algs: list[str],
         *,
         dialer: bool = True,
         machines: bool = True,
@@ -537,9 +517,9 @@ class Gateway:
             server_host_keys=[host_key],
             config=None,
             login_timeout=LOGIN_TIMEOUT_S,
-            kex_algs=_kex_algs(),
-            encryption_algs=list(_ENCRYPTION_ALGS),
-            mac_algs=list(_MAC_ALGS),
+            kex_algs=kex_algs,
+            encryption_algs=list(algorithms.ENCRYPTION_ALGS),
+            mac_algs=list(algorithms.MAC_ALGS),
             compression_algs=["none"],
             keepalive_interval=KEEPALIVE_INTERVAL_S,
             keepalive_count_max=KEEPALIVE_COUNT_MAX,
@@ -802,6 +782,10 @@ class _Login(asyncssh.SSHServer):
         self._authed = True
         assert self._conn is not None
         self._gateway.logged_in(self._conn)
+        algorithms.log_login(
+            self._conn,
+            "The workers" if self._tunnel_id is None else f"Tunnel {self._tunnel_id}",
+        )
         if self._tunnel_id is None:
             return  # the workers' login
         self._gateway.login_completed(self._tunnel_id, self._conn)
@@ -875,7 +859,7 @@ class _Login(asyncssh.SSHServer):
         return fwd
 
 
-async def _run() -> int:
+async def _run(kex_algs: list[str]) -> int:
     pool = get_or_create_pool()
     await pool.open(wait=True)
     try:
@@ -890,7 +874,7 @@ async def _run() -> int:
             gateway = Gateway(asyncssh.import_public_key(dialer_public))
             try:
                 acceptors = await gateway.listen(
-                    asyncssh.import_private_key(host_private)
+                    asyncssh.import_private_key(host_private), kex_algs
                 )
             except OSError as e:
                 logger.error("Tunnel gateway could not listen: %s", e)
@@ -954,8 +938,9 @@ def main() -> None:
         # of the key.
         if key_warning := check_key_at_boot():
             logger.warning(key_warning)
+        kex_algs = algorithms.kex_algs()
     except (RuntimeError, ValueError) as e:
         logger.error("%s", e)
         sys.exit(1)
     _raise_open_file_limit()
-    sys.exit(asyncio.run(_run()))
+    sys.exit(asyncio.run(_run(kex_algs)))

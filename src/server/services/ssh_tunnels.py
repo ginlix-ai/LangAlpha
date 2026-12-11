@@ -104,8 +104,14 @@ def tunnels_enabled() -> bool:
     return gateway_address() is not None and encryption_configured()
 
 
+# The type of the gateway's keys, made once per deployment: its host key,
+# which every machine pins, and the workers' dialer key. A deployment's keys
+# keep the type they were made with; a new type reaches one only with new keys.
+GATEWAY_KEY_ALGORITHM = "ecdsa-sha2-nistp384"
+
+
 def _new_key(comment: str) -> Tuple[str, str]:
-    key = generate_client_key(comment)
+    key = generate_client_key(comment, GATEWAY_KEY_ALGORITHM)
     return key.public_key, key.private_key
 
 
