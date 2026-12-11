@@ -48,7 +48,6 @@ from src.server.services.shared_workspaces.access import (
     SharedAccess,
     acts_as_manager,
     caller_seat,
-    has_active_manager,
 )
 from src.server.services.shared_workspaces.feed import (
     publish_members_changed,
@@ -314,23 +313,49 @@ async def add_member(shared: SharedAccess, email: str, role: db.Role) -> dict[st
     return person
 
 
-async def _would_leave_no_manager(shared: SharedAccess, leaving: str) -> bool:
-    """Whether taking ``leaving``'s manager role leaves no active manager
-    while other people remain listed."""
-    others = [m for m in await db.list_members(shared.workspace_id) if m["user_id"] != leaving]
-    return bool(others) and not await has_active_manager(
-        shared.workspace_id, shared.org_id, excluding=leaving
-    )
+async def _keeps_a_manager(shared: SharedAccess, leaving: str) -> db.MembersCheck:
+    """A check refusing a change that takes ``leaving``'s manager role and
+    leaves no active manager while other people remain listed.
+
+    It runs on the member rows locked in the change's own transaction, so
+    two managers demoting or removing each other at once cannot both pass
+    it. Who is active is asked before the rows are locked, so the lock is
+    not held across the account reads; a manager named since is asked under
+    it. Unknown counts as active, as in ``has_active_manager``. Nothing is
+    asked when ``leaving`` is not a manager: the check then passes unless a
+    promotion since makes them one, and the reads are made under the lock."""
+    org_id = shared.org_id
+    managers = await db.manager_ids(shared.workspace_id)
+    active: dict[str, bool] = {}
+    if leaving in managers:
+        others = [m for m in managers if m != leaving]
+        answers = await asyncio.gather(*(account.active_in(m, org_id) for m in others))
+        active = {m: answer is not False for m, answer in zip(others, answers)}
+
+    async def check(members: list[tuple[str, db.Role]]) -> None:
+        if (leaving, "manager") not in members:
+            return
+        others = [(user_id, role) for user_id, role in members if user_id != leaving]
+        for user_id, role in others:
+            if role != "manager":
+                continue
+            if user_id not in active:
+                active[user_id] = await account.active_in(user_id, org_id) is not False
+            if active[user_id]:
+                return
+        if others:
+            raise _refusal(
+                409, "last_manager",
+                "Make someone else a manager first: a shared workspace needs one.",
+            )
+
+    return check
 
 
 async def set_role(shared: SharedAccess, user_id: str, role: db.Role) -> None:
     workspace_id = shared.workspace_id
-    if role == "member" and await _would_leave_no_manager(shared, user_id):
-        raise _refusal(
-            409, "last_manager",
-            "Make someone else a manager first: a shared workspace needs one.",
-        )
-    before = await db.set_role(workspace_id, user_id, role)
+    check = await _keeps_a_manager(shared, user_id) if role == "member" else None
+    before = await db.set_role(workspace_id, user_id, role, check=check)
     if before is None:
         raise HTTPException(status_code=404, detail="Member not found")
     if before != role:
@@ -349,15 +374,11 @@ async def remove_member(shared: SharedAccess, user_id: str) -> None:
     suspension stops one, and previews on its computer are revoked so a
     capability they hold stops working."""
     workspace_id = shared.workspace_id
-    role = await db.get_member_role(workspace_id, user_id)
-    if role is None:
+    removed = await db.remove_member(
+        workspace_id, user_id, check=await _keeps_a_manager(shared, user_id)
+    )
+    if removed is None:
         raise HTTPException(status_code=404, detail="Member not found")
-    if role == "manager" and await _would_leave_no_manager(shared, user_id):
-        raise _refusal(
-            409, "last_manager",
-            "Make someone else a manager first: a shared workspace needs one.",
-        )
-    await db.remove_member(workspace_id, user_id)
     activity.record(
         shared.caller, Action.SHARED_WORKSPACE_MEMBER_REMOVED,
         resource=("workspace", workspace_id), workspace_id=workspace_id,

@@ -11,7 +11,7 @@ had running there through one path, however they lost it.
 from __future__ import annotations
 
 from dataclasses import replace
-from unittest.mock import AsyncMock, MagicMock, call, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
 from fastapi import HTTPException
@@ -298,7 +298,7 @@ async def test_removing_a_listed_person_ends_only_access_they_lost(lost, ended):
     named = replace(ROW, team_id=TEAM)
     shared = SharedAccess(named, "g", "manager")
     with (
-        patch.object(service.db, "get_member_role", AsyncMock(return_value="member")),
+        patch.object(service.db, "manager_ids", AsyncMock(return_value=["g"])),
         patch.object(service.db, "remove_member", AsyncMock(return_value="member")) as removed,
         patch("src.server.services.activity.record", MagicMock()),
         patch.object(service, "publish_members_changed", AsyncMock()),
@@ -306,6 +306,6 @@ async def test_removing_a_listed_person_ends_only_access_they_lost(lost, ended):
         patch.object(service, "end_access", AsyncMock()) as end,
     ):
         await service.remove_member(shared, "t")
-    removed.assert_awaited_once_with(named.workspace_id, "t")
+    removed.assert_awaited_once_with(named.workspace_id, "t", check=ANY)
     asked.assert_awaited_once_with(named, "t")
     assert end.await_args_list == ([call(named.workspace_id, named.holder_id, "t")] if ended else [])
