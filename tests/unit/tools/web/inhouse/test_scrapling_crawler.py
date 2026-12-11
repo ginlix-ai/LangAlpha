@@ -13,6 +13,7 @@ from src.tools.web.inhouse.scrapling_crawler import (
     _needs_browser,
     _needs_stealth,
 )
+from src.utils.egress_guard import EgressResolutionError
 
 
 class TestNeedsBrowser:
@@ -187,7 +188,7 @@ class TestTierDispatch:
 
         with (
             patch.object(crawler, "_tier1_fetch", new_callable=AsyncMock,
-                         side_effect=RuntimeError("Could not resolve host: nonexistent.invalid")),
+                         side_effect=EgressResolutionError("egress to 'nonexistent.invalid' is blocked: DNS resolution failed")),
             patch.object(crawler, "_tier2_fetch", new_callable=AsyncMock) as t2,
             patch.object(crawler, "_tier3_fetch", new_callable=AsyncMock) as t3,
         ):
@@ -204,7 +205,7 @@ class TestTierDispatch:
 
         with (
             patch.object(crawler, "_tier1_fetch", new_callable=AsyncMock,
-                         side_effect=RuntimeError("Failed to connect: Connection refused")),
+                         side_effect=ConnectionRefusedError(111, "Connection refused")),
             patch.object(crawler, "_tier2_fetch", new_callable=AsyncMock) as t2,
             patch.object(crawler, "_tier3_fetch", new_callable=AsyncMock) as t3,
         ):

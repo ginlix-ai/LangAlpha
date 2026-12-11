@@ -17,6 +17,11 @@ Fetching, browser-session lifecycle and HTML→markdown extraction live in
 MCP server so the same URL yields the same content whichever path fetched it.
 This module owns the tier policy — when to escalate, when to give up — plus the
 logging those shared helpers deliberately leave to their caller.
+
+Every tier reaches the network only through an ``egress_proxy``: these engines
+resolve names, follow redirects and load subresources in their own stacks, so
+the proxy, which dials only public addresses it resolved itself, is the one
+place every hop can be checked.
 """
 
 import asyncio
@@ -25,8 +30,14 @@ from typing import Literal, Optional
 
 from mcp_servers._browser import fetch_fast, fetch_with_session, make_session
 from mcp_servers._extract import to_markdown
+from src.utils.egress_guard import (
+    EgressBlockedError,
+    EgressResolutionError,
+    pin_public_url,
+)
 
 from .backend import CrawlOutput
+from .egress_proxy import egress_proxy
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +120,12 @@ def _needs_stealth(
     return None
 
 
+def _not_the_sites_page(page, html_body: str) -> bool:
+    """Whether a browser fetch came back with no page the site served: the
+    proxy's empty answer, or the browser's own error page shown for it."""
+    return not html_body.strip() or str(getattr(page, "url", "")).startswith("chrome-error:")
+
+
 def _extract_title(page) -> str:
     """Extract page title from Scrapling response."""
     try:
@@ -182,25 +199,24 @@ class ScraplingCrawler:
                     title=title, html=html_body, markdown=markdown, status=status
                 )
             logger.debug(f"Tier 1 insufficient for {url}, escalating to Tier 2")
-        except ImportError:
-            # curl_cffi not installed — skip Tier 1 (scrapling without [fetchers])
-            logger.debug(f"Tier 1 unavailable (curl_cffi not installed), using Tier 2 for {url}")
-        except Exception as e:
+        except (EgressResolutionError, ConnectionRefusedError) as e:
             # Hard reachability failures (DNS, conn refused) at Tier 1 mean the
             # host is down. Spawning Chromium and Camoufox to confirm the same
             # would just burn ~800MB and ~10s. Short-circuit to infra_error so
             # the wrapper routes the failure correctly without browser cost.
-            err = str(e).lower()
-            if (
-                "could not resolve" in err
-                or "couldn't resolve" in err
-                or "name resolution" in err
-                or "connection refused" in err
-            ):
-                logger.debug(f"Tier 1 unreachable for {url}: {e}, skipping browsers")
-                return CrawlOutput(
-                    title="", html="", markdown="", failure_kind="infra_error",
-                )
+            logger.debug(f"Tier 1 unreachable for {url}: {e!r}, skipping browsers")
+            return CrawlOutput(
+                title="", html="", markdown="", failure_kind="infra_error",
+            )
+        except EgressBlockedError:
+            # The URL, or a redirect it led to, names a non-public address.
+            # The browser tiers would follow the same chain into the same
+            # refusal, so none is spawned.
+            raise
+        except ImportError:
+            # curl_cffi not installed — skip Tier 1 (scrapling without [fetchers])
+            logger.debug(f"Tier 1 unavailable (curl_cffi not installed), using Tier 2 for {url}")
+        except Exception as e:
             logger.debug(f"Tier 1 failed for {url}: {e}, escalating to Tier 2")
 
         # --- Tier 2: Dynamic browser fetch ---
@@ -228,6 +244,9 @@ class ScraplingCrawler:
             logger.debug(
                 f"Tier 2 blocked ({stealth_reason}) for {url}, escalating to Tier 3"
             )
+        except EgressBlockedError:
+            # A redirect to a non-public address, which Tier 3 would follow too.
+            raise
         except Exception as e:
             logger.debug(f"Tier 2 failed for {url}: {e}, escalating to Tier 3")
 
@@ -269,30 +288,84 @@ class ScraplingCrawler:
             raise
 
     async def _tier1_fetch(self, url: str):
-        """HTTP-only fetch via curl_cffi. Bounded by _http_sem; releases on return."""
+        """HTTP-only fetch via curl_cffi. Bounded by _http_sem; releases on return.
+
+        Raises ``EgressBlockedError`` when the URL or any redirect it leads to
+        names a non-public address, ``EgressResolutionError`` when a host on
+        the way resolves to nothing, ``ConnectionRefusedError`` when one
+        refuses the connection.
+        """
         async with self._http_sem:
-            return await fetch_fast(url, timeout_s=_TIER1_TIMEOUT_MS / 1000)
+            # Checked here too, though the proxy checks every hop, so a URL
+            # refused outright costs no engine and reads as a refusal.
+            await pin_public_url(url, require_https=False)
+            async with egress_proxy() as proxy:
+                # curl reports a CONNECT the proxy answered with an error as a
+                # tunnel failure naming only the status, and a plain-http hop
+                # comes back as the proxy's own 403 or 502 page, so a fetch
+                # that fell short raises why the proxy stopped it, if it did.
+                try:
+                    page, html_body, status = await fetch_fast(
+                        url, timeout_s=_TIER1_TIMEOUT_MS / 1000, proxy=proxy.url
+                    )
+                except Exception:
+                    if proxy.failure is not None:
+                        raise proxy.failure from None
+                    raise
+                if proxy.failure is not None and _needs_browser(html_body, status):
+                    raise proxy.failure from None
+                return page, html_body, status
 
     async def _tier2_fetch(self, url: str):
-        async with self._browser_sem:
+        """Raises ``EgressBlockedError`` when the page was not fetched and the
+        proxy refused an address: a redirect to a non-public one."""
+        async with self._browser_sem, egress_proxy() as proxy:
             session = make_session(
                 "browser",
                 timeout_ms=self.timeout,
                 disable_resources=self.disable_resources,
                 network_idle=self.network_idle,
+                proxy=proxy.url,
             )
-            return await self._fetch_with_session(session, url)
+            return await self._fetch_through(proxy, session, url)
 
     async def _tier3_fetch(self, url: str, *, solve_cloudflare: bool):
         """Stealth fetch with optional CF solver. Caller decides based on Tier 2's
-        observation — invoking the solver against a non-CF page is wasted work."""
-        async with self._browser_sem:
+        observation — invoking the solver against a non-CF page is wasted work.
+        Raises as ``_tier2_fetch`` does."""
+        async with self._browser_sem, egress_proxy() as proxy:
             session = make_session(
-                "stealth", timeout_ms=self.timeout, network_idle=self.network_idle
+                "stealth",
+                timeout_ms=self.timeout,
+                network_idle=self.network_idle,
+                proxy=proxy.url,
             )
-            return await self._fetch_with_session(
-                session, url, solve_cloudflare=solve_cloudflare
+            return await self._fetch_through(
+                proxy, session, url, solve_cloudflare=solve_cloudflare
             )
+
+    async def _fetch_through(self, proxy, session, url: str, **fetch_kwargs):
+        """A browser fetch behind ``proxy``, raising the proxy's refusal when the
+        page fell short: a browser shows a refused plain-http hop as the
+        proxy's own 403, which would otherwise read as the site blocking
+        scrapers. A subresource the proxy refused leaves a page that loaded as
+        it was, a 403 or challenge the site served included, so that page
+        still escalates as it would have."""
+        try:
+            page, html_body, status = await self._fetch_with_session(
+                session, url, **fetch_kwargs
+            )
+        except Exception:
+            if proxy.refusal is not None:
+                raise proxy.refusal from None
+            raise
+        if (
+            proxy.refusal is not None
+            and _needs_stealth(html_body, status) is not None
+            and _not_the_sites_page(page, html_body)
+        ):
+            raise proxy.refusal from None
+        return page, html_body, status
 
     async def _fetch_with_session(self, session, url: str, **fetch_kwargs):
         """Shared cancel-safe session fetch with this module's logger attached."""

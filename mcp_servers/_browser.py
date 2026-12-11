@@ -26,6 +26,15 @@ from urllib.parse import urlparse
 #: failing after the caller was already cancelled, where nothing can be raised.
 CloseErrorHook = Callable[[BaseException, bool], None]
 
+# What scrapling's own fetcher follows by default, and how often it tries.
+_MAX_REDIRECTS = 30
+_ATTEMPTS = 3
+_RETRY_DELAY_S = 1.0
+
+# Chromium's switch keeping WebRTC to proxied connections: it takes the
+# policy as its value.
+_WEBRTC_PROXIED_ONLY = ("--force-webrtc-ip-handling-policy=disable_non_proxied_udp",)
+
 
 def _page_html(page: Any) -> str:
     return page.body.decode(page.encoding or "utf-8", errors="replace")
@@ -66,13 +75,41 @@ def url_block_reason(url: str) -> str | None:
     return None
 
 
-async def fetch_fast(url: str, *, timeout_s: float) -> tuple[Any, str, int]:
-    """HTTP-only fetch via curl_cffi — no browser, so no teardown to shield."""
-    from scrapling.fetchers import AsyncFetcher
+async def fetch_fast(
+    url: str, *, timeout_s: float, proxy: str | None = None
+) -> tuple[Any, str, int]:
+    """HTTP-only fetch via curl_cffi — no browser, so no teardown to shield.
 
-    page = await AsyncFetcher.get(
-        url, stealthy_headers=True, follow_redirects=True, timeout=timeout_s
-    )
+    What scrapling's ``AsyncFetcher.get`` sends with ``stealthy_headers``
+    (curl's Chrome impersonation and a search-engine referer, three attempts a
+    second apart), on a session of our own: the one scrapling opens reads the
+    environment's proxy settings. With ``proxy``, every connection the fetch
+    opens, each redirect's included, goes through that proxy and the
+    environment's settings, ``no_proxy`` among them, are not read, so none can
+    route a host past it; without, they are, as scrapling's are.
+    """
+    from curl_cffi.curl import CurlError
+    from curl_cffi.requests import AsyncSession
+    from scrapling.engines.toolbelt.convertor import ResponseFactory
+
+    async with AsyncSession(trust_env=proxy is None) as session:
+        for attempt in range(1, _ATTEMPTS + 1):
+            try:
+                response = await session.get(
+                    url,
+                    proxy=proxy,
+                    impersonate="chrome",
+                    headers={"referer": "https://www.google.com/"},
+                    allow_redirects=True,
+                    max_redirects=_MAX_REDIRECTS,
+                    timeout=timeout_s,
+                )
+                break
+            except CurlError:
+                if attempt == _ATTEMPTS:
+                    raise
+                await asyncio.sleep(_RETRY_DELAY_S)
+    page = ResponseFactory.from_http_request(response, {})
     return page, _page_html(page), page.status
 
 
@@ -82,8 +119,16 @@ def make_session(
     timeout_ms: float,
     disable_resources: bool = True,
     network_idle: bool = True,
+    proxy: str | None = None,
 ) -> Any:
-    """Unstarted browser session: ``"browser"`` drives Chromium, else Camoufox."""
+    """Unstarted browser session: ``"browser"`` drives Chromium, else
+    patchright's stealth Chromium.
+
+    With ``proxy``, the browser sends every request through it, loopback
+    included (Playwright takes loopback off Chromium's implicit bypass list),
+    and WebRTC, which no proxy setting reaches over UDP, may only use
+    connections that go through it.
+    """
     if mode == "browser":
         from scrapling.engines._browsers._controllers import AsyncDynamicSession
 
@@ -92,12 +137,19 @@ def make_session(
             disable_resources=disable_resources,
             network_idle=network_idle,
             timeout=timeout_ms,
+            proxy=proxy,
+            extra_flags=None if proxy is None else list(_WEBRTC_PROXIED_ONLY),
         )
 
     from scrapling.engines._browsers._stealth import AsyncStealthySession
 
     return AsyncStealthySession(
-        headless=True, network_idle=network_idle, timeout=timeout_ms
+        headless=True,
+        network_idle=network_idle,
+        timeout=timeout_ms,
+        proxy=proxy,
+        # scrapling's own block_webrtc adds a bare switch beside the policy.
+        extra_flags=None if proxy is None else list(_WEBRTC_PROXIED_ONLY),
     )
 
 
