@@ -20,7 +20,7 @@ _PAID_PLANS = (
 )
 
 
-@pytest.mark.parametrize("model", ["gpt-6.2-sol-oauth", "gpt-6.2-astra-oauth", "gpt-6.1-terra-oauth"])
+@pytest.mark.parametrize("model", ["gpt-6.2-sol-oauth", "gpt-6.3-astra-oauth", "gpt-6.1-terra-oauth"])
 def test_free_and_go_cannot_run_the_paid_chatgpt_models(model):
     info = _MODELS[model]
     assert not plan_includes(info, "free")
