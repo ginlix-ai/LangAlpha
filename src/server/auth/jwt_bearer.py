@@ -3,7 +3,8 @@ Supabase JWT verification.
 
 Decodes asymmetric JWTs (RS256/ES256) using JWKS public keys fetched from the
 Supabase project endpoint. Returns the user UUID from the `sub` claim and
-optionally the ``auth_provider`` from ``app_metadata.provider``.
+optionally the ``auth_provider`` from ``app_metadata.provider`` and the
+token's ``email``.
 
 When ``SUPABASE_URL`` is **not set**, authentication is bypassed and all
 requests are attributed to a default local-dev identity.  This lets
@@ -30,11 +31,44 @@ logger = logging.getLogger(__name__)
 _bearer_scheme = HTTPBearer(auto_error=False)
 
 
+#: The only algorithms a session may be signed with, whatever its header says.
+ALGORITHMS = ("RS256", "ES256")
+
+
 @dataclass(frozen=True)
 class AuthInfo:
     """Decoded JWT fields needed by the auth-sync flow."""
     user_id: str
     auth_provider: str | None = None
+    # The signed ``email`` claim; None when absent or the token marks it
+    # unconfirmed (``_token_email``).
+    email: str | None = None
+    # The signed ``exp`` (epoch seconds), which every session carries; None
+    # only for the local identity, which has no token.
+    expires_at: float | None = None
+
+
+def _token_email(payload: dict) -> str | None:
+    """The token's email, unless the token itself says it is unconfirmed.
+
+    Supabase access tokens carry no confirmation claim of their own. The auth
+    server sets ``user_metadata.email_verified`` true on confirmation and false
+    when it promotes an unconfirmed identity's address, but ``user_metadata``
+    is the user's own to set, so only an explicit ``False`` there is read. A
+    top-level ``email_verified`` (one a custom access-token hook could add) is
+    read the same way. A project that issues sessions before an address is
+    confirmed (auto-confirm) gives no such signal: there the address is the
+    one the user typed.
+    """
+    email = payload.get("email")
+    if not isinstance(email, str) or not email.strip():
+        return None
+    metadata = payload.get("user_metadata")
+    if payload.get("email_verified") is False or (
+        isinstance(metadata, dict) and metadata.get("email_verified") is False
+    ):
+        return None
+    return email.strip()
 
 
 class _SigningKeys:
@@ -159,10 +193,14 @@ async def warm_jwks() -> None:
 
 
 async def _decode_token(token: str) -> AuthInfo:
-    """Decode a Supabase JWT and return user UUID + auth provider."""
+    """Decode a Supabase JWT and return user UUID, auth provider, email and
+    expiry."""
     try:
-        kid = jwt.get_unverified_header(token).get("kid")
-        if not kid:
+        header = jwt.get_unverified_header(token)
+        kid = header.get("kid")
+        # Refused before the key lookup, so a token in another algorithm
+        # cannot spend an unknown-kid refetch.
+        if header.get("alg") not in ALGORITHMS or not kid:
             raise HTTPException(status_code=401, detail="Invalid token")
         signing_key = await _signing_keys.get(kid)
         if signing_key is None:
@@ -173,14 +211,31 @@ async def _decode_token(token: str) -> AuthInfo:
         payload = jwt.decode(
             token,
             signing_key,
-            algorithms=["RS256", "ES256"],
+            algorithms=list(ALGORITHMS),
             audience="authenticated",
+            options={"require": ["exp", "sub"]},
         )
-        user_id: str = payload.get("sub", "")
-        if not user_id:
+        user_id = payload.get("sub")
+        if not isinstance(user_id, str) or not user_id:
             raise HTTPException(status_code=401, detail="Token missing sub claim")
-        auth_provider = payload.get("app_metadata", {}).get("provider")
-        return AuthInfo(user_id=user_id, auth_provider=auth_provider)
+        # The project's OAuth server signs the tokens it grants outside apps
+        # with the same keys and, by default, the same audience; its
+        # ``client_id`` claim is what tells one apart. Such a token reaches
+        # only the routes that take an app's token (``oauth_resource``), never
+        # as a session.
+        if "client_id" in payload:
+            raise HTTPException(status_code=401, detail="Invalid token")
+        app_metadata = payload.get("app_metadata")
+        auth_provider = (
+            app_metadata.get("provider") if isinstance(app_metadata, dict) else None
+        )
+        return AuthInfo(
+            user_id=user_id,
+            auth_provider=auth_provider,
+            email=_token_email(payload),
+            # Present (``require``) and numeric (``jwt.decode``'s expiry check).
+            expires_at=float(payload["exp"]),
+        )
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
     except jwt.InvalidTokenError:
@@ -211,9 +266,12 @@ async def get_current_auth_info(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
 ) -> AuthInfo:
-    """FastAPI dependency — returns both ``user_id`` and ``auth_provider``.
+    """FastAPI dependency — returns ``user_id``, ``auth_provider`` and ``email``.
 
-    Used by the auth-sync endpoint to persist the provider on first login.
+    Used by the auth-sync endpoint, which takes the email from the signed
+    token, never from the request body. Only a session or the local identity
+    reaches it: no service token, personal access token, computer token or
+    outside app's token is accepted here.
     """
     if HOST_MODE == "oss":
         owner_requests.refuse_unless_owner(request.scope)
