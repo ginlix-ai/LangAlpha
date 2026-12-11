@@ -597,6 +597,51 @@ async def test_pending_folder_cleanup_only_selects_running_computers(
     assert "c.provider_ref IS NOT NULL" in sql
 
 
+def _thread_unshares(mock_cursor):
+    return [
+        call.args for call in mock_cursor.execute.call_args_list
+        if "UPDATE conversation_threads" in call.args[0]
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_delete_turns_off_its_threads_public_links(ws_mock_db, mock_cursor):
+    """A thread's link must not outlive its workspace: the tombstone and the
+    unshare commit together, so no thread of a deleted workspace stays
+    marked shared."""
+    from src.server.database.workspace import delete_workspace
+
+    mock_cursor.fetchone.return_value = {
+        "workspace_id": "ws-1", "user_id": "user-1", "busy": False, "moving": False,
+    }
+
+    assert await delete_workspace("ws-1")
+
+    [(sql, params)] = _thread_unshares(mock_cursor)
+    assert "SET is_shared = FALSE" in sql
+    assert "WHERE workspace_id = %s" in sql
+    assert params == ("ws-1",)
+    statements = [call.args[0] for call in mock_cursor.execute.call_args_list]
+    tombstone = next(i for i, s in enumerate(statements) if "UPDATE workspaces" in s)
+    unshare = next(i for i, s in enumerate(statements) if "UPDATE conversation_threads" in s)
+    assert unshare > tombstone
+
+
+@pytest.mark.asyncio
+async def test_a_refused_delete_leaves_its_threads_links_alone(ws_mock_db, mock_cursor):
+    from src.server.database.workspace import WorkspaceBusyError, delete_workspace
+
+    mock_cursor.fetchone.return_value = {
+        "workspace_id": "ws-1", "user_id": "user-1", "computer_id": "comp-b",
+        "busy": False, "moving": False,
+    }
+
+    with pytest.raises(WorkspaceBusyError):
+        await delete_workspace("ws-1", bound_to="comp-a")
+
+    assert _thread_unshares(mock_cursor) == []
+
+
 @pytest.mark.asyncio
 async def test_delete_workspace_not_found(ws_mock_db, mock_cursor):
     """delete_workspace returns False when no row is affected."""
