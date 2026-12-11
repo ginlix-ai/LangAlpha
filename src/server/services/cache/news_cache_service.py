@@ -14,9 +14,10 @@ _GENERAL_TTL = 300  # 5 min for general news
 _TICKER_TTL = 180  # 3 min for ticker-specific news
 
 
+_MAX_ARTICLE_ID_LENGTH = 256
+
+
 def _cache_key(tickers: list[str] | None, limit: int, provider: str | None = None) -> str:
-    # Keep the ``news:`` root so get_article_by_id's ``news:*`` scan still
-    # covers provider-scoped lists.
     prefix = f"news:{provider}" if provider else "news"
     if tickers:
         tag = ",".join(sorted(t.upper() for t in tickers))
@@ -27,6 +28,12 @@ def _cache_key(tickers: list[str] | None, limit: int, provider: str | None = Non
 # Public alias — the news router and refresh poller derive lock / single-flight
 # keys from this, so it's part of the module's intentional surface, not private.
 news_cache_key = _cache_key
+
+
+def news_article_key(article_id: str) -> str:
+    """Each cached list's articles are also kept one per key, so a lookup by id
+    is one read rather than a walk over every cached list."""
+    return f"newsarticle:{article_id}"
 
 
 class NewsCacheService:
@@ -53,26 +60,16 @@ class NewsCacheService:
         return None
 
     async def get_article_by_id(self, article_id: str) -> dict[str, Any] | None:
-        """Scan all cached news lists for an article matching the given ID.
+        """An article some cached list holds, by its id, in one read.
 
-        Uses a non-blocking SCAN over the ``news:*`` keyspace (short-lived,
-        bounded by provider × ticker-combo × limit), reading each list and
-        returning the first article whose id matches. A miss falls through to
-        the provider in the caller, so this is a best-effort fast path.
+        A miss falls through to the provider in the caller, so this is a
+        best-effort fast path.
         """
+        if not article_id or len(article_id) > _MAX_ARTICLE_ID_LENGTH:
+            return None
         try:
-            cache = get_cache_client()
-            keys = await cache.scan_keys("news:*")
-            if not keys:
-                return None
-            # One MGET instead of a GET per key: the scan is bounded but not
-            # small, and N sequential round trips made a best-effort fast path
-            # the slowest thing on the request.
-            for data in await cache.mget(list(keys)):
-                if data:
-                    for article in data.get("results", []):
-                        if article.get("id") == article_id:
-                            return article
+            article = await get_cache_client().get(news_article_key(article_id))
+            return article if isinstance(article, dict) else None
         except Exception:
             logger.debug("news_cache.get_article_by_id.failed", exc_info=True)
         return None
@@ -108,6 +105,16 @@ class NewsCacheService:
             cache = get_cache_client()
             key = _cache_key(tickers, limit, provider)
             ttl = _TICKER_TTL if tickers else _GENERAL_TTL
-            await cache.set(key, data, ttl=ttl)
+            # The list and its articles in one pipeline. An article is
+            # immutable, so it keeps the longest list TTL whichever list wrote
+            # it last: an id resolves for as long as any list could have
+            # served it.
+            article_ttl = max(_GENERAL_TTL, _TICKER_TTL)
+            items: list[tuple[str, Any, int | None]] = [(key, data, ttl)]
+            for article in data.get("results") or []:
+                article_id = article.get("id") if isinstance(article, dict) else None
+                if article_id and len(str(article_id)) <= _MAX_ARTICLE_ID_LENGTH:
+                    items.append((news_article_key(str(article_id)), article, article_ttl))
+            await cache.set_many(items)
         except Exception:
             logger.debug("news_cache.set.failed", exc_info=True)
