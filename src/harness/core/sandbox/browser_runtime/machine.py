@@ -52,6 +52,10 @@ _NAVIGATE_WAIT_S = 30
 _ALIGN_WAIT_S = 5
 # And for the read that sends the stream's viewers a page's new address.
 _VIEWERS_TOLD_S = 5
+# How long a tab the person opened has to reach the engine's list, which
+# Chrome tells it of as it would of any other client's tab, before it is
+# looked for again.
+_NEW_TAB_SEEN_S = 0.3
 # What the engine is given to close its browser before what is left is ended.
 _CLOSE_WAIT_S = 20.0
 # How long a close waits for the agent's command still running to end, so it
@@ -297,6 +301,30 @@ def act_on_tab(holder: str, action: str, tab: str) -> dict[str, object]:
             # whose engine's tab is what they see.
             if showing and (aligned is None or aligned.shown != tab):
                 done = False
+    except _Refused as refused:
+        return _refused(refused.reason)
+    except OSError:
+        return _refused("failed")
+    return {"done": True} if done else _refused("failed")
+
+
+def open_tab(holder: str) -> dict[str, object]:
+    """Open a blank tab in front for the person holding the page, then move the
+    engine onto it, as for a tab they show. None opens while memory is short,
+    as for the agent's own."""
+    try:
+        with _holding(holder) as (seen, launched):
+            devtools = tabs.devtools_address(seen)
+            target = tabs.new_tab(devtools) if devtools is not None and not care.memory_full() else None
+            if target is None:
+                return _refused("failed")
+            # Its window to the front too, where Chrome has more than one.
+            tabs.show(devtools, target)
+            aligned = _align(launched, seen, target)
+            if aligned is not None and aligned.shown != target:
+                time.sleep(_NEW_TAB_SEEN_S)
+                aligned = _align(launched, seen, target)
+            done = aligned is not None and aligned.shown == target
     except _Refused as refused:
         return _refused(refused.reason)
     except OSError:
@@ -556,6 +584,8 @@ def _navigate_command(args: list[str]) -> object | None:
         if len(args) != 3 or not valid_tab(args[2]):
             return None
         return act_on_tab(*args)
+    if args[1] == "new_tab":
+        return open_tab(args[0]) if len(args) == 2 else None
     return navigate(args[0], args[1], args[2] if len(args) == 3 else "")
 
 

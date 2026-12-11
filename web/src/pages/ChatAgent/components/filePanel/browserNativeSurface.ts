@@ -61,6 +61,7 @@ export class NativeSurface implements PageSurface {
   private generation = 0;
   private still: string | null = null;
   private readonly stillListeners = new Set<() => void>();
+  private readonly newTabListeners = new Set<() => void>();
 
   constructor(private readonly owner: NativeOwner) {}
 
@@ -155,6 +156,13 @@ export class NativeSurface implements PageSurface {
     return () => { this.stillListeners.delete(listener); };
   };
 
+  /** Hear Cmd+T in the native page, which takes the keys itself, on the watch
+   *  it shows: the Browser tab opens the tab, and says why none opened. */
+  subscribeNewTab = (listener: () => void): (() => void) => {
+    this.newTabListeners.add(listener);
+    return () => { this.newTabListeners.delete(listener); };
+  };
+
   /** Opens the person's Chrome for a Google sign-in the native page refuses.
    *  The person takes the page for it, as any act of theirs from the tab does,
    *  so none starts while the agent or another viewer holds it. */
@@ -178,6 +186,9 @@ export class NativeSurface implements PageSurface {
     const offHandBack = host.onHandBack(() => {
       if (ours() && this.owner.getSnapshot().control === 'held') this.owner.releaseControl();
     });
+    const offNewTab = host.onNewTab(() => {
+      if (ours()) for (const listener of [...this.newTabListeners]) listener();
+    });
     this.off = {
       server,
       stop: () => {
@@ -185,6 +196,7 @@ export class NativeSurface implements PageSurface {
         offTouched();
         offActive?.();
         offHandBack();
+        offNewTab();
       },
     };
     void host.pageNow().then((page) => {

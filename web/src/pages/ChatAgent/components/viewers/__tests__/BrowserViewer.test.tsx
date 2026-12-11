@@ -5,6 +5,8 @@ import type { BrowserViewAnswer } from '../../../utils/api/sandbox';
 import { BrowserViewSession } from '../../filePanel/browserStream';
 import { BrowserViewer } from '../BrowserViewer';
 
+vi.mock('@/lib/clientOs', () => ({ clientOs: () => 'mac' }));
+
 let view: BrowserViewSession;
 let stopWatching: (() => void) | null = null;
 
@@ -155,6 +157,39 @@ describe('the browser view on a blank page', () => {
     field.focus();
     fireEvent.keyDown(field, { key: 'Escape', code: 'Escape', shiftKey: true });
     expect(view.getSnapshot().control).toBe('none');
+  });
+
+  it('opens a tab on Cmd+T, which never reaches the page, and its start page takes the keys', async () => {
+    await onPage('https://example.com/', true);
+    await act(async () => { view.takeControl(); });
+    const input = vi.spyOn(view, 'input');
+    const keys = screen.getByRole('textbox', { hidden: true });
+    keys.focus();
+    await act(async () => {
+      fireEvent.keyDown(keys, { key: 't', code: 'KeyT', metaKey: true });
+      fireEvent.keyUp(keys, { key: 't', code: 'KeyT', metaKey: true });
+    });
+    expect(input).not.toHaveBeenCalled();
+    expect(view.getSnapshot().pending).toEqual([{ action: 'new_tab' }]);
+    await act(async () => {
+      FakeSocket.last?.onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: [
+        { targetId: 'A', active: false, url: 'https://example.com/' },
+        { targetId: 'N', active: true, url: 'about:blank' },
+      ] }) });
+    });
+    expect(screen.getByRole('textbox', { name: 'Search or enter an address' })).toHaveFocus();
+    expect(view.getSnapshot().pending).toEqual([]);
+  });
+
+  it('opens a tab on Cmd+T from the start page field too', async () => {
+    await onPage('about:blank', true);
+    const open = vi.spyOn(view, 'openTab').mockResolvedValue(null);
+    const field = screen.getByRole('textbox', { name: 'Search or enter an address' });
+    field.focus();
+    fireEvent.keyDown(field, { key: 't', metaKey: true });
+    // Ctrl+T on a Mac is the field's own.
+    fireEvent.keyDown(field, { key: 't', ctrlKey: true });
+    expect(open).toHaveBeenCalledTimes(1);
   });
 
   it('lets go of the keys still down on the page when typing moves elsewhere, and keeps the hold', async () => {

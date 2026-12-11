@@ -411,6 +411,17 @@ def close_tab(address: str, target: str) -> bool:
     return open_pages is not None and target in open_pages and len(open_pages) > 1 and close(address, target)
 
 
+def new_tab(address: str) -> str | None:
+    """Open a blank tab for the person, which Chrome and the desktop app's gate
+    both put in front; its target, or None when the browser does not answer."""
+    try:
+        with DevTools(address, _TAB_S) as browser:
+            target = browser.call("Target.createTarget", {"url": "about:blank"}).get("targetId")
+    except (OSError, DevToolsError, ValueError):
+        return None
+    return target if isinstance(target, str) else None
+
+
 def go(address: str, target: str, action: str, url: str, timeout: float) -> bool:
     """Take *target*, the tab the person sees, to *url*, back, forward or to
     itself again, answering once Chrome commits to the page rather than once

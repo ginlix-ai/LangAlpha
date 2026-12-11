@@ -1,19 +1,22 @@
 import React, { useEffect, useRef } from 'react';
-import { Globe, X } from 'lucide-react';
+import { Globe, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
+import { isDesktopShell } from '@/lib/desktop';
 import type { BrowserNavigation } from '../../utils/api/sandbox';
 import { showAddress } from './browserAddress';
 import { isBlankPage } from './browserPhase';
 import type { BrowserTab } from './browserProtocol';
-import { pendingTabs } from './browserTabs';
+import { opensTab, pendingTabs } from './browserTabs';
+import { isNewTabKey, newTabKeyShortcuts, newTabShortcutLabel } from '../viewers/browserInput';
 
 /**
- * The browser's tabs in a row under its toolbar, once there is more than one.
- * The panel shows one tab at a time, so a link that opens a tab leaves the one
- * before running out of sight, using the computer's memory; here each stays in
- * view. Switching or closing one takes the page from the agent, as going to an
- * address does, and shows at once, before the computer has done it.
+ * The browser's tabs in a row under its toolbar, with a button at its end that
+ * opens a blank one. The panel shows one tab at a time, so a link that opens a
+ * tab leaves the one before running out of sight, using the computer's memory;
+ * here each stays in view. Opening, switching or closing one takes the page
+ * from the agent, as going to an address does, and shows at once, before the
+ * computer has done it.
  */
 export function BrowserTabStrip({
   tabs,
@@ -21,6 +24,7 @@ export function BrowserTabStrip({
   held,
   onShow,
   onClose,
+  onOpen,
 }: {
   tabs: BrowserTab[];
   /** The person's navigations on their way to the computer. */
@@ -29,12 +33,14 @@ export function BrowserTabStrip({
   held: boolean;
   onShow: (tab: string) => void;
   onClose: (tab: string) => void;
+  onOpen: () => void;
 }): React.ReactElement | null {
   const { t } = useTranslation();
   const strip = useRef<HTMLDivElement>(null);
   const listed = pendingTabs(tabs, pending);
   const open = listed.filter((tab) => !tab.closing).length;
   const shown = listed.find((tab) => tab.shown)?.id ?? null;
+  const opening = opensTab(pending);
 
   // The tab shown stays in sight however many there are.
   useEffect(() => {
@@ -43,10 +49,15 @@ export function BrowserTabStrip({
     node?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [shown]);
 
-  if (tabs.length < 2) return null;
+  if (tabs.length === 0) return null;
   // The arrows move between tabs as a tab list's do, past one closing; only
   // Enter or Space switches, since a switch takes the page from the agent.
   const moveFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isNewTabKey(event)) {
+      event.preventDefault();
+      if (!event.repeat && !opening) onOpen();
+      return;
+    }
     const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
     const edge = { Home: 'first', End: 'last' }[event.key];
     if (step === undefined && edge === undefined) return;
@@ -57,10 +68,15 @@ export function BrowserTabStrip({
     const next = edge === 'first' ? 0 : edge === 'last' ? all.length - 1 : (at + (step ?? 0) + all.length) % all.length;
     all[next]?.focus();
   };
+  // A blank tab's title is its address (`about:blank`), which names nothing.
   const name = (tab: BrowserTab) =>
-    tab.title || (isBlankPage(tab.url) ? '' : showAddress(tab.url)?.host) || t('filePanel:browser.newTab', 'New tab');
-  const hint = held ? null : t('filePanel:browser.tabsHint', 'Switching or closing a tab takes control from the agent. Shift+Esc hands it back.');
+    (isBlankPage(tab.url) ? '' : tab.title || showAddress(tab.url)?.host) || t('filePanel:browser.newTab', 'New tab');
+  const hint = held ? null : t('filePanel:browser.tabsHint', 'Opening, switching or closing a tab takes control from the agent. Shift+Esc hands it back.');
   const closeLabel = t('filePanel:browser.closeTab', 'Close tab');
+  const openLabel = t('filePanel:browser.openTab', 'New tab');
+  // A browser keeps Cmd+T for itself, so the key is the page's only in the app.
+  const keys = isDesktopShell();
+  const openTitle = keys ? t('filePanel:browser.openTabKeys', { keys: newTabShortcutLabel() }) : openLabel;
   return (
     <div
       ref={strip}
@@ -108,6 +124,18 @@ export function BrowserTabStrip({
           </div>
         );
       })}
+      <button
+        type="button"
+        className="browser-tab-new tap-target"
+        title={hint ? `${openTitle}\n${hint}` : openTitle}
+        aria-label={openLabel}
+        aria-keyshortcuts={keys ? newTabKeyShortcuts() : undefined}
+        aria-busy={opening || undefined}
+        disabled={opening}
+        onClick={onOpen}
+      >
+        {opening ? <Loader size={12} className="text-current" /> : <Plus className="h-3 w-3" />}
+      </button>
     </div>
   );
 }

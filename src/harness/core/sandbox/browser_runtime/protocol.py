@@ -285,8 +285,9 @@ def _coordinate(value: object) -> bool:
 
 #: Where the person holding the page can take it from the panel: to an address,
 #: back or forward through the tab's history, or to itself again; or which tab
-#: the browser shows, and which it closes, from the panel's tab list.
-NavigateAction = Literal["open", "back", "forward", "reload", "show_tab", "close_tab"]
+#: the browser shows, and which it closes, from the panel's tab list, or a
+#: blank one it opens in front.
+NavigateAction = Literal["open", "back", "forward", "reload", "show_tab", "close_tab", "new_tab"]
 NAVIGATE_ACTIONS: tuple[NavigateAction, ...] = get_args(NavigateAction)
 #: The actions that name a tab, by its DevTools target id.
 TAB_ACTIONS: tuple[NavigateAction, ...] = ("show_tab", "close_tab")

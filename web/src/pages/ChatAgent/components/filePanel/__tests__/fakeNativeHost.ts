@@ -6,6 +6,7 @@ export function fakeNativeHost() {
   const pages = new Set<(page: BrowserPage) => void>();
   const touches = new Set<() => void>();
   const handBacks = new Set<() => void>();
+  const newTabs = new Set<() => void>();
   const actives = new Set<() => void>();
   // The app hosts the browser and has no tab yet; null is another run hosting it.
   let now: BrowserPage | null = { url: null, tabs: [], needsChrome: false };
@@ -18,6 +19,7 @@ export function fakeNativeHost() {
     onTouched: (listener: () => void) => { touches.add(listener); return () => { touches.delete(listener); }; },
     onActive: (listener: () => void) => { actives.add(listener); return () => { actives.delete(listener); }; },
     onHandBack: (listener: () => void) => { handBacks.add(listener); return () => { handBacks.delete(listener); }; },
+    onNewTab: (listener: () => void) => { newTabs.add(listener); return () => { newTabs.delete(listener); }; },
     openChromeSignin: vi.fn(async (): Promise<{ ok: boolean; reason?: string }> => ({ ok: true })),
     armTouch: vi.fn(),
     setHeld: vi.fn((_on: boolean) => {}),
@@ -29,6 +31,7 @@ export function fakeNativeHost() {
     push: (page: BrowserPage) => { for (const listener of [...pages]) listener(page); },
     touch: () => { for (const listener of [...touches]) listener(); },
     handBack: () => { for (const listener of [...handBacks]) listener(); },
+    newTab: () => { for (const listener of [...newTabs]) listener(); },
     active: () => { for (const listener of [...actives]) listener(); },
     pageIs: (page: BrowserPage | null) => { now = page; },
   };

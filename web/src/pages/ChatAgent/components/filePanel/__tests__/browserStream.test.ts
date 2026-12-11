@@ -936,6 +936,41 @@ describe('control of the page', () => {
     expect(session.getSnapshot().pending).toEqual([]);
   });
 
+  it('opens a tab for the person, taking the page on the way, whose start page then takes the keys once', async () => {
+    const { session, navigate, control, sockets, settle } = await live();
+    const tabs = (list: { targetId: string; url: string; active: boolean }[]) =>
+      sockets[0].onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: list }) });
+    tabs([{ targetId: 'A', url: 'https://a.example', active: true }]);
+    let opened = false;
+    const opening = session.openTab().then((refusal) => { opened = true; return refusal; });
+    expect(session.getSnapshot().pending).toEqual([{ action: 'new_tab' }]);
+    await settle();
+    expect(control).toHaveBeenLastCalledWith(session.holder, 'take');
+    expect(navigate).toHaveBeenLastCalledWith(session.holder, { action: 'new_tab' });
+    // Answered before the stream shows the blank tab, which it waits for.
+    expect(opened).toBe(false);
+    tabs([{ targetId: 'A', url: 'https://a.example', active: false }, { targetId: 'N', url: 'about:blank', active: true }]);
+    await expect(opening).resolves.toBeNull();
+    expect(session.getSnapshot().pending).toEqual([]);
+    expect(session.claimStartFocus()).toBe(true);
+    expect(session.claimStartFocus()).toBe(false);
+  });
+
+  it('leaves no start page to take the keys for a tab that did not open, nor long after one did', async () => {
+    const { session, navigate, settle } = await live();
+    navigate.mockResolvedValueOnce('failed');
+    const refused = session.openTab();
+    await settle();
+    await expect(refused).resolves.toBe('failed');
+    expect(session.claimStartFocus()).toBe(false);
+    // Opened, with no start page to show it for a while.
+    const opening = session.openTab();
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(opening).resolves.toBeNull();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(session.claimStartFocus()).toBe(false);
+  });
+
   it('leaves the tabs as they are when the page could not be taken', async () => {
     const { session, navigate, control, settle } = await live();
     control.mockResolvedValueOnce(false);

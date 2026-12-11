@@ -6,10 +6,10 @@ import { isImeComposing } from '@/lib/ime';
 import { focusIsLost } from '@/lib/inputModality';
 import { cn } from '@/lib/utils';
 import type { BrowserStartState } from '../filePanel/browserPhase';
-import { visitFor } from '../filePanel/browserRefusal';
+import { openTabFor, visitFor } from '../filePanel/browserRefusal';
 import type { BrowserViewSession } from '../filePanel/browserStream';
 import { useBrowserViewState } from '../filePanel/useBrowserView';
-import { isHandBackKey } from './browserInput';
+import { isHandBackKey, isNewTabKey } from './browserInput';
 
 const STATUS: Record<BrowserStartState, [key: string, fallback: string]> = {
   open: ['filePanel:browser.startStatusOpen', 'Open'],
@@ -45,16 +45,18 @@ export function BrowserStartPage({
   computerName: string | null;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const { visiting } = useBrowserViewState(view);
+  const { visiting, phase, tabs } = useBrowserViewState(view);
+  const shownTab = tabs.find((tab) => tab.active)?.id ?? null;
   const going = visiting !== null;
   // A refused visit leaves what was typed to be fixed.
   const [draft, setDraft] = useState(() => visiting ?? '');
   const field = useRef<HTMLInputElement>(null);
 
-  // Ready to type into, unless the person is already typing somewhere else.
+  // Ready to type into, unless the person is already typing somewhere else,
+  // and for a tab they just opened wherever they were, as a browser's new tab is.
   useEffect(() => {
-    if (focusIsLost()) field.current?.focus({ preventScroll: true });
-  }, []);
+    if (view.claimStartFocus() || focusIsLost()) field.current?.focus({ preventScroll: true });
+  }, [view, shownTab]);
 
   const go = async () => {
     const typed = draft.trim();
@@ -108,6 +110,9 @@ export function BrowserStartPage({
               // The note's promise holds here too: the person may hold a blank page.
               e.preventDefault();
               view.releaseControl();
+            } else if (isNewTabKey(e) && phase === 'live') {
+              e.preventDefault();
+              if (!e.repeat) void openTabFor(t, view);
             }
           }}
         />

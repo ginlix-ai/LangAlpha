@@ -248,8 +248,8 @@ async def navigate_browser(
     x_user_id: CurrentUserId,
     body: BrowserNavigateRequest,
 ) -> BrowserNavigateResponse:
-    """Take the page to an address, back or forward, or show or close a tab, for
-    the viewer holding it.
+    """Take the page to an address, back or forward, or open, show or close a
+    tab, for the viewer holding it.
 
     Only a viewer's own live hold lets it through, as the page is the agent's
     otherwise. A stopped computer is not started for it.

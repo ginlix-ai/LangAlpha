@@ -306,6 +306,9 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
   /** Shift+Esc in the shown tab: the person hands the page back. Answers the way to stop listening. */
   onBrowserHandBack: (callback) => subscribe('shell:browser-hand-back', callback),
 
+  /** Cmd+T (Ctrl+T off a Mac) in the shown tab: the person opens a tab. Answers the way to stop listening. */
+  onBrowserNewTab: (callback) => subscribe('shell:browser-new-tab', callback),
+
   /** The browser as it is now, the same shape `onBrowserPage` pushes; null with no browser here. */
   getBrowserPage: () => ipcRenderer.invoke('shell:browser-page-now'),
 

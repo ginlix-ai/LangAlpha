@@ -42,10 +42,10 @@ function reach(barrier, op, what, ms = 2000) {
 const quiet = { log() {}, warn() {} }
 
 /** The tabs on a session of their own, and the person's view of them. */
-function browser({ describePage } = {}) {
+function browser({ describePage, platform } = {}) {
   const profile = createProfile({ log: quiet })
   const host = createHost({ profile, describePage, log: quiet })
-  const view = createView({ host, log: quiet })
+  const view = createView({ host, log: quiet, platform })
   return { profile, host, view }
 }
 
@@ -816,6 +816,34 @@ describe('the tab as the person sees it', () => {
     host.agentInput(id, false, 'Input.dispatchKeyEvent')
     assert.equal(handed, 1, "the agent's Shift+Esc handed the page back")
     assert.equal(prevented, false, "the agent's Shift+Esc never reached the page")
+  })
+
+  test('opens a tab on Cmd+T in the shown tab, Ctrl+T off a Mac', async () => {
+    for (const [platform, keys, other] of [
+      ['darwin', { meta: true }, { control: true }],
+      ['win32', { control: true }, { meta: true }],
+    ]) {
+      const { host, view } = browser({ platform })
+      const id = await host.createTab()
+      const wc = viewOf(id).webContents
+      let opened = 0
+      view.on('new-tab', () => { opened += 1 })
+      const newTab = { type: 'keyDown', key: 't', ...keys }
+      assert.equal(input(wc, 'before-input-event', newTab), false, 'a parked tab kept the key')
+      assert.equal(opened, 0, 'a parked tab opened one')
+      view.show(appWindow(), { x: 0, y: 0, width: 100, height: 100 })
+      assert.equal(input(wc, 'before-input-event', newTab), true, 'the page heard the keys too')
+      assert.equal(opened, 1)
+      // Another platform's key, a shifted one, or its release is the page's.
+      for (const fields of [{ type: 'keyDown', key: 't', ...other }, { ...newTab, shift: true }, { ...newTab, type: 'keyUp' }]) {
+        assert.equal(input(wc, 'before-input-event', fields), false)
+      }
+      // The agent's own Cmd+T is a key for the page.
+      host.agentInput(id, true, 'Input.dispatchKeyEvent')
+      assert.equal(input(wc, 'before-input-event', newTab), false, "the agent's Cmd+T never reached the page")
+      host.agentInput(id, false, 'Input.dispatchKeyEvent')
+      assert.equal(opened, 1, `${platform}: the wrong keys opened a tab`)
+    }
   })
 })
 

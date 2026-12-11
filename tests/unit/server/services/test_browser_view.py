@@ -592,6 +592,9 @@ async def test_a_tab_action_sends_the_tab_it_names_and_only_a_tab():
     sandbox = _sandbox(json.dumps({"done": True}))
     assert await browser_navigate(sandbox, holder="view-1", action="show_tab", address=None, tab="AB12") is None
     assert sandbox.runtime.exec.await_args.args[0].endswith("navigate view-1 show_tab AB12")
+    # A new tab names none, whatever the request carried.
+    assert await browser_navigate(sandbox, holder="view-1", action="new_tab", address=None, tab="AB12") is None
+    assert sandbox.runtime.exec.await_args.args[0].endswith("navigate view-1 new_tab")
     sandbox.runtime.exec.reset_mock()
     assert await browser_navigate(sandbox, holder="view-1", action="close_tab", address=None, tab="a b") == "failed"
     assert await browser_navigate(sandbox, holder="view-1", action="close_tab", address=None) == "failed"

@@ -159,6 +159,19 @@ describe('the native page placed over the panel', () => {
     expect(setHeld.mock.calls.at(-1)).toEqual([false]);
   });
 
+  it('hears Cmd+T in the native page only on the watch it shows', async () => {
+    const h = shown();
+    await h.settle();
+    const heard = vi.fn();
+    const off = h.session.native.subscribeNewTab(heard);
+    h.newTab();
+    expect(heard).toHaveBeenCalledTimes(1);
+    h.session.native.stop();
+    h.newTab();
+    off();
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
   it('says a hold it already has to the app it is placed in again', async () => {
     const h = shown();
     await h.settle();

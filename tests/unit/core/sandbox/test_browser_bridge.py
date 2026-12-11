@@ -3955,6 +3955,75 @@ def test_tab_actions_are_the_holder_s_only(chrome_tabs):
     assert chrome_tabs.asked == []
 
 
+@pytest.fixture
+def new_tabs(chrome_tabs):
+    """``chrome_tabs`` where a new tab, N, opens in front."""
+    chrome_tabs.monkeypatch.setattr(care, "memory_full", lambda: False)
+
+    def new_tab(address):
+        chrome_tabs.asked.append(("new",))
+        chrome_tabs.pages["N"] = {"targetId": "N", "url": "about:blank"}
+        return "N"
+
+    chrome_tabs.monkeypatch.setattr(tabs, "new_tab", new_tab)
+    return chrome_tabs
+
+
+def test_the_person_opens_a_tab_in_front_and_the_engine_follows(new_tabs, engine_runs):
+    assert machine.open_tab("a") == {"done": True}
+    assert new_tabs.asked == [("new",), ("show", "N"), ("align", _DEVTOOLS)]
+    assert engine_runs == []
+    # Shown last, so making room never closes it.
+    assert set(json.loads(protocol.state_file(tabs._SHOWN_FILE).read_text())) == {"N"}
+
+
+def test_a_new_tab_the_engine_has_not_listed_yet_is_looked_for_again(new_tabs, monkeypatch):
+    monkeypatch.setattr(machine, "_NEW_TAB_SEEN_S", 0)
+    found = iter([tabs.Aligned("R"), tabs.Aligned("N")])
+    monkeypatch.setattr(tabs, "align", lambda record, h, address, timeout, wanted=None: next(found))
+    assert machine.open_tab("a") == {"done": True}
+    found = iter([tabs.Aligned("R"), tabs.Aligned("R")])
+    assert machine.open_tab("a") == {"done": False, "reason": "failed"}
+
+
+def test_no_tab_opens_without_devtools_or_with_memory_short(new_tabs, monkeypatch):
+    monkeypatch.setattr(care, "memory_full", lambda: True)
+    assert machine.open_tab("a") == {"done": False, "reason": "failed"}
+    monkeypatch.setattr(care, "memory_full", lambda: False)
+    monkeypatch.setattr(tabs, "devtools_address", lambda seen: None)
+    assert machine.open_tab("a") == {"done": False, "reason": "failed"}
+    assert new_tabs.asked == []
+    assert machine.open_tab("someone-else") == {"done": False, "reason": "not_held"}
+
+
+def test_a_new_tab_is_asked_of_the_browser_s_devtools(monkeypatch):
+    asked: list[tuple[str, dict]] = []
+
+    class Browser:
+        def __init__(self, address, timeout):
+            assert address == _DEVTOOLS
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def call(self, method, params=None):
+            asked.append((method, params))
+            return {"targetId": "N"}
+
+    monkeypatch.setattr(tabs, "DevTools", Browser)
+    assert tabs.new_tab(_DEVTOOLS) == "N"
+    assert asked == [("Target.createTarget", {"url": "about:blank"})]
+
+    def refused(address, timeout):
+        raise OSError
+
+    monkeypatch.setattr(tabs, "DevTools", refused)
+    assert tabs.new_tab(_DEVTOOLS) is None
+
+
 @pytest.mark.parametrize(
     ("argv", "parsed"),
     [
@@ -3962,10 +4031,14 @@ def test_tab_actions_are_the_holder_s_only(chrome_tabs):
         (["a", "close_tab", "B"], True),
         (["a", "show_tab"], False),
         (["a", "close_tab", "../x"], False),
+        (["a", "new_tab"], True),
+        (["a", "new_tab", "B"], False),
     ],
 )
 def test_a_tab_action_names_one_tab(argv, parsed, monkeypatch):
     monkeypatch.setattr(machine, "navigate", lambda *a, **kw: {"done": True})
+    monkeypatch.setattr(machine, "act_on_tab", lambda *a, **kw: {"done": True})
+    monkeypatch.setattr(machine, "open_tab", lambda *a, **kw: {"done": True})
     assert (machine._navigate_command(argv) is not None) is parsed
 
 

@@ -1907,7 +1907,7 @@ describe('the bridge says what the shell can do', () => {
     assert.deepEqual(callable, [
       'beginMcpOAuth', 'bindMcpOAuth', 'cancelMcpOAuth', 'clearNotifications', 'coverBrowser', 'disableRemoteControl',
       'enableRemoteControl', 'getBrowserPage', 'getDesktopSettings', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
-      'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserPage', 'onBrowserTouched',
+      'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserNewTab', 'onBrowserPage', 'onBrowserTouched',
       'onDesktopSettings', 'onMenuCommand',
       'onNotificationAction', 'onTrayRefresh', 'onUpdateState', 'openChromeSignin', 'openExternal', 'openInMain',
       'savePdf', 'setAttention', 'setBrowserHeld', 'setDesktopSettings', 'setMenuCommands', 'setPacks', 'setTheme', 'setTrayItems',

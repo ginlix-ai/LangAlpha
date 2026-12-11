@@ -174,13 +174,14 @@ export async function fitBrowser(workspaceId: string, viewer: string, size: Brow
 /** Where the person holding the page takes it: to what they typed, which the
  *  computer reads as an address bar does (an address, or a search for the
  *  words), back, forward or the same page again, or to another of the
- *  browser's tabs, or which tab it closes. Back on a tab a link opened, while
- *  it has gone nowhere but through the opener's own redirects, closes it and
- *  shows the opener. */
+ *  browser's tabs, or which tab it closes, or to a blank tab it opens in
+ *  front. Back on a tab a link opened, while it has gone nowhere but through
+ *  the opener's own redirects, closes it and shows the opener. */
 export type BrowserNavigation =
   | { action: 'open'; url: string }
   | { action: 'back' | 'forward' | 'reload' }
-  | { action: 'show_tab' | 'close_tab'; tab: string };
+  | { action: 'show_tab' | 'close_tab'; tab: string }
+  | { action: 'new_tab' };
 /** Why a navigation did nothing: the hold lapsed, the browser closed, the address
  *  is not a web page's, or the page could not be reached. */
 export type BrowserNavigateRefusal = 'not_held' | 'not_running' | 'bad_address' | 'failed';

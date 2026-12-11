@@ -31,15 +31,21 @@ const COVER_TRIES = 3
 // native view takes the keys itself, so the app hears it there.
 const isHandBack = (input) => input?.type === 'keyDown' && input.key === 'Escape' && input.shift && !input.control && !input.meta && !input.alt
 
+// Cmd+T, or Ctrl+T off a Mac, opens a tab as a browser's does, from the
+// native view as from the stream's.
+const isNewTab = (input, mac) => input?.type === 'keyDown' && input.key?.toLowerCase() === 't' && !input.shift && !input.alt &&
+  (mac ? Boolean(input.meta) && !input.control : Boolean(input.control) && !input.meta)
+
 // A key with Command or Control on the shield is the app's shortcut, not typing
 // on the page, so it asks for no hold.
 const isShortcut = (input) => input?.type !== 'mouseDown' && Boolean(input?.meta || input?.control)
 
 /**
  * Emits `touched` (the person's first click or key, once per show), `active`
- * (any of their input, now and then) and `hand-back`.
+ * (any of their input, now and then), `hand-back` and `new-tab`.
  */
-function createView({ host, electron: e = electron, log = console, now = () => performance.now() }) {
+function createView({ host, electron: e = electron, log = console, now = () => performance.now(), platform = process.platform }) {
+  const mac = platform === 'darwin'
   const view = new EventEmitter()
   // Where the person sees the browser: { tab, win, rect, unbind, covered, still,
   // capturing }; `capturing` while a cover takes the still it will stand in for
@@ -107,6 +113,12 @@ function createView({ host, electron: e = electron, log = console, now = () => p
       if (isHandBack(input) && isOnShow(tab) && !host.agentKeying?.(tab)) {
         event.preventDefault()
         view.emit('hand-back')
+        return
+      }
+      // Nor is its Cmd+T a tab of the person's.
+      if (isNewTab(input, mac) && isOnShow(tab) && !host.agentKeying?.(tab)) {
+        event.preventDefault()
+        view.emit('new-tab')
         return
       }
       if (isOnShow(tab) && showing.capturing) {

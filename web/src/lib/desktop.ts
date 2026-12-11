@@ -401,6 +401,8 @@ export interface DesktopBridge {
   onBrowserActive?(callback: () => void): () => void;
   /** Shift+Esc in the shown view: the person hands the page back. */
   onBrowserHandBack?(callback: () => void): () => void;
+  /** Cmd+T (Ctrl+T off a Mac) in the shown view: the person opens a tab. */
+  onBrowserNewTab?(callback: () => void): () => void;
   /** Open the page in the real Chrome, where a Google sign-in is accepted. */
   openChromeSignin?(): Promise<{ ok: boolean; reason?: string }>;
 }
@@ -828,6 +830,8 @@ export interface NativeBrowserHost {
   onActive: ((listener: () => void) => () => void) | null;
   /** Shift+Esc in the native page, which takes the keys itself. */
   onHandBack: (listener: () => void) => () => void;
+  /** Cmd+T in the native page, as Shift+Esc; never heard on an older shell. */
+  onNewTab: (listener: () => void) => () => void;
   /** Null on a shell that cannot open Chrome for a Google sign-in. */
   openChromeSignin: (() => Promise<{ ok: boolean; reason?: string }>) | null;
   /**
@@ -870,6 +874,7 @@ export function nativeBrowserHost(): NativeBrowserHost | null {
     onTouched: (listener) => listen('onBrowserTouched', listener),
     onActive: has('onBrowserActive') ? (listener) => listen('onBrowserActive', listener) : null,
     onHandBack: (listener) => listen('onBrowserHandBack', listener),
+    onNewTab: (listener) => listen('onBrowserNewTab', listener),
     openChromeSignin: has('openChromeSignin')
       ? async () => (await ask('openChromeSignin')) ?? { ok: false }
       : null,

@@ -554,7 +554,8 @@ writes nothing there and the agent's browser stays Chrome.
   (`setBrowserHeld`), a transparent view over the tab (`shield.js`) keeps all their
   input off a page they do not hold, so that touch only takes it; any input of theirs there is
   `onBrowserActive` at most every ten seconds, which keeps their hold alive; Shift+Esc
-  is `onBrowserHandBack`. Every
+  is `onBrowserHandBack`, and Cmd+T (Ctrl+T elsewhere) `onBrowserNewTab`, which gives
+  the keys back to the app's page for the new tab's start page. Every
   member is feature-detected, so an older shell keeps the stream.
 - **Google's sign-in** refuses an embedded browser. On its sign-in page the Browser tab
   offers the person's own Chrome-family browser (`openChromeSignin`): started on a

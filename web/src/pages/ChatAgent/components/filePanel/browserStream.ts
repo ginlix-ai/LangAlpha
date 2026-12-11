@@ -178,7 +178,7 @@ type Ask = 'look' | 'start' | 'recheck' | 'chrome';
 
 /** How a take ended; `gone` is a take its watch, or the hold's state, moved past. */
 type Take = 'held' | 'refused' | 'failed' | 'gone';
-type TabNavigation = Extract<BrowserNavigation, { action: 'show_tab' | 'close_tab' }>;
+type TabNavigation = Extract<BrowserNavigation, { action: 'show_tab' | 'close_tab' | 'new_tab' }>;
 
 export class BrowserViewSession {
   /** Whose hold this view's is, for its whole life: a renewal or a release from
@@ -224,6 +224,9 @@ export class BrowserViewSession {
   /** Counts the person handing the page back, which has the last word over a
    *  visit they asked for before it. */
   private handBacks = 0;
+  /** Until when the start page takes the keys, for a tab the person opened:
+   *  while it is on its way, and a little after. */
+  private startFocusUntil = -Infinity;
   private captionTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** The page as streamed frames: the canvas, the view's size and the person's input. */
@@ -460,10 +463,10 @@ export class BrowserViewSession {
     return this.pend(navigation, () => this.go(navigation));
   }
 
-  /** Show or close one of the browser's tabs for the person, taking the page
-   *  on the way as going to an address does: the row of tabs is where they ask
-   *  for it, with no reason to look for the hold first. Resolves to why
-   *  nothing was done, or null. */
+  /** Show, close or open one of the browser's tabs for the person, taking the
+   *  page on the way as going to an address does: the row of tabs is where
+   *  they ask for it, with no reason to look for the hold first. Resolves to
+   *  why nothing was done, or null. */
   async actOnTab(navigation: TabNavigation): Promise<BrowserNavigateRefusal | null> {
     const server = this.server;
     if (!server || this.state.phase !== 'live') return 'not_running';
@@ -473,6 +476,26 @@ export class BrowserViewSession {
       if (taken === 'gone' || this.server !== server) return null;
       return taken === 'held' ? this.go(navigation) : 'failed';
     });
+  }
+
+  /** Open a blank tab in front for the person, whose start page then takes
+   *  their keys (`claimStartFocus`), as a browser's new tab does. */
+  async openTab(): Promise<BrowserNavigateRefusal | null> {
+    this.startFocusUntil = Infinity;
+    const refusal = await this.actOnTab({ action: 'new_tab' });
+    // Unless the tab's start page took them already, kept a little past the
+    // answer for the stream to show the tab, and no longer, so a blank page
+    // the person did not open never takes the keys.
+    if (this.startFocusUntil === Infinity) this.startFocusUntil = refusal === null ? Date.now() + LAND_WAIT_MS : -Infinity;
+    return refusal;
+  }
+
+  /** Whether the start page showing now is for the tab the person just opened,
+   *  which it answers once. */
+  claimStartFocus(): boolean {
+    const claimed = Date.now() < this.startFocusUntil;
+    this.startFocusUntil = -Infinity;
+    return claimed;
   }
 
   /** Shows *navigation* as on its way for as long as *work* runs. A switch

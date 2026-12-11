@@ -74,6 +74,14 @@ function createBrowserHost({
   view.on('touched', () => main()?.webContents.send('shell:browser-touched'))
   view.on('active', () => main()?.webContents.send('shell:browser-active'))
   view.on('hand-back', () => main()?.webContents.send('shell:browser-hand-back'))
+  view.on('new-tab', () => {
+    const win = main()
+    if (!win) return
+    // The keys go back to the app's page, whose start page the new tab shows
+    // and whose address field takes them.
+    win.webContents.focus?.()
+    win.webContents.send('shell:browser-new-tab')
+  })
 
   // The gate once it listens: { gate, port, token, heal }, or null when it could
   // not start or was stopped while starting.

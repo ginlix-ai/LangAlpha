@@ -45,6 +45,7 @@ describe('nativeBrowserHost', () => {
     expect(host.onPage(() => {})).toBeTypeOf('function');
     expect(host.onTouched(() => {})).toBeTypeOf('function');
     expect(host.onHandBack(() => {})).toBeTypeOf('function');
+    expect(host.onNewTab(() => {})).toBeTypeOf('function');
     expect(host.openChromeSignin).toBeNull();
     expect(() => host.armTouch()).not.toThrow();
     expect(() => host.setHeld(true)).not.toThrow();
