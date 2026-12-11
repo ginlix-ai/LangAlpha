@@ -58,6 +58,7 @@ PUBLIC_MODULES: tuple[str, ...] = (
     "harness.core.project_context",  # which workspace folder a turn belongs to
     "harness.core.sandbox",  # the sandbox a session holds
     "harness.core.sandbox.browser_runtime.protocol",  # names shared with a computer's browser
+    "harness.core.sandbox.browser_runtime.proxy_wire",  # a forward proxy's wire, apart from its address rule
     "harness.core.sandbox.jobs.protocol",  # a detached job's wire, whose outbox a part fills
     "harness.core.sandbox.livefs_runtime.protocol",  # names shared with the file mount
     "harness.core.sandbox.providers",  # the sandbox provider factory

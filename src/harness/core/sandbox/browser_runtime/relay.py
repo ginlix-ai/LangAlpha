@@ -26,7 +26,7 @@ import hmac
 import secrets
 from dataclasses import dataclass
 
-from . import care, daemon, host, install, pacing, screen, tabs, video
+from . import care, daemon, host, install, pacing, proxy_wire, screen, tabs, video
 from .protocol import PATH_PREFIX, TOKEN_FILE, VIDEO_SUFFIX, state_file, write_state
 
 _LOG = "bridge.log"
@@ -168,11 +168,11 @@ def serve() -> int:
         try:
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), _HEAD_TIMEOUT_S)
         except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, OSError):
-            await daemon.answer(writer, b"400 Bad Request")
+            await proxy_wire.answer(writer, b"400 Bad Request")
             return
         asked, refusal = read_upgrade(head, token)
         if asked is None:
-            await daemon.answer(writer, refusal)
+            await proxy_wire.answer(writer, refusal)
             return
         if asked.video:
             await video.serve(reader, writer, asked.key)
@@ -184,14 +184,14 @@ def serve() -> int:
             )
         except (OSError, asyncio.TimeoutError):
             # The browser is restarting or has gone: a viewer reconnects.
-            await daemon.answer(writer, b"502 Bad Gateway")
+            await proxy_wire.answer(writer, b"502 Bad Gateway")
             return
         up_writer.write(asked.stream_head())
         if asked.paced:
             # The tabs closed for room, which the video hub says as well.
             await pacing.relay(reader, writer, up_reader, up_writer, lambda: {"closedForRoom": tabs.closed_for_room()})
             return
-        await asyncio.gather(daemon.pipe(reader, up_writer), daemon.pipe(up_reader, writer))
+        await asyncio.gather(proxy_wire.pipe(reader, up_writer), proxy_wire.pipe(up_reader, writer))
 
     async def tick(up: bool) -> None:
         care.tend(up)

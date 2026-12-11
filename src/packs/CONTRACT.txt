@@ -910,6 +910,14 @@ harness.core.sandbox.browser_runtime.protocol.typed_address
 harness.core.sandbox.browser_runtime.protocol.valid_tab
 harness.core.sandbox.browser_runtime.protocol.write_record
 harness.core.sandbox.browser_runtime.protocol.write_state
+harness.core.sandbox.browser_runtime.proxy_wire: module
+harness.core.sandbox.browser_runtime.proxy_wire.Request
+harness.core.sandbox.browser_runtime.proxy_wire.answer
+harness.core.sandbox.browser_runtime.proxy_wire.closing
+harness.core.sandbox.browser_runtime.proxy_wire.dial
+harness.core.sandbox.browser_runtime.proxy_wire.forward
+harness.core.sandbox.browser_runtime.proxy_wire.parse_head
+harness.core.sandbox.browser_runtime.proxy_wire.pipe
 harness.core.sandbox.jobs.protocol: module
 harness.core.sandbox.jobs.protocol.ForegroundReply
 harness.core.sandbox.jobs.protocol.JobReplyError

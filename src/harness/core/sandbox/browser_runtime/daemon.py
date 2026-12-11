@@ -20,7 +20,6 @@ Handler = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]
 
 _PROBE_TIMEOUT_S = 0.3
 _POLL_S = 0.05
-_READ_BYTES = 256 * 1024
 _WATCH_INTERVAL_S = 5.0
 # Long enough for a daemon restart and for a first start on a loaded machine.
 _STREAM_GONE_S = 45.0
@@ -114,32 +113,6 @@ async def serve_while_stream(
             if up:
                 last_seen = time.monotonic()
             await tick(up)
-
-
-async def answer(writer: asyncio.StreamWriter, status: bytes) -> None:
-    """Answer with *status* and nothing else, and close."""
-    writer.write(b"HTTP/1.1 " + status + b"\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
-    try:
-        await writer.drain()
-    except OSError:
-        pass
-    writer.close()
-
-
-async def pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, half_close: bool = False) -> None:
-    """Copy *reader* to *writer* until it ends. With *half_close* its end only
-    ends the writing side, and the caller closes both; else the writer closes."""
-    try:
-        while data := await reader.read(_READ_BYTES):
-            writer.write(data)
-            await writer.drain()
-        if half_close and writer.can_write_eof():
-            writer.write_eof()
-    except (OSError, asyncio.CancelledError):
-        writer.close()
-        return
-    if not half_close:
-        writer.close()
 
 
 def split_head(head: bytes) -> list[bytes] | None:
