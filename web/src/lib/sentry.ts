@@ -24,8 +24,15 @@ const CAPABILITY_PATH = /(\/(?:api\/v1\/public\/shared|wsfiles\/g|artifacts\/g|s
 // path (`/assets/s/x`).
 const SHARE_PAGE = /(^|[\s"'(=])((?:https?:\/\/[^/\s"']+)?\/[sa]\/)[^/?#\s"'()<>]+/g;
 
+// A session token named in an address: an auth link's fragment
+// (`#access_token=…&refresh_token=…`), which the SDK's query filter keeps.
+const SESSION_TOKEN = /([#&?;\s"'(]|^)((?:provider_)?(?:access|refresh)_token|provider_token|token_hash)=[^&#\s"'()<>]+/g;
+
 export function redactCapabilities(text: string): string {
-  return text.replace(SHARE_PAGE, '$1$2[redacted]').replace(CAPABILITY_PATH, '$1[redacted]');
+  return text
+    .replace(SHARE_PAGE, '$1$2[redacted]')
+    .replace(CAPABILITY_PATH, '$1[redacted]')
+    .replace(SESSION_TOKEN, '$1$2=[redacted]');
 }
 
 type Crumb = { category?: string; message?: string; data?: Record<string, unknown> };

@@ -286,6 +286,20 @@ describe('the session cookie, previous build vs this one', () => {
   });
 });
 
+describe('a cookie another page on the domain wrote', () => {
+  it('that is not valid percent-encoding leaves the session readable and writable', async () => {
+    cookieAccessor.set!.call(document, 'progress=100%; Path=/');
+    cookieAccessor.set!.call(document, 'broken%E0%A4%A=1; Path=/');
+    const written = await signIn(await client('current'));
+    expect(written.error).toBeNull();
+
+    const { data, error } = await (await client('current')).getSession();
+
+    expect(error).toBeNull();
+    expect(data.session?.access_token).toBe(written.data.session?.access_token);
+  });
+});
+
 describe('the PKCE verifier, previous build vs this one', () => {
   const startOAuth = (auth: GoTrueClient) =>
     auth.signInWithOAuth({

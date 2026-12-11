@@ -17,6 +17,15 @@ describe('redactCapabilities: a path that is its own credential leaves without i
     expect(redactCapabilities(input)).toBe(expected);
   });
 
+  it.each([
+    ['https://app.example/callback#access_token=eyJ.a.b&expires_in=3600&refresh_token=r1&type=invite',
+      'https://app.example/callback#access_token=[redacted]&expires_in=3600&refresh_token=[redacted]&type=invite'],
+    ['/auth/confirm#provider_token=p1&provider_refresh_token=p2', '/auth/confirm#provider_token=[redacted]&provider_refresh_token=[redacted]'],
+    ['/auth/confirm?token_hash=h1&type=recovery', '/auth/confirm?token_hash=[redacted]&type=recovery'],
+  ])('a session token in %s', (input, expected) => {
+    expect(redactCapabilities(input)).toBe(expected);
+  });
+
   it('leaves an ordinary path alone', () => {
     expect(redactCapabilities('/chat/t/abc/assets/s/x')).toBe('/chat/t/abc/assets/s/x');
     expect(redactCapabilities('/api/v1/threads/abc/feedback')).toBe('/api/v1/threads/abc/feedback');
@@ -33,6 +42,14 @@ describe('redactEvent: an event leaves with no capability in it', () => {
     });
     expect(JSON.stringify(out)).not.toMatch(/GRANT1|SHARE123|SHARE9|CODE1/);
     expect(out.breadcrumbs).toHaveLength(1);
+  });
+
+  it('redacts a session token an auth link carried in its fragment, in the address and the crumbs', () => {
+    const out = redactEvent({
+      request: { url: 'https://app.example/callback#access_token=AT1&refresh_token=RT1' },
+      breadcrumbs: [{ category: 'navigation', data: { from: '/', to: '/callback#access_token=AT1&refresh_token=RT1' } }],
+    });
+    expect(JSON.stringify(out)).not.toMatch(/AT1|RT1/);
   });
 });
 
