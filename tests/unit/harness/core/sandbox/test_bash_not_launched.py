@@ -155,3 +155,33 @@ async def test_a_foreground_run_past_its_time_is_ended_in_the_sandbox(
     runtime.exec = AsyncMock(return_value=ExecResult("", "connection reset", -1))
     again = await sandbox.run_foreground(spec, 1)
     assert again == jobs.Ended(again.handle, exit_code=-1, output="")
+
+
+@pytest.mark.asyncio
+async def test_a_foreground_run_whose_report_the_exec_cap_cut_has_an_unknown_exit(
+    sandbox, runtime, tmp_path
+):
+    """Output past the exec's cap takes the report with it, and the exec's own
+    exit code is the wrapper's, so the command's is unknown and its output kept."""
+    output = "lots of output\n[output truncated: kept the first 32 MiB; the rest was not read]"
+    runtime.exec = AsyncMock(return_value=ExecResult(output, "", 0, stdout_truncated=True))
+
+    outcome = await sandbox.run_foreground(_spec(tmp_path, "yes"), 30)
+
+    assert isinstance(outcome, jobs.Ended)
+    assert outcome.exit_code == -1
+    assert outcome.output == output
+
+
+@pytest.mark.asyncio
+async def test_a_foreground_run_with_no_report_and_whole_output_keeps_the_exec_exit(
+    sandbox, runtime, tmp_path
+):
+    """Without a cut, a missing report reads as the exec's own exit code."""
+    runtime.exec = AsyncMock(return_value=ExecResult("partial\n", "", 3))
+
+    outcome = await sandbox.run_foreground(_spec(tmp_path, "false"), 30)
+
+    assert isinstance(outcome, jobs.Ended)
+    assert outcome.exit_code == 3
+    assert outcome.output == "partial\n"

@@ -11,21 +11,33 @@ Covers:
 - DaytonaProvider.is_transient_error() classifies errors correctly
 """
 
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from daytona import DaytonaError, DaytonaNotFoundError
 from daytona.common.snapshot import PaginatedSnapshots, Snapshot
 from daytona_api_client import SnapshotState
 
 from harness.config.core import DaytonaConfig
 from harness.core.sandbox._defaults import SANDBOX_IMAGE_ENV, sandbox_thread_env
+from harness.core.sandbox.providers import _daytona_exec
+from harness.core.sandbox.providers._daytona_exec import (
+    exec_capped,
+    session_command_logs_capped,
+)
 from harness.core.sandbox.runtime import (
     ExecResult,
     RuntimeState,
     SandboxGoneError,
+)
+from tests.unit.core.sandbox.fake_daytona_toolbox import (
+    FakeResponse,
+    fake_sdk_sandbox,
+    toolbox_process,
 )
 
 
@@ -44,6 +56,19 @@ def _page(*snapshots: Snapshot, page: int = 1, total_pages: int = 1) -> Paginate
     )
 
 
+def _sdk_stream(*chunks: bytes, error: Exception | None = None):
+    """What the SDK's ``download_file_stream`` hands back: *chunks*, then
+    *error* if given."""
+
+    async def stream():
+        for chunk in chunks:
+            yield chunk
+        if error is not None:
+            raise error
+
+    return stream()
+
+
 # ---------------------------------------------------------------------------
 # DaytonaRuntime
 # ---------------------------------------------------------------------------
@@ -54,26 +79,7 @@ class TestDaytonaRuntime:
 
     @pytest.fixture
     def mock_sdk_sandbox(self):
-        sandbox = AsyncMock()
-        sandbox.id = "daytona-123"
-        sandbox.state = "started"
-        sandbox.process.exec = AsyncMock(
-            return_value=MagicMock(output="hello", exit_code=0)
-        )
-        sandbox.fs.upload_file = AsyncMock()
-        sandbox.fs.upload_files = AsyncMock()
-        sandbox.fs.download_file = AsyncMock(return_value=b"content")
-        sandbox.fs.list_files = AsyncMock(return_value=[])
-        sandbox.start = AsyncMock()
-        sandbox.stop = AsyncMock()
-        sandbox.delete = AsyncMock()
-        sandbox.archive = AsyncMock()
-        sandbox.get_work_dir = MagicMock(return_value="/home/workspace")
-        sandbox.cpu = "2"
-        sandbox.memory = "4096"
-        sandbox.created_at = "2026-01-01T00:00:00Z"
-        sandbox.auto_stop_interval = 3600
-        return sandbox
+        return fake_sdk_sandbox()
 
     @pytest.fixture
     def runtime(self, mock_sdk_sandbox):
@@ -111,14 +117,62 @@ class TestDaytonaRuntime:
         )
 
     @pytest.mark.asyncio
-    async def test_download_file_delegates(self, runtime, mock_sdk_sandbox):
-        from harness.core.sandbox.providers.daytona_runtime import _FS_TIMEOUT_S
+    async def test_download_file_reads_the_stream(self, runtime, mock_sdk_sandbox):
+        from harness.core.sandbox.providers.daytona_runtime import _STREAM_TIMEOUT_S
 
+        mock_sdk_sandbox.fs.download_file_stream = AsyncMock(
+            return_value=_sdk_stream(b"con", b"tent")
+        )
         data = await runtime.download_file("/path/file.txt")
-        mock_sdk_sandbox.fs.download_file.assert_called_once_with(
-            "/path/file.txt", _FS_TIMEOUT_S
+        mock_sdk_sandbox.fs.download_file_stream.assert_called_once_with(
+            "/path/file.txt", timeout=_STREAM_TIMEOUT_S
         )
         assert data == b"content"
+
+    @pytest.mark.asyncio
+    async def test_an_empty_file_the_sdk_fails_on_reads_as_empty(
+        self, runtime, mock_sdk_sandbox
+    ):
+        """The SDK raises for a file with no bytes instead of ending; the
+        sandbox saying the file is empty answers it."""
+        mock_sdk_sandbox.fs.download_file_stream = AsyncMock(
+            return_value=_sdk_stream(
+                error=DaytonaError("No file data received for: /w/empty.txt")
+            )
+        )
+        runtime.exec = AsyncMock(return_value=ExecResult("", "", 0))
+
+        assert [c async for c in runtime.download_file_stream("/w/empty.txt")] == []
+        assert "! -s /w/empty.txt" in runtime.exec.await_args.args[0]
+
+    @pytest.mark.asyncio
+    async def test_a_file_with_bytes_the_sdk_fails_on_still_fails(
+        self, runtime, mock_sdk_sandbox
+    ):
+        mock_sdk_sandbox.fs.download_file_stream = AsyncMock(
+            return_value=_sdk_stream(
+                error=DaytonaError("No file data received for: /w/full.txt")
+            )
+        )
+        runtime.exec = AsyncMock(return_value=ExecResult("", "", 1))
+
+        with pytest.raises(DaytonaError, match="No file data"):
+            async for _ in runtime.download_file_stream("/w/full.txt"):
+                pass
+
+    @pytest.mark.asyncio
+    async def test_another_stream_failure_asks_nothing_of_the_sandbox(
+        self, runtime, mock_sdk_sandbox
+    ):
+        mock_sdk_sandbox.fs.download_file_stream = AsyncMock(
+            return_value=_sdk_stream(error=DaytonaError("upstream reset"))
+        )
+        runtime.exec = AsyncMock(return_value=ExecResult("", "", 0))
+
+        with pytest.raises(DaytonaError, match="upstream reset"):
+            async for _ in runtime.download_file_stream("/w/f.txt"):
+                pass
+        runtime.exec.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_list_files_delegates(self, runtime, mock_sdk_sandbox):
@@ -271,6 +325,71 @@ class TestDaytonaRuntime:
         result = await runtime.session_logs("bg-0123456789ab")
 
         assert (result.cmd_id, result.exit_code, result.stdout) == ("c2", None, "c2")
+
+
+class TestToolboxReads:
+    """The toolbox's answers, read in chunks: JSON strings decoded across any
+    cut, and nothing past a bound held."""
+
+    TEXT = 'a"b\\c\n\t<>& é\U0001f600\x01/' * 40
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ascii_only", [True, False])
+    @pytest.mark.parametrize("chunk", [1, 2, 3, 5, 6, 7, 11, 12, 13, 4096])
+    async def test_strings_cut_anywhere_decode_as_json_does(self, ascii_only, chunk):
+        body = json.dumps({"exitCode": 0, "result": self.TEXT}, ensure_ascii=ascii_only)
+
+        result = await exec_capped(toolbox_process(FakeResponse(body, chunk=chunk)), "cmd")
+
+        assert (result.stdout, result.exit_code) == (self.TEXT, 0)
+
+    @pytest.mark.asyncio
+    async def test_an_older_toolbox_exit_code_is_read_from_code(self):
+        body = json.dumps({"result": "out", "code": 2})
+
+        result = await exec_capped(toolbox_process(FakeResponse(body)), "cmd")
+
+        assert (result.stdout, result.exit_code) == ("out", 2)
+
+    @pytest.mark.asyncio
+    async def test_an_error_status_raises_the_sdks_error_from_the_start_of_its_body(self):
+        body = json.dumps({"message": "no such session", "code": "NOT_FOUND"}) + " " * (
+            1024 * 1024
+        )
+        response = FakeResponse(body, status=404, chunk=4096)
+
+        with pytest.raises(DaytonaNotFoundError, match="no such session"):
+            await session_command_logs_capped(
+                toolbox_process(response), "s", "c", request_timeout=30
+            )
+        assert response.content.read_bytes <= _daytona_exec._ERROR_BODY_MAX
+        assert response.closed
+
+    @pytest.mark.asyncio
+    async def test_a_body_past_the_bound_is_refused(self, monkeypatch):
+        monkeypatch.setattr(_daytona_exec, "_BODY_MAX", 1000)
+        body = json.dumps({"exitCode": 0, "result": "x" * 5000})
+        response = FakeResponse(body, chunk=100)
+
+        with pytest.raises(DaytonaError, match="Failed to execute command"):
+            await exec_capped(toolbox_process(response), "cmd", cap=10)
+        assert response.content.read_bytes <= 1100
+        assert response.closed
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "body",
+        [
+            '{"exitCode": 0, "result": "cut sho',
+            '["not", "an object"]',
+            '{"exitCode": 0, "result": "bad \\x escape"}',
+            '{"' + "k" * (70 * 1024) + '": 1}',
+            "plain text",
+        ],
+    )
+    async def test_a_malformed_body_is_an_sdk_error(self, body):
+        with pytest.raises(DaytonaError, match="Failed to execute command"):
+            await exec_capped(toolbox_process(FakeResponse(body, chunk=4096)), "cmd")
 
 
 # ---------------------------------------------------------------------------

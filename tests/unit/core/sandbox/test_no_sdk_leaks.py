@@ -14,6 +14,7 @@ from pathlib import Path
 ALLOWED_DAYTONA_IMPORTS = {
     "src/harness/core/sandbox/providers/daytona.py",
     "src/harness/core/sandbox/providers/_daytona_errors.py",
+    "src/harness/core/sandbox/providers/_daytona_exec.py",
     "src/harness/core/sandbox/providers/_daytona_stream.py",
     "src/harness/core/sandbox/providers/daytona_runtime.py",
     "src/harness/core/sandbox/providers/daytona_secrets.py",
