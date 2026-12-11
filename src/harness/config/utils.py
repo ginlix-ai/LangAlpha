@@ -183,6 +183,11 @@ def create_sandbox_config(
         local_cfg = LocalConfig(**(sandbox_data.get("local") or {}))
         platform_secrets = sandbox_data.get("platform_secrets") or []
         offered_providers = sandbox_data.get("offered_providers") or []
+        paced = {
+            key: sandbox_data[key]
+            for key in ("progress_exec_budget", "progress_followers_max")
+            if sandbox_data.get(key) is not None
+        }
     elif "daytona" in config_data:
         # Backward compat: top-level "daytona:" key — implicitly daytona provider
         daytona_cfg = DaytonaConfig.from_section(config_data["daytona"] or {})
@@ -192,6 +197,7 @@ def create_sandbox_config(
         local_cfg = LocalConfig()
         platform_secrets = []
         offered_providers = []
+        paced = {}
     else:
         raise ValueError(
             "Missing required section: either 'sandbox' or 'daytona' must be present "
@@ -212,6 +218,7 @@ def create_sandbox_config(
         ssh=ssh_cfg,
         local=local_cfg,
         platform_secrets=platform_secrets,
+        **paced,
     )
 
     # Docker-specific env var overrides, whatever the deployment offers: a
