@@ -4,127 +4,196 @@ Sitemap fetching and summarization for web_fetch.
 Discovers sitemap URLs via robots.txt and well-known paths, parses sitemap XML,
 and produces a grouped summary for LLM context injection.
 
-Uses httpx + stdlib xml.etree.ElementTree.
+A sitemap is whatever the site serves, so every read is bounded: it goes
+through ``fetch_capped`` (public addresses only, each redirect checked, the
+body cut off at a cap), a gzipped sitemap is inflated only up to that same
+cap, and the XML is read by expat with any DTD refused, so a document can
+declare no entity to expand. A sitemap index is followed only so far: its
+first ``_MAX_INDEX_CHILDREN`` children, ``_MAX_DEPTH`` levels down, and
+``_MAX_READS`` reads in all.
 """
 
 import asyncio
 import logging
-import xml.etree.ElementTree as ET
+import zlib
+from collections import defaultdict
+from dataclasses import dataclass, field
 from typing import Optional
 from urllib.parse import urlparse
-from collections import defaultdict
+from xml.parsers import expat
 
 import httpx
 
-from src.utils.guarded_fetch import GuardedAsyncTransport
+from src.utils.guarded_fetch import (
+    OverCap,
+    UnexpectedEncoding,
+    UnexpectedStatus,
+    fetch_capped,
+)
 
 logger = logging.getLogger(__name__)
 
-_SITEMAP_NS = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+# Some sites refuse a library's default User-Agent (403, 429).
 _USER_AGENT = (
     "Mozilla/5.0 (compatible; SitemapFetcher/1.0; "
     "+https://github.com/ginlix-ai/langalpha)"
 )
 
+# robots.txt past 500 KiB is ignored by the major crawlers too.
+_ROBOTS_CAP = 512 * 1024
+# The protocol's own limit for one sitemap, uncompressed, is 50 MB; the summary
+# needs its first hundred or so URLs.
+_SITEMAP_CAP = 10 * 1024 * 1024
+_MAX_ROBOTS_SITEMAPS = 5
+_MAX_INDEX_CHILDREN = 10
+_MAX_DEPTH = 2
+_MAX_READS = 20
+# The protocol's limit on URLs in one sitemap.
+_MAX_LOCS = 50_000
+_GZIP_MAGIC = b"\x1f\x8b"
 
-async def _find_sitemap_url(client: httpx.AsyncClient, domain: str) -> list[str]:
-    """Discover sitemap URLs from robots.txt, falling back to well-known paths."""
-    sitemap_urls: list[str] = []
 
-    # Try robots.txt first
+@dataclass
+class _Walk:
+    """What one walk has collected, and how much more it may collect and read."""
+
+    max_urls: int
+    urls: list[str] = field(default_factory=list)
+    reads_left: int = _MAX_READS
+
+    @property
+    def full(self) -> bool:
+        return len(self.urls) >= self.max_urls
+
+    def take_read(self) -> bool:
+        self.reads_left -= 1
+        return self.reads_left >= 0
+
+
+async def _read(url: str, cap: int, walk: _Walk) -> bytes | None:
+    """The body at ``url``, or None when it is not a plain 200 within ``cap``
+    or the walk has no reads left."""
+    if not walk.take_read():
+        return None
+    try:
+        return await fetch_capped(url, lambda _body: cap, user_agent=_USER_AGENT)
+    except (UnexpectedStatus, UnexpectedEncoding, OverCap, httpx.HTTPError, httpx.InvalidURL) as e:
+        logger.debug(f"Sitemap read skipped for {url}: {e!r}")
+        return None
+
+
+async def _find_sitemap_url(domain: str, walk: _Walk) -> list[str]:
+    """Sitemap URLs from robots.txt, else the well-known paths to try."""
     for scheme in ("https", "http"):
-        try:
-            r = await client.get(f"{scheme}://{domain}/robots.txt")
-            if 200 <= r.status_code < 300:
-                for line in r.text.splitlines():
-                    if line.lower().startswith("sitemap:"):
-                        url = line.split(":", 1)[1].strip()
-                        if url:
-                            sitemap_urls.append(url)
-                if sitemap_urls:
-                    return sitemap_urls
-        except httpx.HTTPError:
+        body = await _read(f"{scheme}://{domain}/robots.txt", _ROBOTS_CAP, walk)
+        if body is None:
             continue
+        sitemap_urls: list[str] = []
+        for line in body.decode("utf-8", errors="replace").splitlines():
+            if line.lower().startswith("sitemap:"):
+                url = line.split(":", 1)[1].strip()
+                if url:
+                    sitemap_urls.append(url)
+                if len(sitemap_urls) >= _MAX_ROBOTS_SITEMAPS:
+                    break
+        if sitemap_urls:
+            return sitemap_urls
 
-    # Fallback: try well-known paths
-    for scheme in ("https", "http"):
-        for path in ("/sitemap.xml", "/sitemap_index.xml"):
-            try:
-                r = await client.head(f"{scheme}://{domain}{path}")
-                if 200 <= r.status_code < 300:
-                    return [f"{scheme}://{domain}{path}"]
-            except httpx.HTTPError:
-                continue
-
-    return []
+    return [
+        f"{scheme}://{domain}{path}"
+        for scheme in ("https", "http")
+        for path in ("/sitemap.xml", "/sitemap_index.xml")
+    ]
 
 
-async def _parse_sitemap(
-    client: httpx.AsyncClient,
-    url: str,
-    urls: list[str],
-    max_urls: int,
-    max_depth: int = 2,
-) -> None:
+def _inflated(body: bytes) -> bytes:
+    """``body``, gunzipped if it is gzip, never past ``_SITEMAP_CAP``: a few
+    kilobytes of gzip can inflate to gigabytes."""
+    if not body.startswith(_GZIP_MAGIC):
+        return body
+    inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = inflater.decompress(body, _SITEMAP_CAP + 1)
+    if len(out) > _SITEMAP_CAP or inflater.unconsumed_tail:
+        raise ValueError("gzipped sitemap inflates past the cap")
+    return out
+
+
+def _sitemap_locs(data: bytes) -> tuple[bool, list[str]]:
+    """Whether ``data`` is a sitemap index, and its ``<loc>`` URLs: an index's
+    ``<sitemap>`` entries or a sitemap's ``<url>`` entries, in any namespace.
+
+    Raises ValueError for a document with a DTD, and ``expat.ExpatError`` for
+    one that is not well-formed (an entity it never declared included).
+    """
+    parser = expat.ParserCreate(namespace_separator=" ")
+    stack: list[str] = []
+    text: list[str] = []
+    locs: list[str] = []
+    root: list[str] = []
+
+    def refuse(*_args) -> None:
+        raise ValueError("sitemap declares a DTD")
+
+    def start(name: str, _attrs) -> None:
+        local = name.rsplit(" ", 1)[-1].lower()
+        if not stack:
+            root.append(local)
+        stack.append(local)
+        if local == "loc":
+            text.clear()
+
+    def end(_name: str) -> None:
+        local = stack.pop()
+        if local == "loc" and stack and stack[-1] in ("url", "sitemap") and len(locs) < _MAX_LOCS:
+            loc = "".join(text).strip()
+            if loc:
+                locs.append(loc)
+
+    def characters(chunk: str) -> None:
+        if stack and stack[-1] == "loc":
+            text.append(chunk)
+
+    parser.StartDoctypeDeclHandler = refuse
+    parser.EntityDeclHandler = refuse
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = characters
+    parser.Parse(data, True)
+    return bool(root) and "sitemapindex" in root[0], locs
+
+
+async def _parse_sitemap(url: str, walk: _Walk, max_depth: int = _MAX_DEPTH) -> None:
     """
     Fetch and parse a sitemap XML, collecting <loc> URLs.
 
-    Handles both regular sitemaps and sitemap indexes (recursive).
-    Stops collecting once max_urls is reached.
+    Handles both regular sitemaps and sitemap indexes (recursive, up to
+    ``max_depth`` levels and ``_MAX_INDEX_CHILDREN`` children an index).
+    Stops collecting once the walk is full.
     """
-    if len(urls) >= max_urls or max_depth <= 0:
+    if walk.full or max_depth <= 0:
         return
 
+    body = await _read(url, _SITEMAP_CAP, walk)
+    if body is None:
+        return
     try:
-        r = await client.get(url)
-        if r.status_code < 200 or r.status_code >= 300:
-            return
-    except httpx.HTTPError:
+        is_index, locs = _sitemap_locs(_inflated(body))
+    except (ValueError, expat.ExpatError, zlib.error) as e:
+        logger.debug(f"Failed to parse sitemap XML from {url}: {e}")
         return
 
-    try:
-        root = ET.fromstring(r.content)
-    except ET.ParseError:
-        logger.debug(f"Failed to parse sitemap XML from {url}")
-        return
-
-    tag = root.tag.lower()
-
-    # Sitemap index — contains <sitemap><loc>...</loc></sitemap> entries
-    if "sitemapindex" in tag:
-        sub_urls = []
-        for sitemap_el in root.iter(f"{_SITEMAP_NS}sitemap"):
-            loc = sitemap_el.findtext(f"{_SITEMAP_NS}loc")
-            if loc:
-                sub_urls.append(loc.strip())
-        # Also try without namespace (some sitemaps omit it)
-        if not sub_urls:
-            for sitemap_el in root.iter("sitemap"):
-                loc = sitemap_el.findtext("loc")
-                if loc:
-                    sub_urls.append(loc.strip())
-
+    if is_index:
         # Fetch sub-sitemaps sequentially to avoid orphaned tasks
-        for sub_url in sub_urls:
-            if len(urls) >= max_urls:
+        for sub_url in locs[:_MAX_INDEX_CHILDREN]:
+            if walk.full:
                 break
-            await _parse_sitemap(client, sub_url, urls, max_urls, max_depth - 1)
-    else:
-        # Regular sitemap — contains <url><loc>...</loc></url> entries
-        for url_el in root.iter(f"{_SITEMAP_NS}url"):
-            if len(urls) >= max_urls:
-                break
-            loc = url_el.findtext(f"{_SITEMAP_NS}loc")
-            if loc:
-                urls.append(loc.strip())
-        # Also try without namespace
-        if not urls:
-            for url_el in root.iter("url"):
-                if len(urls) >= max_urls:
-                    break
-                loc = url_el.findtext("loc")
-                if loc:
-                    urls.append(loc.strip())
+            await _parse_sitemap(sub_url, walk, max_depth - 1)
+        return
+    for loc in locs:
+        if walk.full:
+            break
+        if loc not in walk.urls:
+            walk.urls.append(loc)
 
 
 async def fetch_sitemap_urls(domain: str, max_urls: int = 100, timeout: float = 10.0) -> list[dict]:
@@ -141,26 +210,21 @@ async def fetch_sitemap_urls(domain: str, max_urls: int = 100, timeout: float = 
         Returns empty list if sitemap unavailable, and the URLs collected so
         far if it times out.
     """
-    urls: list[str] = []
+    walk = _Walk(max_urls)
     try:
-        async with asyncio.timeout(timeout), httpx.AsyncClient(
-            transport=GuardedAsyncTransport(),
-            timeout=httpx.Timeout(timeout, connect=5.0),
-            follow_redirects=True,
-            headers={"User-Agent": _USER_AGENT},
-        ) as client:
-            for sitemap_url in await _find_sitemap_url(client, domain):
-                if len(urls) >= max_urls:
+        async with asyncio.timeout(timeout):
+            for sitemap_url in await _find_sitemap_url(domain, walk):
+                if walk.full:
                     break
-                await _parse_sitemap(client, sitemap_url, urls, max_urls)
+                await _parse_sitemap(sitemap_url, walk)
     except (httpx.TimeoutException, TimeoutError):
         logger.debug(f"Sitemap fetch timed out for {domain} (>{timeout}s)")
     except Exception as e:
         logger.debug(f"Sitemap fetch failed for {domain}: {e}")
         return []
 
-    logger.debug(f"Fetched {len(urls)} URLs from sitemap for {domain}")
-    return [{"url": u} for u in urls]
+    logger.debug(f"Fetched {len(walk.urls)} URLs from sitemap for {domain}")
+    return [{"url": u} for u in walk.urls]
 
 
 def summarize_sitemap(urls: list[dict], max_examples: int = 3) -> str:
