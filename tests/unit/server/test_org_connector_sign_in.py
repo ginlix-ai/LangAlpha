@@ -141,7 +141,7 @@ async def test_the_callback_picks_the_organization_finish():
     record = SimpleNamespace(
         user_id="u", server_name=org_key("c-wiki"), server_url=WIKI.url,
         return_to=None, web_origin=None, pending=False, browser_nonce="",
-        granted_capabilities=None,
+        granted_capabilities=None, token_endpoint="https://auth.wiki.test/token",
     )
     seen = []
 
