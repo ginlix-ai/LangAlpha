@@ -36,7 +36,7 @@ from src.server.utils.error_sanitization import (
     COMPUTER_UNREACHABLE_HEADER,
     sandbox_failure_http,
 )
-from src.server.utils.http_headers import content_disposition
+from src.server.utils.http_headers import INERT_FILE_HEADERS, content_disposition
 from fastapi.responses import Response, StreamingResponse
 
 from src.server.database.home_workspace import is_unbound
@@ -1031,6 +1031,7 @@ async def _download_live(
                     if read.version
                     else (if_none_match or ""),
                     "Cache-Control": "private, no-cache",
+                    **INERT_FILE_HEADERS,
                 },
             )
 
@@ -1116,6 +1117,7 @@ async def _stream_large_file(
                 ),
                 "Content-Length": str(too_large.size),
                 "Cache-Control": "private, no-cache",
+                **INERT_FILE_HEADERS,
             },
         )
 

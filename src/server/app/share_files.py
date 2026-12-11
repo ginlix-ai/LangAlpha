@@ -60,7 +60,7 @@ from src.server.services.workspace_files import (
     to_client_path,
 )
 from src.utils.error_text import single_line
-from src.server.utils.http_headers import content_disposition
+from src.server.utils.http_headers import INERT_FILE_HEADERS, content_disposition
 from src.server.utils.secret_redactor import (
     get_redactor,
     get_vault_secrets_for_redaction,
@@ -390,7 +390,10 @@ async def download_shared_file(
     return StreamingResponse(
         iter([content]),
         media_type=resolved.mime or "application/octet-stream",
-        headers={"Content-Disposition": content_disposition(filename)},
+        headers={
+            "Content-Disposition": content_disposition(filename),
+            **INERT_FILE_HEADERS,
+        },
     )
 
 

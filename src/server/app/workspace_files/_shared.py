@@ -49,7 +49,7 @@ from src.server.services.workspace_files import (
     to_client_path,
 )
 from src.utils.error_text import single_line
-from src.server.utils.http_headers import content_disposition
+from src.server.utils.http_headers import INERT_FILE_HEADERS, content_disposition
 
 logger = logging.getLogger(__name__)
 
@@ -500,6 +500,7 @@ def _build_download_response(
         "Content-Disposition": content_disposition(filename, disposition=disposition),
         "ETag": f'"{etag}"',
         "Cache-Control": "private, no-cache",
+        **INERT_FILE_HEADERS,
     }
 
     # Return 304 if client already has this version
@@ -558,6 +559,7 @@ def _range_response(
             "Content-Disposition": content_disposition(
                 filename, disposition=disposition
             ),
+            **INERT_FILE_HEADERS,
         },
     )
 
