@@ -6,7 +6,8 @@ milliseconds UTC; a bar is anchored at the OPEN of its aggregate window, so a
 daily bar is stamped 00:00 of its trade date in ``InstrumentRef.tz`` (UTC for
 crypto and FX), not at the session's open. Evolution is additive (``schema_version``): a reader ignores a field it does
 not know, but enums are closed, so a reader's pin must move before a producer
-emits a new enum value (``CorporateActionKind`` excepted: see ``dated``).
+emits a new enum value (on read, ``CorporateActionKind`` and ``UnkeyedReason``
+excepted, each under its own policy: see ``dated``).
 The wire form is ``Series.to_wire()``, or
 ``model_dump(by_alias=True, mode="json")`` for a model without one; a bare
 ``model_dump_json()`` writes the header's ``schema`` as ``schema_id``.

@@ -10,6 +10,11 @@ from .dated import (
     CorporateAction,
     CorporateActions,
     CorporateActionsHeader,
+    DateRange,
+    IndexMembership,
+    MembershipHeader,
+    MembershipSpan,
+    UnkeyedMember,
 )
 from .enums import (
     EXTENDED_PHASES,
@@ -24,6 +29,7 @@ from .enums import (
     PriceTreatment,
     Tier,
     TradeStatus,
+    UnkeyedReason,
 )
 from .freshness import classify_lag
 from .models import (
@@ -80,12 +86,16 @@ __all__ = [
     "CorporateActions",
     "CorporateActionsHeader",
     "Coverage",
+    "DateRange",
     "DividendType",
     "FeedScope",
     "Gap",
+    "IndexMembership",
     "InstrumentRef",
     "InvalidSymbol",
     "MarketPhase",
+    "MembershipHeader",
+    "MembershipSpan",
     "OhlcvBar",
     "Quote",
     "PriceTreatment",
@@ -93,6 +103,8 @@ __all__ = [
     "SeriesHeader",
     "Tier",
     "TradeStatus",
+    "UnkeyedMember",
+    "UnkeyedReason",
     "adjusted_price",
     "build_series",
     "classify_lag",
