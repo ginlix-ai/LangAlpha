@@ -14,7 +14,7 @@ from src.server.services.tool_binding import Resolved
 
 
 async def _bound(monkeypatch, input_schema: dict):
-    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s")
+    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s" * 32)
     schema = {"name": "get_order", "description": "d", "input_schema": input_schema}
     binding = await direct_tools.prepare_direct_mcp_tools(
         user_id="u",

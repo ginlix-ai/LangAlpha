@@ -13,6 +13,10 @@ arguments: the recomputation simply fails the MAC.
 Shape is ``attempt_id.exp.sig``, deliberately not a JWT. There are no claims to
 negotiate and no algorithm to be told, which is the whole attack surface a JWT
 adds here.
+
+The MAC key is derived from the relay secret for this use alone
+(``relay_keys``), so it is neither the secret nor the relay JWT's key. A token
+signed before the key was derived fails verification; it lives two minutes.
 """
 
 from __future__ import annotations
@@ -23,6 +27,8 @@ import time
 import uuid
 from dataclasses import dataclass
 from hashlib import sha256
+
+from src.server.services.egress.relay_keys import RelaySecretError, execution_token_key
 
 __all__ = [
     "EXECUTION_HEADER",
@@ -64,8 +70,17 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
+def _key(secret: str) -> bytes:
+    if not secret:
+        raise ExecutionTokenError("the egress relay is not configured")
+    try:
+        return execution_token_key(secret)
+    except RelaySecretError:
+        raise ExecutionTokenError("the egress relay secret is too short to sign with") from None
+
+
 def _signature(
-    secret: str,
+    key: bytes,
     *,
     attempt_id: str,
     tool_call_id: str,
@@ -83,7 +98,7 @@ def _signature(
             str(expires_at),
         )
     ).encode("utf-8")
-    return _b64(hmac.new(secret.encode("utf-8"), message, sha256).digest())
+    return _b64(hmac.new(key, message, sha256).digest())
 
 
 def mint_execution_token(
@@ -96,12 +111,12 @@ def mint_execution_token(
     ttl: int = DEFAULT_TTL_SECONDS,
     now: int | None = None,
 ) -> str:
-    """Sign one execution of one call. Raises if the relay has no secret."""
-    if not secret:
-        raise ExecutionTokenError("the egress relay is not configured")
+    """Sign one execution of one call. Raises if the relay has no secret, or
+    one too short to sign with."""
+    key = _key(secret)
     expires_at = int(now if now is not None else time.time()) + int(ttl)
     signature = _signature(
-        secret,
+        key,
         attempt_id=attempt_id,
         tool_call_id=tool_call_id,
         tool=tool,
@@ -154,19 +169,21 @@ def verify_execution_token(
     forward, never taken from the token, which is what binds an approval to the
     arguments that execute.
     """
-    if not secret:
-        raise ExecutionTokenError("the egress relay is not configured")
+    key = _key(secret)
     parsed = parse_execution_token(token)
     if parsed.expires_at < int(now if now is not None else time.time()):
         raise ExecutionTokenError("execution token expired")
     expected = _signature(
-        secret,
+        key,
         attempt_id=parsed.attempt_id,
         tool_call_id=tool_call_id,
         tool=tool,
         args_sha256=args_sha256 or "",
         expires_at=parsed.expires_at,
     )
-    if not hmac.compare_digest(expected, parsed.signature):
+    # As bytes: compare_digest raises on a str holding non-ASCII, and the
+    # presented signature is whatever the header carried.
+    presented = parsed.signature.encode("utf-8", "surrogatepass")
+    if not hmac.compare_digest(expected.encode("ascii"), presented):
         raise ExecutionTokenError("execution token does not match this call")
     return parsed

@@ -185,6 +185,7 @@ def test_an_order_tool_the_relay_cannot_reach_produces_no_rule():
 
 
 def test_a_deployment_that_binds_nothing_directly_has_no_rule(monkeypatch):
+    assert trading_rule(_resolved(moomoo=_plan("moomoo", AUTONOMOUS))) is not None
     monkeypatch.setattr(trading_rule_module, "EGRESS_RELAY_SECRET", "")
     assert trading_rule(_resolved(moomoo=_plan("moomoo", AUTONOMOUS))) is None
 

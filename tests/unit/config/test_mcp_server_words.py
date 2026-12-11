@@ -167,7 +167,7 @@ def test_a_server_on_a_kind_whose_deployment_lacks_its_settings_is_turned_off(
         MCPServerConfig(name="desk", **HTTP, auth="tenant_ticket"),
     ]))
 
-    with patch("src.config.env.EGRESS_RELAY_SECRET", "secret"), caplog.at_level(logging.WARNING):
+    with patch("src.config.env.EGRESS_RELAY_SECRET", "s" * 32), caplog.at_level(logging.WARNING):
         disable_unreachable_platform_servers(config)
 
     assert [s.enabled for s in config.mcp.servers] == [False, True]

@@ -105,6 +105,15 @@ def test_a_tampered_signature_is_refused():
         _verify(f"{attempt_id}.{expires}.{flipped}")
 
 
+@pytest.mark.parametrize("signature", ["sigé", "ÿ" * 43, "sig\ud800"])
+def test_a_signature_that_is_not_ascii_is_refused_not_raised(signature):
+    """A header decodes as latin-1, so the presented signature can hold any
+    such character; it is a refusal like any other wrong signature."""
+    attempt_id, expires, _ = _mint().split(".")
+    with pytest.raises(ExecutionTokenError, match="does not match"):
+        _verify(f"{attempt_id}.{expires}.{signature}")
+
+
 def test_a_stretched_expiry_is_refused():
     attempt_id, expires, signature = _mint().split(".")
     with pytest.raises(ExecutionTokenError):

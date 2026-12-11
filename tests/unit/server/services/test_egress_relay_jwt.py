@@ -1,7 +1,8 @@
 """Relay JWT mint/validate — the sandbox's only credential.
 
 The validator is a security boundary, so the arms that matter are the
-rejections: a token is accepted only when it is HS256-signed with our secret,
+rejections: a token is accepted only when it is HS256-signed with our secret
+or the key derived from it (``relay_keys``; see ``test_egress_relay_keys``),
 addressed to this relay, carries every identity claim, and is inside its
 validity window (plus a small clock-skew leeway).
 """
@@ -30,11 +31,17 @@ from src.server.services.egress.relay_jwt import (
     needs_remint,
     validate_relay_jwt,
 )
+from src.server.services.egress.relay_keys import relay_jwt_key, relay_jwt_signing_key
 
 # Long enough that PyJWT does not warn about HMAC key length (>= 64 bytes,
 # which also covers the HS512 algorithm-allowlist arm).
 SECRET = "unit-test-relay-secret-000000000000000000000000000000000000000000000"
 OTHER_SECRET = "unit-test-relay-secret-rotated-11111111111111111111111111111111111"
+# The derived key, which relay JWTs are verified under (and signed with once
+# the deployment chooses it).
+KEY = relay_jwt_key(SECRET)
+# What a minted token is signed with under this process's setting.
+SIGNING_KEY = relay_jwt_signing_key(SECRET)
 
 USER_ID = "u-relay-unit"
 WORKSPACE_ID = "ws-relay-unit"
@@ -59,8 +66,8 @@ def _payload(**overrides) -> dict:
     return payload
 
 
-def _encode(payload: dict, secret: str = SECRET, algorithm: str = ALGORITHM) -> str:
-    return jwt.encode(payload, secret, algorithm=algorithm)
+def _encode(payload: dict, key: str | bytes = KEY, algorithm: str = ALGORITHM) -> str:
+    return jwt.encode(payload, key, algorithm=algorithm)
 
 
 def _segment(obj: dict) -> str:
@@ -104,7 +111,7 @@ class TestRoundTrip:
         ).token
         assert validate_relay_jwt(SECRET, token).caller == "sandbox"
 
-        payload = jwt.decode(token, SECRET, algorithms=[ALGORITHM], audience="langalpha-egress-relay")
+        payload = jwt.decode(token, SIGNING_KEY, algorithms=[ALGORITHM], audience="langalpha-egress-relay")
         payload.pop("caller")
         assert validate_relay_jwt(SECRET, _encode(payload)).caller == "sandbox"
 
@@ -115,7 +122,7 @@ class TestRoundTrip:
         ).token
         assert validate_relay_jwt(SECRET, token).caller == "host"
 
-        payload = jwt.decode(token, SECRET, algorithms=[ALGORITHM], audience="langalpha-egress-relay")
+        payload = jwt.decode(token, SIGNING_KEY, algorithms=[ALGORITHM], audience="langalpha-egress-relay")
         payload["caller"] = "browser"
         with pytest.raises(RelayJwtError):
             validate_relay_jwt(SECRET, _encode(payload))
@@ -196,7 +203,7 @@ class TestSignatureAndAlgorithm:
             validate_relay_jwt(SECRET, token)
 
     def test_other_hmac_variant_is_rejected(self):
-        token = _encode(_payload(), algorithm="HS512")
+        token = _encode(_payload(), SECRET, algorithm="HS512")
         with pytest.raises(RelayJwtError):
             validate_relay_jwt(SECRET, token)
 
@@ -314,7 +321,7 @@ class TestMachineIdentity:
             computer_id=empty,
         ).token
         payload = jwt.decode(
-            token, SECRET, algorithms=[ALGORITHM], audience=AUDIENCE
+            token, SIGNING_KEY, algorithms=[ALGORITHM], audience=AUDIENCE
         )
 
         assert "sandbox_id" not in payload

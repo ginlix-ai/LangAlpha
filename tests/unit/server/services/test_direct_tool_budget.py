@@ -117,7 +117,7 @@ async def test_a_server_without_a_grant_does_not_spend_the_budget(monkeypatch):
     skipped moments later. Charging it first would displace tools from a
     healthy connection and leave the capacity spent on nothing.
     """
-    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s")
+    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s" * 32)
     seen: dict = {}
 
     def _spy(by_server):
@@ -183,7 +183,7 @@ async def test_a_starved_order_tool_takes_the_whole_server_with_it(monkeypatch, 
     """Binding the reads and not the orders is the failure that looks healthy:
     the model composes an order out of what is left and the user never learns
     the order tool was not there."""
-    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s")
+    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s" * 32)
     seen: dict = {}
 
     def _spy(by_server):
@@ -221,7 +221,7 @@ async def test_a_bound_tool_names_its_provider_never_the_users_label(
 ):
     """Every trace run of the tool carries its metadata, and the monitoring
     digest posts the provider to a shared channel."""
-    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s")
+    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s" * 32)
     binding = await direct_tools.prepare_direct_mcp_tools(
         user_id="u",
         workspace_id="w",

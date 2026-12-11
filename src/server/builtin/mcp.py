@@ -72,12 +72,21 @@ def _caller_values() -> Mapping[str, CallerValue]:
     return {USER_ID_VALUE: USER_ID}
 
 
+def _relay_secret() -> None:
+    """A relay secret too short to key the relay stops the boot; unset is the
+    relay turned off."""
+    from src.server.services.egress.relay_keys import check_relay_secret_at_boot
+
+    check_relay_secret_at_boot()
+
+
 PACK = Pack(
     name="server.mcp",
     server=ServerPart(
         http=_http,
         credential_kinds=_credential_kinds,
         caller_values=_caller_values,
+        boot_checks=(_relay_secret,),
         services=(
             # Refreshes expiring MCP OAuth connections ahead of the hot path; the
             # per-connection advisory try-lock dedups it across workers.

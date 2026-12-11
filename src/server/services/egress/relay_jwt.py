@@ -5,6 +5,10 @@ exclusively by the egress relay route — deliberately NOT the app's user auth
 (OSS mode authenticates without a bearer, so reusing that dependency would
 leave the relay open). The JWT authenticates the sandbox; authorization is a
 per-request grant lookup, so revocation never waits on expiry.
+
+Verified under the key derived from the relay secret for this use alone and
+under the secret itself; signed with the secret itself unless the deployment
+has moved to the derived key (``relay_keys.relay_jwt_signing_key``).
 """
 
 from __future__ import annotations
@@ -14,6 +18,12 @@ import uuid
 from dataclasses import dataclass
 
 import jwt
+
+from src.server.services.egress.relay_keys import (
+    RelaySecretError,
+    relay_jwt_key,
+    relay_jwt_signing_key,
+)
 
 __all__ = [
     "MintedJwt",
@@ -118,8 +128,10 @@ def mint_relay_jwt(
     ttl_seconds: int = DEFAULT_TTL_SECONDS,
     caller: str = CALLER_SANDBOX,
 ) -> MintedJwt:
+    """Raises ``RelaySecretError`` when the secret is too short to sign with."""
     if caller not in _CALLERS:
         raise ValueError(f"unknown relay caller {caller!r}")
+    key = relay_jwt_signing_key(secret)
     now = int(time.time())
     expires_at = now + ttl_seconds
     payload = {
@@ -137,21 +149,42 @@ def mint_relay_jwt(
         claim = identity_claim(value)
         if claim is not None:
             payload[name] = claim
-    token = jwt.encode(payload, secret, algorithm=ALGORITHM)
+    token = jwt.encode(payload, key, algorithm=ALGORITHM)
     return MintedJwt(token=token, expires_at=expires_at)
 
 
+def _decode(token: str, key: str | bytes) -> dict:
+    return jwt.decode(
+        token,
+        key,
+        algorithms=[ALGORITHM],
+        issuer=ISSUER,
+        audience=AUDIENCE,
+        leeway=LEEWAY_SECONDS,
+        options={"require": _REQUIRED_CLAIMS},
+    )
+
+
 def validate_relay_jwt(secret: str, token: str) -> RelayClaims:
+    """Raises ``RelayJwtError`` for any token it does not accept, and for
+    every token when the secret is too short to verify with.
+
+    A token whose signature fails under the derived key is tried once more
+    under the secret itself, which this build signs with by default and every
+    earlier build signs with: a sandbox holds its token for up to its TTL and
+    calls whichever replica answers. The fallback can go once every build
+    signs with the derived key (``EGRESS_RELAY_JWT_SIGNING``) and
+    ``DEFAULT_TTL_SECONDS`` has passed.
+    """
     try:
-        payload = jwt.decode(
-            token,
-            secret,
-            algorithms=[ALGORITHM],
-            issuer=ISSUER,
-            audience=AUDIENCE,
-            leeway=LEEWAY_SECONDS,
-            options={"require": _REQUIRED_CLAIMS},
-        )
+        key = relay_jwt_key(secret)
+    except RelaySecretError as exc:
+        raise RelayJwtError("invalid relay token") from exc
+    try:
+        try:
+            payload = _decode(token, key)
+        except jwt.InvalidSignatureError:
+            payload = _decode(token, secret)
     except jwt.PyJWTError as exc:
         raise RelayJwtError("invalid relay token") from exc
     for claim in ("sub", "workspace_id", "jti"):

@@ -239,6 +239,15 @@ SERVER_LOOPBACK_URL: str = _url(
 # then have no execution path, but nothing else is affected.
 EGRESS_RELAY_SECRET: str = os.getenv("EGRESS_RELAY_SECRET", "")
 
+# What relay JWTs are signed with: "secret", EGRESS_RELAY_SECRET itself, as
+# builds before the derived key sign and verify them; or "derived", the key
+# derived from it for relay JWTs alone (services/egress/relay_keys.py). This
+# build verifies both. A sandbox keeps its token for hours and calls whichever
+# replica answers, so set "derived" only once no replica of an earlier build
+# serves the relay and none will again (no rollback to one): an earlier build
+# refuses every token signed with the derived key.
+EGRESS_RELAY_JWT_SIGNING: str = os.getenv("EGRESS_RELAY_JWT_SIGNING", "secret").strip().lower()
+
 # Where sandboxes, SSH machines and their la CLI reach this backend: the egress
 # relay (the generated client appends /v1/egress/{grant_id}), the file and
 # Drive mounts (/api/v1/livefs/), the la CLI's token file and the SSH pairing
