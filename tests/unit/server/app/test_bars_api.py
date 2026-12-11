@@ -327,6 +327,33 @@ async def test_after_carries_the_series_revision_and_basis(client):
     assert served["price_treatment"] == "raw"
 
 
+async def test_the_header_serves_what_the_series_stated(client):
+    # A publisher no table lists: its series' statement is the lineage served.
+    bars = [_bar(_MS), _bar(_MS + 60_000)]
+    header = _v4_envelope(
+        bars, publisher="acme", price_treatment="raw", tier="eod", feed_scope="venue",
+    )["header"]
+    with _stub(intraday_result=_intraday_result(bars, header=header)):
+        resp = await client.get("/api/v1/market-data/bars/AAPL?schema=ohlcv-1m")
+
+    served = resp.json()["series"]["header"]
+    assert (served["publisher"], served["price_treatment"], served["tier"], served["feed_scope"]) == (
+        "acme", "raw", "eod", "venue",
+    )
+
+
+async def test_every_record_of_an_end_of_day_series_is_final(client):
+    # The session is open, but an end-of-day series holds no forming bar.
+    bars = [_bar(_MS), _bar(_MS + 60_000)]
+    header = _v4_envelope(bars, tier="eod")["header"]
+    with _stub(intraday_result=_intraday_result(bars, phase="open", header=header)):
+        resp = await client.get("/api/v1/market-data/bars/AAPL?schema=ohlcv-1m")
+        after = await client.get(f"/api/v1/market-data/bars/AAPL?schema=ohlcv-1m&after={_MS + 60_000}")
+
+    assert [r["is_final"] for r in resp.json()["series"]["records"]] == [True, True]
+    assert [r["is_final"] for r in after.json()["series"]["records"]] == [True]
+
+
 async def test_after_non_int_is_422(client):
     with _stub(intraday_result=_intraday_result([_bar(_MS)])):
         resp = await client.get("/api/v1/market-data/bars/AAPL?schema=ohlcv-1m&after=notanint")

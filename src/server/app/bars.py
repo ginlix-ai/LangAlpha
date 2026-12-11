@@ -27,6 +27,7 @@ from market_protocol import (
     OhlcvBar,
     Series,
     SeriesHeader,
+    Tier,
     served_display_decimals,
     served_display_unit,
     to_canonical,
@@ -110,14 +111,18 @@ def _paging_window(cursor: str, schema: str) -> tuple[str, str]:
     return period_start.isoformat(), right_edge.isoformat()
 
 
-def _shape_records(bars: list[dict[str, Any]], phase: str, live: bool) -> list[OhlcvBar]:
+def _shape_records(
+    bars: list[dict[str, Any]], phase: str, live: bool, tier: Tier,
+) -> list[OhlcvBar]:
     """Bars → protocol ``OhlcvBar`` records, stamping ``is_final``: settled
-    everywhere except the live forming bar at the watermark. ``OhlcvBar`` surfaces
-    ``ts_event`` + the legacy ``time`` alias; the router only owns is_final."""
+    everywhere except the live forming bar at the watermark. A series of
+    *tier* end of day has no forming bar. ``OhlcvBar`` surfaces ``ts_event``
+    + the legacy ``time`` alias; the router only owns is_final."""
     n = len(bars)
+    forming = live and tier is not Tier.EOD
     out: list[OhlcvBar] = []
     for i, bar in enumerate(bars):
-        is_final = (phase == "closed") if (live and i == n - 1) else True
+        is_final = (phase == "closed") if (forming and i == n - 1) else True
         out.append(OhlcvBar.model_validate({**bar, "is_final": is_final}))
     return out
 
@@ -281,11 +286,10 @@ async def get_bars(
         # since — a strictly-greater filter would never re-deliver those
         # updates. Clients merge by timestamp, so the overlap is idempotent.
         bars = [b for b in bars if _bar_time(b) >= after]
-    records = _shape_records(bars, phase, live=(mode != "before"))
-
     # Header lineage rides on the fetch result — no second cache read.
     env_header = result.header or {}
     header = _series_header(ref, schema, env_header, result)
+    records = _shape_records(bars, phase, live=(mode != "before"), tier=header.tier)
     series = Series(header=header, records=records).model_dump(
         by_alias=True, mode="json", exclude=_WIRE_EXCLUDE,
     )

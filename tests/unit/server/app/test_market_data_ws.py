@@ -24,6 +24,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from src.server.app import market_data_ws as mod
 from src.server.auth.jwt_bearer import AuthInfo
+from tests.unit.server.services.fenced_store import FencedStore
 
 _AM_FRAME = (
     '{"ev":"AM","sym":"AAPL","o":100.0,"h":101.0,"l":99.5,"c":100.5,'
@@ -313,10 +314,19 @@ def _flush_bar(t: int, close: float = 100.0) -> dict:
     }
 
 
-class _FlushStubCache:
+class _FlushStubCache(FencedStore):
     def __init__(self, store=None):
         self.store = dict(store or {})
+        # Each envelope was written at its generation.
+        for key, value in list(self.store.items()):
+            revision = (value.get("header") or {}).get("revision") if isinstance(value, dict) else None
+            if revision:
+                self.store[f"series-gen:{key}"] = revision
         self.sets: list[tuple[str, dict, int | None]] = []
+
+    def written(self, key):
+        """The envelope last written under *key*, parsed."""
+        return mod._parse_envelope([value for k, value, _ in self.sets if k == key][-1])
 
     async def get(self, key):
         return self.store.get(key)
@@ -341,6 +351,54 @@ class TestRequeuePending:
         merged = mod._pending_bars.pop(key)
         assert [b["time"] for b in merged] == [1000, 2000, 3000]
         assert merged[1]["close"] == 201.0  # ticks buffered after the pop are newer
+
+
+class TestPendingTier:
+    """A batch's tier is the least fresh of the ticks it holds, not of every
+    tick that reached the buffer."""
+
+    _KEY = "ohlcv:AAPL.XNAS:ohlcv-1m"
+
+    def _buffer(self, t, tier):
+        bar = _flush_bar(t)
+        mod._last_flush[self._KEY] = _time.monotonic()  # throttled: it stays pending
+        mod._buffer_tick(bar, "stock", "1min", {"record": bar}, tier=tier)
+
+    def test_an_older_delayed_tick_the_buffer_drops_leaves_its_tier(self):
+        from market_protocol.enums import Tier
+
+        mod._take_pending(self._KEY)
+        self._buffer(2000, Tier.REALTIME)
+        self._buffer(1000, Tier.DELAYED_15M)
+
+        bars, tiers = mod._take_pending(self._KEY)
+        tier = mod._least_fresh(*tiers.values())
+        mod._last_flush.pop(self._KEY, None)
+        assert ([b["time"] for b in bars], tier) == ([2000], Tier.REALTIME)
+
+    def test_a_requeued_delayed_batch_the_buffer_overtook_leaves_its_tier(self):
+        from market_protocol.enums import Tier
+
+        mod._take_pending(self._KEY)
+        self._buffer(2000, Tier.REALTIME)
+        mod._requeue_pending(self._KEY, [_flush_bar(2000, close=99.0)], Tier.DELAYED_15M)
+
+        bars, tiers = mod._take_pending(self._KEY)
+        tier = mod._least_fresh(*tiers.values())
+        mod._last_flush.pop(self._KEY, None)
+        assert ([b["close"] for b in bars], tier) == ([100.0], Tier.REALTIME)
+
+    def test_a_delayed_tick_that_stays_keeps_the_batch_delayed(self):
+        from market_protocol.enums import Tier
+
+        mod._take_pending(self._KEY)
+        self._buffer(1000, Tier.DELAYED_15M)
+        self._buffer(2000, Tier.REALTIME)
+
+        bars, tiers = mod._take_pending(self._KEY)
+        tier = mod._least_fresh(*tiers.values())
+        mod._last_flush.pop(self._KEY, None)
+        assert ([b["time"] for b in bars], tier) == ([1000, 2000], Tier.DELAYED_15M)
 
 
 class TestFlushResilience:
@@ -385,10 +443,10 @@ class TestFlushResilience:
         read: list[str] = []
 
         class _SlowCache(_FlushStubCache):
-            async def get(self, key):
-                read.append(key)
+            async def mget(self, keys):
+                read.append(keys[0])
                 await asyncio.sleep(0.5)
-                return None
+                return [None] * len(keys)
 
         monkeypatch.setattr(mod, "get_cache_client", lambda: _SlowCache())
         svc = Mock()
@@ -431,7 +489,7 @@ class TestFlushResilience:
 
         await mod._flush_to_redis(key, [_flush_bar(2000, close=101.0)])
 
-        written = mod._parse_envelope(cache.sets[-1][1])
+        written = cache.written(key)
         assert written["header"]["publisher"] == "fmp"
         assert written["header"]["revision"] == 3
         assert [b["time"] for b in written["bars"]] == [1000, 2000]
@@ -449,7 +507,7 @@ class TestFlushResilience:
 
         await mod._flush_to_redis(key, [_flush_bar(1000)])
 
-        written = mod._parse_envelope(cache.sets[-1][1])
+        written = cache.written(key)
         assert written["header"]["publisher"] == mod._WS_SOURCE
         assert written["header"]["revision"] == 0
 
@@ -466,7 +524,7 @@ class TestFlushResilience:
         flushed = asyncio.Event()
         calls: list[tuple[str, list]] = []
 
-        async def fake_flush(cache_key, bars):
+        async def fake_flush(cache_key, bars, tier=None):
             calls.append((cache_key, bars))
             flushed.set()
 

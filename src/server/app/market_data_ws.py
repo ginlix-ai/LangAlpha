@@ -18,11 +18,22 @@ import json
 import logging
 import re
 import time as _time
-from typing import Optional
+from typing import Optional, Union
 from uuid import uuid4
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect, status
 
+from market_protocol.enums import Tier
+
+from src.data_client.base import stated_of
+from src.data_client.instrument_clock import clock_for
+from src.data_client.normalize import (
+    SeriesBasis,
+    StatedLineage,
+    bars_regular_only,
+    ref_for_key,
+    series_lineage,
+)
 from src.server.auth.ws_auth import authenticate_websocket
 from src.server.services.account import ACCOUNT_SUSPENDED, AccountSuspended, admit
 from src.server.services.cache._ohlcv_envelope import (
@@ -30,7 +41,19 @@ from src.server.services.cache._ohlcv_envelope import (
     _parse_envelope,
     canonical_series_key,
     fetch_window,
+    hole_left,
+    mark_hole,
     series_identity,
+    stored_basis,
+)
+from src.packs.finance.series_lineage import (
+    WRITE_TRIES,
+    Kind,
+    Why,
+    decide,
+    final_after,
+    read_series,
+    write_series,
 )
 from src.server.services.cache._series_cache_core import spawn_bg_task
 from src.server.services.market_data_feed import MarketDataFeed, to_protocol_record
@@ -68,6 +91,9 @@ _WS_SOURCE = "langalpha-data"  # must match config.yaml provider name
 _FLUSH_INTERVAL = 2.0  # seconds between Redis writes per cache key
 _last_flush: dict[str, float] = {}  # cache_key → last flush time
 _pending_bars: dict[str, list[dict]] = {}  # cache_key → bars since last flush
+# cache_key → the tier of the feed each pending bar's tick came on, by bar
+# time: one buffer takes every subscription's ticks of an instrument and interval.
+_pending_tiers: dict[str, dict[int, Tier]] = {}
 _scheduled_flushes: dict[str, asyncio.Task] = {}  # cache_key → pending delayed flush
 
 # Per-connection hardening: bound subscribe frames so an authenticated client
@@ -188,17 +214,55 @@ def _cleanup_stale_entries() -> None:
 
 
 
-def _requeue_pending(cache_key: str, bars: list[dict]) -> None:
-    """Put an unflushed batch back at the head of the pending buffer.
+# The live feed's tiers, freshest first.
+_FRESHNESS = (Tier.REALTIME, Tier.DELAYED_15M, Tier.EOD)
+_SUBSCRIPTION_TIER = {"realtime": Tier.REALTIME, "delayed": Tier.DELAYED_15M}
+
+
+def _least_fresh(*tiers: Optional[Tier]) -> Optional[Tier]:
+    known = [t for t in tiers if t is not None]
+    return max(known, key=_FRESHNESS.index) if known else None
+
+
+# The tier a batch of ticks came at: one for all of them, or each bar's by
+# its time (a bar missing from it came at an unknown tier).
+Tiers = Union[Tier, dict[int, Tier], None]
+
+
+def _tiers_of(bars: list[dict], tier: Tiers) -> dict[int, Tier]:
+    if isinstance(tier, dict):
+        return tier
+    return {b["time"]: tier for b in bars} if tier is not None else {}
+
+
+def _take_pending(cache_key: str) -> tuple[list[dict], dict[int, Tier]]:
+    """The ticks pending for *cache_key*, and the tier each came at by time."""
+    return _pending_bars.pop(cache_key, []), _pending_tiers.pop(cache_key, {})
+
+
+def _pend_tier(cache_key: str, t: int, tier: Optional[Tier]) -> None:
+    """Note the *tier* the pending bar at *t* came at (None: unknown)."""
+    tiers = _pending_tiers.setdefault(cache_key, {})
+    if tier is None:
+        tiers.pop(t, None)
+    else:
+        tiers[t] = tier
+
+
+def _requeue_pending(cache_key: str, bars: list[dict], tier: Tiers = None) -> None:
+    """Put an unflushed batch, which came at *tier*, back at the head of the
+    pending buffer.
 
     Ticks buffered while the batch was in flight are newer — on a shared bar
-    time the buffered version wins.
+    time the buffered version wins, and so does its tier.
     """
+    tiers = _tiers_of(bars, tier)
     pending = _pending_bars.get(cache_key)
-    if not pending:
-        _pending_bars[cache_key] = bars
-        return
-    _pending_bars[cache_key] = [b for b in bars if b["time"] < pending[0]["time"]] + pending
+    if pending:
+        bars = [b for b in bars if b["time"] < pending[0]["time"]]
+    for bar in bars:
+        _pend_tier(cache_key, bar["time"], tiers.get(bar["time"]))
+    _pending_bars[cache_key] = bars + (pending or [])
 
 
 def _schedule_flush(cache_key: str) -> None:
@@ -219,10 +283,10 @@ def _schedule_flush(cache_key: str) -> None:
             await asyncio.sleep(_FLUSH_INTERVAL)
         finally:
             _scheduled_flushes.pop(cache_key, None)
-        bars = _pending_bars.pop(cache_key, [])
+        bars, tier = _take_pending(cache_key)
         if bars:
             _last_flush[cache_key] = _time.monotonic()
-            await _flush_to_redis(cache_key, bars)
+            await _flush_to_redis(cache_key, bars, tier)
 
     # The dict entry doubles as the strong reference keeping the task alive.
     _scheduled_flushes[cache_key] = loop.create_task(_later())
@@ -288,6 +352,46 @@ def _outbound_frame(raw_msg: str, entry: Optional[dict], cmdp: bool) -> str:
     return raw_msg
 
 
+def _tick_basis(
+    held: Optional[SeriesBasis], instrument_key: str, tier: Optional[Tier] = None,
+) -> SeriesBasis:
+    """Live ticks as bars of the series on *held*: the live feed's declared
+    treatment, the consolidated tape's scope, and the *tier* of the
+    subscriptions they came on (the feed's declared tier when unknown). The
+    feed states no publisher, so ticks are the series' own chain entry's, or
+    the feed's own on a key that never held a series. They state what
+    differs from that publisher's declaration or from the series they join:
+    ticks matching both leave a series that states nothing stating nothing,
+    and a delayed subscription's ticks say delayed every time, however many
+    stored bars they replace, so the label never turns on how many they did."""
+    ref = ref_for_key(instrument_key)
+    treatment, declared = series_lineage(_WS_SOURCE, ref)
+    tier = tier or declared
+    source = held.source if held is not None else _WS_SOURCE
+    bases = (SeriesBasis.of(source, ref), held or SeriesBasis.of(source, ref))
+    # A declaration states no scope, which reads as the consolidated tape's;
+    # ticks of any other scope are refused (decide), so they state none.
+    said = StatedLineage(
+        treatment if any(treatment != b.treatment for b in bases) else None,
+        tier if any(tier != b.tier for b in bases) else None,
+    )
+    return SeriesBasis(source, said if any(said) else None, treatment, tier)
+
+
+def _restated(basis: SeriesBasis, tail: SeriesBasis, ref) -> SeriesBasis:
+    """*basis*, the REST base's, for a series whose newest bars are a cached
+    tail on *tail*: the tail speaks for the series, and what it left unsaid
+    resolved on its own publisher, so it states each field the base's
+    publisher declares otherwise."""
+    declared = SeriesBasis.of(basis.source, ref)
+    said = StatedLineage(
+        tail.treatment if tail.treatment != declared.treatment else None,
+        tail.tier if tail.tier != declared.tier else None,
+        tail.feed_scope if tail.feed_scope != declared.feed_scope else None,
+    ).filled_from(basis.stated)
+    return SeriesBasis.of(basis.source, ref, said if any(said) else None)
+
+
 async def _backfill_from_rest(
     cache_key: str, symbol: str, market: str, cache_interval: str,
     user_id: Optional[str] = None,
@@ -304,7 +408,7 @@ async def _backfill_from_rest(
         provider = await get_market_data_provider()
         is_index = market == "index"
 
-        data, source, truncated = await provider.get_intraday_with_source(
+        fetched = await provider.get_intraday_with_source(
             symbol=symbol,
             interval=cache_interval,
             from_date=None,
@@ -312,6 +416,7 @@ async def _backfill_from_rest(
             is_index=is_index,
             user_id=user_id,
         )
+        data, source, truncated = fetched
         if not data:
             return
 
@@ -321,35 +426,78 @@ async def _backfill_from_rest(
         lock = svc._get_refresh_lock(cache_key)
 
         async with lock:
-            # Re-read current WS cache (may have accumulated ticks since we started)
             cache = get_cache_client()
-            raw = await cache.get(cache_key)
-            envelope = _parse_envelope(raw) if raw else None
-            ws_bars = envelope["bars"] if envelope and envelope.get("bars") else []
-
-            # Merge: REST as historical base, append only WS bars newer than REST's last bar
-            if ws_bars:
-                rest_watermark = data[-1].get("time", 0)
-                newer_ws = [b for b in ws_bars if b.get("time", 0) > rest_watermark]
-                merged = data + newer_ws
-            else:
-                merged = data
-
+            instrument_key, schema = _series_ids(symbol, market, cache_interval)
+            ref = ref_for_key(instrument_key)
+            fill = SeriesBasis.of(source or _WS_SOURCE, ref, stated_of(fetched))
             from src.packs.finance.market_hours import current_market_phase
             phase = current_market_phase()
-            instrument_key, schema = _series_ids(symbol, market, cache_interval)
-            # The merged base is REST data — declare its real publisher so
-            # delta refresh pins refills to the same provider; only a pure
-            # WS series carries the WS source. Revision survives the merge.
-            prior = (envelope.get("header") or {}) if envelope else {}
-            new_envelope = _build_envelope(
-                merged, phase, complete=False, stored_ttl=_WS_CACHE_TTL, truncated=truncated,
-                instrument_key=instrument_key, schema=schema,
-                publisher=source or _WS_SOURCE,
-                revision=prior.get("revision", 0),
-                window=fetch_window(None),
-            )
-            await cache.set(cache_key, new_envelope, ttl=_WS_CACHE_TTL)
+            # A write another worker beat is decided again on what it stored.
+            for _ in range(WRITE_TRIES):
+                # Re-read current WS cache (may have accumulated ticks since we started)
+                raw, lineage = await read_series(cache, cache_key)
+                envelope = _parse_envelope(raw) if raw else None
+                ws_bars = envelope["bars"] if envelope and envelope.get("bars") else []
+
+                held = stored_basis(envelope) if ws_bars else None
+                # Merge: REST as historical base, append only cached bars newer
+                # than REST's last bar. They are live ticks only on a series ticks
+                # may land on, and join only a base ticks may land on, whose bars
+                # they compare with; any other cached tail is another series'.
+                rest_watermark = data[-1].get("time", 0)
+                newer_ws = [b for b in ws_bars if b.get("time", 0) > rest_watermark]
+                takes_tail = held is not None and fill.prices_like(held) and all(
+                    basis.tier is not Tier.EOD and _tick_basis(basis, instrument_key).compares(basis)
+                    for basis in (fill, held)
+                )
+                # The merged base is REST data, so it declares its real publisher
+                # and delta refresh pins refills to it; a pure WS series carries
+                # the WS source. Its generation moves as on any refill (decide),
+                # and REST bars that move final history keep none of the cached
+                # tail, which may be bars of the history they replace. A tail
+                # left behind leaves a hole before the ticks that follow, which
+                # the next read fetches whole (``refetch``). So is a tail
+                # holding bars an earlier REST read gave past these REST bars'
+                # end: only ticks after them are live, and these cannot check
+                # that history.
+                merged = data
+                decision = decide(Kind.REFILL, envelope, lineage, data, fill, merged)
+                checked = rest_watermark >= (lineage.reached or 0)
+                kept = (
+                    bool(newer_ws) and takes_tail and checked and decision.why is not Why.HISTORY_MOVED
+                )
+                if kept:
+                    merged = data + newer_ws
+                    decision = decide(Kind.REFILL, envelope, lineage, data, fill, merged)
+
+                basis = SeriesBasis.of(fill.source, ref, decision.stated)
+                if kept:
+                    basis = _restated(basis, held, ref)
+                # The ticks dropped leave a hole after the REST bars; one the
+                # cached series had stays until it ends (``hole_left``).
+                sessions = (
+                    (clock_for(symbol, is_index, regular_only=True), cache_interval)
+                    if cache_interval != "1day" and bars_regular_only(fill.source) else None
+                )
+                hole = hole_left(envelope, data, merged, sessions=sessions)
+                if newer_ws and not kept:
+                    hole = mark_hole(envelope, rest_watermark, newer_ws[-1]["time"], hole)
+                _, written = await write_series(
+                    cache, cache_key, decision, lineage,
+                    lambda generation: _build_envelope(
+                        merged, phase, complete=False, stored_ttl=_WS_CACHE_TTL, truncated=truncated,
+                        instrument_key=instrument_key, schema=schema, revision=generation,
+                        window=fetch_window(None), basis=basis, refetch=hole,
+                    ),
+                    _WS_CACHE_TTL, basis, fetched=data,
+                )
+                if written is not False:
+                    break
+            else:
+                # Other workers' writes beat each of these: the REST history
+                # may never have landed, so the next first tick asks again.
+                logger.info("WS backfill for %s: other writes beat it, not done", cache_key)
+                return
 
         _backfill_done[cache_key] = current_trading_date()
         logger.info(
@@ -364,64 +512,94 @@ async def _backfill_from_rest(
         _backfill_in_progress.discard(cache_key)
 
 
-async def _flush_to_redis(cache_key: str, bars: list[dict]) -> None:
+async def _flush_to_redis(
+    cache_key: str, bars: list[dict], tier: Tiers = None,
+) -> None:
     """Write buffered bars to Redis, merging with existing envelope.
 
+    *tier* is the tier of the subscriptions the ticks came on; the series
+    is labelled the least fresh of the ticks that merge.
     Coordinates with ``IntradayCacheService._delta_refresh`` via a shared
     per-key ``asyncio.Lock``.  If a delta refresh is in progress the batch
     is requeued and retried after the throttle interval — returning without
     requeueing would silently drop every tick that raced the refresh.
     """
+    tiers = _tiers_of(bars, tier)
     try:
         from src.server.services.cache.intraday_cache_service import IntradayCacheService
 
         svc = IntradayCacheService.get_instance()
         lock = svc._get_refresh_lock(cache_key)
         if lock.locked():
-            _requeue_pending(cache_key, bars)
+            _requeue_pending(cache_key, bars, tiers)
             _schedule_flush(cache_key)
             logger.debug("WS flush deferred for %s: delta refresh in progress", cache_key)
             return
 
         async with lock:
             cache = get_cache_client()
-            raw = await cache.get(cache_key)
-            envelope = _parse_envelope(raw) if raw else None
-
-            held = envelope if envelope and envelope.get("bars") else None
-            if held:
-                existing = envelope["bars"]
-                # Merge buffered bars into existing: update in-place or append
-                for new_bar in bars:
-                    if existing[-1]["time"] == new_bar["time"]:
-                        existing[-1] = new_bar
-                    elif new_bar["time"] > existing[-1]["time"]:
-                        existing.append(new_bar)
-                merged = existing
-            else:
-                merged = bars
-
-            phase = envelope.get("market_phase", "open") if envelope else "open"
             # Identity is embedded in the canonical key: ohlcv:{instrument_key}:{schema}
             _, instrument_key, schema = cache_key.split(":", 2)
-            # Lineage survives a WS update: a REST-filled series keeps its
-            # publisher (delta refresh pins refills on it) and its revision
-            # counter — stamping the whole envelope as WS-published would pin
-            # future refreshes to LangAlpha Data and mix conventions silently.
-            prior = (envelope.get("header") or {}) if envelope else {}
-            new_envelope = _build_envelope(
-                merged, phase, complete=False, stored_ttl=_WS_CACHE_TTL,
-                truncated=bool(held and held.get("truncated")),
-                instrument_key=instrument_key, schema=schema,
-                publisher=prior.get("publisher") or _WS_SOURCE,
-                revision=prior.get("revision", 0),
-                window=held.get("window") if held else None,
-            )
-            await cache.set(cache_key, new_envelope, ttl=_WS_CACHE_TTL)
+            # A write another worker beat is decided again on what it stored;
+            # ticks that never land go back to the buffer.
+            for _ in range(WRITE_TRIES):
+                raw, lineage = await read_series(cache, cache_key)
+                envelope = _parse_envelope(raw) if raw else None
+
+                held = envelope if envelope and envelope.get("bars") else None
+                # Ticks join the series the key holds, or held last before its
+                # data key lapsed.
+                joins = stored_basis(held) or lineage.last
+                # Bars the generation's readers hold as final, also once the
+                # data key lapsed, take no ticks.
+                fresh = [b for b in bars if b["time"] > final_after(lineage)]
+                if not fresh:
+                    return
+                ticks = _tick_basis(joins, instrument_key, _least_fresh(*(tiers.get(b["time"]) for b in fresh)))
+                if held:
+                    merged = list(held["bars"])
+                    # Merge buffered bars into existing: update in-place or append
+                    for new_bar in fresh:
+                        if merged[-1]["time"] == new_bar["time"]:
+                            merged[-1] = new_bar
+                        elif new_bar["time"] > merged[-1]["time"]:
+                            merged.append(new_bar)
+                else:
+                    merged = fresh
+                # A series ticks do not compare with (end of day, another feed
+                # scope or treatment) takes none of them (decide).
+                decision = decide(Kind.TICKS, envelope, lineage, fresh, ticks, merged)
+                if not decision.writes:
+                    return
+
+                phase = envelope.get("market_phase", "open") if envelope else "open"
+                # Lineage survives a WS update: a REST-filled series keeps its
+                # publisher (delta refresh pins refills on it) and its generation,
+                # even across a lapse of its data key; stamping it WS-published
+                # would pin future refreshes to LangAlpha Data and mix conventions
+                # silently. What it states follows the cache's one rule
+                # (merged_statement): ticks holding its newest bar speak for it;
+                # ticks it has already passed gave it no bar and say nothing.
+                basis = SeriesBasis.of(ticks.source, ref_for_key(instrument_key), decision.stated)
+                _, written = await write_series(
+                    cache, cache_key, decision, lineage,
+                    lambda generation: _build_envelope(
+                        merged, phase, complete=False, stored_ttl=_WS_CACHE_TTL,
+                        truncated=bool(held and held.get("truncated")),
+                        instrument_key=instrument_key, schema=schema, revision=generation,
+                        window=held.get("window") if held else None, basis=basis,
+                        refetch=hole_left(held, [], merged),
+                    ),
+                    _WS_CACHE_TTL, basis, fetched=[],
+                )
+                if written is not False:
+                    return
+            _requeue_pending(cache_key, bars, tiers)
+            _schedule_flush(cache_key)
     except asyncio.CancelledError:
         # The batch goes back to the buffer, and the cancellation on to the
         # caller, so a deadline around several flushes stops at the first.
-        _requeue_pending(cache_key, bars)
+        _requeue_pending(cache_key, bars, tiers)
         raise
     except Exception:
         logger.debug("WS cache flush failed for %s", cache_key, exc_info=True)
@@ -429,10 +607,10 @@ async def _flush_to_redis(cache_key: str, bars: list[dict]) -> None:
 
 def _buffer_tick(
     bar: dict, market: str, cache_interval: str, entry: Optional[dict],
-    user_id: Optional[str] = None,
+    user_id: Optional[str] = None, tier: Optional[Tier] = None,
 ) -> None:
     """Buffer a tick's canonical record in memory; schedule a flush if the
-    throttle interval elapsed.
+    throttle interval elapsed. *tier* is the subscription's the tick came on.
 
     ``entry`` is the precomputed ``to_protocol_record`` result — shared with the
     outbound serializer so the mapping runs once per tick. ``None`` means the
@@ -444,15 +622,19 @@ def _buffer_tick(
     cache_key = _cache_key_for(bar["symbol"], market, cache_interval)
     new_bar = entry["record"]
 
-    # Accumulate in pending buffer (update-in-place or append)
-    if cache_key not in _pending_bars:
+    # Accumulate in pending buffer (update-in-place or append); a tick older
+    # than the buffer's newest bar is dropped, and so is its tier.
+    buf = _pending_bars.get(cache_key)
+    if not buf:
         _pending_bars[cache_key] = [new_bar]
+    elif buf[-1]["time"] == new_bar["time"]:
+        buf[-1] = new_bar
+    elif new_bar["time"] > buf[-1]["time"]:
+        buf.append(new_bar)
     else:
-        buf = _pending_bars[cache_key]
-        if buf[-1]["time"] == new_bar["time"]:
-            buf[-1] = new_bar
-        elif new_bar["time"] > buf[-1]["time"]:
-            buf.append(new_bar)
+        new_bar = None
+    if new_bar is not None:
+        _pend_tier(cache_key, new_bar["time"], tier)
 
     # Check if we should flush now
     now = _time.monotonic()
@@ -464,7 +646,7 @@ def _buffer_tick(
         return
 
     _last_flush[cache_key] = now
-    bars_to_flush = _pending_bars.pop(cache_key, [])
+    bars_to_flush, flush_tiers = _take_pending(cache_key)
     if not bars_to_flush:
         return
 
@@ -479,7 +661,7 @@ def _buffer_tick(
         _backfill_in_progress.add(cache_key)
 
     async def _do_flush():
-        await _flush_to_redis(cache_key, bars_to_flush)
+        await _flush_to_redis(cache_key, bars_to_flush, flush_tiers)
         # On first write (cache was empty), trigger REST backfill for supported intervals
         if is_first_write and cache_interval in _BACKFILL_INTERVALS:
             await _backfill_from_rest(cache_key, bar["symbol"], market, cache_interval, user_id)
@@ -597,7 +779,9 @@ async def ws_market_data_proxy(
                 if cache_interval and bar and entry is not None:
                     key = _cache_key_for(bar["symbol"], market, cache_interval)
                     connection_keys.add(key)
-                    _buffer_tick(bar, market, cache_interval, entry, user_id)
+                    _buffer_tick(
+                        bar, market, cache_interval, entry, user_id, _SUBSCRIPTION_TIER.get(tier),
+                    )
             except Exception:
                 # Client likely disconnected — signal cleanup
                 disconnected.set()
@@ -705,9 +889,9 @@ async def ws_market_data_proxy(
 
                 # Flush remaining buffered bars
                 for key in list(connection_keys):
-                    bars = _pending_bars.pop(key, [])
+                    bars, pending_tiers = _take_pending(key)
                     if bars:
-                        await _flush_to_redis(key, bars)
+                        await _flush_to_redis(key, bars, pending_tiers)
 
             # Bounded: a stuck upstream send must not hold the close.
             try:

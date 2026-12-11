@@ -337,11 +337,17 @@ class TestExtendSeries:
             window=window or {"from": "2026-06-23", "default": False},
         ))
 
+    @staticmethod
+    def _basis(source):
+        from src.data_client.normalize import SeriesBasis, ref_for_key
+
+        return SeriesBasis.of(source, ref_for_key("AAPL.XNAS"))
+
     def test_a_lagging_wider_answer_keeps_the_newer_stored_bars(self):
         from src.server.services.cache._ohlcv_envelope import extend_series
 
         stored = self._stored([_bar(t, 100.0) for t in _DAYS[1:]])
-        merged, window = extend_series(stored, [_bar(t, 100.0) for t in _DAYS[:4]], "fmp", "2026-06-22", clock=_US)
+        merged, window = extend_series(stored, [_bar(t, 100.0) for t in _DAYS[:4]], self._basis("fmp"), "2026-06-22", clock=_US)
 
         assert [b["time"] for b in merged] == _DAYS
         assert window == {"from": "2026-06-22", "default": False}
@@ -350,7 +356,7 @@ class TestExtendSeries:
         from src.server.services.cache._ohlcv_envelope import extend_series
 
         stored = self._stored([_bar(t, 100.0) for t in _DAYS])
-        merged, _ = extend_series(stored, [_bar(_DAYS[4], 50.0)], "fmp", "2026-06-26", clock=_US)
+        merged, _ = extend_series(stored, [_bar(_DAYS[4], 50.0)], self._basis("fmp"), "2026-06-26", clock=_US)
 
         assert [b["time"] for b in merged] == [_DAYS[4]]
 
@@ -358,7 +364,7 @@ class TestExtendSeries:
         from src.server.services.cache._ohlcv_envelope import extend_series
 
         stored = self._stored([_bar(t, 100.0) for t in _DAYS[2:]], window={"from": "2020-01-01", "default": False})
-        merged, window = extend_series(stored, [_bar(t, 100.0) for t in _DAYS], "yfinance", None, clock=_US)
+        merged, window = extend_series(stored, [_bar(t, 100.0) for t in _DAYS], self._basis("yfinance"), None, clock=_US)
 
         assert len(merged) == 5
         assert window == {"from": None, "default": True}

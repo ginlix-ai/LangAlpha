@@ -256,6 +256,65 @@ def series_lineage(
     return treatment, tier
 
 
+class SeriesBasis(NamedTuple):
+    """Who served a series, what it stated, and the lineage those resolve to.
+
+    Every lineage decision on a stored series (does a fetch continue it, does
+    its revision move, does its pin) compares two of these.
+    """
+
+    source: str | None
+    stated: StatedLineage | None
+    treatment: PriceTreatment
+    tier: Tier
+
+    @classmethod
+    def of(
+        cls, source: str | None, ref: InstrumentRef | None, stated: StatedLineage | None = None,
+    ) -> SeriesBasis:
+        return cls(source, stated, *series_lineage(source, ref, stated))
+
+    @property
+    def feed_scope(self) -> FeedScope:
+        """The scope the series stated; a series stating none is composite."""
+        return (self.stated.feed_scope if self.stated is not None else None) or FeedScope.COMPOSITE
+
+    def prices_like(self, held: SeriesBasis) -> bool:
+        """Whether bars on this basis compare price for price with bars on
+        *held*: the same resolved treatment and feed scope (one venue's
+        trades are not the consolidated tape's). Each is what the series
+        stated, else what its publisher declares; a scope left unsaid is the
+        consolidated tape's."""
+        return self.treatment == held.treatment and self.feed_scope == held.feed_scope
+
+    def compares(self, held: SeriesBasis) -> bool:
+        """Whether a series on this basis and one on *held* are one series'
+        bars (:meth:`prices_like`): what decides whether a stored series is
+        replaced under a new generation."""
+        return self.prices_like(held)
+
+    def ends_live(self, held: SeriesBasis) -> bool:
+        """Whether this end-of-day basis takes over a live series on *held*."""
+        return self.tier is Tier.EOD and held.tier is not Tier.EOD
+
+    def continues(self, held: SeriesBasis) -> bool:
+        """Whether a series on this basis continues one on *held*: bars that
+        compare (:meth:`compares`), and no end-of-day series taking over a
+        live one, whose forming bars it would keep as final."""
+        return self.compares(held) and not self.ends_live(held)
+
+    def changes_from(self, held: SeriesBasis) -> str:
+        """What this basis states otherwise than *held*, for a log line."""
+        return ", ".join(
+            f"{name} {mine}, cached {theirs}"
+            for name, mine, theirs in (
+                ("treatment", self.treatment, held.treatment), ("tier", self.tier, held.tier),
+                ("feed scope", self.feed_scope, held.feed_scope),
+            )
+            if mine != theirs
+        )
+
+
 # Widths of the intraday intervals, by their legacy spelling and yfinance's
 # native 2m and 90m.
 _INTRADAY_SECONDS = {

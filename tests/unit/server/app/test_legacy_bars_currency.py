@@ -114,3 +114,11 @@ async def test_stock_bars_echo_the_requested_spelling(client):
     # The cache and provider layer still see the collapsed spelling.
     assert svc.get_stock_intraday.await_args.kwargs["symbol"] == "600519.SH"
     assert svc.get_stock_daily.await_args.kwargs["symbol"] == "600519.SH"
+
+
+async def test_the_series_meta_is_what_the_series_stated():
+    from src.server.app.market_data import _series_meta
+
+    header = {"publisher": "acme", "price_treatment": "raw", "tier": "eod", "feed_scope": "venue"}
+    meta = _series_meta("AAPL", _result("AAPL", header=header), equity=True)
+    assert (meta.fields["price_treatment"], meta.tier, meta.source) == ("raw", "eod", "acme")

@@ -6,7 +6,7 @@ Same envelope/delta pattern as IntradayCacheService, simplified for daily granul
   delta-refresh ``from_date`` window).
 - Market hours gating: no refresh when market is fully closed.
 
-The delta-refresh / pinning / dual-read core is shared with IntradayCacheService
+The delta-refresh / pinning / canonical-read core is shared with IntradayCacheService
 via :class:`_SeriesCacheCore` (daily binds ``interval="1day"`` at every call
 site); this module owns the daily specifics — the sync full-fetch path and its
 single-flight serialization.
@@ -104,7 +104,6 @@ class DailyCacheService(_SeriesCacheCore):
     _logger = logger
     _log_delta = "Daily delta refresh"
     _log_discontinuity = "Daily discontinuity"
-    _log_adopt = "Daily cache ADOPT v3→v4"
     _capability = "daily"
 
     def __new__(cls):
@@ -148,11 +147,6 @@ class DailyCacheService(_SeriesCacheCore):
             publisher, symbol, from_date=from_date, to_date=to_date,
             is_index=is_index, user_id=user_id,
         )
-
-    def _legacy_key(
-        self, symbol, interval, from_date, to_date, source, is_index,
-    ) -> str:
-        return DailyCacheKeyBuilder.daily_key(symbol, from_date, to_date, source=source, is_index=is_index)
 
     # -- public API -------------------------------------------------------
 
