@@ -22,7 +22,7 @@ from src.config.settings import (
     get_sse_event_log_level,
 )
 from src.observability.private_errors import DatabaseErrorLogFilter
-from src.observability.private_query import AccessLogQueryFilter
+from src.observability.private_query import AccessLogQueryFilter, CredentialLogFilter
 
 
 # Flag to ensure configuration is only applied once
@@ -31,6 +31,7 @@ _logging_configured = False
 # One instance each, so a forced reconfigure does not add them twice.
 _ACCESS_LOG_QUERY_FILTER = AccessLogQueryFilter()
 _SERVER_ERROR_FILTER = DatabaseErrorLogFilter()
+_CREDENTIAL_LOG_FILTER = CredentialLogFilter()
 
 
 class _TraceContextFormatter(logging.Formatter):
@@ -185,6 +186,9 @@ def configure_logging(force: bool = False) -> None:
     # appended when OTel is active; output is identical when OTel is disabled.
     root_handler = logging.StreamHandler()
     root_handler.setFormatter(_TraceContextFormatter(fmt=log_format))
+    # On the handler, so it sees every record that propagates to the root
+    # (httpx logs each request's URL, a vendor's key in its query included).
+    root_handler.addFilter(_CREDENTIAL_LOG_FILTER)
     logging.basicConfig(
         level=getattr(logging, log_level),
         handlers=[root_handler],
@@ -221,8 +225,11 @@ def configure_logging(force: bool = False) -> None:
 
     # On the logger, not a handler, so every handler gets the line without
     # the query. This runs in each worker's lifespan, after uvicorn has
-    # configured its loggers in that process.
+    # configured its loggers in that process. uvicorn's loggers do not
+    # propagate to the root, and ``uvicorn.error`` carries the WebSocket
+    # handshake line with its query (a session token in ``?token=``).
     logging.getLogger("uvicorn.access").addFilter(_ACCESS_LOG_QUERY_FILTER)
+    logging.getLogger("uvicorn.error").addFilter(_ACCESS_LOG_QUERY_FILTER)
     logging.getLogger("uvicorn.error").addFilter(_SERVER_ERROR_FILTER)
 
     _logging_configured = True
