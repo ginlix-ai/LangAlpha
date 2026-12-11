@@ -635,3 +635,21 @@ def get_langsmith_metadata(
         metadata["platform"] = platform
 
     return metadata
+
+
+RENDER_BROWSER_SANDBOX_ENV = "LANGALPHA_RENDER_BROWSER_SANDBOX"
+
+
+def render_browser_sandbox_mode() -> str:
+    """How the render browser treats Chromium's own sandbox: ``auto``, ``required`` or ``off``.
+
+    Unset (or blank) is ``auto``: launch with the sandbox, and where it cannot
+    start on this host launch without it and say so in the log once.
+    ``LANGALPHA_RENDER_BROWSER_SANDBOX=1`` (or any other value but ``0``) is
+    ``required``: a sandbox that cannot start fails the render. ``0`` is
+    ``off``: no sandbox, for a host that cannot give it one.
+    """
+    value = os.getenv(RENDER_BROWSER_SANDBOX_ENV, "").strip()
+    if not value:
+        return "auto"
+    return "off" if value == "0" else "required"

@@ -1081,6 +1081,7 @@ async def test_format_pdf_on_missing_file_returns_404_no_render(
     [
         (pdf_render.PdfRenderUnavailable("no chromium"), 501),
         (pdf_render.PdfRenderTimeout("timed out"), 504),
+        (pdf_render.PdfRenderSandboxUnavailable(), 503),
         (pdf_render.PdfRenderError("boom"), 500),
     ],
 )
@@ -1102,6 +1103,29 @@ async def test_format_pdf_render_errors_map_to_status(
             grant=_grant(), path="results/report.html", inject=None, format="pdf"
         )
     assert exc.value.status_code == expected_status
+
+
+@pytest.mark.asyncio
+@patch(_RENDER_PATCH, new_callable=AsyncMock)
+@patch(_VAULT_PATCH, new_callable=AsyncMock, return_value={})
+@patch(_WD_PATCH, return_value="/home/workspace")
+@patch(_FP_PATCH)
+@patch(_DBWS_PATCH, new_callable=AsyncMock)
+async def test_format_pdf_without_a_render_browser_says_so_not_that_the_file_failed(
+    mock_ws, mock_fp, _wd, _vault, mock_render
+):
+    mock_ws.return_value = _workspace("stopped")
+    mock_fp.get_file_content = AsyncMock(
+        return_value=_db_text_record("<html><body>x</body></html>")
+    )
+    mock_render.side_effect = pdf_render.PdfRenderSandboxUnavailable()
+    with pytest.raises(HTTPException) as exc:
+        await serve_workspace_file_endpoint(
+            grant=_grant(), path="results/report.html", inject=None, format="pdf"
+        )
+    assert exc.value.status_code == 503
+    assert "render browser cannot start on this server" in exc.value.detail
+    assert "server log" in exc.value.detail
 
 
 @pytest.mark.asyncio
