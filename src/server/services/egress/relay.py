@@ -70,6 +70,7 @@ from src.utils.egress_guard import (
     PinnedTarget,
     pin_public_url,
 )
+from src.utils.host_pools import HostPoolTransport
 
 if TYPE_CHECKING:
     from src.server.services.connector_families import GovernedFrame
@@ -107,7 +108,8 @@ MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 # pool closes a connection that goes idle while it holds more than the
 # keep-alive cap, so a cap below the connection limit turned every call past
 # it into a fresh handshake. An idle connection costs one descriptor, and the
-# expiry and the close check clear dead ones.
+# expiry and the close check clear dead ones. The limits hold per vendor
+# hostname, each of which has a pool of its own (see get_relay_client).
 KEEPALIVE_EXPIRY_S = 300.0
 MAX_UPSTREAM_CONNECTIONS = 200
 MAX_KEEPALIVE_CONNECTIONS = MAX_UPSTREAM_CONNECTIONS
@@ -155,17 +157,28 @@ _client: httpx.AsyncClient | None = None
 
 
 def get_relay_client() -> httpx.AsyncClient:
-    """Lazy per-worker upstream client; httpx pools by origin internally."""
+    """Lazy per-worker upstream client, with one connection pool per vendor
+    hostname: a request is sent to the pinned IP, and a pool keyed by that IP
+    alone would carry one vendor's request inside another's TLS session."""
     global _client
     if _client is None or _client.is_closed:
         _client = httpx.AsyncClient(
-            # HTTP/1.1, because httpcore checks an idle HTTP/1.1 connection
-            # for a server-side close before reusing it and checks an HTTP/2
-            # one only against our own expiry. A vendor edge that drops idle
-            # connections sooner than KEEPALIVE_EXPIRY_S (IBKR's does at about
-            # two minutes) then failed the first call after a quiet spell with
-            # RemoteProtocolError in a millisecond, an order call included.
-            http2=False,
+            transport=HostPoolTransport(
+                # HTTP/1.1, because httpcore checks an idle HTTP/1.1
+                # connection for a server-side close before reusing it and
+                # checks an HTTP/2 one only against our own expiry. A vendor
+                # edge that drops idle connections sooner than
+                # KEEPALIVE_EXPIRY_S (IBKR's does at about two minutes) then
+                # failed the first call after a quiet spell with
+                # RemoteProtocolError in a millisecond, an order call included.
+                http2=False,
+                trust_env=False,
+                limits=httpx.Limits(
+                    max_connections=MAX_UPSTREAM_CONNECTIONS,
+                    max_keepalive_connections=MAX_KEEPALIVE_CONNECTIONS,
+                    keepalive_expiry=KEEPALIVE_EXPIRY_S,
+                ),
+            ),
             follow_redirects=False,
             trust_env=False,
             # Every user's calls share this client, so it has to be stateless:
@@ -179,11 +192,6 @@ def get_relay_client() -> httpx.AsyncClient:
                 write=WRITE_TIMEOUT_S,
                 read=READ_IDLE_TIMEOUT_S,
                 pool=CONNECT_TIMEOUT_S,
-            ),
-            limits=httpx.Limits(
-                max_connections=MAX_UPSTREAM_CONNECTIONS,
-                max_keepalive_connections=MAX_KEEPALIVE_CONNECTIONS,
-                keepalive_expiry=KEEPALIVE_EXPIRY_S,
             ),
         )
     return _client

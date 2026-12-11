@@ -2017,7 +2017,8 @@ class TestSsrfPosture:
 
         client = get_relay_client()
         try:
-            pool = client._transport._pool
+            vendor = httpx.Request("POST", "https://v.test")
+            pool = client._transport.transport_for(vendor)._pool
             assert pool._keepalive_expiry >= 10 * httpx.Limits().keepalive_expiry
         finally:
             await close_relay_client()
@@ -2033,7 +2034,8 @@ class TestSsrfPosture:
 
         client = get_relay_client()
         try:
-            pool = client._transport._pool
+            vendor = httpx.Request("POST", "https://v.test")
+            pool = client._transport.transport_for(vendor)._pool
             assert pool._http1 is True
             assert pool._http2 is False
             # One connection per call in flight, so a keep-alive cap below the
