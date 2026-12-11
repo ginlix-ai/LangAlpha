@@ -35,7 +35,10 @@ from src.packs.finance.market_hours import current_trading_date, interval_second
 # v9: the header records what the series stated about itself (``stated``).
 # A v8 worker rewriting a v9 series would relabel it from its publisher's
 # row and drop the statement, so each build reads the other's as a miss.
-ENVELOPE_VERSION = 9
+# v10: the header records the publisher a series stated (``stated_publisher``),
+# which decides what it compares with; a v9 worker would take live ticks onto
+# another publisher's series and rewrite its header without it.
+ENVELOPE_VERSION = 10
 _ENVELOPE_V3 = 3
 
 _SOFT_TTL_RATIO: float = get_infrastructure_config().redis.swr.soft_ttl_ratio
@@ -163,6 +166,9 @@ def _build_envelope(
     said = [field for field, value in zip(_STATED_FIELDS, stated or ()) if value is not None]
     if said:
         header["stated"] = said
+    if basis.publisher != basis.source:
+        # ``publisher`` stays the chain entry the series refills from.
+        header["stated_publisher"] = basis.publisher
     envelope = {
         "v": ENVELOPE_VERSION,
         "header": header,
@@ -179,7 +185,8 @@ def _build_envelope(
 
 # A stored header carries every lineage field, filled from the publisher's
 # row where the series said nothing; ``stated`` names the ones it said, in
-# StatedLineage's order. Absent for a series that stated nothing.
+# StatedLineage's order. Absent for a series that stated nothing. A stated
+# publisher other than the chain entry's name is kept as ``stated_publisher``.
 _STATED_FIELDS = ("price_treatment", "tier", "feed_scope")
 
 
@@ -192,7 +199,17 @@ def header_statement(header: Optional[Dict[str, Any]]) -> Optional[StatedLineage
     parsed envelope never raises.
     """
     said = (header or {}).get("stated") or ()
-    return stated_lineage({f: header.get(f) for f in _STATED_FIELDS if f in said})
+    fields = {f: header.get(f) for f in _STATED_FIELDS if f in said}
+    if (header or {}).get("stated_publisher"):
+        fields["publisher"] = header["stated_publisher"]
+    return stated_lineage(fields)
+
+
+def series_publisher(header: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Who published a stored series: the publisher it stated, else the chain
+    entry that filled it. Its credit and its publisher's rules go by this."""
+    header = header or {}
+    return header.get("stated_publisher") or header.get("publisher")
 
 
 def stored_basis(stored: Optional[Dict[str, Any]]) -> Optional[SeriesBasis]:
@@ -484,8 +501,8 @@ def hole_left(
 
 
 def _same_series(stored: Dict[str, Any], bars: List[Dict[str, Any]], basis: SeriesBasis) -> bool:
-    """Whether *bars* on *basis* continue *stored*: its publisher and
-    treatment, overlapping, same final history.
+    """Whether *bars* on *basis* continue *stored*: its chain entry, publisher
+    and treatment, overlapping, same final history.
 
     One publisher can serve a series at another treatment from one fetch to
     the next, and recent bars agree across treatments until a corporate

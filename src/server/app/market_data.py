@@ -46,6 +46,7 @@ from src.server.services.cache.daily_cache_service import (
     DailyCacheService,
 )
 from src.data_client.normalize import listing_currency, series_lineage
+from src.server.services.cache._ohlcv_envelope import series_publisher
 from src.server.services.cache.quote_cache_service import QuoteCacheService
 from src.server.services.cache.profile_cache_service import get_profiles
 from src.data_client.freshness import measure_bars, measure_daily, measure_quote
@@ -158,14 +159,14 @@ def _series_meta(symbol: str, result, *, is_index: bool = False, equity: bool = 
     """
     ref = _price_ref(symbol, is_index=is_index, equity=equity)
     header = result.header or {}
-    treatment, tier = series_lineage(header.get("publisher"), ref)
+    treatment, tier = series_lineage(series_publisher(header), ref)
     return _SeriesMeta(
         fields={
             "currency": listing_currency(ref),
             "timezone": ref.tz if ref else None,
             "price_treatment": header.get("price_treatment") or treatment,
         },
-        source=header.get("publisher") or None,
+        source=series_publisher(header) or None,
         tier=str(header.get("tier") or tier.value),
     )
 

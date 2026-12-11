@@ -17,6 +17,7 @@ from __future__ import annotations
 import calendar
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, time, timedelta, timezone
+import re
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
@@ -203,12 +204,21 @@ class StatedLineage(NamedTuple):
     treatment: PriceTreatment | None = None
     tier: Tier | None = None
     feed_scope: FeedScope | None = None
+    # Who published the series, where a source carries several publishers'
+    # series under one chain name: the publisher's rules (its sessions, its
+    # delayed feeds) and its credit go by it, not by the chain name.
+    publisher: str | None = None
 
     def filled_from(self, rest: StatedLineage | None) -> StatedLineage:
         """This statement, with what it leaves unsaid taken from *rest*."""
         if rest is None:
             return self
         return StatedLineage(*(said or other for said, other in zip(self, rest)))
+
+
+def publisher_of(source: str | None, stated: StatedLineage | None) -> str | None:
+    """Who published a series *source* served: what it stated, else *source*."""
+    return (stated.publisher if stated is not None else None) or source
 
 
 def _member(enum: type, field: str, value: Any) -> Any:
@@ -220,6 +230,9 @@ def _member(enum: type, field: str, value: Any) -> Any:
         raise ValueError(f"series header states an unknown {field}: {value!r}") from None
 
 
+_PUBLISHER_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+
+
 def stated_lineage(header: Mapping[str, Any] | None) -> StatedLineage | None:
     """The lineage *header* (a protocol series header) states; None when it
     states none. An absent or null field is unsaid; a value the protocol does
@@ -227,10 +240,16 @@ def stated_lineage(header: Mapping[str, Any] | None) -> StatedLineage | None:
     fresher or differently adjusted than it says it is."""
     if not isinstance(header, Mapping):
         return None
+    publisher = header.get("publisher")
+    # A name reaches labels, headers and agent-facing text, so only a plain
+    # token is one.
+    if publisher is not None and not (isinstance(publisher, str) and _PUBLISHER_NAME.fullmatch(publisher)):
+        raise ValueError(f"series header states an unknown publisher: {publisher!r}")
     stated = StatedLineage(
         _member(PriceTreatment, "price_treatment", header.get("price_treatment")),
         _member(Tier, "tier", header.get("tier")),
         _member(FeedScope, "feed_scope", header.get("feed_scope")),
+        publisher,
     )
     return stated if any(stated) else None
 
@@ -246,6 +265,7 @@ def series_lineage(
     itself wins, and the publisher's declaration fills only what it left
     unsaid. None (an unresolvable symbol) keeps the publisher-wide declaration.
     """
+    publisher = publisher_of(publisher, stated)
     if ref is None:
         treatment, tier = publisher_lineage(publisher)
     else:
@@ -275,6 +295,12 @@ class SeriesBasis(NamedTuple):
         return cls(source, stated, *series_lineage(source, ref, stated))
 
     @property
+    def publisher(self) -> str | None:
+        """Who published the series: what it stated, else the chain entry
+        (*source*) that served it."""
+        return publisher_of(self.source, self.stated)
+
+    @property
     def feed_scope(self) -> FeedScope:
         """The scope the series stated; a series stating none is composite."""
         return (self.stated.feed_scope if self.stated is not None else None) or FeedScope.COMPOSITE
@@ -289,9 +315,10 @@ class SeriesBasis(NamedTuple):
 
     def compares(self, held: SeriesBasis) -> bool:
         """Whether a series on this basis and one on *held* are one series'
-        bars (:meth:`prices_like`): what decides whether a stored series is
-        replaced under a new generation."""
-        return self.prices_like(held)
+        bars: one publisher's, comparing price for price (:meth:`prices_like`).
+        What decides whether a stored series is replaced under a new
+        generation."""
+        return self.publisher == held.publisher and self.prices_like(held)
 
     def ends_live(self, held: SeriesBasis) -> bool:
         """Whether this end-of-day basis takes over a live series on *held*."""
@@ -308,6 +335,7 @@ class SeriesBasis(NamedTuple):
         return ", ".join(
             f"{name} {mine}, cached {theirs}"
             for name, mine, theirs in (
+                ("publisher", self.publisher, held.publisher),
                 ("treatment", self.treatment, held.treatment), ("tier", self.tier, held.tier),
                 ("feed scope", self.feed_scope, held.feed_scope),
             )
@@ -443,7 +471,8 @@ def series_in_progress(
     tier's delay, and ending at the regular close where its bars do."""
     return bar_in_progress(
         label, ref, interval,
-        tier=series_lineage(publisher, ref, stated)[1], regular_only=bars_regular_only(publisher),
+        tier=series_lineage(publisher, ref, stated)[1],
+        regular_only=bars_regular_only(publisher_of(publisher, stated)),
     )
 
 
@@ -471,7 +500,7 @@ def series_labels(
     if series_in_progress(publisher, ref, newest, interval, stated):
         labels["in_progress"] = newest
     if (
-        publisher == "fmp"
+        publisher_of(publisher, stated) == "fmp"
         and interval in _INTRADAY_SECONDS
         and ref is not None
         and ref.calendar_id == _CN_CALENDAR

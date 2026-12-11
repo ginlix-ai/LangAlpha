@@ -354,6 +354,15 @@ async def test_every_record_of_an_end_of_day_series_is_final(client):
     assert [r["is_final"] for r in after.json()["series"]["records"]] == [True]
 
 
+async def test_the_header_credits_the_publisher_the_series_stated(client):
+    bars = [_bar(_MS), _bar(_MS + 60_000)]
+    header = _v4_envelope(bars, publisher="carrier", stated_publisher="acme")["header"]
+    with _stub(intraday_result=_intraday_result(bars, header=header)):
+        resp = await client.get("/api/v1/market-data/bars/AAPL?schema=ohlcv-1m")
+
+    assert resp.json()["series"]["header"]["publisher"] == "acme"
+
+
 async def test_after_non_int_is_422(client):
     with _stub(intraday_result=_intraday_result([_bar(_MS)])):
         resp = await client.get("/api/v1/market-data/bars/AAPL?schema=ohlcv-1m&after=notanint")

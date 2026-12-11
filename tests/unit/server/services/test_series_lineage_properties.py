@@ -462,11 +462,21 @@ async def _run(svc, cache, monkeypatch, rng: random.Random, series, *, only_plai
     ops = writers + [passes, race] + ([] if only_plain or steady else [stale])
     steps = 0
     trail = []
+    # A series' publisher is part of its basis: the feed's ticks alone, then
+    # another publisher's series, is a handover that moves the revision.
+    publisher, handovers, counted = None, 0, 0
     for _ in range(_STEPS):
+        if generation_key(key) not in cache.store and lineage_key(key) not in cache.store:
+            # The key's lineage lapsed: its generation counts from 0 again.
+            publisher, handovers = None, 0
         op = rng.choice(ops)
         before = cache.store.get(key)
         await op()
         steps += 1
+        for written in cache.headers[counted:]:
+            handovers += publisher not in (None, written["publisher"])
+            publisher = written["publisher"]
+        counted = len(cache.headers)
         envelope = cache.store.get(key)
         trail.append((op.__name__, cache.now, envelope and (
             envelope["header"]["revision"], envelope["header"]["publisher"],
@@ -482,10 +492,12 @@ async def _run(svc, cache, monkeypatch, rng: random.Random, series, *, only_plai
         _one_series(envelope)
         reader.look(envelope, cache.now)
         if steady:
-            assert envelope["header"]["revision"] == 0, "the revision moved with no final bar or basis moving"
+            # The one basis change here is the feed's ticks handing the key
+            # to the REST publisher, or back.
+            assert envelope["header"]["revision"] == handovers, "the revision moved with no final bar or basis moving"
         if only_plain:
             header = envelope["header"]
-            assert header["revision"] == 0
+            assert header["revision"] == handovers
             # Ticks alone on a key that never held a series are the feed's.
             assert header["publisher"] in ("fmp", "langalpha-data")
             assert (header["price_treatment"], header["feed_scope"]) == ("split_adjusted", "composite")

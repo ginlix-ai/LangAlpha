@@ -406,6 +406,25 @@ async def test_the_first_write_over_an_earlier_builds_series_starts_above_its_re
 
 
 @pytest.mark.asyncio
+async def test_a_series_stored_before_stated_publishers_is_a_miss_written_above_its_revision(
+    _daily_svc, monkeypatch,
+):
+    """A build that does not know ``stated_publisher`` would take live ticks
+    onto another publisher's series and rewrite its header without it, so
+    the two builds read each other's series as a miss; the first write over
+    the older one starts above the revision its readers hold."""
+    from src.server.services.cache._ohlcv_envelope import ENVELOPE_VERSION, _parse_envelope
+
+    svc, cache = _daily_svc
+    stored = _earlier_build(3)
+    stored["v"] = 9
+    assert _parse_envelope(stored) is None and ENVELOPE_VERSION > 9
+    same = _fetch([_bar(_STORM_DAYS[i], 100.0) for i in range(4)], "fmp", None)
+
+    assert await _fill_over(svc, cache, monkeypatch, stored, same) == 4
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("revision", ["x", True, -1, 1.5, 10**20, None])
 async def test_an_unreadable_revision_in_an_earlier_builds_series_never_breaks_the_write(
     _daily_svc, monkeypatch, revision,

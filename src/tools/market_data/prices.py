@@ -22,7 +22,7 @@ from .utils import finite_or_none, format_percentage
 from src.data_client import get_market_data_provider
 from src.data_client.fallbacks import unrecorded
 from src.data_client.freshness import Freshness, FreshnessLabel, measure_bars, measure_daily
-from src.data_client.base import stated_of
+from src.data_client.base import credited_to, stated_of
 from src.data_client.normalize import (
     StatedLineage,
     listing_currency,
@@ -477,7 +477,7 @@ async def fetch_daily_prices(
                 symbol, from_date=start_date, to_date=end_date,
                 is_index=is_index, user_id=user_id,
             )
-            raw_bars, daily_source, _ = daily
+            raw_bars = daily[0]
             results = _normalize_market_bars(raw_bars, symbol)
         else:
             if limit:
@@ -491,7 +491,7 @@ async def fetch_daily_prices(
                     symbol, from_date=start.isoformat(), to_date=end.isoformat(),
                     is_index=is_index, user_id=user_id,
                 )
-                raw_bars, daily_source, _ = daily
+                raw_bars = daily[0]
                 results = _normalize_market_bars(raw_bars, symbol)
 
                 # Apply limit after fetching (results are newest-first)
@@ -501,9 +501,11 @@ async def fetch_daily_prices(
                 daily = await provider.get_daily_with_source(
                     symbol, is_index=is_index, user_id=user_id
                 )
-                raw_bars, daily_source, _ = daily
+                raw_bars = daily[0]
                 results = _normalize_market_bars(raw_bars, symbol)
 
+        # Credit who published the series, where a source carries several.
+        daily_source = credited_to(daily)
         stamp_tool_provider(daily_source)
         daily_stated = stated_of(daily)
         if results and series_in_progress(daily_source, ref, results[0].get("date"), "1day", daily_stated):
@@ -605,7 +607,8 @@ No price data available for the specified period."""
                         is_index=is_index,
                         user_id=user_id,
                     )
-                intraday_bars, intraday_source, _ = intraday
+                intraday_bars, _, _ = intraday
+                intraday_source = credited_to(intraday)
                 if intraday_bars and len(intraday_bars) > 5:
                     # Normalize and sort oldest-first for charting
                     intraday_norm = _normalize_market_bars(

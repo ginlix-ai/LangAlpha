@@ -110,7 +110,9 @@ class LangAlphaDataCnSource:
             return FetchResult(bars=[])
         header = wire.get("header") or {}
         _check_publisher(header, ref)
-        lineage = stated_lineage(header)
+        # Only tushare's series get here, so the publisher it names (or
+        # leaves out) says nothing beyond the chain name.
+        lineage = stated_lineage({k: v for k, v in header.items() if k != "publisher"})
         # A record the protocol refuses (a missing or null price) fails the whole
         # series, so the chain falls back instead of caching a bar every reader
         # of it would refuse.

@@ -142,3 +142,10 @@ async def test_bounded_intraday_metadata_describes_the_returned_bars(client, mon
     assert body["count"] == len(body["data"]) == 1
     assert body["freshness"]["actual_latest"] == body["cache"]["watermark"] == monday
     assert body["cache"]["complete"] is True
+
+
+async def test_the_series_meta_credits_the_publisher_the_series_stated():
+    from src.server.app.market_data import _series_meta
+
+    header = {"publisher": "carrier", "stated_publisher": "acme", "price_treatment": "split_adjusted"}
+    assert _series_meta("AAPL", _result("AAPL", header=header), equity=True).source == "acme"
