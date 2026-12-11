@@ -251,7 +251,7 @@ def test_the_key_command_adds_one_line_whatever_the_file_holds(tmp_path, existin
     glued onto that line, and neither key would work."""
     import subprocess
 
-    from src.server.services.ssh_computers import authorized_keys_command
+    from src.server.services.ssh_key_install import authorized_keys_command
 
     key = authorized_key_line(f"{_KEY} langalpha")
     keys = tmp_path / ".ssh" / "authorized_keys"
@@ -278,7 +278,7 @@ def test_the_key_command_writes_the_line_as_is_from_any_login_shell(
     import shutil
     import subprocess
 
-    from src.server.services.ssh_computers import authorized_keys_command
+    from src.server.services.ssh_key_install import authorized_keys_command
 
     path = shutil.which(shell)
     if path is None:
@@ -477,6 +477,44 @@ async def test_a_macs_model_builds_a_provider_and_reaches_the_listing(
         "config": kwargs["config"],
     }
     assert ssh_computers.ssh_info(row).model == (model or None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("note", ["Its line cannot hold the addresses.", None])
+async def test_what_a_start_says_of_the_key_line_reaches_the_computer(
+    monkeypatch, note
+):
+    """A start tells the server, which keeps it on every computer of that
+    login there, and each shows it in its details."""
+    kept = []
+
+    async def record(user_id, **where):
+        kept.append((user_id, where))
+        return 1
+
+    from types import SimpleNamespace
+
+    from src.server.services import ssh_computers
+
+    monkeypatch.setattr(ssh_computers, "record_key_line_note", record)
+    target = SimpleNamespace(
+        key_owner="user-1", host="box", port=22, username="dev", tunnel=None
+    )
+
+    await ssh_computers._record_key_line_note(target, note)
+
+    assert kept == [
+        (
+            "user-1",
+            {"host": "box", "port": 22, "username": "dev", "tunnel": "", "note": note},
+        )
+    ]
+    row = {
+        "kind": "ssh",
+        "provider_config": {"host": "box", "port": 22, "username": "dev"},
+        "config": {"key_line_note": note},
+    }
+    assert ssh_computers.ssh_info(row).key_line_note == note
 
 
 # -- Taking over a folder another computer marked ---------------------------
@@ -785,3 +823,100 @@ async def test_a_create_naming_no_folder_lands_beside_another_computers(monkeypa
     assert plan.root_dir == "/Users/dev/langalpha-2"
     assert ssh_computers.probe.await_args.kwargs["reclaim"] == [removed]
     assert ssh_computers.probe.await_args.kwargs["taking_over"] is None
+
+
+def _refusing(monkeypatch, server_version):
+    """``probe`` against a machine whose sshd refused the key."""
+    from unittest.mock import AsyncMock
+
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+    from src.server.services import ssh_computers
+
+    monkeypatch.setattr(
+        ssh_computers.ssh_provider,
+        "probe_ssh_target",
+        AsyncMock(
+            side_effect=SSHConnectError(
+                "auth_failed", "refused", server_version=server_version
+            )
+        ),
+    )
+
+
+async def _probe(login_from=()):
+    import asyncssh
+
+    from harness.config.core import SSHConfig
+    from src.server.services.ssh_computers import probe
+
+    key = asyncssh.generate_private_key("ecdsa-sha2-nistp384", comment="langalpha")
+    settings = SSHConfig(login_from=list(login_from))
+    await probe(
+        key.export_private_key().decode(),
+        settings=settings,
+        host="nas.example",
+        port=22,
+        username="admin",
+    )
+    raise AssertionError("the probe was refused")  # pragma: no cover
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "server_version",
+    ["SSH-2.0-OpenSSH_6.6.1p1 Ubuntu-2ubuntu2", "SSH-2.0-dropbear_2022.83"],
+    ids=["openssh-6.6", "dropbear"],
+)
+@pytest.mark.parametrize("login_from", [[], ["203.0.113.7"]])
+async def test_a_key_refused_by_an_sshd_older_than_its_line_says_so(
+    monkeypatch, tmp_path, server_version, login_from
+):
+    """An sshd that predates ``restrict`` drops the whole line the install
+    wrote, so the refusal names that and offers the line such a server takes,
+    the one a start would converge it to, except where it would drop the
+    deployment's ``from=``, which Dropbear does not know."""
+    import subprocess
+
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+
+    _refusing(monkeypatch, server_version)
+
+    with pytest.raises(SSHConnectError) as caught:
+        await _probe(login_from)
+
+    failure = caught.value
+    message = str(failure)
+    assert failure.code == "key_line_refused"
+    assert failure.answered
+    assert message.startswith("admin@nas.example did not accept our key.")
+    assert "OpenSSH 7.2 or later" in message
+    dropbear = "dropbear" in server_version
+    assert ("is Dropbear" in message) is dropbear
+    if dropbear and login_from:
+        assert "sh -c" not in message
+        assert "cannot limit the addresses" in message
+        return
+    command = message[message.index("sh -c") :]
+    subprocess.run(["sh", "-c", command], env={"HOME": str(tmp_path)}, check=True)
+    [line] = (tmp_path / ".ssh" / "authorized_keys").read_text().splitlines()
+    public = line.split(" ", 1)[1]  # past the options, which hold no space
+    assert line == authorized_key_line(public, login_from, restrict=False)
+    assert not line.startswith("restrict") and ",restrict" not in line
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "server_version",
+    ["SSH-2.0-OpenSSH_9.6p1", "SSH-2.0-OpenSSH_7.2", "SSH-2.0-LangAlphaHelper_1.4", ""],
+    ids=["current", "first-with-restrict", "helper", "unknown"],
+)
+async def test_any_other_refused_key_stays_auth_failed(monkeypatch, server_version):
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+
+    _refusing(monkeypatch, server_version)
+
+    with pytest.raises(SSHConnectError) as caught:
+        await _probe()
+
+    assert caught.value.code == "auth_failed"
+    assert str(caught.value) == "refused"

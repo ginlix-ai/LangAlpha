@@ -14,6 +14,7 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import asyncssh
 import pytest
 
 from harness.core.sandbox.providers._ssh_root import root_dir_script
@@ -31,14 +32,21 @@ ID = "c1"
 
 
 def _runtime(*, fails_with: BaseException) -> tuple[SSHRuntime, Link, AsyncMock]:
-    # The constructor needs a target and a key loader; these paths read neither.
+    # The constructor needs a target and a key loader; the key line's step
+    # reads the key and finds a server whose key options it does not know.
     runtime = object.__new__(SSHRuntime)
     runtime._id = ID
     runtime._target = SimpleNamespace(host="m", label="u@m")
     runtime._working_dir = "/home/u/langalpha"
     runtime._bootstrap_timeout = 60
     runtime._login_from = ()
+    runtime._load_key = AsyncMock(
+        return_value=asyncssh.generate_private_key("ssh-ed25519")
+        .export_private_key()
+        .decode()
+    )
     link = Link(runtime._target, MagicMock())
+    link.conn.get_extra_info.return_value = "SSH-2.0-SomeSSH_1.0"
     link.facts = HostFacts(uid=1000, user="u", home=HOME, os="Linux", arch="x86_64")
     runtime._lifecycle_link = AsyncMock(return_value=link)
     runtime._ensure_root = AsyncMock()
