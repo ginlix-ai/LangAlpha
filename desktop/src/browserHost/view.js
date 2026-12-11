@@ -32,9 +32,15 @@ const COVER_TRIES = 3
 const isHandBack = (input) => input?.type === 'keyDown' && input.key === 'Escape' && input.shift && !input.control && !input.meta && !input.alt
 
 // Cmd+T, or Ctrl+T off a Mac, opens a tab as a browser's does, from the
-// native view as from the stream's.
-const isNewTab = (input, mac) => input?.type === 'keyDown' && input.key?.toLowerCase() === 't' && !input.shift && !input.alt &&
+// native view as from the stream's: one a press, as a held key repeats. On a
+// layout with no Latin letters it is the key where T sits, as a browser reads it.
+const isT = (input) => input.key?.toLowerCase() === 't' || (input.key?.length === 1 && input.key.charCodeAt(0) > 0x7f && input.code === 'KeyT')
+const isNewTab = (input, mac) => input?.type === 'keyDown' && !input.isAutoRepeat && isT(input) && !input.shift && !input.alt &&
   (mac ? Boolean(input.meta) && !input.control : Boolean(input.control) && !input.meta)
+
+// The person's keys in the shown tab that are the Browser tab's, not the
+// page's, each with what the app is told (`key`).
+const KEYS = [[isHandBack, 'hand-back'], [isNewTab, 'new-tab']]
 
 // A key with Command or Control on the shield is the app's shortcut, not typing
 // on the page, so it asks for no hold.
@@ -42,7 +48,8 @@ const isShortcut = (input) => input?.type !== 'mouseDown' && Boolean(input?.meta
 
 /**
  * Emits `touched` (the person's first click or key, once per show), `active`
- * (any of their input, now and then), `hand-back` and `new-tab`.
+ * (any of their input, now and then) and `key` (one of the person's `KEYS`, by
+ * what it does).
  */
 function createView({ host, electron: e = electron, log = console, now = () => performance.now(), platform = process.platform }) {
   const mac = platform === 'darwin'
@@ -109,16 +116,12 @@ function createView({ host, electron: e = electron, log = console, now = () => p
       if (!(isOnShow(tab) && shielded())) personInput(tab, input?.type)
     })
     tab.wc.on('before-input-event', (event, input) => {
-      // The agent's own Shift+Esc is its key for the page, never a hand-back.
-      if (isHandBack(input) && isOnShow(tab) && !host.agentKeying?.(tab)) {
+      // The agent's own Shift+Esc or Cmd+T is its key for the page.
+      const key = KEYS.find(([is]) => is(input, mac))?.[1]
+      // While a cover takes its still, the keys are meant for the overlay: no tab opens under it.
+      if (key && isOnShow(tab) && !host.agentKeying?.(tab) && !(key === 'new-tab' && showing.capturing)) {
         event.preventDefault()
-        view.emit('hand-back')
-        return
-      }
-      // Nor is its Cmd+T a tab of the person's.
-      if (isNewTab(input, mac) && isOnShow(tab) && !host.agentKeying?.(tab)) {
-        event.preventDefault()
-        view.emit('new-tab')
+        view.emit('key', key)
         return
       }
       if (isOnShow(tab) && showing.capturing) {
@@ -142,6 +145,12 @@ function createView({ host, electron: e = electron, log = console, now = () => p
   /** The person's input on the shield, the agent's own window included: it only asks for the page. */
   function shieldInput(input) {
     if (!showing || showing.covered || showing.capturing || !gated()) return
+    // A new tab is opened from the shield as from the tab: the shield has the
+    // keyboard while the agent has the page, after a hold lapsed under typing.
+    if (isNewTab(input, mac)) {
+      view.emit('key', 'new-tab')
+      return
+    }
     if (!TOUCH_TYPES.has(input?.type) || isHandBack(input) || isShortcut(input)) return
     touch()
   }

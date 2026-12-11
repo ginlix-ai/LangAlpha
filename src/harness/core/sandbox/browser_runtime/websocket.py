@@ -28,27 +28,49 @@ class Refused(OSError):
     """The other end is not a local WebSocket server, or turned the upgrade away."""
 
 
-async def dial(url: str, timeout: float, *, limit: int = 1 << 20) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-    """A client connection to the WebSocket at *url*, on this machine's
-    loopback only. No Origin goes with it: Chrome and the app's gate both
-    refuse one."""
+def upgrade(url: str) -> tuple[tuple[str, int], bytes, bytes]:
+    """Where to dial the WebSocket at *url*, on this machine's loopback only,
+    the upgrade request to send there, and its key, which the answer must
+    accept (``accepted``). No Origin goes with it: Chrome and the app's gate
+    both refuse one. ``Refused`` for any other address."""
     address = urlsplit(url)
     if address.scheme != "ws" or address.hostname not in ("127.0.0.1", "localhost", "::1") or not address.port:
         raise Refused("not a local WebSocket address")
-    reader, writer = await asyncio.wait_for(asyncio.open_connection(address.hostname, address.port, limit=limit), timeout)
     key = base64.b64encode(os.urandom(16))
     target = (address.path or "/") + (f"?{address.query}" if address.query else "")
-    writer.write(
+    request = (
         f"GET {target} HTTP/1.1\r\nHost: {address.hostname}:{address.port}\r\n"
         f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key.decode()}\r\n"
-        "Sec-WebSocket-Version: 13\r\n\r\n".encode()
-    )
+        "Sec-WebSocket-Version: 13\r\n\r\n"
+    ).encode()
+    return (address.hostname, address.port), request, key
+
+
+def accepted(head: bytes, key: bytes) -> bool:
+    """Whether *head*, the answer to an upgrade sent with *key*, opened a WebSocket."""
+    status, _, rest = head.partition(b"\r\n")
+    headers = {
+        name.strip().lower(): value.strip() for name, _, value in (line.partition(b":") for line in rest.split(b"\r\n"))
+    }
+    return b" 101 " in status + b" " and headers.get(b"sec-websocket-accept") == accept_key(key)
+
+
+async def dial(url: str, timeout: float, *, limit: int = 1 << 20) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """A client connection to the WebSocket at *url* (``upgrade``)."""
+    (host, port), request, key = upgrade(url)
+    reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port, limit=limit), timeout)
+    writer.write(request)
     try:
         head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout)
     except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError) as e:
         writer.close()
         raise Refused("the server did not answer the upgrade") from e
-    if b" 101 " not in head.split(b"\r\n", 1)[0] + b" " or accept_key(key) not in head:
+    except BaseException:
+        # Cancelled mid-handshake: the caller never holds the connection, so it
+        # is closed here rather than whenever the writer is collected.
+        writer.close()
+        raise
+    if not accepted(head, key):
         writer.close()
         raise Refused("the server refused the upgrade")
     return reader, writer

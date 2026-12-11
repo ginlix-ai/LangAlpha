@@ -1,5 +1,4 @@
 import type { BrowserNavigation } from '../../utils/api/sandbox';
-import { isBlankPage } from './browserPhase';
 import type { BrowserTab } from './browserProtocol';
 
 /** A tab as the person's switches and closes still on their way leave it. */
@@ -36,10 +35,9 @@ export function opensTab(pending: BrowserNavigation[]): boolean {
 
 /** Whether the stream's *tabs* show *navigation* done; anything but a tab's is
  *  done once the computer answers, the page then saying it loads. A new tab
- *  is done once a blank one is shown, which the computer answers only after. */
+ *  lands as a switch to the tab the computer says it opened does. */
 export function landed(navigation: BrowserNavigation, tabs: BrowserTab[]): boolean {
   if (navigation.action === 'show_tab') return tabs.some((tab) => tab.id === navigation.tab && tab.active);
   if (navigation.action === 'close_tab') return !tabs.some((tab) => tab.id === navigation.tab);
-  if (navigation.action === 'new_tab') return tabs.some((tab) => tab.active && isBlankPage(tab.url));
   return true;
 }

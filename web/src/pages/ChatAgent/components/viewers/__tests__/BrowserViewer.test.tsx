@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@/i18n';
-import type { BrowserViewAnswer } from '../../../utils/api/sandbox';
+import type { BrowserNavigated, BrowserNavigateRefusal, BrowserNavigation, BrowserViewAnswer } from '../../../utils/api/sandbox';
 import { BrowserViewSession } from '../../filePanel/browserStream';
 import { BrowserViewer } from '../BrowserViewer';
 
@@ -9,18 +9,21 @@ vi.mock('@/lib/clientOs', () => ({ clientOs: () => 'mac' }));
 
 let view: BrowserViewSession;
 let stopWatching: (() => void) | null = null;
+/** The computer's answer to the person's navigations, a new tab named `N`. */
+const navigate = vi.fn(async (_holder: string, _navigation: BrowserNavigation): Promise<BrowserNavigateRefusal | BrowserNavigated | null> => ({ tab: 'N' }));
 
 async function watched(answer: () => Promise<BrowserViewAnswer>, granted = false, computerName: string | null = null) {
   view = new BrowserViewSession();
   const ask = vi.fn(answer);
   render(<BrowserViewer view={view} computerName={computerName} />);
-  await act(async () => { stopWatching = view.watch({ ask, control: async () => granted, fit: async () => ({ size: null, kept: false }), close: async () => null, navigate: async () => null, local: false, computer: null }); });
+  await act(async () => { stopWatching = view.watch({ ask, control: async () => granted, fit: async () => ({ size: null, kept: false }), close: async () => null, navigate, local: false, computer: null }); });
   return ask;
 }
 
 afterEach(() => {
   act(() => { stopWatching?.(); });
   stopWatching = null;
+  navigate.mockClear();
 });
 
 describe('the Xvfb note', () => {
@@ -192,7 +195,21 @@ describe('the browser view on a blank page', () => {
       ] }) });
     });
     expect(screen.getByRole('textbox', { name: 'Search or enter an address' })).toHaveFocus();
-    expect(view.getSnapshot().pending).toEqual([]);
+    expect(view.getSnapshot()).toMatchObject({ pending: [], openedTab: null });
+  });
+
+  it('opens one tab for Cmd+T pressed twice quickly', async () => {
+    await onPage('https://example.com/', true);
+    await act(async () => { view.takeControl(); });
+    const keys = screen.getByRole('textbox', { hidden: true });
+    keys.focus();
+    await act(async () => {
+      for (let i = 0; i < 2; i += 1) {
+        fireEvent.keyDown(keys, { key: 't', code: 'KeyT', metaKey: true });
+        fireEvent.keyUp(keys, { key: 't', code: 'KeyT', metaKey: true });
+      }
+    });
+    expect(navigate.mock.calls.map(([, n]) => n)).toEqual([{ action: 'new_tab' }]);
   });
 
   it('opens a tab on Cmd+T from the start page field too', async () => {
@@ -204,6 +221,20 @@ describe('the browser view on a blank page', () => {
     // Ctrl+T on a Mac is the field's own.
     fireEvent.keyDown(field, { key: 't', ctrlKey: true });
     expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts another blank tab empty, and keeps what was typed on the one it was typed on', async () => {
+    await onPage('about:blank', true);
+    const tabsAre = (active: string) => act(async () => {
+      FakeSocket.last?.onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: ['A', 'B'].map((id) => ({ targetId: id, active: id === active, url: 'about:blank' })) }) });
+    });
+    await tabsAre('A');
+    const field = () => screen.getByRole('textbox', { name: 'Search or enter an address' });
+    fireEvent.change(field(), { target: { value: 'half typed' } });
+    await tabsAre('A');
+    expect(field()).toHaveValue('half typed');
+    await tabsAre('B');
+    expect(field()).toHaveValue('');
   });
 
   it('lets go of the keys still down on the page when typing moves elsewhere, and keeps the hold', async () => {

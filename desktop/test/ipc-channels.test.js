@@ -129,7 +129,7 @@ describe('ipc channels', () => {
       assert.ok(remote.has(c), `${c} is not invoked by the remote preload`)
       assert.ok(handled.has(c), `${c} has no handler`)
     }
-    for (const c of ['shell:browser-page', 'shell:browser-touched', 'shell:browser-active', 'shell:browser-hand-back', 'shell:browser-new-tab']) {
+    for (const c of ['shell:browser-page', 'shell:browser-touched', 'shell:browser-active', 'shell:browser-key']) {
       assert.ok(pushed.has(c), `${c} is never sent by main`)
       assert.ok(subscribed.has(c), `${c} has no subscriber in the preload`)
     }

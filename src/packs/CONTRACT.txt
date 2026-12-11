@@ -897,6 +897,7 @@ harness.core.sandbox.browser_runtime.protocol.page_address
 harness.core.sandbox.browser_runtime.protocol.read_record
 harness.core.sandbox.browser_runtime.protocol.release_commands
 harness.core.sandbox.browser_runtime.protocol.state_file
+harness.core.sandbox.browser_runtime.protocol.toolset_runtime
 harness.core.sandbox.browser_runtime.protocol.toolset_seen
 harness.core.sandbox.browser_runtime.protocol.typed_address
 harness.core.sandbox.browser_runtime.protocol.valid_tab

@@ -67,8 +67,9 @@ function fakeSocket() {
     sent: [],
     closed: [],
     send(data, opts) { socket.sent.push({ data, opts }) },
-    close(code) {
+    close(code, reason) {
       socket.closed.push(code)
+      socket.closeReason = reason
       socket.readyState = 3
       socket.emit('close')
     },
@@ -137,13 +138,13 @@ describe('the video of the shown tab', () => {
     assert.equal(socket.sent.length, 1)
   })
 
-  test('the encoding\'s format goes out as a video message with the page\'s size and tab', () => {
+  test('the encoding\'s format goes out as a video message with the page\'s size now', () => {
     const { enc, socket, captured, host } = setup()
     captured()
     host.sizes.T1 = { width: 1200, height: 700 }
     enc.say({ type: 'format', id: 1, codec: 'avc1.640033', width: 2560, height: 1600 })
     assert.deepEqual(socket.texts().at(-1), {
-      type: 'video', codec: 'avc1.640033', width: 2560, height: 1600, pageWidth: 1200, pageHeight: 700, targetId: 'T1',
+      type: 'video', codec: 'avc1.640033', width: 2560, height: 1600, pageWidth: 1200, pageHeight: 700,
     })
   })
 
@@ -175,6 +176,14 @@ describe('the video of the shown tab', () => {
     enc.say({ type: 'paint', id: 1 })
     enc.say({ type: 'paint', id: 5 })
     assert.equal(host.tabs.T1.wc.invalidated, 2)
+  })
+
+  test('a tab that closed before the encoder answered is not asked to paint', () => {
+    const { enc, host, captured } = setup()
+    host.tabs.T1.wc.isDestroyed = () => true
+    host.tabs.T1.wc.invalidate = () => { throw new Error('Object has been destroyed') }
+    captured()
+    enc.say({ type: 'paint', id: 1 })
   })
 
   test('a keyframe asked for on the socket is asked of the encoder; anything else is ignored', () => {
@@ -250,8 +259,10 @@ describe('the video of the shown tab', () => {
     enc.say({ type: 'unit', id: 1, key: true, data: new Uint8Array([1]) })
     assert.equal(socket.binaries().length, 1)
     enc.say({ type: 'format', id: 2, codec: 'c', width: 2000, height: 1000 })
-    assert.equal(socket.texts().at(-1).targetId, 'T2')
-    assert.equal(socket.texts().at(-1).pageWidth, 1000)
+    assert.deepEqual(socket.texts().slice(-2), [
+      { type: 'front', targetId: 'T2' },
+      { type: 'video', codec: 'c', width: 2000, height: 1000, pageWidth: 1000, pageHeight: 500 },
+    ])
   })
 
   test('no tab in front is announced, and the capture stopped', () => {
@@ -277,7 +288,7 @@ describe('the video of the shown tab', () => {
   test('a page that cannot capture or encode ends it: unavailable, a close and the encoder gone', () => {
     for (const reason of ['unsupported', 'encoder', 'gone', 'load']) {
       const { enc, socket, host } = setup()
-      enc.say({ type: 'failed', reason })
+      enc.say({ type: 'broken', reason })
       assert.deepEqual(socket.texts().at(-1), { type: 'unavailable' }, reason)
       assert.deepEqual(socket.closed, [1000], reason)
       assert.equal(enc.destroyed, true, reason)
@@ -358,12 +369,14 @@ describe('the video of the shown tab', () => {
     assert.equal(socket.binaries().length, 0)
   })
 
-  test('stop() ends the watch', () => {
-    const { enc, video, host } = setup()
+  test('stop() closes the socket and ends the watch', () => {
+    const { enc, video, host, socket } = setup()
     video.stop()
+    assert.deepEqual(socket.closed, [1001])
     assert.equal(enc.destroyed, true)
     assert.equal(host.listenerCount('active'), 0)
     video.stop()
+    assert.deepEqual(socket.closed, [1001])
   })
 
   test('a runtime that falls behind skips deltas, asks once for a keyframe, and is sent the next key unit', () => {
@@ -392,6 +405,47 @@ describe('the video of the shown tab', () => {
     assert.equal(socket.binaries().length, 3, 'deltas flow again')
   })
 
+  test('a socket that reads up while the page paints nothing asks for a keyframe on its own', (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] })
+    const { enc, socket, captured } = setup()
+    captured()
+    enc.say({ type: 'format', id: 1, codec: 'c', width: 2, height: 2 })
+    socket.bufferedAmount = 4 * 1024 * 1024 + 1
+    enc.say({ type: 'unit', id: 1, key: false, data: new Uint8Array([0]) })
+    t.mock.timers.tick(100)
+    assert.equal(enc.ofType('keyframe').length, 0, 'asked while still behind')
+    socket.bufferedAmount = 0
+    t.mock.timers.tick(100)
+    assert.equal(enc.ofType('keyframe').length, 1, 'the last update dropped stays lost on a page at rest')
+    t.mock.timers.tick(1000)
+    assert.equal(enc.ofType('keyframe').length, 1, 'asked again')
+    enc.say({ type: 'unit', id: 1, key: true, data: new Uint8Array([1]) })
+    assert.deepEqual([...socket.binaries().at(-1)], [1])
+  })
+
+  test('a page resized within a capture of the same size is announced again with a keyframe', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { enc, host, socket, captured } = setup({ resizeMs: 10 })
+    captured()
+    host.sizes.T1 = { width: 2560, height: 1600 }
+    host.tabs.T1.view.emit('bounds-changed')
+    t.mock.timers.tick(10)
+    enc.say({ type: 'format', id: 1, codec: 'c', width: 3870, height: 2418 })
+    enc.say({ type: 'unit', id: 1, key: true, data: new Uint8Array([1]) })
+    // Both capped to one capture size at 2x.
+    host.sizes.T1 = { width: 2880, height: 1800 }
+    host.tabs.T1.view.emit('bounds-changed')
+    assert.equal(enc.ofType('resize').length, 1, 'the capture was resized to the size it has')
+    assert.deepEqual(socket.texts().at(-1), {
+      type: 'video', codec: 'c', width: 3870, height: 2418, pageWidth: 2880, pageHeight: 1800,
+    })
+    assert.equal(enc.ofType('keyframe').length, 1)
+    enc.say({ type: 'unit', id: 1, key: false, data: new Uint8Array([0]) })
+    assert.equal(socket.binaries().length, 1, 'a delta went out before the keyframe of the new announcement')
+    enc.say({ type: 'unit', id: 1, key: true, data: new Uint8Array([1]) })
+    assert.equal(socket.binaries().length, 2)
+  })
+
   test('nothing is sent on a socket that is no longer open', () => {
     const { enc, socket, captured } = setup()
     captured()
@@ -402,7 +456,7 @@ describe('the video of the shown tab', () => {
     assert.equal(socket.texts().length, 1)
   })
 
-  test('a second serve ends the first watch', () => {
+  test('a second serve closes the first socket and ends its watch', () => {
     const host = fakeHost()
     const { made, makeEncoder } = fakeEncoders()
     const video = createVideo({ host, electron: { screen: fakeScreen() }, log: quiet, makeEncoder })
@@ -410,12 +464,15 @@ describe('the video of the shown tab', () => {
     const second = fakeSocket()
     video.serve(first, { kbps: 1000 })
     video.serve(second, { kbps: 2000 })
+    assert.deepEqual(first.closed, [1000])
+    assert.equal(first.closeReason, 'replaced')
+    assert.deepEqual(second.closed, [])
     assert.equal(made.length, 2)
     assert.equal(made[0].destroyed, true)
     assert.equal(made[1].destroyed, false)
     assert.equal(host.listenerCount('active'), 1)
     assert.equal(made[1].ofType('capture')[0].kbps, 2000)
-    // The first socket closing late does not end the second's watch.
+    // The first socket's close heard late does not end the second's watch.
     first.emit('close')
     assert.equal(made[1].destroyed, false)
     assert.equal(host.listenerCount('active'), 1)
@@ -618,16 +675,16 @@ describe('the encoder window', () => {
     assert.deepEqual(channel.port1.posted, [{ type: 'stop' }])
   })
 
-  test('a renderer that is gone, or a page that will not load, is a failure the caller hears', async () => {
+  test('a renderer that is gone, or a page that will not load, breaks the encoder for the caller', async () => {
     const { win, messages } = make()
     win.handlers['render-process-gone']()
-    assert.deepEqual(messages, [{ type: 'failed', reason: 'gone' }])
+    assert.deepEqual(messages, [{ type: 'broken', reason: 'gone' }])
     const fake = fakeElectron()
     fake.made.loadFails = true
     const heard = []
     encoderWindow({ electron: fake.electron, onMessage: (m) => heard.push(m) })
     await tick()
-    assert.deepEqual(heard, [{ type: 'failed', reason: 'load' }])
+    assert.deepEqual(heard, [{ type: 'broken', reason: 'load' }])
   })
 
   test('destroy clears the handler, closes the port and destroys the window', async () => {

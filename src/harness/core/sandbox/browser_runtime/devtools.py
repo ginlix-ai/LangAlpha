@@ -8,16 +8,16 @@ with nothing to negotiate.
 
 from __future__ import annotations
 
-import base64
 import json
-import os
 import socket
 import struct
-from collections.abc import Callable, Iterator
+import time
+from collections.abc import Iterator
 from contextlib import contextmanager
-from urllib.parse import urlsplit
+from functools import partial
+from typing import Protocol
 
-from .websocket import CLOSE, PING, PONG, TEXT, accept_key, frame, masked
+from .websocket import CLOSE, PING, PONG, TEXT, Refused, accepted, frame, masked, upgrade
 
 
 class DevToolsError(Exception):
@@ -28,14 +28,18 @@ class DevTools:
     """One connection to a browser's DevTools, for calls made in turn."""
 
     def __init__(self, url: str, timeout: float) -> None:
-        address = urlsplit(url)
-        if address.scheme != "ws" or address.hostname not in ("127.0.0.1", "localhost", "::1") or not address.port:
-            raise DevToolsError("not a local DevTools address")
-        self._sock = socket.create_connection((address.hostname, address.port), timeout=timeout)
+        try:
+            address, request, key = upgrade(url)
+        except Refused as e:
+            raise DevToolsError(str(e)) from e
+        self._sock = socket.create_connection(address, timeout=timeout)
+        self._timeout = timeout
         self._next_id = 0
         self._buffer = b""
         try:
-            self._handshake(address.hostname, address.port, address.path or "/")
+            self._sock.sendall(request)
+            if not accepted(self._until(b"\r\n\r\n"), key):
+                raise DevToolsError("DevTools refused the connection")
         except BaseException:
             self._sock.close()
             raise
@@ -55,7 +59,10 @@ class DevTools:
 
     def call(self, method: str, params: dict[str, object] | None = None, session: str | None = None) -> dict[str, object]:
         """Chrome's result for *method*, or ``DevToolsError`` with its message;
-        sent to a page's flattened *session* (``in_page``) where one is named."""
+        sent to a page's flattened *session* (``in_page``) where one is named.
+        ``TimeoutError`` once the connection's timeout has passed in all, since
+        a tab's events, a screencast's among them, keep each read short."""
+        deadline = time.monotonic() + self._timeout
         self._next_id += 1
         call_id = self._next_id
         message: dict[str, object] = {"id": call_id, "method": method, "params": params or {}}
@@ -63,6 +70,10 @@ class DevTools:
             message["sessionId"] = session
         self._send(TEXT, json.dumps(message).encode())
         while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError(f"DevTools did not answer {method}")
+            self._sock.settimeout(left)
             message = json.loads(self._message())
             if message.get("id") != call_id:
                 # An event, which nothing here subscribed to.
@@ -81,27 +92,6 @@ class DevTools:
             message = json.loads(self._message())
             if isinstance(message, dict) and "method" in message and "id" not in message:
                 return message
-
-    def _handshake(self, host: str, port: int, path: str) -> None:
-        key = base64.b64encode(os.urandom(16))
-        # No Origin: Chrome refuses a DevTools connection that names one it was
-        # not told to allow, and a local client is no page.
-        self._sock.sendall(
-            f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\n"
-            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key.decode()}\r\n"
-            "Sec-WebSocket-Version: 13\r\n\r\n".encode()
-        )
-        head = self._until(b"\r\n\r\n")
-        status, _, rest = head.partition(b"\r\n")
-        if b" 101 " not in status + b" ":
-            raise DevToolsError("DevTools refused the connection")
-        accept = accept_key(key)
-        headers = {
-            name.strip().lower(): value.strip()
-            for name, _, value in (line.partition(b":") for line in rest.split(b"\r\n"))
-        }
-        if headers.get(b"sec-websocket-accept") != accept:
-            raise DevToolsError("DevTools answered as no WebSocket")
 
     def _send(self, opcode: int, payload: bytes) -> None:
         self._sock.sendall(frame(opcode, payload, mask=True))
@@ -151,7 +141,10 @@ class DevTools:
         return head
 
 
-PageCall = Callable[..., dict[str, object]]
+class PageCall(Protocol):
+    """``DevTools.call`` into one page's session."""
+
+    def __call__(self, method: str, params: dict[str, object] | None = None) -> dict[str, object]: ...
 
 
 @contextmanager
@@ -160,13 +153,21 @@ def page_session(address: str, target: str, timeout: float) -> Iterator[PageCall
     session attached to the page on that one connection, which ends with it.
     Chrome also serves each page on an address of its own, but the desktop
     app's gate serves only the browser's, so every page call goes this way.
-    Raises as ``DevTools`` does."""
-    with DevTools(address, timeout) as browser:
-        attached = browser.call("Target.attachToTarget", {"targetId": target, "flatten": True})
+    Raises as ``DevTools`` does, but ``DevToolsError`` where no session could
+    be had in time, so a timeout always comes from a call made in the page."""
+    try:
+        browser = DevTools(address, timeout)
+    except TimeoutError as e:
+        raise DevToolsError("DevTools did not answer") from e
+    with browser:
+        try:
+            attached = browser.call("Target.attachToTarget", {"targetId": target, "flatten": True})
+        except TimeoutError as e:
+            raise DevToolsError("the page did not attach in time") from e
         session = attached.get("sessionId")
         if not isinstance(session, str):
             raise DevToolsError("no session on the page")
-        yield lambda method, params=None: browser.call(method, params, session=session)
+        yield partial(browser.call, session=session)
 
 
 def in_page(

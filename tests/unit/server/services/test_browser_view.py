@@ -17,6 +17,7 @@ from harness.core.sandbox.browser_runtime import protocol
 from src.server.services.toolset import Answer
 from src.server.services.browser_view import (
     VIEW_LIFETIME_S,
+    Navigation,
     browser_close,
     browser_control,
     browser_fit,
@@ -605,30 +606,46 @@ def test_an_address_is_read_as_an_address_bar_reads_it_and_only_a_web_page_opens
 @pytest.mark.asyncio
 async def test_navigating_sends_the_holder_and_the_address_it_was_read_as():
     sandbox = _sandbox(json.dumps({"done": True}))
-    assert await browser_navigate(sandbox, holder="view-1", action="open", address="example.com") is None
+    assert await browser_navigate(sandbox, holder="view-1", action="open", argument="example.com") == Navigation(True)
     assert sandbox.runtime.exec.await_args.args[0].endswith("navigate view-1 open https://example.com")
-    await browser_navigate(sandbox, holder="view-1", action="back", address=None)
+    await browser_navigate(sandbox, holder="view-1", action="back")
     assert sandbox.runtime.exec.await_args.args[0].endswith("navigate view-1 back")
 
 
 @pytest.mark.asyncio
 async def test_a_tab_action_sends_the_tab_it_names_and_only_a_tab():
     sandbox = _sandbox(json.dumps({"done": True}))
-    assert await browser_navigate(sandbox, holder="view-1", action="show_tab", address=None, tab="AB12") is None
+    assert await browser_navigate(sandbox, holder="view-1", action="show_tab", argument="AB12") == Navigation(True)
     assert sandbox.runtime.exec.await_args.args[0].endswith("navigate view-1 show_tab AB12")
-    # A new tab names none, whatever the request carried.
-    assert await browser_navigate(sandbox, holder="view-1", action="new_tab", address=None, tab="AB12") is None
-    assert sandbox.runtime.exec.await_args.args[0].endswith("navigate view-1 new_tab")
     sandbox.runtime.exec.reset_mock()
-    assert await browser_navigate(sandbox, holder="view-1", action="close_tab", address=None, tab="a b") == "failed"
-    assert await browser_navigate(sandbox, holder="view-1", action="close_tab", address=None) == "failed"
+    assert await browser_navigate(sandbox, holder="view-1", action="close_tab", argument="a b") == Navigation(False, "failed")
+    assert await browser_navigate(sandbox, holder="view-1", action="close_tab") == Navigation(False, "failed")
+    # An action that names nothing is refused one that names something.
+    assert await browser_navigate(sandbox, holder="view-1", action="new_tab", argument="AB12") == Navigation(False, "failed")
+    assert await browser_navigate(sandbox, holder="view-1", action="back", argument="example.com") == Navigation(False, "failed")
     sandbox.runtime.exec.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("answer", "navigation"),
+    [
+        ({"done": True, "tab": "T9"}, Navigation(True, tab="T9")),
+        ({"done": True, "tab": "../x"}, Navigation(True)),
+        ({"done": True}, Navigation(True)),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_new_tab_answers_with_the_tab_it_opened(answer, navigation):
+    sandbox = _sandbox(json.dumps(answer))
+    assert await browser_navigate(sandbox, holder="view-1", action="new_tab") == navigation
+    assert sandbox.runtime.exec.await_args.args[0].endswith("navigate view-1 new_tab")
 
 
 @pytest.mark.asyncio
 async def test_an_address_that_is_not_a_web_page_never_reaches_the_machine():
     sandbox = _sandbox(json.dumps({"done": True}))
-    assert await browser_navigate(sandbox, holder="a", action="open", address="file:///etc/passwd") == "bad_address"
+    assert await browser_navigate(sandbox, holder="a", action="open", argument="file:///etc/passwd") == Navigation(False, "bad_address")
+    assert await browser_navigate(sandbox, holder="a", action="open") == Navigation(False, "bad_address")
     sandbox.runtime.exec.assert_not_awaited()
 
 
@@ -643,7 +660,7 @@ async def test_an_address_that_is_not_a_web_page_never_reaches_the_machine():
 )
 @pytest.mark.asyncio
 async def test_a_navigation_that_did_nothing_says_why(sandbox, refusal):
-    assert await browser_navigate(sandbox, holder="a", action="forward", address=None) == refusal
+    assert await browser_navigate(sandbox, holder="a", action="forward") == Navigation(False, refusal)
 
 
 @pytest.mark.parametrize(
@@ -653,6 +670,8 @@ async def test_a_navigation_that_did_nothing_says_why(sandbox, refusal):
         {"holder": "a b", "action": "back"},
         {"holder": "a", "action": "open", "url": "x" * 2049},
         {"holder": "a", "action": "show_tab", "tab": "../B"},
+        {"holder": "a", "action": "back", "url": "example.com"},
+        {"holder": "a", "action": "show_tab"},
     ],
 )
 def test_a_navigation_names_its_holder_and_one_of_the_ways_to_go(body: dict):

@@ -133,7 +133,7 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
         _DATA_SERVICE,
     ),
     "src/harness/core/sandbox/browser_runtime/desktop_host.py": (
-        ("LangAlpha.setChoices", "LangAlpha.eraseSignins"),
+        ("LangAlpha.setChoices", "LangAlpha.eraseSignins", "LangAlpha.status", "LangAlpha.noteClosedForRoom"),
         "DevTools methods the desktop app answers by these names",
     ),
     "src/harness/core/sandbox/providers/local.py": (

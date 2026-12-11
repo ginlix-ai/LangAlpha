@@ -1,9 +1,11 @@
-"""The encoder behind the video (``video``): one region of an X screen read
-and encoded as H.264, on a thread of its own, only once something on the screen
-has been drawn (``xdamage``)."""
+"""The encoder behind the video of a browser on the runtime's screen
+(``screen_video``): one region of an X screen read and encoded as H.264, on a
+thread of its own, only once something on the screen has been drawn
+(``xdamage``)."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
@@ -13,6 +15,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from . import quality, screen, xdamage
+from .protocol import VIDEO_HEADER, VIDEO_KEY
 
 _log = logging.getLogger(__name__)
 
@@ -56,7 +59,12 @@ def codec(keyframe: bytes) -> str:
 class Encoder:
     """Reads *region* of the screen at *display* and encodes each frame that
     changed, on a thread of its own: the capture blocks between frames, and
-    the encode holds no lock the event loop needs."""
+    the encode holds no lock the event loop needs. Its callbacks run on the
+    event loop that started it, never once it is stopped: *on_format* with
+    the encoding's ``video`` message before its first unit, *on_unit* with
+    each unit as the wire carries it (``protocol.VIDEO_HEADER`` and the unit)
+    and whether it is a keyframe, and *on_failed* once, when it can encode no
+    more."""
 
     def __init__(
         self,
@@ -64,21 +72,25 @@ class Encoder:
         region: Region,
         fps: int,
         kbps: int,
-        on_unit: Callable[[bool, int, bytes], None],
+        on_format: Callable[[dict], None],
+        on_unit: Callable[[bool, bytes], None],
         on_failed: Callable[[], None],
     ) -> None:
         self._display = display
         self._region = region
         self._fps = fps
         self._kbps = kbps
+        self._on_format = on_format
         self._on_unit = on_unit
         self._on_failed = on_failed
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._stopped = threading.Event()
         self._key = threading.Event()
         self._key.set()
         self._thread = threading.Thread(target=self._run, name="video-encoder", daemon=True)
 
     def start(self) -> None:
+        self._loop = asyncio.get_running_loop()
         # The screen takes only clients holding its cookie (``screen``). Set
         # here, on the loop's thread, since a thread writing the environment
         # races every other reading it.
@@ -91,17 +103,28 @@ class Encoder:
     def want_key(self) -> None:
         self._key.set()
 
+    def _hand(self, callback: Callable, *args: object) -> None:
+        """Run *callback* on the loop, unless the encoder is stopped by then:
+        a unit encoded as the hub moved on is dropped there."""
+        assert self._loop is not None
+
+        def handed() -> None:
+            if not self._stopped.is_set():
+                callback(*args)
+
+        self._loop.call_soon_threadsafe(handed)
+
     def _run(self) -> None:
         try:
             self._encode()
         except xdamage.Gone:
             if not self._stopped.is_set():
                 _log.warning("video: the screen at %s ended", self._display)
-                self._on_failed()
+                self._hand(self._on_failed)
         except Exception:
             if not self._stopped.is_set():
                 _log.exception("video: encoding %s failed", self._region)
-                self._on_failed()
+                self._hand(self._on_failed)
 
     def _encode(self) -> None:
         import av
@@ -152,6 +175,7 @@ class Encoder:
             interval = 1 / self._fps
             due = 0.0
             last = b""
+            announced = False
             while not self._stopped.is_set():
                 # A page at rest is read again only once something is drawn on
                 # the screen, or a viewer asks for a keyframe.
@@ -190,8 +214,26 @@ class Encoder:
                     for unit in encoder.encode(image):
                         if self._stopped.is_set():
                             return
-                        self._on_unit(bool(unit.is_keyframe), at_us, bytes(unit))
+                        keyframe = bool(unit.is_keyframe)
+                        if not announced:
+                            if not keyframe:
+                                continue
+                            announced = True
+                            self._hand(self._on_format, self._format(bytes(unit)))
+                        head = VIDEO_HEADER.pack(VIDEO_KEY if keyframe else 0, at_us)
+                        self._hand(self._on_unit, keyframe, b"".join((head, unit)))
         finally:
             if damage is not None:
                 damage.close()
             source.close()
+
+    def _format(self, keyframe: bytes) -> dict:
+        region = self._region
+        return {
+            "type": "video",
+            "codec": codec(keyframe),
+            "width": region.width,
+            "height": region.height,
+            "pageWidth": region.page[0],
+            "pageHeight": region.page[1],
+        }

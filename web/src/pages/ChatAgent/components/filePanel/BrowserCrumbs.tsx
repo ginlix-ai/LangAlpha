@@ -11,7 +11,7 @@ import { showAddress } from './browserAddress';
 import { BrowserMoreMenu } from './BrowserMoreMenu';
 import { BrowserTabStrip } from './BrowserTabStrip';
 import { canVisit, isBlankPage, isTransient } from './browserPhase';
-import { openTabFor, toastBrowserCloseRefusal, toastBrowserRefusal, visitFor } from './browserRefusal';
+import { toastBrowserCloseRefusal, toastBrowserRefusal, visitFor } from './browserRefusal';
 import type { BrowserViewSession } from './browserStream';
 import { useBrowserViewState } from './useBrowserView';
 
@@ -142,12 +142,12 @@ export function BrowserCrumbs({
     </div>
     {phase === 'live' && (
       <BrowserTabStrip
+        view={view}
         tabs={tabs}
         pending={pending}
         held={holding}
         onShow={(tab) => void onTab({ action: 'show_tab', tab })}
         onClose={(tab) => void onTab({ action: 'close_tab', tab })}
-        onOpen={() => void openTabFor(t, view)}
       />
     )}
     </>

@@ -11,17 +11,18 @@ Endpoints:
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from harness.core.sandbox.browser_runtime import protocol
 from harness.core.sandbox.browser_runtime.protocol import (
     CloseRefusal,
     HoldAction,
     NavigateAction,
+    NavigateArgument,
     NavigateRefusal,
     XvfbInstaller,
 )
@@ -231,6 +232,10 @@ async def fit_browser(
     return BrowserFitResponse(size=BrowserFitSize(width=taken[0], height=taken[1]) if taken else None)
 
 
+# The request's field that carries each kind of argument an action names.
+_NAVIGATE_FIELDS: dict[NavigateArgument, str] = {"address": "url", "tab": "tab"}
+
+
 class BrowserNavigateRequest(BaseModel):
     holder: str = Field(pattern=protocol.HOLDER_PATTERN)
     action: NavigateAction
@@ -239,11 +244,26 @@ class BrowserNavigateRequest(BaseModel):
     # The tab ``show_tab`` and ``close_tab`` act on, as the stream's tab list names it.
     tab: str | None = Field(default=None, pattern=protocol.TAB_PATTERN)
 
+    @model_validator(mode="after")
+    def _names_what_its_action_takes(self) -> BrowserNavigateRequest:
+        takes = protocol.NAVIGATE_ARGUMENT[self.action]
+        for kind, field in _NAVIGATE_FIELDS.items():
+            if (getattr(self, field) is None) == (kind == takes):
+                raise ValueError(f"{self.action} {'needs' if kind == takes else 'takes no'} {field}")
+        return self
+
+    def argument(self) -> str | None:
+        """What the action names (``protocol.NAVIGATE_ARGUMENT``)."""
+        takes = protocol.NAVIGATE_ARGUMENT[self.action]
+        return getattr(self, _NAVIGATE_FIELDS[takes]) if takes else None
+
 
 class BrowserNavigateResponse(BaseModel):
     done: bool
     # Why nothing was done.
     reason: NavigateRefusal | None = None
+    # The tab ``new_tab`` opened, by its target id.
+    tab: str | None = None
 
 
 @router.post("/{workspace_id}/sandbox/browser-navigate")
@@ -262,10 +282,10 @@ async def navigate_browser(
         sandbox = (await _browser(workspace_id, x_user_id)).sandbox
     except _NoBrowser:
         return BrowserNavigateResponse(done=False, reason="not_running")
-    reason = await browser_navigate(
-        sandbox, holder=body.holder, action=body.action, address=body.url, tab=body.tab
+    navigation = await browser_navigate(
+        sandbox, holder=body.holder, action=body.action, argument=body.argument()
     )
-    return BrowserNavigateResponse(done=reason is None, reason=reason)
+    return BrowserNavigateResponse(**asdict(navigation))
 
 
 class BrowserCloseRequest(BaseModel):
@@ -329,12 +349,4 @@ async def get_browser_view(
     except Exception:
         logger.exception("Failed to read the browser view of workspace %s", workspace_id)
         raise HTTPException(status_code=500, detail="Failed to read the browser") from None
-    return BrowserViewResponse(
-        state=view.state,
-        url=view.url,
-        expires_in=view.expires_in,
-        local_url=view.local_url,
-        native=view.native,
-        video_url=view.video_url,
-        no_xvfb=view.no_xvfb,
-    )
+    return BrowserViewResponse(**asdict(view))

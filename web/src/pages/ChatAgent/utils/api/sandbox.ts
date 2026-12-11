@@ -45,10 +45,8 @@ export async function getPreviewUrl(workspaceId: string, port: number, command?:
  *  `other` where none is one the tab knows. */
 export type XvfbInstaller = 'apt' | 'dnf' | 'yum' | 'zypper' | 'pacman' | 'apk' | 'other';
 
-/** Only a running browser has somewhere to watch it. `no_xvfb`, to the owner of a
- *  Linux machine of their own without Xvfb, whose browser runs headless until
- *  they install it: what installs it there. */
-export type BrowserViewAnswer =
+/** Only a running browser has somewhere to watch it. */
+export type BrowserViewAnswer = (
   | {
     state: 'running';
     /** Where the live stream opens; a short-lived key, held in memory only. */
@@ -62,13 +60,16 @@ export type BrowserViewAnswer =
     /** The desktop app on that Mac hosts the browser as native tabs, which it
      *  draws in its own window. Absent from an older server, which means no. */
     native?: boolean;
-    no_xvfb?: XvfbInstaller | null;
   }
-  | { state: 'idle'; no_xvfb?: XvfbInstaller | null }
   /** `low_memory`: an open the computer refused because its memory is short.
    *  `no_chrome`: a machine of the user's own with no Chrome-family browser,
    *  and `installing` one downloading Chrome for Testing. */
-  | { state: 'low_memory' | 'stopped' | 'outdated' | 'no_chrome' | 'installing' | 'unavailable' };
+  | { state: 'idle' | 'low_memory' | 'stopped' | 'outdated' | 'no_chrome' | 'installing' | 'unavailable' }
+) & {
+  /** To the owner of a Linux machine of their own without Xvfb, whose browser
+   *  runs headless until they install it: what installs it there. */
+  no_xvfb?: XvfbInstaller | null;
+};
 
 /** A server that has no browser routes yet, as a web deployed ahead of its backend
  *  meets. Asking again cannot help there, so it reads as a browser not on offer.
@@ -194,19 +195,33 @@ export type BrowserNavigation =
  *  is not a web page's, or the page could not be reached. */
 export type BrowserNavigateRefusal = 'not_held' | 'not_running' | 'bad_address' | 'failed';
 
+interface BrowserNavigateResponse {
+  done: boolean;
+  reason?: BrowserNavigateRefusal | null;
+  /** The tab a `new_tab` opened; absent from an older computer. */
+  tab?: string | null;
+}
+
+/** A navigation the computer did, naming the tab it opened, if it opened one. */
+export interface BrowserNavigated {
+  tab: string;
+}
+
 /** Take the page where `holder`, who holds it, asked; resolves to why nothing was
- *  done, or null once it was. A request that fails is the caller's to read. */
+ *  done, or, once it was, the tab a `new_tab` opened, or null. A request that
+ *  fails is the caller's to read. */
 export async function navigateBrowser(
   workspaceId: string,
   holder: string,
   navigation: BrowserNavigation,
-): Promise<BrowserNavigateRefusal | null> {
-  const { data } = await api.post<{ done: boolean; reason?: BrowserNavigateRefusal | null }>(
+): Promise<BrowserNavigateRefusal | BrowserNavigated | null> {
+  const { data } = await api.post<BrowserNavigateResponse>(
     `/api/v1/workspaces/${workspaceId}/sandbox/browser-navigate`,
     { holder, ...navigation },
     { timeout: BROWSER_NAVIGATE_TIMEOUT_MS },
   );
-  return data.done ? null : data.reason ?? 'failed';
+  if (!data.done) return data.reason ?? 'failed';
+  return data.tab ? { tab: data.tab } : null;
 }
 
 /** Why a close left the browser open: someone else holds its page, or it did not end. */

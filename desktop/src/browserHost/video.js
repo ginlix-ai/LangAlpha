@@ -17,13 +17,16 @@ const { alive } = require('../sender')
 // is open, since a captured tab counts as visible to its page.
 //
 // The socket (the gate's video path, gate.js) carries the wire the runtime's
-// video hub uses: a binary message is a flags byte (1 for a keyframe), the
-// capture time in microseconds as eight big-endian bytes, then the unit in
-// Annex B, each keyframe with its parameter sets. Text messages are `front`
-// with the tab being captured (null for none) as soon as it changes, `video`
-// before each new encoding (its codec, size in pixels, the page's size in CSS
-// pixels and the tab), and `unavailable` before a close that means the tab
-// cannot be sent as video here. The runtime asks for `{"type":"keyframe"}`.
+// video hub uses. To the runtime, text `front` `{targetId}` (null for none) as
+// soon as the captured tab changes, the only message that names the tab;
+// `video` `{codec, width, height, pageWidth, pageHeight}` before each
+// encoding's first unit, its size in pixels and the page's in CSS pixels; a
+// binary message for each unit, a flags byte (1 for a keyframe), the capture
+// time in microseconds as eight big-endian bytes, then the unit in Annex B,
+// each keyframe with its parameter sets; and `unavailable` before a close
+// that means the tab cannot be sent as video here. From the runtime,
+// `{"type":"keyframe"}`. One consumer at a time: a socket served closes the
+// one before it.
 
 const PAGE = path.join(__dirname, 'encoder.html')
 const PRELOAD = path.join(__dirname, 'encoderPreload.js')
@@ -48,8 +51,17 @@ const RETRY_MS = 250
 // Bytes the runtime may leave unread before deltas are skipped, until it has
 // read them and a keyframe starts it again.
 const MAX_BUFFERED = 4 * 1024 * 1024
+// How often a socket left behind is looked at again, for a page that has
+// stopped painting and so sends no unit that would find it caught up.
+const DRAIN_CHECK_MS = 100
 // Captures that fail in a row before the tab is given up on.
 const MAX_FAILURES = 3
+
+// How far the runtime has read: caught up, behind (deltas are skipped), or read
+// up again and waiting for the keyframe asked for (deltas are still skipped).
+const CAUGHT_UP = 'caught-up'
+const BEHIND = 'behind'
+const AWAITING_KEY = 'awaiting-key'
 
 /**
  * The size to capture a view of `page` CSS pixels at, drawn at `scale`: its
@@ -115,8 +127,8 @@ function encoderWindow({ electron: e = electron, onMessage }) {
   port1.start()
   // Messages posted before the page takes its end wait in the channel.
   win.webContents.once('did-finish-load', () => win.webContents.postMessage(PORT_CHANNEL, null, [port2]))
-  win.webContents.on('render-process-gone', () => onMessage({ type: 'failed', reason: 'gone' }))
-  win.loadFile(PAGE).catch(() => onMessage({ type: 'failed', reason: 'load' }))
+  win.webContents.on('render-process-gone', () => onMessage({ type: 'broken', reason: 'gone' }))
+  win.loadFile(PAGE).catch(() => onMessage({ type: 'broken', reason: 'load' }))
   return {
     post: (message) => port1.postMessage(message),
     grant(frame) { granted = frame },
@@ -129,20 +141,26 @@ function encoderWindow({ electron: e = electron, onMessage }) {
   }
 }
 
+/** Has *tab* paint again, unless it closed while the encoder's word was on its way. */
+function repaint(tab) {
+  if (!tab.wc.isDestroyed?.()) tab.wc.invalidate?.()
+}
+
 function sameFrame(a, b) {
   return Boolean(a && b) && a.processId === b.processId && a.routingId === b.routingId
 }
 
 /**
- * `serve(socket, { kbps })` sends the shown tab on `socket` until it closes;
- * `stop()` ends it. `ownsSession` names the encoder's session, which the app's
- * policy for its own pages must leave alone.
+ * `serve(socket, { kbps })` sends the shown tab on `socket` until it closes,
+ * closing the socket served before it; `stop()` closes the one served.
+ * `ownsSession` names the encoder's session, which the app's policy for its
+ * own pages must leave alone.
  */
 function createVideo({ host, electron: e = electron, log = console, makeEncoder = encoderWindow, resizeMs = RESIZE_MS }) {
   let watching = null
 
   function serve(socket, { kbps }) {
-    watching?.end()
+    watching?.close(1000, 'replaced')
     watching = watch(socket, kbps)
   }
 
@@ -155,9 +173,11 @@ function createVideo({ host, electron: e = electron, log = console, makeEncoder 
     let serial = 0
     let failures = 0
     let ended = false
-    // The skipped deltas of a runtime that fell behind wait for a keyframe.
-    let skipping = false
+    let reading = CAUGHT_UP
     let retry = null
+    let draining = null
+    // The running capture's codec and size, as its last `format` gave them.
+    let format = null
     // The size changes heard: followed at once, then at most each `resizeMs`.
     let resizing = null
     let resizeDue = false
@@ -245,9 +265,17 @@ function createVideo({ host, electron: e = electron, log = console, makeEncoder 
       }
       if (sameCapture(want, current)) return
       if (want.tab === current?.tab) {
-        // The same tab at another size: its capture is resized in place.
+        const sized = want.width !== current.width || want.height !== current.height
         current = { ...want, serial: current.serial }
-        encoder.post({ type: 'resize', id: current.serial, width: current.width, height: current.height })
+        // The same tab at another size: its capture is resized in place.
+        if (sized) encoder.post({ type: 'resize', id: current.serial, width: current.width, height: current.height })
+        else if (format) {
+          // Only the page's size changed, which the frames never show (the
+          // capture's is capped): told to the runtime with a keyframe to start on.
+          announce(current.page)
+          reading = AWAITING_KEY
+          encoder.post({ type: 'keyframe' })
+        }
         return
       }
       serial += 1
@@ -263,17 +291,18 @@ function createVideo({ host, electron: e = electron, log = console, makeEncoder 
           if (message.id !== asking?.serial) return
           current = asking
           asking = null
+          format = null
           encoder.grant(null)
           // A page at rest paints nothing a capture would see until something changes.
-          current.tab.wc.invalidate?.()
+          repaint(current.tab)
           pump()
           return
+        case 'broken':
+          // No hardware encoder, or the page or its renderer gone: given up on.
+          fail(message.reason)
+          return
         case 'failed':
-          if (message.reason === 'unsupported' || message.reason === 'encoder' || message.reason === 'gone' || message.reason === 'load') {
-            fail(message.reason)
-            return
-          }
-          // A capture asked for, or a resize of the one running.
+          // A capture asked for, or a resize of the one running: asked for again.
           if (message.id !== asking?.serial && message.id !== current?.serial) return
           if (message.id === asking?.serial) {
             asking = null
@@ -293,51 +322,70 @@ function createVideo({ host, electron: e = electron, log = console, makeEncoder 
         case 'format': {
           if (message.id !== current?.serial) return
           failures = 0
-          skipping = false
+          reading = CAUGHT_UP
+          format = { codec: message.codec, width: message.width, height: message.height }
           // The view's size now: the frames of a view resizing change size
           // before its capture is told the new one.
-          const page = host.viewSize(current.id) || current.page
-          send({
-            type: 'video',
-            codec: message.codec,
-            width: message.width,
-            height: message.height,
-            pageWidth: page.width,
-            pageHeight: page.height,
-            targetId: current.id,
-          })
+          announce(host.viewSize(current.id) || current.page)
           return
         }
         case 'unit':
           if (message.id === current?.serial) forward(message.key === true, message.data)
           return
         case 'paint':
-          if (message.id === current?.serial) current.tab.wc.invalidate?.()
+          if (message.id === current?.serial) repaint(current.tab)
           return
         default:
       }
     }
 
+    function announce(page) {
+      send({ type: 'video', ...format, pageWidth: page.width, pageHeight: page.height })
+    }
+
     function forward(key, data) {
       if (socket.readyState !== socket.OPEN || !data) return
       if (socket.bufferedAmount > MAX_BUFFERED) {
-        skipping = 'behind'
+        reading = BEHIND
+        if (!draining) {
+          draining = setInterval(drained, DRAIN_CHECK_MS)
+          draining.unref?.()
+        }
         return
       }
-      if (skipping && !key) {
+      if (reading !== CAUGHT_UP && !key) {
         // Read up again: a keyframe starts the runtime anew.
-        if (skipping === 'behind') encoder.post({ type: 'keyframe' })
-        skipping = 'asked'
+        if (reading === BEHIND) drained()
         return
       }
-      skipping = false
-      socket.send(Buffer.from(data), { binary: true })
+      stopDraining()
+      reading = CAUGHT_UP
+      // A view of the unit's bytes, not a copy, on the thread that draws the app.
+      socket.send(Buffer.from(data.buffer, data.byteOffset, data.byteLength), { binary: true })
+    }
+
+    /** A socket read up again asks for a keyframe, whether or not the page paints. */
+    function drained() {
+      if (socket.readyState === socket.OPEN && socket.bufferedAmount > MAX_BUFFERED) return
+      stopDraining()
+      if (reading !== BEHIND || socket.readyState !== socket.OPEN) return
+      reading = AWAITING_KEY
+      encoder.post({ type: 'keyframe' })
+    }
+
+    function stopDraining() {
+      clearInterval(draining)
+      draining = null
     }
 
     function fail(reason) {
       log.warn?.(`[browser] the tab cannot be sent as video: ${reason}`)
       send({ type: 'unavailable' })
-      socket.close(1000)
+      close(1000)
+    }
+
+    function close(code, reason) {
+      socket.close(code, reason)
       end()
     }
 
@@ -346,11 +394,12 @@ function createVideo({ host, electron: e = electron, log = console, makeEncoder 
       ended = true
       clearTimeout(retry)
       clearTimeout(resizing)
+      stopDraining()
       listen(null)
       host.removeListener('active', follow)
       e.screen?.removeListener?.('display-metrics-changed', resized)
       encoder.destroy()
-      if (watching?.end === end) watching = null
+      if (watching?.close === close) watching = null
     }
 
     socket.on('message', (data, binary) => {
@@ -367,12 +416,12 @@ function createVideo({ host, electron: e = electron, log = console, makeEncoder 
     host.on('active', follow)
     e.screen?.on?.('display-metrics-changed', resized)
     follow()
-    return { end }
+    return { close }
   }
 
   return {
     serve,
-    stop: () => watching?.end(),
+    stop: () => watching?.close(1001),
     ownsSession: (ses) => Boolean(ses) && encoderSessions.has(ses),
   }
 }

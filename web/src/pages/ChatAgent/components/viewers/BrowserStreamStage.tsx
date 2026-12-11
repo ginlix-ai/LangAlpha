@@ -4,9 +4,8 @@ import { isImeComposing } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import type { Modifiers, MouseButton } from '../filePanel/browserProtocol';
 import type { BrowserViewSession } from '../filePanel/browserStream';
-import { openTabFor } from '../filePanel/browserRefusal';
 import { useBrowserViewState } from '../filePanel/useBrowserView';
-import { isHandBackKey, isNewTabKey, keyInput, modifiersOf, mouseButton, pagePoint } from './browserInput';
+import { isHandBackKey, keyInput, modifiersOf, mouseButton, pagePoint } from './browserInput';
 
 const NUDGE_MS = 4000;
 
@@ -214,11 +213,6 @@ export function BrowserStreamStage({
       view.releaseControl();
       // Focus stays on the viewer for the next Tab to move on.
       stage.current?.focus({ preventScroll: true });
-      return;
-    }
-    if (isNewTabKey(e)) {
-      e.preventDefault();
-      if (eventType === 'down' && !e.repeat) void openTabFor(t, view);
       return;
     }
     if (isPasteKey(e)) return;

@@ -6,10 +6,10 @@ import { isImeComposing } from '@/lib/ime';
 import { focusIsLost } from '@/lib/inputModality';
 import { cn } from '@/lib/utils';
 import type { BrowserStartState } from '../filePanel/browserPhase';
-import { openTabFor, visitFor } from '../filePanel/browserRefusal';
+import { visitFor } from '../filePanel/browserRefusal';
 import type { BrowserViewSession } from '../filePanel/browserStream';
 import { useBrowserViewState } from '../filePanel/useBrowserView';
-import { isHandBackKey, isNewTabKey } from './browserInput';
+import { isHandBackKey } from './browserInput';
 
 const STATUS: Record<BrowserStartState, [key: string, fallback: string]> = {
   open: ['filePanel:browser.startStatusOpen', 'Open'],
@@ -45,18 +45,25 @@ export function BrowserStartPage({
   computerName: string | null;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const { visiting, phase, tabs } = useBrowserViewState(view);
+  const { visiting, tabs, openedTab } = useBrowserViewState(view);
   const shownTab = tabs.find((tab) => tab.active)?.id ?? null;
   const going = visiting !== null;
-  // A refused visit leaves what was typed to be fixed.
+  // A refused visit leaves what was typed to be fixed; another blank tab starts empty.
   const [draft, setDraft] = useState(() => visiting ?? '');
+  const [draftTab, setDraftTab] = useState(shownTab);
+  if (draftTab !== shownTab) {
+    setDraftTab(shownTab);
+    if (draftTab !== null && shownTab !== null) setDraft('');
+  }
   const field = useRef<HTMLInputElement>(null);
 
   // Ready to type into, unless the person is already typing somewhere else,
-  // and for a tab they just opened wherever they were, as a browser's new tab is.
+  // and for a tab they just opened wherever they were, as a browser's new tab
+  // is: the session names that tab only while it is the one shown.
   useEffect(() => {
-    if (view.claimStartFocus() || focusIsLost()) field.current?.focus({ preventScroll: true });
-  }, [view, shownTab]);
+    if (openedTab !== null || focusIsLost()) field.current?.focus({ preventScroll: true });
+    if (openedTab !== null) view.startPageFocused();
+  }, [view, shownTab, openedTab]);
 
   const go = async () => {
     const typed = draft.trim();
@@ -110,9 +117,6 @@ export function BrowserStartPage({
               // The note's promise holds here too: the person may hold a blank page.
               e.preventDefault();
               view.releaseControl();
-            } else if (isNewTabKey(e) && phase === 'live') {
-              e.preventDefault();
-              if (!e.repeat) void openTabFor(t, view);
             }
           }}
         />

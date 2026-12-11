@@ -37,12 +37,12 @@ from .protocol import (
 )
 
 #: How long the page goes unused, by the agent's commands and the person alike,
-#: before the next command moves the browser onto the engine a tool update
-#: installed since it started, or onto a screen Xvfb gave since. A pause stands
-#: in for the end of a turn, which the machine does not see: long enough that a
+#: before the next command moves a browser started on an outdated launch
+#: (``_outdated``) onto the one a browser starting now gets. A pause stands in
+#: for the end of a turn, which the machine does not see: long enough that a
 #: turn waiting on a subagent or a long command keeps its browser, well short
 #: of its idle close.
-ENGINE_MOVE_AFTER_S = 300.0
+MOVE_AFTER_S = 300.0
 #: What the engine is given to close its browser, or to open the page again.
 _ENGINE_STEP_S = 20.0
 #: When a person last closed the browser from the Browser tab.
@@ -82,8 +82,8 @@ def check(
         care.note_use()
         seen = admission.look()
         record = _pin_running_engine(seen, launch.current())
-        seen, moved = _move_engine(seen, record, use, quiet_s)
-        # The browser the move closed starts on the new engine with this
+        seen, moved = _move_browser(seen, record, use, quiet_s)
+        # The browser the move closed starts on the new launch with this
         # command, on its user agent unless the command asks for another.
         settled = _settle(seen, use, user_agent or moved.user_agent, sizes_page)
         # Before the command's own output, so the agent reads it first.
@@ -204,7 +204,7 @@ def _settle(seen: Look, use: str, user_agent: str, sizes_page: bool = False) -> 
         # command opens another, which attaches only to an app that takes them
         # (``desktop_host.attachable``). A plain close uses no tab. Not while
         # the person holds the page, as a tool update never closes one under
-        # them (``_move_engine``): their hold would go with it and this command
+        # them (``_move_browser``): their hold would go with it and this command
         # run past it on the next browser. Under the hold's locks in a close's
         # order (``machine.close``): a take landing meanwhile would lose its
         # lease, and a person's navigation runs the engine outside the gate,
@@ -271,7 +271,7 @@ _TABS = ("--json", "tab", "list")
 
 @dataclasses.dataclass(frozen=True)
 class _Moved:
-    """What a browser closed to move engines carries to the one opened next:
+    """What a browser closed to move it carries to the one opened next:
     the page it showed, opened again, and the other tabs it had, which the
     agent is told were closed."""
 
@@ -280,24 +280,24 @@ class _Moved:
     closed: tuple[str, ...] = ()
 
 
-def _move_engine(seen: Look, record: Launch | None, use: str, quiet_s: float) -> tuple[Look, _Moved]:
-    """Close a browser still on an engine a tool update has replaced, or
-    headless where a screen has since come (``_screen_since``), once its page
-    has gone a while unused, so this command opens it on the new engine or the
-    screen with its user agent and page. Not while the person holds the page or
-    another command runs, nor for a command that closes or reopens it anyway,
-    nor while memory is short: the browser this command opens would be
-    refused, and the one closed for it lost with its page. Nor while the person
-    has taken the page somewhere the agent has not read since: closing it
-    forgets that, and the agent's next action would run on a page it has not
-    seen. The browser then stays on the engine it has, which an update keeps.
+def _move_browser(seen: Look, record: Launch | None, use: str, quiet_s: float) -> tuple[Look, _Moved]:
+    """Close a browser started on an outdated launch (``_outdated``), once its
+    page has gone a while unused, so this command opens it on the launch a
+    browser starting now gets, with its user agent and page. Not while the
+    person holds the page or another command runs, nor for a command that
+    closes or reopens it anyway, nor while memory is short: the browser this
+    command opens would be refused, and the one closed for it lost with its
+    page. Nor while the person has taken the page somewhere the agent has not
+    read since: closing it forgets that, and the agent's next action would run
+    on a page it has not seen. The browser then stays as it is, on an engine
+    an update keeps.
     """
     if (
         record is None
         or record.closing
         or use in ("close", "closes", "reopen")
-        or not (engine.stale(record, seen.host) or _screen_since(record))
-        or quiet_s < ENGINE_MOVE_AFTER_S
+        or quiet_s < MOVE_AFTER_S
+        or not _outdated(record, seen.host)
         or hold.held()
         or hold.unseen()
         or seen.busy()
@@ -327,11 +327,13 @@ def _move_engine(seen: Look, record: Launch | None, use: str, quiet_s: float) ->
     return seen, _Moved(record.user_agent, address, closed)
 
 
-def _screen_since(record: Launch) -> bool:
-    """Whether *record*'s browser runs headless where one starting now would
-    run on a screen of its own: Xvfb installed on a person's own machine while
-    it was open (``window.missing_xvfb``)."""
-    return not (record.screen or record.window or record.attach) and window.on_own_screen()
+def _outdated(record: Launch, h: Host) -> bool:
+    """Whether *record*'s browser runs on an engine a tool update has since
+    replaced, or draws other than one starting now would: headless where Xvfb
+    has since come to a person's own machine (``window.missing_xvfb``), or on
+    a screen where it has gone."""
+    now = _chosen(h, record.attach, draws=False)
+    return (bool(record.engine) and record.engine != now.engine) or record.screen != now.screen
 
 
 def _tabs(record: Launch, h: Host) -> tuple[str, list[str]] | None:

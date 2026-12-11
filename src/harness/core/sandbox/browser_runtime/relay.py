@@ -26,7 +26,7 @@ import hmac
 import secrets
 from dataclasses import dataclass
 
-from . import care, daemon, host, pacing, screen, tabs, video
+from . import care, daemon, host, install, pacing, screen, tabs, video
 from .protocol import PATH_PREFIX, TOKEN_FILE, VIDEO_SUFFIX, state_file, write_state
 
 _LOG = "bridge.log"
@@ -160,6 +160,9 @@ def serve() -> int:
     write_state(TOKEN_FILE, token)
     # The stream it relays shows the tab a page opens only once a command runs.
     tabs.start()
+    # Each browser's start tries the video again once it is due, as a setup
+    # runs only once for a sandbox the server keeps.
+    install.start_video()
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:

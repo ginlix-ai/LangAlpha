@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@/i18n';
 import type { XvfbInstaller } from '../../../utils/api/sandbox';
-import { xvfbInstallCommand } from '../xvfbInstall';
 import { XvfbStrip } from '../XvfbStrip';
 
 const COMMANDS: [XvfbInstaller, string][] = [
@@ -13,15 +12,6 @@ const COMMANDS: [XvfbInstaller, string][] = [
   ['pacman', 'sudo pacman -S xorg-server-xvfb'],
   ['apk', 'sudo apk add xvfb'],
 ];
-
-describe('xvfbInstallCommand', () => {
-  it.each(COMMANDS)('names the command for %s', (installer, command) => {
-    expect(xvfbInstallCommand(installer)).toBe(command);
-  });
-  it('has none for a package manager it does not know', () => {
-    expect(xvfbInstallCommand('other')).toBeNull();
-  });
-});
 
 describe('XvfbStrip', () => {
   it.each(COMMANDS)('shows the %s command beside its note', (installer, command) => {

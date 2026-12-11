@@ -35,7 +35,7 @@ from urllib.parse import urlsplit
 from . import care, desktop_host, hold, launch
 from .devtools import DevTools, DevToolsError, in_page, page_id, page_session
 from .host import Host
-from .protocol import locked, state_file, valid_tab, write_state
+from .protocol import PageAction, locked, state_file, valid_tab, write_state
 
 _CONNECT_S = 3.0
 # How long to wait before looking again for a browser, or for a command to end.
@@ -422,16 +422,23 @@ def new_tab(address: str) -> str | None:
     return target if isinstance(target, str) else None
 
 
-def go(address: str, target: str, action: str, url: str, timeout: float) -> bool:
+# What Chrome answers a navigation to an address it downloads rather than shows
+# (or one answered with no content): the page stays, and the download goes on.
+_DOWNLOADED = "net::ERR_ABORTED"
+
+
+def go(address: str, target: str, action: PageAction, url: str, timeout: float) -> bool:
     """Take *target*, the tab the person sees, to *url*, back, forward or to
     itself again, answering once Chrome commits to the page rather than once
     it has loaded, which the engine's own command waits for: the page draws as
     it loads, and a slow one would show the toolbar loading all along. False
-    where Chrome says it could not go, or there is no page that way. Raises as
-    ``DevTools`` does, a timeout included."""
+    where Chrome says it could not go; no page that way is a press that does
+    nothing, as a browser's Back is, and an address Chrome downloads, which it
+    reports as an abort, went where it leads. Raises as ``DevTools`` does, a
+    timeout included."""
     with page_session(address, target, timeout) as call:
         if action == "open":
-            return not call("Page.navigate", {"url": url}).get("errorText")
+            return call("Page.navigate", {"url": url}).get("errorText") in (None, "", _DOWNLOADED)
         if action == "reload":
             call("Page.reload")
             return True
@@ -443,7 +450,7 @@ def go(address: str, target: str, action: str, url: str, timeout: float) -> bool
         except (KeyError, TypeError, ValueError, IndexError) as e:
             raise DevToolsError("no history on the page") from e
         if entry is None:
-            return False
+            return True
         call("Page.navigateToHistoryEntry", {"entryId": entry})
         return True
 
@@ -455,15 +462,16 @@ class WayBack:
     opener: str
 
 
-def way_back(record: launch.Launch, address: str, engine_on: str | None) -> WayBack | None:
+def way_back(record: launch.Launch, address: str, shown: str | None) -> WayBack | None:
     """Where Back on the tab shown in *record*'s browser goes instead of back
-    in it, or None (``opener_to_return_to``). Read from the browser, since the
-    engine may not list a tab a page has just opened; *engine_on*, the
-    engine's tab, tells which where Chrome says every tab is shown, as
-    headless Chrome does."""
+    in it, or None (``opener_to_return_to``). *shown* is that tab where
+    ``align`` told it; otherwise it is read from the browser, since the engine
+    may not list a tab a page has just opened."""
     open_pages = pages(address)
-    here = shown_by(record, address, list(open_pages), engine_on) if open_pages else None
-    opener = opener_to_return_to(address, here, open_pages) if here and open_pages else None
+    if not open_pages:
+        return None
+    here = shown if shown in open_pages else shown_by(record, address, list(open_pages), None)
+    opener = opener_to_return_to(address, here, open_pages) if here else None
     return WayBack(here, opener) if here and opener else None
 
 

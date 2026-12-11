@@ -109,8 +109,6 @@
     "xvfbNote": "Install Xvfb for Google sign-in and smooth video:",
     "xvfbWhy": "This machine's browser runs headless without it, and moves onto Xvfb at its next start.",
     "xvfbOther": "Install Xvfb on this machine for Google sign-in and smooth video.",
-    "xvfbCopy": "Copy",
-    "xvfbCopied": "Copied",
     "xvfbDismiss": "Dismiss",
     "agent": "Agent",
     "doing": {

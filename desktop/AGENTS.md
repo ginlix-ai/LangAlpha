@@ -529,15 +529,15 @@ writes nothing there and the agent's browser stays Chrome.
   Electron is the app's signed-in session), refuses `Tracing.*` and any method naming
   a browser context, and adds
   `LangAlpha.setChoices`, `LangAlpha.eraseSignins` and `LangAlpha.status` (version 3
-  says whether it serves video, below). Its port and
+  serves the shown tab as video, below). Its port and
   token go in `browser-host` in the helper's folder (mode 0600, rewritten if remote
   control recreates the folder, at once when the runtime asks a running app for the
   browser, removed on quit), which the runtime reads at every
   command, since the token changes with each launch.
 - **Video** (`video.js`). The gate serves the tab the app shows as H.264 at its token's
-  path with `/video` added, for one consumer (a new one replaces it), the runtime's video
-  hub, which sends it to the viewers on other devices; the person on this Mac keeps the
-  native view. While that socket is open a hidden window captures the tab: its page
+  path with `/video` added, for one consumer, the runtime's video hub (`video.js` closes
+  the socket before a new one, and the gate's close closes it), which sends it to the
+  viewers on other devices; the person on this Mac keeps the native view. While that socket is open a hidden window captures the tab: its page
   (`encoder.html`) calls `getDisplayMedia`, which only that window's own in-memory
   session answers, with the tab's main frame, once per capture main grants, so no page of
   the app's or the tabs' can capture a tab. It encodes with WebCodecs on the hardware
@@ -547,8 +547,9 @@ writes nothing there and the agent's browser stays Chrome.
   `devicePixelRatio` to fill them, which the native view shows too), within H.264 level
   5.1. It captures again when the front tab changes (`front`), resizes the capture in
   place when the view does, and refuses (`unavailable`) where there is no hardware
-  encoder, and the viewers then get frames. The socket closing ends the capture and the
-  window. The wire is in `video.js`'s header comment.
+  encoder, and the viewers then get frames. `encoder.js` takes the page's globals as
+  arguments (`createEncoderPage`), so Node tests it against fakes. The socket closing
+  ends the capture and the window. The wire is in `video.js`'s header comment.
 - **Launch.** `--browser-host` starts the gate with no window and no Dock icon, which is
   how the runtime starts a closed app (`open -n -g -a <app> --args --browser-host`,
   never `-j`, which hides it and stops it painting). A launch with windows starts the
@@ -570,9 +571,12 @@ writes nothing there and the agent's browser stays Chrome.
   (`setBrowserHeld`), a transparent view over the tab (`shield.js`) keeps all their
   input off a page they do not hold, so that touch only takes it; any input of theirs there is
   `onBrowserActive` at most every ten seconds, which keeps their hold alive; Shift+Esc
-  is `onBrowserHandBack`, and Cmd+T (Ctrl+T elsewhere) `onBrowserNewTab`, which gives
-  the keys back to the app's page for the new tab's start page. Every
-  member is feature-detected, so an older shell keeps the stream.
+  and Cmd+T (Ctrl+T elsewhere) are `onBrowserKey` (`hand-back`, `new-tab`; the agent's
+  own keys stay the page's), which also gives the keys back to the app's page, for the
+  new tab's start page or past a page handed back. Every
+  member is feature-detected, so an older shell keeps the stream, and one older than
+  `onBrowserKey` hands back through `onBrowserHandBack`, which this shell keeps as
+  `hand-back` alone for a server's older web.
 - **Google's sign-in** refuses an embedded browser. On its sign-in page the Browser tab
   offers the person's own Chrome-family browser (`openChromeSignin`): started on a
   throwaway profile with its DevTools port on loopback and no automation switch, it is

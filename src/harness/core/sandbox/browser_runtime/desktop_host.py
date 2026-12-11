@@ -216,16 +216,22 @@ def close_tabs(url: str) -> bool:
         return False
 
 
+def _status(url: str) -> Optional[dict[str, object]]:
+    """The app's own status from its gate *url* (its ``status`` method), or
+    None from a gate that does not answer."""
+    try:
+        with DevTools(url, _CALL_S) as gate:
+            return gate.call("LangAlpha.status")
+    except (OSError, DevToolsError, ValueError):
+        return None
+
+
 def front_tab(url: str) -> Optional[str]:
     """The tab the app behind the gate *url* shows, which is the one the person
     sees there, or None when it shows none, does not answer, or is too old to
     follow the engine. Every tab paints, parked out of sight or not, so no page
     can tell it is shown."""
-    try:
-        with DevTools(url, _CALL_S) as gate:
-            status = gate.call("LangAlpha.status")
-    except (OSError, DevToolsError, ValueError):
-        return None
+    status = _status(url) or {}
     version, listed = status.get("version"), status.get("tabs")
     # An older app shows the tab it picks whatever the engine does, and moving
     # the engine there would undo the agent's own switches.
@@ -235,17 +241,31 @@ def front_tab(url: str) -> Optional[str]:
     return shown[0] if len(shown) == 1 and isinstance(shown[0], str) else None
 
 
+# The last gate asked whether it serves video, and its answer, kept in a file:
+# a status is a process of its own, and a gate's token is one run's, whose
+# version never changes, so the answer holds for its address.
+_VIDEO_GATE_FILE = "desktop-video"
+
+
 def serves_video(url: str) -> bool:
     """Whether the app behind the gate *url* serves the tab it shows as H.264
     video (``desktop_video``), which it encodes itself: no PyAV or screen of
-    the runtime's is needed for it."""
-    try:
-        with DevTools(url, _CALL_S) as gate:
-            status = gate.call("LangAlpha.status")
-    except (OSError, DevToolsError, ValueError):
+    the runtime's is needed for it. Asked once per gate, since every status
+    read and every viewer asks; a Mac with no hardware encoder for it answers
+    on the video's own socket."""
+    gate = hashlib.sha256(url.encode()).hexdigest()
+    with suppress(OSError):
+        known, _, answer = state_file(_VIDEO_GATE_FILE).read_text().partition(" ")
+        if known == gate and answer in ("0", "1"):
+            return answer == "1"
+    status = _status(url)
+    if status is None:
         return False
     version = status.get("version")
-    return isinstance(version, int) and version >= _SERVES_VIDEO and status.get("video") is True
+    serving = isinstance(version, int) and version >= _SERVES_VIDEO
+    with suppress(OSError):
+        write_state(_VIDEO_GATE_FILE, f"{gate} {int(serving)}")
+    return serving
 
 
 def note_closed_for_room(url: str, count: int) -> None:

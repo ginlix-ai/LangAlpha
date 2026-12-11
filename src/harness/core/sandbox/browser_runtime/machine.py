@@ -25,12 +25,13 @@ from .devtools import DevToolsError
 from .protocol import (
     FOR_PERSON_ENV,
     HOLD_ACTIONS,
-    NAVIGATE_ACTIONS,
-    TAB_ACTIONS,
+    NAVIGATE_ARGUMENT,
     TOKEN_FILE,
     Choices,
     CloseRefusal,
+    NavigateAction,
     NavigateRefusal,
+    PageAction,
     Status,
     installing,
     page_address,
@@ -52,10 +53,10 @@ _NAVIGATE_WAIT_S = 30
 _ALIGN_WAIT_S = 5
 # And for the read that sends the stream's viewers a page's new address.
 _VIEWERS_TOLD_S = 5
-# How long a tab the person opened has to reach the engine's list, which
-# Chrome tells it of as it would of any other client's tab, before it is
-# looked for again.
-_NEW_TAB_SEEN_S = 0.3
+# How long a tab the person opened is looked for in the engine's list, and how
+# often: each look runs the engine and may ask every tab which is shown.
+_NEW_TAB_LISTED_S = 2.0
+_NEW_TAB_POLL_S = 0.15
 # What the engine is given to close its browser before what is left is ended.
 _CLOSE_WAIT_S = 20.0
 # How long a close waits for the agent's command still running to end, so it
@@ -66,7 +67,7 @@ _CLOSE_COMMAND_POLL_S = 0.25
 # Letting go of what a person had down, all of it inside the server's wait for
 # the hand-back.
 _RELEASES_WAIT_S = 8.0
-# The one button the video presses on the screen itself (``video``).
+# The one button the video presses on the screen itself (``screen_video``).
 _SCREEN_RELEASE = ["mouse", "up", "left"]
 # What the bridge takes to come up after ``ensure`` starts it.
 _BRIDGE_UP_S = 2.0
@@ -206,66 +207,57 @@ def _align(launched: launch.Launch, seen: care.Look, wanted: str | None = None) 
     return aligned
 
 
-def navigate(holder: str, action: str, address: str = "") -> dict[str, object]:
+def _as_holder(holder: str, act: Callable[[care.Look, launch.Launch, str | None], bool]) -> dict[str, object]:
+    """Run *act* on the open browser for *holder*, who holds its page
+    (``_holding``), with its launch and where its DevTools listens, None until
+    Chrome says; done as *act* says."""
+    try:
+        with _holding(holder) as (seen, launched):
+            done = act(seen, launched, tabs.devtools_address(seen))
+    except _Refused as refused:
+        return _refused(refused.reason)
+    except OSError:
+        return _refused("failed")
+    return {"done": True} if done else _refused("failed")
+
+
+def navigate(holder: str, action: PageAction, address: str = "") -> dict[str, object]:
     """Take the page to *address*, back, forward or to itself again, for the
     person holding it. The proxy checks the address as it checks any of the
     browser's requests."""
-    args = [action]
-    url: str | None = ""
-    if action == "open":
-        url = page_address(address)
-        if url is None:
-            return _refused("bad_address")
-        args.append(url)
-    try:
-        with _holding(holder) as (seen, launched):
-            deadline = time.monotonic() + _NAVIGATE_WAIT_S
-            devtools = tabs.devtools_address(seen)
-            back = action == "back" and devtools is not None
-            # Onto the tab the person sees, should the engine be on one Chrome
-            # does not show, which would take the navigation out of sight; and
-            # for Back, the engine's tab, which is the one shown where Chrome
-            # says every tab is. Which one that is, is where the navigation goes.
-            aligned = _align(launched, seen) if devtools is not None else None
-            if back and (way := tabs.way_back(launched, devtools, aligned.shown if aligned else None)) is not None:
-                # The opener shown first, so Chrome picks no other tab to show;
-                # a close that fails shows the tab Back found again, for the
-                # person to press it again there.
-                shown = tabs.show(devtools, way.opener)
-                done = shown and tabs.close(devtools, way.here)
-                if shown and not done:
-                    tabs.show(devtools, way.here)
-                _align(launched, seen, way.opener if done else way.here)
-                return {"done": True} if done else _refused("failed")
-            here = aligned.shown if aligned else None
-            if devtools is not None and here is not None:
-                went = _go(launched, seen, devtools, here, action, url, deadline)
-                if went is not None:
-                    return {"done": True} if went else _refused("failed")
-            moved = launched.run(seen.host, *args, timeout=max(deadline - time.monotonic(), 1)) is not None
-            if action != "open":
-                # The engine goes back, forward or reloads by running script in the
-                # page, which fails when the page leaves under it, so its exit says
-                # nothing. Reading the address is what does, and the tab list the
-                # engine sends after a command carries the page's new address only
-                # once the next one has run, so the panel's address follows it too.
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    # Slow to finish loading, as below.
-                    return {"done": True}
-                moved = launched.run(seen.host, "get", "url", timeout=left) is not None
-    except _Refused as refused:
-        return _refused(refused.reason)
-    except subprocess.TimeoutExpired:
-        # A page slow to finish loading is still the page the browser is on.
-        return {"done": True}
-    except OSError:
-        return _refused("failed")
-    return {"done": True} if moved else _refused("failed")
+    url = page_address(address) if action == "open" else ""
+    if url is None:
+        return _refused("bad_address")
+
+    def act(seen: care.Look, launched: launch.Launch, devtools: str | None) -> bool:
+        deadline = time.monotonic() + _NAVIGATE_WAIT_S
+        # Onto the tab the person sees, should the engine be on one Chrome
+        # does not show, which would take the navigation out of sight; and
+        # for Back, the engine's tab, which is the one shown where Chrome
+        # says every tab is. Which one that is, is where the navigation goes.
+        aligned = _align(launched, seen) if devtools is not None else None
+        here = aligned.shown if aligned else None
+        if devtools is not None and action == "back" and (way := tabs.way_back(launched, devtools, here)) is not None:
+            # The opener shown first, so Chrome picks no other tab to show;
+            # a close that fails shows the tab Back found again, for the
+            # person to press it again there.
+            shown = tabs.show(devtools, way.opener)
+            done = shown and tabs.close(devtools, way.here)
+            if shown and not done:
+                tabs.show(devtools, way.here)
+            _align(launched, seen, way.opener if done else way.here)
+            return done
+        if devtools is not None and here is not None:
+            went = _go(launched, seen, devtools, here, action, url, deadline)
+            if went is not None:
+                return went
+        return _by_engine(launched, seen, action, url, deadline)
+
+    return _as_holder(holder, act)
 
 
 def _go(
-    launched: launch.Launch, seen: care.Look, devtools: str, here: str, action: str, url: str, deadline: float
+    launched: launch.Launch, seen: care.Look, devtools: str, here: str, action: PageAction, url: str, deadline: float
 ) -> bool | None:
     """Take *here*, the tab the person sees, where they asked over DevTools
     (``tabs.go``): whether it went, or None where DevTools could not be asked,
@@ -288,49 +280,71 @@ def _go(
     return went
 
 
-def act_on_tab(holder: str, action: str, tab: str) -> dict[str, object]:
+def _by_engine(launched: launch.Launch, seen: care.Look, action: PageAction, url: str, deadline: float) -> bool:
+    """Have the engine take its own tab there, where DevTools could not: Chrome
+    has not said where it listens yet, which tab the person sees could not be
+    told (an app too old to name it, or no one window in front), or the call
+    failed."""
+    named = (url,) if action == "open" else ()
+    try:
+        moved = launched.run(seen.host, action, *named, timeout=max(deadline - time.monotonic(), 1)) is not None
+        if action == "open":
+            return moved
+        # The engine goes back, forward or reloads by running script in the
+        # page, which fails when the page leaves under it, so its exit says
+        # nothing. Reading the address is what does, and the tab list the
+        # engine sends after a command carries the page's new address only
+        # once the next one has run, so the panel's address follows it too.
+        left = deadline - time.monotonic()
+        # None left is a page slow to finish loading, as below.
+        return left <= 0 or launched.run(seen.host, "get", "url", timeout=left) is not None
+    except subprocess.TimeoutExpired:
+        # A page slow to finish loading is still the page the browser is on.
+        return True
+
+
+def act_on_tab(holder: str, action: NavigateAction, tab: str) -> dict[str, object]:
     """Show or close the browser's *tab* for the person holding the page, then
     move the engine onto the tab Chrome shows, as for any tab that opens or closes."""
-    try:
-        with _holding(holder) as (seen, launched):
-            devtools = tabs.devtools_address(seen)
-            showing = action == "show_tab"
-            act = tabs.show_tab if showing else tabs.close_tab
-            done = devtools is not None and act(devtools, tab)
-            aligned = _align(launched, seen, tab if showing else None)
-            # A switch the engine missed shows the person nothing on a browser
-            # whose engine's tab is what they see.
-            if showing and (aligned is None or aligned.shown != tab):
-                done = False
-    except _Refused as refused:
-        return _refused(refused.reason)
-    except OSError:
-        return _refused("failed")
-    return {"done": True} if done else _refused("failed")
+    showing = action == "show_tab"
+
+    def act(seen: care.Look, launched: launch.Launch, devtools: str | None) -> bool:
+        done = devtools is not None and (tabs.show_tab if showing else tabs.close_tab)(devtools, tab)
+        aligned = _align(launched, seen, tab if showing else None)
+        # A switch the engine missed shows the person nothing on a browser
+        # whose engine's tab is what they see.
+        return done and (not showing or (aligned is not None and aligned.shown == tab))
+
+    return _as_holder(holder, act)
 
 
 def open_tab(holder: str) -> dict[str, object]:
     """Open a blank tab in front for the person holding the page, then move the
-    engine onto it, as for a tab they show. None opens while memory is short,
-    as for the agent's own."""
-    try:
-        with _holding(holder) as (seen, launched):
-            devtools = tabs.devtools_address(seen)
-            target = tabs.new_tab(devtools) if devtools is not None and not care.memory_full() else None
-            if target is None:
-                return _refused("failed")
-            # Its window to the front too, where Chrome has more than one.
-            tabs.show(devtools, target)
-            aligned = _align(launched, seen, target)
-            if aligned is not None and aligned.shown != target:
-                time.sleep(_NEW_TAB_SEEN_S)
-                aligned = _align(launched, seen, target)
-            done = aligned is not None and aligned.shown == target
-    except _Refused as refused:
-        return _refused(refused.reason)
-    except OSError:
-        return _refused("failed")
-    return {"done": True} if done else _refused("failed")
+    engine onto it, as for a tab they show; done names the tab, for the start
+    page to take the keyboard there. None opens while memory is short, as for
+    the agent's own."""
+    opened: str | None = None
+
+    def act(seen: care.Look, launched: launch.Launch, devtools: str | None) -> bool:
+        nonlocal opened
+        opened = tabs.new_tab(devtools) if devtools is not None and not care.memory_full() else None
+        if devtools is None or opened is None:
+            return False
+        # Its window to the front too, where Chrome has more than one.
+        tabs.show(devtools, opened)
+        # Chrome tells the engine of the tab as it would of any other
+        # client's, which can come a moment after. The tab is open and in front
+        # either way, so an engine that follows late (the next command aligns
+        # it) is no failure the person should see beside their new tab.
+        deadline = time.monotonic() + _NEW_TAB_LISTED_S
+        aligned = _align(launched, seen, opened)
+        while aligned is not None and aligned.shown != opened and time.monotonic() < deadline:
+            time.sleep(_NEW_TAB_POLL_S)
+            aligned = _align(launched, seen, opened)
+        return True
+
+    answer = _as_holder(holder, act)
+    return {**answer, "tab": opened} if answer["done"] else answer
 
 
 def close(viewer: str) -> dict[str, object]:
@@ -342,7 +356,7 @@ def close(viewer: str) -> dict[str, object]:
     locks in the gate's order, so no take or navigation lands on the browser as
     it goes. The engine's close first, so Chrome writes a kept profile's
     sign-ins back, then whatever is left, as a tool update closes one
-    (``gate._move_engine``); what lasted as long as the browser goes with it,
+    (``gate._move_browser``); what lasted as long as the browser goes with it,
     the viewer's own hold among it.
     """
     with care.admitted() as seen, hold.moving(), hold.navigating():
@@ -579,15 +593,26 @@ def _control_command(args: list[str]) -> object | None:
 
 
 def _navigate_command(args: list[str]) -> object | None:
-    if len(args) not in (2, 3) or not hold.valid_holder(args[0]) or args[1] not in NAVIGATE_ACTIONS:
+    if len(args) not in (2, 3) or not hold.valid_holder(args[0]) or args[1] not in NAVIGATE_ARGUMENT:
         return None
-    if args[1] in TAB_ACTIONS:
-        if len(args) != 3 or not valid_tab(args[2]):
-            return None
-        return act_on_tab(*args)
-    if args[1] == "new_tab":
-        return open_tab(args[0]) if len(args) == 2 else None
-    return navigate(args[0], args[1], args[2] if len(args) == 3 else "")
+    holder, action, named = args[0], args[1], args[2:]
+    takes = NAVIGATE_ARGUMENT[action]
+    if len(named) != (0 if takes is None else 1) or (takes == "tab" and not valid_tab(named[0])):
+        return None
+    return _NAVIGATIONS[action](holder, action, *named)
+
+
+#: What runs each of a person's navigations, given its holder, its action and
+#: what the action names (``NAVIGATE_ARGUMENT``).
+_NAVIGATIONS: dict[NavigateAction, Callable[..., dict[str, object]]] = {
+    "open": navigate,
+    "back": navigate,
+    "forward": navigate,
+    "reload": navigate,
+    "show_tab": act_on_tab,
+    "close_tab": act_on_tab,
+    "new_tab": lambda holder, _action: open_tab(holder),
+}
 
 
 def _close_command(args: list[str]) -> object | None:
@@ -681,7 +706,7 @@ def _usage() -> int:
     print(
         f"usage: python3 -I {Path(__file__).resolve().parent.name} agent-browser [argument ...]"
         " | status [wait seconds] | start [wait seconds] | control <holder> take|renew|release [releases]"
-        " | navigate <holder> open <address>|back|forward|reload | fit <viewer> <width> <height> | close <viewer>"
+        " | navigate <holder> open <address>|back|forward|reload|show_tab <tab>|close_tab <tab>|new_tab | fit <viewer> <width> <height> | close <viewer>"
         ' | choices \'{"quality": light|standard|sharp|retina|null, "window": bool,'
         ' "signins": bool, "signins_revision": <revision>, "revision": <revision>}\''
         " | install [chrome [--wait] | video] | everyday list | everyday bring <browser> <profile>"

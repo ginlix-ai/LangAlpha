@@ -7,7 +7,7 @@ const path = require('node:path')
 const { EventEmitter } = require('node:events')
 const http = require('node:http')
 const {
-  loadShell, loadEntryWith, loadPreload, cleanup, opened, setOnline, setSaveDialog, tempDir, electronStub,
+  loadShell, loadEntryWith, loadPreload, rendererBus, cleanup, opened, setOnline, setSaveDialog, tempDir, electronStub,
   windows, isAccount, navigateFrom,
 } = require('./helpers')
 
@@ -1907,7 +1907,7 @@ describe('the bridge says what the shell can do', () => {
     assert.deepEqual(callable, [
       'beginMcpOAuth', 'bindMcpOAuth', 'cancelMcpOAuth', 'clearNotifications', 'coverBrowser', 'disableRemoteControl',
       'enableRemoteControl', 'getBrowserPage', 'getDesktopSettings', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
-      'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserNewTab', 'onBrowserPage', 'onBrowserTouched',
+      'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserKey', 'onBrowserPage', 'onBrowserTouched',
       'onDesktopSettings', 'onMenuCommand',
       'onNotificationAction', 'onTrayRefresh', 'onUpdateState', 'openChromeSignin', 'openExternal', 'openInMain',
       'savePdf', 'setAttention', 'setBrowserHeld', 'setDesktopSettings', 'setMenuCommands', 'setPacks', 'setTheme', 'setTrayItems',
@@ -2352,6 +2352,17 @@ describe('the PDF channel is the same one on both sides', () => {
   test('the channel main handles is the one preload invokes', () => {
     assert.match(read('src/pdf.js'), /ipcMain\.handle\('shell:save-pdf'/)
     assert.match(read('src/preload.js'), /ipcRenderer\.invoke\('shell:save-pdf'/)
+  })
+
+  test('a web from before onBrowserKey still hands the page back with Shift+Esc', () => {
+    const bridge = loadPreload().langalphaDesktop
+    const handedBack = []
+    const stop = bridge.onBrowserHandBack(() => handedBack.push(true))
+    rendererBus.emit('shell:browser-key', {}, 'new-tab')
+    rendererBus.emit('shell:browser-key', {}, 'hand-back')
+    stop()
+    rendererBus.emit('shell:browser-key', {}, 'hand-back')
+    assert.equal(handedBack.length, 1)
   })
 
   test('the bridge key preload exposes is the one the web app feature-detects', () => {

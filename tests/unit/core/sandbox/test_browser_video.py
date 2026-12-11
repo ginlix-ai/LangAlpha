@@ -13,16 +13,18 @@ import stat
 import struct
 import threading
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from harness.core.sandbox.browser_runtime import encoder, protocol, quality, screen, video
+from harness.core.sandbox.browser_runtime import desktop_host, encoder, protocol, quality, screen, screen_video, video
 from harness.core.sandbox.browser_runtime.cdp import CdpError
 from harness.core.sandbox.browser_runtime.launch import Launch
+from harness.core.sandbox.browser_runtime.screen_video import ScreenSource
 from harness.core.sandbox.browser_runtime.websocket import BINARY, CLOSE, TEXT
 
 _ON_SCREEN = Launch("", "standard", screen=True, display=":7")
+_IN_APP = Launch("", "standard", attach="ws://127.0.0.1:1/devtools/browser/" + "k" * 43)
 
 
 @pytest.fixture
@@ -54,6 +56,14 @@ def test_a_browser_drawn_on_the_runtime_s_screen_can_be_watched_as_video(monkeyp
 def test_a_browser_off_the_runtime_s_screen_cannot_be_watched_as_video(monkeypatch, launched):
     monkeypatch.setattr(video, "encoder_installed", lambda: True)
     assert video.available(launched) is False
+
+
+def test_a_browser_the_app_hosts_is_watched_as_video_where_its_gate_serves_it(monkeypatch):
+    """Neither PyAV nor a screen of the runtime's is needed: the app encodes."""
+    monkeypatch.setattr(video, "encoder_installed", Mock(side_effect=AssertionError("asked for PyAV")))
+    monkeypatch.setattr(desktop_host, "serves_video", lambda url: url == _IN_APP.attach)
+    assert video.available(_IN_APP) is True
+    assert video.available(dataclasses.replace(_IN_APP, attach=_IN_APP.attach + "x")) is False
 
 
 def test_no_video_without_the_encoder(monkeypatch):
@@ -156,10 +166,11 @@ class _Pointer:
 def _pointing_hub(pointer: object) -> tuple[video._Hub, Mock]:
     """A hub showing a 1280 by 800 page at twice its size, 286 pixels down the screen."""
     cdp = Mock()
-    hub = video._Hub(_ON_SCREEN, cdp=cdp, region=encoder.Region(0, 286, 2560, 1600, (1280, 800)))
-    hub.tabs["t"] = video._Tab("t", session="s", visible=True, page=(1280, 800))
+    hub = video._Hub(_ON_SCREEN, cdp=cdp)
+    hub.source.region = encoder.Region(0, 286, 2560, 1600, (1280, 800))
+    hub.tabs["t"] = video.Tab("t", session="s", visible=True, page=(1280, 800))
     hub.shown = "t"
-    hub.mouse._pointer = pointer  # type: ignore[assignment]
+    hub.source.mouse._pointer = pointer  # type: ignore[assignment]
     hub.viewers.add(_SOMEONE)
     return hub, cdp
 
@@ -202,9 +213,9 @@ def test_without_a_pointer_the_mouse_goes_over_devtools_and_is_not_asked_again(m
 
     def refused(display: str):
         tries.append(display)
-        raise video.xinput.XInputError("no XTEST")
+        raise screen_video.xinput.XInputError("no XTEST")
 
-    monkeypatch.setattr(video.xinput, "Pointer", refused)
+    monkeypatch.setattr(screen_video.xinput, "Pointer", refused)
     hub, cdp = _pointing_hub(None)
     hub.heard(_SOMEONE, _mouse("mousePressed", 10, 20, button="left"))
     hub.heard(_SOMEONE, _mouse("mouseReleased", 10, 20, button="left"))
@@ -215,12 +226,12 @@ def test_without_a_pointer_the_mouse_goes_over_devtools_and_is_not_asked_again(m
 def test_a_pointer_that_stops_hands_the_mouse_back_to_devtools():
     class Broken(_Pointer):
         def move(self, x: int, y: int) -> None:
-            raise video.xinput.XInputError("closed")
+            raise screen_video.xinput.XInputError("closed")
 
     hub, cdp = _pointing_hub(Broken())
     hub.heard(_SOMEONE, _mouse("mouseMoved", 10, 20))
     hub.heard(_SOMEONE, _mouse("mouseMoved", 11, 20))
-    assert hub.mouse._pointer is None and hub.mouse._failed
+    assert hub.source.mouse._pointer is None and hub.source.mouse._failed
     assert cdp.send.call_count == 2
 
 
@@ -349,7 +360,21 @@ def _message(data: bytes) -> tuple[int, bytes]:
     return opcode, data[at:]
 
 
+def _texts(viewer: video._Viewer) -> list[dict]:
+    return [json.loads(payload) for opcode, payload in map(_message, viewer.writer.written) if opcode == TEXT]
+
+
+def _units(viewer: video._Viewer) -> list[bytes]:
+    return [payload for opcode, payload in map(_message, viewer.writer.written) if opcode == BINARY]
+
+
 _SPS = b"\x00\x00\x00\x01\x67\x42\xc0\x33"
+_VIDEO = {"type": "video", "codec": "avc1.42C033", "width": 1280, "height": 800, "pageWidth": 1280, "pageHeight": 800}
+
+
+def _unit(key: bool, data: bytes = b"\x00\x00\x00\x01\x41delta") -> bytes:
+    """A unit as the wire carries it, which its source makes."""
+    return protocol.VIDEO_HEADER.pack(protocol.VIDEO_KEY if key else 0, 7) + data
 
 
 class _Encoder:
@@ -365,13 +390,12 @@ class _Encoder:
 
 
 def _hub(*viewers: video._Viewer) -> tuple[video._Hub, encoder.Encoder]:
-    """A hub encoding a 1280 by 800 page, and the encoder it runs."""
+    """A hub encoding a 1280 by 800 page off the screen, its encoding
+    announced, and the encoder it runs."""
     running = _Encoder()
-    hub = video._Hub(
-        _ON_SCREEN,
-        region=encoder.Region(0, 286, 1280, 800, (1280, 800)),
-        encoder=running,  # type: ignore[arg-type]
-    )
+    hub = video._Hub(_ON_SCREEN, announced=_VIDEO)
+    hub.source.region = encoder.Region(0, 286, 1280, 800, (1280, 800))  # type: ignore[attr-defined]
+    hub.source.encoder = running  # type: ignore[attr-defined]
     hub.viewers.update(viewers)
     return hub, running  # type: ignore[return-value]
 
@@ -393,78 +417,93 @@ def test_the_stream_beats_while_a_page_at_rest_sends_nothing(monkeypatch):
     assert sent and all(message == (TEXT, b'{"type": "beat"}') for message in sent)
 
 
-def test_an_access_unit_goes_out_behind_its_flags_and_capture_time():
+def test_a_unit_goes_out_as_its_source_made_it():
     viewer = video._Viewer(_Writer())
-    hub, encoding = _hub(viewer)
-    keyframe = _SPS + b"\x00\x00\x00\x01\x65" + b"k" * 300
-    hub._encoded(encoding, True, 1_234_567_890_123, keyframe)
-    hub._encoded(encoding, False, 1_234_567_906_789, b"\x00\x00\x00\x01\x41delta")
-    sent = [_message(data) for data in viewer.writer.written]
-    assert [opcode for opcode, _ in sent] == [TEXT, BINARY, BINARY]
-    (_, key), (_, delta) = sent[1], sent[2]
-    head = protocol.VIDEO_HEADER.size
-    assert key[0] == protocol.VIDEO_KEY and delta[0] == 0
-    assert int.from_bytes(key[1:head], "big") == 1_234_567_890_123
-    assert int.from_bytes(delta[1:head], "big") == 1_234_567_906_789
-    assert (key[head:], delta[head:]) == (keyframe, b"\x00\x00\x00\x01\x41delta")
+    hub, _ = _hub(viewer)
+    key, delta = _unit(True, _SPS + b"k" * 300), _unit(False)
+    hub._unit(True, key)
+    hub._unit(False, delta)
+    assert [_message(data) for data in viewer.writer.written] == [(BINARY, key), (BINARY, delta)]
 
 
-def test_an_encoding_is_announced_before_its_first_keyframe():
+def test_an_encoding_is_announced_and_viewers_start_again_from_its_keyframe():
     """The viewer configures its decoder from it, and maps input from the
-    page's CSS size."""
+    page's CSS size; the deltas of the encoding before mean nothing to it."""
     viewer = video._Viewer(_Writer())
-    hub, encoding = _hub(viewer)
-    hub._encoded(encoding, True, 1, _SPS)
-    hub._encoded(encoding, True, 2, _SPS)
-    texts = [json.loads(payload) for opcode, payload in map(_message, viewer.writer.written) if opcode == TEXT]
-    assert texts == [
-        {
-            "type": "video",
-            "codec": "avc1.42C033",
-            "width": 1280,
-            "height": 800,
-            "pageWidth": 1280,
-            "pageHeight": 800,
-        }
-    ]
+    hub, _ = _hub(viewer)
+    hub._unit(True, _unit(True))
+    announced = {**_VIDEO, "width": 2560, "height": 1600}
+    hub._format(announced)
+    hub._unit(False, _unit(False))
+    hub._unit(True, _unit(True))
+    assert _texts(viewer) == [announced] and hub.announced == announced
+    assert [unit[0] for unit in _units(viewer)] == [protocol.VIDEO_KEY, protocol.VIDEO_KEY]
+    # One joining later is told it first.
+    late = video._Viewer(_Writer())
+
+    async def join() -> None:
+        hub._greet(late)
+
+    asyncio.run(join())
+    assert _texts(late)[1:] == [announced]
+
+
+def test_no_unit_goes_out_before_an_encoding_is_announced():
+    viewer = video._Viewer(_Writer())
+    hub, _ = _hub(viewer)
+    hub.announced = None
+    hub._unit(True, _unit(True))
+    assert viewer.writer.written == []
 
 
 def test_a_viewer_gets_no_delta_before_a_keyframe():
     """A delta means nothing to a decoder that has no picture to apply it to."""
     viewer = video._Viewer(_Writer())
-    hub, encoding = _hub(viewer)
-    hub._encoded(encoding, False, 1, b"delta")
+    hub, _ = _hub(viewer)
+    hub._unit(False, _unit(False))
     assert viewer.writer.written == []
-    hub._encoded(encoding, True, 2, _SPS)
-    hub._encoded(encoding, False, 3, b"delta")
-    assert [_message(data)[1][0] for data in viewer.writer.written if _message(data)[0] == BINARY] == [
-        protocol.VIDEO_KEY,
-        0,
-    ]
+    hub._unit(True, _unit(True))
+    hub._unit(False, _unit(False))
+    assert [unit[0] for unit in _units(viewer)] == [protocol.VIDEO_KEY, 0]
 
 
 def test_a_viewer_whose_link_is_backed_up_is_skipped_until_a_keyframe():
     async def watched() -> video._Viewer:
         behind = video._Viewer(_Draining(buffered=video._BACKLOG + 1))
-        hub, encoding = _hub(behind)
-        hub._encoded(encoding, True, 1, _SPS)
+        hub, _ = _hub(behind)
+        hub._unit(True, _unit(True))
         await hub.stop()
         return behind
 
     behind = asyncio.run(watched())
-    assert not [data for data in behind.writer.written if _message(data)[0] == BINARY]
+    assert _units(behind) == []
     assert behind.needs_key is True
 
 
-def test_a_unit_from_an_encoder_since_stopped_is_dropped():
-    """Even one that read the same region as the encoder now running: a tab
-    shown, hidden and shown again is read anew, from its next keyframe."""
-    viewer = video._Viewer(_Writer())
-    hub, encoding = _hub(viewer)
-    hub.encoder = _Encoder()  # type: ignore[assignment]
-    hub._encoded(encoding, True, 1, _SPS)
-    hub._encoder_failed(encoding)
-    assert viewer.writer.written == [] and hub.viewers == {viewer}
+def test_an_encoding_is_announced_with_its_codec_and_sizes():
+    region = encoder.Region(0, 286, 2560, 1600, (1280, 800))
+    made = encoder.Encoder(":7", region, 30, 1000, Mock(), Mock(), Mock())
+    assert made._format(_SPS) == {**_VIDEO, "width": 2560, "height": 1600}
+
+
+def test_nothing_an_encoder_hands_on_reaches_its_hub_once_it_is_stopped():
+    """Not even a unit encoded before the stop: a tab shown, hidden and shown
+    again is read anew, from its next keyframe."""
+    heard: list = []
+    region = encoder.Region(0, 286, 1280, 800, (1280, 800))
+    made = encoder.Encoder(":7", region, 30, 1000, heard.append, lambda key, unit: heard.append(unit), lambda: heard.append("failed"))
+
+    async def run() -> None:
+        made._loop = asyncio.get_running_loop()
+        made._hand(made._on_unit, True, b"before")
+        await asyncio.sleep(0)
+        made._hand(made._on_unit, True, b"after")
+        made._hand(made._on_failed)
+        made.stop()
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert heard == [b"before"]
 
 
 def test_viewers_arriving_together_share_one_hub(monkeypatch):
@@ -544,10 +583,13 @@ class _Cdp:
         return {"bounds": self.bounds}
 
 
+def _source(launched: Launch = _ON_SCREEN) -> ScreenSource:
+    return ScreenSource(launched, Mock(), Mock(), Mock())
+
+
 def _placed(monkeypatch, launched: Launch, page, bounds, on=(3200, 2400)) -> encoder.Region | None:
     monkeypatch.setattr(screen, "current", lambda: screen.Screen(":7", 1, *on) if on else None)
-    hub = video._Hub(launched, cdp=_Cdp(bounds))  # type: ignore[arg-type]
-    return asyncio.run(hub._region(video._Tab("T", page=page)))
+    return asyncio.run(_source(launched).locate(_Cdp(bounds), video.Tab("T", page=page)))  # type: ignore[arg-type]
 
 
 def test_the_page_is_read_from_below_the_window_s_toolbar_at_the_launch_s_scale(monkeypatch):
@@ -594,7 +636,7 @@ def test_a_page_is_not_measured_against_a_larger_screen_started_since(monkeypatc
 @pytest.mark.parametrize(("cpus", "fps"), [(1.0, 30), (protocol.RETINA_BY_DEFAULT - 0.5, 30), (protocol.RETINA_BY_DEFAULT, 60)])
 def test_the_frame_rate_follows_the_cpus_that_encode_it(monkeypatch, cpus, fps):
     monkeypatch.setattr(quality, "cpus", lambda: cpus)
-    assert video._Hub(_ON_SCREEN)._fps() == fps
+    assert _source()._fps() == fps
 
 
 # -- the screen ----------------------------------------------------------------------
@@ -839,10 +881,10 @@ def test_a_viewer_leaving_lets_go_of_a_button_it_held(monkeypatch):
     stay, leave = video._Viewer(_Writer()), video._Viewer(_Writer())
     hub.viewers.update({stay, leave})
     hub.heard(leave, _mouse("mousePressed", 10, 20, button="left"))
-    assert hub.mouse.pressing
+    assert hub.source.mouse.pressing
     hub.left(leave)
     assert pointer.done[-1] == ("button", "left", False, 0)
-    assert not hub.mouse.pressing
+    assert not hub.source.mouse.pressing
 
 
 def test_another_viewer_leaving_keeps_the_drag_of_the_one_pressing():
@@ -854,9 +896,9 @@ def test_another_viewer_leaving_keeps_the_drag_of_the_one_pressing():
     hub.heard(pressing, _mouse("mousePressed", 10, 20, button="left"))
     hub.heard(watching, _mouse("mouseMoved", 11, 20))
     hub.left(watching)
-    assert hub.mouse.pressing and ("button", "left", False, 0) not in pointer.done
+    assert hub.source.mouse.pressing and ("button", "left", False, 0) not in pointer.done
     hub.heard(pressing, _mouse("mouseReleased", 10, 20, button="left"))
-    assert hub.presser is None
+    assert hub.source.presser is None
     hub.left(pressing)
     assert pointer.done[-1] == ("button", "left", False, 0)
 
@@ -868,7 +910,7 @@ def test_input_read_from_a_viewer_sent_to_the_frames_is_dropped():
     gone = video._Viewer(_Writer())
     hub.heard(gone, _mouse("mousePressed", 10, 20, button="left"))
     hub.heard(gone, _mouse("mouseWheel", 10, 20, deltaY=37))
-    assert pointer.done == [] and not hub.mouse.pressing and hub.presses == 0
+    assert pointer.done == [] and not hub.source.mouse.pressing and hub.source.presses == 0
     cdp.send.assert_not_called()
 
 
@@ -877,15 +919,8 @@ def test_a_button_is_let_go_once_no_one_holds_the_page(monkeypatch):
     pointer = _Pointer()
     hub, _ = _pointing_hub(pointer)
     hub.heard(_SOMEONE, _mouse("mousePressed", 10, 20, button="left"))
-    monkeypatch.setattr(video.hold, "held", lambda: False)
-    monkeypatch.setattr(video, "_WINDOW_POLL_S", 0)
-
-    async def placed() -> None:
-        raise asyncio.CancelledError
-
-    monkeypatch.setattr(hub, "_place", placed)
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(hub._follow_window())
+    monkeypatch.setattr(screen_video.hold, "held", lambda: False)
+    asyncio.run(hub.source._let_go_unheld())  # type: ignore[attr-defined]
     assert pointer.done[-1] == ("button", "left", False, 0)
 
 
@@ -900,16 +935,9 @@ def test_a_press_made_while_the_lease_was_read_is_not_let_go(monkeypatch):
         hub.heard(_SOMEONE, _mouse("mousePressed", 30, 20, button="left"))
         return False
 
-    monkeypatch.setattr(video.hold, "held", held)
-    monkeypatch.setattr(video, "_WINDOW_POLL_S", 0)
-
-    async def placed() -> None:
-        raise asyncio.CancelledError
-
-    monkeypatch.setattr(hub, "_place", placed)
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(hub._follow_window())
-    assert hub.mouse.pressing and pointer.done[-1] == ("button", "left", True, 0)
+    monkeypatch.setattr(screen_video.hold, "held", held)
+    asyncio.run(hub.source._let_go_unheld())  # type: ignore[attr-defined]
+    assert hub.source.mouse.pressing and pointer.done[-1] == ("button", "left", True, 0)
 
 
 def test_a_keyframe_asked_for_too_soon_comes_once_the_wait_passes(monkeypatch):
@@ -944,20 +972,19 @@ def test_a_viewer_that_fell_behind_is_sent_a_keyframe_once_its_link_drains():
     async def watched() -> list[int]:
         behind = video._Viewer(_Draining(buffered=video._BACKLOG + 1))
         hub, encoding = _hub(behind)
-        hub._encoded(encoding, True, 1, _SPS)
-        hub._encoded(encoding, False, 2, b"delta")
+        hub._unit(True, _unit(True))
+        hub._unit(False, _unit(False))
         assert behind.catching_up and encoding.keys_wanted == 0
-        assert not [data for data in behind.writer.written if _message(data)[0] == BINARY]
+        assert _units(behind) == []
         behind.writer.buffered = 0
         behind.writer.drained.set()
         await asyncio.gather(*hub.tasks)
         assert not behind.catching_up and encoding.keys_wanted == 1
         # The keyframe it asked for reaches the viewer, and the picture goes on from it.
-        hub._encoded(encoding, False, 3, b"delta")
-        hub._encoded(encoding, True, 4, _SPS)
-        hub._encoded(encoding, False, 5, b"delta")
-        units = [_message(data)[1] for data in behind.writer.written if _message(data)[0] == BINARY]
-        return [unit[0] for unit in units]
+        hub._unit(False, _unit(False))
+        hub._unit(True, _unit(True))
+        hub._unit(False, _unit(False))
+        return [unit[0] for unit in _units(behind)]
 
     assert asyncio.run(watched()) == [protocol.VIDEO_KEY, 0]
 
@@ -966,16 +993,16 @@ def _placing(monkeypatch, places: list) -> tuple[video._Hub, encoder.Encoder, li
     """A hub showing one tab, whose place on the screen is each of *places* in turn."""
     viewer = video._Viewer(_Writer())
     hub, encoding = _hub(viewer)
-    hub.tabs["t"] = video._Tab("t", visible=True, page=(1280, 800))
+    hub.tabs["t"] = video.Tab("t", visible=True, page=(1280, 800))
     hub.shown = "t"
     clock = [0.0]
     monkeypatch.setattr(video, "time", SimpleNamespace(monotonic=lambda: clock[0]))
 
-    async def region(tab):
+    async def region(cdp, tab):
         return places.pop(0)
 
     refused: list = []
-    monkeypatch.setattr(hub, "_region", region)
+    monkeypatch.setattr(hub.source, "locate", region)
     monkeypatch.setattr(hub, "_refuse_all", lambda: refused.append(clock[0]))
     return hub, encoding, refused, clock
 
@@ -990,7 +1017,7 @@ def test_viewers_sent_to_the_frames_are_told_and_closed_though_the_hub_stops(mon
 
     viewers = [video._Viewer(_Closing()) for _ in range(2)]
     hub, _ = _hub(*viewers)
-    monkeypatch.setattr(hub.mouse, "close", lambda: None)
+    monkeypatch.setattr(hub.source.mouse, "close", lambda: None)
 
     async def run() -> None:
         # A stop already on its way, as the browser's end sends one, runs
@@ -1014,9 +1041,9 @@ def test_a_tab_unplaced_for_a_moment_keeps_its_encoding(monkeypatch):
     asyncio.run(hub._place_now())
     clock[0] = video._UNPLACED_S - 0.1
     asyncio.run(hub._place_now())
-    assert hub.encoder is encoding and refused == []
+    assert hub.source.encoder is encoding and refused == []
     asyncio.run(hub._place_now())
-    assert hub.region == hub_region and hub.unplaced_since is None
+    assert hub.source.region == hub_region and hub.unplaced_since is None
 
 
 def test_a_tab_unplaced_for_long_sends_its_viewers_to_the_frames(monkeypatch):
@@ -1024,7 +1051,7 @@ def test_a_tab_unplaced_for_long_sends_its_viewers_to_the_frames(monkeypatch):
     is never whole in the video. A hub that never placed it counts too, or
     its viewers would wait on no picture."""
     hub, _, refused, clock = _placing(monkeypatch, [None, None])
-    hub.region, hub.encoder = None, None
+    hub.source.region, hub.source.encoder = None, None
     asyncio.run(hub._place_now())
     clock[0] = video._UNPLACED_S
     asyncio.run(hub._place_now())
@@ -1040,7 +1067,7 @@ def test_no_tab_shown_for_long_sends_the_viewers_to_the_frames(monkeypatch):
     clock[0] = video._UNPLACED_S - 0.1
     asyncio.run(hub._place_now())
     # A moment with none, as between one tab and the next, keeps the encoding.
-    assert hub.encoder is encoding and refused == []
+    assert hub.source.encoder is encoding and refused == []
     clock[0] = video._UNPLACED_S
     asyncio.run(hub._place_now())
     assert refused == [video._UNPLACED_S]
@@ -1050,18 +1077,18 @@ def test_a_place_for_a_tab_no_longer_shown_is_dropped(monkeypatch):
     """Another tab shown while the first one's window was asked for: its region
     would put the pointer's clicks on the page no longer shown."""
     hub, encoding, refused, _ = _placing(monkeypatch, [])
-    shown_region = hub.region
-    hub.tabs["u"] = video._Tab("u", visible=True, page=(1024, 768))
-    monkeypatch.setattr(video, "Encoder", Mock(side_effect=AssertionError("encoded")))
+    shown_region = hub.source.region
+    hub.tabs["u"] = video.Tab("u", visible=True, page=(1024, 768))
+    monkeypatch.setattr(screen_video, "Encoder", Mock(side_effect=AssertionError("encoded")))
 
-    async def region(tab):
+    async def region(cdp, tab):
         # The other tab is shown meanwhile, and a place queued for it.
         hub.shown = "u"
         return encoder.Region(0, 300, 1280, 800, (1280, 800))
 
-    monkeypatch.setattr(hub, "_region", region)
+    monkeypatch.setattr(hub.source, "locate", region)
     asyncio.run(hub._place_now())
-    assert hub.region == shown_region and hub.encoder is encoding and not encoding.stopped
+    assert hub.source.region == shown_region and hub.source.encoder is encoding and not encoding.stopped
     assert refused == [] and hub.unplaced_since is None
 
 
@@ -1069,18 +1096,18 @@ def test_a_place_for_a_page_resized_while_its_window_was_asked_for_is_dropped(mo
     """The toolbar the window's bounds and the new page size imply is not the
     window's: the place the resize queued reads both anew."""
     hub, encoding, refused, _ = _placing(monkeypatch, [])
-    shown_region = hub.region
+    shown_region = hub.source.region
     tab = hub.tabs[hub.shown]
-    monkeypatch.setattr(video, "Encoder", Mock(side_effect=AssertionError("encoded")))
+    monkeypatch.setattr(screen_video, "Encoder", Mock(side_effect=AssertionError("encoded")))
 
-    async def region(asked):
+    async def region(cdp, asked):
         tab.page = (tab.page[0], tab.page[1] - 40)
         tab.reports += 1
         return encoder.Region(0, 326, 1280, 760, tab.page)
 
-    monkeypatch.setattr(hub, "_region", region)
+    monkeypatch.setattr(hub.source, "locate", region)
     asyncio.run(hub._place_now())
-    assert hub.region == shown_region and hub.encoder is encoding and not encoding.stopped
+    assert hub.source.region == shown_region and hub.source.encoder is encoding and not encoding.stopped
     assert refused == [] and hub.unplaced_since is None
 
 
@@ -1088,19 +1115,19 @@ def test_a_place_read_off_a_window_that_resized_and_came_back_is_dropped(monkeyp
     """The page reports the same size it started at, but the bounds were read
     off the window between: its toolbar would be another layout's."""
     hub, encoding, refused, _ = _placing(monkeypatch, [])
-    shown_region = hub.region
+    shown_region = hub.source.region
     tab = hub.tabs[hub.shown]
-    monkeypatch.setattr(video, "Encoder", Mock(side_effect=AssertionError("encoded")))
+    monkeypatch.setattr(screen_video, "Encoder", Mock(side_effect=AssertionError("encoded")))
 
-    async def region(asked):
+    async def region(cdp, asked):
         start = tab.page
         tab.page, tab.reports = (start[0], start[1] - 40), tab.reports + 1
         tab.page, tab.reports = start, tab.reports + 1
         return encoder.Region(0, 246, 1280, 800, start)
 
-    monkeypatch.setattr(hub, "_region", region)
+    monkeypatch.setattr(hub.source, "locate", region)
     asyncio.run(hub._place_now())
-    assert hub.region == shown_region and hub.encoder is encoding and not encoding.stopped
+    assert hub.source.region == shown_region and hub.source.encoder is encoding and not encoding.stopped
     assert refused == [] and hub.unplaced_since is None
 
 
@@ -1111,7 +1138,7 @@ def _following(monkeypatch) -> tuple[video._Hub, video._Viewer]:
     hub, _ = _hub(viewer)
     monkeypatch.setattr(hub, "_spawn", lambda work: work.close())
     hub.looked = True
-    hub.tabs["B"] = video._Tab("B", "https://www.bing.com/search?q=x", visible=True, page=(1280, 800), order=1, reports=1)
+    hub.tabs["B"] = video.Tab("B", "https://www.bing.com/search?q=x", visible=True, page=(1280, 800), order=1, reports=1)
     hub.order = 1
     hub._reshow()
     viewer.writer.written.clear()
@@ -1245,9 +1272,180 @@ def test_a_new_tab_is_placed_where_the_shown_one_was_at_its_size(monkeypatch):
     frames for a tab that has no size of its own yet."""
     monkeypatch.setattr(screen, "current", lambda: screen.Screen(":7", 1, 3200, 2400))
     region = encoder.Region(0, 143, 1280, 800, (1280, 800))
-    hub = video._Hub(_ON_SCREEN, cdp=_Cdp({"left": 0, "top": 0, "width": 1280, "height": 943}), region=region)  # type: ignore[arg-type]
-    assert asyncio.run(hub._region(video._Tab("N", opening=True))) == region
-    assert asyncio.run(hub._region(video._Tab("N"))) is None
+    source = _source()
+    source.region = region
+    cdp = _Cdp({"left": 0, "top": 0, "width": 1280, "height": 943})
+    assert asyncio.run(source.locate(cdp, video.Tab("N", opening=True))) == region  # type: ignore[arg-type]
+    assert asyncio.run(source.locate(cdp, video.Tab("N"))) is None  # type: ignore[arg-type]
+
+
+# -- a browser the desktop app hosts -----------------------------------------------
+
+
+def _app_hub(*viewers: video._Viewer) -> video._Hub:
+    """A hub of the app's browser, with two tabs that both report themselves
+    visible, as every tab of the app's paints."""
+    hub = video._Hub(_IN_APP, cdp=Mock(close=AsyncMock()))
+    hub.tabs["A"] = video.Tab("A", "https://a.example/", "A", session="sA", visible=True, page=(1280, 800))
+    hub.tabs["B"] = video.Tab("B", "https://b.example/", "B", session="sB", visible=True, page=(1280, 800), order=2)
+    hub.viewers.update(viewers)
+    return hub
+
+
+def _app_says(hub: video._Hub, message: dict) -> None:
+    """A text message of the app's, as its feed reads it off the gate."""
+    assert hub.source._heard(json.dumps(message).encode())  # type: ignore[attr-defined]
+
+
+def test_the_tab_shown_is_the_one_the_app_captures():
+    """Not the one shown last: every tab of the app's reports itself visible,
+    parked or not."""
+    viewer = video._Viewer(_Writer())
+
+    async def run() -> video._Hub:
+        hub = _app_hub(viewer)
+        _app_says(hub, {"type": "front", "targetId": "A"})
+        return hub
+
+    hub = asyncio.run(run())
+    assert hub.shown == "A"
+    assert [(tab["targetId"], tab["active"]) for tab in _told_tabs(viewer)[-1]] == [("A", True), ("B", False)]
+
+
+def test_the_app_s_encodings_are_announced_as_it_made_them():
+    """A new encoding, a resize say, starts its viewers again from its own keyframe."""
+    viewer = video._Viewer(_Writer())
+    first = {"type": "video", "codec": "avc1.420032", "width": 2560, "height": 1600, "pageWidth": 1280, "pageHeight": 800}
+    second = {**first, "width": 2000, "height": 1400, "pageWidth": 1000, "pageHeight": 700}
+
+    async def run() -> None:
+        hub = _app_hub(viewer)
+        _app_says(hub, first)
+        hub._unit(True, _unit(True, _SPS))
+        hub._unit(False, _unit(False))
+        _app_says(hub, second)
+        hub._unit(False, _unit(False))
+        hub._unit(True, _unit(True, _SPS))
+
+    asyncio.run(run())
+    assert [message for message in _texts(viewer) if message["type"] == "video"] == [first, second]
+    assert [unit[0] for unit in _units(viewer)] == [protocol.VIDEO_KEY, 0, protocol.VIDEO_KEY]
+
+
+def test_a_viewer_s_input_goes_to_the_tab_the_app_shows_over_devtools():
+    """No screen to click on: a click goes as the engine's stream sends it,
+    to the tab the video shows."""
+    viewer = video._Viewer(_Writer())
+
+    async def run() -> video._Hub:
+        hub = _app_hub(viewer)
+        _app_says(hub, {"type": "front", "targetId": "B"})
+        hub.heard(viewer, _mouse("mousePressed", 200, 150, button="left", clickCount=1))
+        return hub
+
+    hub = asyncio.run(run())
+    hub.cdp.send.assert_called_once()  # type: ignore[union-attr]
+    (method, params), kwargs = hub.cdp.send.call_args  # type: ignore[union-attr]
+    assert method == "Input.dispatchMouseEvent" and (params["x"], params["y"], params["type"]) == (200, 150, "mousePressed")
+    assert kwargs == {"session": "sB"}
+
+
+def test_a_keyframe_a_viewer_asks_for_is_asked_of_the_app():
+    viewer = video._Viewer(_Writer())
+    hub = _app_hub(viewer)
+    hub.source.want_key = Mock()  # type: ignore[method-assign]
+    hub.heard(viewer, b'{"type":"keyframe"}')
+    hub.source.want_key.assert_called_once()
+
+
+def test_the_app_s_capture_ends_with_the_last_viewer():
+    viewer = video._Viewer(_Writer())
+
+    async def run() -> video._Hub:
+        hub = _app_hub(viewer)
+        hub.left(viewer)
+        await asyncio.sleep(0)
+        return hub
+
+    assert asyncio.run(run()).source._stopped  # type: ignore[attr-defined]
+
+
+def test_viewers_go_to_the_frames_when_the_app_cannot_send_the_tab():
+    viewer = video._Viewer(_Writer())
+
+    async def run() -> video._Hub:
+        hub = _app_hub(viewer)
+        assert hub.source._heard(b'{"type":"unavailable"}') is False  # type: ignore[attr-defined]
+        hub.source._on_failed()  # type: ignore[attr-defined]
+        await asyncio.sleep(0)
+        return hub
+
+    hub = asyncio.run(run())
+    assert {"type": "unavailable"} in _texts(viewer)
+    assert hub.source._stopped  # type: ignore[attr-defined]
+
+
+def test_viewers_go_to_the_frames_when_the_app_shows_no_tab_for_long(monkeypatch):
+    viewer = video._Viewer(_Writer())
+    clock = [100.0]
+    monkeypatch.setattr(video, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    async def run() -> None:
+        hub = _app_hub(viewer)
+        _app_says(hub, {"type": "front", "targetId": None})
+        await hub._place_now()
+        clock[0] += video._UNPLACED_S - 0.1
+        await hub._place_now()
+        assert {"type": "unavailable"} not in _texts(viewer)
+        clock[0] += 0.1
+        await hub._place_now()
+
+    asyncio.run(run())
+    assert {"type": "unavailable"} in _texts(viewer)
+
+
+def test_a_tab_the_app_names_before_devtools_tells_of_it_is_shown_once_it_does():
+    viewer = video._Viewer(_Writer())
+
+    async def run() -> video._Hub:
+        hub = _app_hub(viewer)
+        hub.looked = True
+        _app_says(hub, {"type": "front", "targetId": "C"})
+        assert hub.shown is None
+        hub._event("Target.targetCreated", {"targetInfo": {"targetId": "C", "type": "page", "url": "about:blank"}}, None)
+        return hub
+
+    assert asyncio.run(run()).shown == "C"
+
+
+def test_a_tab_of_the_app_s_stops_opening_once_its_page_commits():
+    """The app says which tab shows, so no world listens in its pages: its
+    commit answers Page.enable, or comes as a navigation."""
+    calls: list[str] = []
+
+    async def call(method, params=None, session=None, timeout=None):
+        calls.append(method)
+        return {"sessionId": "sN"} if method == "Target.attachToTarget" else {}
+
+    async def run() -> video._Hub:
+        hub = _app_hub()
+        spawned = []
+        hub._spawn = spawned.append  # type: ignore[method-assign]
+        hub.cdp = SimpleNamespace(call=call)  # type: ignore[assignment]
+        hub.looked = True
+        hub._event("Target.targetCreated", {"targetInfo": {"targetId": "N", "type": "page", "url": ""}}, None)
+        assert hub.tabs["N"].opening
+        await hub._attach(hub.tabs["N"])
+        assert not hub.tabs["N"].opening
+        hub.tabs["N"].opening = True
+        hub._event("Page.frameNavigated", {"frame": {"id": "N"}}, "sN")
+        for work in spawned:
+            work.close()
+        return hub
+
+    hub = asyncio.run(run())
+    assert not hub.tabs["N"].opening
+    assert calls == ["Target.attachToTarget", "Page.enable"]
 
 
 def test_a_hub_follows_no_browser_started_on_another_screen_since_its_launch_was_read(monkeypatch):

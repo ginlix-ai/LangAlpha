@@ -44,11 +44,28 @@ describe('nativeBrowserHost', () => {
     await expect(host.pageNow()).resolves.toBeNull();
     expect(host.onPage(() => {})).toBeTypeOf('function');
     expect(host.onTouched(() => {})).toBeTypeOf('function');
-    expect(host.onHandBack(() => {})).toBeTypeOf('function');
-    expect(host.onNewTab(() => {})).toBeTypeOf('function');
+    expect(host.onKey(() => {})).toBeTypeOf('function');
     expect(host.openChromeSignin).toBeNull();
     expect(() => host.armTouch()).not.toThrow();
     expect(() => host.setHeld(true)).not.toThrow();
+  });
+
+  it("hears the Browser tab's keys on one channel, and only the hand-back on an older shell", async () => {
+    const shell = { version: '0.5.0', platform: 'darwin', showBrowser: async () => true, setBrowserHeld: () => {} };
+    let key: ((action: string) => void) | null = null;
+    const host = (await load({ ...shell, onBrowserKey: (cb: typeof key) => { key = cb; return () => {}; } })).nativeBrowserHost()!;
+    const heard = vi.fn();
+    host.onKey(heard);
+    key!('new-tab');
+    key!('hand-back');
+    expect(heard.mock.calls).toEqual([['new-tab'], ['hand-back']]);
+
+    let handBack: (() => void) | null = null;
+    const older = (await load({ ...shell, onBrowserHandBack: (cb: typeof handBack) => { handBack = cb; return () => {}; } })).nativeBrowserHost()!;
+    const heardOlder = vi.fn();
+    older.onKey(heardOlder);
+    handBack!();
+    expect(heardOlder.mock.calls).toEqual([['hand-back']]);
   });
 
   it('forwards each call and its answer, and takes only an image for a still', async () => {

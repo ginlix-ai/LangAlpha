@@ -399,13 +399,17 @@ export interface DesktopBridge {
   onBrowserTouched?(callback: () => void): () => void;
   /** Heard every few seconds while the person uses the shown view. */
   onBrowserActive?(callback: () => void): () => void;
-  /** Shift+Esc in the shown view: the person hands the page back. */
+  /** A key in the shown view that is the Browser tab's, by what it does. */
+  onBrowserKey?(callback: (action: BrowserKey) => void): () => void;
+  /** Shift+Esc in the shown view, on a shell older than `onBrowserKey`. */
   onBrowserHandBack?(callback: () => void): () => void;
-  /** Cmd+T (Ctrl+T off a Mac) in the shown view: the person opens a tab. */
-  onBrowserNewTab?(callback: () => void): () => void;
   /** Open the page in the real Chrome, where a Google sign-in is accepted. */
   openChromeSignin?(): Promise<{ ok: boolean; reason?: string }>;
 }
+
+/** The person's keys in the native view that are the Browser tab's, not the
+ *  page's: Shift+Esc hands the page back, Cmd+T (Ctrl+T off a Mac) opens a tab. */
+export type BrowserKey = 'hand-back' | 'new-tab';
 
 /** CSS pixels in the page's viewport; the shell scales them by the window's zoom. */
 export interface BrowserBounds {
@@ -828,10 +832,9 @@ export interface NativeBrowserHost {
    * not say, where a hold is handed back only by looking away.
    */
   onActive: ((listener: () => void) => () => void) | null;
-  /** Shift+Esc in the native page, which takes the keys itself. */
-  onHandBack: (listener: () => void) => () => void;
-  /** Cmd+T in the native page, as Shift+Esc; never heard on an older shell. */
-  onNewTab: (listener: () => void) => () => void;
+  /** The Browser tab's keys in the native page, which takes the keys itself;
+   *  only `hand-back` on a shell older than `onBrowserKey`. */
+  onKey: (listener: (action: BrowserKey) => void) => () => void;
   /** Null on a shell that cannot open Chrome for a Google sign-in. */
   openChromeSignin: (() => Promise<{ ok: boolean; reason?: string }>) | null;
   /**
@@ -873,8 +876,9 @@ export function nativeBrowserHost(): NativeBrowserHost | null {
     onPage: (listener) => listen('onBrowserPage', listener),
     onTouched: (listener) => listen('onBrowserTouched', listener),
     onActive: has('onBrowserActive') ? (listener) => listen('onBrowserActive', listener) : null,
-    onHandBack: (listener) => listen('onBrowserHandBack', listener),
-    onNewTab: (listener) => listen('onBrowserNewTab', listener),
+    onKey: has('onBrowserKey')
+      ? (listener) => listen('onBrowserKey', listener)
+      : (listener) => listen('onBrowserHandBack', () => listener('hand-back')),
     openChromeSignin: has('openChromeSignin')
       ? async () => (await ask('openChromeSignin')) ?? { ok: false }
       : null,

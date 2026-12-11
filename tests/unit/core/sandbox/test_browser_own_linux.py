@@ -82,29 +82,13 @@ def test_the_shipped_video_wheel_is_one_a_machine_s_python_can_take():
         assert "-cp312-abi3-manylinux_2_28_" in name
 
 
-@pytest.mark.parametrize(
-    ("libc", "version", "runs"),
-    [
-        (("glibc", "2.36"), (3, 12), True),
-        (("glibc", "2.28"), (3, 13), True),
-        # Ubuntu 18.04's: the wheel's libraries would not load.
-        (("glibc", "2.27"), (3, 12), False),
-        # musl reads as no libc at all.
-        (("", ""), (3, 12), False),
-        (("glibc", "2.36"), (3, 11), False),
-    ],
-)
-def test_a_wheel_runs_only_on_a_c_library_and_python_its_tags_allow(monkeypatch, libc, version, runs):
-    monkeypatch.setattr(install, "platform", SimpleNamespace(libc_ver=lambda: libc))
-    monkeypatch.setattr(install, "sys", SimpleNamespace(version_info=version))
-    assert install._wheel_runs("av-19.0.2-cp312-abi3-manylinux_2_28_x86_64.whl") is runs
-
-
 def _python(monkeypatch, tmp_path: Path, *, platform: str = "linux", venv: bool = True) -> Path:
-    """This process's Python as a machine's venv under *tmp_path*; its site-packages."""
+    """This process's Python as a machine's venv under *tmp_path*, on a C
+    library and Python the wheel loads on; its site-packages."""
     prefix = tmp_path / "venv"
     site = prefix / "lib" / "python3.12" / "site-packages"
     site.mkdir(parents=True)
+    monkeypatch.setattr(protocol, "_STATE_ROOT", tmp_path / "runtime")
     monkeypatch.setattr(
         install,
         "sys",
@@ -112,12 +96,12 @@ def _python(monkeypatch, tmp_path: Path, *, platform: str = "linux", venv: bool 
             platform=platform,
             prefix=str(prefix),
             base_prefix=str(tmp_path / "python") if venv else str(prefix),
-            version_info=(3, 12),
         ),
     )
     monkeypatch.setattr(install, "sysconfig", SimpleNamespace(get_paths=lambda: {"purelib": str(site)}))
-    monkeypatch.setattr(install, "platform_name", lambda: "linux-x64")
-    monkeypatch.setattr(install, "platform", SimpleNamespace(libc_ver=lambda: ("glibc", "2.36")))
+    # The converge picks the release by the machine it runs on.
+    monkeypatch.setattr(converge, "platform_name", lambda: "linux-x64")
+    monkeypatch.setattr(converge, "wheel_runs", lambda release: True)
     return site
 
 
@@ -137,7 +121,14 @@ def test_no_video_wheel_on_a_mac_or_into_a_python_that_is_not_the_install_s_own(
     _python(monkeypatch, tmp_path, platform=platform, venv=venv)
     assert install.video_wheel() is None
     # Nothing to fetch, so an install starts nothing for it.
-    assert install._video_current() is True
+    assert install._video_due() is False
+    assert install.get_video() == {"units": {}}
+
+
+def test_a_wheel_this_python_cannot_load_is_not_fetched(monkeypatch, tmp_path):
+    _python(monkeypatch, tmp_path)
+    monkeypatch.setattr(converge, "wheel_runs", lambda release: False)
+    assert install.video_wheel() is None
 
 
 def _toy_wheel(tmp_path: Path) -> dict:
@@ -160,13 +151,11 @@ def test_a_machine_gets_the_video_wheel_on_its_python_s_path_once(monkeypatch, t
     site = _python(monkeypatch, tmp_path)
     toy = units.validate({"schema": 1, "revision": _SHIPPED.revision, "units": [_toy_wheel(tmp_path)]})
     monkeypatch.setattr(units, "load", lambda path=None: toy)
-    # The converge picks the release by the machine it runs on.
-    monkeypatch.setattr(converge, "platform_name", lambda: "linux-x64")
-    assert install._video_current() is False
+    assert install._video_due() is True
 
-    assert install.get_video() == {"done": True, "units": {protocol.VIDEO_UNIT: "installed"}}
-    assert install._video_current() is True
-    assert install.get_video() == {"done": True, "units": {protocol.VIDEO_UNIT: "current"}}
+    assert install.get_video()["units"] == {protocol.VIDEO_UNIT: "installed"}
+    assert install._video_due() is False
+    assert install.get_video()["units"] == {protocol.VIDEO_UNIT: "current"}
     # A Python started now, with that site-packages, imports it.
     found = subprocess.run(
         [sys.executable, "-I", "-c", f"import site; site.addsitedir({str(site)!r}); import toypkg; print(toypkg.VERSION)"],
@@ -176,3 +165,30 @@ def test_a_machine_gets_the_video_wheel_on_its_python_s_path_once(monkeypatch, t
     )
     assert found.stdout.strip() == "19.0.2"
     assert json.loads((tmp_path / "venv" / "langalpha-toolset" / "state.json").read_text())["units"]
+
+
+def test_a_converge_started_holds_the_next_off_for_an_hour(monkeypatch, tmp_path):
+    """A cause that lasts, such as a firewall that blocks the release host,
+    would otherwise download tens of MB again at every acquire; so would a
+    converge that died without a word, and setups while one is under way would
+    each start another."""
+    _python(monkeypatch, tmp_path)
+    unreachable = dict(_PYAV, platforms={"linux-x64": {"url": (tmp_path / "gone.whl").as_uri(), "sha256": "0" * 64}})
+    toy = units.validate({"schema": 1, "revision": _SHIPPED.revision, "units": [unreachable]})
+    monkeypatch.setattr(units, "load", lambda path=None: toy)
+    now = [1_000_000.0]
+    monkeypatch.setattr(install, "time", SimpleNamespace(time=lambda: now[0]))
+
+    started: list[tuple[str, ...]] = []
+    monkeypatch.setattr(install.daemon, "detach", lambda *args, log: started.append(args))
+    install.start_video()
+    install.start_video()
+    assert started == [("install", "video")]
+    # A log it cannot write is no failure of the setup or the bridge.
+    monkeypatch.setattr(install.daemon, "detach", lambda *args, log: (_ for _ in ()).throw(PermissionError(13, "read-only")))
+    now[0] += install._VIDEO_RETRY_S
+    install.start_video()
+    assert install.get_video()["units"] == {protocol.VIDEO_UNIT: "failed:download"}
+    assert install._video_due() is False
+    now[0] += install._VIDEO_RETRY_S
+    assert install._video_due() is True

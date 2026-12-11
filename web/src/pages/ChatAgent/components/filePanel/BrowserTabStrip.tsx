@@ -7,25 +7,29 @@ import type { BrowserNavigation } from '../../utils/api/sandbox';
 import { showAddress } from './browserAddress';
 import { isBlankPage } from './browserPhase';
 import type { BrowserTab } from './browserProtocol';
+import type { BrowserViewSession } from './browserStream';
 import { opensTab, pendingTabs } from './browserTabs';
-import { isNewTabKey, newTabKeyShortcuts, newTabShortcutLabel } from '../viewers/browserInput';
+import { useNewTabKey } from './useNewTabKey';
+import { newTabKeyShortcuts, newTabShortcutLabel } from '../viewers/browserInput';
 
 /**
  * The browser's tabs in a row under its toolbar, with a button at its end that
- * opens a blank one. The panel shows one tab at a time, so a link that opens a
+ * opens a blank one, as Cmd+T anywhere in it does. The panel shows one tab at a time, so a link that opens a
  * tab leaves the one before running out of sight, using the computer's memory;
  * here each stays in view. Opening, switching or closing one takes the page
  * from the agent, as going to an address does, and shows at once, before the
  * computer has done it.
  */
 export function BrowserTabStrip({
+  view,
   tabs,
   pending,
   held,
   onShow,
   onClose,
-  onOpen,
 }: {
+  /** The browser the + and Cmd+T open a tab in. */
+  view: BrowserViewSession;
   tabs: BrowserTab[];
   /** The person's navigations on their way to the computer. */
   pending: BrowserNavigation[];
@@ -33,9 +37,9 @@ export function BrowserTabStrip({
   held: boolean;
   onShow: (tab: string) => void;
   onClose: (tab: string) => void;
-  onOpen: () => void;
 }): React.ReactElement | null {
   const { t } = useTranslation();
+  const { open: onOpen, onKeyDownCapture, onKeyUpCapture } = useNewTabKey(view);
   const strip = useRef<HTMLDivElement>(null);
   const listed = pendingTabs(tabs, pending);
   const open = listed.filter((tab) => !tab.closing).length;
@@ -53,11 +57,6 @@ export function BrowserTabStrip({
   // The arrows move between tabs as a tab list's do, past one closing; only
   // Enter or Space switches, since a switch takes the page from the agent.
   const moveFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (isNewTabKey(event)) {
-      event.preventDefault();
-      if (!event.repeat && !opening) onOpen();
-      return;
-    }
     const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
     const edge = { Home: 'first', End: 'last' }[event.key];
     if (step === undefined && edge === undefined) return;
@@ -84,6 +83,8 @@ export function BrowserTabStrip({
       role="tablist"
       aria-label={t('filePanel:browser.tabsLabel', 'Browser tabs')}
       onKeyDown={moveFocus}
+      onKeyDownCapture={onKeyDownCapture}
+      onKeyUpCapture={onKeyUpCapture}
     >
       {listed.map((tab) => {
         const { closing: going, shown: active } = tab;

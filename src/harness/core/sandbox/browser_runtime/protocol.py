@@ -291,14 +291,28 @@ def _coordinate(value: object) -> bool:
 #: the browser shows, and which it closes, from the panel's tab list, or a
 #: blank one it opens in front.
 NavigateAction = Literal["open", "back", "forward", "reload", "show_tab", "close_tab", "new_tab"]
-NAVIGATE_ACTIONS: tuple[NavigateAction, ...] = get_args(NavigateAction)
-#: The actions that name a tab, by its DevTools target id.
-TAB_ACTIONS: tuple[NavigateAction, ...] = ("show_tab", "close_tab")
+#: Those that move the page in the tab the person sees.
+PageAction = Literal["open", "back", "forward", "reload"]
+#: What each action names: an address, a tab by its DevTools target id, or
+#: nothing. The server and the machine each refuse a navigation that names
+#: anything else.
+NavigateArgument = Literal["address", "tab"]
+NAVIGATE_ARGUMENT: dict[NavigateAction, NavigateArgument | None] = {
+    "open": "address",
+    "back": None,
+    "forward": None,
+    "reload": None,
+    "show_tab": "tab",
+    "close_tab": "tab",
+    "new_tab": None,
+}
 TAB_PATTERN = r"^[A-Za-z0-9]{1,64}$"
 
 
 def valid_tab(tab: object) -> bool:
     return isinstance(tab, str) and re.fullmatch(TAB_PATTERN, tab) is not None
+
+
 #: Why a navigation did nothing: the viewer no longer holds the page, no
 #: browser is open, the address is not a web page's, or the engine failed.
 NavigateRefusal = Literal["not_held", "not_running", "bad_address", "failed"]
@@ -590,7 +604,7 @@ CHANGED_MESSAGE = (
     "Read the page again, then repeat the command if it still makes sense."
 )
 REOPEN_MESSAGE = (
-    "browser: the browser restarted for a tool update and could not open {} again. "
+    "browser: the browser restarted to apply a change on this computer and could not open {} again. "
     "Nothing was done. Open that address with `agent-browser open`, then repeat the command."
 )
 #: Set on a command the runtime runs for a person (opening the browser from the
@@ -602,7 +616,7 @@ PERSON_CLOSED_MESSAGE = (
     "had open are gone and this command runs in a new browser. Open again any page you still need."
 )
 TABS_CLOSED_MESSAGE = (
-    "browser: the browser restarted for a tool update and kept only the tab that was "
+    "browser: the browser restarted to apply a change on this computer and kept only the tab that was "
     "showing. It closed these tabs: {}. Open any you still need with `agent-browser tab new <url>`."
 )
 SIGNINS_RESTARTED_MESSAGE = (

@@ -1,7 +1,5 @@
 import React, { useEffect, useRef, useSyncExternalStore } from 'react';
-import { useTranslation } from 'react-i18next';
 import type { NativeView } from '../filePanel/browserNativeSurface';
-import { openTabFor } from '../filePanel/browserRefusal';
 import type { BrowserViewSession } from '../filePanel/browserStream';
 import { ChromeSigninStrip } from './ChromeSigninStrip';
 
@@ -21,10 +19,8 @@ export function BrowserNativeStage({
   shown: boolean;
   children: React.ReactNode;
 }): React.ReactElement {
-  const { t } = useTranslation();
   const surface = view.native;
   const stage = useRef<HTMLDivElement>(null);
-  useEffect(() => surface.subscribeNewTab(() => void openTabFor(t, view)), [surface, t, view]);
   const still = useSyncExternalStore(surface.subscribeStill, surface.getStill);
   useEffect(() => {
     const element = stage.current;

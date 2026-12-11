@@ -157,7 +157,8 @@ export class NativeSurface implements PageSurface {
   };
 
   /** Hear Cmd+T in the native page, which takes the keys itself, on the watch
-   *  it shows: the Browser tab opens the tab, and says why none opened. */
+   *  it shows: the Browser tab opens the tab (`useNewTabKey`), and says why
+   *  none opened. */
   subscribeNewTab = (listener: () => void): (() => void) => {
     this.newTabListeners.add(listener);
     return () => { this.newTabListeners.delete(listener); };
@@ -183,11 +184,16 @@ export class NativeSurface implements PageSurface {
     const offActive = host.onActive?.(() => {
       if (ours() && this.owner.getSnapshot().control === 'held') this.owner.active();
     });
-    const offHandBack = host.onHandBack(() => {
-      if (ours() && this.owner.getSnapshot().control === 'held') this.owner.releaseControl();
-    });
-    const offNewTab = host.onNewTab(() => {
-      if (ours()) for (const listener of [...this.newTabListeners]) listener();
+    const offKey = host.onKey((action) => {
+      if (!ours()) return;
+      switch (action) {
+        case 'hand-back':
+          if (this.owner.getSnapshot().control === 'held') this.owner.releaseControl();
+          break;
+        case 'new-tab':
+          for (const listener of [...this.newTabListeners]) listener();
+          break;
+      }
     });
     this.off = {
       server,
@@ -195,8 +201,7 @@ export class NativeSurface implements PageSurface {
         offPage();
         offTouched();
         offActive?.();
-        offHandBack();
-        offNewTab();
+        offKey();
       },
     };
     void host.pageNow().then((page) => {

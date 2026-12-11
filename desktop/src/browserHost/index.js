@@ -76,14 +76,15 @@ function createBrowserHost({
   host.on('page', (page) => main()?.webContents.send('shell:browser-page', page))
   view.on('touched', () => main()?.webContents.send('shell:browser-touched'))
   view.on('active', () => main()?.webContents.send('shell:browser-active'))
-  view.on('hand-back', () => main()?.webContents.send('shell:browser-hand-back'))
-  view.on('new-tab', () => {
+  view.on('key', (action) => {
     const win = main()
     if (!win) return
-    // The keys go back to the app's page, whose start page the new tab shows
-    // and whose address field takes them.
+    // The keys go back to the app's page: a new tab's start page takes them in
+    // its address field, and a page handed back is not the person's to type
+    // on, where the shield would otherwise take the keys and a key there would
+    // take the page again.
     win.webContents.focus?.()
-    win.webContents.send('shell:browser-new-tab')
+    win.webContents.send('shell:browser-key', action)
   })
 
   // The gate once it listens: { gate, port, token, heal }, or null when it could
@@ -114,7 +115,6 @@ function createBrowserHost({
   function teardown(run) {
     clearInterval(run.heal)
     run.gate.close()
-    video.stop()
   }
 
   async function start() {
