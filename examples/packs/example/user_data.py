@@ -44,7 +44,7 @@ the `AddReadingItem` tool.
 Items = list[reading_list.ReadingItem]
 
 
-class ReadingListFile(ProfileFile[Items, None, None]):
+class ReadingListFile(ProfileFile[Items, str, None]):
     readme = _README
 
     async def fetch(self, user_id: str, conn: Any = None) -> Items:
@@ -57,15 +57,19 @@ class ReadingListFile(ProfileFile[Items, None, None]):
         payload = stamp_version({"items": [asdict(item) for item in rows]})
         return render_payload(payload)
 
-    async def parse(self, user_id: str, call: CallContext, content: str, served: str | None) -> None:
+    async def parse(self, user_id: str, call: CallContext, content: str, served: str | None) -> str:
+        return content
+
+    async def admit(self, user_id: str, call: CallContext, parsed: str | None) -> None:
+        """Refuse every change: no writer may change the list through the file."""
         raise UserDataValidationError(
-            error_type="constraint_error",
+            error_type="forbidden",
             file=READING_LIST_FILE,
             field_path="",
             hint="the reading list is read-only here; add a page with AddReadingItem",
         )
 
-    def plan(self, call: CallContext, parsed: None, rows: Items) -> Plan[None]:
+    def plan(self, call: CallContext, parsed: str, rows: Items) -> Plan[None]:
         return Plan(None)
 
     async def commit(self, user_id: str, changes: None, conn: Any) -> None:

@@ -6,6 +6,8 @@ and turns a save of its file into a create, update or delete.
 
 from __future__ import annotations
 
+from typing import Any
+
 from src.server.agent_files.db_json_folder import DbJsonFolderRoute
 from src.server.agent_files.db_json_route import README_FILE
 from harness.core.paths import SandboxLayout
@@ -52,8 +54,14 @@ where they go stale.
   its value; `null` clears `description` or `llm_model`. Each file is checked
   on its own, so a change to one never conflicts with another.
 - **Pause / resume:** set `status` to `"paused"` or `"active"`.
-- **Delete:** set `status` to `"deleted"`, or `rm` the file from code. Its run
-  history goes with it and cannot be restored.
+- **Delete:** `la automations delete <automation_id>`, which waits for the
+  user's OK in the app. Its run history goes with it and cannot be restored.
+  A save or an `rm` that would delete one is refused.
+- **Another computer:** a create, change or resume whose runs would go to a
+  workspace on another computer than this one waits for the user's OK in the
+  app, so a save of it is refused. Use `la automations create`, `edit` or
+  `resume`, which ask them. One `la` created was saved from no conversation:
+  for its runs to report, name a thread they can reach in `instruction`.
 - **Rename:** `mv` a file to another name in this folder changes only the
   file name; the automation and its history stay.
 - Copying a file creates a second automation that runs too, so never copy one
@@ -132,7 +140,7 @@ A new one needs only what has no default, e.g. `aapl-below-200.json`:
 |-------|--------------------|-------|
 | name           | yes | What the user sees; up to 255 characters. |
 | description    | no  | Free text. |
-| status         | no  | `active` (default) or `paused`. The server also sets `executing` (a price alert firing now), `completed` (a one-time or one-shot run finished) and `disabled` (switched off, see `state.disable_reason`); set `active` to resume a disabled one. A `completed` one won't run on its own again: write a new file for another run. `deleted` deletes it. |
+| status         | no  | `active` (default) or `paused`. The server also sets `executing` (a price alert firing now), `completed` (a one-time or one-shot run finished) and `disabled` (switched off, see `state.disable_reason`); set `active` to resume a disabled one. A `completed` one won't run on its own again: write a new file for another run. |
 | trigger_type   | no  | `cron`, `once` or `price`; inferred from the schedule field you give. Fixed once created: to change it, create a new automation and delete the old one. |
 | cron_expression| cron | 5-field cron on the automation's clock: `0 9 * * 1-5` weekdays 9:00, `0 */4 * * *` every 4 hours, `30 8 1 * *` the 1st at 8:30. No seconds field; a step can't span fields (no "every 90 minutes"). |
 | next_run_at    | once | A future ISO time with a time of day, e.g. `2026-10-01T09:00:00`. Without an offset it is read in `timezone`. |
@@ -217,6 +225,14 @@ class AutomationsBackend(DbJsonFolderRoute):
     @classmethod
     def file_named(cls, name: str) -> file.AutomationFile | None:
         return file.AutomationFile(name) if file.is_file_name(name) else None
+
+    async def _admit_delete_locked(self, target: file.AutomationFile, rows: dict[str, Any] | None) -> None:
+        await target.admit(self._user_id, self._call, None, rows)
+
+    async def _admit_locked(
+        self, target: file.AutomationFile, parsed: file.Document, rows: dict[str, Any] | None, changes: file.FilePlan, judged: Any
+    ) -> None:
+        await target.admit(self._user_id, self._call, parsed, rows, changes, judged)
 
     @classmethod
     async def names(cls, user_id: str) -> list[str]:

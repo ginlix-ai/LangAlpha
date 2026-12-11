@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -19,12 +19,15 @@ from langgraph.store.memory import InMemoryStore
 
 from harness.agent.tools.command_handoff import take_job_outbox
 from harness.core.sandbox.jobs.protocol import Outbox
+from harness.core.sandbox.livefs_mount import CallContext
 from src.packs.example import reading_list
 from src.packs.example.routes import router
 from src.packs.example.tool import make_add_reading_item
-from src.packs.example.user_data import READING_LIST_FILE
+from src.packs.example.user_data import READING_LIST_FILE, ReadingListFile
 from src.server import runtime
+from src.server.agent_files import db_json_route
 from src.server.agent_files.db_json_route import UserDataValidationError
+from src.server.agent_files.user_data import UserDataBackend
 from src.server.ports.thread_lifecycle_feed import EVENT_VERSION
 from src.server.services import pack_feed
 from src.server.services.commands import outbox as command_outbox
@@ -35,6 +38,8 @@ from tests.unit.packs.test_agent_parts import DEFAULT_TOOLS, _build
 
 USER = "test-user-123"
 GONE, THEIRS = "1" * 32, "2" * 32
+PROFILE = "/home/workspace/.agents/user/profile/"
+READ_ONLY = "the reading list is read-only here; add a page with AddReadingItem"
 
 
 @pytest.fixture
@@ -72,6 +77,12 @@ async def _put(store: InMemoryStore, key: str, added_at: str) -> None:
         key,
         {"url": f"https://example.com/{key}", "title": key, "added_at": added_at},
     )
+
+
+def _profile() -> UserDataBackend:
+    sandbox = MagicMock()
+    sandbox.normalize_path.side_effect = lambda p: p
+    return UserDataBackend(user_id=USER, call=CallContext(), sandbox_backend=sandbox, root_prefix=PROFILE)
 
 
 def _client() -> AsyncClient:
@@ -237,8 +248,62 @@ async def test_the_profile_file_shows_the_list_and_refuses_a_write(store):
     content, _ = file.render(await file.fetch(USER))
 
     assert '"url": "https://example.com/kept"' in content
-    with pytest.raises(UserDataValidationError, match="read-only"):
-        await file.parse(USER, None, content, None)
+    # The content is fine as content; the writer may not change the list.
+    assert await file.parse(USER, None, content, None) == content
+    with pytest.raises(UserDataValidationError) as refused:
+        await file.admit(USER, None, content)
+    assert refused.value.error_type == "forbidden"
+    assert refused.value.hint == READ_ONLY
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_a_changed_write_of_the_list_is_refused_before_the_save_locks_anything(store):
+    await _put(store, "kept", "2026-01-01T00:00:00+00:00")
+    profile = _profile()
+    path = f"{PROFILE}{READING_LIST_FILE}"
+    content = await profile.aread_range(path)
+    _, version = await profile.aread_versioned(path)
+    changed = content.replace('"title": "kept"', '"title": "renamed"')
+
+    with (
+        patch.object(UserDataBackend, "_transaction") as opened,
+        patch.object(db_json_route, "lock_for_namespace") as locked,
+    ):
+        with pytest.raises(UserDataValidationError) as written:
+            await profile.awrite_text(path, changed)
+        with pytest.raises(UserDataValidationError) as saved:
+            await profile.awrite_versioned(path, changed, version)
+        edited = await profile.aedit_text(path, '"title": "kept"', '"title": "renamed"')
+
+    said = f"forbidden:{READING_LIST_FILE}: {READ_ONLY}"
+    for refused in (written.value, saved.value):
+        assert refused.error_type == "forbidden"
+        assert refused.hint == READ_ONLY
+        assert str(refused) == said
+    assert edited == {"success": False, "error": said}
+    locked.assert_not_called()
+    opened.assert_not_called()
+    assert await profile.aread_text(path) == content
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_list_written_back_as_it_was_read_is_accepted_unchanged(store):
+    await _put(store, "kept", "2026-01-01T00:00:00+00:00")
+    profile = _profile()
+    path = f"{PROFILE}{READING_LIST_FILE}"
+    content = await profile.aread_range(path)
+
+    with (
+        patch.object(ReadingListFile, "admit", new_callable=AsyncMock) as admit,
+        patch.object(UserDataBackend, "_transaction") as opened,
+    ):
+        assert await profile.awrite_text(path, content) is True
+
+    admit.assert_not_awaited()
+    opened.assert_not_called()
+    assert await profile.aread_text(path) == content
 
 
 def test_beside_finance_the_samples_tool_follows_finances(deploy):

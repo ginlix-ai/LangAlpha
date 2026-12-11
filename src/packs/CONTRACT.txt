@@ -108,6 +108,7 @@ harness.agent.parts.BEFORE_PLAN: constant str = 'before_plan'
 harness.agent.parts.CallContext: dataclass frozen
 harness.agent.parts.CallContext.agent: field #5 str | None = None
 harness.agent.parts.CallContext.can_run_la: property bool
+harness.agent.parts.CallContext.computer_id: field #8 str | None = None
 harness.agent.parts.CallContext.for_call: method def (self, config: Mapping[str, Any] | None) -> CallContext
 harness.agent.parts.CallContext.no_bash: field #6 tuple[str, ...] = ()
 harness.agent.parts.CallContext.platform: field #7 str | None = None
@@ -456,6 +457,7 @@ src.server.pack_api.runtime.llm_service: def () -> LLMService | None
 src.server.pack_api.runtime.long_term_store: def () -> Any | None
 src.server.pack_api.user_data: module
 src.server.pack_api.user_data.DbJsonFile: class
+src.server.pack_api.user_data.DbJsonFile.admit: method async def (self, user_id: str, call: CallContext, parsed: P | None) -> Any
 src.server.pack_api.user_data.DbJsonFile.commit: method async def (self, user_id: str, changes: C, conn: Any) -> str | None
 src.server.pack_api.user_data.DbJsonFile.committed: method async def (self, user_id: str, changes: C) -> None
 src.server.pack_api.user_data.DbJsonFile.fetch: method async def (self, user_id: str, conn: Any = None) -> R
@@ -472,6 +474,7 @@ src.server.pack_api.user_data.Plan: dataclass
 src.server.pack_api.user_data.Plan.changes: required field #1 C
 src.server.pack_api.user_data.Plan.deletes: field #2 list[str] = ...
 src.server.pack_api.user_data.ProfileFile: class
+src.server.pack_api.user_data.ProfileFile.admit: method async def (self, user_id: str, call: CallContext, parsed: P | None) -> Any
 src.server.pack_api.user_data.ProfileFile.commit: method async def (self, user_id: str, changes: C, conn: Any) -> str | None
 src.server.pack_api.user_data.ProfileFile.committed: method async def (self, user_id: str, changes: C) -> None
 src.server.pack_api.user_data.ProfileFile.fetch: method async def (self, user_id: str, conn: Any = None) -> R

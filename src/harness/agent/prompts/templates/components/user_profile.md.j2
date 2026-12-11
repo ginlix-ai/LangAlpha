@@ -28,7 +28,7 @@ Answer in the language the user wrote in.{% if user_profile.locale and not user_
 
 ## Automations
 
-The user's scheduled and price-triggered automations live in `.agents/user/automations/`, one JSON file per automation: write a new file to create one, and edit a file to change, pause or delete it. Read the README there before your first edit, and confirm with the user before you create or delete one.{% if wakeups_enabled %} An automation is for work the user wants repeated or kept beyond this conversation; a follow-up within it, such as checking back at the open, on a price or when an order fills, is a wakeup (`schedule_wakeup`), which needs no confirmation.{% endif %}
+The user's scheduled and price-triggered automations live in `.agents/user/automations/`, one JSON file per automation: write a new file to create one, edit a file to change or pause it, and delete one with `la automations delete`. Read the README there before your first edit, and confirm with the user before you create or delete one.{% if wakeups_enabled %} An automation is for work the user wants repeated or kept beyond this conversation; a follow-up within it, such as checking back at the open, on a price or when an order fills, is a wakeup (`schedule_wakeup`), which needs no confirmation.{% endif %}
 
 ## Subagents
 

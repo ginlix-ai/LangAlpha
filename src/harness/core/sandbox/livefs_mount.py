@@ -71,6 +71,10 @@ class CallContext:
     #: as ``slack``), read per call as ``run_id`` is: a command that acts in
     #: the turn's chat reads it here.
     platform: str | None = None
+    #: The computer whose mount token sent a save, set by the server from the
+    #: token, never from what a command filed. None for the file tools in
+    #: process, whose computer is the one ``workspace_id`` runs on.
+    computer_id: str | None = None
 
     def for_call(self, config: Mapping[str, Any] | None) -> CallContext:
         """This context as one tool call runs it, with the run, the agent

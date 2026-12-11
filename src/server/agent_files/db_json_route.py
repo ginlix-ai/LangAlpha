@@ -76,6 +76,8 @@ ErrorType = Literal[
     "exists",
     # A save over a version of a file deleted since.
     "deleted",
+    # A change this writer may not make here, whatever the content.
+    "forbidden",
 ]
 
 
@@ -258,6 +260,13 @@ class DbJsonFile[R, P, C]:
         saw the live file. Raises ``UserDataValidationError`` on content it
         refuses."""
         raise NotImplementedError
+
+    async def admit(self, user_id: str, call: CallContext, parsed: P | None) -> Any:
+        """Refuse, before the save locks anything, a change ``call``'s writer
+        may not make at all; ``parsed`` is None for a delete. Raises
+        ``UserDataValidationError`` (``forbidden``). Returns what it judged,
+        which the save hands its check under the lock
+        (``DbJsonRoute._admit_locked``), or None."""
 
     def plan(self, call: CallContext, parsed: P, rows: R) -> Plan[C]:
         """What writing ``parsed`` over ``rows`` changes. Raises
@@ -612,6 +621,14 @@ class DbJsonRoute:
             f"Read({path}) again and reapply your change.",
         )
 
+    async def _admit_locked(self, target: DbJsonFile[Any, Any, Any], parsed: Any, rows: Any, changes: Any, judged: Any) -> None:
+        """Refuse the save of ``parsed`` over ``rows`` as read under the
+        save's lock, planned as ``changes``: the check that decides, since
+        the rows ``admit`` read before the lock may have changed since.
+        ``judged`` is what ``admit`` returned. Raises
+        ``UserDataValidationError`` (``forbidden``). A route whose files hold
+        changes back overrides it."""
+
     async def _save(
         self,
         filename: str,
@@ -639,6 +656,7 @@ class DbJsonRoute:
         user_id = self._user_id
         with self._refusals(filename):
             parsed = await file.parse(user_id, self._call, content, served)
+            judged = await file.admit(user_id, self._call, parsed)
         async with lock_for_namespace(self._namespace()):
             with self._refusals(filename):
                 # One transaction, which anything raised inside rolls back:
@@ -655,6 +673,7 @@ class DbJsonRoute:
                     plan = file.plan(self._call, parsed, rows)
                     if plan.deletes and not may_delete:
                         raise self._unseen_deletes(filename, plan.deletes)
+                    await self._admit_locked(file, parsed, rows, plan.changes, judged)
                     held = await file.hold(user_id, plan.changes, rows, conn)
                     if held is not None and held != version:
                         raise self._stale(filename, gone=not held)

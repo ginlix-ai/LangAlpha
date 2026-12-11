@@ -10,10 +10,11 @@ the folders.
 
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from src.server.agent_files.db_json_route import (
     README_FILE,
+    DbJsonFile,
     DbJsonRoute,
     Stored,
     UserDataValidationError,
@@ -96,6 +97,12 @@ class DbJsonFolderRoute(DbJsonRoute):
             return True
         return super().is_writable(file_path)
 
+    async def _admit_delete_locked(self, target: DbJsonFile[Any, Any, Any], rows: Any) -> None:
+        """Refuse the delete of ``rows``, as read under the save's lock, where
+        the file's own check (``admit``) read none before it. Raises
+        ``UserDataValidationError`` (``forbidden``). A folder whose files hold
+        deletes back overrides it."""
+
     async def adelete_versioned(self, file_path: str, version: str | None = None) -> Stored | None:
         """Delete the file through the mount, only at ``version`` when given:
         the report, or None where no file is. Raises ``ReadOnlyStoreError``
@@ -109,6 +116,8 @@ class DbJsonFolderRoute(DbJsonRoute):
             raise ReadOnlyStoreError(f"{file_path} is kept by the server; it can't be deleted.")
         file = self.file_named(filename)
         user_id = self._user_id
+        with self._refusals(filename):
+            await file.admit(user_id, self._call, None)
         async with lock_for_namespace(self._namespace()):
             with self._refusals(filename):
                 async with self._transaction() as conn:
@@ -117,6 +126,7 @@ class DbJsonFolderRoute(DbJsonRoute):
                     rendered = file.render(rows)
                     if rendered is None:
                         return None
+                    await self._admit_delete_locked(file, rows)
                     if version is not None and rendered[1] != version:
                         raise self._stale(filename, gone=False)
                     plan = file.plan_delete(rows)
