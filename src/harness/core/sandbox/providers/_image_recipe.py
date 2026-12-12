@@ -31,6 +31,7 @@ from harness.core.sandbox._defaults import (
 )
 from harness.core.sandbox import toolset_table
 from harness.core.sandbox._shared import TOOLSET_SOURCE_DIR, package_files
+from harness.core.sandbox.providers._ssh_bootstrap import _UV_SHA256, UV_VERSION
 
 if TYPE_CHECKING:
     from harness.config.core import CoreConfig
@@ -248,6 +249,71 @@ def config_hash(config: Mapping[str, Any]) -> str:
     return hashlib.sha256(config_str.encode()).hexdigest()[:8]
 
 
+# Each Debian architecture the image is built for, by its name in release file
+# names: Node's, and the Rust target's (uv, polymarket-cli).
+_NODE_ARCH = {"amd64": "x64", "arm64": "arm64"}
+_RUST_ARCH = {"amd64": "x86_64", "arm64": "aarch64"}
+
+# sha256 of each release file the image downloads, by Debian architecture, from
+# the checksums each project publishes with the release (Node's SHASUMS256.txt,
+# gh's gh_<version>_checksums.txt, polymarket-cli's checksums.txt). A download
+# that does not match fails the build, so a version bump changes its sums with
+# it. uv's come from _ssh_bootstrap, which pins the same release. Dockerfile.sandbox
+# holds the same values.
+# For SANDBOX_NODE_VERSION: change these with it.
+_NODE_SHA256 = {
+    "amd64": "cc2f601cee82d9a5a233302fe307abc600727035fd7d2c3a3571755989e95008",
+    "arm64": "fef00bb4d36e1c50104a9775a10359beee98f162b4104dd12472c75065c6a143",
+}
+_GH_VERSION = "2.87.3"
+_GH_SHA256 = {
+    "amd64": "c6e5537631fca45f277ef405ce8751d139b491e9402cc20891a003525a8773b2",
+    "arm64": "5f5d89563bf26751e2173b37e594065504e85b6b781c1f1832d24bf2c2b4554f",
+}
+_POLYMARKET_VERSION = "0.1.4"
+_POLYMARKET_SHA256 = {
+    "amd64": "b9f70ad1e3553de8a6546025ea1c7d14d69d51949c7609cac4cf8d9c686baa72",
+    "arm64": "4c94f152404483cdfe6fa3fed60b633a36f2fc813f3ee78091e6046423144292",
+}
+# Docker's apt signing key (fingerprint 9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C
+# 0EBF CD88). Everything installed from its apt repo is trusted through it.
+_DOCKER_GPG_SHA256 = "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570"
+
+
+def _arch_case(values: Mapping[str, Mapping[str, str]]) -> str:
+    """A POSIX ``case`` setting each variable for the machine's architecture.
+
+    Any other architecture fails the command.
+    """
+    arms = " ".join(
+        f"{arch}) "
+        + " ".join(f"{name}={value}" for name, value in names.items())
+        + ";;"
+        for arch, names in values.items()
+    )
+    return (
+        f'case "$(dpkg --print-architecture)" in {arms}'
+        ' *) echo "unsupported architecture: $(dpkg --print-architecture)" >&2;'
+        " exit 1;; esac"
+    )
+
+
+def _sha256_check(path: str, sha256: str = "${SHA256}") -> str:
+    """Fails the command unless ``path`` hashes to ``sha256``."""
+    return f'echo "{sha256}  {path}" | sha256sum -c -'
+
+
+def _verified_download(
+    values: Mapping[str, Mapping[str, str]], url: str, path: str
+) -> str:
+    """Sets ``values`` for the machine's architecture, fetches ``url`` to
+    ``path``, and fails unless it hashes to that architecture's ``SHA256``."""
+    return (
+        _arch_case(values)
+        + f" && curl -fsSL {url} -o {path} && {_sha256_check(path)}"
+    )
+
+
 def image_recipe(
     *,
     working_dir: str,
@@ -298,18 +364,37 @@ def image_recipe(
                 " libreoffice-draw"
                 " fonts-noto-cjk fonts-dejavu-core fonts-opensymbol"
                 " && apt-get clean && rm -rf /var/lib/apt/lists/*",
-                "curl -LsSf https://astral.sh/uv/install.sh | sh",
-                # Relocate BOTH uv and uvx — the MCP command allowlist permits
-                # `uvx`, so it must be on PATH too (mirrors Dockerfile.sandbox).
-                "mv /root/.local/bin/uv /root/.local/bin/uvx /usr/local/bin/",
+                # uv, the release's static musl build. Install BOTH uv and uvx:
+                # the MCP command allowlist permits `uvx`, so it must be on PATH
+                # too (mirrors Dockerfile.sandbox).
+                _verified_download(
+                    {
+                        arch: {
+                            "RUST_ARCH": rust,
+                            "SHA256": _UV_SHA256[f"{rust}-unknown-linux-musl"],
+                        }
+                        for arch, rust in _RUST_ARCH.items()
+                    },
+                    "https://github.com/astral-sh/uv/releases/download/"
+                    f"{UV_VERSION}/uv-${{RUST_ARCH}}-unknown-linux-musl.tar.gz",
+                    "/tmp/uv.tar.gz",
+                )
+                + " && tar -xzf /tmp/uv.tar.gz -C /tmp"
+                " && mv /tmp/uv-${RUST_ARCH}-unknown-linux-musl/uv"
+                " /tmp/uv-${RUST_ARCH}-unknown-linux-musl/uvx /usr/local/bin/"
+                " && rm -rf /tmp/uv.tar.gz /tmp/uv-${RUST_ARCH}-unknown-linux-musl",
                 # Node.js: pinned direct binary (matches Dockerfile.sandbox;
                 # avoids apt-mirror flakiness and unpinned-version drift).
-                'NODE_ARCH=$([ "$(dpkg --print-architecture)" = "arm64" ]'
-                " && echo arm64 || echo x64)"
-                f" && curl -fsSL https://nodejs.org/dist/v{SANDBOX_NODE_VERSION}/"
-                f"node-v{SANDBOX_NODE_VERSION}-linux-${{NODE_ARCH}}.tar.xz"
-                " -o /tmp/node.tar.xz"
-                " && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1"
+                _verified_download(
+                    {
+                        arch: {"NODE_ARCH": _NODE_ARCH[arch], "SHA256": sha256}
+                        for arch, sha256 in _NODE_SHA256.items()
+                    },
+                    f"https://nodejs.org/dist/v{SANDBOX_NODE_VERSION}/"
+                    f"node-v{SANDBOX_NODE_VERSION}-linux-${{NODE_ARCH}}.tar.xz",
+                    "/tmp/node.tar.xz",
+                )
+                + " && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1"
                 " && rm /tmp/node.tar.xz",
                 *[f"npm install -g {shlex.quote(pkg)}" for pkg in pkgs],
                 # Same pins as Dockerfile.sandbox: the pptx skill and its checks
@@ -318,18 +403,30 @@ def image_recipe(
                 "npm install -g docx pptxgenjs@4.0.1"
                 f" playwright@{SANDBOX_PLAYWRIGHT_VERSION}"
                 " && npm cache clean --force",
-                "GH_ARCH=$(dpkg --print-architecture)"
-                " && curl -fsSL https://github.com/cli/cli/releases/download/"
-                "v2.87.3/gh_2.87.3_linux_${GH_ARCH}.tar.gz -o /tmp/gh.tar.gz"
-                " && tar -xzf /tmp/gh.tar.gz -C /tmp"
-                " && mv /tmp/gh_2.87.3_linux_${GH_ARCH}/bin/gh /usr/local/bin/gh"
-                " && rm -rf /tmp/gh.tar.gz /tmp/gh_2.87.3_linux_${GH_ARCH}",
-                "POLY_ARCH=$(uname -m)"
-                " && curl -fsSL https://github.com/Polymarket/polymarket-cli/"
-                "releases/download/v0.1.4/"
-                "polymarket-v0.1.4-${POLY_ARCH}-unknown-linux-gnu.tar.gz"
-                " -o /tmp/polymarket.tar.gz"
-                " && tar -xzf /tmp/polymarket.tar.gz -C /tmp"
+                _verified_download(
+                    {
+                        arch: {"GH_ARCH": arch, "SHA256": sha256}
+                        for arch, sha256 in _GH_SHA256.items()
+                    },
+                    "https://github.com/cli/cli/releases/download/"
+                    f"v{_GH_VERSION}/gh_{_GH_VERSION}_linux_${{GH_ARCH}}.tar.gz",
+                    "/tmp/gh.tar.gz",
+                )
+                + " && tar -xzf /tmp/gh.tar.gz -C /tmp"
+                f" && mv /tmp/gh_{_GH_VERSION}_linux_${{GH_ARCH}}/bin/gh"
+                " /usr/local/bin/gh"
+                f" && rm -rf /tmp/gh.tar.gz /tmp/gh_{_GH_VERSION}_linux_${{GH_ARCH}}",
+                _verified_download(
+                    {
+                        arch: {"POLY_ARCH": _RUST_ARCH[arch], "SHA256": sha256}
+                        for arch, sha256 in _POLYMARKET_SHA256.items()
+                    },
+                    "https://github.com/Polymarket/polymarket-cli/"
+                    f"releases/download/v{_POLYMARKET_VERSION}/"
+                    f"polymarket-v{_POLYMARKET_VERSION}-${{POLY_ARCH}}-unknown-linux-gnu.tar.gz",
+                    "/tmp/polymarket.tar.gz",
+                )
+                + " && tar -xzf /tmp/polymarket.tar.gz -C /tmp"
                 " && mv /tmp/polymarket /usr/local/bin/polymarket"
                 " && rm -rf /tmp/polymarket.tar.gz",
                 # --with-deps runs its own apt-get update, so the emptied lists
@@ -342,6 +439,7 @@ def image_recipe(
                 "install -m 0755 -d /etc/apt/keyrings"
                 " && curl -fsSL https://download.docker.com/linux/ubuntu/gpg"
                 " -o /etc/apt/keyrings/docker.asc"
+                f" && {_sha256_check('/etc/apt/keyrings/docker.asc', _DOCKER_GPG_SHA256)}"
                 " && chmod a+r /etc/apt/keyrings/docker.asc",
                 'echo "deb [arch=$(dpkg --print-architecture)'
                 " signed-by=/etc/apt/keyrings/docker.asc]"

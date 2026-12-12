@@ -867,9 +867,12 @@ async def test_a_further_stop_does_not_cut_off_the_time_limit_terminal() -> None
         _script("return await agent('park');"), behaviors=[Hang(started)]
     )
     finalize = driver._finalize
+    finalizing = asyncio.Event()
+    release = asyncio.Event()
 
     async def slow_finalize(*args, **kwargs):
-        await asyncio.sleep(0.1)
+        finalizing.set()
+        await release.wait()
         await finalize(*args, **kwargs)
 
     driver._finalize = slow_finalize
@@ -877,13 +880,16 @@ async def test_a_further_stop_does_not_cut_off_the_time_limit_terminal() -> None
     await asyncio.wait_for(started.wait(), timeout=5)
 
     run_task.cancel(TIME_LIMIT_CANCEL)
-    await asyncio.sleep(0.05)
+    # The further stop lands while the time limit's terminal is being written.
+    await asyncio.wait_for(finalizing.wait(), timeout=5)
     run_task.cancel(TIME_LIMIT_CANCEL)
     with pytest.raises((asyncio.CancelledError, WorkflowRunError)):
         await run_task
     # The terminal bookkeeping still checkpoints, so it is still a writer.
-    assert driver.spec.run_task.live_writers
-    await asyncio.sleep(0.2)
+    writers = driver.spec.run_task.live_writers
+    assert writers
+    release.set()
+    await asyncio.wait_for(asyncio.wait(writers), timeout=5)
     assert not driver.spec.run_task.live_writers
 
     terminal = registry.events[-1]

@@ -197,7 +197,7 @@ edition's output directory and refuses a parent holding several.
 | `src/ports.js`, `src/poll.js` | loopback ports and waits on a monotonic clock, shared by the bundled stack and the browser host (outside `src/stack/`, which the hosted edition does not ship) |
 | `src/remoteControl.js` | remote control of this Mac: the helper's login item, its folder, and the confirmation before a pairing (below) |
 | `src/remoteControlState.js` | what remote control reads off the Mac: whether it can run here, the status the app is shown, the menu line. **Pure**, like `policy` |
-| `src/sender.js` | the window an IPC call came from, for the channels that answer only some pages; `appSenderWindow` for the ones that answer only the app's own main frame, `gatedIpc` to register a channel behind such a check |
+| `src/sender.js` | the window an IPC call came from, for the channels that answer only some pages; `appSenderWindow` for the ones that answer only the app's own main frame, `oursSenderWindow` for the ones the console's main frame may use too (the connector OAuth trio), `gatedIpc` to register a channel behind such a check |
 | `src/platformTraits.js` | every platform fact the menu bar, notification, login-item and closing code acts on, as one object (below). **Pure** |
 | `src/glance.js` | the menu bar feature's root: composes the menu bar window, its icon, notifications and attention, and answers the menu bar page's IPC |
 | `src/menubar.js` | the menu bar window: the panel on macOS and Windows, the Market Glance window on Linux, and its navigation policy |
@@ -910,6 +910,13 @@ build. **Supplying a feed is what makes electron-builder emit an update manifest
 at all.** Without it there is no manifest, and a build with no manifest installs
 perfectly and then never updates, which is why the build script fails hard when a
 feed was set but no manifest came out.
+
+**The feed is https** (`scripts/feed-url.mjs`, checked by both `build.mjs` and
+`write-build-config.mjs`), or `file://` or `http://` on loopback to rehearse an
+update. On Windows and Linux it is all an update is held to: electron-updater
+checks an installer's signature only against a publisher the build names, which an
+unsigned build does not, and an AppImage's not at all, so the manifest's sha512 is
+the whole check and the manifest comes from the feed.
 
 **The manifest is named for the update channel, which electron-builder reads off the
 version's prerelease tag** (`appInfo.channel`): `0.2.0` writes `latest-mac.yml`,

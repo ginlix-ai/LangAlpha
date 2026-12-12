@@ -8,7 +8,7 @@ import { print, printable, table } from "../output.js";
 import type { Parsed } from "../grammar.js";
 import { command, type Command, type Ctx, type Row } from "./command.js";
 import { base, by, destination, driveCommand, reword, type Entry, findSpace, type Memo, NOTE, noteOf, roomLeft, sh, SPACE, type Space, spaceFlag, spaceFlagFor, spacesOf, stat, TO_SPACE, type Version, versionNote, when } from "./driveApi.js";
-import { bytesOf, getFile, maxUpload, putFile, refusalText } from "./driveTransfer.js";
+import { bytesOf, getFile, localName, maxUpload, putFile, refusalText } from "./driveTransfer.js";
 
 interface TrashItem {
   trash_id: string;
@@ -156,7 +156,7 @@ export const drive: Command[] = [
     flags: {
       output: { type: "string", short: "o", value: "FILE", help: "where to write it (default: the file's name, in this directory)" },
       rev: REV,
-      force: { type: "bool", help: "overwrite the local file if it exists" },
+      force: { type: "bool", help: "overwrite the local file if it exists (a link there is replaced, not followed)" },
       space: SPACE,
     },
     async run(ctx) {
@@ -168,7 +168,7 @@ export const drive: Command[] = [
         base: base(ctx),
         path,
         rev: ctx.args.int("rev"),
-        out: ctx.args.str("output") ?? basename(entry.path),
+        out: ctx.args.str("output") ?? localName(basename(entry.path)),
         force: ctx.args.has("force"),
         quiet: ctx.json,
       });

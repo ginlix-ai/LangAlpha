@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import deque
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -329,12 +330,37 @@ async def test_a_window_of_many_short_reads_costs_each_read_alike(cache, monkeyp
     # A writer that flushes each line alone hands the reader a chunk a line,
     # thousands inside the budget's window. The budget's bookkeeping must
     # cost each read alike, however many the window already holds, not a
-    # pass over all of them: 30,000 reads go in well under the time a
-    # rescan of the window on each would take (tens of seconds).
+    # pass over all of them. Counted in the samples the window looks at,
+    # never in seconds: 10,000 reads, all inside one window, look at about
+    # one sample each, where a rescan on each would look at fifty million.
+    reads = 10_000
     clock = SimpleNamespace(now=1000.0)
     monkeypatch.setattr(f, "time", SimpleNamespace(
         monotonic=lambda: clock.now, thread_time=lambda: 0.0, time=time.time
     ))
+    looked = [0]
+
+    class _Samples(deque):
+        """The window's samples, counting each one read."""
+
+        def __getitem__(self, i):
+            looked[0] += 1
+            return super().__getitem__(i)
+
+        def __iter__(self):
+            for sample in super().__iter__():
+                looked[0] += 1
+                yield sample
+
+    monkeypatch.setattr(f, "deque", _Samples)
+    charges = [0]
+    real_charge = f._Window.charge
+
+    def charge(self, *args):
+        charges[0] += 1
+        return real_charge(self, *args)
+
+    monkeypatch.setattr(f._Window, "charge", charge)
     address = _address("bg-many")
     [path] = _paths(address)
     head = f"{NONCE} S 0 0\n{NONCE} B\n==> {path} <==\n".encode()
@@ -344,14 +370,16 @@ async def test_a_window_of_many_short_reads_costs_each_read_alike(cache, monkeyp
         count[0] += 1
         clock.now += 1e-5
         # Lines the parser drops, so the publisher does no work.
-        return b"" if count[0] > 30_000 else b"{x\n"
+        return b"" if count[0] > reads else b"{x\n"
 
     stream = SimpleNamespace(stdout=_Output(head, body))
-    began = time.monotonic()
+    # A bound on a hang only: what the test proves is the count below.
     await asyncio.wait_for(
-        _follower(address)._read(stream, progress.TailSplit(NONCE, [path]), [address]), 60
+        _follower(address)._read(stream, progress.TailSplit(NONCE, [path]), [address]), 120
     )
-    assert time.monotonic() - began < 5
+    assert reads * 1e-5 < f.STREAM_WINDOW_S
+    assert charges[0] >= reads
+    assert looked[0] <= 2 * charges[0]
 
 
 async def test_what_leaves_the_window_no_longer_counts():

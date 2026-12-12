@@ -179,6 +179,15 @@ def _manager(start):
     return manager
 
 
+async def _start_ended():
+    """Waits for the tracked start of c-1 to end, which lets the lock go."""
+    from src.server.services import background_starts
+
+    task = background_starts._start_tasks.get("computer:c-1")
+    if task is not None:
+        await asyncio.wait_for(task, 5)
+
+
 @asynccontextmanager
 async def _one_start(manager, lock):
     rows = _rows(("c-1", "stopped", db.START))
@@ -209,7 +218,7 @@ async def test_a_machine_whose_tunnel_is_back_is_started_under_its_guard():
     manager = _manager(start)
     async with _one_start(manager, lock):
         assert await status.reconcile_once() == 1
-        await asyncio.sleep(0.01)
+        await _start_ended()
 
     [(held, guard)] = seen
     assert held
@@ -236,7 +245,7 @@ async def test_the_lock_is_held_until_the_claim_however_long_it_takes():
             assert await status.reconcile_once() == 1
         assert lock.held
         claim.set()
-        await asyncio.sleep(0.01)
+        await _start_ended()
 
     assert held_at_claim == [True]
     assert not lock.held

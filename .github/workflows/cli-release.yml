@@ -28,7 +28,9 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       dist_tag: ${{ steps.version.outputs.dist_tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Tag names the package's version
         id: version
         run: |
@@ -41,7 +43,7 @@ jobs:
           case "$VERSION" in *-*) TAG=next ;; *) TAG=latest ;; esac
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "dist_tag=$TAG" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
@@ -81,34 +83,51 @@ jobs:
           LANGALPHA_CLI_DEFAULT_SERVER: ${{ vars.LANGALPHA_CLI_DEFAULT_SERVER }}
       # The bytes that were checked are the bytes published: the publish job
       # installs and builds nothing.
+      # SHA256SUMS travels with the tarball, and the publish job checks it.
       - run: |
           mkdir -p "$RUNNER_TEMP/package"
           npm pack --pack-destination "$RUNNER_TEMP/package"
-      - uses: actions/upload-artifact@v4
+          cd "$RUNNER_TEMP/package" && sha256sum -- *.tgz > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: package
-          path: ${{ runner.temp }}/package/*.tgz
+          path: |
+            ${{ runner.temp }}/package/*.tgz
+            ${{ runner.temp }}/package/SHA256SUMS
           if-no-files-found: error
 
   publish:
     needs: check
     runs-on: ubuntu-latest
     environment: npm
+    # id-token: npm's trusted publishing, and the signing certificate of the
+    # build provenance attestation; attestations: to store it.
     permissions:
       contents: read
       id-token: write
+      attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: package
+      - run: sha256sum -c SHA256SUMS
+      # Provenance for the exact tarball published below, which anyone can
+      # check with `gh attestation verify langalpha-<version>.tgz --repo <owner>/<repo>`.
+      # npm records its own provenance for the published package as well.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: langalpha-${{ needs.check.outputs.version }}.tgz
       # No registry-url: with it, setup-node writes an `_authToken` line that
       # keeps npm from trying trusted publishing. npm's default registry is
       # the public one anyway.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
       # Trusted publishing needs npm 11.5.1 or later, whichever npm this Node
       # shipped with.
       - run: npm install -g npm@11
       - name: Publish ${{ needs.check.outputs.version }} under ${{ needs.check.outputs.dist_tag }}
-        run: npm publish ./langalpha-${{ needs.check.outputs.version }}.tgz --tag ${{ needs.check.outputs.dist_tag }} --access public
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          DIST_TAG: ${{ needs.check.outputs.dist_tag }}
+        run: npm publish "./langalpha-${VERSION}.tgz" --tag "$DIST_TAG" --access public

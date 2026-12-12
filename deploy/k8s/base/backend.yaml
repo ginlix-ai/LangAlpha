@@ -39,7 +39,14 @@ spec:
       # Nothing here calls the cluster's API, and the pod renders pages the
       # agent wrote in a browser.
       automountServiceAccountToken: false
+      # The image's own user (deploy/Dockerfile.backend), never root. Its root
+      # filesystem is read-only; it writes to /tmp and its home, both volumes
+      # below. fsGroup makes them its group's.
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       # The longest a stop takes, each part bounded in the code:
@@ -78,6 +85,7 @@ spec:
               value: "false"
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
           volumeMounts:
@@ -87,6 +95,8 @@ spec:
             - name: config-files
               mountPath: /app/config.production.yaml
               subPath: config.production.yaml
+            - name: tmp
+              mountPath: /tmp
           resources:
             requests:
               cpu: 250m
@@ -123,6 +133,7 @@ spec:
               containerPort: 8000
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
           # Started is "a worker answers HTTP", 200 or 503 alike, as for
@@ -195,6 +206,10 @@ spec:
               subPath: config.production.yaml
             - name: tmp
               mountPath: /tmp
+            # Caches kept under the home directory (yfinance's, the SEC
+            # filings cache, matplotlib's), rebuilt after a restart.
+            - name: home
+              mountPath: /home/langalpha
             # Chromium (widget and PDF renders) needs more shared memory than
             # the container runtime's 64 MiB default.
             - name: dshm
@@ -204,6 +219,8 @@ spec:
           configMap:
             name: langalpha-config-files
         - name: tmp
+          emptyDir: {}
+        - name: home
           emptyDir: {}
         - name: dshm
           emptyDir:

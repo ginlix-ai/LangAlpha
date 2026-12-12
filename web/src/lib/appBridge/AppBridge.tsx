@@ -97,7 +97,7 @@ interface AppBridgeProps extends BridgeOptions {
   frameRef: React.RefObject<HTMLIFrameElement | null>;
   /** The frame's current URL; only its origin may talk to this page. */
   src: string;
-  /** The frame's sandbox, which decides the origin its messages carry. */
+  /** The frame's sandbox; a new one, like a new address, starts a new bridge. */
   sandbox: string;
   /**
    * The frame's document had loaded before this bridge was mounted (a
@@ -139,7 +139,7 @@ interface Session {
 type Phase = 'open' | 'gone' | 'unmounted';
 
 function Bridge({
-  frameRef, src, sandbox, loaded = false, grantKey, subject = 'app', active = true, consent, onAsked,
+  frameRef, src, loaded = false, grantKey, subject = 'app', active = true, consent, onAsked,
 }: AppBridgeProps): React.ReactElement | null {
   const { i18n } = useTranslation();
   const locale = useLocale();
@@ -151,7 +151,7 @@ function Bridge({
   const offered = useServerPacks();
   // An app on an origin known only at runtime sits in a frame host, which
   // relays the app's own origin only and speaks for it with the page's.
-  const origin = originOf(src) ? messageOrigin(src, sandbox) : null;
+  const origin = originOf(src) ? messageOrigin(src) : null;
   // Every document in an opaque frame posts as 'null', so the origin cannot
   // tell the page loaded here from one it navigated the frame to.
   const opaque = origin === 'null';

@@ -229,9 +229,7 @@ impl Service {
             Err(unreadable) => {
                 warn!("Ignored a pairing request that could not be read");
                 self.state.pairing_id = unreadable.id;
-                self.state.pairing = Some(Outcome::Failed(
-                    "The request to pair could not be read.".into(),
-                ));
+                self.state.pairing = Some(Outcome::Failed(unreadable.why));
                 Request::finish(&self.dir);
                 None
             }

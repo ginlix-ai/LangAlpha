@@ -9,5 +9,8 @@ name=${0##*/}
 if [ -n "${LANGALPHA_NODE:-}" ] && [ -x "$LANGALPHA_NODE" ]; then
   LANGALPHA_CLI_NAME=$name ELECTRON_RUN_AS_NODE=1 exec "$LANGALPHA_NODE" "$(dirname "$0")/../la.mjs" "$@"
 fi
-command -v node >/dev/null 2>&1 || { echo "$name: needs Node.js 20 or newer on this computer" >&2; exit 127; }
+# The lines the bundle's own guard takes (cli/scripts/node-guard.js); a Node
+# that is on the machine but off this PATH (a Mac's Homebrew, over SSH) reads
+# as none.
+command -v node >/dev/null 2>&1 || { echo "$name: needs Node.js 20 or newer, and found no node on this computer's PATH" >&2; exit 127; }
 LANGALPHA_CLI_NAME=$name exec node "$(dirname "$0")/../la.mjs" "$@"

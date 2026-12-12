@@ -9,6 +9,7 @@
  */
 import { api } from '@/api/client';
 import { apiErrorCoded, apiErrorObject } from '@/api/errors';
+import { downloadBlob } from '@/lib/inertUrl';
 
 export interface PluginDiagnostic {
   /** info: how the package was read, not a problem with it. */
@@ -308,15 +309,15 @@ export async function deletePlugin(name: string) {
 
 /**
  * Export as a spec-compliant zip. Fetched as a blob because the bearer token
- * rides the API client; the caller revokes the URL after the click.
+ * rides the API client.
  */
-export async function exportPluginBlobUrl(name: string): Promise<string> {
+async function exportPluginBlob(name: string): Promise<Blob> {
   try {
     const response = await api.get(
       `/api/v1/plugins/${encodeURIComponent(name)}/export`,
       { responseType: 'blob' },
     );
-    return URL.createObjectURL(response.data as Blob);
+    return response.data as Blob;
   } catch (err) {
     // A refused export still answers JSON, but responseType pins the parse to
     // Blob for the error body too, so the backend's detail reaches
@@ -335,19 +336,7 @@ export async function exportPluginBlobUrl(name: string): Promise<string> {
   }
 }
 
-/**
- * Trigger a browser download of the exported package. Same blob + anchor
- * pattern as `triggerUserMemoDownload`: the anchor is attached before the
- * click and the URL revoked only after it, because a detached anchor and a
- * same-tick revoke each drop the download in some browsers.
- */
+/** Trigger a browser download of the exported package. */
 export async function triggerPluginExportDownload(name: string): Promise<void> {
-  const blobUrl = await exportPluginBlobUrl(name);
-  const a = document.createElement('a');
-  a.href = blobUrl;
-  a.download = `${name}.zip`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(blobUrl);
+  downloadBlob(await exportPluginBlob(name), `${name}.zip`);
 }

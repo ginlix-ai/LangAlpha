@@ -177,11 +177,25 @@ class TestPreviewPortsTheServerDials:
             assert await _server_gateway(self._networks_client(*gateways)) == expected
 
     @pytest.mark.asyncio
-    async def test_a_daemon_that_cannot_list_networks_adds_nothing(self):
+    async def test_a_daemon_that_cannot_list_networks_is_not_read_as_no_gateway(self):
         client = MagicMock()
         client.networks.list = AsyncMock(side_effect=RuntimeError("refused"))
         with patch("asyncio.get_running_loop", return_value=self._loop("172.17.0.1")):
-            assert await _server_gateway(client) is None
+            with pytest.raises(RuntimeError):
+                await _server_gateway(client)
+
+    @pytest.mark.asyncio
+    async def test_a_failed_gateway_lookup_is_asked_again(self, monkeypatch):
+        monkeypatch.setattr(docker_provider, "multi_user", lambda: False)
+        lookup = AsyncMock(side_effect=[RuntimeError("refused"), "172.17.0.1"])
+        monkeypatch.setattr(docker_provider, "_server_gateway", lookup)
+        provider = DockerProvider(DockerConfig(), working_dir="/home/workspace")
+
+        assert await provider._server_address(MagicMock()) is None
+        assert await provider._server_address(MagicMock()) == "172.17.0.1"
+        # Found once, it holds for the process.
+        assert await provider._server_address(MagicMock()) == "172.17.0.1"
+        assert lookup.await_count == 2
 
     def test_ports_are_read_per_address(self):
         info = {

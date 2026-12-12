@@ -11,13 +11,22 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use russh::keys::ssh_key::LineEnding;
-use russh::keys::{Algorithm, HashAlg, PrivateKey, PublicKey};
+use russh::keys::{Algorithm, EcdsaCurve, HashAlg, PrivateKey, PublicKey};
 
 use crate::account::Account;
+use crate::address::{self, WRONG_FORM};
 use crate::keys;
 
 const HOST_KEY: &str = "host_key";
+// The name a folder paired before keys were P-384 has its key under, which
+// every folder keeps whatever the key's type.
 const TUNNEL_KEY: &str = "id_ed25519";
+/// The type of the keys a pairing makes, its host key and its tunnel key:
+/// P-384, which the backend and the gateway take. A folder's keys keep the
+/// type they were made with until it pairs again.
+pub const KEY_ALGORITHM: Algorithm = Algorithm::Ecdsa {
+    curve: EcdsaCurve::NistP384,
+};
 const PAIRED: &str = "paired";
 const REQUEST: &str = "pairing";
 const TAKEN: &str = "pairing.taken";
@@ -126,8 +135,8 @@ impl Identity {
     pub fn fresh(account: Account) -> Result<Self> {
         Ok(Self {
             account,
-            host_key: PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?,
-            tunnel_key: PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?,
+            host_key: PrivateKey::random(&mut rand::rng(), KEY_ALGORITHM)?,
+            tunnel_key: PrivateKey::random(&mut rand::rng(), KEY_ALGORITHM)?,
         })
     }
 
@@ -375,9 +384,11 @@ pub struct Request {
     pub id: String,
 }
 
-/// A request that could not be read, by its id where it named a usable one.
+/// A request that could not be read, by its id where it named a usable one,
+/// and what to tell the person who asked.
 pub struct Unreadable {
     pub id: String,
+    pub why: String,
 }
 
 impl Request {
@@ -425,16 +436,22 @@ impl Request {
         let id = field(text, "id").filter(|id| {
             (1..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric())
         });
-        let url = field(text, "url").filter(|url| {
-            (url.starts_with("https://") || url.starts_with("http://")) && url.ends_with("/script")
-        });
-        match (id, url) {
-            (Some(id), Some(url)) => Ok(Self {
+        // A trailing slash names the same page; the script path is checked after it.
+        let url = field(text, "url").map(|url| url.trim_end_matches('/'));
+        let checked = url
+            .ok_or(WRONG_FORM)
+            .and_then(|url| address::pairing_url(url).map(|()| url));
+        match (id, checked) {
+            (Some(id), Ok(url)) => Ok(Self {
                 url: url.into(),
                 id: id.into(),
             }),
-            (id, _) => Err(Unreadable {
+            (id, checked) => Err(Unreadable {
                 id: id.unwrap_or_default().into(),
+                why: checked
+                    .err()
+                    .unwrap_or("The request to pair could not be read.")
+                    .into(),
             }),
         }
     }
@@ -586,9 +603,27 @@ mod tests {
     #[test]
     fn refuses_a_request_for_anything_but_a_pairing_script() {
         let unreadable = Request::parse("url=https://example.com/other\nid=abc123\n").err();
-        assert_eq!(unreadable.map(|u| u.id), Some("abc123".into()));
+        assert_eq!(
+            unreadable.map(|u| (u.id, u.why)),
+            Some(("abc123".into(), WRONG_FORM.into()))
+        );
         let unreadable = Request::parse("url=https://example.com/script\nid=../x\n").err();
         assert_eq!(unreadable.map(|u| u.id), Some(String::new()));
+    }
+
+    #[test]
+    fn takes_a_trailing_slash_and_an_underscore_in_the_host() {
+        let path = "/api/v1/computers/ssh/pairings/0123456789abcdef/script";
+        for url in [
+            format!("https://example.com{path}/"),
+            format!("https://my_app.internal:8443{path}"),
+        ] {
+            let request = Request::parse(&format!("url={url}\nid=abc123\n")).ok();
+            assert_eq!(
+                request.map(|r| r.url),
+                Some(url.trim_end_matches('/').into())
+            );
+        }
     }
 
     #[test]
@@ -865,7 +900,17 @@ mod tests {
         let held = lock(dir.path())?;
         assert!(lock(dir.path()).is_err(), "a second helper took the folder");
         drop(held);
-        lock(dir.path())?;
+        // A child another test is starting holds a copy of the lock's
+        // descriptor from its fork to its exec, so the lock can outlive the
+        // drop by a moment. The bound only stops a hang.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while lock(dir.path()).is_err() {
+            assert!(
+                std::time::Instant::now() < until,
+                "the folder stayed locked"
+            );
+            std::thread::yield_now();
+        }
         Ok(())
     }
 }

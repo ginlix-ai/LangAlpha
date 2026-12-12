@@ -7,6 +7,7 @@ import { TermCard, TermKV } from '@/pages/ChatAgent/components/charts/TermCard';
 import { useCardNarrow } from '@/pages/ChatAgent/components/charts/termContext';
 import { TermTable } from '@/pages/ChatAgent/components/charts/TermTable';
 import { TermLogo } from './TermMarks';
+import { webHref } from '@/lib/webHref';
 
 const MAX_INLINE_8K = 3;
 
@@ -69,12 +70,12 @@ function InlinePeriodicCard({
             ),
           ],
           recent8Ks != null && [t('toolArtifact:recent8Ks'), String(recent8Ks)],
-          !!sourceUrl && [
+          !!webHref(sourceUrl) && [
             t('toolArtifact:source'),
             <a
               key="edgar"
               className="term-out"
-              href={sourceUrl}
+              href={webHref(sourceUrl)}
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}

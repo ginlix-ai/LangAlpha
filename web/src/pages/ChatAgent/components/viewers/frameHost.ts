@@ -18,6 +18,18 @@ export function framedDirectly(src: string): boolean {
 }
 
 /**
+ * The sandbox a frame on `src` is given. A document framed directly, on the
+ * app's own origin or the API's, never keeps `allow-same-origin`: there it
+ * would run as that origin, whatever the
+ * answer that named it claimed about where it lives. A frame on any other
+ * origin keeps what it was given, which is its own origin's storage.
+ */
+export function frameSandbox(src: string, sandbox: string): string {
+  if (!framedDirectly(src)) return sandbox;
+  return sandbox.split(/\s+/).filter((token) => token && token !== 'allow-same-origin').join(' ');
+}
+
+/**
  * Moves a directly framed document to `url` in place of the one it holds,
  * with no step of its own in the browser's history.
  */
@@ -27,11 +39,9 @@ export function sendFrameTo(frame: HTMLIFrameElement, url: string): void {
 
 /**
  * The origin a frame's messages arrive from: the app's when a frame host
- * relays them, else the document's own, which a sandbox without
- * `allow-same-origin` makes opaque (`'null'`).
+ * relays them, else the opaque `'null'`, since a directly framed document
+ * never keeps `allow-same-origin` (`frameSandbox`).
  */
-export function messageOrigin(src: string, sandbox: string): string {
-  if (!framedDirectly(src)) return window.location.origin;
-  if (!sandbox.split(/\s+/).includes('allow-same-origin')) return 'null';
-  return originOf(src, window.location.href) ?? 'null';
+export function messageOrigin(src: string): string {
+  return framedDirectly(src) ? 'null' : window.location.origin;
 }

@@ -1,0 +1,14 @@
+# Your Postgres (secret.env.example's DB_HOST): the subnet it lives in, on
+# the port of DB_PORT. Redis is in network-policy-redis.yaml. Placeholders as
+# in network-policy-edge.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: langalpha-external-data
+spec:
+  egress:
+    - to:
+        - ipBlock:
+            cidr: "<postgres-subnet-cidr>"
+      ports:
+        - {protocol: TCP, port: 5432}

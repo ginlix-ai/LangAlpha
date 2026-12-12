@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { CliError, Exit, unreachable } from "./errors.js";
+import { fetchSameOrigin } from "./http.js";
 import { type OAuthLogin, putLogin, readStore, withStoreLock } from "./store.js";
 import { CLI_NAME } from "./name.js";
 
@@ -52,16 +53,174 @@ export function resolveCredential(opts: CredentialOptions = {}): Credential {
   const store = readStore();
   const named = server ?? store.current;
   const baseUrl = trimUrl(named ?? defaultServer());
-  if (given) return { ...fixed(baseUrl, given), fromDefault: !named };
+  if (given) return overTls({ ...fixed(baseUrl, given), fromDefault: !named });
   const login = store.servers[baseUrl];
-  if (login?.kind === "pat") return { ...fixed(baseUrl, login.token), loginHint: SIGN_IN_AGAIN };
-  if (login?.kind === "oauth") return oauth(baseUrl, login);
+  if (login?.kind === "pat") return overTls({ ...fixed(baseUrl, login.token), loginHint: SIGN_IN_AGAIN });
+  if (login?.kind === "oauth") return overTls(oauth(baseUrl, login));
   return {
     baseUrl,
     fromDefault: !named,
     loginHint: `Sign in with \`${CLI_NAME} login\`, or set LANGALPHA_TOKEN.`,
     token: async () => undefined,
     renew: async () => false,
+  };
+}
+
+/** 127.0.0.0/8 as an IPv4-mapped IPv6 address, as URL writes it ([::ffff:7f00:1]). */
+const MAPPED_LOOPBACK = /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/;
+/** fc00::/7 (unique local addresses), as URL writes an IPv6 host. */
+const UNIQUE_LOCAL = /^\[f[cd][0-9a-f]{2}:/;
+/** Name endings that only a private network resolves. */
+const PRIVATE_SUFFIXES = [".local", ".lan", ".internal", ".home.arpa", ".ts.net"];
+
+function isLoopback(hostname: string): boolean {
+  return (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname === "[::1]" ||
+    /^127\.\d+\.\d+\.\d+$/.test(hostname) ||
+    MAPPED_LOOPBACK.test(hostname)
+  );
+}
+
+/** Whether ``hostname`` (as URL writes it) is on a private network: an IPv4
+ *  address in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or 100.64.0.0/10, an
+ *  IPv6 address in fc00::/7, a name with no dot, or a name ending in `.local`,
+ *  `.lan`, `.internal`, `.home.arpa` or `.ts.net`. Link-local addresses and
+ *  every other name are not. */
+function isPrivateNetwork(hostname: string): boolean {
+  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(hostname);
+  if (v4) {
+    const a = Number(v4[1]);
+    const b = Number(v4[2]);
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  }
+  if (hostname.startsWith("[")) return UNIQUE_LOCAL.test(hostname);
+  if (!hostname.includes(".")) return hostname !== "";
+  const name = hostname.toLowerCase();
+  return PRIVATE_SUFFIXES.some((suffix) => name.endsWith(suffix));
+}
+
+function allowsHttp(env: NodeJS.ProcessEnv): boolean {
+  return env.LANGALPHA_ALLOW_HTTP === "1" || env.LANGALPHA_ALLOW_HTTP === "true";
+}
+
+/** Whether a secret may go to ``url``: over https; over plain http to this
+ *  machine, where nothing on the network can read it; over plain http to a
+ *  private-network host (see ``isPrivateNetwork``); or over plain http to any
+ *  host when `LANGALPHA_ALLOW_HTTP` is `1` or `true`. */
+export function secretSafe(url: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!URL.canParse(url)) return false;
+  const { protocol, hostname } = new URL(url);
+  if (protocol === "https:") return true;
+  return protocol === "http:" && (isLoopback(hostname) || isPrivateNetwork(hostname) || allowsHttp(env));
+}
+
+let warnedPlainHttp = false;
+
+/** Forget that the plain-http line was written, for a test. */
+export function resetPlainHttpWarning(): void {
+  warnedPlainHttp = false;
+}
+
+/** Once per process, and only to a person at a terminal (an agent running the
+ *  CLI must not get the line in its output), say that a login is about to
+ *  cross the network unencrypted. */
+function warnPlainHttp(url: string): void {
+  if (warnedPlainHttp || !process.stderr.isTTY) return;
+  warnedPlainHttp = true;
+  process.stderr.write(`${new URL(url).origin} is plain http: your login crosses the network unencrypted.\n`);
+}
+
+/** Whether this Node sends its fetches through the proxies in its
+ *  environment. Node is asked, since the mode has several spellings (a flag,
+ *  its negation, ``NODE_OPTIONS``, ``NODE_USE_ENV_PROXY``): a first fetch,
+ *  here one that reaches no network, installs the dispatcher every later one
+ *  uses, and in this mode that is an ``EnvHttpProxyAgent``. A Node that
+ *  keeps its dispatcher elsewhere is read from the spellings instead. */
+function envProxyMode(env: NodeJS.ProcessEnv): boolean {
+  try {
+    void fetch("data:,").catch(() => {});
+  } catch {
+    // A fetch that cannot be called installs nothing; the spellings decide.
+  }
+  const dispatcher = (globalThis as Record<symbol, unknown>)[Symbol.for("undici.globalDispatcher.1")];
+  if (dispatcher) return (dispatcher as object).constructor.name === "EnvHttpProxyAgent";
+  const names = (arg: string) => arg.replace(/_/g, "-").replace(/=.*$/, "") === "--use-env-proxy";
+  return env.NODE_USE_ENV_PROXY === "1" || process.execArgv.some(names) || (env.NODE_OPTIONS ?? "").split(/\s+/).some(names);
+}
+
+/** Whether Node, started in its environment-proxy mode with an http proxy
+ *  set, would send a plain-http request for ``url`` to that proxy rather than
+ *  to the host: the mode is on, ``HTTP_PROXY`` is set and ``NO_PROXY`` does
+ *  not name the host. ``no_proxy`` is read before ``NO_PROXY``, as Node
+ *  reads them, and one that is set but empty still wins.
+ *
+ *  Node releases and its two transports differ in how they match an entry,
+ *  so a host counts as named only where both ``http.request`` and ``fetch``
+ *  would pass it by, each read the stricter way: entries split at commas
+ *  alone (``http.request`` keeps a space inside an entry, where ``fetch``
+ *  splits at it too), ``*`` as the whole value, a bare name or address for
+ *  exactly that host, ``.name`` or ``*.name`` (with no port) for a host under
+ *  it, and ``name:port`` for that port alone, written as the port is
+ *  (``http.request`` compares the text, so ``:08000`` is not ``:8000``). An
+ *  IPv6 address is matched by ``http.request`` without its brackets and by
+ *  ``fetch`` with them, so it takes both forms (``::1,[::1]``). Anything else
+ *  is taken as proxied. */
+function viaEnvProxy(url: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!envProxyMode(env) || !(env.http_proxy || env.HTTP_PROXY)) return false;
+  const { hostname, port } = new URL(url);
+  const host = hostname.toLowerCase();
+  const noProxy = env.no_proxy ?? env.NO_PROXY ?? "";
+  if (noProxy === "*") return false;
+  const at = Number(port || 80);
+  const entries = noProxy.split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean);
+  const under = (name: string, h: string) => (name.startsWith("*.") || name.startsWith(".")) && h.endsWith(name.replace(/^\*/, ""));
+  // http.request: the host without brackets, alone or with the port as text, or under a suffix with no port.
+  const bare = host.replace(/^\[(.*)\]$/, "$1");
+  const byHttp = entries.some((entry) => entry === bare || entry === `${bare}:${at}` || under(entry, bare));
+  // fetch: the host as the URL writes it, with a port read as a number.
+  const byFetch = entries.some((entry) => {
+    const withPort = entry.match(/^(.+):(\d+)$/);
+    if (withPort && Number(withPort[2]) !== at) return false;
+    const name = withPort?.[1] ?? entry;
+    return host === name || under(name, host);
+  });
+  return !(byHttp && byFetch);
+}
+
+/** Refuse to send a token, code or refresh token to ``url`` unless ``secretSafe``,
+ *  and, for plain http, unless an environment proxy would not carry it. Plain
+ *  http to a host other than this machine is allowed with a warning on a
+ *  terminal. */
+export function requireSecretSafe(url: string): void {
+  if (!secretSafe(url)) {
+    const https = URL.canParse(url) ? `https://${new URL(url).host}` : "the https address";
+    throw new CliError(
+      `${trimUrl(url)} is plain http to a host outside your private network, so the saved login is not sent to it. Use the https address (${https}), or set LANGALPHA_ALLOW_HTTP=1 to send it anyway.`,
+      Exit.auth,
+    );
+  }
+  if (new URL(url).protocol === "http:") {
+    if (viaEnvProxy(url)) {
+      throw new CliError(
+        `${trimUrl(url)} is plain http and Node would send it through the proxy in HTTP_PROXY, so the saved login is not sent. Add ${new URL(url).hostname} to NO_PROXY.`,
+        Exit.auth,
+      );
+    }
+    if (!isLoopback(new URL(url).hostname)) warnPlainHttp(url);
+  }
+}
+
+/** ``cred``, whose token is handed out only for a server ``secretSafe`` takes.
+ *  Checked when a token is wanted, not before, so ``logout`` still forgets one. */
+function overTls(cred: Credential): Credential {
+  return {
+    ...cred,
+    token: async () => {
+      requireSecretSafe(cred.baseUrl);
+      return cred.token();
+    },
   };
 }
 
@@ -198,15 +357,17 @@ export async function exchange(
   clientId: string,
   grant: Record<string, string>,
 ): Promise<OAuthLogin> {
+  requireSecretSafe(tokenEndpoint);
   let res: Response;
   try {
-    res = await fetch(tokenEndpoint, {
+    res = await fetchSameOrigin(tokenEndpoint, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ ...grant, client_id: clientId }),
       signal: AbortSignal.timeout(EXCHANGE_TIMEOUT_MS),
     });
   } catch (e) {
+    if (e instanceof CliError) throw e;
     throw unreachable(new URL(tokenEndpoint).origin, e);
   }
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;

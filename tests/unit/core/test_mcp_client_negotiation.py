@@ -277,6 +277,30 @@ class TestNegotiation:
         assert _spawn_count(state) == 2  # probe EOF still restarts once
         ns["cleanup_mcp_servers"]()
 
+    def test_import_crash_before_any_write_reports_the_same(self, tmp_path):
+        """A server that is gone before the client writes its first request
+        fails the write, not the read: the same cause, hint and one restart
+        as a crash met with EOF, however the two race."""
+        ns, state = _client_ns(tmp_path, "import_crash")
+        spawn = ns["_spawn_mcp_process"]
+        exits = []
+
+        def spawn_and_wait_for_the_crash(*args, **kwargs):
+            proc = spawn(*args, **kwargs)
+            exits.append(proc.wait(timeout=30))
+            return proc
+
+        ns["_spawn_mcp_process"] = spawn_and_wait_for_the_crash
+        with pytest.raises(RuntimeError) as exc_info:
+            ns["_call_mcp_tool"]("fake", "t", {})
+        message = str(exc_info.value)
+        assert exits == [1, 1]
+        assert message.startswith("Failed to send request to MCP server fake")
+        assert "No module named 'mcp.server.fastmcp'" in message
+        assert "uvx/npx" in message
+        assert _spawn_count(state) == 2
+        ns["cleanup_mcp_servers"]()
+
     def test_silent_probe_restarts_once(self, tmp_path):
         ns, state = _client_ns(tmp_path, "silent_probe")
         result = ns["_call_mcp_tool"]("fake", "t", {})

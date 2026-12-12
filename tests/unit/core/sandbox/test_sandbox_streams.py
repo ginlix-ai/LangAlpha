@@ -7,6 +7,7 @@ import asyncio
 import gc
 import os
 import random
+import shutil
 import signal
 import subprocess
 import time
@@ -72,6 +73,20 @@ async def _run_marked(command: str, pid_file: str) -> tuple[asyncio.subprocess.P
     return proc, line
 
 
+async def _until_running(sleeper: str, running: bool, within: float = 10.0) -> None:
+    """Waits until the sleeper itself runs, or until nothing whose command
+    line names it does. The bound only stops a hang: a sleeper a signal left
+    running still fails the test, a few seconds later."""
+    deadline = time.monotonic() + within
+    pattern = f"^{sleeper}$" if running else sleeper
+    while True:
+        found = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
+        if bool(found.stdout.strip()) == running:
+            return
+        assert time.monotonic() < deadline, (sleeper, running, found.stdout)
+        await asyncio.sleep(0.02)
+
+
 async def _reap(proc: asyncio.subprocess.Process, sleeper: str | None = None) -> None:
     """Ends what a failed test left running: the sleeper by its unique command
     line, which outlives the wrapper once it leads a group of its own."""
@@ -91,12 +106,46 @@ async def test_pid_marked_passes_stdin_streams_and_status(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_pid_marked_writes_nothing_of_its_own_on_stderr(tmp_path):
+    # A pid file already there fails the wrapper's write of it, which would
+    # say so on stderr, racing the pid line. Only the pid line and the
+    # command's own stderr arrive.
+    pid_file = tmp_path / "pid"
+    pid_file.write_text("")
+    proc = await asyncio.create_subprocess_exec(
+        "bash", "-c", pid_marked("echo err >&2; exit 3", str(pid_file)),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    out, err = await asyncio.wait_for(proc.communicate(), 30)
+    mark, _, rest = err.partition(b"\n")
+    assert mark.startswith(f"{PID_MARK} ".encode())
+    assert (out, rest, proc.returncode) == (b"", b"err\n", 3)
+
+
+@pytest.mark.asyncio
+async def test_pid_marked_says_why_its_leader_could_not_start(tmp_path):
+    # No bash on the PATH the wrapper looks the leader up on.
+    proc = await asyncio.create_subprocess_exec(
+        shutil.which("bash"), "-c", pid_marked("echo never", str(tmp_path / "pid")),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        env={"PATH": str(tmp_path)},
+    )
+    out, err = await asyncio.wait_for(proc.communicate(), 30)
+    first = err.split(b"\n")[0]
+    assert b"bash: command not found" in first, err
+    assert PID_MARK.encode() not in err
+    assert (out, proc.returncode) == (b"", 127)
+
+
+@pytest.mark.asyncio
 async def test_pid_marked_keeps_the_group_id_in_a_private_file_while_it_runs(tmp_path):
     pid_file = tmp_path / "pid"
     proc, line = await _run_marked("read -r _; exit 4", str(pid_file))
-    for _ in range(50):
-        if pid_file.exists() and pid_file.read_text():
-            break
+    # The wrapper writes the file beside the leader's start; the bound only
+    # stops a hang.
+    deadline = time.monotonic() + 10
+    while not (pid_file.exists() and pid_file.read_text()):
+        assert time.monotonic() < deadline
         await asyncio.sleep(0.02)
     assert pid_file.read_text() == f"{line.pid}\n"
     assert pid_file.stat().st_mode & 0o777 == 0o600
@@ -111,13 +160,13 @@ async def test_pid_marked_runs_the_command_as_a_group_a_signal_ends_whole(shape,
     sleeper = f"sleep {random.randint(700_000, 799_999)}"
     proc, line = await _run_marked(shape.format(sleeper), str(tmp_path / "pid"))
     try:
-        await asyncio.sleep(0.3)
+        assert line.pid is not None, "the first stderr line was not the pid mark"
+        # The signal goes once the command it must reach has started.
+        await _until_running(sleeper, True)
         assert os.getpgid(line.pid) == line.pid
         os.killpg(line.pid, signal.SIGTERM)
         assert await asyncio.wait_for(proc.wait(), 5) == 143
-        await asyncio.sleep(0.2)
-        left = subprocess.run(["pgrep", "-f", sleeper], capture_output=True, text=True)
-        assert left.stdout == ""
+        await _until_running(sleeper, False)
     finally:
         await _reap(proc, sleeper)
 

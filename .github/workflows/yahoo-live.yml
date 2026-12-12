@@ -33,6 +33,10 @@ on:
       - ".github/workflows/yahoo-live.yml"
   workflow_dispatch:
 
+# Read only unless a job asks for more.
+permissions:
+  contents: read
+
 # The backend image's Python (deploy/Dockerfile.backend). Left unset, uv
 # downloads the newest release, which a dependency may not ship wheels for yet.
 env:
@@ -43,6 +47,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: "latest"

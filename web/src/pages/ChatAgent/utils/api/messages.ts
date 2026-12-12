@@ -936,11 +936,12 @@ export async function listWorkspaceFiles(
   workspaceId: string,
   dirPath: string = 'results',
   { autoStart = false, includeSystem = false }: { autoStart?: boolean; includeSystem?: boolean } = {}
-): Promise<{ files: string[]; from: ReadFrom }> {
+): Promise<{ files: string[]; from: ReadFrom; truncated: boolean }> {
   const { data } = await api.get(`/api/v1/workspaces/${workspaceId}/files`, {
     params: { path: dirPath, include_system: includeSystem, auto_start: autoStart, wait_for_sandbox: autoStart, ...BACKUP_OK },
   });
-  return { files: data?.files ?? [], from: readFromBody(data) };
+  // Set only when the folder holds more files than one listing brings back.
+  return { files: data?.files ?? [], from: readFromBody(data), truncated: data?.truncated === true };
 }
 
 /**

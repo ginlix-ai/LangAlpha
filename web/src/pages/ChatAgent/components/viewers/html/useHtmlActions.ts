@@ -5,7 +5,7 @@ import { useStableHandler } from '@/hooks/useStableHandler';
 import { desktop } from '@/lib/desktop';
 import { holdReload } from '@/lib/reloadHolds';
 import { pdfQuery } from './wsfilesUrl';
-import { saveBlob } from './docUtils';
+import { downloadBlob } from '@/lib/inertUrl';
 import { LIGHT_PALETTE, paletteCss, readThemePalette } from './frameTheme';
 import { saveWidgetPdf } from './widgetPdf';
 import { buildWidgetShell } from './widgetExport';
@@ -146,7 +146,7 @@ export async function exportServedPdf({
       printFallback();
       return;
     }
-    saveBlob(await res.blob(), pdfNameFromPath(filePath));
+    downloadBlob(await res.blob(), pdfNameFromPath(filePath));
   } catch {
     // Includes the AbortError from the timeout above — fall back to print.
     printFallback();
@@ -224,7 +224,7 @@ export function useHtmlActions(opts: UseHtmlActionsOptions): HtmlActions {
     if (opts.mode === 'widget') {
       const fileName = opts.fileName || 'widget.html';
       Promise.resolve(opts.exportDoc()).then(
-        (doc) => saveBlob(new Blob([doc], { type: 'text/html' }), fileName),
+        (doc) => downloadBlob(new Blob([doc], { type: 'text/html' }), fileName),
         (err: unknown) => console.error('[useHtmlActions] Download failed:', err),
       );
     } else {

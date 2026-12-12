@@ -40,15 +40,22 @@ struct Rig {
 }
 
 impl Rig {
+    /// A machine paired now: its host key and the deployment's key are of the
+    /// type both make new ones in.
     fn new() -> Result<Self> {
+        Self::with_keys(crate::folder::KEY_ALGORITHM)
+    }
+
+    /// A machine whose host key, and the deployment's key, are `algorithm`.
+    fn with_keys(algorithm: Algorithm) -> Result<Self> {
         let dir = tempfile::tempdir()?;
-        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let key = PrivateKey::random(&mut rand::rng(), algorithm.clone())?;
         // The deployment's line, as pairing records it.
         let line = format!(
             "no-agent-forwarding,no-X11-forwarding {}",
             key.public_key().to_openssh()?
         );
-        let host_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let host_key = PrivateKey::random(&mut rand::rng(), algorithm)?;
         let authorized = keys::key_in_line(&line).context("the line holds no key")?;
         let busy = Busy::default();
         let machine = Machine::new(Account::current()?, host_key, authorized, busy.clone());
@@ -133,6 +140,27 @@ async fn runs_the_backends_script_runner() -> Result<()> {
     assert_eq!(ran.stdout, "out\n");
     assert_eq!(ran.stderr, "err\n");
     assert_eq!(ran.status, Some(3));
+    Ok(())
+}
+
+#[tokio::test]
+async fn keys_made_before_p384_still_log_in() -> Result<()> {
+    // A folder paired with an Ed25519 host key, for a deployment whose key is
+    // Ed25519: nothing makes either again.
+    let rig = Rig::with_keys(Algorithm::Ed25519)?;
+    let handle = rig.login().await?;
+    let ran = exec(&handle, RUNNER, "echo ok\n").await?;
+    assert_eq!(ran.stdout, "ok\n");
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_keys_are_p384() -> Result<()> {
+    let rig = Rig::new()?;
+    assert_eq!(rig.key.algorithm().as_str(), "ecdsa-sha2-nistp384");
+    let handle = rig.login().await?;
+    let ran = exec(&handle, RUNNER, "echo ok\n").await?;
+    assert_eq!(ran.stdout, "ok\n");
     Ok(())
 }
 
@@ -271,6 +299,87 @@ async fn refuses_what_the_backend_never_asks_for() -> Result<()> {
     assert!(refused(channel.wait().await), "shell");
     channel.request_subsystem(true, "other").await?;
     assert!(refused(channel.wait().await), "subsystem");
+    channel.agent_forward(true).await?;
+    assert!(refused(channel.wait().await), "agent forwarding");
+    channel
+        .request_x11(true, false, "MIT-MAGIC-COOKIE-1", "00", 0)
+        .await?;
+    assert!(refused(channel.wait().await), "X11 forwarding");
+
+    // Nothing listens here for the far side, and nothing but TCP to this
+    // machine's loopback is opened for it.
+    assert!(
+        handle.tcpip_forward("127.0.0.1", 0).await.is_err(),
+        "tcpip-forward"
+    );
+    let socket = rig.dir.path().join("socket");
+    let socket = socket.to_string_lossy();
+    assert!(
+        handle.streamlocal_forward(socket.as_ref()).await.is_err(),
+        "streamlocal-forward"
+    );
+    assert!(
+        handle
+            .channel_open_direct_streamlocal(socket.as_ref())
+            .await
+            .is_err(),
+        "direct-streamlocal"
+    );
+    assert!(
+        handle.channel_open_x11("127.0.0.1", 6000).await.is_err(),
+        "x11 channel"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn negotiates_no_compression() -> Result<()> {
+    let rig = Rig::new()?;
+    let (near, far) = tokio::io::duplex(1 << 16);
+    tokio::spawn(rig.machine.clone().serve(far, 50022));
+    let config = client::Config {
+        preferred: russh::Preferred {
+            compression: std::borrow::Cow::Borrowed(&[russh::compression::ZLIB]),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let connected = client::connect_stream(Arc::new(config), near, Trusting).await;
+    assert!(connected.is_err(), "a compressed session was agreed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn negotiates_no_small_dh_group_or_aes_128() -> Result<()> {
+    use russh::{cipher, kex};
+    use std::borrow::Cow;
+
+    const DH_ONLY: &[kex::Name] = &[
+        kex::DH_G14_SHA256,
+        kex::EXTENSION_SUPPORT_AS_CLIENT,
+        kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
+    ];
+    let offers = [
+        russh::Preferred {
+            kex: Cow::Borrowed(DH_ONLY),
+            ..Default::default()
+        },
+        russh::Preferred {
+            cipher: Cow::Borrowed(&[cipher::AES_128_CTR]),
+            ..Default::default()
+        },
+    ];
+    let rig = Rig::new()?;
+    for preferred in offers {
+        let (near, far) = tokio::io::duplex(1 << 16);
+        tokio::spawn(rig.machine.clone().serve(far, 50022));
+        let config = client::Config {
+            preferred: preferred.clone(),
+            ..Default::default()
+        };
+        let connected = client::connect_stream(Arc::new(config), near, Trusting).await;
+        assert!(connected.is_err(), "agreed {preferred:?}");
+    }
     Ok(())
 }
 

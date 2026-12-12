@@ -75,12 +75,14 @@ start_or_create_postgres() {
             ;;
         "not_found")
             log_info "Creating and starting PostgreSQL container '$POSTGRES_CONTAINER'..."
-            docker run -d \
+            # The password is named without a value, as Redis's below, so it
+            # is not on docker's command line.
+            POSTGRES_PASSWORD="$POSTGRES_PASSWORD" docker run -d \
                 --name "$POSTGRES_CONTAINER" \
                 -e POSTGRES_USER="$POSTGRES_USER" \
-                -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
+                -e POSTGRES_PASSWORD \
                 -e POSTGRES_DB="$POSTGRES_DB" \
-                -p "$POSTGRES_PORT:5432" \
+                -p "127.0.0.1:$POSTGRES_PORT:5432" \
                 -v "$POSTGRES_VOLUME:/var/lib/postgresql" \
                 "$POSTGRES_IMAGE"
             ;;
@@ -101,12 +103,23 @@ start_or_create_redis() {
             ;;
         "not_found")
             log_info "Creating and starting Redis container '$REDIS_CONTAINER'..."
-            docker run -d \
+            # The password reaches the container through its environment (named
+            # here without a value) and goes to Redis as config on its standard
+            # input, never on a command line, where `ps` would show it. The sed
+            # escapes backslashes and double quotes for the config's quoting; a
+            # here-document rather than a pipe keeps Redis PID 1, so it gets the
+            # stop signal.
+            REDIS_PASSWORD="$REDIS_PASSWORD" docker run -d \
                 --name "$REDIS_CONTAINER" \
-                -p "$REDIS_PORT:6379" \
+                -p "127.0.0.1:$REDIS_PORT:6379" \
                 -v "$REDIS_VOLUME:/data" \
+                -e REDIS_PASSWORD \
+                --entrypoint sh \
                 "$REDIS_IMAGE" \
-                redis-server --requirepass "$REDIS_PASSWORD"
+                -c 'pw=$(printf "%s" "$REDIS_PASSWORD" | sed "s/[\\\\\"]/\\\\&/g")
+exec docker-entrypoint.sh redis-server - <<EOF
+requirepass "$pw"
+EOF'
             ;;
     esac
 }
@@ -139,7 +152,7 @@ wait_for_redis() {
     local attempt=1
 
     while [ $attempt -le $max_attempts ]; do
-        if docker exec "$REDIS_CONTAINER" redis-cli -a "$REDIS_PASSWORD" ping 2>/dev/null | grep -q "PONG"; then
+        if REDISCLI_AUTH="$REDIS_PASSWORD" docker exec -e REDISCLI_AUTH "$REDIS_CONTAINER" redis-cli ping 2>/dev/null | grep -q "PONG"; then
             log_info "Redis is ready"
             return 0
         fi

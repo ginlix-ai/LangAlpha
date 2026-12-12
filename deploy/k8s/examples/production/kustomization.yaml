@@ -1,13 +1,17 @@
 # A minimal production overlay: your registry, the app's host on a private
 # entry point, the sandbox-facing host on a public one, TLS, and external
 # Postgres and Redis over verified TLS (in the Secret, secret.env.example,
-# with the database's CA from patches/db-ca.yaml). It changes no file
+# with the database's CA from patches/db-ca.yaml), and NetworkPolicies
+# (patches/network-policy-*.yaml). It changes no file
 # under ../../base or ../../components. Copy this folder to a repository of
 # your own and point the paths below at this kit (a relative path, or a
 # remote URL pinned to a release tag).
 #
 # Every value here is a placeholder: registry.example.com, example.com and
-# the classes "private" and "public".
+# the classes "private" and "public". Those in patches/network-policy-*.yaml
+# are in <angle brackets>, which the API server refuses until you replace
+# them; ../../README.md, "Network policies", lists what the backend dials and
+# what fails, some of it silently, when a policy leaves it out.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -24,6 +28,11 @@ components:
   # egress relay only. Leave it out if your sandboxes run inside your
   # private network.
   - ../../components/ingress/sandbox
+  # Recommended: which pod may reach which, and the backend's way out held to
+  # its own namespace and the public internet, never the cloud's metadata
+  # service or a private range you did not open. Needs a network plugin that
+  # enforces NetworkPolicy.
+  - ../../components/network-policy
 
 images:
   - name: langalpha-backend
@@ -50,4 +59,7 @@ patches:
     target:
       kind: Ingress
       name: langalpha-sandbox
+  - path: patches/network-policy-edge.yaml
+  - path: patches/network-policy-data.yaml
+  - path: patches/network-policy-redis.yaml
   - path: patches/db-ca.yaml

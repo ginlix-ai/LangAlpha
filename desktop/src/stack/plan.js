@@ -157,9 +157,34 @@ function rawDatabase(raw) {
 }
 
 /**
- * A `postgres://` override as the backend's DB_* variables. Its `sslmode` is
- * kept, so a server that must be reached over TLS is, and with none named the
- * connection asks for TLS where the server offers it, as libpq does. Any other
+ * The value of `sslrootcert` as the text carries it, percent-decoded once and
+ * with `+` kept, as libpq reads it. Blank is none.
+ */
+function rawSslRootCert(raw) {
+  // The query runs from the first `?`; a later one is part of a value.
+  const beforeHash = raw.split('#')[0]
+  const query = beforeHash.includes('?') ? beforeHash.slice(beforeHash.indexOf('?') + 1) : ''
+  for (const pair of query.split('&')) {
+    const eq = pair.indexOf('=')
+    const key = eq < 0 ? pair : pair.slice(0, eq)
+    try {
+      // The name is decoded too, since `%73slrootcert` is the same parameter to libpq.
+      if (decodeURIComponent(key) !== 'sslrootcert') continue
+      return decodeURIComponent(eq < 0 ? '' : pair.slice(eq + 1)).trim()
+    } catch {
+      throw new Error('LANGALPHA_DESKTOP_PG_URL sets an sslrootcert that cannot be read')
+    }
+  }
+  return ''
+}
+
+/**
+ * A `postgres://` override as the backend's DB_* variables. Its `sslmode` and
+ * `sslrootcert` are kept, so a server that must be reached over TLS is, and with
+ * none named the connection asks for TLS where the server offers it, as libpq
+ * does. `sslrootcert` is an absolute path to a CA bundle, or `system` for the
+ * operating system's store, which takes `verify-full`; with it set and no
+ * `sslmode` the mode is `verify-full`, as the backend reads it. Any other
  * parameter is refused, since the backend takes only DB_* variables and would
  * otherwise connect without it.
  */
@@ -186,9 +211,18 @@ function parseDbUrl(given) {
   // Named twice, libpq takes the last and this would read the first.
   const repeated = keys.find((key, i) => keys.indexOf(key) !== i)
   if (repeated) throw new Error(`LANGALPHA_DESKTOP_PG_URL sets ${repeated} more than once`)
-  const unsupported = keys.filter((key) => key !== 'sslmode')
+  const unsupported = keys.filter((key) => key !== 'sslmode' && key !== 'sslrootcert')
   if (unsupported.length > 0) {
-    throw new Error(`LANGALPHA_DESKTOP_PG_URL sets ${unsupported.join(', ')}, which the app cannot pass on; only sslmode is supported`)
+    throw new Error(`LANGALPHA_DESKTOP_PG_URL sets ${unsupported.join(', ')}, which the app cannot pass on; only sslmode and sslrootcert are supported`)
+  }
+  const sslrootcert = rawSslRootCert(raw)
+  // A relative path would be read from whatever folder the backend starts in.
+  if (sslrootcert && sslrootcert !== 'system' && !/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(sslrootcert)) {
+    throw new Error('LANGALPHA_DESKTOP_PG_URL sets an sslrootcert that is neither an absolute path nor "system"')
+  }
+  const givenMode = url.searchParams.get('sslmode') || ''
+  if (sslrootcert === 'system' && givenMode && givenMode.toLowerCase() !== 'verify-full') {
+    throw new Error(`LANGALPHA_DESKTOP_PG_URL sets sslrootcert=system with sslmode=${givenMode}; it takes verify-full, which is also the default with it`)
   }
   // With no database named, Postgres connects to the one named after the user.
   const name = rawDatabase(raw) || decodeURIComponent(url.username)
@@ -204,7 +238,8 @@ function parseDbUrl(given) {
     user: decodeURIComponent(url.username),
     password: decodeURIComponent(url.password),
     name,
-    sslmode: url.searchParams.get('sslmode') || 'prefer',
+    sslmode: givenMode || (sslrootcert ? 'verify-full' : 'prefer'),
+    ...(sslrootcert ? { sslrootcert } : {}),
   }
 }
 
@@ -240,6 +275,7 @@ function backendEnv({ layout, from, db, redisUrl, byokKey, relaySecret, ownerSec
     DB_NAME: db.name,
     // The bundled Postgres listens on loopback only, with no certificate.
     DB_SSLMODE: db.sslmode || 'disable',
+    ...(db.sslrootcert ? { DB_SSLROOTCERT: db.sslrootcert } : {}),
     REDIS_URL: redisUrl,
     BYOK_ENCRYPTION_KEY: byokKey,
     // Without it the relay is off, and with it the connectors the user signs in to.

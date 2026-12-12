@@ -10,13 +10,34 @@
 # Run (manually, for debugging):
 #   docker run --rm -it langalpha-sandbox:latest bash
 
-FROM ubuntu:24.04
+# ubuntu:24.04, pinned to its multi-arch index digest so a rebuild starts from
+# the same base. To move it: docker buildx imagetools inspect ubuntu:24.04
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 # Keep NODE_VERSION and PLAYWRIGHT_VERSION in sync with SANDBOX_NODE_VERSION and
 # SANDBOX_PLAYWRIGHT_VERSION in src/harness/core/sandbox/_defaults.py (the
 # Daytona snapshot uses those).
 ARG NODE_VERSION=24.22.0
 ARG PLAYWRIGHT_VERSION=1.64.0
+
+# sha256 of every release file downloaded below, per architecture, taken from
+# the checksums each project publishes with the release (uv's *.sha256 files,
+# Node's SHASUMS256.txt, gh's gh_<version>_checksums.txt, polymarket-cli's
+# checksums.txt). A download that does not match fails the build, so a version
+# bump changes its sums with it. _image_recipe.py holds the same values for the
+# Daytona and E2B images. uv matches UV_VERSION in providers/_ssh_bootstrap.py.
+ARG UV_VERSION=0.12.24
+ARG UV_SHA256_AMD64=48170bd200a5430298c18f3b264485a1f3a8605f01088277daf6e37633edf0f5
+ARG UV_SHA256_ARM64=7f9ab4726d743b6a92e310477a7840c8a8a7b3938cb3c4657d541342fca75011
+ARG NODE_SHA256_AMD64=cc2f601cee82d9a5a233302fe307abc600727035fd7d2c3a3571755989e95008
+ARG NODE_SHA256_ARM64=fef00bb4d36e1c50104a9775a10359beee98f162b4104dd12472c75065c6a143
+ARG GH_SHA256_AMD64=c6e5537631fca45f277ef405ce8751d139b491e9402cc20891a003525a8773b2
+ARG GH_SHA256_ARM64=5f5d89563bf26751e2173b37e594065504e85b6b781c1f1832d24bf2c2b4554f
+ARG POLYMARKET_SHA256_AMD64=b9f70ad1e3553de8a6546025ea1c7d14d69d51949c7609cac4cf8d9c686baa72
+ARG POLYMARKET_SHA256_ARM64=4c94f152404483cdfe6fa3fed60b633a36f2fc813f3ee78091e6046423144292
+# Docker's apt signing key (fingerprint 9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C
+# 0EBF CD88). Everything installed from its apt repo is trusted through it.
+ARG DOCKER_GPG_SHA256=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
 
 # vCPU the container will actually be allowed to use. The BLAS/OpenMP caps below
 # are set from it; the Daytona snapshot takes the same number from its tier.
@@ -45,14 +66,29 @@ RUN apt-get update \
         poppler-utils pandoc qpdf fuse3 \
         libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-draw \
         fonts-noto-cjk fonts-dejavu-core fonts-opensymbol \
-    # -- uv (Python package manager) — relocate BOTH uv and uvx; the MCP
-    #    command allowlist permits `uvx`, so it must be on PATH too. --
-    && curl -LsSf https://astral.sh/uv/install.sh | sh \
-    && mv /root/.local/bin/uv /root/.local/bin/uvx /usr/local/bin/ \
+    # -- Each release file's name for this architecture, and its sha256 --
+    && case "$(dpkg --print-architecture)" in \
+        amd64) GH_ARCH=amd64 NODE_ARCH=x64 RUST_ARCH=x86_64 \
+            UV_SHA256="${UV_SHA256_AMD64}" NODE_SHA256="${NODE_SHA256_AMD64}" \
+            GH_SHA256="${GH_SHA256_AMD64}" POLYMARKET_SHA256="${POLYMARKET_SHA256_AMD64}" ;; \
+        arm64) GH_ARCH=arm64 NODE_ARCH=arm64 RUST_ARCH=aarch64 \
+            UV_SHA256="${UV_SHA256_ARM64}" NODE_SHA256="${NODE_SHA256_ARM64}" \
+            GH_SHA256="${GH_SHA256_ARM64}" POLYMARKET_SHA256="${POLYMARKET_SHA256_ARM64}" ;; \
+        *) echo "unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac \
+    # -- uv (Python package manager), the release's static musl build. Install
+    #    BOTH uv and uvx; the MCP command allowlist permits `uvx`, so it must
+    #    be on PATH too. --
+    && curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${RUST_ARCH}-unknown-linux-musl.tar.gz" \
+        -o /tmp/uv.tar.gz \
+    && echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/uv.tar.gz -C /tmp \
+    && mv "/tmp/uv-${RUST_ARCH}-unknown-linux-musl/uv" "/tmp/uv-${RUST_ARCH}-unknown-linux-musl/uvx" /usr/local/bin/ \
+    && rm -rf /tmp/uv.tar.gz "/tmp/uv-${RUST_ARCH}-unknown-linux-musl" \
     # -- Node.js (direct binary — avoids apt mirror flakiness) --
-    && NODE_ARCH=$([ "$(dpkg --print-architecture)" = "arm64" ] && echo "arm64" || echo "x64") \
     && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" \
         -o /tmp/node.tar.xz \
+    && echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c - \
     && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 \
     && rm /tmp/node.tar.xz \
     # -- NPM global packages. playwright is pinned to the same version as the
@@ -64,16 +100,16 @@ RUN apt-get update \
     && npm cache clean --force \
     && rm -rf /root/.npm/_npx \
     # -- GitHub CLI (multi-arch: amd64 / arm64) --
-    && GH_ARCH=$(dpkg --print-architecture) \
     && curl -fsSL "https://github.com/cli/cli/releases/download/v2.87.3/gh_2.87.3_linux_${GH_ARCH}.tar.gz" \
         -o /tmp/gh.tar.gz \
+    && echo "${GH_SHA256}  /tmp/gh.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/gh.tar.gz -C /tmp \
     && mv "/tmp/gh_2.87.3_linux_${GH_ARCH}/bin/gh" /usr/local/bin/gh \
     && rm -rf /tmp/gh.tar.gz "/tmp/gh_2.87.3_linux_${GH_ARCH}" \
     # -- Polymarket CLI (prediction-market data; multi-arch x86_64 / aarch64) --
-    && POLY_ARCH=$(uname -m) \
-    && curl -fsSL "https://github.com/Polymarket/polymarket-cli/releases/download/v0.1.4/polymarket-v0.1.4-${POLY_ARCH}-unknown-linux-gnu.tar.gz" \
+    && curl -fsSL "https://github.com/Polymarket/polymarket-cli/releases/download/v0.1.4/polymarket-v0.1.4-${RUST_ARCH}-unknown-linux-gnu.tar.gz" \
         -o /tmp/polymarket.tar.gz \
+    && echo "${POLYMARKET_SHA256}  /tmp/polymarket.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/polymarket.tar.gz -C /tmp \
     && mv /tmp/polymarket /usr/local/bin/polymarket \
     && rm -rf /tmp/polymarket.tar.gz \
@@ -81,6 +117,7 @@ RUN apt-get update \
     && install -m 0755 -d /etc/apt/keyrings \
     && curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
         -o /etc/apt/keyrings/docker.asc \
+    && echo "${DOCKER_GPG_SHA256}  /etc/apt/keyrings/docker.asc" | sha256sum -c - \
     && chmod a+r /etc/apt/keyrings/docker.asc \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] \
         https://download.docker.com/linux/ubuntu \

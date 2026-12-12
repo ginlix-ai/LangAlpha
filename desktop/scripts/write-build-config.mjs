@@ -16,6 +16,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { feedProblem } from './feed-url.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const target = path.join(here, '..', 'config', 'build.json')
@@ -84,14 +85,22 @@ if (edition === 'saas') {
 // one that has some: the first must leave no file behind at all.
 const overrides = {}
 if (process.env.DESKTOP_LOGIN_PATH) overrides.loginPath = process.env.DESKTOP_LOGIN_PATH
-if (process.env.DESKTOP_UPDATE_FEED) overrides.updateFeed = process.env.DESKTOP_UPDATE_FEED
+if (process.env.DESKTOP_UPDATE_FEED) {
+  // Its own rule (feed-url.mjs): what an update is held to, so never cleartext
+  // past this machine, while a file:// feed still rehearses one locally.
+  const problem = feedProblem(process.env.DESKTOP_UPDATE_FEED)
+  if (problem) {
+    console.error(`[config] DESKTOP_UPDATE_FEED='${process.env.DESKTOP_UPDATE_FEED}' ${problem}`)
+    process.exit(1)
+  }
+  overrides.updateFeed = process.env.DESKTOP_UPDATE_FEED
+}
 for (const [key, envName] of [['downloadPage', 'DESKTOP_DOWNLOAD_PAGE'], ['releasesPage', 'DESKTOP_RELEASES_PAGE']]) {
   if (!process.env[envName]) continue
   // The overrides that get handed to `shell.openExternal`, so the scheme is
   // the bar and not just parseability: `mailto:` opens an email composer and
   // `file://` opens a path on whoever's machine, both from a button that says
-  // Download. `updateFeed` is deliberately not checked the same way, since a
-  // file:// feed is a legitimate way to rehearse an update locally.
+  // Download.
   const page = process.env[envName]
   let scheme = null
   try { scheme = new URL(page).protocol } catch { scheme = null }

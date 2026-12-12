@@ -10,6 +10,9 @@ on:
   pull_request_review:
     types: [submitted]
 
+permissions:
+  contents: read
+
 concurrency:
   group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
   cancel-in-progress: false
@@ -24,17 +27,25 @@ jobs:
       (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The job's own token only reads. Everything Claude writes (commits,
+    # comments, PR edits) goes through the Claude app token the action mints
+    # from this run's OIDC token, which is what id-token: write is for; that
+    # token's permissions are the action's, not this block's.
     permissions:
-      contents: write
-      pull-requests: write
-      issues: write
+      contents: read
+      pull-requests: read
+      issues: read
       id-token: write
       actions: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 1
+          # The action pushes with its own token through a credential helper,
+          # so the checkout's token never needs to sit in .git/config, where
+          # anything Claude runs could read it.
+          persist-credentials: false
 
       - name: Check review comments for @claude
         id: check_review
@@ -43,7 +54,7 @@ jobs:
           # Fetch all inline comments from this review
           echo "Fetching review comments..."
           REVIEW_COMMENTS=$(gh api \
-            repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews/${{ github.event.review.id }}/comments \
+            "repos/$REPO/pulls/$PR_NUMBER/reviews/$REVIEW_ID/comments" \
             --jq '.[].body' 2>/dev/null || echo "")
 
           # Combine the review body (passed via env so it is never interpolated
@@ -60,6 +71,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REVIEW_BODY: ${{ github.event.review.body }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVIEW_ID: ${{ github.event.review.id }}
 
       - name: Run Claude Code
         id: claude
@@ -68,12 +82,18 @@ jobs:
           (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
           (github.event_name == 'pull_request_review' && steps.check_review.outputs.has_claude == 'true') ||
           (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           allowed_bots: 'claude[bot]'
           additional_permissions: |
             actions: read
+          # The listed package managers and test runners (npm, npx, pnpm, pip,
+          # uv, pytest, make) run code from the checked-out repository, so this
+          # job is only as trusted as that checkout and the text it is asked
+          # to act on. The guard is the action's check that the person who
+          # mentioned it has write access. Bare interpreters and bare `gh` are
+          # left out; `gh` is limited to the subcommands listed.
           claude_args: |
-            --allowedTools "Bash(git mv:*)" "Bash(git rm:*)" "Bash(git checkout:*)" "Bash(git stash:*)" "Bash(git cherry-pick:*)" "Bash(cp:*)" "Bash(mv:*)" "Bash(mkdir:*)" "Bash(rm:*)" "Bash(rsync:*)" "Bash(npm:*)" "Bash(npx:*)" "Bash(pnpm:*)" "Bash(pip:*)" "Bash(uv:*)" "Bash(pytest:*)" "Bash(make:*)" "Bash(gh:*)" "Bash(ruff:*)" "Bash(python:*)" "Bash(python3:*)" "Bash(node:*)" "Bash(cat:*)" "Bash(ls:*)" "Bash(find:*)" "Bash(grep:*)" "Bash(head:*)" "Bash(tail:*)" "Bash(wc:*)" "Bash(diff:*)" "Bash(sort:*)"
+            --allowedTools "Bash(git mv:*)" "Bash(git rm:*)" "Bash(git checkout:*)" "Bash(git stash:*)" "Bash(git cherry-pick:*)" "Bash(cp:*)" "Bash(mv:*)" "Bash(mkdir:*)" "Bash(rm:*)" "Bash(npm:*)" "Bash(npx:*)" "Bash(pnpm:*)" "Bash(pip:*)" "Bash(uv:*)" "Bash(pytest:*)" "Bash(make:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr edit:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh search:*)" "Bash(gh run view:*)" "Bash(gh run list:*)" "Bash(ruff:*)" "Bash(cat:*)" "Bash(ls:*)" "Bash(grep:*)" "Bash(head:*)" "Bash(tail:*)" "Bash(wc:*)" "Bash(diff:*)" "Bash(sort:*)"
             --append-system-prompt "PR DESCRIPTION — when asked to fill, write, or revise the PR description (or when the comment is just '@claude' with no other instructions on a PR with an empty/template-only description), do the following: 1. Run 'gh pr diff <PR_NUMBER>' to understand all changes. 2. Run 'gh pr view <PR_NUMBER>' to read the current description. 3. Write a description following this template: ## Summary\n(What changed and why — 2-3 sentences)\n\n## Changes\n(Bullet list of key modifications)\n\n## Test Plan\n(How this was or should be tested). 4. Update in place with 'gh pr edit <PR_NUMBER> --body \"<description>\"'. 5. If revising an existing description, preserve any manually written context and improve/expand rather than replace. QUALITY GATES — before committing changes, run the relevant checks: Python changes: run 'ruff check . && ruff format --check .' and fix any issues. Frontend (web/) changes: run 'cd web && npx eslint .' and fix any issues. Backend changes: run 'uv run pytest tests/unit/ -x -q' to verify tests pass. NEVER commit .env files or credentials."

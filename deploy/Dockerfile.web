@@ -23,8 +23,9 @@ ENV VITE_SUPABASE_URL=${VITE_SUPABASE_URL}
 ENV VITE_SUPABASE_PUBLISHABLE_KEY=${VITE_SUPABASE_PUBLISHABLE_KEY}
 ENV VITE_PLATFORM_URL=${VITE_PLATFORM_URL}
 ENV VITE_CDN_BASE=${VITE_CDN_BASE}
-# Declared without a default or an ENV, so a build that passes nothing still
-# reads the value from web/.env, which an empty variable here would override.
+# Declared without a default or an ENV, so a build that passes nothing keeps
+# the app's own default, which an empty variable here would override. No
+# web/.env reaches the build (.dockerignore): pass values as build arguments.
 ARG VITE_PRIVACY_URL
 ARG VITE_SUPPORT_CONTACT_ENABLED
 # The product the build carries, the same way: unset keeps the app's default

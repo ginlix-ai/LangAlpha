@@ -238,7 +238,9 @@ export default function ExportPreviewModal({
         `--print-line-height:${debouncedTypo.height}`,
         `--print-font-family:${debouncedTypo.font}`,
       ].join(';');
-      wrapper.innerHTML = sourceEl.innerHTML;
+      // Cloned as nodes, not re-parsed from markup: what the sanitizer passed
+      // stays the tree it passed.
+      wrapper.append(...Array.from(sourceEl.childNodes, (node) => node.cloneNode(true)));
 
       const fragment = document.createDocumentFragment();
       fragment.appendChild(wrapper);

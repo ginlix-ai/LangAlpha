@@ -1,0 +1,14 @@
+# Your Redis (secret.env.example's REDIS_URL): the subnet it lives in, on the
+# port of REDIS_URL, for the backend alone. Placeholders as in
+# network-policy-edge.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: langalpha-external-redis
+spec:
+  egress:
+    - to:
+        - ipBlock:
+            cidr: "<redis-subnet-cidr>"
+      ports:
+        - {protocol: TCP, port: 6379}

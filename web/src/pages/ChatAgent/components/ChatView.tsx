@@ -325,6 +325,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     setOverride: setFilePanelWorkspaceId,
     shownWorkspaceId: panelWorkspaceId,
     files: workspaceFiles,
+    truncated: filesTruncated,
     loading: filesLoading,
     error: filesError,
     refresh: refreshFiles,
@@ -2306,6 +2307,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   onOpenFile={handleOpenFileFromChat}
                   getRecentWritePaths={getRecentWritePaths}
                   files={workspaceFiles}
+                  filesTruncated={filesTruncated}
                   filesLoading={filesLoading}
                   filesError={filesError}
                   onRefreshFiles={refreshFiles}
@@ -2381,6 +2383,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       onOpenFile={handleOpenFileFromChat}
                       getRecentWritePaths={getRecentWritePaths}
                       files={workspaceFiles}
+                      filesTruncated={filesTruncated}
                       filesLoading={filesLoading}
                       filesError={filesError}
                       onRefreshFiles={refreshFiles}

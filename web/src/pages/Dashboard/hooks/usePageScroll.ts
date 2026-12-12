@@ -14,7 +14,6 @@ interface UsePageScrollOptions {
   /** The element the app lays out: the frame, or the frame host relaying for it. */
   frameRef: RefObject<HTMLIFrameElement | null>;
   src: string;
-  sandbox: string;
   /** Where the document should open, asked at its hello and again by `restore`. */
   place: () => ScrollPlace;
   /** Where the reader has scrolled the document to. */
@@ -28,13 +27,13 @@ interface UsePageScrollOptions {
  * reports on. Only the first document the frame loads is answered: one a link
  * took the frame to is not the page whose place is kept.
  */
-export function usePageScroll({ frameRef, src, sandbox, place, onScroll }: UsePageScrollOptions): { restore: () => void } {
+export function usePageScroll({ frameRef, src, place, onScroll }: UsePageScrollOptions): { restore: () => void } {
   const greeted = useRef(false);
 
   const restore = () => {
     const win = frameRef.current?.contentWindow;
     if (!win || !greeted.current) return;
-    const origin = messageOrigin(src, sandbox);
+    const origin = messageOrigin(src);
     const at = place();
     win.postMessage({ type: 'page:restore-scroll', x: at.x, y: at.y }, origin === 'null' ? '*' : origin);
   };
@@ -43,7 +42,7 @@ export function usePageScroll({ frameRef, src, sandbox, place, onScroll }: UsePa
     // Its window and its origin, as the page bridge's other hosts check: an
     // opaque document posts as 'null', so the window is what names it.
     const win = frameRef.current?.contentWindow;
-    if (!win || event.source !== win || event.origin !== messageOrigin(src, sandbox)) return;
+    if (!win || event.source !== win || event.origin !== messageOrigin(src)) return;
     const message = parsePageMessage(event.data);
     if (message?.type === 'page:ready') {
       if (greeted.current) return;

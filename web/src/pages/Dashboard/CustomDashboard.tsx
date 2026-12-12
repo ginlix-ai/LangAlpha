@@ -242,7 +242,7 @@ interface FrameLayerProps {
 function FrameLayer({ url, sandbox, title, shown, settle, onReady, place, onScroll, bridge }: FrameLayerProps): React.ReactElement {
   const app = useAppFrame(url, bridge, sandbox);
   const [loaded, setLoaded] = useState(false);
-  const scroll = usePageScroll({ frameRef: app.frame.ref, src: url, sandbox, place, onScroll });
+  const scroll = usePageScroll({ frameRef: app.frame.ref, src: url, place, onScroll });
   const ready = useEffectEvent(() => {
     // Asked at its hello too; the reader may have moved since.
     if (!shown) scroll.restore();

@@ -11,6 +11,7 @@ use anyhow::{Context, anyhow};
 use tokio::time::Instant;
 use tracing::{info, warn};
 
+use crate::address::{host, origin_of};
 use crate::folder::{Identity, Paired};
 use crate::keys;
 
@@ -270,54 +271,75 @@ fn hostname() -> String {
 }
 
 fn agent(url: &str, within: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
+    let config = ureq::Agent::config_builder().http_status_as_error(false);
+    // A plain-http address is this machine, and the request goes to it
+    // directly: no proxy from the environment carries the key or the pin.
+    let config = if url.starts_with("https://") {
+        config
+    } else {
+        config.proxy(None)
+    };
+    config
         // A deployment reached over https is never left for http on a
         // redirect, which would carry the key and the gateway's pin in clear.
         .https_only(url.starts_with("https://"))
+        // Nor for anywhere else: the key a login is let in by and the gateway
+        // the tunnel trusts come only from the host the user agreed to, as
+        // the pairing script's own requests take them. A redirect is answered
+        // as the refusal it is.
+        .max_redirects(0)
         // A report waits while the deployment dials the machine, within what
         // is left of the run.
         .timeout_global(Some(within))
-        // The system store is what this Mac and the app already trust, so a
-        // private or company-inspected root works here too.
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                .build(),
-        )
+        .tls_config(crate::tls::config())
         .build()
         .into()
 }
 
-/// The host a URL names, for saying which one could not be reached.
-fn host(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    rest.split('/').next().unwrap_or(rest)
+/// A redirect to `location`, which `agent` does not follow, as the refusal it
+/// is, naming where it went by origin alone.
+fn redirected(location: &str) -> PairError {
+    PairError::Deployment(match origin_of(location) {
+        Some(to) => format!(
+            "The server redirected to {to}. If that is the right address, pair again with it."
+        ),
+        None => "The server redirected without naming an address. Pair again with the address LangAlpha shows.".into(),
+    })
 }
 
 /// A GET, or a POST of `form`, answered with its status and trimmed body
-/// within `within`.
+/// within `within`. A redirect is answered as its refusal ([`redirected`]).
 async fn call(
     url: String,
     form: Option<Form>,
     within: Duration,
 ) -> Result<(u16, String), PairError> {
     let host = host(&url).to_string();
-    let answer = tokio::task::spawn_blocking(move || -> Result<(u16, String), ureq::Error> {
-        let agent = agent(&url, within);
-        let mut response = match form {
-            Some(form) => agent.post(&url).send_form(form)?,
-            None => agent.get(&url).call()?,
-        };
-        let body = response.body_mut().read_to_string()?;
-        Ok((response.status().as_u16(), body.trim().to_string()))
-    })
+    let answer = tokio::task::spawn_blocking(
+        move || -> Result<Result<(u16, String), PairError>, ureq::Error> {
+            let agent = agent(&url, within);
+            let mut response = match form {
+                Some(form) => agent.post(&url).send_form(form)?,
+                None => agent.get(&url).call()?,
+            };
+            let status = response.status().as_u16();
+            if (300..400).contains(&status) {
+                let to = response
+                    .headers()
+                    .get("location")
+                    .and_then(|v| v.to_str().ok());
+                return Ok(Err(redirected(to.unwrap_or_default().trim())));
+            }
+            let body = response.body_mut().read_to_string()?;
+            Ok(Ok((status, body.trim().to_string())))
+        },
+    )
     .await
     .map_err(|e| PairError::Local(e.into()))?;
     answer.map_err(|e| {
         warn!("Could not reach {host}: {e}");
         PairError::Unreachable(host)
-    })
+    })?
 }
 
 #[cfg(test)]
@@ -432,6 +454,74 @@ mod tests {
         Ok(())
     }
 
+    /// A server on loopback that answers each request with `answer`, and says
+    /// so each time it is asked.
+    async fn answering(
+        answer: String,
+    ) -> anyhow::Result<(String, tokio::sync::mpsc::UnboundedReceiver<()>)> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let origin = format!("http://{}", listener.local_addr()?);
+        let (asked, seen) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((mut tcp, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0u8; 1];
+                    if tcp.read(&mut byte).await? == 0 {
+                        break;
+                    }
+                    request.push(byte[0]);
+                }
+                let _ = asked.send(());
+                tcp.write_all(answer.as_bytes()).await?;
+            }
+            anyhow::Ok(())
+        });
+        Ok((origin, seen))
+    }
+
+    #[tokio::test]
+    async fn takes_a_redirect_as_a_refusal_rather_than_following_it() -> anyhow::Result<()> {
+        let elsewhere = format!("tunnel_id=t\nknown_hosts=gw {}", key_line());
+        let (other, mut asked_elsewhere) = answering(format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{elsewhere}",
+            elsewhere.len()
+        ))
+        .await?;
+        let (deployment, _) = answering(format!(
+            "HTTP/1.1 302 Found\r\nLocation: {other}/key\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ))
+        .await?;
+
+        let answer = call(format!("{deployment}/key"), None, Duration::from_secs(5)).await;
+        assert_eq!(
+            answer.map_err(|e| e.user_message()),
+            Err(format!(
+                "The server redirected to {other}. If that is the right address, pair again with it."
+            ))
+        );
+        assert!(
+            asked_elsewhere.try_recv().is_err(),
+            "the redirect was followed"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn says_where_a_redirect_went_by_origin_alone() {
+        let said = |location: &str| redirected(location).user_message();
+        assert_eq!(
+            said("https://user:pw@www.example.com/api/key?code=secret"),
+            "The server redirected to https://www.example.com. If that is the right address, pair again with it."
+        );
+        assert_eq!(
+            said("/other"),
+            "The server redirected without naming an address. Pair again with the address LangAlpha shows."
+        );
+    }
+
     #[test]
     fn stops_a_run_with_the_sentence_shown_here() {
         let local = PairError::Local(anyhow!("the deployment lost the tunnel"));
@@ -442,5 +532,17 @@ mod tests {
                 ("run", "0123456789abcdef".to_string())
             ]
         );
+    }
+
+    #[test]
+    fn plain_http_ignores_an_environment_proxy_and_https_keeps_it() {
+        // SAFETY: only this test writes it, and the other tests do not depend on it.
+        unsafe { std::env::set_var("ALL_PROXY", "http://127.0.0.1:9") };
+        let within = Duration::from_secs(1);
+        let plain = agent("http://127.0.0.1:1/script", within);
+        let tls = agent("https://deployment.example/script", within);
+        unsafe { std::env::remove_var("ALL_PROXY") };
+        assert!(plain.config().proxy().is_none());
+        assert!(tls.config().proxy().is_some());
     }
 }

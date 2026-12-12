@@ -26,13 +26,26 @@ if (supabaseUrl && !supabaseKey) {
 const isBrowser = typeof window !== 'undefined' && typeof window.document !== 'undefined';
 const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
 
+/**
+ * A cookie's name or value as written, when it is not valid percent-encoding.
+ * Any page on the domain can set such a cookie (`x=100%`), and a throw here
+ * would fail every session read and write, so no one could sign in.
+ */
+function decodeCookiePart(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 function parseCookies(): { name: string; value: string }[] {
   if (typeof document === 'undefined' || !document.cookie) return [];
   return document.cookie.split('; ').filter(Boolean).map((part) => {
     const eq = part.indexOf('=');
     return eq === -1
       ? { name: part, value: '' }
-      : { name: decodeURIComponent(part.slice(0, eq)), value: decodeURIComponent(part.slice(eq + 1)) };
+      : { name: decodeCookiePart(part.slice(0, eq)), value: decodeCookiePart(part.slice(eq + 1)) };
   });
 }
 

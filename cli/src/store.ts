@@ -84,12 +84,14 @@ export function readStore(): Store {
   return loadStore(false);
 }
 
-/** Owner-only, and whole: written beside the file and renamed over it. */
+/** Owner-only from the moment it exists, and whole: written to a new file
+ *  beside it, never through whatever had that name, and renamed over it. */
 function writeStore(store: Store): void {
   const path = join(ensureConfigDir(), "credentials.json");
   const tmp = `${path}.${process.pid}.tmp`;
   try {
-    writeFileSync(tmp, JSON.stringify(store, null, 2), { mode: 0o600 });
+    rmSync(tmp, { force: true });
+    writeFileSync(tmp, JSON.stringify(store, null, 2), { mode: 0o600, flag: "wx" });
     chmodSync(tmp, 0o600);
     renameSync(tmp, path);
   } catch (e) {

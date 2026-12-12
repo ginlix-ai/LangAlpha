@@ -121,7 +121,7 @@ jobs:
       # `contents: read` bounds what the token can do; this stops it being
       # written into .git/config at all, where anything this job installs and
       # runs could read it. Nothing here pushes.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
@@ -134,11 +134,14 @@ jobs:
           # was written by without a second copy of the version to keep in sync.
           package_json_file: desktop/package.json
 
-      - uses: actions/setup-node@v4
+      # No caches anywhere in this job, which holds the signing secrets. A
+      # cache entry on the default branch can be written by any run in that
+      # scope, a pull_request_target run of a fork's code included, and
+      # restoring one unpacks its archive onto this runner before anything
+      # here could check it.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: desktop/pnpm-lock.yaml
 
       - run: pnpm install --frozen-lockfile
 
@@ -148,17 +151,7 @@ jobs:
         if: runner.os != 'Windows'
         with:
           version: "0.12.24"
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-
-      # What the bundler downloads, never what it compiles. fetchPinned hashes each
-      # file against its pin on every run, so a cache hit that is anything else is
-      # discarded and downloaded again.
-      - uses: actions/cache@v4
-        if: runner.os != 'Windows'
-        with:
-          path: desktop/dist/bundle-cache
-          key: desktop-bundle-${{ matrix.os }}-${{ hashFiles('desktop/scripts/bundle-backend.mjs') }}
+          enable-cache: false
 
       - name: Stamp version
         if: needs.resolve.outputs.version != ''
@@ -281,7 +274,7 @@ jobs:
             && echo "::notice::update manifests: $(cd "dist/$DESKTOP_EDITION" && ls "$CHANNEL"*.yml | tr '\n' ' ')" \
             || echo "::warning::no update manifest; builds from this run cannot update themselves"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: langalpha-desktop-${{ env.DESKTOP_EDITION }}-${{ matrix.os }}
           retention-days: 14

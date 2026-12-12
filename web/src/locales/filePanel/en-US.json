@@ -274,6 +274,7 @@
   "noSearchMatches": "No files match",
   "refNotFound": "Couldn't find {{path}} in this workspace.",
   "refAmbiguous": "More than one file matches {{path}}. Pick one below.",
+  "listingTruncated": "Showing the first {{count}} files. This folder has more.",
   "restoreIncomplete": "Files from this workspace's backup are still being restored. The next start retries it, so some files may be missing until then.",
   "focusLine": "Line {{line}}",
   "focusLines": "Lines {{start}}–{{end}}",

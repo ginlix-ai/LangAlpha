@@ -205,3 +205,41 @@ describe("approval wait", () => {
     expect(stderr).toEqual([]);
   });
 });
+
+describe("redirects", () => {
+  const moved = (status: number, location: string) => new Response(null, { status, headers: { location } });
+  const sentTo = () => fetchMock.mock.calls.map(([url]) => String(url));
+
+  it("follows one within the server, with the token, and never one to another host", async () => {
+    fetchMock.mockResolvedValueOnce(moved(307, "/y")).mockResolvedValueOnce(moved(302, "https://elsewhere.test/steal"));
+    const err = await failure(api().send("GET", "/x"));
+    expect(err.message).toBe(
+      "The server at http://server.test redirected to https://elsewhere.test. If that is the right address, run the command again with it.",
+    );
+    expect(err.message).not.toContain("steal");
+    expect(sentTo()).toEqual(["http://server.test/x", "http://server.test/y"]);
+    expect(new Headers(fetchMock.mock.calls[1]![1].headers).get("authorization")).toBe("Bearer tok");
+  });
+
+  it("says a same-host http to https redirect wants https, and does not follow it", async () => {
+    fetchMock.mockResolvedValueOnce(moved(301, "https://server.test/x?code=secret"));
+    const err = await failure(api().send("GET", "/x"));
+    expect(err.message).toBe("The server at http://server.test wants https. Run the command again with https://server.test.");
+    expect(sentTo()).toEqual(["http://server.test/x"]);
+  });
+
+  it("asks again by GET, without the body, after a 303", async () => {
+    fetchMock.mockResolvedValueOnce(moved(303, "/done")).mockResolvedValueOnce(reply(200, { ok: true }));
+    expect(await api().json("POST", "/x", { body: { a: 1 } })).toEqual({ ok: true });
+    const [, init] = fetchMock.mock.calls[1]!;
+    expect(init.method).toBe("GET");
+    expect(init.body).toBeUndefined();
+    expect(new Headers(init.headers).get("content-type")).toBeNull();
+  });
+
+  it("refuses a path that would make the server's address another host's", async () => {
+    const err = await failure(api().send("GET", "@elsewhere.test/x"));
+    expect(err.message).toContain("Refusing");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

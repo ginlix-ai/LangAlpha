@@ -40,18 +40,21 @@ vi.mock('../methods', async (importOriginal) => {
 const PAGE = `${window.location.origin}/api/v1/files/page.html`;
 // An opaque frame: served HTML without allow-same-origin.
 const OPAQUE = 'allow-scripts';
-// A frame whose document keeps the page's origin.
+// A frame whose document keeps its own origin: an app on a host of its own,
+// heard through the frame host, so from the app's origin. On the app's own
+// origin a frame never keeps one (`frameSandbox`).
 const SAME_ORIGIN = 'allow-scripts allow-same-origin';
+const ELSEWHERE = 'https://app-1.preview.example/page.html';
 
 let frame: HTMLIFrameElement;
 let posted: ReturnType<typeof vi.fn>;
 
-function mount(props: Partial<BridgeOptions> & { loaded?: boolean } = {}, sandbox = OPAQUE) {
+function mount(props: Partial<BridgeOptions> & { loaded?: boolean } = {}, sandbox = OPAQUE, src = PAGE) {
   const queryClient = new QueryClient();
   const frameRef = { current: frame };
   const ui = (p: typeof props) => (
     <QueryClientProvider client={queryClient}>
-      <AppBridge frameRef={frameRef} src={PAGE} sandbox={sandbox} {...p} grantKey={p.grantKey ?? null} />
+      <AppBridge frameRef={frameRef} src={src} sandbox={sandbox} {...p} grantKey={p.grantKey ?? null} />
     </QueryClientProvider>
   );
   const view = render(ui(props));
@@ -184,7 +187,7 @@ describe('AppBridge: sessions', () => {
 
   it('answers nothing after a bye until a new hello, in a frame that keeps its origin', async () => {
     const origin = window.location.origin;
-    mount({}, SAME_ORIGIN);
+    mount({}, SAME_ORIGIN, ELSEWHERE);
     send({ type: 'hello', scopes: ['news'], doc: 'd1' }, origin);
     send({ type: 'bye', doc: 'd1' }, origin);
     send({ type: 'req', id: 'r1', method: 'news.list' }, origin);

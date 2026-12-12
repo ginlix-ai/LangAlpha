@@ -1,10 +1,25 @@
 from __future__ import annotations
 
+import asyncio
+import time
+
 import pytest
 
 from harness.core.sandbox.runtime import RuntimeState
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+
+
+async def _reads_running(sandbox, within: float = 60.0) -> bool:
+    """Whether the runtime reads as running within ``within`` seconds. A
+    provider's state read can trail the start a reconnect waited for, so the
+    first read after one is not held to it."""
+    deadline = time.monotonic() + within
+    while await sandbox.runtime.get_state() != RuntimeState.RUNNING:
+        if time.monotonic() >= deadline:
+            return False
+        await asyncio.sleep(0.5)
+    return True
 
 
 class TestReconnection:
@@ -23,7 +38,7 @@ class TestReconnection:
         # Reconnect
         await sandbox.reconnect(sandbox_id)
         assert sandbox.runtime is not None
-        assert await sandbox.runtime.get_state() == RuntimeState.RUNNING
+        assert await _reads_running(sandbox)
 
         # Data should be preserved
         content = await sandbox.adownload_file_bytes(f"{wd}/data/before_stop.txt")

@@ -98,6 +98,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   // File panel (right side, matching ChatView's rightPanelType === 'file')
   const [showFilePanel, setShowFilePanel] = useState(false);
   const [files, setFiles] = useState<string[]>([]);
+  const [filesTruncated, setFilesTruncated] = useState(false);
   const [filesLoading, setFilesLoading] = useState(false);
   // Where the one listing fetch stands, so a second opener (or a re-render
   // while it is in flight) does not ask again. A failed fetch goes back to
@@ -380,6 +381,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   // and its listing belong to the share they were opened on.
   useEffect(() => {
     setFiles([]);
+    setFilesTruncated(false);
     setShowFilePanel(false);
     setFilePanelTarget(null);
   }, [shareToken]);
@@ -400,6 +402,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
         if (cancelled) return;
         const listed = result.files || [];
         setFiles(listed);
+        setFilesTruncated(result.truncated === true);
         // An empty listing is asked again on the next open, as it was before
         // the load moved here: files can land after the share was made.
         filesFetchRef.current = { token: shareToken, state: listed.length ? 'loaded' : 'idle' };
@@ -596,6 +599,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
         // browse) has no toggle to stand in for, so it keeps its close.
         panelToggle={canBrowseFiles}
         files={files}
+        filesTruncated={filesTruncated}
         filesLoading={filesLoading}
         target={filePanelTarget}
         onTargetHandled={handleTargetHandled}

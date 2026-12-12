@@ -57,14 +57,19 @@ async def _handshake(tunnels, caplog, **client) -> None:
                     **client,
                 ):
                     pass
-            await gateway_turns()
+            await _until_refused(caplog)
     finally:
         acceptor.close()
 
 
-async def gateway_turns() -> None:
-    for _ in range(20):
-        await asyncio.sleep(0.01)
+async def _until_refused(caplog) -> None:
+    """Waits for the gateway's side of the failed handshake to log its
+    refusal. The bound only stops a hang."""
+    async with asyncio.timeout(10):
+        while not any(
+            r.getMessage().startswith("[guard:ssh_gateway.") for r in caplog.records
+        ):
+            await asyncio.sleep(0.01)
 
 
 @pytest.mark.needs_host("loopback")

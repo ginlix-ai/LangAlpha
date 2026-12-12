@@ -64,7 +64,7 @@ ENV UV_NO_DEV=1
 
 # Install browsers for Scrapling crawling (--with-deps pulls OS libraries)
 # patchright: Chromium for DynamicFetcher (Tier 2)
-# scrapling install: Camoufox for StealthyFetcher (Tier 3)
+# scrapling install: Playwright Chromium and its OS libraries, which StealthyFetcher (Tier 3) drives
 # Playwright's own headless shell too, for the PDF and widget renders: it is
 # what a plain Playwright launch looks for, and patchright pins its revision
 # apart from Playwright's, so the two need not match. A no-op when they do.
@@ -117,5 +117,7 @@ RUN chmod +x /docker_entrypoint.sh
 
 EXPOSE 8000
 
+# Root, unlike Dockerfile.backend's user: the dev stack bind-mounts the host's
+# source tree and Docker socket, whose owners differ from machine to machine.
 ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/docker_entrypoint.sh"]
 CMD ["uv", "run", "python", "server.py", "--host", "0.0.0.0", "--port", "8000", "--reload"]

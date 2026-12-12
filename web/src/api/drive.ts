@@ -2,6 +2,7 @@ import { api, ApiError, delay, type TransferProgress } from '@/api/client';
 import { apiErrorDetailMessage, apiErrorObject, apiErrorStatus } from '@/api/errors';
 import { DriveUploadFailed, getContentLink } from '@/api/driveUploads';
 import { authSessionCheck } from '@/lib/authResets';
+import { clickDownload, downloadBlob, imageUrl } from '@/lib/inertUrl';
 import {
   DRIVE_ERROR_TYPES,
   type DriveAttribution,
@@ -146,10 +147,14 @@ export async function getCommentCounts(space: string): Promise<DriveCommentCount
   return data.entries ?? {};
 }
 
-/** A file by its path, as an object URL: an image a Markdown file in the Drive embeds. */
+/**
+ * A file by its path, as a URL an `<img>` shows it through: an image a
+ * Markdown file in the Drive embeds, never run as a page on the app's origin
+ * (`lib/inertUrl`).
+ */
 export async function objectUrlAt(space: string, path: string): Promise<string> {
   const res = await api.get<Blob>(contentUrl(space), { params: { path }, responseType: 'blob' });
-  return URL.createObjectURL(res.data);
+  return imageUrl(res.data);
 }
 
 export function etagValue(header: string | undefined): string | null {
@@ -409,15 +414,6 @@ export async function getChanges(space: string, since: number, limit = 1000): Pr
   return data;
 }
 
-function clickDownload(href: string, name: string): void {
-  const a = document.createElement('a');
-  a.href = href;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
-
 /**
  * Save a file (or one version of it) to the person's machine under its own
  * name. A file the store holds downloads from its signed address, so the
@@ -435,8 +431,6 @@ export async function downloadFile(space: string, entry: DriveEntry, seq?: numbe
     params: { ...contentParams(entry.id, seq), download: true },
     responseType: 'blob',
   });
-  const url = URL.createObjectURL(res.data);
-  clickDownload(url, entry.name);
   // Revoked after the click has handed the URL to the download.
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(res.data, entry.name, 1000);
 }

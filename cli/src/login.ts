@@ -2,9 +2,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { exchange } from "./credentials.js";
+import { exchange, requireSecretSafe, secretSafe } from "./credentials.js";
 import { CliError, Exit } from "./errors.js";
-import type { Api } from "./http.js";
+import { type Api, fetchSameOrigin, RedirectRefused } from "./http.js";
 import { printable } from "./output.js";
 import { saveLogin } from "./store.js";
 
@@ -92,13 +92,20 @@ interface Endpoints {
 async function endpoints(issuer: string): Promise<Endpoints> {
   const base = issuer.replace(/\/+$/, "");
   if (!URL.canParse(base)) throw new CliError(`The server names an issuer that is not a URL: ${printable(base)}`, Exit.error);
+  // Its settings name where the code and its verifier go: read in the clear
+  // from another machine, anyone on the way could rewrite them.
+  requireSecretSafe(base);
   const { origin, pathname } = new URL(base);
   const path = pathname.replace(/\/+$/, "");
   // OAuth puts the well-known segment before the issuer's path (RFC 8414
   // section 3), OpenID Connect after it; the two agree for an issuer with none.
   const docs = [`${origin}/.well-known/oauth-authorization-server${path}`, `${base}/.well-known/openid-configuration`];
   for (const doc of docs) {
-    const res = await fetch(doc, { signal: AbortSignal.timeout(METADATA_TIMEOUT_MS) }).catch(() => undefined);
+    const res = await fetchSameOrigin(doc, { signal: AbortSignal.timeout(METADATA_TIMEOUT_MS) }).catch((e: unknown) => {
+      // A refused redirect is its own answer, not an unreadable document.
+      if (e instanceof RedirectRefused) throw e;
+      return undefined;
+    });
     if (!res?.ok) continue;
     const meta = (await res.json().catch(() => ({}))) as Partial<Endpoints>;
     if (!meta.authorization_endpoint || !meta.token_endpoint) continue;
@@ -108,13 +115,13 @@ async function endpoints(issuer: string): Promise<Endpoints> {
     // The sign-in page goes to the system's opener, which would run a file: or
     // an app's own scheme as readily as a web page, and the code and its
     // verifier go to the token endpoint: never in the clear from an issuer
-    // reached over TLS.
+    // reached over TLS, nor to a host that ``secretSafe`` refuses from one that is not.
     const tls = new URL(base).protocol === "https:";
     const offWeb = [meta.authorization_endpoint, meta.token_endpoint].some((u) => {
       const scheme = URL.canParse(u) ? new URL(u).protocol : "";
-      return tls ? scheme !== "https:" : scheme !== "https:" && scheme !== "http:";
+      return tls ? scheme !== "https:" : !secretSafe(u);
     });
-    if (offWeb) throw new CliError(`The sign-in settings at ${base} name an endpoint that is not ${tls ? "https" : "a web page"}`, Exit.auth);
+    if (offWeb) throw new CliError(`The sign-in settings at ${base} name an endpoint that is not ${tls ? "https" : "https or on a private network"}`, Exit.auth);
     return meta as Endpoints;
   }
   throw new CliError(`Cannot read the sign-in settings of ${base}`, Exit.error);

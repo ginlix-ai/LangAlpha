@@ -1,7 +1,8 @@
 /**
- * Math has to survive the whole pipeline: remark-math finds it, rehype-katex
- * renders it, and rehype-sanitize runs last, so a KaTeX markup change the
- * schema does not allow strips the output without any error.
+ * Math has to survive the whole pipeline: remark-math finds it, its
+ * `code.language-math` passes rehype-sanitize, and rehype-katex renders it
+ * after, so a remark-math markup change the schema does not allow leaves the
+ * formula as code without any error.
  */
 import { describe, it, expect, vi } from 'vitest';
 import React from 'react';

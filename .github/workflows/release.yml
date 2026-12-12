@@ -20,15 +20,27 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          # Releases are created through the API with GH_TOKEN; nothing pushes.
+          persist-credentials: false
 
+      # The override arrives through env, never interpolated into the script:
+      # an expression is substituted into the text before bash parses it. It
+      # becomes a git tag and is passed to later steps, so only tag-safe
+      # characters get through.
       - name: Determine version tag
         id: version
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version_override }}
         run: |
-          if [ -n "${{ inputs.version_override }}" ]; then
-            TAG="${{ inputs.version_override }}"
+          if [ -n "$VERSION_OVERRIDE" ]; then
+            TAG="$VERSION_OVERRIDE"
+            if ! [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+              echo "::error::version_override '$TAG' is not a tag name (letters, digits, '.', '_' and '-')"
+              exit 1
+            fi
           else
             BASE="v$(date -u +%Y.%m.%d)"
             if git tag -l "$BASE" | grep -q .; then
@@ -61,25 +73,29 @@ jobs:
       - name: Generate release notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PREV_RANGE: ${{ steps.prev.outputs.range }}
+          PREV_TAG: ${{ steps.prev.outputs.tag }}
         run: |
-          ARGS="--version ${{ steps.version.outputs.tag }}"
-          if [ -n "${{ steps.prev.outputs.range }}" ]; then
-            ARGS="$ARGS --range ${{ steps.prev.outputs.range }}"
+          ARGS=(--version "$TAG")
+          if [ -n "$PREV_RANGE" ]; then
+            ARGS+=(--range "$PREV_RANGE")
           fi
-          if [ -n "${{ steps.prev.outputs.tag }}" ]; then
-            ARGS="$ARGS --previous-tag ${{ steps.prev.outputs.tag }}"
+          if [ -n "$PREV_TAG" ]; then
+            ARGS+=(--previous-tag "$PREV_TAG")
           fi
-          python3 scripts/ci/generate_release_notes.py $ARGS --output release_notes.md
+          python3 scripts/ci/generate_release_notes.py "${ARGS[@]}" --output release_notes.md
           cat release_notes.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create draft release
         if: ${{ inputs.dry_run != true }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          gh release create "${{ steps.version.outputs.tag }}" \
+          gh release create "$TAG" \
             --draft \
             --notes-file release_notes.md \
             --target main \
-            --title "${{ steps.version.outputs.tag }}"
-          echo "Draft release created: ${{ steps.version.outputs.tag }}"
+            --title "$TAG"
+          echo "Draft release created: $TAG"

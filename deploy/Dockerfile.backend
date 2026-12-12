@@ -71,13 +71,14 @@ COPY libs/chartkit/ libs/chartkit/
 COPY libs/edgar-engine/ libs/edgar-engine/
 
 # Install dependencies (frozen = use lockfile exactly). The project itself is
-# installed below, once its source is here.
+# installed below, once its source is here. No cache kept: nothing reads
+# root's at runtime, where UV_CACHE_DIR is under /tmp.
 ARG INSTALL_OBSERVABILITY=false
 ARG INSTALL_CLAUDE_CODE=false
 RUN extras=""; \
     if [ "$INSTALL_OBSERVABILITY" = "true" ]; then extras="$extras --extra observability"; fi; \
     if [ "$INSTALL_CLAUDE_CODE" = "true" ]; then extras="$extras --extra claude-code"; fi; \
-    uv sync --frozen --no-dev --no-install-project $extras
+    uv sync --frozen --no-dev --no-install-project --no-cache $extras
 
 # The environment is what this file installs, and nothing at a container's
 # start changes it: `uv run` otherwise syncs the project first, adding the dev
@@ -98,10 +99,12 @@ RUN uv run python -c "import tiktoken; [tiktoken.get_encoding(n) for n in ('cl10
 
 # Install browsers for Scrapling crawling
 # patchright: Chromium for DynamicFetcher (Tier 2)
-# scrapling install: Camoufox for StealthyFetcher (Tier 3)
+# scrapling install: Playwright Chromium and its OS libraries, which StealthyFetcher (Tier 3) drives
 # Playwright's own headless shell too, for the PDF and widget renders: it is
 # what a plain Playwright launch looks for, and patchright pins its revision
 # apart from Playwright's, so the two need not match. A no-op when they do.
+# Into /opt rather than root's home, so the server's own user can run them.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN uv run patchright install --with-deps chromium \
     && uv run playwright install --only-shell chromium \
     && uv run scrapling install
@@ -110,7 +113,8 @@ RUN uv run patchright install --with-deps chromium \
 # to, and that sandbox cannot start under a container runtime's default
 # seccomp profile, which denies the user namespaces it is built on to a
 # process without CAP_SYS_ADMIN. So the image runs those renders without it,
-# explicitly; the server logs a warning at each browser launch. Set
+# explicitly; the server logs a warning at each browser launch. The image
+# already runs as a user other than root, which the sandbox also needs. Set
 # it to 1 where the container's seccomp profile allows user namespaces (with
 # the kernel allowing unprivileged ones): a launch that cannot sandbox then
 # fails rather than run without it. deploy/k8s/README.md, "Limits".
@@ -150,6 +154,20 @@ ENV OPENSSL_CONF=/etc/langalpha/openssl.cnf
 # OpenSSL cannot apply, which it would otherwise skip silently.
 RUN --mount=type=bind,source=deploy/check_openssl,target=/tmp/check_openssl \
     sh /tmp/check_openssl
+
+# The server's own user, not root: the process holds every secret and drives
+# a browser over pages the agent fetched. Everything installed above is
+# root's and read-only to it. It writes only to /tmp (uv's cache and lock,
+# temporary files) and to its home (caches: yfinance's, the SEC filings
+# cache, matplotlib's), which a deployment mounts as writable volumes over a
+# read-only root filesystem (deploy/k8s/base).
+# 10001, outside the range a host's own accounts use.
+RUN groupadd --system --gid 10001 langalpha \
+    && useradd --system --uid 10001 --gid 10001 --home-dir /home/langalpha \
+        --create-home --shell /usr/sbin/nologin langalpha
+ENV HOME=/home/langalpha \
+    UV_CACHE_DIR=/tmp/uv-cache
+USER 10001:10001
 
 # The commit this image was built from, stamped on every LangSmith run so a
 # regression can be pinned to a deploy. Last, so a new SHA rebuilds only this.

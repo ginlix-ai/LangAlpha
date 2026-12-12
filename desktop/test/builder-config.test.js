@@ -193,6 +193,46 @@ test('build.mjs resolves the same electron-builder config for every combination'
   }
 })
 
+// The feed is what an unsigned Windows build and an AppImage hold an update to,
+// so one served in cleartext past this machine is an update anyone on the path
+// can write. A loopback or file:// feed still rehearses one locally.
+test('build.mjs bakes no update feed that travels in cleartext', { skip: process.platform === 'win32' && 'the stand-in builder is a POSIX script' }, () => {
+  const ws = workspace()
+  const capture = path.join(ws.top, 'captured.yml')
+  const build = (feed) => {
+    fs.rmSync(capture, { force: true })
+    return spawnSync(process.execPath, ['--import', ws.emulate, 'scripts/build.mjs'], {
+      cwd: ws.desktop,
+      encoding: 'utf8',
+      env: {
+        PATH: `${ws.bin}${path.delimiter}${process.env.PATH}`,
+        HOME: process.env.HOME,
+        CAPTURE: capture,
+        EMULATE_PLATFORM: 'linux',
+        EMULATE_ARCH: 'x64',
+        DESKTOP_EDITION: 'oss',
+        DESKTOP_BUNDLE_BACKEND: '0',
+        DESKTOP_UPDATE_FEED: feed,
+      },
+    })
+  }
+  try {
+    for (const feed of ['http://updates.example.com/desktop', 'http://10.0.0.5/feed', 'ftp://updates.example.com/']) {
+      const run = build(feed)
+      assert.equal(run.status, 1, `${feed} was taken`)
+      assert.match(run.stderr, /must be an https:\/\/ feed/)
+      assert.equal(fs.existsSync(capture), false, `${feed} reached electron-builder`)
+    }
+    for (const feed of ['https://updates.example.com/desktop', 'http://127.0.0.1:8080/feed', 'http://localhost:8080/feed', 'file:///tmp/feed']) {
+      const run = build(feed)
+      assert.ok(fs.existsSync(capture), `${feed} was refused:\n${run.stderr}`)
+      assert.ok(fs.readFileSync(capture, 'utf8').includes(`url: ${JSON.stringify(feed)}`), `${feed} is not the feed baked in`)
+    }
+  } finally {
+    fs.rmSync(ws.top, { recursive: true, force: true })
+  }
+})
+
 test('the stored edits rebuild what they were taken from', () => {
   const base = 'a\nb\nc\nd\n'
   for (const text of ['a\nb\nc\nd\n', 'x\na\nc\nd\ny\n', 'a\nb\nb\nc\n', '']) assert.equal(applied(base, edits(base, text)), text)

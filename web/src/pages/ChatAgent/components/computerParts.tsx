@@ -244,6 +244,11 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId }: Com
     <>
       {notes}
       <ConnectionNote computer={computer} className="computer-card-note" />
+      {/* The server's own sentence: the machine cannot hold our key to what
+          the service asks of it. */}
+      {computer.ssh?.key_line_note && (
+        <p className="computer-card-note" data-testid="computer-key-line-note">{computer.ssh.key_line_note}</p>
+      )}
       {computer.is_primary && (
         <p className="computer-card-note">{t('computer.primaryBadgeTitle', 'New workspaces are created on this computer')}</p>
       )}
