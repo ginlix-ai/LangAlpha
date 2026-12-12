@@ -139,23 +139,54 @@ struct Run {
     facts: Arc<RunFacts>,
 }
 
-/// A tunnel being held, and the pairing it was made from. Dropping it lets
-/// the tunnel go.
+/// A pairing held: the tunnel it was made for, and how that stands.
 struct Held {
     paired: Paired,
     identity: Arc<Identity>,
-    gateway: Arc<Gateway>,
     link: watch::Receiver<Link>,
     // How the latest failure report went.
     report: watch::Receiver<Option<ReportOutcome>>,
+    // None once the deployment removed this machine, for which nothing runs.
+    live: Option<Live>,
+}
+
+/// The tunnel and its reports, which stop when this is dropped.
+struct Live {
+    gateway: Arc<Gateway>,
     settings: watch::Receiver<Settings>,
-    // None for a pairing whose machine the deployment removed.
-    task: Option<JoinHandle<()>>,
-    reports: Option<JoinHandle<()>>,
+    _tunnel: AbortOnDrop,
+    _reports: AbortOnDrop,
+}
+
+/// A task that ends when its handle is dropped, which a `JoinHandle` alone
+/// does not.
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 impl Held {
     fn start(paired: Paired, identity: Arc<Identity>, dir: &Path, run: &Run) -> Result<Self> {
+        if let Some(at) = paired.removed {
+            info!("Not holding the tunnel: the deployment removed this machine");
+            let removed = Link {
+                phase: Phase::Waiting {
+                    why: Wait::Removed,
+                    since: Since::at_wall(at),
+                },
+                ..Link::default()
+            };
+            return Ok(Self {
+                paired,
+                identity,
+                link: watch::channel(removed).1,
+                report: watch::channel(None).1,
+                live: None,
+            });
+        }
         let key = identity.tunnel_key.clone();
         let gateway = Gateway::new(&paired, key, run.power.clone(), run.facts.clone())?;
         let gateway = Arc::new(gateway);
@@ -166,66 +197,39 @@ impl Held {
             run.busy.clone(),
         )
         .for_folder(dir);
-        let (publish, link) = match paired.removed {
-            Some(at) => {
-                info!("Not holding the tunnel: the deployment removed this machine");
-                watch::channel(Link {
-                    phase: Phase::Waiting {
-                        why: Wait::Removed,
-                        since: Since::at_wall(at),
-                    },
-                    ..Link::default()
-                })
-            }
-            None => watch::channel(Link::default()),
-        };
+        let (publish, link) = watch::channel(Link::default());
         let (outcome, report) = watch::channel(None);
-        let reports = paired
-            .removed
-            .is_none()
-            .then(|| tokio::spawn(report::watch(gateway.clone(), link.clone(), outcome)));
-        let task = paired
-            .removed
-            .is_none()
-            .then(|| tokio::spawn(tunnel::hold(gateway.clone(), Arc::new(machine), publish)));
+        let tunnel = tunnel::hold(gateway.clone(), Arc::new(machine), publish);
+        let reports = report::watch(gateway.clone(), link.clone(), outcome);
         Ok(Self {
             paired,
             identity,
-            settings: gateway.settings(),
-            gateway,
             link,
             report,
-            task,
-            reports,
+            live: Some(Live {
+                settings: gateway.settings(),
+                gateway,
+                _tunnel: AbortOnDrop(tokio::spawn(tunnel)),
+                _reports: AbortOnDrop(tokio::spawn(reports)),
+            }),
         })
     }
 
     /// Tells the gateway a newer pairing superseded this tunnel, and only then
     /// lets it go, so it never reads as down without the reason.
     async fn retire(self) {
-        let tunnel = &self.paired.tunnel_id;
         // The gateway refuses a removed tunnel's login, and has nothing to
         // tell anyone of it.
-        if self.paired.removed.is_some() {
+        let Some(live) = self.live else {
             return;
-        }
-        match self.gateway.supersede().await {
+        };
+        let tunnel = &self.paired.tunnel_id;
+        match live.gateway.supersede().await {
             Ok(()) => info!(%tunnel, "Told the gateway the old tunnel was superseded"),
             // It then reads the old tunnel as down, as it would have.
             Err(e) => {
                 warn!(%tunnel, "Could not tell the gateway the old tunnel was superseded: {e:#}")
             }
-        }
-    }
-}
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        if let Some(task) = &self.task {
-            task.abort();
-        }
-        if let Some(reports) = &self.reports {
-            reports.abort();
         }
     }
 }
@@ -340,17 +344,20 @@ impl Service {
     /// Keeps the held tunnel's settings, as its gateway told them, in its
     /// `paired`, so a restart acts on them before the gateway is reached
     /// again. A removal is kept too, so the next start waits for a new
-    /// pairing.
+    /// pairing, and lets the tunnel go.
     fn keep_told(&mut self) {
         self.keep_awake();
         let Some(held) = self.held.as_mut() else {
             return;
         };
-        let Settings { api, keep_awake } = held.settings.borrow().clone();
-        let removed = held.paired.removed.or_else(|| {
+        let Some(live) = &held.live else {
+            return;
+        };
+        let Settings { api, keep_awake } = live.settings.borrow().clone();
+        let removed = {
             let link = held.link.borrow();
             (link.waiting() == Some(Wait::Removed)).then(|| link.phase.since().wall)
-        });
+        };
         let kept = Paired {
             api,
             keep_awake,
@@ -366,8 +373,9 @@ impl Service {
         if ours && let Err(e) = kept.save(&self.dir) {
             warn!("Could not keep what the gateway told: {e:#}");
         }
-        if kept.removed.is_some() && held.paired.removed.is_none() {
+        if kept.removed.is_some() {
             info!("Kept that the deployment removed this machine; waiting for a new pairing");
+            held.live = None;
         }
         if kept.api != held.paired.api {
             info!(
@@ -384,8 +392,10 @@ impl Service {
     /// awake until it is up again.
     fn keep_awake(&mut self) {
         let wanted = self.held.as_ref().is_some_and(|held| {
-            held.link.borrow().connection() != Connection::Refused
-                && held.settings.borrow().keep_awake.unwrap_or(false)
+            held.live.as_ref().is_some_and(|live| {
+                held.link.borrow().connection() != Connection::Refused
+                    && live.settings.borrow().keep_awake.unwrap_or(false)
+            })
         });
         if wanted == self.awake {
             return;
@@ -569,11 +579,18 @@ async fn changed(held: &mut Option<Held>) {
     let Some(held) = held else {
         return std::future::pending().await;
     };
+    let settings = held.live.as_mut().map(|live| &mut live.settings);
+    let told = async move {
+        match settings {
+            Some(settings) => settings.changed().await,
+            None => std::future::pending().await,
+        }
+    };
     // A side whose sender went, as a removed tunnel's does, is left out.
     tokio::select! {
         Ok(()) = held.link.changed() => {}
         Ok(()) = held.report.changed() => {}
-        Ok(()) = held.settings.changed() => {}
+        Ok(()) = told => {}
         else => std::future::pending().await,
     }
 }
@@ -625,8 +642,9 @@ mod tests {
         }
         let held = service.held.as_ref().unwrap();
         assert_eq!(held.paired.api.as_deref(), Some(API));
+        let live = held.live.as_ref().unwrap();
         assert_eq!(
-            held.gateway.settings().borrow().api.as_deref(),
+            live.gateway.settings().borrow().api.as_deref(),
             Some(API),
             "it does not report to the API told"
         );
@@ -655,13 +673,15 @@ mod tests {
             () = service.serve() => unreachable!(),
             removed = tokio::time::timeout(Duration::from_secs(10), removed) => removed??,
         }
+        let held = service.held.as_ref().unwrap();
+        assert!(held.live.is_none(), "it still holds the removed tunnel");
         drop(service);
         // What the first run said before it was removed.
         while fake.seen.try_recv().is_ok() {}
 
         let mut service = start();
         let held = service.held.as_ref().unwrap();
-        assert!(held.task.is_none(), "it holds a removed tunnel");
+        assert!(held.live.is_none(), "it holds a removed tunnel");
         assert_eq!(held.link.borrow().waiting(), Some(Wait::Removed));
         service.publish(service.connection());
         let state = State::read(dir.path()).unwrap().state;
