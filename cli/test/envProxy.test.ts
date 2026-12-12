@@ -88,8 +88,36 @@ async function run(
   return { out, proxyConnections, serverHits };
 }
 
-// The mode exists from Node 22.21 and 24.0; an older Node proxies nothing.
-const proxies = process.allowedNodeEnvironmentFlags.has("--use-env-proxy");
+/** Whether a child `node` with NODE_USE_ENV_PROXY=1 sends a fetch to the
+ *  HTTP_PROXY it names rather than to the host. Both are loopback listeners
+ *  that hang up at once, so the fetch ends either way. */
+async function fetchUsesEnvProxy(): Promise<boolean> {
+  const reached: string[] = [];
+  const listener = (name: string) =>
+    net.createServer((s) => {
+      reached.push(name);
+      s.destroy();
+    });
+  const proxy = listener("proxy");
+  const host = listener("host");
+  await Promise.all([proxy, host].map((l) => new Promise<void>((r) => l.listen(0, "127.0.0.1", r))));
+  const port = (l: net.Server) => (l.address() as AddressInfo).port;
+  const env = { PATH: process.env.PATH, NODE_USE_ENV_PROXY: "1", HTTP_PROXY: `http://127.0.0.1:${port(proxy)}` };
+  const fetching = `fetch("http://127.0.0.1:${port(host)}/").catch(() => {})`;
+  await new Promise<void>((resolve) => {
+    const child = spawn(process.execPath, ["-e", fetching], { env, stdio: "ignore" });
+    child.on("close", () => resolve());
+  });
+  proxy.close();
+  host.close();
+  return reached.includes("proxy");
+}
+
+// The mode exists from Node 22.21 and 24.0, where NODE_USE_ENV_PROXY reaches
+// fetch; the --use-env-proxy flag came later on the 24 line, so a Node is
+// asked rather than its flags read. An older Node proxies nothing.
+const flag = process.allowedNodeEnvironmentFlags.has("--use-env-proxy");
+const proxies = flag || (await fetchUsesEnvProxy());
 
 describe.runIf(!proxies)("a token sent over plain http on a Node without the mode", () => {
   it("goes straight to the server", async () => {
@@ -144,22 +172,33 @@ describe.runIf(proxies)("a token sent over plain http to this machine", () => {
     expect(r.serverHits).toEqual(["Bearer secret-token"]);
   });
 
-  it.each(["--use-env-proxy", "--use-env-proxy=true", "--use_env_proxy"])("is refused when NODE_OPTIONS is %s", async (flag) => {
-    const r = await run(undefined, undefined, { NODE_OPTIONS: flag });
-    expect(r.proxyConnections).toBe(0);
-    expect(r.serverHits).toEqual([]);
-    expect(r.out).toMatch(/^refused: .*NO_PROXY/);
+  // A Node without the flag refuses to start with it in NODE_OPTIONS, and
+  // reads NODE_USE_ENV_PROXY by rules of its own.
+  describe.runIf(flag)("on a Node with the --use-env-proxy flag", () => {
+    it.each(["--use-env-proxy", "--use-env-proxy=true", "--use_env_proxy"])("is refused when NODE_OPTIONS is %s", async (option) => {
+      const r = await run(undefined, undefined, { NODE_OPTIONS: option });
+      expect(r.proxyConnections).toBe(0);
+      expect(r.serverHits).toEqual([]);
+      expect(r.out).toMatch(/^refused: .*NO_PROXY/);
+    });
+
+    it.each([{ NODE_USE_ENV_PROXY: "1", NODE_OPTIONS: "--no-use-env-proxy" }, { NODE_USE_ENV_PROXY: "true" }])(
+      "goes straight to the server when the mode is off (%o)",
+      async (mode) => {
+        const r = await run(undefined, undefined, mode);
+        expect(r.out).toBe("sent");
+        expect(r.proxyConnections).toBe(0);
+        expect(r.serverHits).toEqual(["Bearer secret-token"]);
+      },
+    );
   });
 
-  it.each([{ NODE_USE_ENV_PROXY: "1", NODE_OPTIONS: "--no-use-env-proxy" }, { NODE_USE_ENV_PROXY: "true" }, {}])(
-    "goes straight to the server when the mode is off (%o)",
-    async (mode) => {
-      const r = await run(undefined, undefined, mode);
-      expect(r.out).toBe("sent");
-      expect(r.proxyConnections).toBe(0);
-      expect(r.serverHits).toEqual(["Bearer secret-token"]);
-    },
-  );
+  it("goes straight to the server when the mode is off ({})", async () => {
+    const r = await run(undefined, undefined, {});
+    expect(r.out).toBe("sent");
+    expect(r.proxyConnections).toBe(0);
+    expect(r.serverHits).toEqual(["Bearer secret-token"]);
+  });
 
   // node:http keeps a port as text and takes none on a suffix, and matches an
   // IPv6 address without its brackets where fetch wants them: a form only
