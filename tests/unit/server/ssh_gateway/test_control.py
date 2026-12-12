@@ -491,3 +491,26 @@ async def test_what_arrives_after_a_hang_up_is_not_acted_on():
     session.data_received(control.encode(state), None)
 
     assert heard == []
+
+
+def test_diagnostics_keep_only_checks_as_a_report_reads_them():
+    """Read by the report's own check model: what is not a check is left out,
+    and a word past its cap is cut rather than refused."""
+    checks, log_tail = control.diagnostics(
+        {
+            "type": "diagnostics",
+            "checks": [
+                {"name": "tcp_gateway", "ok": False, "failure": "x" * 100},
+                {"ok": True},
+                "dns_gateway",
+                {"name": "n" * 100, "ok": True},
+            ],
+            "log_tail": ["one", 2, "three"],
+        }
+    )
+
+    assert checks == [
+        {"name": "tcp_gateway", "ok": False, "failure": "x" * 64},
+        {"name": "n" * 64, "ok": True, "failure": None},
+    ]
+    assert log_tail == ["one", "three"]

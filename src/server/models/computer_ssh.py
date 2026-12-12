@@ -210,10 +210,35 @@ class ComputerSSHTunnelRequest(_ScriptForm):
 ComputerSSHHealthReason = Health
 
 
+# A check's name and failure kind are fixed words; one a helper sends past
+# this is cut, never refused, so its other checks still count.
+_CHECK_WORD_MAX = 64
+
+
 class ComputerSSHCheck(BaseModel):
+    """One of a helper's checks, as its report and its diagnostics carry it:
+    a fixed name, and a fixed failure kind when not ok, never free text."""
+
     name: str = Field(description="A fixed check name, as dns_gateway or tcp_gateway")
     ok: bool
     failure: Optional[str] = Field(None, description="A fixed failure kind when not ok")
+
+    @field_validator("name", "failure")
+    @classmethod
+    def _cut(cls, value: Optional[str]) -> Optional[str]:
+        return value[:_CHECK_WORD_MAX] if value is not None else None
+
+
+class HelperReport(BaseModel):
+    """The body of a helper's signed failure report (``helper/contract/report``).
+    Fields a newer helper adds are dropped."""
+
+    version: Optional[str] = None
+    os: Optional[str] = None
+    failing_since: Optional[datetime] = None
+    attempts: Optional[int] = None
+    last_error: Optional[str] = None
+    checks: List[ComputerSSHCheck] = Field(default_factory=list, max_length=32)
 
 
 class ComputerSSHHealthDetail(BaseModel):

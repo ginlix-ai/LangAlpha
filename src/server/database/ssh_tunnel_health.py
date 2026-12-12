@@ -7,7 +7,7 @@ liveness stays in ``ssh_tunnels``, which the gateway alone writes.
 
 from __future__ import annotations
 
-from typing import Any, AsyncIterator, Dict, List, Mapping, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Mapping, Optional
 
 import psycopg
 from psycopg.rows import dict_row
@@ -64,27 +64,47 @@ _SET_HEALTH = (
 )
 
 
-async def record_control(tunnel_id: str, messages: List[Mapping[str, Any]]) -> None:
-    """Fold what a tunnel's helper said on its control channel into its
-    stored health, in one write under the row's lock, so a signed report
-    landing meanwhile is folded in order with it."""
+async def _rewrite_health(
+    tunnel_id: str,
+    change: Callable[[tunnel_health.Stored, Mapping[str, Any]], Optional[tunnel_health.Stored]],
+    *,
+    reported: bool = False,
+) -> bool:
+    """Write the tunnel's stored health as *change* leaves it, under the
+    row's lock, so the gateway's fold and a signed report landing together
+    apply in order. *change* is given the health as stored and the row, with
+    ``live`` and the database's ``now``, and None leaves it as it was;
+    ``reported`` stamps the write as a report's. False when the row is gone."""
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                f"SELECT {_HEALTH_COLUMNS}, NOW() AS now FROM ssh_tunnels "
-                "WHERE tunnel_id = %s::uuid FOR UPDATE",
+                f"SELECT {_HEALTH_COLUMNS}, {TUNNEL_LIVE} AS live, NOW() AS now "
+                "FROM ssh_tunnels WHERE tunnel_id = %s::uuid FOR UPDATE",
                 (tunnel_id,),
             )
             row = await cur.fetchone()
             if row is None:
-                return
-            stored = tunnel_health.Stored.of(row)
-            new = tunnel_health.fold(stored, messages, row["now"])
-            if new != stored:
+                return False
+            new = change(tunnel_health.Stored.of(row), row)
+            if new is not None:
+                stamp = "reported_at = NOW(), " if reported else ""
                 await cur.execute(
-                    f"UPDATE ssh_tunnels SET {_SET_HEALTH} WHERE tunnel_id = %(tunnel_id)s::uuid",
+                    f"UPDATE ssh_tunnels SET {stamp}{_SET_HEALTH} "
+                    "WHERE tunnel_id = %(tunnel_id)s::uuid",
                     {**_health_values(new), "tunnel_id": tunnel_id},
                 )
+            return True
+
+
+async def record_control(tunnel_id: str, messages: List[Mapping[str, Any]]) -> None:
+    """Fold what a tunnel's helper said on its control channel into its
+    stored health, in one write."""
+
+    def change(stored: tunnel_health.Stored, row: Mapping[str, Any]):
+        new = tunnel_health.fold(stored, messages, row["now"])
+        return new if new != stored else None
+
+    await _rewrite_health(tunnel_id, change)
 
 
 async def tunnel_public_key(tunnel_id: str) -> Optional[str]:
@@ -100,32 +120,17 @@ async def tunnel_public_key(tunnel_id: str) -> Optional[str]:
             return row["public_key"] if row else None
 
 
-async def record_report(tunnel_id: str, report: tunnel_health.HelperReport) -> bool:
-    """Write a signed failure report as the tunnel's health; False when the
-    row is gone. A tunnel that is live meanwhile keeps its health: the report
-    was sent while it was down."""
-    async with get_db_connection() as conn, conn.transaction():
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"SELECT {_HEALTH_COLUMNS}, {TUNNEL_LIVE} AS live, NOW() AS now "
-                "FROM ssh_tunnels WHERE tunnel_id = %s::uuid FOR UPDATE",
-                (tunnel_id,),
-            )
-            row = await cur.fetchone()
-            if row is None:
-                return False
-            if row["live"]:
-                # Nor counts as a report: a later drop with no word must
-                # read silent on time.
-                return True
-            stored = tunnel_health.Stored.of(row)
-            new = tunnel_health.from_report(stored, report, row["now"])
-            await cur.execute(
-                f"UPDATE ssh_tunnels SET reported_at = NOW(), {_SET_HEALTH} "
-                "WHERE tunnel_id = %(tunnel_id)s::uuid",
-                {**_health_values(new), "tunnel_id": tunnel_id},
-            )
-            return True
+async def record_report(tunnel_id: str, report: Mapping[str, Any]) -> bool:
+    """Write a signed failure report, its validated body as JSON, as the
+    tunnel's health; False when the row is gone. A tunnel that is live
+    meanwhile keeps its health, and is not counted as reported, since a
+    later drop with no word must read silent on time: the report was sent
+    while it was down."""
+
+    def change(stored: tunnel_health.Stored, row: Mapping[str, Any]):
+        return None if row["live"] else tunnel_health.from_report(stored, report, row["now"])
+
+    return await _rewrite_health(tunnel_id, change, reported=True)
 
 
 async def ask_diagnostics(tunnel_id: str, ask_id: str, *, logs: bool) -> bool:

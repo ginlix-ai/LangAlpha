@@ -20,18 +20,11 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import logging
 import re
 import time
 import uuid
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
-from cryptography.hazmat.primitives.serialization import load_ssh_public_key
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import ValidationError
 from starlette.requests import ClientDisconnect
@@ -46,7 +39,9 @@ from src.server.models.computer_ssh import (
     ComputerSSHDiagnosticsAsked,
     ComputerSSHDiagnosticsRequest,
     ComputerSSHKeepAwakeRequest,
+    HelperReport,
 )
+from src.server.services.ssh_tunnel_report import signed_text, verifies
 from src.server.services.ssh_tunnel_reach import not_connected_for, tunnel_of
 from src.server.utils.api import CurrentUserId
 from src.utils.cache.throttle import throttle
@@ -67,61 +62,6 @@ _REPORT_WINDOW_S = 60
 # Each ask has the machine run its network checks and write the answer, so
 # one per tunnel this often, the client polling for its answer in between.
 _ASK_WINDOW_S = 10
-
-
-def _signed(tunnel_id: str, timestamp: str, body: bytes) -> bytes:
-    """The text a report's signature covers: the tunnel id, the timestamp
-    and the body's SHA-256 in lowercase hex, joined by newlines with none
-    after the last (``helper/contract/report``)."""
-    return f"{tunnel_id}\n{timestamp}\n{hashlib.sha256(body).hexdigest()}".encode()
-
-
-# SSH's ECDSA hashes with the size its curve names (RFC 5656 section 6.2.1).
-_ECDSA_HASHES = {
-    "secp256r1": hashes.SHA256,
-    "secp384r1": hashes.SHA384,
-    "secp521r1": hashes.SHA512,
-}
-
-
-def _ecdsa_der(blob: bytes) -> bytes | None:
-    """An SSH ECDSA signature blob, ``r`` and ``s`` each an mpint (RFC 5656
-    section 3.1.2), as the DER that ``cryptography`` verifies; None for one
-    that is not exactly two."""
-    values = []
-    rest = blob
-    for _ in range(2):
-        if len(rest) < 4:
-            return None
-        size = int.from_bytes(rest[:4], "big")
-        if len(rest) < 4 + size:
-            return None
-        values.append(int.from_bytes(rest[4 : 4 + size], "big"))
-        rest = rest[4 + size :]
-    return None if rest else encode_dss_signature(*values)
-
-
-def _verified(public_key: str, signature: bytes, signed: bytes) -> bool:
-    """Whether *signature*, as SSH encodes it for the key's type, is the
-    tunnel key's over *signed*: an Ed25519 key's raw 64 bytes, or for an
-    ECDSA key (a helper makes P-384 ones) its blob of ``r`` and ``s``."""
-    try:
-        key = load_ssh_public_key(public_key.encode())
-    except (ValueError, TypeError):
-        return False
-    try:
-        if isinstance(key, Ed25519PublicKey):
-            key.verify(signature, signed)
-        elif isinstance(key, ec.EllipticCurvePublicKey) and key.curve.name in _ECDSA_HASHES:
-            der = _ecdsa_der(signature)
-            if der is None:
-                return False
-            key.verify(der, signed, ec.ECDSA(_ECDSA_HASHES[key.curve.name]()))
-        else:
-            return False
-    except (InvalidSignature, ValueError):
-        return False
-    return True
 
 
 async def _report_body(request: Request) -> bytes:
@@ -170,8 +110,8 @@ async def report_tunnel_failure(tunnel_id: str, request: Request) -> Response:
         )
     body = await _report_body(request)
     public_key = await health_db.tunnel_public_key(canonical)
-    if public_key is None or not _verified(
-        public_key, signature, _signed(tunnel_id, timestamp, body)
+    if public_key is None or not verifies(
+        public_key, signature, signed_text(tunnel_id, timestamp, body)
     ):
         raise refused
     # Counted only once signed, so nobody who merely knows the tunnel's id can
@@ -183,10 +123,10 @@ async def report_tunnel_failure(tunnel_id: str, request: Request) -> Response:
             headers={"Retry-After": str(_REPORT_WINDOW_S)},
         )
     try:
-        report = tunnel_health.HelperReport.model_validate_json(body)
+        report = HelperReport.model_validate_json(body)
     except ValidationError:
         raise HTTPException(status_code=400, detail="The body is not a report.") from None
-    if not await health_db.record_report(canonical, report):
+    if not await health_db.record_report(canonical, report.model_dump(mode="json")):
         raise refused  # the tunnel was removed meanwhile
     failed = sorted(check.name for check in report.checks if not check.ok)
     logger.info(

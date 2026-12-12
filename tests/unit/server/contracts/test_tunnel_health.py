@@ -9,7 +9,7 @@ import pytest
 
 from src.server.contracts import tunnel_health as health
 from src.server.contracts.tunnel_health import Stored
-from src.server.models.computer_ssh import ComputerSSHHealth
+from src.server.models.computer_ssh import ComputerSSHHealth, HelperReport
 
 NOW = datetime(2026, 12, 8, 14, 0, tzinfo=timezone.utc)
 TUNNEL = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
@@ -27,6 +27,11 @@ HELLO = {
 }
 STATE = {"type": "state", "attempts": 7, "last_error": "timed out", "transport": "2022"}
 NOTHING = Stored(None, {}, None)
+
+
+def _report(**body):
+    """A report's body as the route hands it on: validated, then as JSON."""
+    return HelperReport(**body).model_dump(mode="json")
 
 
 def _row(**fields):
@@ -130,7 +135,7 @@ class TestWhatIsStored:
 
     def test_only_a_hello_touches_the_crash_history(self):
         stored = health.fold(NOTHING, [{**HELLO, "last_run": "unclean"}], NOW)
-        report = health.HelperReport(checks=[{"name": "tcp_gateway", "ok": False}])
+        report = _report(checks=[{"name": "tcp_gateway", "ok": False}])
 
         later = NOW + timedelta(minutes=1)
         assert health.fold(stored, [STATE, {"type": "sleeping"}], later).unclean == stored.unclean
@@ -172,7 +177,7 @@ class TestWhatIsStored:
             {"name": name, "ok": name != failed, "failure": None}
             for name in ("dns_gateway", "tcp_gateway", "https_api")
         ]
-        report = health.HelperReport(version="0.2.0", os="linux", checks=checks)
+        report = _report(version="0.2.0", os="linux", checks=checks)
         stored = health.from_report(NOTHING, report, NOW)
 
         assert stored.health == reason

@@ -20,10 +20,12 @@ from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Any, Optional
 
 import asyncssh
+from pydantic import ValidationError
 
 from src.server.contracts import tunnel_health
 from src.server.database import ssh_tunnel_health as health_db
 from src.server.database.ssh_tunnel_health import KICK_COLLECT, KICK_SETTINGS
+from src.server.models.computer_ssh import ComputerSSHCheck
 from src.server.services.ssh_tunnels import helper_api
 
 if TYPE_CHECKING:
@@ -84,21 +86,15 @@ def encode(message: dict[str, Any]) -> bytes:
 
 
 def diagnostics(message: dict[str, Any]) -> tuple[list[dict[str, Any]], Optional[list[str]]]:
-    """A ``diagnostics`` message's checks, each a fixed name, ``ok`` and a
-    fixed failure kind, and its log lines, capped; whether the lines are
-    kept is the ask's (``ssh_tunnel_health.record_diagnostics``)."""
+    """A ``diagnostics`` message's checks, as a report's are read, one that
+    is not a check left out, and its log lines, capped; whether the lines
+    are kept is the ask's (``ssh_tunnel_health.record_diagnostics``)."""
     checks = []
-    for check in message.get("checks") or ():
-        if not isinstance(check, dict) or not isinstance(check.get("name"), str):
+    for item in message.get("checks") or ():
+        try:
+            checks.append(ComputerSSHCheck.model_validate(item).model_dump())
+        except ValidationError:
             continue
-        failure = check.get("failure")
-        checks.append(
-            {
-                "name": check["name"][:64],
-                "ok": check.get("ok") is True,
-                "failure": failure[:64] if isinstance(failure, str) else None,
-            }
-        )
     log_tail = None
     if isinstance(message.get("log_tail"), list):
         log_tail = [

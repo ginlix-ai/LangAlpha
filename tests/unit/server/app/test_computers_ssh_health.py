@@ -110,7 +110,7 @@ class TestTheReport:
         assert resp.status_code == 204
         ((tunnel, report), _) = db["record"].await_args
         assert tunnel == TUNNEL
-        assert report.model_dump(mode="json") == json.loads(BODY)
+        assert report == json.loads(BODY)
 
     @pytest.mark.asyncio
     async def test_a_signature_over_the_lines_with_a_final_newline_is_refused(
@@ -233,7 +233,7 @@ class TestTheReport:
 def test_the_helpers_own_p384_signature_verifies():
     """A signature the helper made with a P-384 tunnel key, as ``report.rs``
     sends it, over the contract's three lines for ``{"version":"0.2.0"}``."""
-    from src.server.app.computers_ssh_health import _signed, _verified
+    from src.server.services.ssh_tunnel_report import signed_text, verifies
 
     key = (
         "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBJQdh8jA4eSzWmmd3VfZ1kKeJpk2MwAMT1ijNriU8kLtKY7/MItodIj631i4yuwvKsytIpfNkb5w5i2SQW776yYWfzeSKcx3Duik6xEIV7cIXTsbI6xUHbPG0a3EVYdKig=="
@@ -241,11 +241,11 @@ def test_the_helpers_own_p384_signature_verifies():
     signature = base64.b64decode(
         "AAAAMQCoeyFnF7lWnHV3hnsQMdzlrBI8K/7qly/O3YoobYmnJVDRaTTFD73Ow5h6lFVTwF0AAAAxAIIsDTMdBtrvG4KHAL8ijaj01vhq6VUDv8UBiu5wExfeMQNn1sgbPfS5silerHJPbA=="
     )
-    signed = _signed(TUNNEL, "1765202531", b'{"version":"0.2.0"}')
+    signed = signed_text(TUNNEL, "1765202531", b'{"version":"0.2.0"}')
 
-    assert _verified(key, signature, signed)
-    assert not _verified(key, signature, signed + b"x")
-    assert not _verified(key, signature[:-1], signed)
+    assert verifies(key, signature, signed)
+    assert not verifies(key, signature, signed + b"x")
+    assert not verifies(key, signature[:-1], signed)
 
 
 def _ssh_computer(sample_computer_dict, **config):

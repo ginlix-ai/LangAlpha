@@ -14,9 +14,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, Literal, Mapping, Optional, Tuple
 
-from pydantic import BaseModel, Field
 
 from harness.core.sandbox.providers.ssh_errors import (
     GATEWAY_NOT_CONNECTED,
@@ -75,27 +74,6 @@ _SAME_RUN = timedelta(seconds=3)
 _UPDATE_TAKES = timedelta(minutes=5)
 # A detail's free text, as a helper wrote it, is kept to this.
 _DETAIL_TEXT_MAX = 500
-
-
-class HelperCheck(BaseModel):
-    """One of a helper's checks: a fixed name, and a fixed failure kind when
-    not ok, never free text."""
-
-    name: str
-    ok: bool
-    failure: Optional[str] = None
-
-
-class HelperReport(BaseModel):
-    """The body of a helper's signed failure report (``helper/contract/report``).
-    Fields a newer helper adds are dropped."""
-
-    version: Optional[str] = None
-    os: Optional[str] = None
-    failing_since: Optional[datetime] = None
-    attempts: Optional[int] = None
-    last_error: Optional[str] = None
-    checks: List[HelperCheck] = Field(default_factory=list, max_length=32)
 
 
 @dataclass(frozen=True)
@@ -212,17 +190,21 @@ def fold(stored: Stored, messages: Iterable[Mapping[str, Any]], now: datetime) -
     return stored
 
 
-def from_report(stored: Stored, report: HelperReport, now: datetime) -> Stored:
-    """*stored* after a signed failure report: blocked when its checks show
-    the gateway unreachable, else failing. The report is the detail."""
-    blocked = any(c.name in _GATEWAY_CHECKS and not c.ok for c in report.checks)
+def from_report(stored: Stored, report: Mapping[str, Any], now: datetime) -> Stored:
+    """*stored* after a signed failure report, *report* its validated body
+    as JSON (``HelperReport``): blocked when its checks show the gateway
+    unreachable, else failing. The report is the detail."""
+    blocked = any(
+        check.get("name") in _GATEWAY_CHECKS and not check.get("ok")
+        for check in report.get("checks") or ()
+    )
     return _set(
         stored,
         TunnelAwayReason.BLOCKED if blocked else TunnelAwayReason.FAILING,
-        report.model_dump(mode="json"),
+        dict(report),
         now,
-        helper_version=_text(report.version),
-        helper_os=_text(report.os),
+        helper_version=_text(report.get("version")),
+        helper_os=_text(report.get("os")),
     )
 
 

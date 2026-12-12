@@ -18,6 +18,7 @@ import pytest_asyncio
 from src.server.contracts import tunnel_health
 from src.server.database import ssh_tunnel_health as health_db
 from src.server.database import ssh_tunnels as db
+from src.server.models.computer_ssh import HelperReport
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -118,7 +119,7 @@ async def test_a_fold_is_dated_by_the_database(tunnel, test_db_pool):
 
 
 async def test_a_report_is_kept_only_while_the_tunnel_is_down(tunnel, test_db_pool):
-    report = tunnel_health.HelperReport(checks=[{"name": "tcp_gateway", "ok": False}])
+    report = HelperReport(checks=[{"name": "tcp_gateway", "ok": False}]).model_dump(mode="json")
     await health_db.record_control(tunnel, [HELLO])
 
     assert await health_db.record_report(tunnel, report)

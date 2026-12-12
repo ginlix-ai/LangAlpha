@@ -103,7 +103,9 @@ def _tunnel_view(tunnel_id: str, row: Mapping[str, Any], *, helper: bool) -> Tun
         try:
             health = ComputerSSHHealth.model_validate(reading, from_attributes=True)
         except ValidationError as e:
-            # Only what a helper wrote can fail here; the list stays whole.
+            # What this build stores always reads back, but a newer one, rolled
+            # back past, may have stored a field this one types otherwise;
+            # the list stays whole.
             logger.warning("Unreadable health on tunnel %s: %s", tunnel_id, e)
     state: TunnelState = row.get("state", "down")
     # A machine last seen connected shows so; one not seen is not known
