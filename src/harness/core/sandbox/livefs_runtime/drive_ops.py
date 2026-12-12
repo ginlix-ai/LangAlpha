@@ -29,6 +29,13 @@ changes take.
 
 A name the server takes for a stored one resolves to it, and a new file
 under such a name is refused at once (EEXIST).
+
+In a read-only space (a knowledge base) every operation that would change
+it answers EROFS before anything is journaled or sent. Its files keep the
+modes of any space's: the agent runs as a user who is no root, and
+``default_permissions`` would answer 0o444 with EACCES before the write
+reached this answer, so a program would be told "Permission denied" rather
+than "Read-only file system".
 """
 
 from __future__ import annotations
@@ -316,7 +323,9 @@ class DriveFS:
 
     def open(self, path, flags):
         # Once, at the first open: from then on the kernel opens and closes
-        # files on this mount without asking (see the module docstring).
+        # files on this mount without asking (see the module docstring), so
+        # no open's flags decide anything: a write is refused where it lands
+        # (``write``, ``truncate``, ``create``).
         self.counts["open"] += 1
         raise fail(errno.ENOSYS)
 
@@ -344,6 +353,7 @@ class DriveFS:
 
     def create(self, path, mode, flags=0):
         self.counts["create"] += 1
+        self.names.refuse_read_only(path)
         space, rel = self.names.resolve(path)
         if not rel or self.names.generated(space, rel):
             raise fail(errno.EACCES)
@@ -387,6 +397,7 @@ class DriveFS:
 
     def write(self, path, data, offset, fh):
         self.counts["write"] += 1
+        self.names.refuse_read_only(path)
         path = self._canon(path)
         while True:
             self.writes.check_refusal(path)
@@ -397,6 +408,7 @@ class DriveFS:
 
     def truncate(self, path, length, fh=None):
         self.counts["truncate"] += 1
+        self.names.refuse_read_only(path)
         path = self._canon(path)
         if length == 0:
             self.writes.fresh(path)
@@ -447,6 +459,7 @@ class DriveFS:
 
     def unlink(self, path):
         self.counts["unlink"] += 1
+        self.names.refuse_read_only(path)
         path = self._canon(path)
         space, rel = self.names.resolve(path)
         if not rel or self.names.generated(space, rel):
@@ -484,6 +497,7 @@ class DriveFS:
 
     def mkdir(self, path, mode):
         self.counts["mkdir"] += 1
+        self.names.refuse_read_only(path)
         space, rel = self.names.resolve(path)
         if not rel:
             raise fail(errno.EEXIST)
@@ -496,6 +510,7 @@ class DriveFS:
 
     def rmdir(self, path):
         self.counts["rmdir"] += 1
+        self.names.refuse_read_only(path)
         path = self._canon(path)
         space, rel = self.names.resolve(path)
         if not rel:
@@ -537,6 +552,7 @@ class DriveFS:
 
     def rename(self, old, new, flags=0):
         self.counts["rename"] += 1
+        self.names.refuse_read_only(old, new)
         if flags & _RENAME_EXCHANGE:
             raise fail(errno.EINVAL)
         old = self._canon(old)
@@ -710,13 +726,27 @@ class DriveFS:
     # --- accepted and ignored ------------------------------------------------
 
     def chmod(self, path, mode):
+        self.names.refuse_read_only(path)
         return 0
 
     def chown(self, path, uid, gid):
+        self.names.refuse_read_only(path)
         return 0
 
     def utimens(self, path, times=None):
+        self.names.refuse_read_only(path)
         return 0
+
+    # --- not served -----------------------------------------------------------
+    # ENOSYS, as when they were not defined; EROFS in a read-only space. After
+    # one ENOSYS the kernel stops sending setxattr, removexattr and fallocate
+    # and answers EOPNOTSUPP itself, which refuses as well.
+
+    def _refused(self, *args):
+        self.names.refuse_read_only(*(a for a in args if isinstance(a, str) and a.startswith("/")))
+        raise fail(errno.ENOSYS)
+
+    mknod = symlink = link = setxattr = removexattr = fallocate = _refused
 
     # --- lifecycle -------------------------------------------------------------
 

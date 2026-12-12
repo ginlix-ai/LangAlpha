@@ -96,6 +96,7 @@ REFUSED = {
     "not_found": "its folder or its Drive is gone",
     "invalid_path": "the Drive cannot hold a file at that path",
     "forbidden": "this computer may not write there",
+    "read_only": "it is in a knowledge base, which changes only by publishing to it",
 }
 
 

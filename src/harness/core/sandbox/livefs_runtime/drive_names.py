@@ -65,6 +65,15 @@ class Names:
         space = self.spaces.get(name)
         return (space, rel) if space is not None and space.reachable else (None, "")
 
+    def refuse_read_only(self, *paths: str | None) -> None:
+        """EROFS when any of ``paths`` is in a read-only space (its own
+        folder at the mount root included); first in every operation that
+        changes anything."""
+        for path in paths:
+            space = self.where(path)[0] if path is not None else None
+            if space is not None and space.read_only:
+                raise fail(errno.EROFS)
+
     def shown(self) -> list[str]:
         """The folders at the mount root: every space the server answers for."""
         return sorted(name for name, space in self.spaces.items() if space.reachable)

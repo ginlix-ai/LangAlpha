@@ -260,6 +260,8 @@ def test_refusals_are_only_the_drive_refusing_the_bytes():
     assert drive_saves._unanswered(_refused(503, "unavailable"))
     assert drive_saves._unanswered(_refused(409, "too_many_uploads"))
     assert drive_saves._unanswered(_refused(409, "changed")) is None
+    # A knowledge base the daemon's listing did not yet mark read-only.
+    assert drive_saves._unanswered(_refused(403, "read_only")) is None
     for code in drive_saves.REFUSED:
         assert drive_saves._unanswered(_refused(409, code)) is None
 
@@ -372,3 +374,17 @@ def test_a_reply_not_shaped_as_one_is_an_io_error(body):
     client.quick = SimpleNamespace(request=lambda *a, **k: (200, {}, body))
     with pytest.raises(OSError):
         client.spaces()
+
+
+@pytest.mark.parametrize(
+    "code, expected",
+    [("read_only", errno.EROFS), ("not_ready", errno.EBUSY), ("invalid", errno.EINVAL)],
+)
+def test_a_knowledge_base_refusal_reaches_the_program_as_its_errno(code, expected):
+    """The codes a knowledge base answers with are the Drive's own, each
+    its errno, never the EIO of an answer no handler gave."""
+    from harness.core.sandbox.livefs_runtime import drive_protocol
+
+    body = json.dumps({"code": code, "message": code}).encode()
+    assert Refused(403, body).code == code
+    assert drive_protocol.errno_for(403, body) == expected
