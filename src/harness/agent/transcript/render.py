@@ -99,7 +99,9 @@ def _emit_steering(message: HumanMessage, emit: Any) -> None:
     whoever reads the transcript."""
     reports = report_text(message)
     if reports:
-        emit({"type": "user", "id": message.id, "text": reports, "steering": True}, message)
+        # Marked, since nobody wrote it: a reader would take it for the user's steer.
+        event = {"type": "user", "id": message.id, "text": reports, "steering": True, "report": True}
+        emit(event, message)
     for steer in sent_steers(message):
         event = {"type": "user", "id": message.id, "text": steer.text, "steering": True}
         if steer.sender != "user":
