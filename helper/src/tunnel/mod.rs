@@ -9,8 +9,8 @@ mod socket;
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -25,9 +25,9 @@ pub use link::{Link, Phase, Since, Wait, update};
 pub(crate) use socket::WriteWatch;
 
 use crate::clock;
-use crate::control::{self, SettingsPatch};
+use crate::control::{self, Settings, SettingsPatch};
 use crate::doctor::Target;
-use crate::folder::{Paired, may_tell_api};
+use crate::folder::Paired;
 use crate::power::{Power, Shared, StopCause};
 use crate::server::{self, Machine};
 
@@ -54,28 +54,16 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 // A connection that held this long starts the waits between logins over.
 const HELD: Duration = Duration::from_secs(60);
 
-/// What the gateway told of this tunnel's computer, as `settings` carries
-/// it, for the service to keep with the pairing and act on. None is what it
-/// has not told.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Told {
-    pub api: Option<String>,
-    pub keep_awake: Option<bool>,
-}
-
 pub struct Gateway {
-    host: String,
-    port: u16,
+    target: Target,
     login: String,
     key: Arc<PrivateKey>,
-    pin: PublicKey,
     // Set once a newer pairing superseded the tunnel, which is then not made
     // again: one made after the gateway recorded that would clear it.
     superseded: AtomicBool,
     shared: Arc<Shared>,
-    // What `collect` checks, with the API the gateway told once it told one.
-    target: Mutex<Target>,
-    told: watch::Sender<Told>,
+    // The pairing's, as the gateway told them since.
+    settings: watch::Sender<Settings>,
     // The wake the latest `hello` was said in, so each sleep is said once.
     greeted: AtomicU64,
 }
@@ -161,58 +149,40 @@ fn jitter(secs: u64) -> Duration {
 impl Gateway {
     pub fn new(paired: &Paired, key: PrivateKey, shared: Arc<Shared>) -> Result<Self> {
         Ok(Self {
-            host: paired.gateway_host.clone(),
-            port: paired.gateway_port,
+            target: Target::of(paired)?,
             login: paired.tunnel_id.clone(),
             key: Arc::new(key),
-            pin: paired.gateway_key()?,
             superseded: AtomicBool::new(false),
             shared,
-            target: Mutex::new(Target::of(paired)?),
-            told: watch::Sender::new(Told::default()),
+            settings: watch::Sender::new(Settings::of(paired)),
             greeted: AtomicU64::new(0),
         })
     }
 
-    /// What the gateway told, as it tells it.
-    pub fn told(&self) -> watch::Receiver<Told> {
-        self.told.subscribe()
+    /// The settings, as the gateway tells them.
+    pub fn settings(&self) -> watch::Receiver<Settings> {
+        self.settings.subscribe()
     }
 
     pub(crate) fn shared(&self) -> &Shared {
         &self.shared
     }
 
-    pub(crate) fn target(&self) -> Target {
-        self.target
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+    pub(crate) fn target(&self) -> &Target {
+        &self.target
     }
 
-    /// Takes in what `settings` said. An API it may not move to is left out.
+    pub(crate) fn tunnel_id(&self) -> &str {
+        &self.login
+    }
+
+    pub(crate) fn key(&self) -> &PrivateKey {
+        &self.key
+    }
+
     pub(crate) fn hear(&self, patch: SettingsPatch) {
-        let api = patch.api.filter(|api| {
-            let kept = self.target().api;
-            let taken = may_tell_api(kept.as_deref(), api);
-            if !taken {
-                warn!(
-                    told = %api,
-                    kept = kept.as_deref(),
-                    "Refused the API the gateway told: only https, or the host the pairing names"
-                );
-            }
-            taken
-        });
-        if let Some(api) = &api {
-            self.target.lock().unwrap_or_else(|e| e.into_inner()).api = Some(api.clone());
-        }
-        self.told.send_if_modified(|told| {
-            let before = told.clone();
-            told.api = api.or(told.api.take());
-            told.keep_awake = patch.keep_awake.or(told.keep_awake);
-            *told != before
-        });
+        self.settings
+            .send_if_modified(|settings| settings.apply(patch));
     }
 
     /// How long the machine slept before a connect made in `power`, said
@@ -242,7 +212,7 @@ impl Gateway {
         H: client::Handler<Error = anyhow::Error> + Send + 'static,
     {
         let mut handle = tokio::time::timeout(LOGIN_WAIT, async {
-            let socket = TcpStream::connect((self.host.as_str(), self.port)).await?;
+            let socket = TcpStream::connect((self.target.host.as_str(), self.target.port)).await?;
             if let Err(e) = socket::give_up_unacked(&socket, STALL) {
                 warn!("Could not bound the tunnel's retransmissions: {e}");
             }
@@ -273,7 +243,7 @@ impl Gateway {
             ..Default::default()
         };
         let client = Client {
-            pin: Pinned(self.pin.clone()),
+            pin: Pinned(self.target.pin.clone()),
             machine: machine.clone(),
         };
         let Some(mut handle) = self.log_in(config, client).await? else {
@@ -364,7 +334,7 @@ impl Gateway {
     pub async fn supersede(&self) -> Result<()> {
         self.superseded.store(true, Ordering::Relaxed);
         let ran = async {
-            let pinned = Pinned(self.pin.clone());
+            let pinned = Pinned(self.target.pin.clone());
             let config = client::Config {
                 preferred: server::preferred(),
                 ..Default::default()

@@ -20,10 +20,9 @@ use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::clock;
-use crate::doctor::{self, Check, Serving, Target};
-use crate::folder::Paired;
+use crate::doctor::{self, Check, Serving};
 use crate::http::{self, Redirects};
-use crate::tunnel::{Link, update};
+use crate::tunnel::{Gateway, Link, update};
 
 const FIRST: Duration = Duration::from_secs(120);
 const EVERY: Duration = Duration::from_secs(600);
@@ -66,62 +65,44 @@ struct Report {
     checks: Vec<Check>,
 }
 
-/// Where and as whom the tunnel's reports go.
-pub struct Reporter {
-    url: String,
-    tunnel_id: String,
-    key: Arc<PrivateKey>,
-    target: Target,
-}
-
-impl Reporter {
-    /// None for a pairing that kept no API to report to.
-    pub fn new(paired: &Paired, key: PrivateKey) -> Option<Self> {
-        let api = paired.api.as_deref()?;
-        Some(Self {
-            url: format!("{api}/computers/ssh/tunnels/{}/report", paired.tunnel_id),
-            tunnel_id: paired.tunnel_id.clone(),
-            key: Arc::new(key),
-            target: Target::of(paired).ok()?,
-        })
+/// Reports the tunnel `gateway` holds, as `link` says it stands, to the API
+/// at `api`.
+async fn send(gateway: &Gateway, api: &str, link: &Link) -> Result<()> {
+    let Some(since) = link.failing_since() else {
+        bail!("the tunnel is not failing");
+    };
+    let body = Report {
+        version: env!("CARGO_PKG_VERSION").into(),
+        os: std::env::consts::OS.into(),
+        failing_since: clock::iso(since.wall),
+        attempts: link.attempts,
+        last_error: link
+            .last_error
+            .as_deref()
+            .map(|e| e.chars().take(ERROR_LIMIT).collect()),
+        checks: doctor::run(Some(gateway.target()), Some(api), Serving::Here).await,
+    };
+    let body = serde_json::to_string(&body)?;
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let tunnel_id = gateway.tunnel_id();
+    let signature = sign(gateway.key(), tunnel_id, timestamp, body.as_bytes())?;
+    let url = format!("{api}/computers/ssh/tunnels/{tunnel_id}/report");
+    let status = http::blocking(move || {
+        // A signed body goes only where the pairing said.
+        let response = http::agent(&url, WITHIN, Redirects::Refuse)
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("X-Helper-Timestamp", timestamp.to_string())
+            .header("X-Helper-Signature", signature)
+            .send(body.as_bytes())
+            .map_err(|e| anyhow::anyhow!("{}: {e}", doctor::http_failure(&e)))?;
+        anyhow::Ok(response.status().as_u16())
+    })
+    .await??;
+    if !(200..300).contains(&status) {
+        bail!("http_{status}");
     }
-
-    async fn send(&self, link: &Link) -> Result<()> {
-        let Some(since) = link.failing_since() else {
-            bail!("the tunnel is not failing");
-        };
-        let body = Report {
-            version: env!("CARGO_PKG_VERSION").into(),
-            os: std::env::consts::OS.into(),
-            failing_since: clock::iso(since.wall),
-            attempts: link.attempts,
-            last_error: link
-                .last_error
-                .as_deref()
-                .map(|e| e.chars().take(ERROR_LIMIT).collect()),
-            checks: doctor::run(Some(&self.target), Serving::Here).await,
-        };
-        let body = serde_json::to_string(&body)?;
-        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-        let signature = sign(&self.key, &self.tunnel_id, timestamp, body.as_bytes())?;
-        let url = self.url.clone();
-        let status = http::blocking(move || {
-            // A signed body goes only where the pairing said.
-            let response = http::agent(&url, WITHIN, Redirects::Refuse)
-                .post(&url)
-                .header("Content-Type", "application/json")
-                .header("X-Helper-Timestamp", timestamp.to_string())
-                .header("X-Helper-Signature", signature)
-                .send(body.as_bytes())
-                .map_err(|e| anyhow::anyhow!("{}: {e}", doctor::http_failure(&e)))?;
-            anyhow::Ok(response.status().as_u16())
-        })
-        .await??;
-        if !(200..300).contains(&status) {
-            bail!("http_{status}");
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 /// The signature `contract/report` asks for: of the tunnel id, the Unix
@@ -135,30 +116,39 @@ fn sign(key: &PrivateKey, tunnel_id: &str, timestamp: u64, body: &[u8]) -> Resul
     Ok(BASE64.encode(signature.as_bytes()))
 }
 
-/// Reports the tunnel `link` says how it stands, for as long as it is held,
-/// and notes how each report went in it. Only a tunnel down while its holder
-/// means to bring it up is reported: not one asleep, stopping, refused or
-/// removed, which the deployment already knows of or which are no failure.
-pub async fn watch(reporter: Reporter, link: watch::Sender<Link>) {
+/// Reports the tunnel `gateway` holds, as `link` says it stands, for as long
+/// as it is held, to the API its settings name at the time, and notes how
+/// each report went in `link`. Only a tunnel down while its holder means to
+/// bring it up is reported: not one asleep, stopping, refused or removed,
+/// which the deployment already knows of or which are no failure. Nothing is
+/// sent while no API is kept.
+pub async fn watch(gateway: Arc<Gateway>, link: watch::Sender<Link>) {
     let mut seen = link.subscribe();
+    let mut settings = gateway.settings();
     let mut sent: Option<Instant> = None;
     loop {
         let now = seen.borrow_and_update().clone();
-        let Some(since) = now.failing_since() else {
-            if seen.changed().await.is_err() {
-                return;
-            }
-            continue;
-        };
+        let api = settings.borrow_and_update().api.clone();
         // A report sent before this spell of failing began counts for none.
-        let due = match sent.filter(|at| *at >= since.at) {
-            Some(at) => at + EVERY,
-            None => since.at + FIRST,
+        let due = now
+            .failing_since()
+            .map(|since| match sent.filter(|at| *at >= since.at) {
+                Some(at) => at + EVERY,
+                None => since.at + FIRST,
+            });
+        let report = async {
+            match (due, api) {
+                (Some(due), Some(api)) => {
+                    tokio::time::sleep_until(due.into()).await;
+                    api
+                }
+                _ => std::future::pending().await,
+            }
         };
         tokio::select! {
-            () = tokio::time::sleep_until(due.into()) => {
+            api = report => {
                 sent = Some(Instant::now());
-                let outcome = match reporter.send(&now).await {
+                let outcome = match send(&gateway, &api, &now).await {
                     Ok(()) => {
                         info!("Reported the failing tunnel to the deployment");
                         ReportOutcome::Sent(SystemTime::now())
@@ -175,6 +165,8 @@ pub async fn watch(reporter: Reporter, link: watch::Sender<Link>) {
                     return;
                 }
             }
+            // The gateway holds the sender, and this task the gateway.
+            Ok(()) = settings.changed() => {}
         }
     }
 }
@@ -188,6 +180,9 @@ mod tests {
     use russh::keys::signature::Verifier;
 
     use super::*;
+    use crate::folder::Paired;
+    use crate::marker::LastRun;
+    use crate::power::Shared;
 
     const TUNNEL: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
     const CONTRACT: &str = include_str!("../contract/report");
@@ -226,14 +221,16 @@ mod tests {
         Ok(())
     }
 
-    /// A pairing whose gateway's port is closed, as a blocked one would be.
-    fn paired(api: &str) -> Result<Paired> {
+    /// A tunnel signing with `key` whose gateway's port is closed, as a
+    /// blocked one would be.
+    fn gateway(key: PrivateKey) -> Result<Gateway> {
         let gateway = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let line = gateway.public_key().to_openssh()?;
         let answer = format!(
             "tunnel_id={TUNNEL}\ngateway_host=127.0.0.1\ngateway_port=9\nknown_hosts=[127.0.0.1]:9 {line}"
         );
-        Ok(Paired::new(&answer, line)?.with_api(Some(api)))
+        let shared = Arc::new(Shared::new(LastRun::First));
+        Gateway::new(&Paired::new(&answer, line)?, key, shared)
     }
 
     /// A deployment answering its report with `status`, and what it got.
@@ -280,14 +277,13 @@ mod tests {
     async fn posts_a_signed_report_as_the_contract_has_it() -> Result<()> {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let (api, got) = deployment(202);
-        let paired = paired(&api)?;
-        let reporter = Reporter::new(&paired, key.clone()).unwrap();
+        let gateway = gateway(key.clone())?;
         let link = Link {
             attempts: 31,
             last_error: Some("connect to tunnel.example.com:2022 timed out".into()),
             ..Link::default()
         };
-        reporter.send(&link).await?;
+        send(&gateway, &api, &link).await?;
 
         let (head, body) = got.join().unwrap();
         assert_eq!(
@@ -337,11 +333,7 @@ mod tests {
     async fn a_refused_report_fails_with_its_status() -> Result<()> {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let (api, _got) = deployment(401);
-        let paired = paired(&api)?;
-        let e = Reporter::new(&paired, key)
-            .unwrap()
-            .send(&Link::default())
-            .await;
+        let e = send(&gateway(key)?, &api, &Link::default()).await;
         assert_eq!(format!("{:#}", e.unwrap_err()), "http_401");
         Ok(())
     }

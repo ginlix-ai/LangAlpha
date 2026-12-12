@@ -9,6 +9,7 @@
 
 mod converse;
 mod lines;
+mod settings;
 mod wire;
 
 use std::time::Duration;
@@ -18,6 +19,7 @@ use russh::client::{self, Handle};
 use russh::{Channel, ChannelMsg};
 
 pub use converse::converse;
+pub use settings::Settings;
 pub use wire::SettingsPatch;
 
 pub const SUBSYSTEM: &str = "langalpha-control";

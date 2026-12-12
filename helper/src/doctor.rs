@@ -65,13 +65,12 @@ impl Check {
     }
 }
 
-/// Where the tunnel and the API are, from the folder's pairing.
+/// Where the gateway is and the key it shows, from the folder's pairing.
 #[derive(Clone)]
 pub struct Target {
     pub host: String,
     pub port: u16,
     pub pin: PublicKey,
-    pub api: Option<String>,
 }
 
 impl Target {
@@ -80,7 +79,6 @@ impl Target {
             host: paired.gateway_host.clone(),
             port: paired.gateway_port,
             pin: paired.gateway_key()?,
-            api: paired.api.clone(),
         })
     }
 }
@@ -94,11 +92,11 @@ pub enum Serving<'a> {
 
 /// Every check, in a fixed order. A check that needs another to have passed
 /// is left out when it did not, so a blocked port reads as that and not as
-/// three failures.
-pub async fn run(target: Option<&Target>, serving: Serving<'_>) -> Vec<Check> {
+/// three failures. The API, where one is kept, is checked beside the gateway.
+pub async fn run(target: Option<&Target>, api: Option<&str>, serving: Serving<'_>) -> Vec<Check> {
     let mut checks = Vec::new();
     if let Some(target) = target {
-        let (gateway, api) = tokio::join!(gateway(target), api(target.api.as_deref()));
+        let (gateway, api) = tokio::join!(gateway(target), self::api(api));
         let (dns, tcp, host_key) = gateway;
         let (https, clock) = api;
         checks.extend(
@@ -385,7 +383,8 @@ pub async fn print(dir: &Path) -> Result<bool> {
         ),
         Some(_) => {}
     }
-    let checks = run(target.as_ref(), Serving::Folder(dir)).await;
+    let api = paired.as_ref().and_then(|paired| paired.api.as_deref());
+    let checks = run(target.as_ref(), api, Serving::Folder(dir)).await;
     let width = checks.iter().map(|c| c.name.len()).max().unwrap_or(0);
     for check in &checks {
         match &check.failure {
@@ -448,7 +447,7 @@ mod tests {
     async fn checks_the_gateway_the_pairing_pinned() -> Result<()> {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let target = gateway(key.clone(), key.public_key().clone()).await?;
-        let checks = run(Some(&target), Serving::Here).await;
+        let checks = run(Some(&target), None, Serving::Here).await;
         let named = |name| checks.iter().find(|c| c.name == name).cloned();
         assert!(named("dns_gateway").is_some_and(|c| c.passed()));
         assert!(named("tcp_gateway").is_some_and(|c| c.passed()));
@@ -463,7 +462,7 @@ mod tests {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let other = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let target = gateway(key, other.public_key().clone()).await?;
-        let checks = run(Some(&target), Serving::Here).await;
+        let checks = run(Some(&target), None, Serving::Here).await;
         let host_key = checks.iter().find(|c| c.name == "gateway_host_key");
         assert_eq!(
             host_key.and_then(|c| c.failure.as_deref()),
@@ -482,9 +481,8 @@ mod tests {
             host: "127.0.0.1".into(),
             port,
             pin: key.public_key().clone(),
-            api: None,
         };
-        let checks = run(Some(&target), Serving::Here).await;
+        let checks = run(Some(&target), None, Serving::Here).await;
         let names: Vec<&str> = checks.iter().map(|c| c.name.as_ref()).collect();
         assert_eq!(&names[..2], ["dns_gateway", "tcp_gateway"]);
         assert_eq!(checks[1].failure.as_deref(), Some("refused"));

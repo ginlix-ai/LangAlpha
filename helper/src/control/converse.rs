@@ -175,9 +175,10 @@ pub async fn converse(
                     Ok(FromGateway::Collect { id, logs }) => {
                         info!(logs, "The gateway asked for diagnostics");
                         if collecting.is_empty() {
-                            let target = gateway.target();
+                            let target = gateway.target().clone();
+                            let api = gateway.settings().borrow().api.clone();
                             collecting.spawn(async move {
-                                doctor::run(Some(&target), Serving::Here).await
+                                doctor::run(Some(&target), api.as_deref(), Serving::Here).await
                             });
                         }
                         if asks.len() == ASKS_MAX {

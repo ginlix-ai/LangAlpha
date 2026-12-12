@@ -18,14 +18,15 @@ use tokio::time::Instant;
 use tracing::{info, warn};
 
 use crate::account::Account;
+use crate::control::Settings;
 use crate::folder::{self, Connection, Identity, Outcome, Paired, Request, State};
 use crate::log;
 use crate::marker::{self, LastRun};
 use crate::pair::{self, LOCAL_FAILURE, PairError};
 use crate::power::{self, Power, Shared, StopCause};
-use crate::report::{self, Reporter};
+use crate::report;
 use crate::server::Machine;
-use crate::tunnel::{self, Gateway, Link, Phase, Since, Told, Wait};
+use crate::tunnel::{self, Gateway, Link, Phase, Since, Wait};
 use crate::update::{self, Busy, Executable, Hold};
 use crate::watchdog;
 
@@ -129,12 +130,9 @@ struct Held {
     identity: Arc<Identity>,
     gateway: Arc<Gateway>,
     link: watch::Receiver<Link>,
-    told: watch::Receiver<Told>,
-    // What the tunnel says of itself, which the reports also write to.
-    publish: watch::Sender<Link>,
+    settings: watch::Receiver<Settings>,
     // None for a pairing whose machine the deployment removed.
     task: Option<JoinHandle<()>>,
-    // None for a pairing that kept no API to report to.
     reports: Option<JoinHandle<()>>,
 }
 
@@ -175,31 +173,19 @@ impl Held {
                 publish.clone(),
             ))
         });
-        let mut held = Self {
+        let reports = paired
+            .removed
+            .is_none()
+            .then(|| tokio::spawn(report::watch(gateway.clone(), publish)));
+        Ok(Self {
             paired,
             identity,
-            told: gateway.told(),
+            settings: gateway.settings(),
             gateway,
             link,
-            publish,
             task,
-            reports: None,
-        };
-        held.report_to_api();
-        Ok(held)
-    }
-
-    /// Reports a failing tunnel to the API the pairing now names, if any, in
-    /// place of where it reported before.
-    fn report_to_api(&mut self) {
-        if let Some(reports) = self.reports.take() {
-            reports.abort();
-        }
-        if self.paired.removed.is_some() {
-            return;
-        }
-        self.reports = Reporter::new(&self.paired, self.identity.tunnel_key.clone())
-            .map(|reporter| tokio::spawn(report::watch(reporter, self.publish.clone())));
+            reports,
+        })
     }
 
     /// Tells the gateway a newer pairing superseded this tunnel, and only then
@@ -349,27 +335,25 @@ impl Service {
         }
     }
 
-    /// Keeps what the held tunnel's gateway told in its `paired`, so a helper
-    /// paired before it kept an API, or whose deployment moved, reports and
-    /// checks against the one told, and acts on it. A removal is kept too, so
-    /// the next start waits for a new pairing.
+    /// Keeps the held tunnel's settings, as its gateway told them, in its
+    /// `paired`, so a restart acts on them before the gateway is reached
+    /// again. A removal is kept too, so the next start waits for a new
+    /// pairing.
     fn keep_told(&mut self) {
         self.keep_awake();
         let Some(held) = self.held.as_mut() else {
             return;
         };
-        let told = held.told.borrow().clone();
+        let Settings { api, keep_awake } = held.settings.borrow().clone();
         let removed = held.paired.removed.or_else(|| {
             let link = held.link.borrow();
             (link.waiting() == Some(Wait::Removed)).then(|| link.phase.since().wall)
         });
         let kept = Paired {
-            keep_awake: told.keep_awake.or(held.paired.keep_awake),
+            api,
+            keep_awake,
             removed,
-            ..held
-                .paired
-                .clone()
-                .with_api(told.api.as_deref().or(held.paired.api.as_deref()))
+            ..held.paired.clone()
         };
         if kept == held.paired {
             return;
@@ -383,15 +367,13 @@ impl Service {
         if kept.removed.is_some() && held.paired.removed.is_none() {
             info!("Kept that the deployment removed this machine; waiting for a new pairing");
         }
-        let moved = kept.api != held.paired.api;
-        held.paired = kept;
-        if moved {
+        if kept.api != held.paired.api {
             info!(
-                api = held.paired.api.as_deref(),
+                api = kept.api.as_deref(),
                 "Keeping the deployment's API the gateway told"
             );
-            held.report_to_api();
         }
+        held.paired = kept;
     }
 
     /// Keeps the machine awake while the held tunnel's computer asks for it,
@@ -400,9 +382,8 @@ impl Service {
     /// awake until it is up again.
     fn keep_awake(&mut self) {
         let wanted = self.held.as_ref().is_some_and(|held| {
-            let told = held.told.borrow().keep_awake;
             held.link.borrow().connection() != Connection::Refused
-                && told.or(held.paired.keep_awake).unwrap_or(false)
+                && held.settings.borrow().keep_awake.unwrap_or(false)
         });
         if wanted == self.awake {
             return;
@@ -583,7 +564,7 @@ async fn changed(held: &mut Option<Held>) {
     if let Some(held) = held {
         let changed = tokio::select! {
             changed = held.link.changed() => changed,
-            changed = held.told.changed() => changed,
+            changed = held.settings.changed() => changed,
         };
         if changed.is_ok() {
             return;
@@ -636,7 +617,11 @@ mod tests {
         }
         let held = service.held.as_ref().unwrap();
         assert_eq!(held.paired.api.as_deref(), Some(API));
-        assert!(held.reports.is_some(), "it does not report to the API told");
+        assert_eq!(
+            held.gateway.settings().borrow().api.as_deref(),
+            Some(API),
+            "it does not report to the API told"
+        );
         Ok(())
     }
 

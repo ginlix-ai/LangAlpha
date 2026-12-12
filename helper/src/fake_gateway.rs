@@ -132,7 +132,6 @@ impl Listening {
             host: "127.0.0.1".into(),
             port: self.port,
             pin,
-            api: None,
         }
     }
 

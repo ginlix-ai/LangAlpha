@@ -156,7 +156,7 @@ async fn talks_over_the_control_channel_beside_the_forward() -> Result<()> {
     // No API told yet, so none checked.
     assert!(!checks.iter().any(|c| c["name"] == "https_api"));
 
-    let mut told = gateway.told();
+    let mut told = gateway.settings();
     to_helper.send(r#"{"type":"settings","keep_awake":true}"#.into())?;
     to_helper.send(r#"{"type":"something_new"}"#.into())?;
     told.changed().await?;
@@ -168,7 +168,7 @@ async fn talks_over_the_control_channel_beside_the_forward() -> Result<()> {
     told.changed().await?;
     assert_eq!(
         *told.borrow_and_update(),
-        Told {
+        Settings {
             api: None,
             keep_awake: Some(false),
         }
@@ -178,14 +178,12 @@ async fn talks_over_the_control_channel_beside_the_forward() -> Result<()> {
     told.changed().await?;
     assert_eq!(
         *told.borrow(),
-        Told {
+        Settings {
             api: Some(api_url.into()),
             keep_awake: Some(false),
         },
         "a setting left out was changed"
     );
-    // The API told is checked from then on.
-    assert_eq!(gateway.target().api.as_deref(), Some(api_url));
 
     // Asleep: it says so, closes once heard, and makes nothing until the
     // machine wakes.
