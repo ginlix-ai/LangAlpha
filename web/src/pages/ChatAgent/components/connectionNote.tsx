@@ -6,7 +6,7 @@
  * restarting is said beside it (`HelperCrashNote`).
  */
 import { useTranslation } from 'react-i18next';
-import { RotateCcw, Unplug } from 'lucide-react';
+import { Download, RotateCcw, Unplug } from 'lucide-react';
 
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
@@ -196,6 +196,27 @@ export function HelperCrashNote({ computer, className }: { computer: Computer; c
   );
 }
 
+/**
+ * A connected machine whose helper is too old to talk to the server: it
+ * can't say why it goes away, keep the machine awake or run diagnostics until
+ * the app on that machine is updated. The app updates itself, so this mostly
+ * reaches someone who turned automatic updates off.
+ */
+export function HelperOutdatedNote({ computer, className }: { computer: Computer; className?: string }) {
+  const { t } = useTranslation();
+  if (!computer.ssh?.helper_outdated) return null;
+  return (
+    <p className={cn('computer-card-failure', className)} data-testid="computer-helper-outdated">
+      <Download aria-hidden="true" className="computer-card-failure-glyph" style={{ color: 'var(--color-text-tertiary)' }} />
+      <span className="computer-card-failure-text">
+        {computer.ssh.os === 'Darwin'
+          ? t('computer.health.outdatedMac')
+          : t('computer.health.outdated')}
+      </span>
+    </p>
+  );
+}
+
 /** The connection line and, beside it, a helper that keeps restarting: where a machine's connection is said in full. */
 export function ConnectionNotes({ computer, className, onKeepAwake }: {
   computer: Computer;
@@ -207,6 +228,7 @@ export function ConnectionNotes({ computer, className, onKeepAwake }: {
     <>
       <ConnectionNote computer={computer} className={className} onKeepAwake={onKeepAwake} />
       <HelperCrashNote computer={computer} className={className} />
+      <HelperOutdatedNote computer={computer} className={className} />
     </>
   );
 }

@@ -880,6 +880,8 @@
         "failingError": "Its last try failed ({{error}}). See its checks in the computer's details.",
         "failingNoWhy": "See its checks in the computer's details to find out why."
       },
+      "outdatedMac": "This Mac's {{brand}} app is out of date, so it can't say why it disconnects, stay awake or run diagnostics. Update {{brand}} on this Mac.",
+      "outdated": "Its helper is out of date, so it can't say why it disconnects or run diagnostics. Update the helper on that machine.",
       "keepAwakeLink": "Keep it awake",
       "crashed_one": "Its helper stopped unexpectedly {{count}} time in the last day and restarted.",
       "crashed_other": "Its helper stopped unexpectedly {{count}} times in the last day and restarted.",

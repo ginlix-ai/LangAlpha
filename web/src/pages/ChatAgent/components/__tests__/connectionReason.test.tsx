@@ -12,7 +12,7 @@ import { renderWithProviders } from '@/test/utils';
 import type { Computer, ComputerSshHealth } from '@/types/api';
 
 import { ComputerStatusIndicator } from '../computerStatusUi';
-import { ConnectionNote, HelperCrashNote } from '../connectionNote';
+import { ConnectionNote, HelperCrashNote, HelperOutdatedNote } from '../connectionNote';
 
 function health(reason: string, over: Partial<ComputerSshHealth> = {}): ComputerSshHealth {
   return { reason, since: '2026-12-08T09:00:00Z', detail: {}, helper_version: '0.2.0', crashes_24h: 0, reported_at: null, ...over };
@@ -122,5 +122,26 @@ describe('a helper that keeps restarting', () => {
     expect(screen.queryByTestId('computer-helper-crashes')).toBeNull();
     rerender(<HelperCrashNote computer={machine('running', health('connected', { crashes_24h: 2 }))} />);
     expect(screen.queryByTestId('computer-helper-crashes')).toBeNull();
+  });
+});
+
+describe('a helper too old to speak to the server', () => {
+  const outdated = (os: string, flag = true): Computer => {
+    const computer = machine('running', null, os);
+    return { ...computer, ssh: { ...computer.ssh!, helper_outdated: flag } };
+  };
+
+  it('asks a Mac to update the app, and another machine its helper', () => {
+    const { rerender } = renderWithProviders(<HelperOutdatedNote computer={outdated('Darwin')} />);
+    expect(screen.getByTestId('computer-helper-outdated')).toHaveTextContent(
+      "This Mac's LangAlpha app is out of date, so it can't say why it disconnects, stay awake or run diagnostics. Update LangAlpha on this Mac.",
+    );
+    rerender(<HelperOutdatedNote computer={outdated('Linux')} />);
+    expect(screen.getByTestId('computer-helper-outdated')).toHaveTextContent('Update the helper on that machine.');
+  });
+
+  it('says nothing of a helper that is current', () => {
+    renderWithProviders(<HelperOutdatedNote computer={outdated('Darwin', false)} />);
+    expect(screen.queryByTestId('computer-helper-outdated')).toBeNull();
   });
 });

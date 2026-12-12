@@ -33,6 +33,11 @@ describe('keep awake', () => {
     expect(offersKeepAwake(machine({ helper: false, health: hello, os: 'Linux' }))).toBe(false);
   });
 
+  // A helper from before the control channel never hears the choice.
+  it('is not offered to a helper too old to speak to the server', () => {
+    expect(offersKeepAwake(machine({ helper_outdated: true }))).toBe(false);
+  });
+
   // An older server leaves the key out and refuses every answer.
   it('is not offered by a server that does not send the choice', () => {
     expect(offersKeepAwake(machine({ keep_awake: undefined }))).toBe(false);
