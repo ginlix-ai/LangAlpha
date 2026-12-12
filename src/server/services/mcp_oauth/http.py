@@ -85,6 +85,12 @@ async def pinned_request(
         # caller spending a one-time grant must be able to retry it.
         raise OAuthHopBlocked(str(e), request_sent=False) from e
     url_pinned, send_headers, extensions = target.pinned_kwargs(headers)
+    # Asked uncompressed, whatever the caller asked: a decoder expands each
+    # chunk whole before the cap below could see it.
+    send_headers = {
+        k: v for k, v in send_headers.items() if k.lower() != "accept-encoding"
+    }
+    send_headers["Accept-Encoding"] = "identity"
     try:
         async with asyncio.timeout(HOP_DEADLINE_SECONDS):
             async with client.stream(
@@ -95,10 +101,17 @@ async def pinned_request(
                 content=content,
                 extensions=extensions,
             ) as upstream:
+                encoding = (
+                    upstream.headers.get("content-encoding") or "identity"
+                ).lower()
+                if encoding not in ("", "identity"):
+                    raise OAuthHopBlocked(
+                        f"{method} {url} answered content-encoding {encoding!r}; "
+                        "refusing a body the byte guard cannot measure"
+                    )
                 chunks: list[bytes] = []
                 seen = 0
-                # Decoded bytes, so a compressed bomb is measured at its
-                # expanded size — the number that actually costs memory.
+                # Uncompressed, so the bytes counted are the bytes held.
                 async for chunk in upstream.aiter_bytes():
                     seen += len(chunk)
                     if seen > HOP_MAX_BYTES:

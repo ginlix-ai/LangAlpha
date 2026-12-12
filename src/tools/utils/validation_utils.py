@@ -14,9 +14,19 @@ from typing import Optional
 import httpx
 from PIL import Image
 
-from src.utils.guarded_fetch import GuardedAsyncTransport
+from src.utils.guarded_fetch import (
+    IDENTITY_ENCODING,
+    GuardedAsyncTransport,
+    OverCap,
+    UnexpectedEncoding,
+    final_response,
+    read_uncompressed,
+)
 
 logger = logging.getLogger(__name__)
+
+#: The largest image body read, the most a vision API takes in one image.
+_MAX_IMAGE_BYTES = 20 * 1024 * 1024
 
 
 def _image_client(timeout: int) -> httpx.AsyncClient:
@@ -91,14 +101,17 @@ async def _check_url_accessible_quick(url: str, timeout: int) -> bool:
     """
     try:
         async with _image_client(timeout) as client:
-            response = await client.head(url, follow_redirects=True)
-            if response.status_code == 200:
-                content_type = response.headers.get('Content-Type', '').lower()
-                # For lenient mode, accept any image/* content type
-                return content_type.startswith('image/')
-            else:
-                logger.debug(f"HEAD request failed with status {response.status_code} for {url}")
-            return False
+            # Only the headers are read: a body sent with any hop goes unread.
+            async with final_response(
+                client, client.build_request("HEAD", url)
+            ) as response:
+                if response.status_code == 200:
+                    content_type = response.headers.get('Content-Type', '').lower()
+                    # For lenient mode, accept any image/* content type
+                    return content_type.startswith('image/')
+                else:
+                    logger.debug(f"HEAD request failed with status {response.status_code} for {url}")
+                return False
     except httpx.TimeoutException:
         logger.debug(f"Timeout during HEAD request for {url}")
         return False
@@ -140,23 +153,32 @@ async def _check_url_downloadable(url: str, timeout: int, retry: bool = True) ->
         """Single validation attempt."""
         try:
             async with _image_client(timeout) as client:
-                response = await client.get(url, follow_redirects=True)
+                request = client.build_request("GET", url, headers=IDENTITY_ENCODING)
+                async with final_response(client, request) as response:
+                    if response.status_code != 200:
+                        logger.debug(f"GET request failed with status {response.status_code} for {url}")
+                        return False
 
-                if response.status_code != 200:
-                    logger.debug(f"GET request failed with status {response.status_code} for {url}")
-                    return False
+                    # Warn about missing Content-Length header (required by some LLM providers like Qwen)
+                    # Don't reject - rely on retry logic to filter failing images at runtime
+                    content_length = response.headers.get('Content-Length')
+                    if not content_length:
+                        logger.warning(
+                            f"Missing Content-Length header for {url}. "
+                            f"Some multimodal APIs (e.g., Qwen) may reject this image."
+                        )
 
-                # Warn about missing Content-Length header (required by some LLM providers like Qwen)
-                # Don't reject - rely on retry logic to filter failing images at runtime
-                content_length = response.headers.get('Content-Length')
-                if not content_length:
-                    logger.warning(
-                        f"Missing Content-Length header for {url}. "
-                        f"Some multimodal APIs (e.g., Qwen) may reject this image."
-                    )
-
-                # Get the image data
-                image_data = response.content
+                    # Get the image data: asked uncompressed and refused
+                    # compressed, since decoding a chunk is unbounded.
+                    try:
+                        image_data = await read_uncompressed(
+                            response, lambda _body: _MAX_IMAGE_BYTES
+                        )
+                    except (OverCap, UnexpectedEncoding) as e:
+                        logger.debug(
+                            f"Image body refused for {url}: {type(e).__name__}: {e}"
+                        )
+                        return False
 
                 if not image_data:
                     logger.debug(f"Empty image data received from {url}")

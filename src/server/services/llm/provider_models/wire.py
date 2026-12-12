@@ -17,6 +17,12 @@ import httpx
 
 from src.llms.model_spec import canonical_reasoning_efforts
 from src.llms.reasoning import OFF_LEVELS
+from src.utils.guarded_fetch import (
+    IDENTITY_ENCODING,
+    OverCap,
+    UnexpectedEncoding,
+    read_uncompressed,
+)
 
 FETCH_TIMEOUT_S = 8.0
 MAX_LIST_BYTES = 8 * 1024 * 1024
@@ -162,13 +168,13 @@ def build_list_request(
 
 
 async def read_capped(resp: httpx.Response, limit: int) -> bytes | None:
-    """The body, or None once it runs past ``limit`` bytes."""
-    body = bytearray()
-    async for chunk in resp.aiter_bytes():
-        body += chunk
-        if len(body) > limit:
-            return None
-    return bytes(body)
+    """The body, or None once it runs past ``limit`` bytes or when it came
+    compressed. The request asks for ``IDENTITY_ENCODING``; a compressed
+    answer is refused unread, since decoding a chunk is unbounded."""
+    try:
+        return await read_uncompressed(resp, lambda _body: limit)
+    except (OverCap, UnexpectedEncoding):
+        return None
 
 
 def error_message(body: bytes) -> str:
@@ -192,7 +198,10 @@ async def fetch_list(
 
     async def _get() -> Any:
         async with httpx.AsyncClient(
-            timeout=timeout, transport=transport, follow_redirects=False
+            timeout=timeout,
+            transport=transport,
+            follow_redirects=False,
+            headers=IDENTITY_ENCODING,
         ) as client:
             async with client.stream("GET", req.url, headers=req.headers) as resp:
                 if resp.status_code != 200:

@@ -16,6 +16,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from harness.agent.provenance.types import hash_args
@@ -340,7 +341,7 @@ async def _open(prepared, *, claimed: str | None):
     """Run ``open_upstream`` with the network and the claim stubbed out."""
     client = MagicMock()
     client.build_request = MagicMock(return_value=object())
-    client.send = AsyncMock(return_value=SimpleNamespace(status_code=200))
+    client.send = AsyncMock(return_value=SimpleNamespace(status_code=200, headers=httpx.Headers()))
     with (
         patch("src.server.services.egress.relay.get_relay_client", lambda: client),
         patch(

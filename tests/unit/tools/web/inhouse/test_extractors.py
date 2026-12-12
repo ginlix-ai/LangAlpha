@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import gzip
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
@@ -241,115 +242,178 @@ class TestSSRFValidation:
 
 
 class TestPdfExtract:
-    """Test PdfExtractor.extract() with mocked HTTP and PDF parsers."""
+    """Test PdfExtractor.extract() with a fake transport and mocked PDF parsers."""
 
     def setup_method(self):
         self.extractor = PdfExtractor()
 
+    def _serving(self, respond):
+        """Answer the extractor's requests with ``respond``, on a client set up
+        as the shared one is (redirects followed by default)."""
+        self.extractor._client = httpx.AsyncClient(
+            transport=httpx.MockTransport(respond), follow_redirects=True
+        )
+
+    @staticmethod
+    def _pdf(body: bytes, **headers: str) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={
+                "content-type": "application/pdf",
+                "content-length": str(len(body)),
+                **headers,
+            },
+            content=body,
+        )
+
     @pytest.mark.asyncio
     async def test_happy_path(self):
-        """Mock successful download + pdfplumber parse -> CrawlOutput."""
+        """Successful download + pdfplumber parse -> CrawlOutput."""
         fake_pdf_bytes = b"%PDF-fake-content"
+        seen: list[httpx.Request] = []
 
-        mock_response = AsyncMock()
-        mock_response.status_code = 200
-        mock_response.headers = {
-            "content-type": "application/pdf",
-            "content-length": str(len(fake_pdf_bytes)),
-        }
-        mock_response.raise_for_status = MagicMock()
+        def respond(request):
+            seen.append(request)
+            return self._pdf(fake_pdf_bytes)
 
-        # Simulate aiter_bytes yielding one chunk
-        async def aiter_bytes(chunk_size=65536):
-            yield fake_pdf_bytes
-
-        mock_response.aiter_bytes = aiter_bytes
-
-        async def mock_stream(method, url):
-            yield mock_response
-
+        self._serving(respond)
         with patch.object(
-            self.extractor._client, "stream", side_effect=lambda *a, **kw: _async_cm(mock_response)
-        ), patch.object(
             PdfExtractor, "_pdfplumber_extract", return_value="Page 1 text content"
-        ):
+        ) as parse:
             result = await self.extractor.extract("https://example.com/report.pdf")
 
         assert result is not None
         assert isinstance(result, CrawlOutput)
         assert result.markdown == "Page 1 text content"
         assert result.title == "report"
+        parse.assert_called_once_with(fake_pdf_bytes)
+        assert seen[0].headers["accept-encoding"] == "identity"
 
     @pytest.mark.asyncio
     async def test_content_type_mismatch(self):
         """HTML Content-Type -> returns None."""
-        mock_response = AsyncMock()
-        mock_response.status_code = 200
-        mock_response.headers = {"content-type": "text/html"}
-        mock_response.raise_for_status = MagicMock()
-
-        async def aiter_bytes(chunk_size=65536):
-            yield b"<html>not a PDF</html>"
-
-        mock_response.aiter_bytes = aiter_bytes
-
-        with patch.object(
-            self.extractor._client, "stream", side_effect=lambda *a, **kw: _async_cm(mock_response)
-        ):
-            result = await self.extractor.extract("https://example.com/report.pdf")
+        self._serving(
+            lambda request: httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                content=b"<html>not a PDF</html>",
+            )
+        )
+        result = await self.extractor.extract("https://example.com/report.pdf")
 
         assert result is None
 
     @pytest.mark.asyncio
     async def test_content_length_too_large(self):
-        """Content-Length > 20MB -> returns None."""
-        big_size = 25 * 1024 * 1024
+        """Content-Length > 20MB -> returns None, the body never read."""
+        read: list[str] = []
 
-        mock_response = AsyncMock()
-        mock_response.status_code = 200
-        mock_response.headers = {
-            "content-type": "application/pdf",
-            "content-length": str(big_size),
-        }
-        mock_response.raise_for_status = MagicMock()
+        class Body(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                read.append("body")
+                yield b""
 
-        async def aiter_bytes(chunk_size=65536):
-            # Should never be called because Content-Length check happens first
-            yield b""  # pragma: no cover
+        self._serving(
+            lambda request: httpx.Response(
+                200,
+                headers={
+                    "content-type": "application/pdf",
+                    "content-length": str(25 * 1024 * 1024),
+                },
+                stream=Body(),
+            )
+        )
+        result = await self.extractor.extract("https://example.com/large.pdf")
 
-        mock_response.aiter_bytes = aiter_bytes
+        assert result is None
+        assert read == []
 
-        with patch.object(
-            self.extractor._client, "stream", side_effect=lambda *a, **kw: _async_cm(mock_response)
-        ):
-            result = await self.extractor.extract("https://example.com/large.pdf")
+    @pytest.mark.asyncio
+    async def test_a_body_past_the_cap_while_streaming_is_dropped(self, monkeypatch):
+        monkeypatch.setattr("src.tools.web.inhouse.extractors.pdf._MAX_PDF_SIZE", 8)
+        self._serving(
+            lambda request: httpx.Response(
+                200,
+                headers={"content-type": "application/pdf"},
+                stream=httpx.ByteStream(b"%PDF-123456789"),
+            )
+        )
+        result = await self.extractor.extract("https://example.com/report.pdf")
 
         assert result is None
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("layers", [1, 2])
+    async def test_a_compressed_answer_is_refused_before_decoding(self, layers):
+        """Decoding a chunk is unbounded, so a compressed body is never
+        decoded: nothing larger than what was sent reaches the parsers."""
+        body = b"%PDF-" + b"\0" * (1024 * 1024)
+        for _ in range(layers):
+            body = gzip.compress(body)
+        self._serving(
+            lambda request: httpx.Response(
+                200,
+                headers={
+                    "content-type": "application/pdf",
+                    "content-encoding": ", ".join(["gzip"] * layers),
+                },
+                stream=httpx.ByteStream(body),
+            )
+        )
+        with (
+            patch.object(
+                PdfExtractor, "_pdfplumber_extract", return_value="text"
+            ) as parse,
+            patch.object(
+                PdfExtractor, "_pypdf_extract", return_value="text"
+            ) as fallback,
+        ):
+            with pytest.raises(ExtractorError, match="answered compressed"):
+                await self.extractor.extract("https://example.com/report.pdf")
+
+        parse.assert_not_called()
+        fallback.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_redirect_body_is_never_read(self):
+        """httpx's own following reads and decodes a redirect's whole body."""
+        read: list[str] = []
+
+        class Body(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                read.append("redirect")
+                yield b"x" * 1024
+
+        def respond(request):
+            if request.url.path == "/old.pdf":
+                return httpx.Response(
+                    302,
+                    headers={"location": "/report.pdf", "content-encoding": "gzip"},
+                    stream=Body(),
+                )
+            return self._pdf(b"%PDF-moved")
+
+        self._serving(respond)
+        with patch.object(
+            PdfExtractor, "_pdfplumber_extract", return_value="Moved text"
+        ):
+            result = await self.extractor.extract("https://example.com/old.pdf")
+
+        assert result is not None
+        assert result.markdown == "Moved text"
+        assert read == []
+
+    @pytest.mark.asyncio
     async def test_pdfplumber_fails_pypdf_fallback(self):
         """pdfplumber raises -> pypdf fallback succeeds -> CrawlOutput."""
-        fake_pdf_bytes = b"%PDF-fake"
-
-        mock_response = AsyncMock()
-        mock_response.status_code = 200
-        mock_response.headers = {
-            "content-type": "application/pdf",
-            "content-length": str(len(fake_pdf_bytes)),
-        }
-        mock_response.raise_for_status = MagicMock()
-
-        async def aiter_bytes(chunk_size=65536):
-            yield fake_pdf_bytes
-
-        mock_response.aiter_bytes = aiter_bytes
-
-        with patch.object(
-            self.extractor._client, "stream", side_effect=lambda *a, **kw: _async_cm(mock_response)
-        ), patch.object(
-            PdfExtractor, "_pdfplumber_extract", side_effect=RuntimeError("corrupt PDF")
-        ), patch.object(
-            PdfExtractor, "_pypdf_extract", return_value="Fallback text"
+        self._serving(lambda request: self._pdf(b"%PDF-fake"))
+        with (
+            patch.object(
+                PdfExtractor,
+                "_pdfplumber_extract",
+                side_effect=RuntimeError("corrupt PDF"),
+            ),
+            patch.object(PdfExtractor, "_pypdf_extract", return_value="Fallback text"),
         ):
             result = await self.extractor.extract("https://example.com/report.pdf")
 
@@ -359,27 +423,18 @@ class TestPdfExtract:
     @pytest.mark.asyncio
     async def test_both_parsers_fail(self):
         """Both pdfplumber and pypdf fail -> returns None."""
-        fake_pdf_bytes = b"%PDF-fake"
-
-        mock_response = AsyncMock()
-        mock_response.status_code = 200
-        mock_response.headers = {
-            "content-type": "application/pdf",
-            "content-length": str(len(fake_pdf_bytes)),
-        }
-        mock_response.raise_for_status = MagicMock()
-
-        async def aiter_bytes(chunk_size=65536):
-            yield fake_pdf_bytes
-
-        mock_response.aiter_bytes = aiter_bytes
-
-        with patch.object(
-            self.extractor._client, "stream", side_effect=lambda *a, **kw: _async_cm(mock_response)
-        ), patch.object(
-            PdfExtractor, "_pdfplumber_extract", side_effect=RuntimeError("parse error")
-        ), patch.object(
-            PdfExtractor, "_pypdf_extract", side_effect=RuntimeError("fallback error")
+        self._serving(lambda request: self._pdf(b"%PDF-fake"))
+        with (
+            patch.object(
+                PdfExtractor,
+                "_pdfplumber_extract",
+                side_effect=RuntimeError("parse error"),
+            ),
+            patch.object(
+                PdfExtractor,
+                "_pypdf_extract",
+                side_effect=RuntimeError("fallback error"),
+            ),
         ):
             result = await self.extractor.extract("https://example.com/report.pdf")
 
@@ -388,13 +443,13 @@ class TestPdfExtract:
     @pytest.mark.asyncio
     async def test_network_error(self):
         """httpx raises ConnectError -> raises ExtractorError."""
-        with patch.object(
-            self.extractor._client,
-            "stream",
-            side_effect=lambda *a, **kw: _async_cm_raises(httpx.ConnectError("connection refused")),
-        ):
-            with pytest.raises(ExtractorError, match="Failed to download PDF"):
-                await self.extractor.extract("https://example.com/report.pdf")
+
+        def respond(request):
+            raise httpx.ConnectError("connection refused", request=request)
+
+        self._serving(respond)
+        with pytest.raises(ExtractorError, match="Failed to download PDF"):
+            await self.extractor.extract("https://example.com/report.pdf")
 
 
 # ---------------------------------------------------------------------------
@@ -596,34 +651,3 @@ class TestTwitterExtract:
         """Bad tweet URL (no parseable status) -> returns None."""
         result = await self.extractor.extract("https://x.com/user")
         assert result is None
-
-
-# ---------------------------------------------------------------------------
-# Helpers — async context manager stubs for httpx.stream()
-# ---------------------------------------------------------------------------
-
-
-class _async_cm:
-    """Async context manager wrapping a mock response for httpx.stream()."""
-
-    def __init__(self, response):
-        self._response = response
-
-    async def __aenter__(self):
-        return self._response
-
-    async def __aexit__(self, *exc):
-        return False
-
-
-class _async_cm_raises:
-    """Async context manager that raises on __aenter__ (simulates network error)."""
-
-    def __init__(self, exc):
-        self._exc = exc
-
-    async def __aenter__(self):
-        raise self._exc
-
-    async def __aexit__(self, *exc):
-        return False

@@ -426,6 +426,124 @@ async def test_a_proxied_fetch_retries_a_failed_attempt(monkeypatch):
     assert len(attempts) == 3
 
 
+
+async def _answering_proxy(head: bytes, body: bytes, attempts: list[bytes]):
+    """A proxy that answers every request itself, with ``head`` and ``body``."""
+
+    async def answer(reader, writer):
+        attempts.append(await reader.readuntil(b"\r\n\r\n"))
+        writer.write(
+            head + b"Content-Length: %d\r\nConnection: close\r\n\r\n" % len(body) + body
+        )
+        await writer.drain()
+        writer.close()
+
+    return await asyncio.start_server(answer, "127.0.0.1", 0)
+
+
+def _gzipped(body: bytes, layers: int) -> bytes:
+    import gzip
+
+    for _ in range(layers):
+        body = gzip.compress(body)
+    return body
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("layers", [1, 2])
+async def test_a_page_inflating_past_the_cap_is_cut_off_unretried(monkeypatch, layers):
+    """Chrome's Accept-Encoding is part of the impersonation, so curl inflates
+    what it is sent; it is stopped as soon as the page passes the cap."""
+    pytest.importorskip("curl_cffi")
+    monkeypatch.setattr(_browser, "_MAX_PAGE_BYTES", 64 * 1024)
+    monkeypatch.setattr(_browser, "_RETRY_DELAY_S", 0)
+    body = _gzipped(b"<html>" + b" " * (8 * 1024 * 1024), layers)
+    assert len(body) < 64 * 1024
+    coding = ", ".join(["gzip"] * layers).encode()
+    attempts: list[bytes] = []
+    server = await _answering_proxy(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: "
+        + coding
+        + b"\r\n",
+        body,
+        attempts,
+    )
+    async with server:
+        port = server.sockets[0].getsockname()[1]
+        with pytest.raises(_browser.PageTooLarge):
+            await _browser.fetch_fast(
+                "http://public.test/", timeout_s=5, proxy=f"http://127.0.0.1:{port}"
+            )
+    assert len(attempts) == 1
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.asyncio
+async def test_a_page_received_past_the_cap_is_cut_off(monkeypatch):
+    pytest.importorskip("curl_cffi")
+    monkeypatch.setattr(_browser, "_MAX_PAGE_BYTES", 1024)
+    attempts: list[bytes] = []
+    server = await _answering_proxy(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n", b"x" * 4096, attempts
+    )
+    async with server:
+        port = server.sockets[0].getsockname()[1]
+        with pytest.raises(_browser.PageTooLarge):
+            await _browser.fetch_fast(
+                "http://public.test/", timeout_s=5, proxy=f"http://127.0.0.1:{port}"
+            )
+    assert len(attempts) == 1
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.asyncio
+async def test_a_compressed_page_under_the_cap_is_read_inflated():
+    pytest.importorskip("curl_cffi")
+    attempts: list[bytes] = []
+    server = await _answering_proxy(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gzip\r\n",
+        _gzipped(b"<p>hello</p>", 1),
+        attempts,
+    )
+    async with server:
+        port = server.sockets[0].getsockname()[1]
+        _, html, status = await _browser.fetch_fast(
+            "http://public.test/", timeout_s=5, proxy=f"http://127.0.0.1:{port}"
+        )
+    assert (status, html) == (200, "<p>hello</p>")
+
+
+@pytest.mark.asyncio
+async def test_a_page_too_large_for_tier1_falls_through_to_the_browser():
+    crawler = ScraplingCrawler()
+    html = (
+        "<html><head><title>Big</title></head><body>"
+        + "<p>words here</p>" * 200
+        + "</body></html>"
+    )
+    with (
+        patch(
+            "src.tools.web.inhouse.scrapling_crawler.pin_public_url",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "src.tools.web.inhouse.scrapling_crawler.fetch_fast",
+            new_callable=AsyncMock,
+            side_effect=_browser.PageTooLarge("the page passed 1 bytes"),
+        ),
+        patch.object(
+            crawler,
+            "_tier2_fetch",
+            new_callable=AsyncMock,
+            return_value=(None, html, 200),
+        ) as t2,
+    ):
+        output = await crawler.crawl_with_metadata("https://example.com/big")
+    t2.assert_awaited_once()
+    assert output.failure_kind is None
+    assert "words here" in output.markdown
+
 def test_a_proxied_browser_session_sends_everything_through_the_proxy():
     pytest.importorskip("scrapling")
     proxy = "http://127.0.0.1:12345"

@@ -21,7 +21,9 @@ policy and dials the address it checked.
 import asyncio
 import ipaddress
 import socket
-from collections.abc import Callable
+import zlib
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
 import httpx
@@ -159,6 +161,118 @@ _COMPRESSED = (frozenset(SUPPORTED_DECODERS) - {"identity"}) | {
 }
 
 
+#: The header a capped read is asked with, so an answer that comes
+#: compressed anyway can be refused rather than decoded.
+IDENTITY_ENCODING = {"Accept-Encoding": "identity"}
+
+
+def compressed_coding(response: httpx.Response) -> str | None:
+    """``response``'s Content-Encoding when a coding in it compresses, else
+    None. A decoder expands each chunk whole, with no bound, before a cap on
+    the decoded body could see it: a few kilobytes of gzip or zstd can
+    inflate to gigabytes."""
+    codings = response.headers.get_list("content-encoding", split_commas=True)
+    if any(c.strip().lower() in _COMPRESSED for c in codings):
+        return response.headers["content-encoding"]
+    return None
+
+
+#: The one coding ``plain_chunks`` inflates, in steps of this many bytes.
+_GZIP = frozenset({"gzip", "x-gzip"})
+_INFLATE_STEP = 64 * 1024
+
+
+def gzip_only(response: httpx.Response) -> bool:
+    """Whether ``response`` is compressed with gzip and nothing else: the one
+    compressed answer ``plain_chunks`` reads."""
+    codings = [
+        c.strip().lower()
+        for c in response.headers.get_list("content-encoding", split_commas=True)
+    ]
+    codings = [c for c in codings if c and c != "identity"]
+    return len(codings) == 1 and codings[0] in _GZIP
+
+
+async def plain_chunks(
+    response: httpx.Response, step: int = _INFLATE_STEP
+) -> AsyncIterator[bytes]:
+    """``response``'s body decoded, for a stream that is passed on as it
+    arrives. An uncompressed answer is yielded as sent. A ``gzip_only`` one is
+    inflated here at most ``step`` bytes at a time, so a caller counting what
+    it has passed on stops a small body that inflates without end; httpx's own
+    decoder would expand each chunk whole first. Any other compressed answer
+    is the caller's to refuse before reading.
+
+    Raises:
+        httpx.DecodingError: When a gzip body does not inflate.
+    """
+    if compressed_coding(response) is None:
+        async for chunk in response.aiter_bytes():
+            yield chunk
+        return
+    inflate = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    async for chunk in response.aiter_raw():
+        data = chunk
+        while data:
+            if inflate.eof:
+                # A gzip body may be several members back to back: the bytes
+                # after one member's end begin the next.
+                inflate = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            try:
+                out = inflate.decompress(data, step)
+            except zlib.error as e:
+                raise httpx.DecodingError(str(e)) from e
+            if out:
+                yield out
+            data = inflate.unused_data if inflate.eof else inflate.unconsumed_tail
+
+
+async def read_uncompressed(response: httpx.Response, cap: Callable[[bytes], int]) -> bytes:
+    """``response``'s body as sent, stopped as soon as it passes ``cap`` of
+    what has arrived. Every coding httpx would decode is refused first, so
+    no decoder runs on what is read.
+
+    Raises:
+        UnexpectedEncoding: When the answer is compressed.
+        OverCap: When the body passes the cap.
+    """
+    coding = compressed_coding(response)
+    if coding is not None:
+        raise UnexpectedEncoding(coding)
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body.extend(chunk)
+        limit = cap(body)
+        if len(body) > limit:
+            raise OverCap(limit)
+    return bytes(body)
+
+
+@asynccontextmanager
+async def final_response(
+    client: httpx.AsyncClient, request: httpx.Request
+) -> AsyncIterator[httpx.Response]:
+    """The answer to ``request`` once its redirects are followed, streamed
+    with its body unread, and closed on leaving. Each redirect goes back
+    through ``client``'s transport, and its body is never read: httpx's own
+    following reads and decodes each one whole.
+
+    Raises:
+        httpx.TooManyRedirects: Past ``MAX_REDIRECTS``.
+    """
+    for _ in range(MAX_REDIRECTS + 1):
+        response = await client.send(request, stream=True, follow_redirects=False)
+        if response.next_request is None:
+            try:
+                yield response
+            finally:
+                await response.aclose()
+            return
+        request = response.next_request
+        await response.aclose()
+    raise httpx.TooManyRedirects(f"more than {MAX_REDIRECTS} redirects", request=request)
+
+
 def fetch_host(url: str) -> str:
     """The host of ``url``, for a log line: a full URL can carry a signed query."""
     try:
@@ -196,7 +310,7 @@ async def fetch_capped(
 
 
 async def _fetch_capped(url: str, cap: Callable[[bytes], int], user_agent: str | None) -> bytes:
-    headers = {"Accept-Encoding": "identity"}
+    headers = dict(IDENTITY_ENCODING)
     if user_agent is not None:
         headers["User-Agent"] = user_agent
     async with httpx.AsyncClient(
@@ -204,25 +318,7 @@ async def _fetch_capped(url: str, cap: Callable[[bytes], int], user_agent: str |
         timeout=FETCH_DEADLINE,
         headers=headers,
     ) as client:
-        request = client.build_request("GET", url)
-        for _ in range(MAX_REDIRECTS + 1):
-            response = await client.send(request, stream=True)
-            try:
-                if response.next_request is not None:
-                    request = response.next_request
-                    continue
-                if response.status_code != 200:
-                    raise UnexpectedStatus(response.status_code)
-                codings = response.headers.get_list("content-encoding", split_commas=True)
-                if any(c.strip().lower() in _COMPRESSED for c in codings):
-                    raise UnexpectedEncoding(response.headers["content-encoding"])
-                body = bytearray()
-                async for chunk in response.aiter_bytes():
-                    body.extend(chunk)
-                    limit = cap(body)
-                    if len(body) > limit:
-                        raise OverCap(limit)
-                return bytes(body)
-            finally:
-                await response.aclose()
-        raise httpx.TooManyRedirects(f"more than {MAX_REDIRECTS} redirects", request=request)
+        async with final_response(client, client.build_request("GET", url)) as response:
+            if response.status_code != 200:
+                raise UnexpectedStatus(response.status_code)
+            return await read_uncompressed(response, cap)

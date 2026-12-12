@@ -394,3 +394,78 @@ class TestSubscriptionListRefusal:
             result = await pm.available_models("u1", "grok-oauth")
         assert result["reason"] == reason
         assert expire.await_count == (1 if expired else 0)
+
+
+class TestListBody:
+    """The list is read as sent: a compressed answer is refused unread, since
+    decoding a chunk is unbounded and runs before the byte cap sees it."""
+
+    REQ = pm.wire.ListRequest(
+        shape=pm.wire.OPENAI, url="https://gateway.example/v1/models", headers={}
+    )
+
+    @staticmethod
+    def _bomb(layers: int) -> bytes:
+        import gzip
+
+        body = b'{"data": [' + b" " * (4 * 1024 * 1024) + b"]}"
+        for _ in range(layers):
+            body = gzip.compress(body)
+        return body
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [200, 401])
+    @pytest.mark.parametrize("layers", [1, 2])
+    async def test_a_compressed_answer_is_refused_before_decoding(
+        self, monkeypatch, status, layers
+    ):
+        from httpx._decoders import GZipDecoder
+
+        decoded: list[int] = []
+        real = GZipDecoder.decode
+
+        def watched(self, data):
+            out = real(self, data)
+            decoded.append(len(out))
+            return out
+
+        monkeypatch.setattr(GZipDecoder, "decode", watched)
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(
+                status,
+                headers={"content-encoding": ", ".join(["gzip"] * layers)},
+                stream=httpx.ByteStream(self._bomb(layers)),
+            )
+        )
+        with pytest.raises(pm.ListFetchError) as e:
+            await pm.wire.fetch_list(self.REQ, transport=transport)
+
+        assert e.value.reason == (pm.BAD_RESPONSE if status == 200 else pm.UNAUTHORIZED)
+        assert decoded == []
+
+    @pytest.mark.asyncio
+    async def test_an_uncompressed_list_under_the_cap_is_read(self):
+        seen: list[httpx.Request] = []
+
+        def respond(request):
+            seen.append(request)
+            return httpx.Response(200, json={"data": [{"id": "m1"}]})
+
+        payload = await pm.wire.fetch_list(
+            self.REQ, transport=httpx.MockTransport(respond)
+        )
+
+        assert payload == {"data": [{"id": "m1"}]}
+        assert seen[0].headers["accept-encoding"] == "identity"
+
+    @pytest.mark.asyncio
+    async def test_a_list_past_the_cap_is_refused(self):
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(
+                200, stream=httpx.ByteStream(b'{"data": []}' + b" " * 64)
+            )
+        )
+        with pytest.raises(pm.ListFetchError) as e:
+            await pm.wire.fetch_list(self.REQ, transport=transport, max_bytes=16)
+
+        assert e.value.reason == pm.BAD_RESPONSE

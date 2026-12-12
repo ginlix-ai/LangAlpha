@@ -297,3 +297,81 @@ class TestFetchDeadline:
 
         with pytest.raises(httpx.TimeoutException):
             await fetch_capped("https://example.com/a.png", lambda _body: 100)
+
+
+class _Raw(httpx.AsyncByteStream):
+    def __init__(self, *chunks: bytes):
+        self.chunks = chunks
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            yield chunk
+
+    async def aclose(self) -> None:
+        pass
+
+
+@pytest.mark.asyncio
+async def test_plain_chunks_inflates_gzip_a_step_at_a_time():
+    import gzip
+
+    from src.utils.guarded_fetch import gzip_only, plain_chunks
+
+    packed = gzip.compress(b"a" * 5_000_000)
+    assert len(packed) < 10_000
+    response = httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Raw(packed))
+    assert gzip_only(response)
+
+    sizes = [len(chunk) async for chunk in plain_chunks(response, step=4096)]
+
+    assert max(sizes) <= 4096
+    assert sum(sizes) == 5_000_000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("split", [None, 7, 40])
+async def test_plain_chunks_inflates_every_member_of_a_gzip_body(split):
+    """Members back to back, whole or cut anywhere between two chunks."""
+    import gzip
+
+    from src.utils.guarded_fetch import plain_chunks
+
+    packed = gzip.compress(b"event: one\n\n") + gzip.compress(b"event: two\n\n" * 2000)
+    chunks = (packed,) if split is None else (packed[:split], packed[split:])
+    response = httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Raw(*chunks))
+
+    out = [chunk async for chunk in plain_chunks(response, step=4096)]
+
+    assert max(len(chunk) for chunk in out) <= 4096
+    assert b"".join(out) == b"event: one\n\n" + b"event: two\n\n" * 2000
+
+
+@pytest.mark.asyncio
+async def test_plain_chunks_passes_an_uncompressed_body_as_sent():
+    from src.utils.guarded_fetch import plain_chunks
+
+    response = httpx.Response(200, stream=_Raw(b"one", b"two"))
+
+    assert b"".join([chunk async for chunk in plain_chunks(response)]) == b"onetwo"
+
+
+@pytest.mark.asyncio
+async def test_plain_chunks_reports_a_gzip_body_that_does_not_inflate():
+    from src.utils.guarded_fetch import plain_chunks
+
+    response = httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Raw(b"not gzip"))
+
+    with pytest.raises(httpx.DecodingError):
+        [chunk async for chunk in plain_chunks(response)]
+
+
+@pytest.mark.parametrize(
+    ("coding", "only"),
+    [("gzip", True), ("x-gzip", True), ("identity, gzip", True), ("gzip, gzip", False), ("br", False), ("", False)],
+)
+def test_gzip_only(coding, only):
+    from src.utils.guarded_fetch import gzip_only
+
+    headers = {"content-encoding": coding} if coding else {}
+    assert gzip_only(httpx.Response(200, headers=headers)) is only
+

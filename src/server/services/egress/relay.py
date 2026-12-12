@@ -77,6 +77,7 @@ from src.utils.egress_guard import (
     PinnedTarget,
     pin_public_url,
 )
+from src.utils.guarded_fetch import compressed_coding, gzip_only
 from src.utils.host_pools import HostPoolTransport
 
 if TYPE_CHECKING:
@@ -612,6 +613,9 @@ def _vendor_headers(
     }
     headers.setdefault("accept", "application/json, text/event-stream")
     headers.setdefault("content-type", "application/json")
+    # The reply is passed on as it arrives, so it is asked for uncompressed: a
+    # decoder expands each chunk whole before the size limit could count it.
+    headers["accept-encoding"] = "identity"
     # Every check here reads the body, so the body has to be what the vendor
     # routes on too. Both headers are caller-writable, and a gateway that
     # dispatches on ``Mcp-Method`` or ``Mcp-Name`` would otherwise run a method
@@ -756,6 +760,28 @@ async def open_upstream(
             raise RelayRejection(502, RelayError.VENDOR_REDIRECT)
         return response
 
+    async def _readable(response: httpx.Response) -> httpx.Response:
+        """``response``, the one whose body the route relays. Checked after
+        the status is acted on, so a refused credential is still handled
+        whatever coding its reply came in."""
+        coding = compressed_coding(response)
+        if coding is not None and not gzip_only(response):
+            # Asked for an uncompressed reply, a vendor may still send gzip,
+            # which the route inflates in bounded steps. Anything else would
+            # be expanded whole in memory, so it is not read.
+            await response.aclose()
+            logger.warning(
+                "[egress_relay] vendor answered grant %s in a coding the relay does not read",
+                _grant_label(prepared.grant),
+            )
+            # The vendor answered, so the call is written down as the route
+            # writes an answer it relays; the raise below keeps it from
+            # writing it again.
+            log_governed_frame(prepared, response.status_code)
+            log_org_frame(prepared, response.status_code)
+            raise RelayRejection(502, RelayError.REPLY_UNREADABLE)
+        return response
+
     # Last before the send, so a second copy of a governed frame is refused
     # rather than sent; the 401 retry below re-sends under the claim already
     # taken, since a vendor that refused the bearer did not run the call.
@@ -774,9 +800,9 @@ async def open_upstream(
         # of the call's headers the vendor refused.
         if response.status_code in (401, 403):
             _schedule_credential_recheck(prepared.grant)
-        return response
+        return await _readable(response)
     if response.status_code != 401:
-        return response
+        return await _readable(response)
 
     # Vendor 401: disambiguate a stale-token race from a dead grant. If the
     # stored bundle rotated since our read, retry once with the new token;
@@ -788,7 +814,7 @@ async def open_upstream(
         headers["authorization"] = current.header()
         retry = await _send(headers)
         if retry.status_code != 401:
-            return retry
+            return await _readable(retry)
         await retry.aclose()
         rejected = current
     # The connection owns its own status: this only reports which bundle the

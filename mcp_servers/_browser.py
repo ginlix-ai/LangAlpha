@@ -31,6 +31,15 @@ _MAX_REDIRECTS = 30
 _ATTEMPTS = 3
 _RETRY_DELAY_S = 1.0
 
+#: The most of a page the HTTP-only fetch keeps, and receives, the PDF
+#: extractor's cap: past it the page is left to the browser tiers.
+_MAX_PAGE_BYTES = 20 * 1024 * 1024
+
+
+class PageTooLarge(Exception):
+    """The HTTP-only fetch's page passed ``_MAX_PAGE_BYTES``."""
+
+
 # Chromium's switch keeping WebRTC to proxied connections: it takes the
 # policy as its value.
 _WEBRTC_PROXIED_ONLY = ("--force-webrtc-ip-handling-policy=disable_non_proxied_udp",)
@@ -87,13 +96,35 @@ async def fetch_fast(
     opens, each redirect's included, goes through that proxy and the
     environment's settings, ``no_proxy`` among them, are not read, so none can
     route a host past it; without, they are, as scrapling's are.
+
+    Raises ``PageTooLarge``, unretried, once the page passes
+    ``_MAX_PAGE_BYTES`` as received or as inflated.
     """
-    from curl_cffi.curl import CurlError
+    from curl_cffi.const import CurlECode, CurlOpt
+    from curl_cffi.curl import CURL_WRITEFUNC_ERROR, CurlError
     from curl_cffi.requests import AsyncSession
     from scrapling.engines.toolbelt.convertor import ResponseFactory
 
-    async with AsyncSession(trust_env=proxy is None) as session:
+    # curl receives at most the cap. Chrome's Accept-Encoding is part of the
+    # impersonation, so a compressed page is inflated, but curl inflates in
+    # small pieces, each handed to ``keep`` before the next: the transfer is
+    # aborted as soon as the page passes the cap, however far it would inflate.
+    async with AsyncSession(
+        trust_env=proxy is None,
+        curl_options={CurlOpt.MAXFILESIZE_LARGE: _MAX_PAGE_BYTES},
+    ) as session:
         for attempt in range(1, _ATTEMPTS + 1):
+            body = bytearray()
+            over = False
+
+            def keep(chunk: bytes) -> int:
+                nonlocal over
+                if len(body) + len(chunk) > _MAX_PAGE_BYTES:
+                    over = True
+                    return CURL_WRITEFUNC_ERROR
+                body.extend(chunk)
+                return len(chunk)
+
             try:
                 response = await session.get(
                     url,
@@ -103,12 +134,18 @@ async def fetch_fast(
                     allow_redirects=True,
                     max_redirects=_MAX_REDIRECTS,
                     timeout=timeout_s,
+                    content_callback=keep,
                 )
                 break
-            except CurlError:
+            except CurlError as e:
+                if over or getattr(e, "code", None) == CurlECode.FILESIZE_EXCEEDED:
+                    raise PageTooLarge(
+                        f"the page passed {_MAX_PAGE_BYTES} bytes"
+                    ) from e
                 if attempt == _ATTEMPTS:
                     raise
                 await asyncio.sleep(_RETRY_DELAY_S)
+    response.content = bytes(body)
     page = ResponseFactory.from_http_request(response, {})
     return page, _page_html(page), page.status
 
