@@ -83,17 +83,21 @@ function sinceText(iso: string): string {
 }
 
 /** Whether a machine that connects out to the server is reachable, and why
- *  not; empty for any other computer, which has no tunnel to read. */
+ *  not; empty for any other computer, which has no tunnel to read. A machine
+ *  paired elsewhere says so first. A helper's stored reason (and since when)
+ *  prints only while the computer is stopped, as the web shows it only while
+ *  the machine is disconnected: a starting or running machine can still hold
+ *  an old reason. Otherwise the tunnel's own state decides. */
 export function connection(c: Row): string {
   const ssh = c.ssh as Row | null | undefined;
   if (c.kind !== "ssh" || !ssh || ssh.tunnel !== true) return "";
+  if (ssh.paired_elsewhere === true) return "paired elsewhere";
   const health = ssh.health as Row | null | undefined;
-  if (typeof health?.reason === "string" && health.reason) {
+  if (c.status === "stopped" && typeof health?.reason === "string" && health.reason && health.reason !== "connected") {
     return typeof health.since === "string" && health.since
       ? `${health.reason} since ${sinceText(health.since)}`
       : health.reason;
   }
-  if (ssh.paired_elsewhere === true) return "paired elsewhere";
   if (ssh.tunnel_connected === true) return "connected";
   if (ssh.tunnel_connected === false) return "disconnected";
   return "";

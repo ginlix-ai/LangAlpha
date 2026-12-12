@@ -142,12 +142,15 @@ describe("computers list", () => {
   const rows = [
     { computer_id: "c1", name: "Cloud", kind: "daytona", status: "running", resource_tier: "standard", ssh: null },
     { computer_id: "c2", name: "Mac", kind: "ssh", status: "stopped", resource_tier: "-", ssh: ssh({ health: { reason: "asleep", since: "2026-12-12T09:30:45Z" } }) },
-    { computer_id: "c3", name: "Box", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({ health: { reason: "weird" }, tunnel_connected: false }) },
+    { computer_id: "c3", name: "Box", kind: "ssh", status: "stopped", resource_tier: "-", ssh: ssh({ health: { reason: "weird" }, tunnel_connected: false }) },
     { computer_id: "c4", name: "Up", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({ tunnel_connected: true }) },
     { computer_id: "c5", name: "Down", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({ tunnel_connected: false }) },
     { computer_id: "c6", name: "Moved", kind: "ssh", status: "stopped", resource_tier: "-", ssh: ssh({ paired_elsewhere: true, tunnel_connected: false }) },
     { computer_id: "c7", name: "Direct", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({ tunnel: false, tunnel_connected: null, health: { reason: "connected" } }) },
     { computer_id: "c8", name: "Unknown", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({}) },
+    { computer_id: "c9", name: "Booting", kind: "ssh", status: "starting", resource_tier: "-", ssh: ssh({ health: { reason: "asleep", since: "2026-12-12T09:30:45Z" }, tunnel_connected: false }) },
+    { computer_id: "c10", name: "Healthy", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({ health: { reason: "connected", since: "2026-12-12T09:30:45Z" }, tunnel_connected: true }) },
+    { computer_id: "c11", name: "MovedWhy", kind: "ssh", status: "stopped", resource_tier: "-", ssh: ssh({ paired_elsewhere: true, health: { reason: "silent", since: "2026-12-12T09:30:45Z" } }) },
   ];
   it("adds a connection column for tunneled ssh machines only", async () => {
     const text = await printed(list(computers), api({ "/api/v1/computers": { computers: rows } }));
@@ -155,7 +158,7 @@ describe("computers list", () => {
     expect(lines[0]).toMatch(/RESOURCE_TIER\s+CONNECTION$/);
     const col = lines[0]!.indexOf("CONNECTION");
     const cells = lines.slice(1).map((l) => l.slice(col));
-    expect(cells).toEqual(["", "asleep since 2026-12-12 09:30Z", "weird", "connected", "disconnected", "paired elsewhere", "", ""]);
+    expect(cells).toEqual(["", "asleep since 2026-12-12 09:30Z", "weird", "connected", "disconnected", "paired elsewhere", "", "", "disconnected", "connected", "paired elsewhere"]);
   });
 
   it("leaves --json rows whole", async () => {
