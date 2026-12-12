@@ -3,14 +3,16 @@ use russh::keys::Algorithm;
 use super::*;
 use crate::fake_gateway::{FakeGateway, Listening, Seen};
 use crate::folder::Connection;
-use crate::marker::LastRun;
+use crate::marker::RunFacts;
 
 fn key() -> PrivateKey {
     PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap()
 }
 
-fn shared() -> Arc<Shared> {
-    Arc::new(Shared::new(LastRun::First))
+/// A gateway for `paired`, logging in with `key`, in a run of its own.
+fn gateway(paired: &Paired, key: PrivateKey) -> Result<Gateway> {
+    let power = Arc::new(PowerHub::default());
+    Gateway::new(paired, key, power, Arc::new(RunFacts::first()))
 }
 
 fn machine(paired: &Paired) -> Result<Arc<Machine>> {
@@ -38,9 +40,7 @@ async fn says_the_tunnel_was_superseded_logged_in_with_its_own_key() -> Result<(
     let key = key();
     let mut fake = FakeGateway::new(key.public_key().clone()).listen().await?;
 
-    Gateway::new(&fake.paired()?, key, shared())?
-        .supersede()
-        .await?;
+    gateway(&fake.paired()?, key)?.supersede().await?;
     // The gateway's own word for it, which a shipped helper cannot change.
     assert_eq!(ran(&mut fake).await, "supersede");
     Ok(())
@@ -51,7 +51,7 @@ async fn a_superseded_tunnel_is_not_made_again() -> Result<()> {
     let key = key();
     let fake = FakeGateway::new(key.public_key().clone()).listen().await?;
     let paired = fake.paired()?;
-    let gateway = Arc::new(Gateway::new(&paired, key, shared())?);
+    let gateway = Arc::new(gateway(&paired, key)?);
     gateway.supersede().await?;
     let (link, _) = watch::channel(Link::default());
 
@@ -73,7 +73,7 @@ async fn fails_a_supersede_the_gateway_did_not_record() -> Result<()> {
     };
     let fake = fake.listen().await?;
 
-    let gateway = Gateway::new(&fake.paired()?, key, shared())?;
+    let gateway = gateway(&fake.paired()?, key)?;
     assert!(gateway.supersede().await.is_err());
     Ok(())
 }
@@ -88,12 +88,7 @@ async fn refuses_a_gateway_that_offers_only_compression() -> Result<()> {
     };
     let mut fake = fake.listen().await?;
 
-    assert!(
-        Gateway::new(&fake.paired()?, key, shared())?
-            .supersede()
-            .await
-            .is_err()
-    );
+    assert!(gateway(&fake.paired()?, key)?.supersede().await.is_err());
     assert!(
         fake.seen.try_recv().is_err(),
         "the login went ahead compressed"
@@ -106,7 +101,7 @@ async fn fails_under_another_key() -> Result<()> {
     let key = key();
     let mut fake = FakeGateway::new(key.public_key().clone()).listen().await?;
 
-    let gateway = Gateway::new(&fake.paired()?, self::key(), shared())?;
+    let gateway = gateway(&fake.paired()?, self::key())?;
     assert!(gateway.supersede().await.is_err());
     assert!(
         fake.seen.try_recv().is_err(),
@@ -125,7 +120,7 @@ fn holding(
     tokio::task::JoinHandle<()>,
 )> {
     let paired = fake.paired()?;
-    let gateway = Arc::new(Gateway::new(&paired, key, shared())?);
+    let gateway = Arc::new(gateway(&paired, key)?);
     let (link, watched) = watch::channel(Link::default());
     let task = tokio::spawn(hold(gateway.clone(), machine(&paired)?, link));
     Ok((gateway, watched, task))
@@ -136,7 +131,7 @@ async fn talks_over_the_control_channel_beside_the_forward() -> Result<()> {
     let key = key();
     let mut fake = FakeGateway::new(key.public_key().clone()).listen().await?;
     let (gateway, mut link, task) = holding(&fake, key)?;
-    let power = &gateway.shared().power;
+    let power = &gateway.power().power;
 
     let to_helper = fake.login().await;
     let hello = fake.line("hello").await;
@@ -292,13 +287,13 @@ async fn a_gateway_that_refuses_control_leaves_the_tunnel_up() -> Result<()> {
     // With no channel to say it on, a stop still closes the tunnel, and the
     // stop waits for it.
     gateway
-        .shared()
+        .power()
         .power
         .send_replace(Power::Stopping(StopCause::Stopped));
     let stopping = gateway.clone();
     let waited = tokio::task::spawn_blocking(move || {
         let started = Instant::now();
-        stopping.shared().until_down(Duration::from_secs(5));
+        stopping.power().until_down(Duration::from_secs(5));
         started.elapsed()
     });
     assert!(
@@ -327,11 +322,11 @@ async fn a_sleep_while_the_control_channel_opens_closes_the_tunnel_at_once() -> 
     assert!(matches!(fake.next().await, Seen::Login));
     link.wait_for(|link| link.connection() == Connection::Connected)
         .await?;
-    gateway.shared().power.send_replace(Power::Sleeping);
+    gateway.power().power.send_replace(Power::Sleeping);
     let sleeping = gateway.clone();
     let waited = tokio::task::spawn_blocking(move || {
         let started = Instant::now();
-        sleeping.shared().until_down(Duration::from_secs(5));
+        sleeping.power().until_down(Duration::from_secs(5));
         started.elapsed()
     });
     let waited = waited.await?;
@@ -349,12 +344,12 @@ async fn a_login_made_before_a_wake_is_dropped_once_up() -> Result<()> {
     let key = key();
     let mut fake = FakeGateway::new(key.public_key().clone()).listen().await?;
     let paired = fake.paired()?;
-    let gateway = Arc::new(Gateway::new(&paired, key, shared())?);
+    let gateway = Arc::new(gateway(&paired, key)?);
     let (link, _watched) = watch::channel(Link::default());
     let machine = machine(&paired)?;
 
     // The machine woke while this login was made in the wake before.
-    gateway.shared().power.send_replace(Power::Awake {
+    gateway.power().power.send_replace(Power::Awake {
         woke: 1,
         slept: None,
     });

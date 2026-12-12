@@ -109,8 +109,7 @@ pub async fn converse(
     woke: u64,
     mut link: watch::Receiver<Link>,
 ) -> Ended {
-    let shared = gateway.shared();
-    let mut power = shared.power.subscribe();
+    let mut power = gateway.power().power.subscribe();
     let at_start = *power.borrow_and_update();
     let mut talk = channel.map(Talk::new);
     if let Some(why) = Why::of(at_start, woke) {
@@ -126,17 +125,7 @@ pub async fn converse(
     };
     let mut said = None;
     if let Some(open) = talk.as_mut() {
-        let hello = FromHelper::Hello {
-            version: env!("CARGO_PKG_VERSION").into(),
-            os: std::env::consts::OS.into(),
-            arch: std::env::consts::ARCH.into(),
-            wsl: shared.wsl,
-            boot_id: shared.boot_id.clone(),
-            last_run: shared.last_run.word().into(),
-            last_run_detail: shared.last_run.detail().map(String::from),
-            uptime_s: shared.started.elapsed().map_or(0, |up| up.as_secs()),
-            slept_s: gateway.slept_to_say(at_start),
-        };
+        let hello = FromHelper::hello(gateway.facts(), gateway.slept_to_say(at_start));
         let greeted = async {
             open.send(&hello).await?;
             let now = state(&link.borrow_and_update());

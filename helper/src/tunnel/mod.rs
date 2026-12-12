@@ -28,7 +28,8 @@ use crate::clock;
 use crate::control::{self, Settings, SettingsPatch};
 use crate::doctor::Target;
 use crate::folder::Paired;
-use crate::power::{Power, Shared, StopCause};
+use crate::marker::RunFacts;
+use crate::power::{Power, PowerHub, StopCause};
 use crate::server::{self, Machine};
 
 // The forward the gateway expects, the one `ssh -R langalpha:22:...` asks for.
@@ -61,7 +62,8 @@ pub struct Gateway {
     // Set once a newer pairing superseded the tunnel, which is then not made
     // again: one made after the gateway recorded that would clear it.
     superseded: AtomicBool,
-    shared: Arc<Shared>,
+    power: Arc<PowerHub>,
+    facts: Arc<RunFacts>,
     // The pairing's, as the gateway told them since.
     settings: watch::Sender<Settings>,
     // The wake the latest `hello` was said in, so each sleep is said once.
@@ -147,13 +149,19 @@ fn jitter(secs: u64) -> Duration {
 }
 
 impl Gateway {
-    pub fn new(paired: &Paired, key: PrivateKey, shared: Arc<Shared>) -> Result<Self> {
+    pub fn new(
+        paired: &Paired,
+        key: PrivateKey,
+        power: Arc<PowerHub>,
+        facts: Arc<RunFacts>,
+    ) -> Result<Self> {
         Ok(Self {
             target: Target::of(paired)?,
             login: paired.tunnel_id.clone(),
             key: Arc::new(key),
             superseded: AtomicBool::new(false),
-            shared,
+            power,
+            facts,
             settings: watch::Sender::new(Settings::of(paired)),
             greeted: AtomicU64::new(0),
         })
@@ -164,8 +172,12 @@ impl Gateway {
         self.settings.subscribe()
     }
 
-    pub(crate) fn shared(&self) -> &Shared {
-        &self.shared
+    pub(crate) fn power(&self) -> &PowerHub {
+        &self.power
+    }
+
+    pub(crate) fn facts(&self) -> &RunFacts {
+        &self.facts
     }
 
     pub(crate) fn target(&self) -> &Target {
@@ -262,7 +274,7 @@ impl Gateway {
         info!("Tunnel up");
         update(link, Link::up);
         // Until this login has closed, which a sleep and a stop wait for.
-        let _up = self.shared.up();
+        let _up = self.power.up();
         let up = Instant::now();
         // The open may take seconds, and a sleep or stop that comes meanwhile
         // waits on this login: it closes at once, unannounced, since there is
@@ -316,7 +328,7 @@ impl Gateway {
 
     /// Until the machine's power closes a login made in wake `woke`.
     async fn going(&self, woke: u64) -> Why {
-        let mut power = self.shared.power.subscribe();
+        let mut power = self.power.power.subscribe();
         loop {
             if let Some(why) = Why::of(*power.borrow_and_update(), woke) {
                 return why;
@@ -366,7 +378,7 @@ impl Gateway {
 /// stands through `link`.
 pub async fn hold(gateway: Arc<Gateway>, machine: Arc<Machine>, link: watch::Sender<Link>) {
     let mut backoff = Backoff::new();
-    let mut power = gateway.shared.power.subscribe();
+    let mut power = gateway.power.power.subscribe();
     loop {
         if gateway.superseded() {
             return;

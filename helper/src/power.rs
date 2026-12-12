@@ -25,8 +25,6 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tracing::info;
 
-use crate::marker::LastRun;
-
 /// What `sleeping` says.
 pub const SLEEP_CAUSE: &str = "system sleep";
 // A jump of the wall clock past the monotonic one this large is a sleep; a
@@ -90,18 +88,12 @@ impl Power {
     }
 }
 
-/// What every tunnel shares with the service: the machine's power, and what
-/// each `hello` says of this run.
-pub struct Shared {
+/// The machine's power, which every tunnel watches and the service and the
+/// OS set, and the latch a sleep or a stop waits on for the tunnels up to
+/// close.
+#[derive(Default)]
+pub struct PowerHub {
     pub power: watch::Sender<Power>,
-    pub last_run: LastRun,
-    pub boot_id: Option<String>,
-    pub wsl: bool,
-    // By the wall clock, which keeps counting while the machine sleeps, so
-    // every `hello` of this run puts its start at the same moment. An
-    // `Instant` stops in sleep on macOS and Linux, and the start it gave
-    // moved later with every sleep, reading as a new run.
-    pub started: SystemTime,
     // Each tunnel up holds a sender of this, so the receiver disconnects once
     // all of them closed. Made afresh for the tunnels that come up after.
     up: Mutex<Option<(Sender<()>, Receiver<()>)>>,
@@ -112,18 +104,7 @@ pub struct Up {
     _closes: Sender<()>,
 }
 
-impl Shared {
-    pub fn new(last_run: LastRun) -> Self {
-        Self {
-            power: watch::Sender::new(Power::default()),
-            last_run,
-            boot_id: boot_id(),
-            wsl: wsl(),
-            started: SystemTime::now(),
-            up: Mutex::new(None),
-        }
-    }
-
+impl PowerHub {
     pub fn up(&self) -> Up {
         let mut up = self.up.lock().unwrap_or_else(|e| e.into_inner());
         let (sender, _) = up.get_or_insert_with(mpsc::channel);
@@ -153,15 +134,15 @@ pub enum Notice {
 }
 
 pub struct Gate {
-    shared: Arc<Shared>,
+    hub: Arc<PowerHub>,
     // When the machine said it would sleep, and how many wakes it announced.
     state: Mutex<(Option<SystemTime>, u64)>,
 }
 
 impl Gate {
-    fn new(shared: Arc<Shared>) -> Self {
+    fn new(hub: Arc<PowerHub>) -> Self {
         Self {
-            shared,
+            hub,
             state: Mutex::new((None, 0)),
         }
     }
@@ -178,7 +159,7 @@ impl Gate {
             Notice::WillSleep => {
                 info!("The machine is going to sleep");
                 *asleep_at = Some(now);
-                self.shared.power.send_if_modified(|power| {
+                self.hub.power.send_if_modified(|power| {
                     let awake = power.awake();
                     if awake {
                         *power = Power::Sleeping;
@@ -197,7 +178,7 @@ impl Gate {
                 *woke += 1;
                 let woke = *woke;
                 // A stop under way stays under way.
-                self.shared.power.send_if_modified(|power| {
+                self.hub.power.send_if_modified(|power| {
                     let stopping = matches!(power, Power::Stopping(_));
                     if !stopping {
                         *power = Power::Awake { woke, slept };
@@ -210,8 +191,8 @@ impl Gate {
 }
 
 /// Starts hearing the machine's sleeps and wakes, however this OS tells them.
-pub fn start(shared: Arc<Shared>) {
-    let gate = Arc::new(Gate::new(shared));
+pub fn start(hub: Arc<PowerHub>) {
+    let gate = Arc::new(Gate::new(hub));
     #[cfg(target_os = "macos")]
     if let Err(e) = mac::listen(gate.clone()) {
         tracing::warn!("Sleep and wake will go unheard: {e:#}");
@@ -258,46 +239,6 @@ pub fn keep_awake(on: bool) -> anyhow::Result<()> {
         }
         Ok(())
     }
-}
-
-/// The id of this boot, which tells a reboot from a restart of the helper.
-pub fn boot_id() -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        let name = c"kern.bootsessionuuid";
-        let mut buf = [0u8; 64];
-        let mut len = buf.len();
-        // SAFETY: `buf` and `len` describe a writable buffer that outlives
-        // the call.
-        let rc = unsafe {
-            libc::sysctlbyname(
-                name.as_ptr(),
-                buf.as_mut_ptr().cast(),
-                &mut len,
-                std::ptr::null_mut(),
-                0,
-            )
-        };
-        if rc != 0 {
-            return None;
-        }
-        let id = String::from_utf8_lossy(&buf[..len]);
-        Some(id.trim_end_matches('\0').trim().to_lowercase())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
-        Some(id.trim().to_string())
-    }
-}
-
-/// Whether this Linux runs under Windows (WSL), whose sleep the helper
-/// cannot hear of.
-fn wsl() -> bool {
-    std::fs::read_to_string("/proc/version").is_ok_and(|version| {
-        let version = version.to_lowercase();
-        version.contains("microsoft") || version.contains("wsl")
-    })
 }
 
 /// The Mac's side, on IOKit's documented calls only.
@@ -388,7 +329,7 @@ mod mac {
             SYSTEM_WILL_SLEEP => {
                 if let Some(gate) = GATE.get() {
                     gate.notice(Notice::WillSleep);
-                    gate.shared.until_down(SLEEP_WAIT);
+                    gate.hub.until_down(SLEEP_WAIT);
                 }
                 unsafe { IOAllowPowerChange(root, argument as isize) };
             }
@@ -502,15 +443,15 @@ async fn simulate(gate: Arc<Gate>) {
 mod tests {
     use super::*;
 
-    fn gate() -> (Arc<Shared>, Gate) {
-        let shared = Arc::new(Shared::new(LastRun::Clean));
-        (shared.clone(), Gate::new(shared))
+    fn gate() -> (Arc<PowerHub>, Gate) {
+        let hub = Arc::new(PowerHub::default());
+        (hub.clone(), Gate::new(hub))
     }
 
     #[test]
     fn closes_on_will_sleep_and_opens_on_has_powered_on() {
-        let (shared, gate) = gate();
-        let mut power = shared.power.subscribe();
+        let (hub, gate) = gate();
+        let mut power = hub.power.subscribe();
         let t0 = SystemTime::now();
 
         gate.notice_at(Notice::WillSleep, t0);
@@ -530,8 +471,8 @@ mod tests {
 
     #[test]
     fn a_wake_with_no_sleep_heard_still_drops_the_old_connection() {
-        let (shared, gate) = gate();
-        let mut power = shared.power.subscribe();
+        let (hub, gate) = gate();
+        let mut power = hub.power.subscribe();
         power.borrow_and_update();
 
         gate.notice(Notice::HasPoweredOn { slept: None });
@@ -575,24 +516,22 @@ mod tests {
 
     #[test]
     fn never_reopens_on_a_stop_under_way() {
-        let (shared, gate) = gate();
-        shared
-            .power
-            .send_replace(Power::Stopping(StopCause::Stopped));
+        let (hub, gate) = gate();
+        hub.power.send_replace(Power::Stopping(StopCause::Stopped));
         gate.notice(Notice::WillSleep);
         gate.notice(Notice::HasPoweredOn { slept: None });
-        assert_eq!(*shared.power.borrow(), Power::Stopping(StopCause::Stopped));
+        assert_eq!(*hub.power.borrow(), Power::Stopping(StopCause::Stopped));
     }
 
     #[test]
     fn waits_for_every_tunnel_up_to_close_and_no_longer() {
-        let shared = Arc::new(Shared::new(LastRun::Clean));
+        let hub = PowerHub::default();
         // None up: nothing to wait for.
         let started = Instant::now();
-        shared.until_down(Duration::from_secs(5));
+        hub.until_down(Duration::from_secs(5));
         assert!(started.elapsed() < Duration::from_secs(1));
 
-        let (a, b) = (shared.up(), shared.up());
+        let (a, b) = (hub.up(), hub.up());
         let closing = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));
             drop(a);
@@ -600,16 +539,16 @@ mod tests {
             drop(b);
         });
         let started = Instant::now();
-        shared.until_down(Duration::from_secs(5));
+        hub.until_down(Duration::from_secs(5));
         let waited = started.elapsed();
         assert!(waited >= Duration::from_millis(200), "{waited:?}");
         assert!(waited < Duration::from_secs(2), "{waited:?}");
         closing.join().unwrap();
 
         // One that never closes is waited for only so long.
-        let _stuck = shared.up();
+        let _stuck = hub.up();
         let started = Instant::now();
-        shared.until_down(Duration::from_millis(200));
+        hub.until_down(Duration::from_millis(200));
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 }

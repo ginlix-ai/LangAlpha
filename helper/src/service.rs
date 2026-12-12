@@ -21,9 +21,9 @@ use crate::account::Account;
 use crate::control::Settings;
 use crate::folder::{self, Connection, Identity, Outcome, Paired, Request, State};
 use crate::log;
-use crate::marker::{self, LastRun};
+use crate::marker::{self, LastRun, RunFacts};
 use crate::pair::{self, LOCAL_FAILURE, PairError};
-use crate::power::{self, Power, Shared, StopCause};
+use crate::power::{self, Power, PowerHub, StopCause};
 use crate::report;
 use crate::server::Machine;
 use crate::tunnel::{self, Gateway, Link, Phase, Since, Wait};
@@ -56,8 +56,9 @@ const FAREWELL_WAIT: Duration = Duration::from_secs(5);
 pub async fn run(dir: &Path) -> Result<()> {
     let executable = Executable::current();
     folder::prepare(dir)?;
-    let last_run = marker::begin(dir)?;
+    let facts = marker::begin(dir)?;
     marker::on_panic(dir.to_path_buf());
+    let last_run = &facts.last_run;
     match last_run {
         LastRun::Unclean(_) => {
             let cause = last_run.detail().unwrap_or("no cause recorded");
@@ -71,9 +72,14 @@ pub async fn run(dir: &Path) -> Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let busy = Busy::default();
-    let shared = Arc::new(Shared::new(last_run.clone()));
-    power::start(shared.clone());
-    let mut service = Service::start(dir, account, busy.clone(), last_run, shared.clone());
+    let power = Arc::new(PowerHub::default());
+    power::start(power.clone());
+    let run = Run {
+        busy: busy.clone(),
+        power: power.clone(),
+        facts: Arc::new(facts),
+    };
+    let mut service = Service::start(dir, account, run);
     let update = update::restart_due(executable, &busy, UPDATE_CHECK, IDLE_POLL, IDLE_PATIENCE);
     let cause = tokio::select! {
         () = service.serve() => StopCause::Stopped,
@@ -89,8 +95,8 @@ pub async fn run(dir: &Path) -> Result<()> {
     };
     // Said before the tunnel closes, so the deployment reads the close as
     // announced rather than lost.
-    shared.power.send_replace(Power::Stopping(cause));
-    let closing = shared.clone();
+    power.power.send_replace(Power::Stopping(cause));
+    let closing = power.clone();
     let _ = tokio::task::spawn_blocking(move || closing.until_down(FAREWELL_WAIT)).await;
     if cause != StopCause::Update {
         // The service manager's stop, as when the service is turned off. The
@@ -123,6 +129,14 @@ async fn stop_cause() -> StopCause {
     StopCause::Stopped
 }
 
+/// What every tunnel this run holds is made with.
+#[derive(Clone)]
+struct Run {
+    busy: Busy,
+    power: Arc<PowerHub>,
+    facts: Arc<RunFacts>,
+}
+
 /// A tunnel being held, and the pairing it was made from. Dropping it lets
 /// the tunnel go.
 struct Held {
@@ -137,20 +151,15 @@ struct Held {
 }
 
 impl Held {
-    fn start(
-        paired: Paired,
-        identity: Arc<Identity>,
-        dir: &Path,
-        busy: &Busy,
-        shared: &Arc<Shared>,
-    ) -> Result<Self> {
+    fn start(paired: Paired, identity: Arc<Identity>, dir: &Path, run: &Run) -> Result<Self> {
         let key = identity.tunnel_key.clone();
-        let gateway = Arc::new(Gateway::new(&paired, key, shared.clone())?);
+        let gateway = Gateway::new(&paired, key, run.power.clone(), run.facts.clone())?;
+        let gateway = Arc::new(gateway);
         let machine = Machine::new(
             identity.account.clone(),
             identity.host_key.clone(),
             paired.authorized()?,
-            busy.clone(),
+            run.busy.clone(),
         )
         .for_folder(dir);
         let (publish, link) = match paired.removed {
@@ -237,8 +246,7 @@ struct Staged {
 struct Service {
     dir: PathBuf,
     account: Account,
-    busy: Busy,
-    shared: Arc<Shared>,
+    run: Run,
     held: Option<Held>,
     staged: Option<Staged>,
     // The connection, tunnel and fingerprint are read from `held` as it is
@@ -250,13 +258,7 @@ struct Service {
 }
 
 impl Service {
-    fn start(
-        dir: &Path,
-        account: Account,
-        busy: Busy,
-        last_run: LastRun,
-        shared: Arc<Shared>,
-    ) -> Self {
+    fn start(dir: &Path, account: Account, run: Run) -> Self {
         let mut state = State {
             connection: Connection::Unpaired,
             since: SystemTime::now(),
@@ -265,7 +267,7 @@ impl Service {
             tunnel_id: String::new(),
             fingerprint: String::new(),
             link: None,
-            last_run,
+            last_run: run.facts.last_run.clone(),
             log: log::path().map(Path::to_path_buf),
         };
         if let Some(id) = Request::abandoned(dir) {
@@ -275,9 +277,7 @@ impl Service {
         }
         let held = Identity::load(dir).and_then(|loaded| {
             loaded
-                .map(|(identity, paired)| {
-                    Held::start(paired, Arc::new(identity), dir, &busy, &shared)
-                })
+                .map(|(identity, paired)| Held::start(paired, Arc::new(identity), dir, &run))
                 .transpose()
         });
         let held = held.unwrap_or_else(|e| {
@@ -287,8 +287,7 @@ impl Service {
         let mut service = Self {
             dir: dir.to_path_buf(),
             account,
-            busy,
-            shared,
+            run,
             held,
             staged: None,
             state,
@@ -410,11 +409,10 @@ impl Service {
                 // may have waited on a pairing before it.
                 let deadline =
                     Instant::now() + PAIRING_DEADLINE.saturating_sub(Request::waited(&self.dir));
-                let busy = self.busy.clone();
-                let hold = busy.hold();
-                let shared = self.shared.clone();
+                let hold = self.run.busy.hold();
+                let run = self.run.clone();
                 let task = tokio::spawn(async move {
-                    pair_with(&url, staged, account, deadline, &dir, &busy, &shared).await
+                    pair_with(&url, staged, account, deadline, &dir, &run).await
                 });
                 Some((id, task, hold))
             }
@@ -435,7 +433,7 @@ impl Service {
             Ok(held) => {
                 info!("Paired");
                 if let Some(old) = self.held.replace(held) {
-                    let hold = self.busy.hold();
+                    let hold = self.run.busy.hold();
                     tokio::spawn(async move {
                         let _hold = hold;
                         old.retire().await;
@@ -505,8 +503,7 @@ async fn pair_with(
     account: Account,
     deadline: Instant,
     dir: &Path,
-    busy: &Busy,
-    shared: &Arc<Shared>,
+    run: &Run,
 ) -> Attempt {
     // Kept staged keys stay kept until a try shows they are another account's.
     let account_key = match pair::account_key(url, deadline).await {
@@ -529,7 +526,7 @@ async fn pair_with(
     let offer = pair::offer(url, &identity, account_key.clone(), deadline)
         .await
         .map_err(|e| (e, keep()))?;
-    let held = match Held::start(offer.paired.clone(), identity.clone(), dir, busy, shared) {
+    let held = match Held::start(offer.paired.clone(), identity.clone(), dir, run) {
         Ok(held) => held,
         Err(e) => return Err((offer.stop(PairError::Local(e)).await, keep())),
     };
@@ -578,6 +575,16 @@ mod tests {
     use super::*;
     use crate::fake_gateway::FakeGateway;
 
+    impl Run {
+        fn first() -> Self {
+            Self {
+                busy: Busy::default(),
+                power: Arc::default(),
+                facts: Arc::new(RunFacts::first()),
+            }
+        }
+    }
+
     #[tokio::test]
     async fn keeps_the_api_its_tunnels_gateway_told_with_the_pairing() -> Result<()> {
         const API: &str = "https://127.0.0.1:9/api/v1";
@@ -588,14 +595,7 @@ mod tests {
             .await?;
         // Paired before the helper kept an API.
         identity.adopt(&fake.paired()?, dir.path())?;
-        let shared = Arc::new(Shared::new(LastRun::First));
-        let mut service = Service::start(
-            dir.path(),
-            Account::current()?,
-            Busy::default(),
-            LastRun::First,
-            shared,
-        );
+        let mut service = Service::start(dir.path(), Account::current()?, Run::first());
 
         let told = async {
             let to_helper = fake.login().await;
@@ -633,15 +633,7 @@ mod tests {
             .listen()
             .await?;
         identity.adopt(&fake.paired()?, dir.path())?;
-        let start = || {
-            Service::start(
-                dir.path(),
-                Account::current().unwrap(),
-                Busy::default(),
-                LastRun::First,
-                Arc::new(Shared::new(LastRun::First)),
-            )
-        };
+        let start = || Service::start(dir.path(), Account::current().unwrap(), Run::first());
         let mut service = start();
 
         let removed = async {

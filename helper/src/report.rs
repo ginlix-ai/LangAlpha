@@ -181,8 +181,8 @@ mod tests {
 
     use super::*;
     use crate::folder::Paired;
-    use crate::marker::LastRun;
-    use crate::power::Shared;
+    use crate::marker::RunFacts;
+    use crate::power::PowerHub;
 
     const TUNNEL: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
     const CONTRACT: &str = include_str!("../contract/report");
@@ -229,8 +229,9 @@ mod tests {
         let answer = format!(
             "tunnel_id={TUNNEL}\ngateway_host=127.0.0.1\ngateway_port=9\nknown_hosts=[127.0.0.1]:9 {line}"
         );
-        let shared = Arc::new(Shared::new(LastRun::First));
-        Gateway::new(&Paired::new(&answer, line)?, key, shared)
+        let power = Arc::new(PowerHub::default());
+        let facts = Arc::new(RunFacts::first());
+        Gateway::new(&Paired::new(&answer, line)?, key, power, facts)
     }
 
     /// A deployment answering its report with `status`, and what it got.

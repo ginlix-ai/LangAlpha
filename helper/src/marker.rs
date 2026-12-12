@@ -9,11 +9,11 @@
 use std::fs;
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 
 use crate::folder::{self, CRASH, MARKER, one_line};
-use crate::power;
 
 // Rust's own exit status for a panic, so a supervisor's log reads as usual.
 const PANIC_EXIT: i32 = 101;
@@ -60,11 +60,43 @@ impl LastRun {
     }
 }
 
+/// What this run is, as every `hello` of it says: read once, as it starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunFacts {
+    pub last_run: LastRun,
+    pub boot_id: Option<String>,
+    pub wsl: bool,
+    // By the wall clock, which keeps counting while the machine sleeps, so
+    // every `hello` of this run puts its start at the same moment. An
+    // `Instant` stops in sleep on macOS and Linux, and the start it gave
+    // moved later with every sleep, reading as a new run.
+    pub started: SystemTime,
+}
+
+impl RunFacts {
+    /// A run of a folder never run before, on this machine as it is now.
+    #[cfg(test)]
+    pub fn first() -> Self {
+        Self {
+            last_run: LastRun::First,
+            boot_id: boot_id(),
+            wsl: wsl(),
+            started: SystemTime::now(),
+        }
+    }
+}
+
 /// Reads how the last run ended and marks this one started. Read before the
 /// run writes `state`, whose presence is what tells a clean last run from
 /// none.
-pub fn begin(dir: &Path) -> Result<LastRun> {
-    begin_in(dir, power::boot_id())
+pub fn begin(dir: &Path) -> Result<RunFacts> {
+    let boot = boot_id();
+    Ok(RunFacts {
+        last_run: begin_in(dir, boot.clone())?,
+        boot_id: boot,
+        wsl: wsl(),
+        started: SystemTime::now(),
+    })
 }
 
 /// [`begin`] in the boot `boot` names, where it could be read.
@@ -135,6 +167,46 @@ fn describe(info: &PanicHookInfo) -> String {
     }
 }
 
+/// The id of this boot, which tells a reboot from a restart of the helper.
+fn boot_id() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let name = c"kern.bootsessionuuid";
+        let mut buf = [0u8; 64];
+        let mut len = buf.len();
+        // SAFETY: `buf` and `len` describe a writable buffer that outlives
+        // the call.
+        let rc = unsafe {
+            libc::sysctlbyname(
+                name.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 {
+            return None;
+        }
+        let id = String::from_utf8_lossy(&buf[..len]);
+        Some(id.trim_end_matches('\0').trim().to_lowercase())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+        Some(id.trim().to_string())
+    }
+}
+
+/// Whether this Linux runs under Windows (WSL), whose sleep the helper
+/// cannot hear of.
+fn wsl() -> bool {
+    std::fs::read_to_string("/proc/version").is_ok_and(|version| {
+        let version = version.to_lowercase();
+        version.contains("microsoft") || version.contains("wsl")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,7 +214,7 @@ mod tests {
     #[test]
     fn a_folder_never_run_reports_a_first_run() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        assert_eq!(begin(dir.path())?, LastRun::First);
+        assert_eq!(begin(dir.path())?.last_run, LastRun::First);
         Ok(())
     }
 
@@ -152,7 +224,7 @@ mod tests {
         begin(dir.path())?;
         fs::write(dir.path().join("state"), "state=stopped\n")?;
         end(dir.path());
-        assert_eq!(begin(dir.path())?, LastRun::Clean);
+        assert_eq!(begin(dir.path())?.last_run, LastRun::Clean);
         Ok(())
     }
 
@@ -160,17 +232,17 @@ mod tests {
     fn a_run_that_never_stopped_reports_unclean_with_its_cause() -> Result<()> {
         let dir = tempfile::tempdir()?;
         begin(dir.path())?;
-        assert_eq!(begin(dir.path())?, LastRun::Unclean(None));
+        assert_eq!(begin(dir.path())?.last_run, LastRun::Unclean(None));
 
         record_crash(dir.path(), "panicked at src/tunnel.rs:212:\n  no forward");
-        let last = begin(dir.path())?;
+        let last = begin(dir.path())?.last_run;
         assert_eq!(last.word(), "unclean");
         assert_eq!(
             last.detail(),
             Some("panicked at src/tunnel.rs:212: no forward")
         );
         // The cause belongs to the run it ended, not to the next.
-        assert_eq!(begin(dir.path())?, LastRun::Unclean(None));
+        assert_eq!(begin(dir.path())?.last_run, LastRun::Unclean(None));
         Ok(())
     }
 

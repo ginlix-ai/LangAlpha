@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::doctor::Check;
+use crate::marker::RunFacts;
 use crate::power::StopCause;
 
 /// What the gateway says, as far as this helper understands it.
@@ -70,6 +71,22 @@ pub enum FromHelper {
         checks: Vec<Check>,
         log_tail: Option<Vec<String>>,
     },
+}
+
+impl FromHelper {
+    pub fn hello(facts: &RunFacts, slept_s: Option<u64>) -> Self {
+        Self::Hello {
+            version: env!("CARGO_PKG_VERSION").into(),
+            os: std::env::consts::OS.into(),
+            arch: std::env::consts::ARCH.into(),
+            wsl: facts.wsl,
+            boot_id: facts.boot_id.clone(),
+            last_run: facts.last_run.word().into(),
+            last_run_detail: facts.last_run.detail().map(String::from),
+            uptime_s: facts.started.elapsed().map_or(0, |up| up.as_secs()),
+            slept_s,
+        }
+    }
 }
 
 #[cfg(test)]
