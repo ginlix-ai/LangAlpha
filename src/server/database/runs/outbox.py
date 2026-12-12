@@ -13,6 +13,7 @@ from typing import (
     Dict,
     List,
     Optional,
+    Sequence,
 )
 
 from psycopg.rows import dict_row
@@ -42,6 +43,7 @@ from src.server.database.runs._outbox_sql import (
     _PAYLOAD_DUE_TYPES_SQL,
     _close_task_steers,
     _end_thread_steers,
+    _park_uncounted,
     _repark_thread_steers,
     _steer_due_at_sql,
     _steer_sql,
@@ -662,8 +664,9 @@ def _spent_sql(a: str = "") -> str:
     that do not count (``waited``): a park that found its thread waiting on
     the user (``defer_claimed_job``), a claim the user's Claude Code turn cap
     refused (``wait_for_room``), the claims before a Claude plan hold ended
-    (``end_plan_hold``), and a park while its computer could not be reached
-    (``park_for_computer``). ``attempts`` itself only grows, the fence
+    (``end_plan_hold``), a park while its computer could not be reached
+    (``park_for_computer``), and a claim by a build with no executor for its
+    type (``hand_back_unknown_type``). ``attempts`` itself only grows, the fence
     token. ``a`` is the hook_outbox alias, if any."""
     c = f"{a}." if a else ""
     return f"({c}attempts - COALESCE(({c}payload->>'waited')::int, 0))"
@@ -747,6 +750,52 @@ async def nack_outbox_job(
                 )
                 row = await cur.fetchone()
                 return row["status"] if row else None
+
+
+async def record_executor_presence(hook_types: Sequence[str]) -> None:
+    """Record that a live drainer can execute each of ``hook_types`` now
+    (``hand_back_unknown_type``). Every drainer writes the same few rows, in
+    one order, so two never wait on each other's locks in a cycle."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                INSERT INTO hook_executor_presence (hook_type, seen_at)
+                SELECT t, NOW() FROM unnest(%s::varchar[]) AS t ORDER BY t
+                ON CONFLICT (hook_type) DO UPDATE SET seen_at = EXCLUDED.seen_at
+                """,
+                (sorted(set(hook_types)),),
+            )
+
+
+async def hand_back_unknown_type(
+    job_id: str, *, attempts: int, retry_seconds: int, live_seconds: int
+) -> bool:
+    """Hand a CLAIMED job whose ``hook_type`` this build has no executor for
+    back to pending, due again ``retry_seconds`` on, fenced to the caller's
+    lease, while a drainer that can execute it has recorded so within
+    ``live_seconds`` (``record_executor_presence``).
+
+    During a rolling or blue/green deploy an older build drains the table
+    beside the newer one that wrote the job, and leaves it to that build
+    rather than spending an attempt on it: the claim does not count
+    (``waited``). The payload is kept as it is, since this build cannot tell
+    what it means. False when no live drainer can execute the type (a build
+    rolled back, a type retired, a typo) or the fence was lost, for the
+    caller to nack it toward dead as any failure."""
+    return await _park_uncounted(
+        job_id,
+        attempts=attempts,
+        due="NOW() + make_interval(secs => %(retry_s)s::int)",
+        payload_add="'{}'::jsonb",
+        params={"retry_s": retry_seconds, "live_s": live_seconds},
+        drop=(),
+        where=(
+            "EXISTS (SELECT 1 FROM hook_executor_presence p"
+            " WHERE p.hook_type = hook_outbox.hook_type"
+            " AND p.seen_at > NOW() - make_interval(secs => %(live_s)s::int))"
+        ),
+    )
 
 
 async def _lock_job_ordering_key(cur, job_id: str) -> bool:

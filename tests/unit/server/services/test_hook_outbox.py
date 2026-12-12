@@ -856,7 +856,7 @@ class TestExecReportBack:
 
 
 # ---------------------------------------------------------------------------
-# Drainer execute: ack on success, nack on failure, unknown type nacked
+# Drainer execute: ack on success, nack on failure, unknown type handed back
 # ---------------------------------------------------------------------------
 
 
@@ -910,16 +910,105 @@ class TestDrainerExecute:
         ack.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_unknown_hook_type_nacks_toward_dead(self):
+    async def test_an_unknown_hook_type_is_left_for_a_live_build_that_runs_it(self):
+        """A newer build sharing the table wrote it: handed back, never nacked."""
         from src.server.database.runs import outbox as outbox_db
 
         drainer = HookOutboxDrainer()
-        with patch.object(outbox_db, "ack_outbox_job", AsyncMock()) as ack, patch.object(
+        with patch.object(
+            outbox_db, "hand_back_unknown_type", AsyncMock(return_value=True)
+        ) as hand_back, patch.object(outbox_db, "ack_outbox_job", AsyncMock()) as ack, patch.object(
+            outbox_db, "nack_outbox_job", AsyncMock()
+        ) as nack:
+            await drainer._execute(_job(hook_type="not_a_hook"))
+        hand_back.assert_awaited_once_with(
+            "job-1",
+            attempts=1,
+            retry_seconds=hook_outbox.UNKNOWN_TYPE_RETRY_SECONDS,
+            live_seconds=hook_outbox.EXECUTOR_PRESENCE_LIVE,
+        )
+        nack.assert_not_awaited()
+        ack.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "hand_back",
+        [AsyncMock(return_value=False), AsyncMock(side_effect=RuntimeError("db down"))],
+        ids=["no-live-build-runs-it", "hand-back-failed"],
+    )
+    async def test_an_unknown_hook_type_no_live_build_runs_is_nacked_toward_dead(
+        self, hand_back
+    ):
+        from src.server.database.runs import outbox as outbox_db
+
+        drainer = HookOutboxDrainer()
+        with patch.object(outbox_db, "hand_back_unknown_type", hand_back), patch.object(
+            outbox_db, "ack_outbox_job", AsyncMock()
+        ) as ack, patch.object(
             outbox_db, "nack_outbox_job", AsyncMock(return_value="dead")
         ) as nack:
             await drainer._execute(_job(hook_type="not_a_hook"))
-        nack.assert_awaited_once()
+        nack.assert_awaited_once_with(
+            "job-1", attempts=1, max_attempts=outbox_port.MAX_ATTEMPTS
+        )
         ack.assert_not_awaited()
+        assert drainer._set_aside == {}
+
+    @pytest.mark.asyncio
+    async def test_a_type_handed_back_is_not_claimed_again_for_a_while(self):
+        """A backlog of a newer build's jobs is that build's to take, not this
+        one's to hand back over and over."""
+        from src.server.database.runs import outbox as outbox_db
+
+        drainer = HookOutboxDrainer()
+        with patch.object(
+            outbox_db, "hand_back_unknown_type", AsyncMock(return_value=True)
+        ):
+            await drainer._execute(_job(hook_type="not_a_hook"))
+
+        async def one_pass():
+            claim = AsyncMock(return_value=[])
+
+            async def stop():
+                drainer._stopping.set()
+
+            with patch.object(drainer, "_run_due_sweeps", AsyncMock()), patch.object(
+                outbox_db, "claim_outbox_jobs", claim
+            ), patch.object(drainer, "_wait_for_nudge", stop):
+                drainer._stopping.clear()
+                await drainer._loop()
+            return claim.await_args.kwargs["excluded_hook_types"]
+
+        assert await one_pass() == ["not_a_hook"]
+        drainer._set_aside["not_a_hook"] = 0.0  # its while is over
+        assert await one_pass() is None
+
+    @pytest.mark.asyncio
+    async def test_a_dead_letter_counts_the_attempts_spent_not_the_claims(self):
+        from src.server.database.runs import outbox as outbox_db
+
+        drainer = HookOutboxDrainer()
+        job = {**_job(hook_type="not_a_hook", payload={"waited": 7}), "attempts": 12}
+        with patch.object(
+            outbox_db, "hand_back_unknown_type", AsyncMock(return_value=False)
+        ), patch.object(
+            outbox_db, "nack_outbox_job", AsyncMock(return_value="dead")
+        ), patch.object(hook_outbox.logger, "error") as error:
+            await drainer._execute(job)
+        assert "dead after 5 attempts" in error.call_args.args[0]
+
+    @pytest.mark.asyncio
+    async def test_the_first_pass_records_the_types_this_drainer_runs(self):
+        """Before it claims anything, so an older build sees it live."""
+        from src.server.database.runs import outbox as outbox_db
+
+        drainer = HookOutboxDrainer()
+        assert drainer._sweeps[0].name == "executor presence"
+        with patch.dict(
+            outbox_port._EXECUTORS, {"burst_release": AsyncMock()}, clear=True
+        ), patch.object(outbox_db, "record_executor_presence", AsyncMock()) as record:
+            assert list(await drainer._sweeps[0].run()) == []
+        record.assert_awaited_once_with(["burst_release"])
 
     @pytest.mark.asyncio
     async def test_a_steer_out_of_attempts_is_settled_not_dead_lettered(self):
@@ -1148,6 +1237,7 @@ class TestAlertSweeps:
             "release_reports_behind_idle_cards": parking_db,
         }
         mocks = {
+            "record_executor_presence": AsyncMock(return_value=None),
             "park_exhausted_jobs": AsyncMock(return_value=[]),
             "revive_dead_cleanup_jobs": AsyncMock(return_value=[]),
             "revive_dead_alerts": AsyncMock(return_value=[]),

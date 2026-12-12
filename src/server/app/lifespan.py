@@ -718,8 +718,8 @@ async def _lifespan(
     # the sweep enqueues (and any left over from the previous process — the
     # lease-expiry reclaim doubles as startup recovery) start executing
     # immediately. Executor registration must precede start(): the outbox
-    # never imports handlers, and an unregistered type's jobs nack toward
-    # dead.
+    # never imports handlers, and a type this drainer cannot run is left to
+    # another live drainer that can, or nacked toward dead.
     # Imports + registration OUTSIDE the guard: a failure there is a code bug
     # that must crash the worker loudly — swallowed, it leaves the drainer
     # permanently off behind one WARN line (report-backs undelivered, burst

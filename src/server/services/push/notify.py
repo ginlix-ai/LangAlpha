@@ -3,8 +3,8 @@
 Whether a settle is news and what it says is ``services/notices.settle_news``,
 which the desktop's ``user_notification`` job asks too; this executor sends
 it through APNs. Always registered, push configured or not: a row whose type
-has no executor nacks toward dead, and a server whose key was removed still
-has rows to drain.
+no live drainer can run is nacked toward dead, and a server whose key was
+removed still has rows to drain.
 """
 
 from __future__ import annotations
