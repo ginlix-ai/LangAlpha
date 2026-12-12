@@ -1,6 +1,6 @@
 /**
- * Getting diagnostics waits for the report carrying its own ask's id, newer
- * than the one already shown, and gives up after its deadline.
+ * Getting diagnostics waits for the report carrying its own ask's id, and
+ * gives up after its deadline.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
@@ -16,9 +16,12 @@ function report(id: string, collected_at = '2026-12-08T14:00:10Z'): HelperDiagno
   return { id, collected_at, checks: [{ name: 'clock', ok: true, failure: null }], log_tail: null };
 }
 
-/** A call that never answers. */
-function hang(..._args: unknown[]): Promise<never> {
-  return new Promise<never>(() => {});
+/** A call that never answers, ended only by its signal, as the client ends one. */
+function hang(...args: unknown[]): Promise<never> {
+  const { signal } = (args.at(-1) ?? {}) as { signal?: AbortSignal };
+  return new Promise<never>((_, reject) => {
+    signal?.addEventListener('abort', () => reject(new Error('canceled')), { once: true });
+  });
 }
 
 /** The signal a mocked call was handed, last of its arguments. */
@@ -53,7 +56,6 @@ describe('collectDiagnostics', () => {
     expect(read.mock.calls.length).toBeGreaterThanOrEqual(4);
   });
 
-  // A call that never answers used to hold the deadline off for good.
   it('gives up on its deadline while the ask or a read never answers', async () => {
     const asked = collectDiagnostics('c1', { logs: false, request: vi.fn(hang), read: vi.fn(), timeout: 5000 });
     const askOutcome = expect(asked).rejects.toBeInstanceOf(DiagnosticsTimeout);
@@ -112,14 +114,12 @@ describe('collectDiagnostics', () => {
 });
 
 describe('isAnswer', () => {
-  it('takes its own id, newer than the report already shown', () => {
-    expect(isAnswer(report('a'), 'a', null)).toBe(true);
-    expect(isAnswer(report('b'), 'a', null)).toBe(false);
-    expect(isAnswer(report('a', '2026-12-08T14:00:10Z'), 'a', '2026-12-08T14:00:00Z')).toBe(true);
-    expect(isAnswer(report('a', '2026-12-08T14:00:00Z'), 'a', '2026-12-08T14:00:00Z')).toBe(false);
+  it('takes its own id', () => {
+    expect(isAnswer(report('a'), 'a')).toBe(true);
+    expect(isAnswer(report('b'), 'a')).toBe(false);
   });
 
   it('never takes a report without an id for its answer', () => {
-    expect(isAnswer({ ...report('a'), id: null }, 'a', null)).toBe(false);
+    expect(isAnswer({ ...report('a'), id: null }, 'a')).toBe(false);
   });
 });

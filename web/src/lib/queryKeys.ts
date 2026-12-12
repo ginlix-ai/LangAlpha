@@ -201,8 +201,8 @@ export const queryKeys = {
     sshKey: () => [...queryKeys.computers.all, 'ssh-key'],
     // The browsers on a machine of the person's own, read from the machine.
     signinSources: (computerId: string) => [...queryKeys.computers.all, 'signin-sources', computerId],
-    // What the machine's helper last sent back when asked, kept for the
-    // session so the details show it again; never fetched on its own.
+    // The asks for a machine's diagnostics, a mutation key: their answers
+    // stay for the session so the details show the last one again.
     diagnostics: (computerId: string) => [...queryKeys.computers.all, 'diagnostics', computerId],
   },
   // What a self-hosted server has been set up with; hosted servers have none.
