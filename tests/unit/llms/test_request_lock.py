@@ -199,6 +199,11 @@ if __name__ == "__main__":
     import socket
 
     socket.socket.connect = _refuse
+    # The suite's conftest installs the server's runtime before any build; run
+    # alone, this must too, or every pin loses what the packs add.
+    from src.server.agent_runtime import install_agent_runtime
+
+    install_agent_runtime()
     pins = current_pins()
     LOCK_PATH.write_text(json.dumps(pins, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
     print(f"wrote {len(pins)} pins -> {LOCK_PATH}")

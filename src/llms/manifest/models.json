@@ -35,13 +35,13 @@
       "write": "parameters.reasoning.effort"
     }
   },
-  "gpt-6.2-astra": {
+  "gpt-6.3-astra": {
     "prompt_guidance": "lean",
-    "model_id": "gpt-6.2-astra",
+    "model_id": "gpt-6.3-astra",
     "provider": "openai",
-    "display_name": "GPT-6.2 Astra",
+    "display_name": "GPT-6.3 Astra",
     "visible": true,
-    "speed": 3,
+    "speed": 2,
     "intelligence": 5,
     "context": 1050000,
     "compaction_profile": "expansive",
@@ -945,11 +945,11 @@
       "write": "parameters.reasoning.effort"
     }
   },
-  "gpt-6.2-astra-oauth": {
+  "gpt-6.3-astra-oauth": {
     "prompt_guidance": "lean",
-    "model_id": "gpt-6.2-astra",
+    "model_id": "gpt-6.3-astra",
     "provider": "codex-oauth",
-    "display_name": "GPT-6.2 Astra",
+    "display_name": "GPT-6.3 Astra",
     "oauth_plans": [
       "plus",
       "pro",
@@ -972,7 +972,7 @@
       "sci_plus"
     ],
     "visible": true,
-    "speed": 3,
+    "speed": 2,
     "intelligence": 5,
     "context": 1050000,
     "compaction_profile": "expansive",
