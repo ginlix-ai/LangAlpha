@@ -415,6 +415,28 @@ def test_a_listing_says_why_the_machine_is_away_as_its_helper_said():
     assert ssh_info(computer).keep_awake is None
 
 
+@pytest.mark.parametrize("helper", [True, False])
+def test_a_helper_connected_a_while_without_a_hello_is_outdated(helper):
+    """Only the app's helper is asked to update; a pairing script's tunnel
+    never says hello."""
+    from datetime import datetime, timedelta, timezone
+
+    from src.server.services.ssh_computers import ssh_info
+
+    tunnel_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    computer = _ssh("/Users/alex/langalpha", host="mac")
+    computer["provider_config"].update(tunnel=tunnel_id, helper=helper)
+    row = {
+        "tunnel_id": tunnel_id,
+        "state": "live",
+        "live": True,
+        "connected_at": datetime.now(timezone.utc) - timedelta(minutes=5),
+    }
+
+    assert ssh_info(computer, {tunnel_id: row}).helper_outdated is helper
+    assert ssh_info(computer).helper_outdated is False
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("row", "says"),

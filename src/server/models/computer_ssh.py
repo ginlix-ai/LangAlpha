@@ -303,6 +303,14 @@ class ComputerSSHInfo(BaseModel):
             "null on a machine reached directly, or until its owner chose"
         ),
     )
+    helper_outdated: bool = Field(
+        False,
+        description=(
+            "Its helper is connected but too old to say why it goes away, keep the "
+            "machine awake or run diagnostics; updating the app on the machine brings "
+            "those (on a Mac, the desktop app)"
+        ),
+    )
     helper: bool = Field(
         False,
         description=(

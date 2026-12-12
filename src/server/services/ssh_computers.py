@@ -1020,9 +1020,12 @@ def ssh_info(
     paired_elsewhere = False
     health = None
     keep_awake = None
+    helper_outdated = False
     if tunnel_id and tunnels is not None:
         row = tunnels.get(tunnel_id) or {}
-        reading = tunnel_health.read(row, datetime.now(timezone.utc))
+        now = datetime.now(timezone.utc)
+        reading = tunnel_health.read(row, now)
+        helper_outdated = bool(config.get("helper")) and tunnel_health.outdated(row, now)
         if reading is not None:
             try:
                 health = ComputerSSHHealth.model_validate(reading, from_attributes=True)
@@ -1048,6 +1051,7 @@ def ssh_info(
         paired_elsewhere=paired_elsewhere,
         health=health,
         keep_awake=keep_awake,
+        helper_outdated=helper_outdated,
         helper=bool(config.get("helper")),
         os=config.get("os") or None,
         model=shown.get("model") or None,

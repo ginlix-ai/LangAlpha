@@ -281,6 +281,28 @@ class Reading:
     reported_at: Optional[datetime]
 
 
+# A helper that speaks the control channel says hello within seconds of its
+# tunnel coming up, so a tunnel up this long with no hello on it has a helper
+# from before the channel.
+HELLO_WITHIN = timedelta(seconds=60)
+
+
+def outdated(row: Optional[Mapping[str, Any]], now: datetime) -> bool:
+    """Whether the tunnel *row* is up with no hello from its helper on this
+    connection for ``HELLO_WITHIN``: a helper too old to say why it goes
+    away, keep its machine awake or run diagnostics. Only a helper's tunnel
+    reads this way; a pairing script's never says hello."""
+    if not row or not row.get("live"):
+        return False
+    connected = _aware(row.get("connected_at"))
+    if connected is None or now - connected < HELLO_WITHIN:
+        return False
+    stored = Stored.of(row)
+    return not (
+        stored.health == CONNECTED and stored.since is not None and stored.since >= connected
+    )
+
+
 def read(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[Reading]:
     """The health of the tunnel *row* (as ``ssh_tunnels`` selects it), or None
     when nothing is known.

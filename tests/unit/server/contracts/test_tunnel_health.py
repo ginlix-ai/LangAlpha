@@ -276,3 +276,30 @@ class TestHowItReads:
             "helper_version": "0.2.0",
             "crashes_24h": 4,
         }
+
+
+class TestAHelperTooOldToSpeak:
+    """A helper from before the control channel holds its tunnel but never
+    says hello, so the owner is asked to update the app on that machine."""
+
+    def _live(self, up_for: timedelta, **fields):
+        return _row(live=True, state="live", connected_at=NOW - up_for, **fields)
+
+    def test_up_a_minute_with_no_hello_is_outdated(self):
+        assert health.outdated(self._live(timedelta(seconds=61)), NOW)
+
+    def test_the_first_seconds_before_a_hello_are_not(self):
+        assert not health.outdated(self._live(timedelta(seconds=30)), NOW)
+
+    def test_a_hello_on_this_connection_is_not(self):
+        row = self._live(timedelta(minutes=5), health="connected", health_since=NOW - timedelta(minutes=5))
+        assert not health.outdated(row, NOW)
+
+    def test_a_hello_only_on_an_earlier_connection_is(self):
+        # A newer helper said hello once; the one now connected never has.
+        row = self._live(timedelta(minutes=5), health="connected", health_since=NOW - timedelta(hours=3))
+        assert health.outdated(row, NOW)
+
+    def test_a_tunnel_down_is_not_judged(self):
+        assert not health.outdated(_row(), NOW)
+        assert not health.outdated(None, NOW)
