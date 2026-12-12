@@ -19,6 +19,11 @@ const sent = (id: string, thread: string, message: string, title = 'Q3 model'): 
   toolCall: { id, args: { to: thread, message } },
   toolCallResult: { content: 'Sent.', artifact: { status: 'sent', message_id: `m-${id}`, thread_id: thread, title, workspace_name: 'Research' } },
 });
+const refused = (id: string, thread: string): ToolCallProcessRecord => ({
+  toolName: 'message_agent',
+  toolCall: { id, args: { to: thread, message: 'lost' } },
+  toolCallResult: { content: 'No.', artifact: { status: 'not_sent', reason: 'archived', thread_id: thread } },
+});
 const three = [
   sent('a', T1, '## First\n\nCheck the **margin** story'),
   sent('b', T1, 'Second note'),
@@ -72,13 +77,82 @@ describe('AgentMessageGroup', () => {
     await waitFor(() => expect(openThread).toHaveBeenCalledWith(T2, undefined));
   });
 
-  it('counts the sends that were not sent', () => {
-    show([...three.slice(0, 2), {
-      toolName: 'message_agent',
-      toolCall: { id: 'x', args: { to: T1, message: 'lost' } },
-      toolCallResult: { content: 'No.', artifact: { status: 'not_sent', reason: 'archived', thread_id: T1 } },
-    }]);
+  it('counts the sends that were not sent apart from those that went', () => {
+    show([...three.slice(0, 2), refused('x', T1)]);
+    expect(screen.getByText('Sent 2 messages to 1 agent')).toBeInTheDocument();
     expect(screen.getByText(/1 not sent/)).toBeInTheDocument();
+  });
+
+  it('counts only the agents a send reached', () => {
+    show([sent('a', T1, 'one'), refused('x', T2)]);
+    expect(screen.getByText('Sent 1 message to 1 agent')).toBeInTheDocument();
+    expect(screen.getByText(/1 not sent/)).toBeInTheDocument();
+  });
+
+  it('says none went when none did, with no count beside it', () => {
+    show([refused('x', T1), refused('y', T2)]);
+    expect(screen.getByText('2 messages not sent')).toBeInTheDocument();
+    expect(screen.queryByText(/^Sent/)).toBeNull();
+    expect(screen.queryByText(/^\d+ not sent$/)).toBeNull();
+  });
+
+  it('opens where the last click asked, whichever read lands first', async () => {
+    const openThread = vi.fn();
+    let reads = 0;
+    let first: (row: unknown) => void = () => {};
+    vi.mocked(getAgentMessageLiveness).mockImplementation(() => {
+      reads += 1;
+      if (reads === 2) return new Promise((resolve) => { first = resolve as (row: unknown) => void; });
+      return Promise.resolve(reads === 1 ? null : { message_id: 'm-a', thread_id: T1, as_report: false, turn_index: 4 });
+    });
+    show(three, { openThread });
+    await waitFor(() => expect(reads).toBe(1));
+    const open = screen.getByRole('button', { name: /^Open/ });
+    fireEvent.click(open);
+    fireEvent.click(open);
+    await waitFor(() => expect(openThread).toHaveBeenCalledWith(T1, undefined, 4));
+    first({ message_id: 'm-a', thread_id: T1, as_report: false, turn_index: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(openThread).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the recipient clicked last when an earlier one reads slower', async () => {
+    const openThread = vi.fn();
+    let landA: (row: unknown) => void = () => {};
+    let clicked = false;
+    vi.mocked(getAgentMessageLiveness).mockImplementation((id: string) => {
+      if (clicked && id === 'm-a') return new Promise((resolve) => { landA = resolve as (row: unknown) => void; });
+      return Promise.resolve(null);
+    });
+    show([sent('a', T1, 'one'), sent('b', T2, 'two', 'Other')], { openThread });
+    fireEvent.click(screen.getByText('Sent 2 messages to 2 agents'));
+    const opens = await screen.findAllByRole('button', { name: /^Open/ });
+    expect(opens).toHaveLength(2);
+    clicked = true;
+    fireEvent.click(opens[0]);
+    fireEvent.click(opens[1]);
+    await waitFor(() => expect(openThread).toHaveBeenCalledWith(T2, undefined));
+    landA({ message_id: 'm-a', thread_id: T1, as_report: false, turn_index: 4 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(openThread).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens nothing once it is gone before its read lands', async () => {
+    const openThread = vi.fn();
+    let land: (row: unknown) => void = () => {};
+    let reads = 0;
+    vi.mocked(getAgentMessageLiveness).mockImplementation(() => {
+      reads += 1;
+      return reads === 1 ? Promise.resolve(null) : new Promise((resolve) => { land = resolve as (row: unknown) => void; });
+    });
+    const { unmount } = show(three, { openThread });
+    await waitFor(() => expect(reads).toBe(1));
+    fireEvent.click(screen.getByRole('button', { name: /^Open/ }));
+    await waitFor(() => expect(reads).toBe(2));
+    unmount();
+    land({ message_id: 'm-a', thread_id: T1, as_report: false, turn_index: 4 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(openThread).not.toHaveBeenCalled();
   });
 
   it('shows Sending while a send is in flight', () => {

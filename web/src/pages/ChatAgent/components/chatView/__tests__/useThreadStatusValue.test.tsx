@@ -146,7 +146,7 @@ function analyst(status: RosterAnalyst['status'], running: boolean): RosterAnaly
   return { threadId: `t-${status}`, workspaceId: 'w-1', workspaceName: null, title: null, status, running };
 }
 
-const NO_WORK: TrayWork = { watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null };
+const NO_WORK: TrayWork = { watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null, linked: null };
 
 function waits(work: Partial<TrayWork>, awaitingAnswer = false): boolean {
   const tray = { ...NO_WORK, ...work };

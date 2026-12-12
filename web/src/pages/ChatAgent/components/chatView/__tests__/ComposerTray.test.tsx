@@ -22,10 +22,11 @@ import type { CommandRun } from '@/types/commands';
 import type { RosterTask } from '../delegatedWork';
 import { ComposerTray } from '../ComposerTray';
 import { ThreadCommandsContext } from '../../commands/threadCommandsContext';
+import type { LinkedItem, LinkedThread } from '../linkedThreads';
 import type { TrayContents } from '../useTrayContents';
 import { ThreadStatusContext, threadWork, trayWorking, type StatusSectionId, type ThreadStatus } from '../threadStatus';
 
-const EMPTY: TrayContents = { plan: null, watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null };
+const EMPTY: TrayContents = { plan: null, watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null, linked: null };
 const THREAD = '7d1c2a4e-0b3f-4c55-9a61-2f8e5d9b0c17';
 
 function Where() {
@@ -252,6 +253,58 @@ describe('ComposerTray', () => {
     fireEvent.click(screen.getByRole('button', { name: /2 subagents/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Show in Status' }));
     expect(onOpenStatus).toHaveBeenCalledWith('done');
+  });
+});
+
+const MESSAGED: LinkedThread = {
+  threadId: 'peer-1', workspaceId: 'ws-9', title: 'Q3 margin model', workspaceName: 'Earnings', home: false,
+  senderKind: null, senderName: null, sent: 2, received: 1,
+};
+const STARTED: LinkedItem = { kind: 'startedBy', threadId: 'home-1', title: null, chief: true, exchange: null };
+const MESSAGED_ITEM: LinkedItem = { kind: 'messaged', row: MESSAGED, title: MESSAGED.title };
+const REPORTS: LinkedItem = { kind: 'reports', automationId: 'au-7', name: 'Morning brief' };
+
+describe('ComposerTray: the Linked chip', () => {
+  it('stands for a thread with nothing else, and counts as no work', () => {
+    const contents = { ...EMPTY, linked: [STARTED] };
+    renderTray({ linked: [STARTED] });
+    expect(screen.getByRole('button', { name: 'From Chief of Staff' })).toBeInTheDocument();
+    expect(trayWorking(contents, threadWork(contents, false))).toBe(false);
+  });
+
+  it('names a lone link and opens it behind the leave guard', () => {
+    const guard = vi.fn<RouteLeaveGuard>();
+    renderTray({ linked: [MESSAGED_ITEM] }, { guard });
+    fireEvent.click(screen.getByRole('button', { name: 'Q3 margin model' }));
+    expect(guard).toHaveBeenCalledTimes(1);
+    act(() => guard.mock.calls[0][0]());
+    expect(screen.getByTestId('where')).toHaveTextContent('/chat/t/peer-1');
+  });
+
+  it('opens a lone automation on its page', () => {
+    renderTray({ linked: [REPORTS] });
+    fireEvent.click(screen.getByRole('button', { name: 'Morning brief' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/automations');
+  });
+
+  it('counts several, lists them, and opens the panel at Linked', () => {
+    const onOpenStatus = vi.fn();
+    renderTray({ linked: [{ ...STARTED, title: 'Home thread' }, MESSAGED_ITEM, REPORTS] }, { onOpenStatus });
+    fireEvent.click(screen.getByRole('button', { name: '3 linked' }));
+    const list = screen.getByRole('dialog', { name: 'Linked' });
+    expect(list).toHaveTextContent('Home thread');
+    expect(list).toHaveTextContent('Q3 margin model');
+    expect(list).toHaveTextContent('Reports here');
+    fireEvent.click(screen.getByRole('button', { name: 'Show in Status' }));
+    expect(onOpenStatus).toHaveBeenCalledWith('linked');
+  });
+
+  it('closes the list as a row opens its thread', () => {
+    renderTray({ linked: [MESSAGED_ITEM, REPORTS] });
+    fireEvent.click(screen.getByRole('button', { name: '2 linked' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Linked' })).getByRole('button', { name: /Q3 margin model/ }));
+    expect(screen.queryByRole('dialog', { name: 'Linked' })).toBeNull();
+    expect(screen.getByTestId('where')).toHaveTextContent('/chat/t/peer-1');
   });
 });
 

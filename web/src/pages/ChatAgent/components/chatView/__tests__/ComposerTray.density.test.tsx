@@ -14,6 +14,7 @@ import type { CommandRun } from '@/types/commands';
 import type { ThreadQuote } from '@/packs/finance/chat/threadQuotesContext';
 import type { TrayLayout } from '../trayDensity';
 import type { TrayFoldPhase } from '../useTrayFold';
+import type { LinkedItem } from '../linkedThreads';
 import type { TrayContents } from '../useTrayContents';
 import type { RosterTask } from '../delegatedWork';
 
@@ -34,7 +35,7 @@ import { ComposerTray, ComposerTrayStrip } from '../ComposerTray';
 import { FixedThreadQuotes } from '@/packs/finance/chat/threadQuotes';
 import { ThreadStatusContext, threadWork, type ThreadStatus } from '../threadStatus';
 
-const EMPTY: TrayContents = { plan: null, watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null };
+const EMPTY: TrayContents = { plan: null, watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null, linked: null };
 
 function threadStatus(contents: Partial<TrayContents> | null): ThreadStatus {
   const full = contents && { ...EMPTY, ...contents };
@@ -172,6 +173,31 @@ describe('ComposerTray densities: chips moved into Status', () => {
   it('names the Status button plainly with nothing moved', () => {
     renderTray(contents, TIGHT);
     expect(screen.getByRole('button', { name: 'Open Status' })).not.toHaveTextContent('+');
+  });
+});
+
+describe('ComposerTray densities: the Linked chip', () => {
+  const linked: LinkedItem[] = [
+    { kind: 'startedBy', threadId: 'h', title: 'Home thread', chief: true, exchange: null },
+    { kind: 'reports', automationId: 'au', name: 'Morning brief' },
+  ];
+
+  it('draws last in the row, and as its count alone when tight', () => {
+    renderTray({ plan: PLAN, tasks: { rows: [task('a', true), task('b', false)], unnamedRunning: false }, linked }, TIGHT);
+    const names = screen.getAllByRole('button').map((el) => el.getAttribute('aria-label') ?? el.textContent);
+    expect(names).toEqual([expect.stringMatching(/Plan/), '2 subagents · 1 running', '2 linked', 'Open Status']);
+  });
+
+  it('is the first chip folded into the Status button', () => {
+    renderTray({ plan: PLAN, reportBack: REPORT, linked }, { density: 'tight', moved: ['linked'] });
+    expect(screen.queryByRole('button', { name: '2 linked' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open Status · 1 more' })).toBeInTheDocument();
+    expect(screen.getAllByText(REPORT, { ignore: '[aria-hidden] *' }).length).toBeGreaterThan(0);
+  });
+
+  it('draws alone for a thread with nothing but links', () => {
+    renderTray({ linked }, TIGHT);
+    expect(screen.getByRole('button', { name: '2 linked' })).toBeInTheDocument();
   });
 });
 

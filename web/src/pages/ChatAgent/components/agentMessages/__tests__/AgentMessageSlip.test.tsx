@@ -3,10 +3,11 @@
  * panel through the detail handler; Open goes to the thread it went to.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 import { AgentMessageSlip } from '../AgentMessageSlip';
 import { AgentMessageDetail } from '../AgentMessageDetail';
+import { ThreadLinkChip } from '../../ThreadLinkChip';
 import { LinkActionsContext, NO_LINK_ACTIONS } from '../../../contexts/LinkActionsContext';
 import { getAgentMessageLiveness } from '../../../utils/api';
 import type { ToolCallProcessRecord } from '../../messageList/types';
@@ -90,6 +91,24 @@ describe('AgentMessageDetail', () => {
     await waitFor(() => expect(openThread).toHaveBeenCalledWith(THREAD, undefined));
   });
 
+  it('stops reading after a live turn once three reads failed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      liveness.mockRejectedValue(new Error('offline'));
+      const { rerender } = withThreads(vi.fn(), <AgentMessageSlip proc={proc(SENT)} isStreaming onOpenDetail={vi.fn()} />);
+      rerender(
+        <LinkActionsContext value={{ ...NO_LINK_ACTIONS, openThread: vi.fn() }}>
+          <AgentMessageSlip proc={proc(SENT)} onOpenDetail={vi.fn()} />
+        </LinkActionsContext>,
+      );
+      await waitFor(() => expect(liveness).toHaveBeenCalledTimes(1));
+      for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(4000);
+      expect(liveness).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('opens at the turn the slip already read, with no second request', async () => {
     liveness.mockResolvedValue(answer(6));
     const openThread = vi.fn();
@@ -100,6 +119,39 @@ describe('AgentMessageDetail', () => {
     fireEvent.click(screen.getByRole('button', { name: /Open conversation/ }));
     await waitFor(() => expect(openThread).toHaveBeenCalledWith(THREAD, undefined, 6));
     expect(liveness).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops an Open whose read lands after another thread link was clicked', async () => {
+    let answerRead: (v: ReturnType<typeof answer>) => void = () => {};
+    liveness.mockReturnValueOnce(new Promise((r) => { answerRead = r; }) as never);
+    const openThread = vi.fn();
+    renderWithProviders(
+      <LinkActionsContext value={{ ...NO_LINK_ACTIONS, openThread }}>
+        <AgentMessageDetail proc={proc(SENT)} />
+        <ThreadLinkChip route="/chat/t/thread-b" threadId="thread-b" pasted={false} plain={false}>B</ThreadLinkChip>
+      </LinkActionsContext>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /Open conversation/ }));
+    fireEvent.click(screen.getByRole('link', { name: /B/ }));
+    expect(openThread).toHaveBeenCalledWith('thread-b', undefined);
+    await act(async () => answerRead(answer(4)));
+    expect(openThread).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the turn again on click once its answer is over a minute old, and opens at the end if that fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      liveness.mockResolvedValueOnce(answer(6)).mockRejectedValue(new Error('offline'));
+      const openThread = vi.fn();
+      withThreads(openThread, <AgentMessageDetail proc={proc(SENT)} />);
+      await waitFor(() => expect(liveness).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(61_000);
+      fireEvent.click(screen.getByRole('button', { name: /Open conversation/ }));
+      await waitFor(() => expect(openThread).toHaveBeenCalledWith(THREAD, undefined));
+      expect(liveness).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('asks once more on click when the answer has no turn yet', async () => {

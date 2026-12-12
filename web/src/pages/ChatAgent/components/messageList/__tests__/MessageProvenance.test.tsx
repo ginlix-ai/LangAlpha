@@ -263,7 +263,7 @@ describe('MessageList report row', () => {
     expect(report?.className).not.toContain('justify-end');
   });
 
-  it('draws an Analyst\'s report on the side outside senders take, with its way into the thread', () => {
+  it('draws an Analyst\'s report on the agent\'s side, with its way into the thread', () => {
     const messages: MessageRecord[] = [
       {
         id: 'history-user-3',
@@ -284,7 +284,7 @@ describe('MessageList report row', () => {
     );
     const report = container.querySelector<HTMLElement>('[data-message-id="history-user-3"]');
     expect(report?.textContent).toBe('Semis analyst reported backOpen');
-    expect(report?.className).toContain('justify-end');
+    expect(report?.className).not.toContain('justify-end');
     // The hand-off it answers lands on it by its message, and focuses it.
     expect(report?.tabIndex).toBe(-1);
     expect(report?.querySelector('[title="Copy message"]')).toBeNull();
@@ -308,6 +308,18 @@ describe('MessageList report row', () => {
     const second = container.querySelector<HTMLElement>('[data-message-id="r-2"]');
     expect(first?.style.marginTop).toBe('');
     expect(second?.style.marginTop).toBe('0px');
+  });
+
+  it('keeps the list\'s gap between messages from other agents, which are boxed', () => {
+    const at = new Date('2026-10-10T12:00:00Z');
+    const sent = (id: string, text: string): MessageRecord => ({
+      id, role: 'user', content: '', contentType: 'text', timestamp: at, isStreaming: false, isHistory: true, turnIndex: 1,
+      provenance: { kind: 'agent_message', threadId: 't-2', workspaceId: 'ws-1', workspaceName: 'Research', senderKind: 'workspace', senderName: null, messageId: id, text },
+    });
+    const { container } = renderWithProviders(
+      <MessageList messages={[sent('m-1', 'mid-turn B1'), sent('m-2', 'mid-turn A1')]} />,
+    );
+    expect(container.querySelector<HTMLElement>('[data-message-id="m-2"]')?.style.marginTop).toBe('');
   });
 });
 
