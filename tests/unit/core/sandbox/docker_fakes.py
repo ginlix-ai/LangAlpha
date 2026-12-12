@@ -85,9 +85,9 @@ def exec_command(*args, **kwargs) -> str:
     its process group."""
     cmd = kwargs.get("cmd", args[0] if args else None)
     command = cmd[-1] if isinstance(cmd, list) else str(cmd)
-    if command.startswith("set -m; bash -c "):
-        # set -m; bash -c <leader> stream <command> & set +m; ...
-        return shlex.split(command.split(" & set +m;")[0])[6]
+    if command.startswith("set -m; { bash -c "):
+        # set -m; { bash -c <leader> stream <command> 2>&3 3>&- & } ...
+        return shlex.split(command.split(" 2>&3 3>&- & }")[0])[7]
     return command
 
 
