@@ -8,6 +8,7 @@ fail to connect.
 """
 
 import asyncio
+import contextlib
 import os
 import socket
 import sys
@@ -26,6 +27,15 @@ from src.utils.egress_guard import EgressBlockedError, resolve_public_ips
 pytestmark = pytest.mark.enable_socket
 
 _PUBLIC = "public.test"
+# What each wait on an event may take before it counts as a hang: a bound,
+# never part of what a test asserts, so a loaded machine reads alike.
+_HANG_S = 10
+
+
+async def _until(condition) -> None:
+    async with asyncio.timeout(_HANG_S):
+        while not condition():
+            await asyncio.sleep(0.01)
 
 
 @pytest.fixture
@@ -263,16 +273,25 @@ async def test_leaving_the_block_does_not_wait_on_a_client_that_stopped_reading(
     client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
     client.setblocking(False)
 
+    def stalled(proxy) -> bool:
+        """The proxy's writes to the client wait on a drain: the kernel's
+        buffers to it are full, its transport paused them past the high-water
+        mark, and nothing read brings them back under the low one."""
+        for writer in proxy._writers:
+            if writer.get_extra_info("peername") == client.getsockname():
+                return writer._protocol._paused
+        return False
+
     async def stall_then_leave():
         async with egress_proxy() as proxy:
             await asyncio.get_running_loop().sock_connect(
                 client, ("127.0.0.1", int(proxy.url.rsplit(":", 1)[1]))
             )
             client.send(f"CONNECT {_PUBLIC}:{port} HTTP/1.1\r\n\r\nGO\r\n\r\n".encode())
-            await asyncio.sleep(0.5)  # both directions' buffers fill
+            await _until(lambda: stalled(proxy))
 
     try:
-        await asyncio.wait_for(stall_then_leave(), 5)
+        await asyncio.wait_for(stall_then_leave(), 2 * _HANG_S)
     finally:
         client.close()
         server.close()
@@ -292,7 +311,7 @@ def test_on_uvloop_the_proxy_carries_a_fetch_and_closes_a_tunnel_mid_transfer(pu
 
     async def run() -> None:
         streaming = asyncio.Event()
-        origin_ended = asyncio.Event()
+        origin_closed: list[None] = []  # one per connection, once its socket is
 
         async def origin(reader, writer):
             try:
@@ -311,15 +330,17 @@ def test_on_uvloop_the_proxy_carries_a_fetch_and_closes_a_tunnel_mid_transfer(pu
                 pass
             finally:
                 writer.close()
-                origin_ended.set()
+                with contextlib.suppress(Exception):
+                    await writer.wait_closed()
+                origin_closed.append(None)
 
         server = await asyncio.start_server(origin, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
         # libuv opens a descriptor it keeps for good at its first accept.
         _, writer = await asyncio.open_connection("127.0.0.1", port)
         writer.close()
-        await asyncio.wait_for(origin_ended.wait(), 5)
-        await asyncio.sleep(0.1)
+        await asyncio.wait_for(writer.wait_closed(), _HANG_S)
+        await _until(lambda: len(origin_closed) == 1)
         tasks_before = asyncio.all_tasks()
         fds_before = _open_fds()
 
@@ -332,7 +353,7 @@ def test_on_uvloop_the_proxy_carries_a_fetch_and_closes_a_tunnel_mid_transfer(pu
                 assert status.startswith(b"HTTP/1.1 200")
                 assert await asyncio.wait_for(reader.read(), 5) == b"ok"
                 writer.close()
-                origin_ended.clear()
+                await asyncio.wait_for(writer.wait_closed(), _HANG_S)
 
                 reader, writer, status = await _ask(
                     proxy.url, f"CONNECT {_PUBLIC}:{port} HTTP/1.1\r\n\r\n".encode()
@@ -350,8 +371,11 @@ def test_on_uvloop_the_proxy_carries_a_fetch_and_closes_a_tunnel_mid_transfer(pu
         while await asyncio.wait_for(reader.read(65536), 5):
             pass
         writer.close()
-        await asyncio.wait_for(origin_ended.wait(), 5)
-        await asyncio.sleep(0.1)
+        await asyncio.wait_for(writer.wait_closed(), _HANG_S)
+        await _until(lambda: len(origin_closed) == 3)  # the probe, the fetch, the tunnel
+        # The proxy cancels a tunnel's two directions on its way out without
+        # waiting for them to finish.
+        await _until(lambda: all(t.done() for t in asyncio.all_tasks() - tasks_before))
 
         assert not proxy._connections
         assert [t for t in asyncio.all_tasks() - tasks_before if not t.done()] == []
