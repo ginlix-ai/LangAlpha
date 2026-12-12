@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Args } from "../src/args.js";
 import { Exit } from "../src/errors.js";
 import type { Command, Ctx } from "../src/commands/command.js";
+import { computers } from "../src/commands/computers.js";
 import { threads } from "../src/commands/threads.js";
 import { workspaces } from "../src/commands/workspaces.js";
 import type { Api } from "../src/http.js";
@@ -133,5 +134,32 @@ describe("threads cancel", () => {
     const out = await printed(cancel, { json } as unknown as Api, false, args);
     expect(out).toContain("Run already finished; nothing to cancel.");
     expect(out).not.toContain("Cancel requested");
+  });
+});
+
+describe("computers list", () => {
+  const ssh = (extra: Record<string, unknown>) => ({ host: "h", tunnel: true, tunnel_connected: null, ...extra });
+  const rows = [
+    { computer_id: "c1", name: "Cloud", kind: "daytona", status: "running", resource_tier: "standard", ssh: null },
+    { computer_id: "c2", name: "Mac", kind: "ssh", status: "stopped", resource_tier: "-", ssh: ssh({ health: { reason: "asleep", since: "2026-12-12T09:30:45Z" } }) },
+    { computer_id: "c3", name: "Box", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({ health: { reason: "weird" }, tunnel_connected: false }) },
+    { computer_id: "c4", name: "Up", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({ tunnel_connected: true }) },
+    { computer_id: "c5", name: "Down", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({ tunnel_connected: false }) },
+    { computer_id: "c6", name: "Moved", kind: "ssh", status: "stopped", resource_tier: "-", ssh: ssh({ paired_elsewhere: true, tunnel_connected: false }) },
+    { computer_id: "c7", name: "Direct", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({ tunnel: false, tunnel_connected: null, health: { reason: "connected" } }) },
+    { computer_id: "c8", name: "Unknown", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({}) },
+  ];
+  it("adds a connection column for tunneled ssh machines only", async () => {
+    const text = await printed(list(computers), api({ "/api/v1/computers": { computers: rows } }));
+    const lines = text.trimEnd().split("\n").map((l) => l.trimEnd());
+    expect(lines[0]).toMatch(/RESOURCE_TIER\s+CONNECTION$/);
+    const col = lines[0]!.indexOf("CONNECTION");
+    const cells = lines.slice(1).map((l) => l.slice(col));
+    expect(cells).toEqual(["", "asleep since 2026-12-12 09:30Z", "weird", "connected", "disconnected", "paired elsewhere", "", ""]);
+  });
+
+  it("leaves --json rows whole", async () => {
+    const text = await printed(list(computers), api({ "/api/v1/computers": { computers: rows } }), true);
+    expect(JSON.parse(text)).toEqual(rows);
   });
 });
