@@ -20,6 +20,7 @@ from src.server.models.computer import (
     ComputerSSHTunnelRequest,
 )
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
+from src.server.services import ssh_computers
 from src.server.services.ssh_pairing import dial, flow, script, state
 from src.server.services.ssh_tunnels import GatewayAddress
 
@@ -747,7 +748,7 @@ async def test_a_script_that_stopped_during_the_dial_is_not_sent_to_set_up_a_tun
 def _dial_meanwhile(monkeypatch, meanwhile, found=None):
     """A report's dial during which *meanwhile* runs, as another request would."""
     monkeypatch.setattr(flow, "client_key", AsyncMock(return_value="k"))
-    monkeypatch.setattr(flow, "get_computers_for_user", AsyncMock(return_value=[]))
+    monkeypatch.setattr(ssh_computers, "get_computers_for_user", AsyncMock(return_value=[]))
 
     async def probe(private_key, **_):
         await meanwhile()
@@ -827,7 +828,7 @@ async def test_an_earlier_runs_dial_does_not_undo_a_later_runs_result(
         return _found()
 
     monkeypatch.setattr(flow, "client_key", AsyncMock(return_value="k"))
-    monkeypatch.setattr(flow, "get_computers_for_user", AsyncMock(return_value=[]))
+    monkeypatch.setattr(ssh_computers, "get_computers_for_user", AsyncMock(return_value=[]))
     monkeypatch.setattr(dial, "probe", probe)
     await _store()
 
@@ -887,7 +888,7 @@ async def test_a_later_run_is_dialed_with_the_bound_host_keys_alone(redis, monke
         return _found()
 
     monkeypatch.setattr(flow, "client_key", AsyncMock(return_value="k"))
-    monkeypatch.setattr(flow, "get_computers_for_user", AsyncMock(return_value=[]))
+    monkeypatch.setattr(ssh_computers, "get_computers_for_user", AsyncMock(return_value=[]))
     monkeypatch.setattr(dial, "probe", probe)
     await _store()
 
@@ -1038,7 +1039,7 @@ async def test_a_tunneled_machines_folder_skips_one_its_tunnel_already_has(
     }
     _dial_meanwhile(monkeypatch, nothing, found=_found())
     monkeypatch.setattr(
-        flow, "get_computers_for_user", AsyncMock(return_value=[sibling])
+        ssh_computers, "get_computers_for_user", AsyncMock(return_value=[sibling])
     )
     monkeypatch.setattr(flow, "tunnels_enabled", lambda: True)
     monkeypatch.setattr(flow, "renew_tunnel", AsyncMock(return_value=True))
@@ -1139,7 +1140,7 @@ def dial_budget(monkeypatch):
 
     monkeypatch.setattr(flow, "spend_dials", spend)
     monkeypatch.setattr(flow, "client_key", AsyncMock(return_value="k"))
-    monkeypatch.setattr(flow, "get_computers_for_user", AsyncMock(return_value=[]))
+    monkeypatch.setattr(ssh_computers, "get_computers_for_user", AsyncMock(return_value=[]))
 
     async def probe(private_key, *, host, **_):
         dialed.append(host)
@@ -1246,6 +1247,28 @@ async def test_a_machine_with_no_ssh_server_is_refused_where_tunnels_are_off(
 
 
 @pytest.mark.asyncio
+async def test_a_pairing_skips_a_folder_a_computer_of_another_account_marked(
+    redis, monkeypatch
+):
+    """Two accounts, or two servers, pairing one Mac: the first's computer
+    marked ~/langalpha, which no row of the second's names."""
+
+    async def nothing():
+        pass
+
+    marked = {"/home/dev/langalpha": "dd44d9d0ddb144d6b135d767eaecc5b7"}
+    _dial_meanwhile(monkeypatch, nothing, found=_found(root_marks=marked))
+    monkeypatch.setattr(flow, "set_tunnel_login", AsyncMock())
+    await _store()
+
+    status, _ = await flow.report("abc", _report(**_CHECKED_IN), sources=[], settings=_ANYWHERE)
+
+    assert status == 200
+    view = (await state.load("abc")).view()
+    assert view.probe.suggested_root_dir == "/home/dev/langalpha-2"
+
+
+@pytest.mark.asyncio
 async def test_a_pairing_for_a_computer_suggests_that_computers_folder(
     redis, monkeypatch
 ):
@@ -1259,7 +1282,7 @@ async def test_a_pairing_for_a_computer_suggests_that_computers_folder(
         "provider_config": {"host": "box", "host_key": _KEY},
     }
     monkeypatch.setattr(flow, "get_computer", AsyncMock(return_value=computer))
-    monkeypatch.setattr(flow, "get_computers_for_user", AsyncMock(return_value=[computer]))
+    monkeypatch.setattr(ssh_computers, "get_computers_for_user", AsyncMock(return_value=[computer]))
     pairing = await _store()
     pairing = pairing.model_copy(update={"computer_id": "c-1"})
     reached = dial.Reached(host="203.0.113.10", port=22, tunnel_id=None, found=_found())

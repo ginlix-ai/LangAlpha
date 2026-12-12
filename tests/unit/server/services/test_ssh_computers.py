@@ -117,6 +117,22 @@ def test_a_folder_another_computer_uses_is_passed_over():
     )
 
 
+def test_a_folder_another_computers_mark_holds_is_passed_over():
+    """A computer of another account or another server marked it: no row the
+    suggestion reads has it, so only the probe's look at the machine does."""
+    assert (
+        suggested_root_dir(
+            [_ssh("/home/ubuntu/langalpha-2")],
+            home="/home/ubuntu",
+            host_key=_KEY,
+            host="203.0.113.10",
+            port=22,
+            held=["/home/ubuntu/langalpha"],
+        )
+        == "/home/ubuntu/langalpha-3"
+    )
+
+
 def test_a_leading_double_slash_names_the_same_folder():
     # normpath keeps "//", which the nesting check would read as another tree.
     from src.server.models.computer import ComputerSSHSpec
@@ -719,3 +735,53 @@ async def test_a_workspace_is_away_only_while_its_computer_cannot_be_reached(mon
     assert (await module.computer_away("w1"))["computer_id"] == "c1"
     live["value"] = True
     assert await module.computer_away("w1") is None
+
+
+@pytest.mark.asyncio
+async def test_a_create_naming_no_folder_lands_beside_another_computers(monkeypatch):
+    """What a This Mac pairing sends: the default folder another account's
+    computer marked is passed over, never offered to take over, and one the
+    caller's own removed computer still marks is the caller's to reclaim."""
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh import SSHProbe
+    from src.server.models.computer import ComputerSSHSpec
+    from src.server.services import ssh_computers
+
+    removed = "0f0ce0f31bf24f099e563c7a01b9d470"
+    found = SSHProbe(
+        host_key=_KEY,
+        fingerprint="SHA256:x",
+        os="Darwin",
+        arch="arm64",
+        distro="macOS 26.1",
+        home="/Users/dev",
+        shell="/bin/zsh",
+        is_root=False,
+        has_sudo=False,
+        disk_free_bytes=None,
+        supported=True,
+        root_marks={
+            "/Users/dev/langalpha": _MARKED,
+            "/Users/dev/langalpha-2": removed,
+        },
+    )
+
+    async def probe(*_args, root_dir=None, **_kwargs):
+        return replace(found, root_dir=root_dir or "")
+
+    gone = {
+        **_ssh("/Users/dev/elsewhere", host="198.51.100.7"),
+        "status": "deleted",
+        "provider_ref": removed,
+    }
+    _plan_create_against(monkeypatch, computers=[gone], probe=AsyncMock(side_effect=probe))
+    spec = ComputerSSHSpec(host="203.0.113.10", port=22, username="dev", host_key=_KEY)
+
+    plan = await ssh_computers.plan_create("user-1", spec, settings=SSHConfig())
+
+    assert plan.root_dir == "/Users/dev/langalpha-2"
+    assert ssh_computers.probe.await_args.kwargs["reclaim"] == [removed]
+    assert ssh_computers.probe.await_args.kwargs["taking_over"] is None
