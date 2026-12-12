@@ -126,8 +126,12 @@ jobs:
       DAYTONA_API_KEY: ${{ secrets.DAYTONA_API_KEY }}
       DAYTONA_BASE_URL: ${{ secrets.DAYTONA_BASE_URL }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # checkout refuses a fork's code under pull_request_target unless a
+          # step says it means to. This one does: the fork-ci approval, the
+          # read-only token and the scoped key above are what make it safe.
+          allow-unsafe-pr-checkout: true
           # Pin to the exact head SHA from the event payload (UNTRUSTED fork
           # code — see the SECURITY note above). This is immutable and equals the
           # commit the fork-ci reviewer approved, so a force-push after approval
