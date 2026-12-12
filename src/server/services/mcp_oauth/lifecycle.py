@@ -58,6 +58,7 @@ from src.server.services.mcp_oauth.tokens import (
     exchange_token,
     registered_client,
 )
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -351,12 +352,14 @@ async def _do_refresh(
     # outside that family is neither renewed nor served again.
     refusal = foreign_sign_in_for(row.server_url, row.as_metadata)
     if refusal is not None:
-        logger.warning(
+        refused(
+            logger, "mcp_oauth.sign_in_owner",
             "[mcp_oauth] not refreshing connection %s: its sign-in endpoints %s "
             "are a connector family's sign-in service and %s is not its member",
             connection_id,
             endpoint_hosts(row.as_metadata),
             urlsplit(row.server_url).hostname,
+            key=connection_id,
         )
         newer = await _mark_refresh_outcome(
             connection_id, row, ConnectionStatus.NEEDS_REAUTH, conn=conn
@@ -474,10 +477,11 @@ async def settled_bundle(connection_id: str, *, conn) -> RefreshBundle | None:
     bundle = await get_refresh_bundle_by_id(connection_id, conn=conn)
     if not isinstance(bundle, Unreadable):
         return bundle
-    logger.warning(
+    refused(
+        logger, "mcp_oauth.credentials_unreadable",
         "[mcp_oauth] connection=%s server=%s issuer=%s: stored credentials do "
-        "not decrypt under the current key; marking it revoked, which drops "
-        "them, with no revocation at the vendor",
+        "not decrypt under the current key (BYOK_ENCRYPTION_KEY); marking it "
+        "revoked, which drops them, with no revocation at the vendor",
         connection_id,
         bundle.summary.server_name,
         bundle.summary.as_metadata.get("issuer"),

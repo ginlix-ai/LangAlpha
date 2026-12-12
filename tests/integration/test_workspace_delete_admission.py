@@ -79,3 +79,31 @@ async def test_delete_commit_prevents_new_admission(seed_user, test_db_pool, bac
         if task and not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_delete_ends_its_threads_public_links(seed_user, test_db_pool):
+    """A thread's link opens nothing once its workspace is deleted, and the
+    delete leaves the thread unshared, so no row says it is still public."""
+    from src.server.database.conversation import (
+        get_thread_by_id,
+        get_thread_by_share_token,
+        update_thread_sharing,
+    )
+
+    workspace_id, thread_id = await _project(seed_user["user_id"])
+    token = (await update_thread_sharing(thread_id, True))["share_token"]
+    assert await get_thread_by_share_token(token)
+
+    assert await workspaces.delete_workspace(workspace_id)
+
+    assert await get_thread_by_share_token(token) is None
+    assert (await get_thread_by_id(thread_id))["is_shared"] is False
+
+    # A thread left marked shared in a deleted workspace still opens nothing.
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE conversation_threads SET is_shared = TRUE"
+            " WHERE conversation_thread_id = %s",
+            (thread_id,),
+        )
+    assert await get_thread_by_share_token(token) is None

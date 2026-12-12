@@ -1,5 +1,6 @@
 """The agent's glob, run as the sandbox runs it against a real directory tree."""
 
+import logging
 import subprocess
 import sys
 from pathlib import Path
@@ -182,6 +183,24 @@ async def test_a_listing_past_the_read_cap_keeps_only_its_whole_paths(tmp_path):
     assert 0 < len(listing.paths) < 200
     assert listing.paths == whole.paths[: len(listing.paths)]
     assert all(Path(path).is_file() for path in listing.paths)
+
+
+@pytest.mark.asyncio
+async def test_a_listing_cut_at_the_read_cap_says_so_in_the_log(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    _reports(tmp_path / "w", 200)
+
+    with caplog.at_level(logging.WARNING):
+        await files.aglob_files(_sandbox(_LocalRuntime(cap=4000)), "*.csv", str(tmp_path / "w"))
+        await files.aglob_files(_sandbox(), "*.csv", str(tmp_path / "w"))
+
+    lines = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("[guard:sandbox.search_cap]")
+    ]
+    assert len(lines) == 1
+    assert "glob output under" in lines[0] and str(tmp_path / "w") in lines[0]
 
 
 @pytest.mark.asyncio

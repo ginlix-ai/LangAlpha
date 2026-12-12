@@ -38,6 +38,7 @@ from typing import Any, Literal, Protocol, get_args, runtime_checkable
 import src.packs as packs
 from src.packs import PackError
 from src.server.contracts.refusals import Refusal
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -771,7 +772,8 @@ def note_unclassified(url: str | None, tools: Iterable[Mapping[str, Any]]) -> No
         if len(_NOTED) >= _NOTED_MAX:
             continue
         _NOTED.add(key)
-        logger.warning(
+        refused(
+            logger, "connectors.unclassified_tool",
             "[connector_families] %s lists %r, which no group classifies; the agent "
             "can call it from the sandbox, outside every capability group, until it "
             "is curated",

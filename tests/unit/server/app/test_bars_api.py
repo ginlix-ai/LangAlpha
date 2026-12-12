@@ -467,6 +467,16 @@ async def test_equity_asset_class_hints_pass_validation(client, ok):
     assert resp.status_code == 200
 
 
+async def test_a_failed_fetch_keeps_its_error_text_out_of_the_response(client):
+    failed = _intraday_result([])
+    failed.error = "GET https://vendor.example/v2/aggs?apiKey=k-123 failed"
+    with _stub(intraday_result=failed):
+        resp = await client.get("/api/v1/market-data/bars/AAPL", params={"schema": "ohlcv-1m"})
+    assert resp.status_code == 500
+    assert "vendor.example" not in resp.text
+    assert "k-123" not in resp.text
+
+
 # ---------------------------------------------------------------------------
 # The US overnight session (21:00 to 04:00 New York from 2026-12-07)
 # ---------------------------------------------------------------------------

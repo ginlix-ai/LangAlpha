@@ -19,6 +19,7 @@ from enum import Enum, auto
 from typing import Any
 
 import httpx2
+from pydantic import ValidationError
 
 from mcp.client.auth.oauth2 import OAuthContext
 from mcp.client.auth.utils import handle_token_response_scopes
@@ -75,6 +76,20 @@ _REJECTED_STATUSES = frozenset({400, 401})
 # A gateway that lost the AS's response — the grant may well have been spent
 # behind it, unlike a 429/500/503 the AS itself emitted about this request.
 _AMBIGUOUS_STATUSES = frozenset({502, 504})
+
+
+def _validation_summary(e: Exception) -> str:
+    """The error's type and, for a pydantic error, each failing field's location
+    and kind — never the input it was given."""
+    # The SDK re-raises a pydantic error as an OAuthTokenError whose text quotes it.
+    inner = e if isinstance(e, ValidationError) else e.__context__
+    if isinstance(inner, ValidationError):
+        fields = ", ".join(
+            f"{'.'.join(str(p) for p in err['loc']) or '<body>'}: {err['type']}"
+            for err in inner.errors(include_input=False, include_url=False)
+        )
+        return f"{type(e).__name__} ({fields})"
+    return type(e).__name__
 
 
 class TokenExchangeError(Exception):
@@ -213,9 +228,13 @@ async def exchange_token(
         # Letting the raw error escape would bypass the callers' classified
         # handling and leave the row connected with a possibly-consumed
         # refresh token — the next refresh would replay it.
+        # Never ``str(e)``: a pydantic error quotes the offending ``input_value``,
+        # which here is the token body. ``from None`` keeps it off the traceback
+        # of any caller that logs with ``exc_info``, too.
         raise TokenExchangeError(
-            TokenFailure.AMBIGUOUS, f"malformed token response: {e}"
-        ) from e
+            TokenFailure.AMBIGUOUS,
+            f"malformed token response: {_validation_summary(e)}",
+        ) from None
     return ExchangedToken(
         access_token=token.access_token,
         token_type=token.token_type or "Bearer",

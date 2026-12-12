@@ -316,8 +316,9 @@ async def render_workspace_file_pdf(
     Pre-validates the file exists and is HTML (same uniform 404 posture as the
     inline serve, so chromium never spins on garbage), then renders the byte-
     faithful loopback wsfiles URL (no bridge) under an SSRF-gated
-    browser. Renderer failures map to 501/504/500 — intentionally NOT 404,
-    since the file exists and only the converter failed.
+    browser. Renderer failures map to 501/503/504/500 — intentionally NOT 404,
+    since the file exists and only the converter failed; 503 is a render
+    browser that cannot start on this server.
 
     ``serve_base`` is the route prefix the document and every subresource it
     pulls are fetched under, and it is the whole authorization story for those
@@ -355,6 +356,13 @@ async def render_workspace_file_pdf(
         raise HTTPException(status_code=501, detail="PDF rendering not available")
     except pdf_render.PdfRenderTimeout:
         raise HTTPException(status_code=504, detail="PDF rendering timed out")
+    except pdf_render.PdfRenderSandboxUnavailable:
+        # The fix was logged once where the launch failed, not per export.
+        raise HTTPException(
+            status_code=503,
+            detail="PDF export is unavailable: the render browser cannot start on "
+            "this server. The server log says how to fix it.",
+        )
     except pdf_render.PdfRenderError:
         logger.exception("PDF render failed for workspace file")
         raise HTTPException(status_code=500, detail="PDF rendering failed")

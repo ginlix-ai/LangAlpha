@@ -388,3 +388,139 @@ class TestE2BOutputCap:
         assert (result.stdout, result.exit_code) == ("héllo wörld", 0)
         assert not result.stdout_truncated
         assert not sandbox.commands.killed.is_set()
+
+
+# ---------------------------------------------------------------------------
+# Each cut is a guard line in the server's log, once per sandbox or session
+# ---------------------------------------------------------------------------
+
+
+def _cut_lines(logs):
+    return [e for e in logs if e["event"].startswith("[guard:sandbox.output_cap]")]
+
+
+@pytest.fixture
+def fresh_refusals(monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+@pytest.mark.usefixtures("fresh_refusals")
+class TestACutIsLogged:
+    @pytest.mark.asyncio
+    async def test_docker_once_per_sandbox_not_per_command(self, monkeypatch):
+        from structlog.testing import capture_logs
+
+        monkeypatch.setattr(docker_provider, "CappedOutput", _capped_at(10))
+        runtime = DockerRuntime(
+            make_mock_container(), runtime_id="docker-cap", working_dir="/home/workspace"
+        )
+        runtime._container.exec = AsyncMock(
+            side_effect=[
+                _streaming_exec_mock([b"abcd"] * 10),
+                _streaming_exec_mock([b"abcd"] * 10),
+            ]
+        )
+        with capture_logs() as logs:
+            await runtime.exec("yes")
+            await runtime.exec("yes")
+        (line,) = _cut_lines(logs)
+        assert line["log_level"] == "warning"
+        assert "docker-cap" in line["event"]
+
+    @pytest.mark.asyncio
+    async def test_output_under_the_cap_logs_nothing(self, monkeypatch):
+        from structlog.testing import capture_logs
+
+        monkeypatch.setattr(docker_provider, "CappedOutput", _capped_at(10))
+        runtime = DockerRuntime(
+            make_mock_container(), runtime_id="docker-cap", working_dir="/home/workspace"
+        )
+        runtime._container.exec = AsyncMock(return_value=_streaming_exec_mock([b"abc"]))
+        with capture_logs() as logs:
+            await runtime.exec("echo")
+        assert _cut_lines(logs) == []
+
+    @pytest.mark.asyncio
+    async def test_daytona_exec(self):
+        from structlog.testing import capture_logs
+
+        from harness.core.sandbox.providers.daytona_runtime import DaytonaRuntime
+
+        sdk = fake_sdk_sandbox()
+        text = "y" * (OUTPUT_CAP + 1024)
+        sdk.process._api_client = toolbox_client(
+            execute_command_without_preload_content=AsyncMock(
+                return_value=FakeResponse(
+                    json.dumps({"result": text, "exitCode": 0}), chunk=1024 * 1024
+                )
+            )
+        )
+        runtime = DaytonaRuntime(sdk)
+        with capture_logs() as logs:
+            await runtime.exec("yes", timeout=30)
+        (line,) = _cut_lines(logs)
+        assert runtime.id in line["event"]
+
+    @pytest.mark.asyncio
+    async def test_daytona_session_logs(self):
+        from structlog.testing import capture_logs
+
+        from harness.core.sandbox.providers._daytona_exec import (
+            session_command_logs_capped,
+        )
+
+        body = json.dumps({"stdout": "z" * 100, "stderr": ""})
+        with capture_logs() as logs:
+            await session_command_logs_capped(
+                toolbox_process(FakeResponse(body)), "bg-1", "c1", request_timeout=30, cap=20
+            )
+        (line,) = _cut_lines(logs)
+        assert "bg-1" in line["event"]
+
+    @pytest.mark.asyncio
+    async def test_a_daytona_answer_past_its_bound(self, monkeypatch):
+        from daytona import DaytonaError
+        from structlog.testing import capture_logs
+
+        from harness.core.sandbox.providers import _daytona_exec
+
+        monkeypatch.setattr(_daytona_exec, "_BODY_MAX", 1000)
+        body = json.dumps({"exitCode": 0, "result": "x" * 5000})
+        with capture_logs() as logs, pytest.raises(DaytonaError):
+            await exec_capped(toolbox_process(FakeResponse(body, chunk=100)), "cmd")
+        (line,) = [
+            e for e in logs if e["event"].startswith("[guard:sandbox.daytona_reply]")
+        ]
+        assert "1000 bytes" in line["event"]
+
+    @pytest.mark.asyncio
+    async def test_e2b_exec(self, monkeypatch):
+        from structlog.testing import capture_logs
+
+        async def script(commands):
+            while not commands.killed.is_set():
+                await asyncio.sleep(0)
+                yield data_event("stdout", b"y" * 64)
+            yield end_event(-1, "signal: killed")
+
+        real_run_capped = _e2b_stream.run_capped
+
+        async def small_cap(*args, **kwargs):
+            kwargs["cap"] = 16
+            return await real_run_capped(*args, **kwargs)
+
+        from harness.core.sandbox.providers import e2b_runtime
+
+        monkeypatch.setattr(e2b_runtime, "run_capped", small_cap)
+        runtime = E2BRuntime(
+            e2b_client(),
+            "sbx-1",
+            sandbox=command_sandbox(script),
+            window_s=3600,
+            max_timeout_s=3600,
+        )
+        with capture_logs() as logs:
+            await asyncio.wait_for(runtime.exec("yes", timeout=30), 30)
+        (line,) = _cut_lines(logs)
+        assert "sbx-1" in line["event"]
+        assert "killed" in line["event"]

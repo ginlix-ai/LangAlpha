@@ -12,6 +12,8 @@ import re
 
 import structlog
 
+from src.utils.error_text import CAPABILITY_PATH_RE
+
 logger = structlog.get_logger(__name__)
 
 # Env var names injected into sandbox that are NOT secrets
@@ -118,10 +120,8 @@ def get_redactor() -> SecretRedactor:
 
 # Paths that are their own credential, as web/src/lib/sentry.ts names them: a
 # public share, a file or artifact grant, a share-link code, a helper's
-# pairing, and a share page (`/s/`, `/a/` at the root of a path).
-_CAPABILITY_PATH_RE = re.compile(
-    r"(/(?:api/v1/public/shared|wsfiles/g|artifacts/g|share-links|pairings)/)[^/?#\s\"'()<>]+"
-)
+# pairing, and a share page (`/s/`, `/a/` at the root of a path). The first
+# pattern is shared with the request logs (``utils.error_text``).
 _SHARE_PAGE_RE = re.compile(r"(^|[\s\"'(=])((?:https?://[^/\s\"']+)?/[sa]/)[^/?#\s\"'()<>]+")
 
 
@@ -129,7 +129,7 @@ def redact_capability_paths(text: str) -> str:
     """The credential segment of a capability URL out of text the service wrote
     itself (an error's message), which a credential scrub does not recognize."""
     text = _SHARE_PAGE_RE.sub(r"\1\2[redacted]", text)
-    return _CAPABILITY_PATH_RE.sub(r"\1[redacted]", text)
+    return CAPABILITY_PATH_RE.sub(r"\1[redacted]", text)
 
 
 def scrub_outbound_text(text: str, vault_secrets: dict[str, str] | None = None) -> str:

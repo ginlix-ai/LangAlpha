@@ -177,30 +177,72 @@ async def test_upsert_user(user_mock_db, mock_cursor):
 
 
 @pytest.mark.asyncio
-async def test_find_user_by_email(user_mock_db, mock_cursor):
-    """find_user_by_email returns user when email matches."""
-    from src.server.database.user import find_user_by_email
+async def test_claim_legacy_user_matches_only_one_untouched_pre_sign_in_row(
+    user_mock_db, mock_cursor
+):
+    """The claim re-keys a row by email only when it predates verified
+    sign-in, no sign-in has touched it, and the address names no other such
+    row; it stamps the row so it never matches again. Real-row behaviour is
+    pinned in tests/integration/test_user_crud.py."""
+    from src.server.database.user import SIGNED_SIGN_IN_SINCE, claim_legacy_user
 
-    row = _user_row(email="found@example.com")
-    mock_cursor.fetchone.return_value = row
+    mock_cursor.fetchone.return_value = _user_row(
+        "new-uuid", email="legacy@example.com", legacy_id="old-uuid"
+    )
 
-    result = await find_user_by_email("found@example.com")
+    result = await claim_legacy_user("legacy@example.com", "new-uuid", "google")
 
-    assert result is not None
-    assert result["email"] == "found@example.com"
-    sql = mock_cursor.execute.call_args[0][0]
-    assert "WHERE email = %s" in sql
+    assert result["user_id"] == "new-uuid"
+    assert "legacy_id" not in result
+    sql, params = mock_cursor.execute.call_args[0]
+    assert "lower(email) = lower(%(email)s)" in sql
+    assert "created_at < %(since)s::timestamptz" in sql
+    assert "(SELECT count(*) FROM candidates) = 1" in sql
+    assert "auth_provider IS NULL" in sql
+    assert "last_login_at IS NULL" in sql
+    assert "last_login_at = NOW()" in sql
+    assert params == {
+        "email": "legacy@example.com",
+        "user_id": "new-uuid",
+        "auth_provider": "google",
+        "since": SIGNED_SIGN_IN_SINCE,
+    }
 
 
 @pytest.mark.asyncio
-async def test_find_user_by_email_not_found(user_mock_db, mock_cursor):
-    """find_user_by_email returns None when no match."""
-    from src.server.database.user import find_user_by_email
+async def test_claim_legacy_user_not_found(user_mock_db, mock_cursor):
+    from src.server.database.user import claim_legacy_user
 
     mock_cursor.fetchone.return_value = None
 
-    result = await find_user_by_email("missing@example.com")
-    assert result is None
+    assert await claim_legacy_user("missing@example.com", "new-uuid") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("found", "logged"),
+    [
+        ({"rows": 0, "claimable": 0}, None),
+        ({"rows": 1, "claimable": 0}, "made or used by a signed-in account"),
+        ({"rows": 3, "claimable": 2}, "2 rows made before signed sign-in"),
+    ],
+)
+async def test_claim_legacy_user_logs_rows_it_leaves(
+    user_mock_db, mock_cursor, caplog, monkeypatch, found, logged
+):
+    from src.server.database.user import claim_legacy_user
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    mock_cursor.fetchone.side_effect = [None, found]
+
+    assert await claim_legacy_user("someone@example.com", "new-uuid") is None
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:")]
+    if logged is None:
+        assert lines == []
+    else:
+        (line,) = lines
+        assert line.startswith("[guard:users.legacy_claim]")
+        assert logged in line and "new-uuid" in line and "someone@" not in line
 
 
 @pytest.mark.asyncio

@@ -44,3 +44,26 @@ def content_disposition(
         f'{disposition}; filename="{ascii_fallback}"; '
         f"filename*=UTF-8''{encoded}"
     )
+
+
+#: For a response that carries a file's bytes from the app's own origin for
+#: the app to read, never to run: the browser keeps to the declared type, and
+#: a document opened from the URL (an HTML or SVG file, or any type a browser
+#: renders with script) gets an opaque origin, runs nothing and loads nothing.
+INERT_FILE_HEADERS: dict[str, str] = {
+    "Content-Security-Policy": "sandbox; default-src 'none'",
+    "X-Content-Type-Options": "nosniff",
+}
+
+#: For brand art (logos, icons) served same-origin and unauthenticated:
+#: fetched from third parties and, for an MCP server, from bytes the server's
+#: own operator chose. SVG is a document format: navigated to directly it
+#: executes script under whatever origin served it. ``sandbox`` drops the
+#: response into an opaque origin so a mark can never reach the app's session,
+#: and ``nosniff`` keeps a mislabelled body from being re-read as HTML. Inline
+#: style stays allowed because logos legitimately carry it, and neither header
+#: affects the ``<img>`` render that is the only intended use.
+INERT_ART_HEADERS: dict[str, str] = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    "X-Content-Type-Options": "nosniff",
+}

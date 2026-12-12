@@ -40,7 +40,7 @@ import logging
 import os
 from typing import Any, Optional
 
-from .private_query import drop_span_query
+from .private_query import drop_span_query, redact_client_span, redact_client_span_async
 
 logger = logging.getLogger(__name__)
 
@@ -209,7 +209,9 @@ def _instrumentor_installers() -> dict[str, callable]:
     def _httpx() -> None:
         from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
-        HTTPXClientInstrumentor().instrument()
+        HTTPXClientInstrumentor().instrument(
+            request_hook=redact_client_span, async_request_hook=redact_client_span_async
+        )
 
     def _psycopg() -> None:
         from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor

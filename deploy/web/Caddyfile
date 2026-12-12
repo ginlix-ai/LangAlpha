@@ -14,11 +14,70 @@
 #   /assets/*        content-hashed, cached for a year; a missing one is a
 #                    404 that is never cached, so a stale tab learns it is stale
 #   /version.json    a 404 on a miss, never cached
-#   /frame-host.html served as itself, with no policy but frame-ancestors
-#   index.html       revalidated on every load, so a deploy reaches open tabs
+#   /frame-host.html served as itself by the last handle, with no policy but
+#                    frame-ancestors
+#   index.html       revalidated on every load, so a deploy reaches open tabs,
+#                    framed by the app's own origin only
 #
 # Every handle below but the last has a named matcher, so they are tried in
 # the order written; the last has none and takes what is left.
+
+# Replaces the value of every credential query parameter in the URL held by
+# the log field the import names, and the credential segment of a path that
+# is one (a file or artifact grant, a public share, a share-link code, a
+# helper's pairing: the paths utils.error_text.CAPABILITY_PATH_RE names), and
+# the code of a share page this server serves, /s/<code> and /a/<code>, which
+# is read at the start of the path alone. A
+# parameter is a credential when its name, in any case, is code, state, key,
+# sig, auth, jwt, grant or ticket, or holds token, signature, secret,
+# password, credential, accesskey or apikey (api_key, api-key): the names the
+# backend's own records hide (is_credential_param). A pattern, since Caddy's
+# query filter matches each name it lists exactly, case included, and a field
+# takes one filter, which is why the path rule is an alternative of the same
+# pattern (the replacement keeps whichever group matched). Names are read as
+# sent, so a name holding a percent-escape (%74oken is token) cannot be
+# classified here: its value is masked whatever it is called.
+# Parameters after a # count too: a sign-in redirect hands its tokens over in
+# the fragment.
+# A path is logged as sent, while the route it reaches is the decoded one, so
+# the path rule also reads a / spelled %2F between the segments it lists, and
+# a path that spells an unreserved character (a letter, a digit, - . _ ~) as a
+# percent-escape, which no client needs to, is replaced whole up to its query.
+(query_credentials) {
+	{args[0]} regexp "(?i)([?&#](?:[^=&]*(?:token|signature|secret|password|credential|accesskey|api[-_]?key)[^=&]*|[^=&]*%[^=&]*|code|state|key|sig|auth|jwt|grant|ticket)=)[^&]*|((?:/|%2f)(?:api(?:/|%2f)v1(?:/|%2f)public(?:/|%2f)shared|wsfiles(?:/|%2f)g|artifacts(?:/|%2f)g|share-links|pairings)(?:/|%2f))[^/?#]+|^((?:[a-z][a-z0-9+.-]*:)?(?://[^/?#]*)?/[as](?:/|%2f))[^/?#]+|/[^?#]*%(?:2[de]|3[0-9]|[46][1-9a-f]|[57][0-9a]|5f|7e)[^?#]*" "${1}${2}${3}REDACTED"
+}
+
+# What the logs below leave out of a request: Caddy already leaves out the
+# Authorization, Proxy-Authorization and Cookie headers; the other headers
+# that carry a credential through this server or the services behind it
+# (service and admin tokens, API keys, preview tokens, webhook secrets and
+# signatures, a websocket's token in its subprotocol) are dropped.
+# Credentials that travel in a query string (a websocket's token, an OAuth
+# code and state, a signed URL's signature) are replaced in the logged URI
+# and in a redirect's Location, and the Referer, which can carry a page's
+# own such URL, is dropped. Header names are written in their canonical form,
+# the one the log keys them by.
+(log_credentials) {
+	import query_credentials request>uri
+	import query_credentials resp_headers>Location
+	request>headers>Referer delete
+	request>headers>X-Service-Token delete
+	request>headers>X-Api-Key delete
+	request>headers>Api-Key delete
+	request>headers>Apikey delete
+	request>headers>X-Goog-Api-Key delete
+	request>headers>X-Connector-Credential-Token delete
+	request>headers>X-Billing-Admin-Token delete
+	request>headers>X-Daytona-Preview-Token delete
+	request>headers>X-Telegram-Bot-Api-Secret-Token delete
+	request>headers>X-Webhook-Signature delete
+	request>headers>X-Webhook-Signature-V2 delete
+	request>headers>X-Slack-Signature delete
+	request>headers>X-Lark-Signature delete
+	request>headers>X-Spectrum-Signature delete
+	request>headers>Stripe-Signature delete
+	request>headers>Sec-Websocket-Protocol delete
+}
 
 {
 	admin off
@@ -32,10 +91,37 @@
 		# addresses only.
 		trusted_proxies static private_ranges
 	}
+	# Caddy's error log records a request it failed to serve whole: its query
+	# string, the Referer and every header but Authorization and Cookie. The
+	# access log's filter below does not reach it, so it takes the same one.
+	log default {
+		output stderr
+		exclude http.log.error
+	}
+	log errors {
+		output stderr
+		include http.log.error
+		format filter {
+			import log_credentials
+		}
+	}
 }
 
 :8080 {
 	root * /srv
+
+	# On every response, the backend's included; where the backend sets one
+	# of these itself, its value stands (the leading ?). One directive each:
+	# Caddy 2.10 drops a ? field written inside a header block from a proxied
+	# response.
+	header ?X-Content-Type-Options nosniff
+	header ?Referrer-Policy strict-origin-when-cross-origin
+	# Sent always, acted on only over HTTPS: a browser ignores it on a
+	# response that came over plain HTTP (RFC 6797), as a port-forward to
+	# this server is. Behind an edge that serves the app's host over HTTPS, it
+	# keeps browsers there. This host alone: the sandbox and preview hosts may
+	# be its subdomains, and are the edge's to cover.
+	header ?Strict-Transport-Security "max-age=31536000"
 
 	# The API with its streams and the file mount, the egress relay,
 	# websockets and health.
@@ -79,22 +165,25 @@
 		file_server
 	}
 
-	@frame_host path /frame-host.html
-	handle @frame_host {
-		header Content-Security-Policy "frame-ancestors 'self'"
-		header Cache-Control "no-cache"
-		file_server
-	}
-
+	# The app itself may be framed by its own pages only. Nothing frames it
+	# from another origin; the frames it holds (previews, published pages) are
+	# served by the backend under policies of their own. /frame-host.html is
+	# served here as itself and takes no other policy: one in a header would
+	# intersect with the one the app writes into it.
 	handle {
+		header Content-Security-Policy "frame-ancestors 'self'"
 		header Cache-Control "no-cache"
 		try_files {path} /index.html
 		encode zstd gzip
 		file_server
 	}
 
-	# One JSON line per request on stdout, read with kubectl logs.
+	# One JSON line per request on stdout, read with kubectl logs, without the
+	# credentials named in log_credentials at the top.
 	log {
 		output stdout
+		format filter {
+			import log_credentials
+		}
 	}
 }

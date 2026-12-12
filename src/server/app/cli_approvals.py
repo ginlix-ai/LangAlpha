@@ -29,6 +29,7 @@ from src.server.app.errors import SECRET_BODY
 from src.server.database.user_vault_secrets import VaultRefusal
 from src.server.models.vault import SecretAnswer
 from src.server.services import cli_approvals, vault_writes
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -54,8 +55,17 @@ def _person(principal: Principal) -> str:
     return principal.user_id
 
 
-def _refuse_service(principal: Principal) -> None:
+def _refuse_service(principal: Principal, route: str) -> None:
     if principal.auth == "service":
+        refused(
+            logger,
+            "vault.service_token",
+            "service token refused on %s for user %s: only the signed-in user "
+            "answers a request that writes or deletes a vault secret",
+            route,
+            principal.user_id,
+            key=(principal.user_id, route),
+        )
         raise forbidden("Vault secrets are reached only by the signed-in user")
 
 
@@ -106,7 +116,7 @@ async def decide_approval(
         if principal.auth == "service":
             approval = await cli_approvals.get(user_id, str(approval_id))
             if approval is not None and approval.action in _VAULT_ACTIONS:
-                _refuse_service(principal)
+                _refuse_service(principal, f"{router.prefix}/{{approval_id}}/decision")
         return await cli_approvals.decide(user_id, str(approval_id), approve=body.approve)
 
 
@@ -119,7 +129,7 @@ async def answer_with_secret(
     secret saved under the name since the dialog said "add" is refused
     (``secret_taken``), so the user sees the replacement before it happens."""
     user_id = _person(principal)
-    _refuse_service(principal)
+    _refuse_service(principal, f"{router.prefix}/{{approval_id}}/secret")
     with _answering():
         approval = await cli_approvals.waiting(user_id, str(approval_id), with_value=True)
         name = approval.summary["target"]["name"]

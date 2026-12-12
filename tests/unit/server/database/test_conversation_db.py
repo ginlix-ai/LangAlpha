@@ -921,6 +921,23 @@ async def test_get_thread_by_share_token(mock_db_connection, mock_cursor):
 
 
 @pytest.mark.asyncio
+async def test_a_share_token_opens_nothing_in_a_deleted_workspace(
+    mock_db_connection, mock_cursor
+):
+    """Workspace delete is a tombstone, so the token lookup itself must skip
+    it: every public thread route (metadata, replay, files, member grants)
+    resolves through this one read."""
+    from src.server.database.conversation import get_thread_by_share_token
+
+    mock_cursor.fetchone.return_value = None
+
+    await get_thread_by_share_token("tok-abc")
+
+    sql = mock_cursor.execute.call_args[0][0]
+    assert "w.status <> 'deleted'" in sql
+
+
+@pytest.mark.asyncio
 async def test_get_thread_by_share_token_not_found(mock_db_connection, mock_cursor):
     """get_thread_by_share_token returns None when no match."""
     from src.server.database.conversation import get_thread_by_share_token

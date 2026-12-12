@@ -17,9 +17,23 @@ closed, and WebRTC, which no route sees either, is taken out of every frame
 and kept off UDP (``gated_context``, ``_LAUNCH_ARGS``).
 
 The browser runs a page an agent or a widget wrote, so it is held to less than
-the worker it shares a machine with: a capped JavaScript heap, first in line
-for Linux's OOM killer (``_oom_first``), and closed once no render has used it
-for a while (``use_browser``).
+the worker it shares a machine with: Chromium's own sandbox around every page
+(``LANGALPHA_RENDER_BROWSER_SANDBOX``), none of the worker's environment but
+what Chromium needs to run (``_browser_env``), one window per render and no
+downloads (``gated_context``), a capped JavaScript heap, first in line for
+Linux's OOM killer (``_oom_first``), and closed once no render has used it for
+a while (``use_browser``).
+
+The sandbox needs, on Linux, a user other than root that may create user
+namespaces: a container's default seccomp profile refuses that, and so does a
+host restricting them through AppArmor (Ubuntu 23.10 and later). With
+``LANGALPHA_RENDER_BROWSER_SANDBOX`` unset, a launch whose sandbox cannot start
+is retried once without it, with one warning in the log, and the process keeps
+launching without it. Set to ``1``, the sandbox is required: the launch fails
+with ``BrowserSandboxUnavailable``, and so does every render, until the host
+supports it; the fix is logged at ERROR once per process, and a caller tells
+its user only that the render browser is unavailable. Set to ``0``, the
+browser launches without it and says so in the log at each launch.
 """
 
 from __future__ import annotations
@@ -30,6 +44,7 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import sys
 import tempfile
 import time
@@ -42,13 +57,16 @@ from urllib.parse import parse_qsl, urljoin, urlparse
 
 import httpx
 
+from src.config.settings import RENDER_BROWSER_SANDBOX_ENV, render_browser_sandbox_mode
 from src.utils.egress_guard import EgressBlockedError, resolve_public_ips
 from src.utils.guarded_fetch import GuardedAsyncTransport
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "BrowserError",
+    "BrowserSandboxUnavailable",
     "BrowserUnavailable",
     "Budget",
     "RequestGate",
@@ -70,6 +88,15 @@ class BrowserError(Exception):
 
 class BrowserUnavailable(BrowserError):
     """Playwright or its Chromium binary is not installed."""
+
+
+class BrowserSandboxUnavailable(BrowserError):
+    """Chromium is installed but its sandbox cannot start on this host.
+
+    Nothing the user rendered is at fault and the fix is the operator's,
+    logged once per process (``_log_sandbox_failure``). The message is for
+    that log; each caller words what its own user is told.
+    """
 
 
 # --- The gate ----------------------------------------------------------------
@@ -415,6 +442,49 @@ async def _close_socket(ws_route) -> None:
     await ws_route.close()
 
 
+def _one_window(context) -> None:
+    """Close every page of ``context`` but its first, the one the render
+    opens. Playwright launches Chromium with its popup blocker off, so a
+    document could otherwise open windows in a loop, each a renderer process
+    of its own, for as long as the render lasts."""
+    first: list[Any] = []
+    # Held until done: the loop keeps only a weak reference to a task.
+    closing: set[asyncio.Task] = set()
+    popups = [0]
+
+    def close(page) -> None:
+        if not first:
+            first.append(page)
+            page.on("download", _download_refused)
+            return
+        popups[0] += 1
+        if popups[0] == 1:
+            refused(
+                logger,
+                "render.popup_closed",
+                "a rendered page opened another window, which was closed: "
+                "a render keeps one window",
+                key="popup",
+            )
+        task = asyncio.ensure_future(page.close())
+        closing.add(task)
+        task.add_done_callback(closing.discard)
+        settle_later(task)
+
+    context.on("page", close)
+
+
+def _download_refused(_download) -> None:
+    """Playwright still announces a download its context declines."""
+    refused(
+        logger,
+        "render.download_refused",
+        "a rendered page started a download, which was declined: "
+        "render contexts take no downloads",
+        key="download",
+    )
+
+
 @asynccontextmanager
 async def gated_context(
     browser, gate: RequestGate, *, own: OwnHandler | None = None, **context_options: Any
@@ -445,9 +515,14 @@ async def gated_context(
             except Exception:
                 pass
 
-    # A service worker's own requests pass no route, so none may register.
-    context = await browser.new_context(**{**context_options, "service_workers": "block"})
+    # A service worker's own requests pass no route, so none may register. A
+    # download would be written to the server's disk, from bytes a script can
+    # make without any request the gate sees.
+    context = await browser.new_context(
+        **{**context_options, "service_workers": "block", "accept_downloads": False}
+    )
     try:
+        _one_window(context)
         await context.add_init_script(_NO_WEBRTC_JS)
         await context.route("**/*", handle)
         await context.route_web_socket("**/*", _close_socket)
@@ -502,6 +577,122 @@ _LAUNCH_ARGS = (
 #: Closed after this long with no render holding it: a warm browser is a few
 #: hundred MB a worker keeps for renders that may not come.
 _IDLE_CLOSE_S = 300.0
+
+SANDBOX_SETTING = RENDER_BROWSER_SANDBOX_ENV
+
+#: What of the worker's environment Chromium starts with: what it needs to
+#: run, find fonts and write its caches, and nothing more, so no credential the
+#: worker holds in its environment is in the process that runs the page. No
+#: proxy settings either: the browser fetches nothing itself but the server's
+#: own serve route on loopback, the gate fetches the rest, and a proxy URL may
+#: carry a password.
+_BROWSER_ENV_NAMES = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "TZ",
+        "LANG",
+        "LANGUAGE",
+        "FONTCONFIG_FILE",
+        "FONTCONFIG_PATH",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_RUNTIME_DIR",
+    }
+)
+
+# What Chromium prints when its sandbox cannot start: running as root, no user
+# namespace to be had (seccomp or AppArmor refusing one), or a setuid helper
+# not set up (Playwright rewrites the log on some of these). Never a bare
+# "sandbox": the launch's own command line, in the same error, may hold
+# ``--no-sandbox``.
+_SANDBOX_FAILED_HINTS = (
+    "chromium sandboxing failed",
+    "no usable sandbox",
+    "crbug.com/638180",
+    "failed to move to new namespace",
+    "zygote_host_impl",
+    "setuid sandbox",
+    "suid sandbox",
+    "apparmor-userns",
+)
+_EXCERPT_CHARS = 300
+
+#: Process-local: only keeps the fix from being logged on every render.
+_sandbox_failure_logged = False
+#: Process-local: set when an unconfigured launch found the sandbox cannot
+#: start here, so later launches go straight to an unsandboxed browser.
+_sandbox_fallback = False
+#: Process-local: the withheld environment is listed once.
+_env_withheld_logged = False
+
+
+def _is_sandbox_failure(text: str) -> bool:
+    """True if a launch error's text is Chromium's sandbox failing to start."""
+    lowered = text.lower()
+    return any(hint in lowered for hint in _SANDBOX_FAILED_HINTS)
+
+
+def _log_sandbox_failure(text: str) -> None:
+    """The operator's fix at ERROR, the first time this process meets it."""
+    global _sandbox_failure_logged
+    # Every telling line: Playwright's rewrite comes first, Chromium's cause after.
+    telling = [line.strip() for line in text.splitlines() if _is_sandbox_failure(line)]
+    excerpt = (" | ".join(telling) or text.strip())[:_EXCERPT_CHARS]
+    if _sandbox_failure_logged:
+        refused(
+            logger,
+            "render.sandbox_required",
+            "render refused: Chromium's sandbox still cannot start on this host "
+            "(%s=1); the first ERROR line of this guard says how to fix it",
+            SANDBOX_SETTING,
+            key="launch",
+        )
+        return
+    _sandbox_failure_logged = True
+    refused(
+        logger,
+        "render.sandbox_required",
+        "render browser unavailable: Chromium's sandbox cannot start on this host, "
+        "so widget checks and PDF export fail until one of these is done. "
+        "(1) Let the browser create unprivileged user namespaces: where AppArmor "
+        "restricts them (Ubuntu 23.10 and later), load an AppArmor profile granting "
+        "userns to the Chromium binary, or set the sysctl "
+        "kernel.apparmor_restrict_unprivileged_userns=0; in a container, run as a "
+        "user other than root under a seccomp profile that allows them. "
+        "(2) Set %s=0 to launch Chromium without its sandbox, accepting that page "
+        "content then runs unsandboxed in the server's container, as its user. "
+        "Chromium said: %s",
+        SANDBOX_SETTING,
+        excerpt,
+        level=logging.ERROR,
+    )
+
+
+def _browser_env() -> dict[str, str]:
+    global _env_withheld_logged
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if name in _BROWSER_ENV_NAMES or name.startswith("LC_")
+    }
+    withheld = sorted(name for name in os.environ if name not in env)
+    if withheld and not _env_withheld_logged:
+        _env_withheld_logged = True
+        refused(
+            logger,
+            "render.env_withheld",
+            "render browser starts without %d of the server's environment "
+            "variables (only PATH, HOME, TMPDIR, TZ, locale, fontconfig and XDG "
+            "ones pass): %s",
+            len(withheld),
+            ", ".join(withheld)[:2000],
+        )
+    env.setdefault("PATH", os.defpath)
+    env.setdefault("HOME", tempfile.gettempdir())
+    return env
 
 _browser = None
 _playwright = None
@@ -702,8 +893,108 @@ async def _oom_first() -> str | None:
         logger.warning("render browser launches without its OOM score", exc_info=True)
         _oom_wrapper = False
         return None
+    # A temp folder mounted noexec (a container runtime's tmpfs default) would
+    # fail every launch through the wrapper with a bare EACCES.
+    if not os.access(wrapper, os.X_OK):
+        shutil.rmtree(wrapper.parent, ignore_errors=True)
+        refused(
+            logger,
+            "render.oom_score",
+            "render browser launches without its OOM score: its launcher cannot "
+            "be executed from %s (a noexec mount); mount it with exec, or set "
+            "TMPDIR to a directory that allows it, to keep the score",
+            wrapper.parent.parent,
+        )
+        _oom_wrapper = False
+        return None
     _oom_wrapper = str(wrapper)
     return _oom_wrapper
+
+
+async def _launch_options(sandboxed: bool, announce: bool = True) -> dict[str, Any]:
+    """Keyword arguments for ``chromium.launch``, said in the log if unsandboxed."""
+    options: dict[str, Any] = {
+        "headless": True,
+        "args": list(_LAUNCH_ARGS),
+        "chromium_sandbox": sandboxed,
+        "env": _browser_env(),
+    }
+    if not sandboxed and announce:
+        refused(
+            logger,
+            "render.sandbox_off",
+            "render browser launching WITHOUT Chromium's sandbox (%s=0): "
+            "a page that exploits the renderer runs as this server's user",
+            SANDBOX_SETTING,
+        )
+    if wrapper := await _oom_first():
+        options["executable_path"] = wrapper
+        # The zygote lowers each renderer it starts to 300 and the GPU
+        # process to 200 (never below the floor the container runtime
+        # set), still above the worker. Chromium's sandbox needs the
+        # zygote, so only an unsandboxed browser goes without it, and
+        # every process keeps the 1000 it inherits.
+        if not sandboxed:
+            options["args"].append("--no-zygote")
+    return options
+
+
+def _launch_failure(exc: Exception, sandboxed: bool) -> BrowserError:
+    """The error a failed launch becomes; a sandbox failure is logged once."""
+    if _EXECUTABLE_MISSING_HINT in str(exc).lower():
+        return BrowserUnavailable(
+            "Chromium is not installed (run: playwright install chromium)"
+        )
+    # Only a sandboxed launch: without one, its remedies cannot apply.
+    if sandboxed and _is_sandbox_failure(str(exc)):
+        _log_sandbox_failure(str(exc))
+        return BrowserSandboxUnavailable("Chromium's sandbox cannot start on this host")
+    return BrowserError(f"Failed to launch Chromium: {exc}")
+
+
+async def _start_chromium(playwright_error: type, async_playwright: Any, mode: str):
+    """A started driver and its browser, per the sandbox ``mode``.
+
+    ``auto`` launches sandboxed and, if the sandbox cannot start, once more
+    without it, warning once; the outcome is kept for the process.
+    """
+    global _sandbox_fallback
+    while True:
+        sandboxed = mode == "required" or (mode == "auto" and not _sandbox_fallback)
+        pw = None
+        try:
+            pw = await async_playwright().start()
+            options = await _launch_options(sandboxed, announce=mode == "off")
+            return pw, await pw.chromium.launch(**options)
+        except BaseException as exc:
+            # Any failure, cancellation too, would leave the driver running
+            # with nothing holding it.
+            if pw is not None:
+                await _stop_driver(pw)
+            if not isinstance(exc, playwright_error):
+                raise
+            text = str(exc)
+            if (
+                mode == "auto"
+                and sandboxed
+                and _EXECUTABLE_MISSING_HINT not in text.lower()
+                and _is_sandbox_failure(text)
+            ):
+                _sandbox_fallback = True
+                refused(
+                    logger,
+                    "render.sandbox_fallback",
+                    "render browser: Chromium's sandbox could not start here, so "
+                    "renders run without it. This usually means the host restricts "
+                    "unprivileged user namespaces (AppArmor on Ubuntu 23.10 and "
+                    "later, a container's default seccomp profile) or the server "
+                    "runs as root. Set %s=1 to make the sandbox required. "
+                    "Chromium said: %s",
+                    SANDBOX_SETTING,
+                    text.strip()[:_EXCERPT_CHARS],
+                )
+                continue
+            raise _launch_failure(exc, sandboxed) from exc
 
 
 async def get_browser():
@@ -712,7 +1003,9 @@ async def get_browser():
     A cached browser that has crashed or disconnected is discarded and
     relaunched so a dead handle can't wedge every render until restart.
     Raises ``BrowserUnavailable`` if Playwright or the Chromium binary is
-    missing: both are optional, needed only to render. A render holds it
+    missing: both are optional, needed only to render; and
+    ``BrowserSandboxUnavailable`` when Chromium's sandbox cannot start on this
+    host. A render holds it
     through ``use_browser``, which keeps the idle close away.
     """
     global _browser, _playwright, _idle_since
@@ -729,30 +1022,9 @@ async def get_browser():
             from playwright.async_api import async_playwright
         except ImportError as exc:
             raise BrowserUnavailable("playwright is not installed") from exc
-        pw = None
-        try:
-            pw = await async_playwright().start()
-            options: dict[str, Any] = {"headless": True, "args": list(_LAUNCH_ARGS)}
-            if wrapper := await _oom_first():
-                options["executable_path"] = wrapper
-                # The zygote sets each renderer it forks to 300 and the GPU
-                # process to 200, which needs no privilege; launched without
-                # it, every process keeps the 1000 it inherits. Playwright
-                # already runs Chromium without its sandbox, which this needs.
-                options["args"].append("--no-zygote")
-            browser = await pw.chromium.launch(**options)
-        except BaseException as exc:
-            # Any failure, cancellation too, would leave the driver running
-            # with nothing holding it.
-            if pw is not None:
-                await _stop_driver(pw)
-            if not isinstance(exc, PlaywrightError):
-                raise
-            if _EXECUTABLE_MISSING_HINT in str(exc).lower():
-                raise BrowserUnavailable(
-                    "Chromium is not installed (run: playwright install chromium)"
-                ) from exc
-            raise BrowserError(f"Failed to launch Chromium: {exc}") from exc
+        pw, browser = await _start_chromium(
+            PlaywrightError, async_playwright, render_browser_sandbox_mode()
+        )
         _playwright = pw
         _browser = browser
         _idle_since = time.monotonic()

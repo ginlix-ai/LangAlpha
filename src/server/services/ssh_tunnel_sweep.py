@@ -36,6 +36,7 @@ from src.server.services.ssh_tunnels import (
     tunnels_enabled,
 )
 from src.utils.concurrency import cancel_and_join
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +171,15 @@ async def take_tunnel_off(
             return TakeOff.GONE
         logger.info("Tunnel %s not taken off its machine: %r", tunnel_id, e)
         if isinstance(e, SSHConnectError) and e.code in _REFUSED_CODES:
+            refused(
+                logger,
+                "ssh.tunnel_login_refused",
+                "Tunnel %s was not taken off its machine: the machine refused "
+                "the server's login (%s)",
+                tunnel_id,
+                e.code,
+                key=tunnel_id,
+            )
             return TakeOff.REFUSED
         return TakeOff.AWAY
     if not await db.delete_unused_tunnel(tunnel_id, paired_at=paired_at):

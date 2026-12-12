@@ -23,6 +23,7 @@ from harness.core.paths import SANDBOX_ROOTS, SandboxLayout, strip_previous_dir_
 from harness.core.sandbox.file_version import FileStamp, line_size, version_line
 from harness.core.sandbox.runtime import SandboxRuntime, SandboxTransientError
 from src.utils.error_text import single_line
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -540,13 +541,27 @@ async def _contained_read(
         ) from e
 
     exit_code = getattr(result, "exit_code", None)
-    if exit_code in (READ_MISSING, READ_CONTAINMENT):
+    if exit_code == READ_CONTAINMENT:
+        refused(
+            logger,
+            "files.containment",
+            "read of %r refused: it resolves outside the folders served for %s "
+            "(a symlink out of the workspace, or a denied folder)",
+            absolute_path,
+            work_dir,
+            key=work_dir,
+        )
+        return None
+    if exit_code == READ_MISSING:
         return None
     if getattr(result, "stdout_truncated", False) is True:
         # The file grew past the size check, and a cut prefix can still decode.
-        logger.warning(
+        refused(
+            logger,
+            "files.read_cap",
             "read of %r passed the read cap: the file grew after its size check",
             absolute_path,
+            key=work_dir,
         )
         raise SandboxTransientError("Contained file read passed the read cap")
     stopped = READ_TOO_LARGE if byte_range is None else READ_UNSATISFIABLE
@@ -566,10 +581,19 @@ async def _contained_read(
         canonical = base64.b64decode(encoded_path, validate=True).decode("utf-8")
     except (binascii.Error, UnicodeDecodeError, ValueError):
         return None
-    if not any(is_within(root, canonical) for root in roots):
-        return None
     validate = getattr(sandbox, "validate_path", None)
-    if callable(validate) and not validate(canonical):
+    if not any(is_within(root, canonical) for root in roots) or (
+        callable(validate) and not validate(canonical)
+    ):
+        refused(
+            logger,
+            "files.containment",
+            "read of %r refused: it landed on %r, outside the folders served for %s",
+            absolute_path,
+            canonical,
+            work_dir,
+            key=work_dir,
+        )
         return None
     return exit_code, canonical, rest
 
@@ -869,10 +893,13 @@ async def contained_sandbox_paths(
         if canonical is None:
             continue
         if callable(validate) and not validate(canonical):
-            logger.warning(
+            refused(
+                logger,
+                "files.containment",
                 "Path containment denied %r: canonical path %r is not allowed",
                 absolute_paths[index],
                 canonical,
+                key=work_dir,
             )
             continue
         resolved[index] = canonical
@@ -894,10 +921,13 @@ async def contained_sandbox_path(
         return None
     validate = getattr(sandbox, "validate_path", None)
     if callable(validate) and not validate(canonical):
-        logger.warning(
+        refused(
+            logger,
+            "files.containment",
             "Path containment denied %r: canonical path %r is not allowed",
             absolute_path,
             canonical,
+            key=work_dir,
         )
         return None
     return canonical

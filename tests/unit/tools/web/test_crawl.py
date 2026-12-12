@@ -194,6 +194,120 @@ class TestFirecrawlCrawlAdapter:
         assert status.state is CrawlState.COMPLETED
         assert calls["n"] == firecrawl._MAX_STATUS_PAGES + 1
 
+    @staticmethod
+    def _item(url):
+        return {"markdown": "useful content that is long enough", "metadata": {"url": url}}
+
+    @pytest.mark.parametrize(
+        ("base", "cursor"),
+        [
+            pytest.param(
+                "https://fc.example",
+                "https://fc.example/v2/crawl/job-123?skip=1",
+                id="same-host",
+            ),
+            pytest.param(
+                "https://fc.example",
+                "http://firecrawl-api.internal:3002/v2/crawl/job-123?skip=1",
+                id="proxied-internal-host",
+            ),
+            pytest.param(
+                "https://gw.example/firecrawl/",
+                "http://firecrawl-api.internal:3002/v2/crawl/job-123?skip=1",
+                id="proxy-strips-prefix",
+            ),
+            pytest.param(
+                "https://gw.example/firecrawl",
+                "https://gw.example/firecrawl/v2/crawl/job-123?skip=1",
+                id="prefix-kept",
+            ),
+        ],
+    )
+    async def test_a_cursor_is_followed_on_the_configured_origin(self, monkeypatch, base, cursor):
+        """Only the cursor's query is used: the request goes to the configured
+        base URL whatever host the cursor names, as one behind a proxy does."""
+        firecrawl, adapter = self._adapter(monkeypatch)
+        monkeypatch.setenv("FIRECRAWL_BASE_URL", base)
+        own = base.rstrip("/") + "/v2/crawl/job-123"
+        replies = {
+            own: {"status": "completed", "data": [self._item(PAGE_A)], "next": cursor},
+            f"{own}?skip=1": {"data": [self._item(PAGE_B)], "next": None},
+        }
+        asked: list[str] = []
+
+        async def fake_request_json(method, url, **kwargs):
+            asked.append(url)
+            return replies[url]
+
+        monkeypatch.setattr(firecrawl, "request_json", fake_request_json)
+        status = await adapter.crawl_status("job-123")
+        assert asked == [own, f"{own}?skip=1"]
+        assert all(httpx.URL(u).host == httpx.URL(base).host for u in asked)
+        assert [p.url for p in status.pages] == [PAGE_A, PAGE_B]
+        assert status.state is CrawlState.COMPLETED
+
+    @pytest.mark.parametrize(
+        "cursor",
+        [
+            "https://fc.example/v2/crawl/job-999?skip=1",  # another crawl
+            "https://fc.example/latest/meta-data/",
+            "https://fc.example/v2/crawl/job-999/%2e%2e/job-123/x?skip=1",
+            "https://fc.example/v2/crawl/job-123%2F..%2Fjob-999?skip=1",
+            "https://fc.example/v2/crawl/job-123/extra?skip=1",
+            "https://fc.example//v2/crawl/job-123?skip=1",
+            "not a url",
+            {"url": "https://fc.example/v2/crawl/job-123?skip=1"},
+        ],
+    )
+    async def test_an_unusable_cursor_ends_paging_and_keeps_the_pages(
+        self, monkeypatch, caplog, cursor
+    ):
+        """A `next` that is not this crawl's status path is never requested;
+        paging stops with what was collected, and a finished job reads as
+        running so the next poll fetches the rest by `skip`."""
+        firecrawl, adapter = self._adapter(monkeypatch)
+        monkeypatch.setenv("FIRECRAWL_BASE_URL", "https://fc.example")
+        monkeypatch.setattr("src.utils.refusals._seen", {})
+        asked: list[str] = []
+
+        async def fake_request_json(method, url, **kwargs):
+            asked.append(url)
+            return {"status": "completed", "data": [self._item(PAGE_A)], "next": cursor}
+
+        monkeypatch.setattr(firecrawl, "request_json", fake_request_json)
+        with caplog.at_level("WARNING", logger=firecrawl.__name__):
+            status = await adapter.crawl_status("job-123")
+        assert asked == ["https://fc.example/v2/crawl/job-123"]
+        assert [p.url for p in status.pages] == [PAGE_A]
+        assert status.state is CrawlState.RUNNING and status.error is None
+        assert "pagination stopped" in caplog.text and "test-key" not in caplog.text
+        assert any(r.getMessage().startswith("[guard:firecrawl.cursor]") for r in caplog.records)
+        assert "skip=1" not in caplog.text
+
+    async def test_an_unusable_cursor_with_nothing_collected_keeps_the_state(self, monkeypatch):
+        firecrawl, adapter = self._adapter(monkeypatch)
+
+        async def fake_request_json(method, url, **kwargs):
+            return {"status": "completed", "data": [], "next": "https://fc.example/elsewhere"}
+
+        monkeypatch.setattr(firecrawl, "request_json", fake_request_json)
+        status = await adapter.crawl_status("job-123")
+        assert status.state is CrawlState.COMPLETED and status.pages == []
+
+    async def test_the_logged_cursor_is_capped(self, monkeypatch, caplog):
+        firecrawl, adapter = self._adapter(monkeypatch)
+        monkeypatch.setattr("src.utils.refusals._seen", {})
+        cursor = "https://fc.example/" + "x" * 5000
+
+        async def fake_request_json(method, url, **kwargs):
+            return {"status": "scraping", "data": [], "next": cursor}
+
+        monkeypatch.setattr(firecrawl, "request_json", fake_request_json)
+        with caplog.at_level("WARNING", logger=firecrawl.__name__):
+            await adapter.crawl_status("job-123")
+        (record,) = caplog.records
+        assert len(record.getMessage()) < 400
+
     async def test_page_status_code_mapping(self, monkeypatch):
         firecrawl, adapter = self._adapter(monkeypatch)
 

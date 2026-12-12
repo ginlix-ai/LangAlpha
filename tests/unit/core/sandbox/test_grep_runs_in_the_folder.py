@@ -3,6 +3,7 @@ which is where it matches a ``glob`` filter from, whatever path it searches,
 except in the computer root's ``.agents``, whose files it matches from the
 root."""
 
+import logging
 import os
 import shutil
 import subprocess
@@ -312,6 +313,31 @@ async def test_output_past_the_read_cap_keeps_only_whole_entries(tmp_path, outpu
         assert all(count == 1 for _, count in found.entries)
     else:
         assert all(Path(path).is_file() for path in found.entries)
+
+
+@pytest.mark.skipif(shutil.which("rg") is None, reason="needs ripgrep")
+@pytest.mark.asyncio
+async def test_output_cut_at_the_read_cap_says_so_in_the_log(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    folder = tmp_path / "root" / "Home"
+    _hay(folder, 400)
+
+    with caplog.at_level(logging.WARNING):
+        await files.agrep_content(
+            _sandbox(_LocalRuntime(folder.parent, cap=30_000), folder),
+            "needle",
+            str(folder),
+            "content",
+        )
+
+    lines = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("[guard:sandbox.search_cap]")
+    ]
+    assert len(lines) == 1
+    assert "grep output under" in lines[0] and str(folder) in lines[0]
+    assert "needle" not in lines[0]
 
 
 @pytest.mark.skipif(shutil.which("rg") is None, reason="needs ripgrep")

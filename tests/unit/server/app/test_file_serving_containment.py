@@ -1695,3 +1695,53 @@ async def test_a_members_grant_judges_the_thread_folders_on_the_path_it_reads(
     paths.refuse.assert_awaited_once_with(
         asked, ".agents/threads/abcdef12/notes.md", detail="Not found"
     )
+
+
+# --- raw bytes on the app's origin never run ---------------------------------
+
+_INERT_CSP = "sandbox; default-src 'none'"
+
+
+def _assert_inert(response) -> None:
+    assert response.headers["content-security-policy"] == _INERT_CSP
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.usefixtures("settled")
+@pytest.mark.asyncio
+async def test_a_downloaded_page_is_served_inert_and_unsniffed(tree) -> None:
+    page = await _ranged_download(tree, None, path="work/report.html")
+    assert page.status_code == 200
+    assert page.headers["content-type"].startswith("text/html")
+    _assert_inert(page)
+    again = await _ranged_download(
+        tree, None, path="work/report.html", if_none_match=page.headers["etag"]
+    )
+    assert again.status_code == 304
+    _assert_inert(again)
+
+
+@pytest.mark.usefixtures("settled")
+@pytest.mark.asyncio
+async def test_a_ranged_download_is_served_inert_and_unsniffed(tree) -> None:
+    response = await _ranged_download(tree, "bytes=2-5")
+    assert response.status_code == 206
+    _assert_inert(response)
+
+
+@pytest.mark.asyncio
+async def test_a_shared_download_is_served_inert_and_unsniffed(tree) -> None:
+    with (
+        patch(_SHARE_THREAD, AsyncMock(return_value=_shared_thread())),
+        patch(_SHARE_DBWS, AsyncMock(return_value=_workspace())),
+        patch(_SHARE_WD, return_value=tree.root),
+        patch(_SHARE_VAULT, AsyncMock(return_value=[])),
+        patch(_SHARE_WSMGR) as mgr,
+        patch(_RECHECK, AsyncMock(return_value=_workspace())),
+        patch(_SHARE_FP) as fp,
+    ):
+        _warm(mgr, tree.sandbox)
+        fp.get_file_content = AsyncMock(return_value=None)
+        response = await download_shared_file("tok", path="work/report.html")
+    assert response.headers["content-disposition"].startswith("attachment")
+    _assert_inert(response)

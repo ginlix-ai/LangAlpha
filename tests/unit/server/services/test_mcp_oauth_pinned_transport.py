@@ -206,3 +206,158 @@ async def test_hops_to_two_hosts_on_one_address_get_their_own_connections():
 
     assert len(peers) == 2
     assert peers[0] != peers[1]
+
+
+# --- pinned_request: an OAuth hop's answer ---------------------------------------
+
+
+def _hop_client(monkeypatch, respond) -> httpx2.AsyncClient:
+    from src.server.services.mcp_oauth import http
+
+    async def _pin(url, **kwargs):
+        return TARGET
+
+    monkeypatch.setattr(http, "pin_public_url", _pin)
+    return httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("layers", [1, 2])
+async def test_a_compressed_hop_answer_is_refused_before_decoding(
+    monkeypatch, layers, caplog
+):
+    """A decoder expands each chunk whole before the byte cap sees it, so a
+    compressed answer is refused unread: no decoder ever runs on it."""
+    import gzip
+
+    from httpx2._decoders import GZipDecoder
+
+    from src.server.services.mcp_oauth.http import pinned_request
+
+    body = b'{"issuer": "' + b"x" * (4 * 1024 * 1024) + b'"}'
+    for _ in range(layers):
+        body = gzip.compress(body)
+    decoded: list[int] = []
+    real = GZipDecoder.decode
+
+    def watched(self, data):
+        out = real(self, data)
+        decoded.append(len(out))
+        return out
+
+    monkeypatch.setattr(GZipDecoder, "decode", watched)
+    client = _hop_client(
+        monkeypatch,
+        lambda request: httpx2.Response(
+            200,
+            headers={"content-encoding": ", ".join(["gzip"] * layers)},
+            stream=httpx2.ByteStream(body),
+        ),
+    )
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    with (
+        caplog.at_level("WARNING", logger="src.server.services.mcp_oauth.http"),
+        pytest.raises(OAuthHopBlocked, match="content-encoding"),
+    ):
+        await pinned_request(
+            client,
+            "GET",
+            "https://auth.example.test/.well-known/oauth-authorization-server",
+        )
+
+    assert decoded == []
+    [line] = [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith("[guard:mcp_oauth.reply_coding]")
+    ]
+    assert "auth.example.test" in line and "/.well-known" not in line
+
+
+@pytest.mark.asyncio
+async def test_an_uncompressed_hop_answer_under_the_cap_is_read(monkeypatch):
+    from src.server.services.mcp_oauth.http import pinned_request
+
+    seen: list[httpx2.Request] = []
+
+    def respond(request):
+        seen.append(request)
+        return httpx2.Response(200, json={"issuer": "https://auth.example.test"})
+
+    client = _hop_client(monkeypatch, respond)
+
+    response = await pinned_request(
+        client,
+        "GET",
+        "https://auth.example.test/.well-known/oauth-authorization-server",
+        headers={"accept-encoding": "gzip"},
+    )
+
+    assert response.json() == {"issuer": "https://auth.example.test"}
+    assert seen[0].headers.get_list("accept-encoding") == ["identity"]
+
+
+def _gzip_answer(status: int):
+    import gzip
+
+    def respond(request):
+        return httpx2.Response(
+            status,
+            headers={"content-encoding": "gzip", "content-type": "application/json"},
+            stream=httpx2.ByteStream(gzip.compress(b'{"error": "temporarily_unavailable"}')),
+        )
+
+    return respond
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 503])
+async def test_a_compressed_error_answer_keeps_its_status_and_is_left_unread(
+    monkeypatch, status, caplog
+):
+    from httpx2._decoders import GZipDecoder
+
+    from src.server.services.mcp_oauth.http import pinned_request
+
+    decoded: list[bytes] = []
+    real = GZipDecoder.decode
+    monkeypatch.setattr(
+        GZipDecoder, "decode", lambda self, data: decoded.append(data) or real(self, data)
+    )
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    client = _hop_client(monkeypatch, _gzip_answer(status))
+
+    with caplog.at_level("WARNING", logger="src.server.services.mcp_oauth.http"):
+        response = await pinned_request(client, "POST", "https://auth.example.test/token")
+
+    assert (response.status_code, response.content) == (status, b"")
+    assert decoded == []
+    [line] = [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith("[guard:mcp_oauth.reply_coding]")
+    ]
+    assert "left unread" in line
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status, kind", [(503, "RETRYABLE"), (400, "REJECTED"), (502, "AMBIGUOUS"), (200, "BLOCKED")]
+)
+async def test_a_token_answer_in_gzip_is_classified_by_its_status(monkeypatch, status, kind):
+    """An error status says what the token endpoint did without its body; a
+    200 whose body cannot be read is refused, since it may have spent the grant."""
+    from src.server.services.mcp_oauth import tokens
+
+    client = _hop_client(monkeypatch, _gzip_answer(status))
+    monkeypatch.setattr(tokens, "oauth_http_client", lambda: client)
+
+    with pytest.raises(tokens.TokenExchangeError) as exc:
+        await tokens.exchange_token(
+            "https://auth.example.test/token",
+            {"grant_type": "refresh_token", "refresh_token": "rt"},
+            client_info=tokens.OAuthClientInformationFull(
+                client_id="c", redirect_uris=["https://app.example/cb"]
+            ),
+        )
+
+    assert exc.value.kind is tokens.TokenFailure[kind]

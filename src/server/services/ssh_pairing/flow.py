@@ -57,6 +57,7 @@ from src.server.services.ssh_tunnels import (
     gateway_public_address,
     tunnels_enabled,
 )
+from src.utils import refusals
 
 logger = logging.getLogger(__name__)
 
@@ -226,6 +227,20 @@ async def report(
         missed, settings.login_from, asked_before=on_older
     ):
         logger.info("SSH pairing %s: asking for the older key line", token[:6])
+        refusals.refused(
+            logger,
+            "ssh.key_install_fallback",
+            "SSH pairing for user %s: the SSH server of %s@%s (%s) turned away "
+            "the restricted key line; the pairing script is asked to put the "
+            "older form, with only agent and X11 forwarding off, in its place",
+            pairing.user_id,
+            machine.username,
+            machine.hostname,
+            ", ".join(
+                sorted({repr(v[:80]) for m in missed if (v := m.failure.server_version)})
+            ),
+            key=pairing.user_id,
+        )
         return 202, f"{KEY_CUE}\n{_named(_OLDER_LINE)}"
     if on_older:
         missed = dial.on_the_older_line(missed)

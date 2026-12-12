@@ -676,15 +676,19 @@ class _Login(asyncssh.SSHServer):
         self._forward: _Forward | None = None
         self._superseding = False
         self._forward_due: asyncio.TimerHandle | None = None
+        self._peer: tuple | None = None
 
     def connection_made(self, conn: asyncssh.SSHServerConnection) -> None:
         self._conn = conn
+        self._peer = conn.get_extra_info("peername")
         if not self._gateway.connection_made(conn, checked=not self._takes_machines):
             # Before asyncssh sends its banner, which it then skips.
             conn.abort()
 
     def connection_lost(self, exc: Exception | None) -> None:
         self._closed = True
+        if exc is not None and self._username is None and self._conn is not None:
+            algorithms.log_unshared(self._conn, self._peer)
         if self._forward_due is not None:
             self._forward_due.cancel()
             self._forward_due = None

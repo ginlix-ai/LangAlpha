@@ -24,15 +24,14 @@ import ipaddress
 import socket
 import struct
 import time
-from collections.abc import Coroutine
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Union
-from urllib.parse import urlsplit
+from typing import Union
 
-from . import daemon, host
+from . import daemon, host, proxy_wire
 from .host import Host
 from .protocol import DOCKER_HOSTS, METADATA_HOSTS
+from .proxy_wire import Request, closing, parse_head  # noqa: F401  # its tests read the wire here
 
 IPAddress = Union[ipaddress.IPv4Address, ipaddress.IPv6Address]
 
@@ -40,8 +39,6 @@ _LOG = "proxy.log"
 # Chrome opens sockets ahead of use and may leave one quiet for a while.
 _IDLE_S = 60.0
 _RESOLVE_TIMEOUT_S = 10.0
-_DIAL_TIMEOUT_S = 10.0
-_HEAD_LIMIT = 256 * 1024
 _PLACES_TTL_S = 30.0
 # What a start waits for the proxy to listen before letting the command go on.
 _UP_S = 3.0
@@ -64,7 +61,6 @@ _ANYWHERE = (
     *_metadata_addresses(),
 )
 _THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
-_HOP_BY_HOP = frozenset({b"connection", b"keep-alive", b"proxy-connection", b"proxy-authorization"})
 
 _FIB_TRIE = Path("/proc/net/fib_trie")
 _IF_INET6 = Path("/proc/net/if_inet6")
@@ -178,80 +174,6 @@ def read_places() -> Places:
     return Places(frozenset(_own_addresses()), hosts, h.service_ports)
 
 
-@dataclass(frozen=True)
-class Request:
-    """Where a request asks to go, and for plain HTTP the head to send there."""
-
-    host: str
-    port: int
-    head: bytes | None = None
-
-
-def parse_head(head: bytes) -> Request | bytes:
-    """The request a proxy head asks for, or the status to refuse it with.
-
-    ``CONNECT host:port`` opens a tunnel (HTTPS and every WebSocket); anything
-    else must name an ``http://`` URL, which is sent on in origin form asking
-    the server to close after its answer, so no second request rides a
-    connection made for another host.
-    """
-    lines = daemon.split_head(head)
-    if lines is None:
-        return b"400 Bad Request"
-    parts = lines[0].split(b" ")
-    if len(parts) != 3 or not parts[2].startswith(b"HTTP/1."):
-        return b"400 Bad Request"
-    method, target, version = parts
-    try:
-        text = target.decode("ascii")
-    except UnicodeDecodeError:
-        return b"400 Bad Request"
-    if method == b"CONNECT":
-        host, _, port = text.rpartition(":")
-        if host.startswith("[") and host.endswith("]"):
-            host = host[1:-1]
-        if not host or not port.isdigit() or not 0 < int(port) < 65536:
-            return b"400 Bad Request"
-        return Request(host, int(port))
-    try:
-        url = urlsplit(text)
-        port = url.port or 80
-    except ValueError:
-        return b"400 Bad Request"
-    if url.scheme.lower() != "http" or not url.hostname or url.username is not None:
-        return b"400 Bad Request"
-    kept = []
-    upgrade = False
-    for line in lines[1:]:
-        name, colon, _ = line.partition(b":")
-        if not colon or line[:1] in (b" ", b"\t"):
-            return b"400 Bad Request"
-        name = name.strip().lower()
-        upgrade = upgrade or name == b"upgrade"
-        if name not in _HOP_BY_HOP:
-            kept.append(line)
-    origin_form = (url.path or "/") + (f"?{url.query}" if url.query else "")
-    connection = b"Connection: Upgrade" if upgrade else b"Connection: close"
-    sent = [method + b" " + origin_form.encode() + b" " + version, *kept, connection]
-    return Request(url.hostname, port, b"\r\n".join(sent) + b"\r\n\r\n")
-
-
-def closing(head: bytes) -> bytes:
-    """A response head that tells the browser not to reuse this connection."""
-    lines = head[: -len(b"\r\n\r\n")].split(b"\r\n")
-    kept = [lines[0]] + [
-        line for line in lines[1:] if line.partition(b":")[0].strip().lower() not in _HOP_BY_HOP
-    ]
-    return b"\r\n".join([*kept, b"Connection: close"]) + b"\r\n\r\n"
-
-
-def _status(head: bytes) -> int:
-    try:
-        return int(head.split(b" ", 2)[1])
-    except (IndexError, ValueError):
-        return 0
-
-
 class Proxy:
     def __init__(self, places: Places) -> None:
         self.places = places
@@ -286,84 +208,18 @@ class Proxy:
         return found or b"502 Bad Gateway"
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        try:
-            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), _IDLE_S)
-        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, OSError):
-            writer.close()
-            return
-        request = parse_head(head)
-        if isinstance(request, bytes):
-            await daemon.answer(writer, request)
-            return
+        await proxy_wire.forward(reader, writer, self.connect, idle_s=_IDLE_S)
+
+    async def connect(self, host: str, port: int) -> proxy_wire.Streams | bytes:
+        """A connection to *host* at an address checked here, or the status to refuse with."""
         await self.refresh()
-        addresses = await self.addresses(request.host, request.port)
+        addresses = await self.addresses(host, port)
         if isinstance(addresses, bytes):
-            await daemon.answer(writer, addresses)
-            return
-        upstream = await _dial(addresses, request.port)
-        if upstream is None:
-            await daemon.answer(writer, b"502 Bad Gateway")
-            return
-        up_reader, up_writer = upstream
-        sending = daemon.pipe(reader, up_writer, half_close=True)
-        if request.head is None:
-            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-            answering = daemon.pipe(up_reader, writer, half_close=True)
-        else:
-            up_writer.write(request.head)
-            answering = _answer_from(up_reader, writer)
+            return addresses
         try:
-            await _both_ways(sending, answering)
-        finally:
-            for w in (writer, up_writer):
-                w.close()
-
-
-async def _both_ways(sending: Coroutine[Any, Any, None], answering: Coroutine[Any, Any, None]) -> None:
-    """Carry both directions until both end, the second given ``_IDLE_S`` once
-    the first has: a request the browser gave up on, to a server that never
-    answers, would otherwise hold both sockets as long as the proxy runs. A
-    long poll is unbounded while the browser still holds its side open."""
-    tasks = {asyncio.ensure_future(sending), asyncio.ensure_future(answering)}
-    try:
-        _done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        if pending:
-            await asyncio.wait(pending, timeout=_IDLE_S)
-    finally:
-        for task in tasks:
-            task.cancel()
-
-
-async def _dial(addresses: list[str], port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter] | None:
-    for address in addresses:
-        try:
-            return await asyncio.wait_for(
-                asyncio.open_connection(address, port, limit=_HEAD_LIMIT), _DIAL_TIMEOUT_S
-            )
+            return await proxy_wire.dial(addresses, port)
         except (OSError, asyncio.TimeoutError):
-            continue
-    return None
-
-
-async def _answer_from(up_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-    """The server's answer, its final head marked to close the connection."""
-    try:
-        while True:
-            head = await up_reader.readuntil(b"\r\n\r\n")
-            status = _status(head)
-            if 100 <= status < 200 and status != 101:
-                writer.write(head)
-                continue
-            writer.write(head if status == 101 else closing(head))
-            break
-    except asyncio.IncompleteReadError as e:
-        writer.write(e.partial)
-        writer.close()
-        return
-    except (asyncio.LimitOverrunError, OSError):
-        writer.close()
-        return
-    await daemon.pipe(up_reader, writer, half_close=True)
+            return b"502 Bad Gateway"
 
 
 def ensure() -> bool:
@@ -383,7 +239,7 @@ def serve() -> int:
         async def tick(up: bool) -> None:
             await proxy.refresh()
 
-        await daemon.serve_while_stream(listener, proxy.handle, _HEAD_LIMIT, tick)
+        await daemon.serve_while_stream(listener, proxy.handle, proxy_wire.HEAD_LIMIT, tick)
 
     asyncio.run(main())
     return 0

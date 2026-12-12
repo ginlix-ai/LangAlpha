@@ -15,7 +15,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_deepseek import ChatDeepSeek
 from langchain_qwq import ChatQwen
 
-from . import claude_code
+from . import claude_code, env_isolation
 from .endpoints import anthropic_sdk_base_url, is_official_openai_endpoint
 from .model_spec import (
     ModelSpec,
@@ -900,6 +900,9 @@ class LLM:
         else:
             raise ValueError(f"Unsupported SDK: {self.sdk} for provider {self.provider}")
 
+        if self.api_key_override is not None:
+            env_isolation.isolate_client(self.sdk, client, self.parameters, self.custom_model_name)
+
         # The entry's declarations win over the SDK's table, which most models
         # are missing from, so the two can't drift; capability flags the entry
         # does not declare are kept.
@@ -1097,6 +1100,10 @@ class LLM:
         # Add all parameters from llm_config
         params.update(self.parameters)
 
+        # A user's key with no host named goes to the SDK's own default.
+        if self.api_key_override is not None:
+            env_isolation.pin_params("openai", params, self.custom_model_name)
+
         # Merged after the parameters expansion so a parameters["default_headers"]
         # entry augments the provider-level headers instead of clobbering them.
         merged_headers = _merged_default_headers(params, self.default_headers)
@@ -1188,6 +1195,10 @@ class LLM:
         params.update(self.parameters)
         params = ChatOpenRouterClient.factory_kwargs(params, self.extra_body, self.model)
 
+        # A user's key with no host named goes to OpenRouter's own default.
+        if self.api_key_override is not None:
+            env_isolation.pin_params("openrouter", params, self.custom_model_name)
+
         merged_headers = _merged_default_headers(params, self.default_headers)
         if merged_headers:
             params["default_headers"] = merged_headers
@@ -1277,6 +1288,10 @@ class LLM:
             if params.get(url_key):
                 params[url_key] = anthropic_sdk_base_url(params[url_key])
 
+        # A user's key with no host named goes to the SDK's own default.
+        if self.api_key_override is not None:
+            env_isolation.pin_params("anthropic", params, self.custom_model_name)
+
         # Merged after the parameters expansion so a parameters["default_headers"]
         # entry augments the provider-level headers instead of clobbering them.
         merged_headers = _merged_default_headers(params, self.default_headers)
@@ -1313,6 +1328,9 @@ class LLM:
 
         # Add all parameters from llm_config
         params.update(self.parameters)
+
+        if self.api_key_override is not None:
+            env_isolation.pin_params("gemini", params, self.custom_model_name)
 
         # A gateway serving Gemini's API reads the provider's headers too
         # (OpenCode Go refuses a request without its session header). The

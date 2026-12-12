@@ -731,6 +731,18 @@ gateway holds this database" and exits 1.
   filesystem (logs under `/app/logs`, temporary files under `/tmp`), no Linux
   capabilities and no service account token. The web image runs unprivileged
   on a read-only filesystem.
+- **The PDF and widget renders run Chromium without its own sandbox**, as
+  the image sets (`LANGALPHA_RENDER_BROWSER_SANDBOX=0`, a warning in the log
+  at each browser launch; unset, the browser tries the sandbox and falls back
+  without it, with one warning per process): the `RuntimeDefault` seccomp profile denies user
+  namespaces, which the sandbox is built on, to a container without
+  `CAP_SYS_ADMIN`. The browser starts with none of the backend's environment
+  but what it needs to run. To turn
+  the sandbox on, give the container a `Localhost` seccomp profile that
+  allows `clone` and `unshare` with namespace flags, on nodes whose kernel
+  allows unprivileged user namespaces, and set the variable to `1` in your
+  overlay. A launch that cannot sandbox then fails each render rather than
+  run without it.
 - **`try-it-data` is not for production**: no backups, no replication, and
   Redis keeps nothing across a restart.
 - No NetworkPolicy. The backend needs egress to Postgres, Redis, your model
@@ -748,5 +760,7 @@ gateway holds this database" and exits 1.
 | Static server | `deploy/web/Caddyfile` and the `serve` stage of `deploy/Dockerfile.web` |
 | Data inside or outside the cluster | `components/try-it-data` |
 | Docker sandboxes off | `LANGALPHA_DOCKER_COMPUTERS` in `base/settings.env` |
+| Render browser without Chromium's sandbox | `LANGALPHA_RENDER_BROWSER_SANDBOX` in `deploy/Dockerfile.backend`; override in your overlay (see [Limits](#limits)) |
 | TLS key-exchange groups of every OpenSSL client in the backend image | `deploy/openssl.cnf` ([TLS at the edge](#tls-at-the-edge)) |
 | Database and Redis TLS | `DB_SSLMODE`, `DB_SSLROOTCERT`, `REDIS_URL` in the Secret ([Database and Redis transport](#database-and-redis-transport)) |
+| Response headers and access-log redaction | `deploy/web/Caddyfile` |

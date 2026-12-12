@@ -1,6 +1,7 @@
 """Manages the sandbox the agent's Programmatic Tool Calling code runs in."""
 
 import asyncio
+import logging
 import os
 import shlex
 import time
@@ -11,6 +12,7 @@ from typing import Any
 
 import structlog
 
+from src.utils.refusals import refused
 
 from harness.config.core import CoreConfig
 from harness.core.sandbox.asset_gate import AssetGate
@@ -595,13 +597,18 @@ class Sandbox:
                     env_vars[key] = resolved_value
         if withheld:
             # Names only: the values may be the platform's credentials.
-            logger.error(
-                "Withheld built-in env from the sandbox: no platform Secret "
-                "is bound to it and its name is not on the sandbox env "
-                "allow-list, and multi-user sandboxes never get one as "
-                "plaintext",
-                env_vars=sorted(withheld),
-                servers=sorted(withheld_from),
+            names = ", ".join(sorted(withheld))
+            refused(
+                logger,
+                "sandbox.env_withheld",
+                "Withheld built-in env from the sandbox: %s (servers: %s). No "
+                "platform Secret is bound to it in sandbox.platform_secrets and its "
+                "name is not on SANDBOX_ENV_ALLOWED, and a multi-user deployment "
+                "(HOST_MODE other than oss) never sends one as plaintext",
+                names,
+                ", ".join(sorted(withheld_from)),
+                key=names,
+                level=logging.ERROR,
             )
 
         env_vars.update({name: value for name, value in settled.items() if value})

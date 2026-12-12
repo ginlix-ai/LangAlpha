@@ -56,3 +56,28 @@ def test_exception_rendering_omits_frame_locals():
     # rich titles the panel " locals "; match with the spaces so a path or
     # identifier that merely contains the word cannot satisfy the assertion.
     assert " locals " not in output, "rich's locals panel must not be rendered"
+
+
+def test_credentials_in_an_events_values_and_traceback_are_masked():
+    """structlog prints its own lines, past the logging handler's credential
+    filter; an exception's text passed as a value, and a traceback quoting a
+    URL's credential parameter or a bearer token, lose them all the same."""
+    configure_structlog("INFO")
+    log = structlog.get_logger("test_structlog_credentials")
+    buf = io.StringIO()
+    error = (
+        f"the page did not load: https://files.example.test/serve?grant={_TOKEN}&x=1"
+        f" Authorization: Bearer {_TOKEN}"
+    )
+    with contextlib.redirect_stdout(buf):
+        log.info("render check unavailable", reason="BrowserError", error=error)
+        try:
+            raise RuntimeError(error)
+        except RuntimeError:
+            log.error("render check failed", exc_info=True)
+
+    output = buf.getvalue()
+    assert "render check unavailable" in output
+    assert "Traceback" in output
+    assert "files.example.test/serve" in output
+    assert _TOKEN not in output

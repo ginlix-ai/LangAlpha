@@ -200,12 +200,24 @@ def rows(monkeypatch) -> _Rows:
 
 
 @pytest.mark.asyncio
-async def test_an_order_whose_card_could_differ_is_refused_and_never_asked(rows):
+async def test_an_order_whose_card_could_differ_is_refused_and_never_asked(
+    rows, monkeypatch, caplog
+):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     ledger = OrderAttemptLedger(user_id="u1", thread_id="t1")
     args = {"account_number": "1", "symbol": "AAPL", "quantity": "1", "price": "180",
             "limit_price": "1"}
 
-    proposed = await ledger.propose("msg-1", "call-1", "rh_place", _stamp(), args)
+    with caplog.at_level("WARNING", logger=ledger_module.__name__):
+        proposed = await ledger.propose("msg-1", "call-1", "rh_place", _stamp(), args)
+
+    [line] = [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith("[guard:orders.arguments]")
+    ]
+    assert "brokerage robinhood tool 'place_equity_order'" in line
+    # Key names only, never the order's values.
+    assert "AAPL" not in line and "180" not in line
 
     assert proposed.awaiting_decision is False
     [(attempt_id, reason)] = rows.refused

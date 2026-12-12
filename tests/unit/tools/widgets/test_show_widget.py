@@ -8,6 +8,7 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from structlog.testing import capture_logs
 
 import src.tools.widgets.show_widget as _mod
 from src.tools.widgets.show_widget import (
@@ -76,10 +77,13 @@ async def _outcome(backend, data_files) -> tuple[dict[str, str], list[str]]:
         return {}, refused.problems
 
 
+_REAL_RENDER = _mod._render
+
+
 @pytest.fixture(autouse=True)
 def _no_render(monkeypatch):
     """Default to no headless browser; tests that need a report patch it."""
-    monkeypatch.setattr(_mod, "_render", AsyncMock(return_value=None))
+    monkeypatch.setattr(_mod, "_render", AsyncMock(return_value=_mod._UNCHECKED))
 
 
 # ---------------------------------------------------------------------------
@@ -187,10 +191,62 @@ class TestShowWidgetTool:
         assert result.artifact["title"] == "Revenue"
 
     @pytest.mark.asyncio
+    async def test_no_render_browser_on_the_server_is_not_the_widgets_fault(
+        self, tool, monkeypatch
+    ):
+        from src.server.services import widget_render
+
+        monkeypatch.setattr(_mod, "_render", _REAL_RENDER)
+        monkeypatch.setattr(_mod, "configurable", lambda: {})
+        monkeypatch.setattr(
+            widget_render,
+            "render_widget",
+            AsyncMock(side_effect=widget_render.WidgetRenderSandboxUnavailable()),
+        )
+        with patch("langgraph.config.get_stream_writer", return_value=MagicMock()):
+            result = await tool.ainvoke(
+                _tool_call({"html": "<p>x</p>", "title": "Revenue"})
+            )
+
+        assert result.content.startswith(
+            "Shown to the user: Revenue. Its rendering could not be checked"
+        )
+        assert "render browser is unavailable on this server" in result.content
+        assert "says nothing about the widget" in result.content
+
+    @pytest.mark.asyncio
+    async def test_other_render_errors_still_just_go_unchecked(self, tool, monkeypatch):
+        from src.server.services import widget_render
+
+        monkeypatch.setattr(_mod, "_render", _REAL_RENDER)
+        monkeypatch.setattr(_mod, "configurable", lambda: {})
+        monkeypatch.setattr(
+            widget_render,
+            "render_widget",
+            AsyncMock(side_effect=widget_render.WidgetRenderError("no slot")),
+        )
+        with (
+            capture_logs() as logs,
+            patch("langgraph.config.get_stream_writer", return_value=MagicMock()),
+        ):
+            result = await tool.ainvoke(
+                _tool_call({"html": "<p>x</p>", "title": "Revenue"})
+            )
+
+        assert result.content == (
+            "Shown to the user: Revenue. Its rendering could not be checked, so there is no report or screenshot."
+        )
+        # The operator's log carries the cause, not only the error's type.
+        assert any(
+            entry.get("reason") == "BrowserError" and entry.get("error") == "no slot"
+            for entry in logs
+        )
+
+    @pytest.mark.asyncio
     async def test_render_receives_html_and_resolved_data(self, monkeypatch):
         backend = AsyncMock()
         backend.aread_text.return_value = "[1]"
-        render = AsyncMock(return_value=None)
+        render = AsyncMock(return_value=_mod._UNCHECKED)
         monkeypatch.setattr(_mod, "_render", render)
         monkeypatch.setattr(_mod, "is_storage_enabled", lambda: False)
         tool = create_show_widget_tool(backend)

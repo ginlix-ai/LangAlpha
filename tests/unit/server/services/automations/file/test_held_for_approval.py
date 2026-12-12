@@ -35,6 +35,19 @@ from tests.unit.server.services.automations.file._support import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _fresh_refusal_log(monkeypatch):
+    # Refusal lines are written once a minute per key; every test starts clean.
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+def _held_lines(caplog) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith("[guard:automations.held]")
+    ]
+
+
 async def _refused(save) -> UserDataValidationError:
     with pytest.raises(UserDataValidationError) as exc:
         await save
@@ -44,13 +57,16 @@ async def _refused(save) -> UserDataValidationError:
 
 class TestTheMount:
     @pytest.mark.asyncio
-    async def test_removing_an_automations_file_is_refused(self, db, mount):
+    async def test_removing_an_automations_file_is_refused(self, db, mount, caplog):
         db.add(_row())
 
-        refusal = await _refused(mount.adelete_versioned(PATH))
+        with caplog.at_level("WARNING", logger=file.logger.name):
+            refusal = await _refused(mount.adelete_versioned(PATH))
 
         assert f"`la automations delete {BRIEF}`" in refusal.hint
         assert BRIEF in db.rows
+        [line] = _held_lines(caplog)
+        assert "delete" in line and BRIEF in line
 
     @pytest.mark.asyncio
     async def test_the_daemon_answers_it_as_a_permission_error(self, db, mount):
@@ -64,10 +80,15 @@ class TestTheMount:
         assert BRIEF in db.rows
 
     @pytest.mark.asyncio
-    async def test_a_create_whose_runs_go_to_another_computer_is_refused(self, db, mount):
-        refusal = await _refused(
-            mount.awrite_versioned(NEW_PATH, json.dumps({**NEW, "workspace_id": ELSEWHERE}), None)
-        )
+    async def test_a_create_whose_runs_go_to_another_computer_is_refused(self, db, mount, caplog):
+        with caplog.at_level("WARNING", logger=file.logger.name):
+            refusal = await _refused(
+                mount.awrite_versioned(NEW_PATH, json.dumps({**NEW, "workspace_id": ELSEWHERE}), None)
+            )
+        [line] = _held_lines(caplog)
+        assert "create" in line
+        # Names the file and the change, never the automation's instruction.
+        assert NEW["instruction"] not in line
 
         assert "`la automations create`" in refusal.hint
         assert db.rows == {}

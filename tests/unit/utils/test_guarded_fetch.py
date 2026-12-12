@@ -12,6 +12,8 @@ import pytest
 from src.utils.guarded_fetch import (
     BlockedAddressError,
     GuardedAsyncTransport,
+    OverCap,
+    UnexpectedEncoding,
     UnresolvableHost,
     _ip_is_blocked,
     _resolve,
@@ -81,18 +83,38 @@ class TestTransportGuard:
             await transport.handle_async_request(self._request("http://127.0.0.1:8003/api/auth/validate"))
 
     @pytest.mark.asyncio
-    async def test_localhost_blocked(self):
+    async def test_localhost_blocked(self, monkeypatch, caplog):
+        monkeypatch.setattr("src.utils.refusals._seen", {})
         transport = GuardedAsyncTransport()
         with pytest.raises(BlockedAddressError, match="Blocked host"):
             await transport.handle_async_request(self._request("http://localhost/x"))
+        assert any(r.getMessage().startswith("[guard:egress.destination]") for r in caplog.records)
 
     @pytest.mark.asyncio
-    async def test_dns_rebinding_blocked(self):
+    async def test_a_slow_lookup_ends_at_the_connect_timeout(self, monkeypatch):
+        import time
+
+        def slow(_host):
+            time.sleep(0.5)
+            return ["10.1.2.3"]
+
+        monkeypatch.setattr("src.utils.guarded_fetch._resolve", slow)
+        request = httpx.Request(
+            "GET", "https://slow.example/", extensions={"timeout": {"connect": 0.05}}
+        )
+        with pytest.raises(httpx.ConnectTimeout):
+            await GuardedAsyncTransport().handle_async_request(request)
+
+    @pytest.mark.asyncio
+    async def test_dns_rebinding_blocked(self, monkeypatch, caplog):
         """A public hostname that resolves to a private IP is rejected."""
+        monkeypatch.setattr("src.utils.refusals._seen", {})
         transport = GuardedAsyncTransport()
         with patch("src.utils.guarded_fetch._resolve", return_value=["10.1.2.3"]):
             with pytest.raises(BlockedAddressError, match="private/reserved"):
                 await transport.handle_async_request(self._request("http://evil.example/pdf"))
+        (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:egress.destination]")]
+        assert "'evil.example'" in line and "10.1.2.3" in line and "/pdf" not in line
 
     @pytest.mark.asyncio
     async def test_public_host_delegates(self):
@@ -246,12 +268,61 @@ class TestFetchCappedRedirects:
             await fetch_capped("https://example.com/a", lambda _body: 100)
 
 
+class TestFetchCappedAnswers:
+    @staticmethod
+    def _serving(monkeypatch, respond):
+        monkeypatch.setattr(guarded_fetch, "GuardedAsyncTransport", lambda: httpx.MockTransport(respond))
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("coding", ["gzip", "br", "zstd", "identity, deflate"])
+    async def test_a_compressed_answer_is_refused(self, monkeypatch, caplog, coding):
+        monkeypatch.setattr("src.utils.refusals._seen", {})
+        self._serving(monkeypatch, lambda request: httpx.Response(200, headers={"content-encoding": coding}, stream=httpx.ByteStream(b"x")))
+
+        with pytest.raises(UnexpectedEncoding):
+            await fetch_capped("https://example.com/a", lambda _body: 100)
+        assert any(r.getMessage().startswith("[guard:fetch.compressed]") for r in caplog.records)
+
+    @pytest.mark.asyncio
+    async def test_an_answer_over_the_cap_is_refused_and_logged(self, monkeypatch, caplog):
+        monkeypatch.setattr("src.utils.refusals._seen", {})
+        self._serving(monkeypatch, lambda request: httpx.Response(200, content=b"x" * 200))
+
+        with pytest.raises(OverCap):
+            await fetch_capped("https://example.com/a?sig=s3cret", lambda _body: 100)
+        (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:fetch.over_cap]")]
+        assert "'example.com'" in line and "100-byte" in line and "s3cret" not in line
+
+    @pytest.mark.asyncio
+    async def test_a_coding_that_does_not_compress_is_read_as_sent(self, monkeypatch):
+        """Some servers label a plain body with a coding no client decodes;
+        httpx then hands the body over as sent, so nothing expands."""
+        self._serving(monkeypatch, lambda request: httpx.Response(200, headers={"content-encoding": "base64"}, content=b"<urlset/>"))
+
+        assert await fetch_capped("https://example.com/a", lambda _body: 100) == b"<urlset/>"
+
+    @pytest.mark.asyncio
+    async def test_the_user_agent_given_is_sent_on_every_hop(self, monkeypatch):
+        seen: list[str] = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            seen.append(request.headers["user-agent"])
+            if request.url.path == "/a":
+                return httpx.Response(302, headers={"location": "/b"})
+            return httpx.Response(200, content=b"ok")
+
+        self._serving(monkeypatch, respond)
+
+        assert await fetch_capped("https://example.com/a", lambda _body: 100, user_agent="Agent/1.0") == b"ok"
+        assert seen == ["Agent/1.0", "Agent/1.0"]
+
+
 class TestFetchDeadline:
     @pytest.mark.asyncio
     async def test_a_fetch_that_outlasts_the_deadline_times_out(self, monkeypatch):
         """Each read may be quick while the whole answer never ends."""
 
-        async def forever(_url, _cap):
+        async def forever(_url, _cap, _user_agent, _connect_timeout):
             await asyncio.sleep(60)
 
         monkeypatch.setattr(guarded_fetch, "_fetch_capped", forever)
@@ -259,3 +330,110 @@ class TestFetchDeadline:
 
         with pytest.raises(httpx.TimeoutException):
             await fetch_capped("https://example.com/a.png", lambda _body: 100)
+
+
+class _Raw(httpx.AsyncByteStream):
+    def __init__(self, *chunks: bytes):
+        self.chunks = chunks
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            yield chunk
+
+    async def aclose(self) -> None:
+        pass
+
+
+@pytest.mark.asyncio
+async def test_plain_chunks_inflates_gzip_a_step_at_a_time():
+    import gzip
+
+    from src.utils.guarded_fetch import gzip_only, plain_chunks
+
+    packed = gzip.compress(b"a" * 5_000_000)
+    assert len(packed) < 10_000
+    response = httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Raw(packed))
+    assert gzip_only(response)
+
+    sizes = [len(chunk) async for chunk in plain_chunks(response, step=4096)]
+
+    assert max(sizes) <= 4096
+    assert sum(sizes) == 5_000_000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("split", [None, 7, 40])
+async def test_plain_chunks_inflates_every_member_of_a_gzip_body(split):
+    """Members back to back, whole or cut anywhere between two chunks."""
+    import gzip
+
+    from src.utils.guarded_fetch import plain_chunks
+
+    packed = gzip.compress(b"event: one\n\n") + gzip.compress(b"event: two\n\n" * 2000)
+    chunks = (packed,) if split is None else (packed[:split], packed[split:])
+    response = httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Raw(*chunks))
+
+    out = [chunk async for chunk in plain_chunks(response, step=4096)]
+
+    assert max(len(chunk) for chunk in out) <= 4096
+    assert b"".join(out) == b"event: one\n\n" + b"event: two\n\n" * 2000
+
+
+@pytest.mark.asyncio
+async def test_plain_chunks_passes_an_uncompressed_body_as_sent():
+    from src.utils.guarded_fetch import plain_chunks
+
+    response = httpx.Response(200, stream=_Raw(b"one", b"two"))
+
+    assert b"".join([chunk async for chunk in plain_chunks(response)]) == b"onetwo"
+
+
+@pytest.mark.asyncio
+async def test_plain_chunks_reports_a_gzip_body_that_does_not_inflate():
+    from src.utils.guarded_fetch import plain_chunks
+
+    response = httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Raw(b"not gzip"))
+
+    with pytest.raises(httpx.DecodingError):
+        [chunk async for chunk in plain_chunks(response)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cut", [4, 8, 30])
+async def test_plain_chunks_reports_a_gzip_body_cut_short(cut):
+    """Cut in the last member's trailer or its data, after a whole member."""
+    import gzip
+
+    from src.utils.guarded_fetch import plain_chunks
+
+    packed = gzip.compress(b"one") + gzip.compress(b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}')
+    response = httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Raw(packed[:-cut]))
+
+    with pytest.raises(httpx.DecodingError):
+        [chunk async for chunk in plain_chunks(response)]
+
+
+@pytest.mark.asyncio
+async def test_plain_chunks_reads_whole_members_and_an_empty_gzip_labelled_body():
+    import gzip
+
+    from src.utils.guarded_fetch import plain_chunks
+
+    packed = gzip.compress(b"one ") + gzip.compress(b"two")
+    whole = httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Raw(packed[:7], packed[7:]))
+    empty = httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Raw(b""))
+
+    assert b"".join([chunk async for chunk in plain_chunks(whole)]) == b"one two"
+    assert [chunk async for chunk in plain_chunks(empty)] == []
+
+
+@pytest.mark.parametrize(
+    ("coding", "only"),
+    [("gzip", True), ("x-gzip", True), ("identity, gzip", True), ("gzip, gzip", False), ("br", False), ("", False)],
+)
+def test_gzip_only(coding, only):
+    from src.utils.guarded_fetch import gzip_only
+
+    headers = {"content-encoding": coding} if coding else {}
+    assert gzip_only(httpx.Response(200, headers=headers)) is only
+

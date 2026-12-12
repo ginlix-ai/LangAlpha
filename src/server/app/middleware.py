@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.datastructures import Headers
 from starlette.middleware.gzip import GZipMiddleware
 
 from harness.core.sandbox.livefs_runtime.protocol import PREFIX as LIVEFS_PREFIX
@@ -19,6 +20,7 @@ from src.server.services.membership import MembershipReadScope
 from src.server.utils.request_client import RequestClientMiddleware
 from src.server.utils.api import find_malformed_route_ids  # TEMP (malformed-id-diag)
 from src.server.utils.error_sanitization import COMPUTER_UNREACHABLE_HEADER
+from src.utils.refusals import refused
 
 logger = logging.getLogger("src.server.app.setup")
 
@@ -156,6 +158,24 @@ _URL_CREDENTIAL_ROUTES = re.compile(
 )
 
 
+def _same_host(origin: str, headers: Headers) -> bool:
+    """Whether *origin* names the host the request was sent to, directly or as
+    a proxy forwarded it; scheme and port are not compared, so a proxy that
+    ends TLS or moves the port still counts."""
+    from src.config.urls import hostname_of
+
+    page = hostname_of(origin)
+    if not page:
+        return False
+    sent = [headers.get("host", "")]
+    sent += headers.get("x-forwarded-host", "").split(",")
+    for part in headers.get("forwarded", "").replace(",", ";").split(";"):
+        name, _, value = part.strip().partition("=")
+        if name.lower() == "host":
+            sent.append(value.strip('"'))
+    return any(hostname_of(host.strip()) == page for host in sent if host.strip())
+
+
 class _CORSMiddleware(CORSMiddleware):
     def __init__(self, app, **options):
         super().__init__(app, **options)
@@ -163,27 +183,72 @@ class _CORSMiddleware(CORSMiddleware):
             app, allow_origins=["*"], allow_methods=["GET", "HEAD"]
         )
 
+    def _note_refused_origin(self, scope) -> None:
+        """Log a page's origin CORS will not answer: the browser fails such a
+        request without saying why to the server."""
+        headers = Headers(scope=scope)
+        origin = headers.get("origin")
+        if not origin or self.is_allowed_origin(origin):
+            return
+        # The browser says whether it treats the request as cross-origin; a
+        # client that does not say is taken as same-origin when the hosts match.
+        site = headers.get("sec-fetch-site")
+        if site in ("same-origin", "none"):
+            return
+        if site is None and _same_host(origin, headers):
+            return
+        refused(
+            logger,
+            "cors.origin",
+            "Refused a %s request from a page at %r: the browser gets no CORS "
+            "answer for it; add the origin to allowed_origins in config.yaml, or "
+            "set PUBLIC_APP_URL to the URL the app is opened at",
+            scope.get("method", ""),
+            origin[:200],
+            key=origin,
+        )
+
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and _URL_CREDENTIAL_ROUTES.match(scope["path"]):
             await self._url_credential(scope, receive, send)
             return
+        if scope["type"] == "http":
+            self._note_refused_origin(scope)
         await super().__call__(scope, receive, send)
 
 
 def _install_loopback_guard(app: FastAPI) -> None:
-    """Ahead of CORS, whose configured list may allow every origin."""
-    from harness.core.sandbox.providers.local import local_computer_allowed
+    """On an open-source server, which takes a request with no token for its
+    owner, ahead of CORS, whose configured list may allow every origin. Its
+    settings stay on ``app.state`` for the lifespan to log once logging is
+    configured: an INFO line logged while the app is built is dropped."""
+    from src.server.app.loopback_guard import GuardConfig, LoopbackOriginGuard
 
-    if not local_computer_allowed():
+    config = GuardConfig.from_env()
+    app.state.loopback_guard = config
+    if config is None:
         return
-    from src.config.env import PUBLIC_APP_URL, SERVER_BASE_URL
-    from src.server.app.loopback_guard import LoopbackOriginGuard
-
     app.add_middleware(
         LoopbackOriginGuard,
-        app_origins=(SERVER_BASE_URL, PUBLIC_APP_URL),
+        config=config,
         opaque_origin_routes=_URL_CREDENTIAL_ROUTES,
     )
+
+
+def cors_options(origins: list[str]) -> dict:
+    """The app's CORS origins, and whether a response may carry credentials.
+
+    A listed ``*`` lets any page read responses, so it never comes with
+    credentials: with them Starlette echoes each page's own origin back, which
+    a browser then sends cookies to. An empty list is the app's own origins.
+    """
+    from src.config import env
+    from src.config.urls import origin_of
+
+    if not origins:
+        own = map(origin_of, (env.SERVER_BASE_URL, env.PUBLIC_APP_URL))
+        origins = list(dict.fromkeys(filter(None, own)))
+    return {"allow_origins": origins, "allow_credentials": "*" not in origins}
 
 
 def install_middleware(app: FastAPI) -> None:
@@ -220,13 +285,13 @@ def install_middleware(app: FastAPI) -> None:
     # Add CORS middleware LAST (will be executed FIRST)
     # This ensures CORS headers are properly set for all requests including OPTIONS preflight
     # Allowed origins loaded from config.yaml
-    allowed_origins = get_allowed_origins()
-    logger.info(f"Allowed origins: {allowed_origins}")
+    cors = cors_options(get_allowed_origins())
+    # Logged by the lifespan: an INFO line logged while the app is built is dropped.
+    app.state.cors_origins = cors["allow_origins"]
 
     app.add_middleware(
         _CORSMiddleware,
-        allow_origins=allowed_origins,  # Restrict to specific origins
-        allow_credentials=True,
+        **cors,
         allow_methods=[
             "GET",
             "POST",

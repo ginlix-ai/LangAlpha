@@ -797,7 +797,7 @@ async def test_firecrawl_wire_unchanged(env, client):
         "user-agent": "LangAlpha",
         "host": "mcp.vendor-under-test.example",
         "accept": "application/json, text/event-stream",
-        "accept-encoding": "gzip, deflate, zstd",
+        "accept-encoding": "identity",
         "connection": "keep-alive",
         "content-type": "application/json",
         "mcp-method": "tools/call",

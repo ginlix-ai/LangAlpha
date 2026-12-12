@@ -191,13 +191,17 @@ class FeedSubscription:
         await self._manager._consumer_unsubscribe(self._consumer_id, remove)
 
     async def close(self) -> None:
-        """Unregister this consumer and remove all its subscriptions."""
-        if self._subscribed_symbols:
-            await self._manager._consumer_unsubscribe(
-                self._consumer_id, list(self._subscribed_symbols)
-            )
+        """Unregister this consumer and remove all its subscriptions. The
+        consumer is removed even when the upstream unsubscribe is cancelled
+        (a close that ran out of time), so the feed never sends to it again."""
+        try:
+            if self._subscribed_symbols:
+                await self._manager._consumer_unsubscribe(
+                    self._consumer_id, list(self._subscribed_symbols)
+                )
+        finally:
             self._subscribed_symbols.clear()
-        self._manager._remove_consumer(self._consumer_id)
+            self._manager._remove_consumer(self._consumer_id)
 
 
 class MarketDataFeed:

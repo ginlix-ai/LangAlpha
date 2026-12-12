@@ -192,15 +192,30 @@ async def _attach_widget_data(
         artifact["data"] = resolved_data
 
 
-async def _render(html: str, data: dict[str, str] | None) -> "WidgetRenderReport | None":
-    """What the widget did in a headless browser, or None where none runs.
+_UNCHECKED = "Its rendering could not be checked, so there is no report or screenshot."
+# Said so the agent does not go looking for a fault in the widget.
+_NO_RENDER_BROWSER = (
+    "Its rendering could not be checked, so there is no report or screenshot: "
+    "the render browser is unavailable on this server, which says nothing about "
+    "the widget."
+)
+
+
+async def _render(
+    html: str, data: dict[str, str] | None
+) -> "WidgetRenderReport | str":
+    """What the widget did in a headless browser, or why it went unchecked.
 
     The user already has the widget by now; this only tells the agent whether
     it works, so any failure here costs the report, never the widget.
     """
     # Imported here: the tool module stays importable without the server's
     # render stack loaded.
-    from src.server.services.widget_render import WidgetRenderError, render_widget
+    from src.server.services.widget_render import (
+        WidgetRenderError,
+        WidgetRenderSandboxUnavailable,
+        render_widget,
+    )
 
     run = configurable()
     try:
@@ -210,12 +225,20 @@ async def _render(html: str, data: dict[str, str] | None) -> "WidgetRenderReport
             workspace_id=run.get("workspace_id"),
             user_id=run.get("user_id"),
         )
+    except WidgetRenderSandboxUnavailable:
+        # The operator's fix is logged once where the launch failed.
+        return _NO_RENDER_BROWSER
     except WidgetRenderError as e:
-        logger.info("ShowWidget render check unavailable", reason=type(e).__name__)
-        return None
+        # With its cause: a failed launch is logged nowhere else.
+        logger.info(
+            "ShowWidget render check unavailable",
+            reason=type(e).__name__,
+            error=str(e)[:500],
+        )
+        return _UNCHECKED
     except Exception:
         logger.warning("ShowWidget render check failed", exc_info=True)
-        return None
+        return _UNCHECKED
 
 
 def _listed(label: str, items: list[str], limit: int = 8) -> list[str]:
@@ -370,8 +393,8 @@ def create_show_widget_tool(backend: SandboxBackend) -> BaseTool:
             })
 
         report = await _render(html, resolved or None)
-        if report is None:
-            return f"Shown to the user: {name}. Its rendering could not be checked, so there is no report or screenshot.", artifact
+        if isinstance(report, str):
+            return f"Shown to the user: {name}. {report}", artifact
 
         text = _describe(name, report)
         if not report.screenshot:

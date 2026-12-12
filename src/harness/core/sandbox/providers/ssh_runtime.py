@@ -30,9 +30,11 @@ from harness.core.sandbox.providers._ssh_authorized_key import (
     converge_script,
     converged_line,
     is_dropbear,
+    restricts,
 )
 from harness.core.sandbox.providers._ssh_connect import (
     SSHTarget,
+    answered_by_helper,
     public_key_of,
     server_version,
 )
@@ -63,6 +65,7 @@ from harness.core.sandbox.runtime import (
     SandboxHostUnavailableError,
     SandboxTransientError,
 )
+from src.utils.refusals import refused
 
 logger = structlog.get_logger(__name__)
 
@@ -313,13 +316,53 @@ class SSHRuntime(MachineFolderRuntime[Link]):
                         target=self._target.label,
                         sandbox_id=self._id,
                     )
+                elif outcome == "skipped":
+                    refused(
+                        logger,
+                        "ssh.key_line_kept",
+                        "The SSH key line on %s (sandbox %s) was changed by hand, "
+                        "so it was kept as it is rather than made the current one",
+                        self._target.label,
+                        self._id,
+                        key=self._target.label,
+                    )
+                if not restricts(version):
+                    refused(
+                        logger,
+                        "ssh.key_install_fallback",
+                        "The SSH server on %s (%r, sandbox %s) predates the "
+                        "restricted key line (restrict, port-forwarding: OpenSSH "
+                        "7.2 or later, never Dropbear), so its key line is the "
+                        "older form, with only agent and X11 forwarding off",
+                        self._target.label,
+                        version[:80],
+                        self._id,
+                        key=self._target.label,
+                    )
             elif self._login_from and is_dropbear(version):
                 note = _NO_FROM_ON_DROPBEAR
-                logger.warning(
-                    "The machine's SSH server takes no key line that keeps SSH "
-                    "login_from; its key line was left as it is",
-                    target=self._target.label,
-                    sandbox_id=self._id,
+                refused(
+                    logger,
+                    "ssh.login_from_unenforced",
+                    "The SSH server on %s (%r, sandbox %s) is Dropbear, which "
+                    "takes no key line that keeps sandbox.ssh.login_from; its key "
+                    "line was left as it is, admitting any address",
+                    self._target.label,
+                    version[:80],
+                    self._id,
+                    key=self._target.label,
+                )
+            elif self._login_from and not answered_by_helper(link.conn):
+                refused(
+                    logger,
+                    "ssh.key_line_kept",
+                    "The SSH server on %s (%r, sandbox %s) is neither OpenSSH nor "
+                    "Dropbear, so its key line was left as it is, and "
+                    "sandbox.ssh.login_from may not reach it",
+                    self._target.label,
+                    version[:80],
+                    self._id,
+                    key=self._target.label,
                 )
         except SandboxTransientError:
             # A lost connection is the start's to retry.

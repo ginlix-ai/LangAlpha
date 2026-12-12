@@ -151,6 +151,7 @@ from src.server.dependencies.principal import (
 from src.server.utils.api import CurrentUserId
 from src.server.utils.error_sanitization import sandbox_failure_http
 from src.server.services.shared_workspaces.access import computer_access
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -345,7 +346,9 @@ def computer_to_response(
     tunnels: Optional[Dict[str, Dict[str, Any]]] = None,
     stand_in_host: Optional[str] = None,
 ) -> ComputerResponse:
-    """Withhold provider_ref from non-owners because it addresses a real billed machine."""
+    """Withhold provider_ref and config from non-owners (a shared workspace's
+    members): the ref addresses a real billed machine, and config is the
+    owner's settings and intents."""
     return ComputerResponse(
         computer_id=str(computer["computer_id"]),
         user_id=computer["user_id"],
@@ -365,7 +368,7 @@ def computer_to_response(
         updated_at=computer["updated_at"],
         last_activity_at=computer.get("last_activity_at"),
         stopped_at=computer.get("stopped_at"),
-        config=computer.get("config"),
+        config=computer.get("config") if owner else None,
         disk=disk_from_row(computer),
         spec_change=spec_change_from_row(computer),
         ssh=ssh_info(computer, tunnels),
@@ -762,7 +765,9 @@ async def _stand_in_host(user_id: str) -> Optional[str]:
     return str(stand_in.computer["computer_id"])
 
 
-async def _counted_response(computer: Dict[str, Any]) -> ComputerResponse:
+async def _counted_response(
+    computer: Dict[str, Any], *, owner: bool = True
+) -> ComputerResponse:
     """A single machine's response with its live project count.
 
     Every route that answers with a whole machine carries the count, including
@@ -774,6 +779,7 @@ async def _counted_response(computer: Dict[str, Any]) -> ComputerResponse:
     counts = await count_live_workspaces_by_computer([computer_id])
     return computer_to_response(
         computer,
+        owner=owner,
         workspace_count=counts.get(computer_id, 0),
         tunnels=await tunnels_for(computer["user_id"], [computer]),
         stand_in_host=await _stand_in_host(str(computer["user_id"])),
@@ -782,7 +788,8 @@ async def _counted_response(computer: Dict[str, Any]) -> ComputerResponse:
 
 @router.get("/{computer_id}", response_model=ComputerResponse)
 async def get_computer_details(computer_id: str, x_user_id: ReadUserId):
-    return await _counted_response(await _reached_computer(computer_id, x_user_id))
+    computer = await _reached_computer(computer_id, x_user_id)
+    return await _counted_response(computer, owner=computer["user_id"] == x_user_id)
 
 
 @router.patch("/{computer_id}", response_model=ComputerResponse)
@@ -797,6 +804,16 @@ async def rename_computer(
     Only a person renames a computer: its name is what the app shows the
     user about which computer asks."""
     if not principal.unlimited:
+        refused(
+            logger,
+            "computers.rename",
+            "Refused a rename of computer %s for user %s: it came with a %s "
+            "token, and only a signed-in session renames a computer",
+            computer_id,
+            principal.user_id,
+            principal.auth,
+            key=principal.user_id,
+        )
         raise HTTPException(status_code=403, detail=_RENAME_IN_THE_APP)
     x_user_id = principal.user_id
     async with _computer_action_errors("rename", computer_id):
@@ -982,10 +999,13 @@ async def get_computer_storage(computer_id: str, x_user_id: ReadUserId):
 async def get_computer_session(computer_id: str, x_user_id: ReadUserId):
     """Resolve sessions only when Postgres says running so this read cannot provision."""
     computer = await _reached_computer(computer_id, x_user_id)
+    # A shared workspace's member learns whether it is up, never which
+    # vendor machine it is (``computer_to_response``).
+    owner = computer["user_id"] == x_user_id
     response = ComputerSessionResponse(
         computer_id=str(computer["computer_id"]),
         status=computer["status"],
-        provider_ref=computer.get("provider_ref"),
+        provider_ref=computer.get("provider_ref") if owner else None,
     )
     if computer["status"] != "running":
         return response
@@ -1002,7 +1022,7 @@ async def get_computer_session(computer_id: str, x_user_id: ReadUserId):
     return response.model_copy(
         update={
             "ready": getattr(sandbox, "runtime", None) is not None,
-            "session_provider_ref": ref if isinstance(ref, str) and ref else None,
+            "session_provider_ref": ref if owner and isinstance(ref, str) and ref else None,
         }
     )
 

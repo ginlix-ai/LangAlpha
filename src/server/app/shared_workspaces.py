@@ -88,7 +88,7 @@ async def create_shared_workspace(
     # Read again: the binding made after the row was created may move it.
     full = await db_get_workspace(str(workspace["workspace_id"]))
     return SharedWorkspace(
-        workspace=workspace_response(full), shared=await service.shared_block(shared)
+        workspace=workspace_response(full, owner=False), shared=await service.shared_block(shared)
     )
 
 
@@ -103,7 +103,7 @@ async def list_shared_workspaces(principal: ReadPrincipal) -> SharedWorkspaceLis
     found = await service.list_for(principal.user_id)
     return SharedWorkspaceList(
         workspaces=[
-            SharedWorkspace(workspace=workspace_response(w), shared=b, has_unread=unread)
+            SharedWorkspace(workspace=workspace_response(w, owner=False), shared=b, has_unread=unread)
             for w, b, unread in found
         ],
         can_create=policy.allows(SHARED_WORKSPACES_CREATE),

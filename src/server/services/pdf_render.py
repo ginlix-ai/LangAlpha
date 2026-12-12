@@ -18,6 +18,7 @@ from html import escape
 from src.config.product import get_product
 from src.server.services.headless_browser import (
     BrowserError,
+    BrowserSandboxUnavailable,
     BrowserUnavailable,
     RequestGate,
     close_browser,
@@ -29,6 +30,7 @@ __all__ = [
     "PDF_SCALE_MAX",
     "PDF_SCALE_MIN",
     "PdfRenderError",
+    "PdfRenderSandboxUnavailable",
     "PdfRenderTimeout",
     "PdfRenderUnavailable",
     "close_browser",
@@ -41,6 +43,7 @@ __all__ = [
 # The browser's own failures, under the names this module's callers catch.
 PdfRenderError = BrowserError
 PdfRenderUnavailable = BrowserUnavailable
+PdfRenderSandboxUnavailable = BrowserSandboxUnavailable
 
 
 class PdfRenderTimeout(PdfRenderError):

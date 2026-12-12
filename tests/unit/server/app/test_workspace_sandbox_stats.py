@@ -525,3 +525,73 @@ async def test_missing_workspace_is_not_found(client):
         resp = await client.get(f"/api/v1/workspaces/{uuid.uuid4()}/sandbox/stats")
 
     assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# The provider ref is the owner's
+# ---------------------------------------------------------------------------
+
+
+async def _member_stats(client, workspace, meta):
+    from src.server.services.shared_workspaces.access import Access
+
+    with patch(
+        "src.server.services.workspace_files.workspace_access",
+        AsyncMock(return_value=Access("test-user-123")),
+    ):
+        return await _get_offline_stats(client, workspace, meta)
+
+
+@pytest.mark.asyncio
+async def test_a_member_gets_no_provider_ref_on_the_offline_arm(client):
+    workspace = {**_ws(status="stopped"), "user_id": "shared-holder"}
+    resp = await _member_stats(client, workspace, {"state": "stopped"})
+    assert resp.status_code == 200
+    assert resp.json()["sandbox_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_member_gets_no_provider_ref_when_the_provider_lookup_fails(client):
+    workspace = {**_ws(status="stopped"), "user_id": "shared-holder"}
+    from src.server.services.shared_workspaces.access import Access
+
+    runtime = MagicMock()
+    runtime.get_metadata = AsyncMock(side_effect=RuntimeError("down"))
+    provider = MagicMock()
+    provider.get = AsyncMock(return_value=runtime)
+    provider.close = AsyncMock()
+    with (
+        patch("src.server.services.workspace_files.db_get_workspace", AsyncMock(return_value=workspace)),
+        patch("src.server.services.workspace_files.workspace_access", AsyncMock(return_value=Access("test-user-123"))),
+        patch("src.server.app.workspace_sandbox.WorkspaceManager", _config_with_provider("daytona", provider)),
+    ):
+        resp = await client.get(f"/api/v1/workspaces/{workspace['workspace_id']}/sandbox/stats")
+    assert resp.status_code == 200
+    assert resp.json()["sandbox_id"] is None
+    provider.get.assert_awaited_once_with("sandbox-abc")  # the real ref still reaches the provider
+
+
+@pytest.mark.asyncio
+async def test_a_member_gets_no_provider_ref_on_the_running_arm(client):
+    from src.server.services.shared_workspaces.access import Access
+
+    workspace = {**_ws(), "user_id": "shared-holder"}
+    session, sandbox = _sandbox_with_metadata({"state": "running"})
+    manager = MagicMock()
+    manager.tool_view.return_value = SimpleNamespace(mcp_registry=None)
+    with (
+        patch("src.server.services.workspace_files.db_get_workspace", AsyncMock(return_value=workspace)),
+        patch("src.server.services.workspace_files.workspace_access", AsyncMock(return_value=Access("test-user-123"))),
+        patch("src.server.app.workspace_sandbox._get_sandbox", AsyncMock(return_value=(session, sandbox))),
+        patch("src.server.app.workspace_sandbox._provider_kind", AsyncMock(return_value="docker")),
+        patch("src.server.app.workspace_sandbox.WorkspaceManager.get_instance", return_value=manager),
+    ):
+        resp = await client.get(f"/api/v1/workspaces/{workspace['workspace_id']}/sandbox/stats")
+    assert resp.status_code == 200
+    assert resp.json()["sandbox_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_owner_still_gets_the_provider_ref(client):
+    resp = await _get_offline_stats(client, _ws(status="stopped"), {"state": "stopped"})
+    assert resp.json()["sandbox_id"] == "sandbox-abc"

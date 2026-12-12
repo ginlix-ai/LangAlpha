@@ -16,13 +16,15 @@ true (i.e. ``LANGALPHA_DATA_URL`` is set): see ``src/packs/finance/pack.py``.
 import asyncio
 import json
 import logging
+import re
 import time as _time
 from typing import Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect, status
 
 from src.server.auth.ws_auth import authenticate_websocket
+from src.server.services.account import ACCOUNT_SUSPENDED, AccountSuspended, admit
 from src.server.services.cache._ohlcv_envelope import (
     _build_envelope,
     _parse_envelope,
@@ -33,6 +35,8 @@ from src.server.services.cache._ohlcv_envelope import (
 from src.server.services.cache._series_cache_core import spawn_bg_task
 from src.server.services.market_data_feed import MarketDataFeed, to_protocol_record
 from src.utils.cache.redis_cache import get_cache_client
+from src.utils.cache.slot_guard import SlotLease, lease_slot
+from src.utils.refusals import refused
 from src.packs.finance.market_hours import current_trading_date
 from src.observability import (
     safe_add,
@@ -70,6 +74,81 @@ _scheduled_flushes: dict[str, asyncio.Task] = {}  # cache_key → pending delaye
 # can't inflate feed refcounts or upstream subscription frames without limit.
 _MAX_WS_SYMBOLS = 200
 _MAX_SYMBOL_LEN = 24
+# What a subscribe may name: a ticker (AAPL, BRK.B, BRK-B, 0700.HK, M&M.NS),
+# an instrument key (AAPL.XNAS, SPX.INDEX, BTC-USD.CRYPTO), a Yahoo future or
+# FX rate (ES=F, EURUSD=X), an index (^GSPC, I:SPX) or a prefixed pair
+# (X:BTCUSD). Matched upper-cased. Anything else is refused before it reaches
+# the shared upstream connection, whose subscribe takes ``*`` for every symbol
+# and joins symbols into one comma-separated channel list.
+_SYMBOL_RE = re.compile(r"(?:\^|[A-Z]:)?[A-Z0-9]+(?:[.&=-][A-Z0-9]+)*")
+
+# Per user, across every worker: a ZSET of connection ids in Redis
+# (``slot_guard``). A browser tab can hold a few sockets (Market View, a chart,
+# the menubar and thread quotes), and a user may have several tabs and the
+# desktop app open. A live connection renews its slot every ``_WATCH_S``; one
+# whose worker died stops renewing and is reaped after ``_SLOT_STALE_S``.
+_MAX_WS_CONNECTIONS_PER_USER = 20
+_WATCH_S = 30.0
+_SLOT_STALE_S = 120
+
+# Close codes after accept. 1008 tells the web client not to reconnect, which
+# is right for a suspended account; an expired session reconnects with a fresh
+# token, so it gets a code of its own.
+_CLOSE_SESSION_EXPIRED = 4001
+
+# How long the clean-up of a closing connection (leaving the feed, flushing
+# buffered bars) may take before the socket is closed regardless.
+_CLEANUP_TIMEOUT_S = 5.0
+
+
+def connections_key(user_id: str) -> str:
+    return f"market_data_ws:conns:{user_id}"
+
+
+async def _watch_connection(
+    user_id: str, slot: SlotLease, expires_at: Optional[float]
+) -> tuple[int, str, str]:
+    """Keep a live connection's slot and end the connection when its session
+    does: returns ``(close code, close reason, disconnect metric reason)``
+    once the token expires or the account is suspended; runs until cancelled
+    otherwise. ``expires_at`` is None only for the local identity
+    (``HOST_MODE=oss``), which has no session to expire or account to
+    suspend."""
+    while True:
+        delay = _WATCH_S
+        if expires_at is not None:
+            delay = max(0.0, min(delay, expires_at - _time.time()))
+        await asyncio.sleep(delay)
+        if expires_at is not None and _time.time() >= expires_at:
+            return _CLOSE_SESSION_EXPIRED, "Session expired", "session_expired"
+        await slot.renew()
+        if expires_at is not None:
+            try:
+                await admit(user_id)
+            except AccountSuspended:
+                refused(
+                    logger, "market_data_ws.account_suspended",
+                    "market data websocket of user %s closed with 1008: the account is suspended",
+                    user_id, key=user_id,
+                )
+                return status.WS_1008_POLICY_VIOLATION, ACCOUNT_SUSPENDED, "account_suspended"
+            except Exception as e:
+                # A read that failed is not a suspension: the stream stays and
+                # the next tick asks again.
+                logger.debug("WS account re-check failed", exc_info=True)
+                refused(
+                    logger, "market_data_ws.account_check_failed",
+                    "market data websocket of user %s kept open: the account re-check failed (%s)",
+                    user_id, type(e).__name__, key="admit",
+                )
+
+
+def _watch_failed(user_id: str, error: Optional[BaseException]) -> None:
+    refused(
+        logger, "market_data_ws.watch_failed",
+        "market data websocket of user %s closed: its slot and session watcher failed (%s)",
+        user_id, type(error).__name__, key=user_id,
+    )
 
 # Track completed backfills to avoid re-triggering after TTL expiry
 _backfill_done: dict[str, str] = {}  # cache_key → data_date
@@ -149,12 +228,17 @@ def _schedule_flush(cache_key: str) -> None:
     _scheduled_flushes[cache_key] = loop.create_task(_later())
 
 
-def _cap_subscribe(current: set[str], symbols: list) -> list[str]:
-    """Bound one subscribe frame: drop malformed entries and enforce the
-    per-connection symbol cap."""
+def _cap_subscribe(
+    current: set[str], symbols: list, *, user_id: Optional[str] = None
+) -> list[str]:
+    """Bound one subscribe frame: drop entries that are not a symbol
+    (``_SYMBOL_RE``), trim the rest, and enforce the per-connection symbol
+    cap."""
     valid = [
-        s for s in symbols
-        if isinstance(s, str) and 0 < len(s.strip()) <= _MAX_SYMBOL_LEN
+        s.strip() for s in symbols
+        if isinstance(s, str)
+        and len(s.strip()) <= _MAX_SYMBOL_LEN
+        and _SYMBOL_RE.fullmatch(s.strip().upper())
     ]
     seen = set(current)
     budget = _MAX_WS_SYMBOLS - len(seen)
@@ -168,9 +252,12 @@ def _cap_subscribe(current: set[str], symbols: list) -> list[str]:
             seen.add(upper)
             budget -= 1
     if len(allowed) < len(symbols):
-        logger.warning(
-            "WS subscribe frame capped: %d requested, %d accepted (cap %d)",
-            len(symbols), len(allowed), _MAX_WS_SYMBOLS,
+        refused(
+            logger, "market_data_ws.subscribe_cap",
+            "WS subscribe frame capped for user %s: %d requested, %d accepted "
+            "(%d not a symbol or over %d characters, %d past the cap of %d a connection)",
+            user_id, len(symbols), len(allowed), len(symbols) - len(valid), _MAX_SYMBOL_LEN,
+            len(valid) - len(allowed), _MAX_WS_SYMBOLS, key=user_id,
         )
     return allowed
 
@@ -332,7 +419,10 @@ async def _flush_to_redis(cache_key: str, bars: list[dict]) -> None:
             )
             await cache.set(cache_key, new_envelope, ttl=_WS_CACHE_TTL)
     except asyncio.CancelledError:
-        return
+        # The batch goes back to the buffer, and the cancellation on to the
+        # caller, so a deadline around several flushes stops at the first.
+        _requeue_pending(cache_key, bars)
+        raise
     except Exception:
         logger.debug("WS cache flush failed for %s", cache_key, exc_info=True)
 
@@ -439,123 +529,206 @@ async def ws_market_data_proxy(
 
     # Authenticate before accepting
     try:
-        user_id = await authenticate_websocket(websocket)
+        auth = await authenticate_websocket(websocket)
     except Exception:
         return  # ws_auth already closed the socket
+    user_id = auth.user_id
 
-    await websocket.accept()
-    logger.info("WS proxy opened: user=%s market=%s interval=%s tier=%s", user_id, market, interval, tier)
-
-    _ws_labels = {"market": market, "interval": interval, "tier": tier}
-    _ws_t0 = _time.monotonic()
-    _disconnect_reason = "client_close"
-    safe_add(ws_connections_active, 1, _ws_labels)
-
-    shared_ws = MarketDataFeed.get_instance(market=market, interval=interval, tier=tier)
-    # Feeds outside DEFAULT_WS_FEEDS are minted lazily and were never started —
-    # without this a valid ?interval=minute client connects and silently gets
-    # zero data. start() is idempotent for already-running feeds.
-    await shared_ws.start()
-    consumer_id = f"ws_proxy_{uuid4().hex[:12]}"
-    cache_interval = _WS_INTERVAL_TO_CACHE.get(interval)
-    cmdp = fmt.lower() == "cmdp"  # per-connection outbound format
-    connection_keys: set[str] = set()
-    _msg_count = 0
-    disconnected = asyncio.Event()
-
-    async def on_message(raw_msg: str, bar: Optional[dict]) -> None:
-        """Callback from MarketDataFeed — forward to frontend client."""
-        nonlocal _msg_count
-        try:
-            _msg_count += 1
-            if _msg_count <= 5 or _msg_count % 50 == 0:
-                logger.debug(
-                    "shared→client %s (#%d): %s",
-                    consumer_id, _msg_count,
-                    raw_msg[:300] if isinstance(raw_msg, str) else str(raw_msg)[:300],
-                )
-            # Map the bar once; both the outbound frame (cmdp clients) and the
-            # Redis cache write derive from this single protocol entry.
-            entry = to_protocol_record(bar, market, interval) if bar is not None else None
-            await websocket.send_text(_outbound_frame(raw_msg, entry, cmdp))
-            safe_add(ws_messages_sent, 1, _ws_labels)
-
-            # Buffer tick for throttled cache write — always the canonical
-            # record, independent of this client's outbound format. Gated on
-            # entry: an un-canonicalizable symbol (entry None) must be dropped,
-            # not raise out of _cache_key_for and tear down the connection.
-            if cache_interval and bar and entry is not None:
-                key = _cache_key_for(bar["symbol"], market, cache_interval)
-                connection_keys.add(key)
-                _buffer_tick(bar, market, cache_interval, entry, user_id)
-        except Exception:
-            # Client likely disconnected — signal cleanup
-            disconnected.set()
-
-    handle = shared_ws.register_consumer(consumer_id, on_message)
-
-    try:
-        # Read client messages (subscribe/unsubscribe) and forward through handle.
-        # Race receive_text against disconnected event so we unblock immediately
-        # if the on_message callback detects a send failure.
-        while True:
-            receive_task = asyncio.ensure_future(websocket.receive_text())
-            disconnect_task = asyncio.ensure_future(disconnected.wait())
-            done, pending = await asyncio.wait(
-                [receive_task, disconnect_task],
-                return_when=asyncio.FIRST_COMPLETED,
+    cache = get_cache_client()
+    # The slot is released however the connection ends: a failed accept, a
+    # feed that fails to start, or a close.
+    async with lease_slot(
+        cache.client if cache.enabled and cache.client else None,
+        connections_key(user_id),
+        limit=_MAX_WS_CONNECTIONS_PER_USER,
+        stale_after=_SLOT_STALE_S,
+    ) as slot:
+        if not slot.allowed:
+            refused(
+                logger, "market_data_ws.connection_cap",
+                "WS proxy refused: user=%s is at the connection cap of %d (closed with 1013)",
+                user_id, _MAX_WS_CONNECTIONS_PER_USER, key=user_id,
             )
-            for t in pending:
-                t.cancel()
+            await websocket.close(
+                code=status.WS_1013_TRY_AGAIN_LATER, reason="Too many market data connections"
+            )
+            return
 
-            if disconnect_task in done:
-                _disconnect_reason = "server_error"
-                break
+        await websocket.accept()
+        logger.info("WS proxy opened: user=%s market=%s interval=%s tier=%s", user_id, market, interval, tier)
 
+        _ws_labels = {"market": market, "interval": interval, "tier": tier}
+        _ws_t0 = _time.monotonic()
+        _disconnect_reason = "client_close"
+
+        shared_ws = MarketDataFeed.get_instance(market=market, interval=interval, tier=tier)
+        # Feeds outside DEFAULT_WS_FEEDS are minted lazily and were never started —
+        # without this a valid ?interval=minute client connects and silently gets
+        # zero data. start() is idempotent for already-running feeds.
+        await shared_ws.start()
+        consumer_id = f"ws_proxy_{uuid4().hex[:12]}"
+        cache_interval = _WS_INTERVAL_TO_CACHE.get(interval)
+        cmdp = fmt.lower() == "cmdp"  # per-connection outbound format
+        connection_keys: set[str] = set()
+        _msg_count = 0
+        disconnected = asyncio.Event()
+
+        async def on_message(raw_msg: str, bar: Optional[dict]) -> None:
+            """Callback from MarketDataFeed — forward to frontend client."""
+            nonlocal _msg_count
             try:
-                msg = receive_task.result()
-            except WebSocketDisconnect:
-                _disconnect_reason = "client_close"
-                break
-            except Exception:
-                _disconnect_reason = "server_error"
-                break
+                _msg_count += 1
+                if _msg_count <= 5 or _msg_count % 50 == 0:
+                    logger.debug(
+                        "shared→client %s (#%d): %s",
+                        consumer_id, _msg_count,
+                        raw_msg[:300] if isinstance(raw_msg, str) else str(raw_msg)[:300],
+                    )
+                # Map the bar once; both the outbound frame (cmdp clients) and the
+                # Redis cache write derive from this single protocol entry.
+                entry = to_protocol_record(bar, market, interval) if bar is not None else None
+                await websocket.send_text(_outbound_frame(raw_msg, entry, cmdp))
+                safe_add(ws_messages_sent, 1, _ws_labels)
 
-            # Parse client subscribe/unsubscribe and route through handle
+                # Buffer tick for throttled cache write — always the canonical
+                # record, independent of this client's outbound format. Gated on
+                # entry: an un-canonicalizable symbol (entry None) must be dropped,
+                # not raise out of _cache_key_for and tear down the connection.
+                if cache_interval and bar and entry is not None:
+                    key = _cache_key_for(bar["symbol"], market, cache_interval)
+                    connection_keys.add(key)
+                    _buffer_tick(bar, market, cache_interval, entry, user_id)
+            except Exception:
+                # Client likely disconnected — signal cleanup
+                disconnected.set()
+
+        # Counted from here: everything past this point ends in the finally
+        # below, which takes the count back down. A feed that fails to start
+        # above never raised it.
+        safe_add(ws_connections_active, 1, _ws_labels)
+        handle = shared_ws.register_consumer(consumer_id, on_message)
+        watch_task = asyncio.ensure_future(_watch_connection(user_id, slot, auth.expires_at))
+        ended: Optional[tuple[int, str, str]] = None
+
+        async def _handle_control(msg: str) -> None:
+            """One client control frame: subscribe, unsubscribe or ping."""
             try:
                 parsed = json.loads(msg)
                 if not isinstance(parsed, dict):
-                    continue  # valid JSON but not a control object — ignore
+                    return  # valid JSON but not a control object — ignore
                 action = parsed.get("action", "")
                 symbols = parsed.get("symbols", [])
                 if not isinstance(symbols, list):
-                    continue  # a string here would subscribe its characters
+                    return  # a string here would subscribe its characters
                 if action == "subscribe" and symbols:
-                    symbols = _cap_subscribe(handle.subscribed_symbols, symbols)
+                    symbols = _cap_subscribe(handle.subscribed_symbols, symbols, user_id=user_id)
                     if symbols:
                         await handle.subscribe(symbols)
                 elif action == "unsubscribe" and symbols:
-                    await handle.unsubscribe([s for s in symbols if isinstance(s, str)])
+                    await handle.unsubscribe([s.strip() for s in symbols if isinstance(s, str)])
                 elif action == "ping":
                     await websocket.send_text(json.dumps({"type": "pong"}))
             except (json.JSONDecodeError, TypeError):
                 pass
-    finally:
-        # Unregister consumer
-        await handle.close()
-
-        # Flush remaining buffered bars
-        for key in list(connection_keys):
-            bars = _pending_bars.pop(key, [])
-            if bars:
-                await _flush_to_redis(key, bars)
 
         try:
-            await websocket.close()
-        except Exception:
-            pass
-        logger.info("WS proxy closed: user=%s market=%s", user_id, market)
+            # Read client messages (subscribe/unsubscribe) and forward through handle.
+            # Race receive_text against disconnected event so we unblock immediately
+            # if the on_message callback detects a send failure, and against the
+            # watcher, which ends the connection with its session.
+            while True:
+                receive_task = asyncio.ensure_future(websocket.receive_text())
+                disconnect_task = asyncio.ensure_future(disconnected.wait())
+                done, pending = await asyncio.wait(
+                    [receive_task, disconnect_task, watch_task],
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for t in pending:
+                    if t is not watch_task:
+                        t.cancel()
 
-        safe_add(ws_connections_active, -1, _ws_labels)
-        safe_record(ws_connection_duration_seconds, _time.monotonic() - _ws_t0, _ws_labels)
-        safe_add(ws_disconnects, 1, {**_ws_labels, "reason": _disconnect_reason})
+                if watch_task in done:
+                    # A watcher that failed no longer renews the slot, so the
+                    # connection ends rather than run uncounted.
+                    if watch_task.exception() is None:
+                        ended = watch_task.result()
+                        _disconnect_reason = ended[2]
+                    else:
+                        _watch_failed(user_id, watch_task.exception())
+                        _disconnect_reason = "server_error"
+                    break
+
+                if disconnect_task in done:
+                    _disconnect_reason = "server_error"
+                    break
+
+                try:
+                    msg = receive_task.result()
+                except WebSocketDisconnect:
+                    _disconnect_reason = "client_close"
+                    break
+                except Exception:
+                    _disconnect_reason = "server_error"
+                    break
+
+                # Parse client subscribe/unsubscribe and route through handle,
+                # raced against the watcher and a failed send like the read
+                # above: an upstream send or a pong that never completes must
+                # not keep a connection open past its session.
+                control_task = asyncio.ensure_future(_handle_control(msg))
+                disconnect_task = asyncio.ensure_future(disconnected.wait())
+                done, pending = await asyncio.wait(
+                    [control_task, disconnect_task, watch_task],
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for t in pending:
+                    if t is not watch_task:
+                        t.cancel()
+                if watch_task in done:
+                    if watch_task.exception() is None:
+                        ended = watch_task.result()
+                        _disconnect_reason = ended[2]
+                    else:
+                        _watch_failed(user_id, watch_task.exception())
+                        _disconnect_reason = "server_error"
+                    break
+                if disconnect_task in done:
+                    _disconnect_reason = "server_error"
+                    break
+                control_task.result()  # a failed control frame ends the loop, as before
+        finally:
+            watch_task.cancel()
+
+            async def _release() -> None:
+                # Unregister consumer
+                await handle.close()
+
+                # Flush remaining buffered bars
+                for key in list(connection_keys):
+                    bars = _pending_bars.pop(key, [])
+                    if bars:
+                        await _flush_to_redis(key, bars)
+
+            # Bounded: a stuck upstream send must not hold the close.
+            try:
+                await asyncio.wait_for(_release(), _CLEANUP_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                refused(
+                    logger, "market_data_ws.cleanup_timeout",
+                    "WS proxy clean-up timed out after %.0fs: user=%s market=%s; "
+                    "bars still buffered were not written to the cache",
+                    _CLEANUP_TIMEOUT_S, user_id, market, key=user_id,
+                )
+
+            try:
+                if ended is not None:
+                    await websocket.close(code=ended[0], reason=ended[1])
+                else:
+                    await websocket.close()
+            except Exception:
+                pass
+            logger.info("WS proxy closed: user=%s market=%s", user_id, market)
+
+            safe_add(ws_connections_active, -1, _ws_labels)
+            safe_record(ws_connection_duration_seconds, _time.monotonic() - _ws_t0, _ws_labels)
+            safe_add(ws_disconnects, 1, {**_ws_labels, "reason": _disconnect_reason})

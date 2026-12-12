@@ -1627,9 +1627,10 @@ class TestHopBlockTagging:
     async def test_a_bounded_body_round_trips_with_wire_framing_stripped(
         self, monkeypatch
     ):
-        # The rebuilt response carries decoded content, so the wire-framing
-        # fields (content-encoding et al.) must not survive to confuse a
-        # reader into decoding twice.
+        # The rebuilt response carries the content as read, so the
+        # wire-framing fields (content-encoding et al.) must not survive to
+        # describe a framing it no longer has. A compressed answer never gets
+        # this far: the hop refuses it.
         async def _pinned(url, **kwargs):
             return self.PINNED
 
@@ -1640,7 +1641,7 @@ class TestHopBlockTagging:
                 _FakeUpstream(
                     headers={
                         "content-type": "application/json",
-                        "content-encoding": "gzip",
+                        "content-encoding": "identity",
                         "content-length": "9999",
                     },
                     chunks=[b'{"ok":', b" true}"],

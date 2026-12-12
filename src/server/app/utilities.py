@@ -17,6 +17,8 @@ from datetime import datetime
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
+from src.utils.refusals import refused
+
 logger = logging.getLogger(__name__)
 INTERNAL_SERVER_ERROR_DETAIL = "Internal Server Error"
 
@@ -66,14 +68,28 @@ async def health_check():
         result["presence"] = "retaking"
         return JSONResponse(result, status_code=503)
 
-    # Include checkpointer pool health if configured
+    # Include checkpointer pool health if configured. The route is
+    # unauthenticated and a driver's error names the database host, so the
+    # error text goes to the log only.
     try:
         checkpointer_health = await get_checkpointer_health(runtime.checkpointer)
+        error = checkpointer_health.pop("error", None)
+        if error:
+            refused(
+                logger, "health.error_withheld",
+                "Checkpointer health check failed (error kept out of /health): %s",
+                error, key="checkpointer",
+            )
         result["checkpointer"] = checkpointer_health
         if checkpointer_health.get("status") == "unhealthy":
             result["status"] = "degraded"
     except Exception as e:
-        result["checkpointer"] = {"status": "error", "error": str(e)}
+        refused(
+            logger, "health.error_withheld",
+            "Checkpointer health check raised (error kept out of /health): %s",
+            e, key="checkpointer",
+        )
+        result["checkpointer"] = {"status": "error"}
         result["status"] = "degraded"
 
     registry = get_global_registry()

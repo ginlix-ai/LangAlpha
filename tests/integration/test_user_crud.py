@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -238,3 +240,133 @@ class TestUserPreferences:
             "tech",
             "healthcare",
         ]
+
+
+class TestClaimLegacyUser:
+    """The auth-sync claim of a pre-sign-in row, against real rows."""
+
+    LEGACY_EMAIL = "legacy@example.com"
+    CALLER = "9b2f4c1e-3a7d-4e6b-8c0f-5d1a2b3c4d5e"
+    BEFORE = "2026-01-25T12:00:00Z"
+
+    @staticmethod
+    async def _insert(conn_factory, user_id, email, created_at=None, **cols):
+        columns = {"user_id": user_id, "email": email, **cols}
+        if created_at is not None:
+            columns["created_at"] = created_at
+        names = ", ".join(columns)
+        marks = ", ".join(["%s"] * len(columns))
+        async with conn_factory() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    f"INSERT INTO users ({names}) VALUES ({marks})",
+                    tuple(columns.values()),
+                )
+
+    async def test_claims_an_untouched_pre_sign_in_row_once(
+        self, patched_get_db_connection, cleanup_tables
+    ):
+        from src.server.database.user import claim_legacy_user, get_user
+
+        old_id = "2d7c9a10-55e1-4b8e-9f3a-6c4b1e0d2a77"
+        await self._insert(patched_get_db_connection, old_id, self.LEGACY_EMAIL, self.BEFORE)
+
+        claimed = await claim_legacy_user(self.LEGACY_EMAIL, self.CALLER, "google")
+
+        assert claimed["user_id"] == self.CALLER
+        assert claimed["auth_provider"] == "google"
+        assert claimed["last_login_at"] is not None
+        assert await get_user(old_id) is None
+
+        # Claimed once, it is no longer legacy: the same email claims nothing.
+        assert await claim_legacy_user(self.LEGACY_EMAIL, str(uuid4()), "google") is None
+        assert (await get_user(self.CALLER))["email"] == self.LEGACY_EMAIL
+
+    async def test_matches_the_address_in_any_case(
+        self, patched_get_db_connection, cleanup_tables
+    ):
+        from src.server.database.user import claim_legacy_user
+
+        await self._insert(
+            patched_get_db_connection, "Legacy@Example.com", "Legacy@Example.com", self.BEFORE
+        )
+
+        claimed = await claim_legacy_user(self.LEGACY_EMAIL, self.CALLER)
+
+        assert claimed["user_id"] == self.CALLER
+        assert claimed["email"] == self.LEGACY_EMAIL
+
+    async def test_claims_nothing_when_the_address_names_two_rows(
+        self, patched_get_db_connection, cleanup_tables
+    ):
+        from src.server.database.user import claim_legacy_user, get_user
+
+        await self._insert(patched_get_db_connection, "legacy-a", self.LEGACY_EMAIL, self.BEFORE)
+        await self._insert(patched_get_db_connection, "legacy-b", "LEGACY@example.com", self.BEFORE)
+
+        assert await claim_legacy_user(self.LEGACY_EMAIL, self.CALLER) is None
+        assert await get_user("legacy-a") is not None
+        assert await get_user("legacy-b") is not None
+
+    async def test_never_claims_a_row_made_since_verified_sign_in(
+        self, patched_get_db_connection, cleanup_tables
+    ):
+        """A row made since belongs to the account that made it, even one that
+        never signed in again and carries someone else's email."""
+        from src.server.database.user import claim_legacy_user, get_user
+
+        owner = "4e8a1f2c-7b3d-4a9e-8c6f-1d2e3f4a5b6c"
+        await self._insert(patched_get_db_connection, owner, self.LEGACY_EMAIL)
+
+        assert await claim_legacy_user(self.LEGACY_EMAIL, self.CALLER) is None
+        assert await get_user(owner) is not None
+        assert await get_user(self.CALLER) is None
+
+    @pytest.mark.parametrize(
+        "signed_in",
+        [{"auth_provider": "google"}, {"last_login_at": "2026-03-01T09:00:00Z"}],
+        ids=["provider", "last-login"],
+    )
+    async def test_never_claims_a_pre_sign_in_row_already_signed_into(
+        self, patched_get_db_connection, cleanup_tables, signed_in
+    ):
+        from src.server.database.user import claim_legacy_user, get_user
+
+        owner = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        await self._insert(
+            patched_get_db_connection, owner, self.LEGACY_EMAIL, self.BEFORE, **signed_in
+        )
+
+        assert await claim_legacy_user(self.LEGACY_EMAIL, self.CALLER) is None
+        assert await get_user(owner) is not None
+
+    async def test_claims_nothing_under_another_email(
+        self, patched_get_db_connection, cleanup_tables
+    ):
+        from src.server.database.user import claim_legacy_user
+
+        await self._insert(
+            patched_get_db_connection,
+            "2d7c9a10-55e1-4b8e-9f3a-6c4b1e0d2a77",
+            self.LEGACY_EMAIL,
+            self.BEFORE,
+        )
+
+        assert await claim_legacy_user("someone@example.com", self.CALLER) is None
+
+    async def test_of_two_racing_claims_one_wins(
+        self, patched_get_db_connection, cleanup_tables
+    ):
+        import asyncio
+
+        from src.server.database.user import claim_legacy_user
+
+        await self._insert(patched_get_db_connection, "legacy-race", self.LEGACY_EMAIL, self.BEFORE)
+        other = str(uuid4())
+
+        results = await asyncio.gather(
+            claim_legacy_user(self.LEGACY_EMAIL, self.CALLER),
+            claim_legacy_user(self.LEGACY_EMAIL, other),
+        )
+
+        assert sum(r is not None for r in results) == 1

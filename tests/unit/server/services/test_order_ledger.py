@@ -380,6 +380,33 @@ async def test_an_execution_refused_before_approval_names_the_reason_once(
 
 
 @pytest.mark.asyncio
+async def test_an_order_the_relay_cannot_sign_for_is_refused_loudly(monkeypatch, caplog):
+    # No relay secret: the approved order cannot be authorized, and the
+    # operator is told which setting stops it.
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    row = _fake_db(monkeypatch, _row(status="approved"))
+
+    async def consume_attempt(attempt_id: str) -> dict[str, Any]:
+        row["status"] = "submitting"
+        return dict(row)
+
+    monkeypatch.setattr(module, "consume_attempt", consume_attempt)
+    monkeypatch.setattr(module, "EGRESS_RELAY_SECRET", "")
+    ledger = OrderAttemptLedger(user_id="u1", thread_id="t1")
+
+    with caplog.at_level("WARNING", logger=module.__name__):
+        refusal = await ledger.consume(row["attempt_id"])
+
+    assert isinstance(refusal, Refusal)
+    [line] = [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith("[guard:orders.execution_token]")
+    ]
+    assert "brokerage moomoo" in line and repr(TOOL) in line
+    assert "EGRESS_RELAY_SECRET" in line
+
+
+@pytest.mark.asyncio
 async def test_an_attempt_that_is_not_there_settles_nothing(monkeypatch):
     _fake_db(monkeypatch, _row())
     ledger = OrderAttemptLedger(user_id="u1", thread_id="t1")

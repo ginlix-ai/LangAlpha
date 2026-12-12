@@ -23,6 +23,8 @@ from e2b import (
 )
 from e2b.sandbox.filesystem.filesystem import FileType, WriteEntry
 
+from src.utils.refusals import refused
+
 from harness.config.core import PlatformSecretDefinition
 from harness.core.paths import DEFAULT_SANDBOX_ROOT, SandboxLayout
 from harness.core.sandbox.providers._e2b_common import _USER
@@ -318,13 +320,32 @@ class E2BRuntime(ExecSessionRuntime):
         # which keeps them in the order they were written.
         # Read as it arrives and cut at the cap, where the command is killed.
         sandbox = await self._ready(timeout)
-        return await run_capped(sandbox, f"exec 2>&1\n{command}", timeout=timeout, envs=env)
+        return self._note_cut(
+            await run_capped(sandbox, f"exec 2>&1\n{command}", timeout=timeout, envs=env),
+            self.exec_output_cap,
+        )
 
     async def exec_read(self, command: str, timeout: int = 60) -> ExecResult:
         sandbox = await self._ready(timeout)
-        return await run_capped(
-            sandbox, f"exec 2>&1\n{command}", timeout=timeout, cap=READ_OUTPUT_CAP
+        return self._note_cut(
+            await run_capped(
+                sandbox, f"exec 2>&1\n{command}", timeout=timeout, cap=READ_OUTPUT_CAP
+            ),
+            READ_OUTPUT_CAP,
         )
+
+    def _note_cut(self, result: ExecResult, cap: int) -> ExecResult:
+        if result.stdout_truncated:
+            refused(
+                logger,
+                "sandbox.output_cap",
+                "E2B sandbox %s: a command's output passed the %d-byte cap; the "
+                "command was killed there and only its head was kept",
+                self.id,
+                cap,
+                key=self.id,
+            )
+        return result
 
     async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
         return await open_e2b_stream(self, command, keep_awake=keep_awake)

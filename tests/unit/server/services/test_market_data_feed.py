@@ -198,6 +198,25 @@ class TestRefCounting:
         assert "c1" not in self.manager._consumers
 
     @pytest.mark.asyncio
+    async def test_a_close_cancelled_on_the_upstream_send_still_removes_the_consumer(self):
+        handle = self.manager.register_consumer("c1", lambda r, b: None)
+        await handle.subscribe(["AAPL"])
+        stuck = asyncio.Event()
+
+        async def never_sends(symbols):
+            await stuck.wait()
+
+        self.manager._send_unsubscribe = never_sends
+
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(handle.close(), 0.05)
+
+        assert "c1" not in self.manager._consumers
+        assert "c1" not in self.manager._consumer_symbols
+        assert "AAPL" not in self.manager._symbol_refcount
+        assert handle.subscribed_symbols == set()
+
+    @pytest.mark.asyncio
     async def test_duplicate_subscribe_is_idempotent(self):
         handle = self.manager.register_consumer("c1", lambda r, b: None)
         await handle.subscribe(["AAPL"])

@@ -1402,6 +1402,66 @@ async def test_provider_ref_is_withheld_from_a_non_owner(sample_computer_dict):
     assert computer_to_response(row, owner=False).provider_ref is None
 
 
+def _shared_computer(sample_computer_dict, **overrides):
+    """A shared workspace's computer: its row is the holder's, and the
+    caller reaches it as one of the workspace's members."""
+    return sample_computer_dict(
+        computer_id=COMPUTER_ID,
+        user_id="shared-0000",
+        provider_ref="sandbox-secret",
+        config={"cli_slots": 2},
+        **overrides,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_member_reads_a_shared_computer_without_its_ref_or_config(
+    client, sample_computer_dict
+):
+    shared = _shared_computer(sample_computer_dict)
+    with (
+        patch("src.server.app.computers.get_computer", AsyncMock(return_value=shared)),
+        patch("src.server.app.computers.computer_access", AsyncMock()),
+        patch(
+            "src.server.app.computers.count_live_workspaces_by_computer",
+            AsyncMock(return_value={COMPUTER_ID: 1}),
+        ),
+    ):
+        resp = await client.get(f"/api/v1/computers/{COMPUTER_ID}")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["provider_ref"] is None
+    assert body["config"] is None
+    assert body["workspace_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_member_reads_a_shared_computers_session_without_its_refs(
+    client, sample_computer_dict, mock_computer_manager
+):
+    shared = _shared_computer(sample_computer_dict, status="running")
+    session = MagicMock()
+    session.sandbox.sandbox_id = "sandbox-live"
+    session.sandbox.runtime = MagicMock()
+    mock_computer_manager.cached_session_for_computer = MagicMock(return_value=session)
+    with (
+        patch("src.server.app.computers.get_computer", AsyncMock(return_value=shared)),
+        patch("src.server.app.computers.computer_access", AsyncMock()),
+        patch(
+            "src.server.app.computers._computer_manager",
+            return_value=mock_computer_manager,
+        ),
+    ):
+        resp = await client.get(f"/api/v1/computers/{COMPUTER_ID}/session")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ready"] is True
+    assert body["provider_ref"] is None
+    assert body["session_provider_ref"] is None
+
+
 @pytest.mark.asyncio
 async def test_an_unobserved_layout_is_null_not_version_zero(sample_computer_dict):
     """046 backfills the column at 0 and only an asset sync replaces it, so a
@@ -2382,10 +2442,14 @@ async def test_only_the_app_moves_home_off_the_primary(pat_client, mock_computer
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("computer_token", [False, True], ids=["pat", "computer-token"])
-async def test_only_the_app_renames_a_computer(computer_token, computer):
+async def test_only_the_app_renames_a_computer(
+    computer_token, computer, caplog, monkeypatch
+):
     """A computer's name is what an approval shows of who asks and what it
     would act on, so a token cannot rename one, its own or another."""
     from src.server.app.computers import router
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     from src.server.dependencies.principal import Principal, get_principal
 
     # A computer's token authenticates as its own class, as get_principal reads it.
@@ -2409,6 +2473,12 @@ async def test_only_the_app_renames_a_computer(computer_token, computer):
 
     assert resp.status_code == 403
     rename.assert_not_awaited()
+    [line] = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("[guard:computers.rename]")
+    ]
+    assert COMPUTER_ID in line and "test-user-123" in line and f"a {auth} token" in line
 
 
 @pytest.mark.asyncio

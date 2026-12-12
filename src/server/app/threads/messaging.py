@@ -64,6 +64,7 @@ from src.observability import (
 
 # The process handles the lifespan sets at startup
 from src.server import runtime
+from src.utils.refusals import refused
 
 from ._deps import SSE_HEADERS, _get_service_token, _track_task, logger, router
 
@@ -223,7 +224,7 @@ async def _admit(
     *,
     from_path: bool = False,
 ) -> AdmittedTurn:
-    body = _client_body(body, raw_request)
+    body = _client_body(body, raw_request, user_id=principal.user_id)
     checked = await cli_approval.admit_turn(
         raw_request, principal, body, thread_id, from_path=from_path
     )
@@ -244,7 +245,7 @@ async def _admit_new_thread(
     resolves to that thread."""
     thread_id = None
     # Cleared before the lookup too: only a channel gateway names an external id.
-    request = _client_body(request, raw_request)
+    request = _client_body(request, raw_request, user_id=principal.user_id)
     if request.external_thread_id and request.platform:
         thread_id = await lookup_thread_by_external_id(
             request.platform, request.external_thread_id, principal.user_id
@@ -320,7 +321,9 @@ _SERVER_ONLY_FIELDS = (
 )
 
 
-def _client_body(request: ChatRequest, raw_request: Request) -> ChatRequest:
+def _client_body(
+    request: ChatRequest, raw_request: Request, *, user_id: str | None = None
+) -> ChatRequest:
     """``request`` with the server-only fields cleared, unless the server sent it.
 
     Cleared as the body enters, before the route settles anything: a
@@ -330,6 +333,18 @@ def _client_body(request: ChatRequest, raw_request: Request) -> ChatRequest:
     if is_server_request(raw_request):
         return request
     cleared = {name: None for name in _SERVER_ONLY_FIELDS if getattr(request, name)}
+    if cleared:
+        route = getattr((getattr(raw_request, "scope", None) or {}).get("route"), "path", "?")
+        refused(
+            logger,
+            "chat.server_only_fields",
+            "chat request from user %s on %s: dropped %s, which only the server's "
+            "own requests (X-Service-Token) may set",
+            user_id,
+            route,
+            ", ".join(sorted(cleared)),
+            key=(user_id, route),
+        )
     return request.model_copy(update=cleared) if cleared else request
 
 
@@ -922,9 +937,12 @@ async def _prime_dispatch(
             await scope.release_slot()
             if gated_gen:
                 await reserve.retract_dispatch_gen(thread_id, gated_gen, run_id)
+            logger.error(
+                f"Dispatch could not start durably: thread_id={thread_id} run_id={run_id}: {e}"
+            )
             raise HTTPException(
                 status_code=503,
-                detail=f"Dispatch could not start durably: {e}",
+                detail="Dispatch could not start durably",
             )
         if isinstance(first, HandOffSteered):
             await gen.aclose()
@@ -1005,7 +1023,8 @@ async def reconnect_to_stream(
                 yield event
         except Exception as e:
             logger.error(f"[AGENT_RECONNECT] Error: {e}", exc_info=True)
-            yield f'event: error\ndata: {{"error": "Reconnection failed: {str(e)}"}}\n\n'
+            payload = json.dumps({"error": "Reconnection failed"})
+            yield f"event: error\ndata: {payload}\n\n"
 
     return StreamingResponse(
         stream_reconnection(),
@@ -1232,9 +1251,7 @@ async def replay_thread_messages(
         raise
     except Exception as e:
         logger.exception(f"Error replaying thread {thread_id}: {e}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to replay thread: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to replay thread")
 
 
 # =============================================================================

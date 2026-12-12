@@ -40,6 +40,19 @@ redis = connect_suite.redis
 phase1 = connect_suite.phase1
 
 
+@pytest.fixture(autouse=True)
+def _fresh_refusal_log(monkeypatch):
+    # Refusal lines are written once a minute per key; every test starts clean.
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+def _guard_lines(caplog, guard: str) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith(f"[guard:{guard}]")
+    ]
+
+
 # ---------------------------------------------------------------------------
 # A stored registration is reused only where it was made
 # ---------------------------------------------------------------------------
@@ -105,7 +118,7 @@ class TestRegistrationBinding:
 
         assert result.client_id == "client-fresh"
         send.assert_awaited_once()
-        assert any(r.levelno == logging.WARNING for r in caplog.records)
+        assert _guard_lines(caplog, "mcp_oauth.credentials_unreadable")
 
     async def test_a_registration_for_another_server_is_not_reused(self, monkeypatch):
         """Same row name, same issuer string, another server: its secret must
@@ -121,16 +134,19 @@ class TestRegistrationBinding:
         "field", ["registration_endpoint", "authorization_endpoint", "token_endpoint"]
     )
     async def test_a_registration_made_against_other_endpoints_is_not_reused(
-        self, monkeypatch, field
+        self, monkeypatch, field, caplog
     ):
         """An issuer is a name the metadata document picks; the endpoints are
         where the client was registered and where its secret goes."""
         current = _as_metadata(**{field: "https://evil.example.test/x"})
 
-        result, send = await _register(monkeypatch, _stored(), as_metadata=current)
+        with caplog.at_level(logging.WARNING, logger=connect.logger.name):
+            result, send = await _register(monkeypatch, _stored(), as_metadata=current)
 
         assert result.client_id == "client-fresh"
         send.assert_awaited_once()
+        [line] = _guard_lines(caplog, "mcp_oauth.registration_not_reused")
+        assert SERVER_NAME in line and field in line
 
     async def test_a_registration_outlives_the_server_closing_registration(
         self, monkeypatch
@@ -198,25 +214,35 @@ class TestNoRegistrationForAConnectThatCannotPark:
         return register
 
     async def test_no_at_rest_key_refuses_before_registering(
-        self, monkeypatch, redis, phase1, registered
+        self, monkeypatch, redis, phase1, registered, caplog
     ):
         """The state record and the connection are both sealed with it, so a
         deployment without one would register a client on every attempt and
         keep none of them."""
         monkeypatch.setattr(connect, "encryption_configured", lambda: False)
 
-        with pytest.raises(connect.McpOAuthError, match="encryption key"):
+        with (
+            caplog.at_level(logging.WARNING, logger=connect.logger.name),
+            pytest.raises(connect.McpOAuthError, match="encryption key"),
+        ):
             await start_connect(USER_ID, SERVER_NAME)
 
         registered.assert_not_awaited()
         assert redis.states() == {}
+        [line] = _guard_lines(caplog, "mcp_oauth.encryption_key")
+        assert "BYOK_ENCRYPTION_KEY" in line
 
     async def test_a_refused_authorization_endpoint_refuses_before_registering(
-        self, redis, phase1, registered
+        self, redis, phase1, registered, caplog
     ):
         phase1.pin_error = EgressBlockedError("private address")
 
-        with pytest.raises(connect.McpOAuthError, match="authorization endpoint"):
+        with (
+            caplog.at_level(logging.WARNING, logger=connect.logger.name),
+            pytest.raises(connect.McpOAuthError, match="authorization endpoint"),
+        ):
             await start_connect(USER_ID, SERVER_NAME)
 
         registered.assert_not_awaited()
+        [line] = _guard_lines(caplog, "mcp_oauth.authorize_endpoint")
+        assert SERVER_NAME in line

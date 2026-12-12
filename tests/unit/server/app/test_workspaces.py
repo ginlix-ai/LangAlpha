@@ -2434,3 +2434,99 @@ async def test_a_move_past_setting_its_folder_aside_is_not_cancellable(client, p
         resp = await client.post(f"/api/v1/workspaces/{ws['workspace_id']}/move/cancel")
 
     _assert_move_refusal(resp, "not_cancellable")
+
+
+# ---------------------------------------------------------------------------
+# A shared workspace's provider ref and config stay with its owner
+# ---------------------------------------------------------------------------
+
+
+def _shared_ws(**overrides):
+    return _ws(
+        user_id="shared-holder",
+        config={"owner": "setting"},
+        **overrides,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_member_reading_a_shared_workspace_gets_no_provider_ref_or_config(client):
+    from src.server.services.shared_workspaces.access import Access
+
+    ws = _shared_ws()
+    with (
+        patch("src.server.app.workspaces.db_get_workspace", AsyncMock(return_value=ws)),
+        patch("src.server.app.workspaces.workspace_access", AsyncMock(return_value=Access("test-user-123"))),
+    ):
+        body = (await client.get(f"/api/v1/workspaces/{ws['workspace_id']}")).json()
+
+    assert body["sandbox_id"] is None
+    assert body["config"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_manager_updating_a_shared_workspace_gets_no_provider_ref_or_config(client):
+    from src.server.services.shared_workspaces.access import Access
+
+    ws = _shared_ws()
+    with (
+        patch("src.server.app.workspaces.db_get_workspace", AsyncMock(return_value=ws)),
+        patch("src.server.app.workspaces.workspace_access", AsyncMock(return_value=Access("test-user-123"))),
+        patch("src.server.app.workspaces.publish_workspace_changed", AsyncMock()),
+        patch(
+            "src.server.app.workspaces.db_update_workspace",
+            AsyncMock(return_value={**ws, "name": "New"}),
+        ),
+    ):
+        resp = await client.put(f"/api/v1/workspaces/{ws['workspace_id']}", json={"name": "New"})
+
+    assert resp.status_code == 200
+    assert resp.json()["name"] == "New"
+    assert resp.json()["sandbox_id"] is None
+    assert resp.json()["config"] is None
+
+
+@pytest.mark.asyncio
+async def test_an_owner_still_reads_the_provider_ref_and_config_on_get_and_put(client):
+    ws = _ws(config={"owner": "setting"})
+    with (
+        patch("src.server.app.workspaces.db_get_workspace", AsyncMock(return_value=ws)),
+        patch("src.server.app.workspaces.db_update_workspace", AsyncMock(return_value=ws)),
+    ):
+        got = (await client.get(f"/api/v1/workspaces/{ws['workspace_id']}")).json()
+        put = (await client.put(f"/api/v1/workspaces/{ws['workspace_id']}", json={"name": "x"})).json()
+
+    for body in (got, put):
+        assert body["sandbox_id"] == "sandbox-abc"
+        assert body["config"] == {"owner": "setting"}
+
+
+@pytest.mark.asyncio
+async def test_the_shared_workspaces_list_and_create_withhold_the_ref_and_config():
+    from src.server.app import shared_workspaces as route
+    from src.server.models.shared_workspace import SharedBlock
+
+    ws = _shared_ws()
+    block = MagicMock(spec=SharedBlock)
+    principal = SimpleNamespace(user_id="test-user-123", computer_id=None)
+    policy = MagicMock()
+    policy.allows.return_value = True
+    with (
+        patch.object(route.service, "require_seat", AsyncMock()),
+        patch.object(route, "require_policy", AsyncMock(return_value=policy)),
+        patch.object(route.service, "list_for", AsyncMock(return_value=[(ws, block, False)])),
+        patch.object(route.service, "create", AsyncMock(return_value=(ws, object()))),
+        patch.object(route.service, "shared_block", AsyncMock(return_value=block)),
+        patch.object(route, "db_get_workspace", AsyncMock(return_value=ws)),
+    ):
+        listed = await route.list_shared_workspaces(principal)
+        created = await route.create_shared_workspace(
+            SimpleNamespace(
+                name="n", description=None, everyone=False, members=[], team_id=None
+            ),
+            principal,
+        )
+
+    for response in (listed.workspaces[0].workspace, created.workspace):
+        assert response.sandbox_id is None
+        assert response.config is None

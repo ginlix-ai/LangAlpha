@@ -23,6 +23,7 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from src.server.app import market_data_ws as mod
+from src.server.auth.jwt_bearer import AuthInfo
 
 _AM_FRAME = (
     '{"ev":"AM","sym":"AAPL","o":100.0,"h":101.0,"l":99.5,"c":100.5,'
@@ -33,6 +34,20 @@ _PARSED = {
     "high": 101.0, "low": 99.5, "close": 100.5, "volume": 1200,
 }
 _STATUS_MSG = '{"type":"status","status":"connected"}'
+# What ``authenticate_websocket`` returns for a socket the route admits.
+_USER = AuthInfo(user_id="u1")
+
+
+@pytest.fixture(autouse=True)
+def _fresh_refusals(monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+def _guard_lines(caplog, guard: str) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith(f"[guard:{guard}]")
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -201,7 +216,7 @@ class TestWsIntervalAllowlist:
 
     def test_unknown_interval_closes_1008_before_get_instance(self, monkeypatch):
         # Auth would pass — the interval guard runs first, so it never matters.
-        monkeypatch.setattr(mod, "authenticate_websocket", AsyncMock(return_value="u1"))
+        monkeypatch.setattr(mod, "authenticate_websocket", AsyncMock(return_value=_USER))
         get_instance = Mock()
         monkeypatch.setattr(mod.MarketDataFeed, "get_instance", get_instance)
 
@@ -217,7 +232,7 @@ class TestWsIntervalAllowlist:
     def test_allowed_interval_reaches_get_instance(self, monkeypatch):
         """Control: a whitelisted interval accepts and does mint the feed —
         proving the 1008 above is the interval guard, not a blanket refusal."""
-        monkeypatch.setattr(mod, "authenticate_websocket", AsyncMock(return_value="u1"))
+        monkeypatch.setattr(mod, "authenticate_websocket", AsyncMock(return_value=_USER))
         feed = _FakeFeed()
         monkeypatch.setattr(mod.MarketDataFeed, "get_instance", Mock(return_value=feed))
 
@@ -235,7 +250,7 @@ class TestWsControlFrames:
     serving — a following valid subscribe still routes through the handle."""
 
     def _connect(self, monkeypatch):
-        monkeypatch.setattr(mod, "authenticate_websocket", AsyncMock(return_value="u1"))
+        monkeypatch.setattr(mod, "authenticate_websocket", AsyncMock(return_value=_USER))
         feed = _FakeFeed()
         monkeypatch.setattr(mod.MarketDataFeed, "get_instance", Mock(return_value=feed))
         client = _ws_app()
@@ -272,6 +287,18 @@ class TestWsControlFrames:
             ws.send_json({"action": "ping"})
             assert ws.receive_json() == {"type": "pong"}
         feed.handle.subscribe.assert_awaited_once_with(["AAPL"])
+
+    def test_an_unsubscribe_names_the_symbols_as_the_subscribe_stored_them(self, monkeypatch):
+        """A subscribe is stored trimmed, so an unsubscribe with the same
+        padded string must undo it."""
+        feed, ws_ctx = self._connect(monkeypatch)
+        with ws_ctx as ws:
+            ws.send_json({"action": "subscribe", "symbols": ["  aapl "]})
+            ws.send_json({"action": "unsubscribe", "symbols": ["  aapl ", 7]})
+            ws.send_json({"action": "ping"})
+            assert ws.receive_json() == {"type": "pong"}
+        feed.handle.subscribe.assert_awaited_once_with(["aapl"])
+        feed.handle.unsubscribe.assert_awaited_once_with(["aapl"])
 
 
 # ---------------------------------------------------------------------------
@@ -347,6 +374,42 @@ class TestFlushResilience:
                 with pytest.raises(asyncio.CancelledError):
                     await task
             mod._pending_bars.pop(key, None)
+
+    @pytest.mark.asyncio
+    async def test_a_flush_cut_short_requeues_its_batch_and_stops_its_caller(self, monkeypatch):
+        """A deadline around several flushes (the connection's clean-up) ends
+        at the first one it interrupts, and that batch stays buffered."""
+        from src.server.services.cache.intraday_cache_service import IntradayCacheService
+
+        first, second = "ohlcv:AAPL.XNAS:ohlcv-1s", "ohlcv:MSFT.XNAS:ohlcv-1s"
+        read: list[str] = []
+
+        class _SlowCache(_FlushStubCache):
+            async def get(self, key):
+                read.append(key)
+                await asyncio.sleep(0.5)
+                return None
+
+        monkeypatch.setattr(mod, "get_cache_client", lambda: _SlowCache())
+        svc = Mock()
+        svc._get_refresh_lock = Mock(side_effect=lambda _key: asyncio.Lock())
+        monkeypatch.setattr(IntradayCacheService, "get_instance", Mock(return_value=svc))
+        batch = [_flush_bar(1000)]
+        for key in (first, second):
+            mod._pending_bars.pop(key, None)
+
+        async def release():
+            await mod._flush_to_redis(first, batch)
+            await mod._flush_to_redis(second, [_flush_bar(1000)])
+
+        try:
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(release(), 0.05)
+            assert read == [first]
+            assert mod._pending_bars.get(first) == batch
+        finally:
+            for key in (first, second):
+                mod._pending_bars.pop(key, None)
 
     @pytest.mark.asyncio
     async def test_flush_preserves_rest_lineage(self, monkeypatch):
@@ -429,12 +492,331 @@ class TestCapSubscribe:
         out = mod._cap_subscribe(set(), ["AAPL", 42, "", "X" * 25, None])
         assert out == ["AAPL"]
 
-    def test_per_connection_budget_enforced(self, monkeypatch):
+    def test_per_connection_budget_enforced(self, monkeypatch, caplog):
         monkeypatch.setattr(mod, "_MAX_WS_SYMBOLS", 3)
-        out = mod._cap_subscribe({"A", "B"}, ["C", "D"])
+        out = mod._cap_subscribe({"A", "B"}, ["C", "D", "*"], user_id="u1")
         assert out == ["C"]
+        (line,) = _guard_lines(caplog, "market_data_ws.subscribe_cap")
+        assert "u1" in line and "1 not a symbol" in line and "1 past the cap of 3" in line
+        # A user sending more such frames is not logged frame by frame.
+        mod._cap_subscribe({"A", "B"}, ["C", "D"], user_id="u1")
+        assert len(_guard_lines(caplog, "market_data_ws.subscribe_cap")) == 1
 
     def test_already_subscribed_symbols_cost_no_budget(self, monkeypatch):
         monkeypatch.setattr(mod, "_MAX_WS_SYMBOLS", 2)
         out = mod._cap_subscribe({"A", "B"}, ["a", "C"])
         assert out == ["a"]  # a re-subscribe passes at cap; the new symbol drops
+
+    @pytest.mark.parametrize(
+        "symbol",
+        [
+            "AAPL", "aapl", "BRK.B", "BRK-B", "0700.HK", "600519.SS", "M&M.NS",
+            "AAPL.XNAS", "SPX.INDEX", "BTC-USD.CRYPTO", "EUR-USD.FX",
+            "ES=F", "EURUSD=X", "^GSPC", "^N225", "I:SPX", "X:BTCUSD",
+        ],
+    )
+    def test_product_spellings_are_admitted(self, symbol):
+        assert mod._cap_subscribe(set(), [symbol]) == [symbol]
+
+    @pytest.mark.parametrize(
+        "symbol",
+        [
+            "*",  # the upstream's every-symbol subscription
+            "AAPL,A.*",  # a second channel in the upstream's comma-joined list
+            "A.*", "AAPL TSLA", "../AAPL", "AAPL/B", "AAPL?x=1", "%41APL",
+            "AAPL.", ".AAPL", "A..B", "^", "^^GSPC", "I:", "AA\nPL", "АAPL",
+        ],
+    )
+    def test_junk_is_refused(self, symbol):
+        assert mod._cap_subscribe(set(), [symbol]) == []
+
+    def test_surrounding_whitespace_never_reaches_the_feed(self):
+        assert mod._cap_subscribe(set(), ["  AAPL ", "TSLA\n"]) == ["AAPL", "TSLA"]
+
+
+# ---------------------------------------------------------------------------
+# per-user connection cap and session watch
+# ---------------------------------------------------------------------------
+
+
+class _Pipeline:
+    def __init__(self, redis):
+        self._redis, self._ops = redis, []
+
+    def zremrangebyscore(self, key, lo, hi):
+        self._ops.append(("rem", key, hi))
+        return self
+
+    def zadd(self, key, mapping, xx=False):
+        self._ops.append(("add", key, mapping))
+        return self
+
+    def zcard(self, key):
+        self._ops.append(("card", key))
+        return self
+
+    def expire(self, key, ttl):
+        self._ops.append(("expire", key))
+        return self
+
+    async def execute(self):
+        out = []
+        for op in self._ops:
+            members = self._redis.zsets.setdefault(op[1], {})
+            if op[0] == "rem":
+                for m in [m for m, s in members.items() if s <= op[2]]:
+                    del members[m]
+                out.append(0)
+            elif op[0] == "add":
+                members.update(op[2])
+                out.append(len(op[2]))
+            elif op[0] == "card":
+                out.append(len(members))
+            else:
+                out.append(True)
+        return out
+
+
+class _Redis:
+    def __init__(self, down: bool = False):
+        self.zsets: dict[str, dict[str, float]] = {}
+        self.down = down
+
+    def pipeline(self):
+        if self.down:
+            raise ConnectionError("redis is down")
+        return _Pipeline(self)
+
+    async def zrem(self, key, member):
+        self.zsets.get(key, {}).pop(member, None)
+
+
+class _Cache:
+    def __init__(self, client):
+        self.client, self.enabled = client, True
+
+
+class TestConnectionCap:
+    URL = "/ws/v1/market-data/aggregates/stock?interval=second"
+
+    def _setup(self, monkeypatch, redis: _Redis, cap: int = 1):
+        monkeypatch.setattr(mod, "authenticate_websocket", AsyncMock(return_value=_USER))
+        monkeypatch.setattr(mod, "get_cache_client", lambda: _Cache(redis))
+        monkeypatch.setattr(mod, "_MAX_WS_CONNECTIONS_PER_USER", cap)
+        get_instance = Mock(return_value=_FakeFeed())
+        monkeypatch.setattr(mod.MarketDataFeed, "get_instance", get_instance)
+        return get_instance
+
+    def test_a_connection_over_the_cap_is_refused_before_the_feed(self, monkeypatch, caplog):
+        redis = _Redis()
+        get_instance = self._setup(monkeypatch, redis, cap=1)
+        client = _ws_app()
+        with client.websocket_connect(self.URL) as first:
+            first.send_json({"action": "ping"})
+            assert first.receive_json() == {"type": "pong"}
+            with pytest.raises(WebSocketDisconnect) as exc:
+                with client.websocket_connect(self.URL):
+                    pass
+            assert exc.value.code == status.WS_1013_TRY_AGAIN_LATER
+            assert get_instance.call_count == 1
+            assert len(redis.zsets[mod.connections_key("u1")]) == 1
+        (line,) = _guard_lines(caplog, "market_data_ws.connection_cap")
+        assert "user=u1" in line
+
+    def test_a_closed_connection_frees_its_slot(self, monkeypatch):
+        redis = _Redis()
+        self._setup(monkeypatch, redis, cap=1)
+        client = _ws_app()
+        for _ in range(2):  # the second fits only if the first was released
+            with client.websocket_connect(self.URL) as ws:
+                ws.send_json({"action": "ping"})
+                assert ws.receive_json() == {"type": "pong"}
+        assert redis.zsets[mod.connections_key("u1")] == {}
+
+    def test_a_slot_whose_holder_stopped_renewing_is_reaped(self, monkeypatch):
+        redis = _Redis()
+        self._setup(monkeypatch, redis, cap=1)
+        # A slot left by a worker that died long ago.
+        redis.zsets[mod.connections_key("u1")] = {"dead": _time.time() - mod._SLOT_STALE_S - 1}
+        client = _ws_app()
+        with client.websocket_connect(self.URL) as ws:
+            ws.send_json({"action": "ping"})
+            assert ws.receive_json() == {"type": "pong"}
+
+    def test_redis_down_fails_open(self, monkeypatch):
+        self._setup(monkeypatch, _Redis(down=True), cap=0)
+        client = _ws_app()
+        with client.websocket_connect(self.URL) as ws:
+            ws.send_json({"action": "ping"})
+            assert ws.receive_json() == {"type": "pong"}
+
+    def test_a_feed_that_fails_to_start_frees_its_slot(self, monkeypatch):
+        redis = _Redis()
+        get_instance = self._setup(monkeypatch, redis, cap=1)
+        get_instance.return_value.start.side_effect = RuntimeError("upstream down")
+        client = _ws_app()
+        with pytest.raises(RuntimeError):
+            with client.websocket_connect(self.URL):
+                pass
+        assert redis.zsets[mod.connections_key("u1")] == {}
+
+
+class TestSessionWatch:
+    def _setup(self, monkeypatch, admit=None, expires_in: float = 3600):
+        session = AuthInfo(user_id="u1", expires_at=_time.time() + expires_in)
+        monkeypatch.setattr(mod, "authenticate_websocket", AsyncMock(return_value=session))
+        monkeypatch.setattr(mod.MarketDataFeed, "get_instance", Mock(return_value=_FakeFeed()))
+        monkeypatch.setattr(mod, "_WATCH_S", 0.05)
+        monkeypatch.setattr(mod, "admit", admit or AsyncMock())
+
+    def test_the_connection_ends_when_its_token_expires(self, monkeypatch):
+        self._setup(monkeypatch, expires_in=1)
+        client = _ws_app()
+        with client.websocket_connect(
+            "/ws/v1/market-data/aggregates/stock?interval=second"
+        ) as ws:
+            with pytest.raises(WebSocketDisconnect) as exc:
+                ws.receive_json()
+        # Not 1008: the client reconnects with a fresh token.
+        assert exc.value.code == mod._CLOSE_SESSION_EXPIRED
+
+    def test_a_suspended_account_is_disconnected(self, monkeypatch, caplog):
+        from src.server.services.account import AccountSuspended
+
+        suspended = AccountSuspended(status_code=403, detail={"message": "suspended"})
+        admit = AsyncMock(side_effect=[None, suspended])
+        self._setup(monkeypatch, admit)
+        client = _ws_app()
+        with client.websocket_connect(
+            "/ws/v1/market-data/aggregates/stock?interval=second"
+        ) as ws:
+            with pytest.raises(WebSocketDisconnect) as exc:
+                ws.receive_json()
+        assert exc.value.code == status.WS_1008_POLICY_VIOLATION
+        assert admit.await_count == 2
+        (line,) = _guard_lines(caplog, "market_data_ws.account_suspended")
+        assert "u1" in line
+
+    def test_a_failed_account_read_keeps_the_connection(self, monkeypatch, caplog):
+        admit = AsyncMock(side_effect=RuntimeError("auth service down"))
+        self._setup(monkeypatch, admit)
+        client = _ws_app()
+        with client.websocket_connect(
+            "/ws/v1/market-data/aggregates/stock?interval=second"
+        ) as ws:
+            _time.sleep(0.2)
+            ws.send_json({"action": "ping"})
+            assert ws.receive_json() == {"type": "pong"}
+        assert admit.await_count >= 2
+        # Once a minute, however many ticks failed.
+        (line,) = _guard_lines(caplog, "market_data_ws.account_check_failed")
+        assert "RuntimeError" in line and "auth service down" not in line
+
+    def test_the_local_identity_is_never_rechecked(self, monkeypatch):
+        admit = AsyncMock()
+        self._setup(monkeypatch, admit)
+        monkeypatch.setattr(
+            mod, "authenticate_websocket", AsyncMock(return_value=AuthInfo(user_id="u1"))
+        )
+        client = _ws_app()
+        with client.websocket_connect(
+            "/ws/v1/market-data/aggregates/stock?interval=second"
+        ) as ws:
+            _time.sleep(0.2)
+            ws.send_json({"action": "ping"})
+            assert ws.receive_json() == {"type": "pong"}
+        admit.assert_not_awaited()
+
+
+class _FakeSocket:
+    """A WebSocket stand-in that delivers one frame, then stays quiet until
+    cancelled, and records how the route closed it."""
+
+    def __init__(self, frame: str, *, pong_hangs: bool = False):
+        self._frames = [frame]
+        self._pong_hangs = pong_hangs
+        self.closed: tuple[int, str] | None = None
+
+    async def accept(self):
+        pass
+
+    async def receive_text(self):
+        if self._frames:
+            return self._frames.pop()
+        await asyncio.Event().wait()
+
+    async def send_text(self, text):
+        if self._pong_hangs and "pong" in text:
+            await asyncio.Event().wait()
+
+    async def close(self, code=1000, reason=""):
+        self.closed = (code, reason)
+
+
+class TestControlFrameAgainstTheSession:
+    """The session ending cuts short a control operation that is stuck."""
+
+    BOUND_S = 3.0
+
+    async def _run(self, monkeypatch, socket, handle=None):
+        redis = _Redis()
+        feed = _FakeFeed()
+        if handle is not None:
+            feed.handle = handle
+        session = AuthInfo(user_id="u1", expires_at=_time.time() + 0.3)
+        monkeypatch.setattr(mod, "authenticate_websocket", AsyncMock(return_value=session))
+        monkeypatch.setattr(mod, "get_cache_client", lambda: _Cache(redis))
+        monkeypatch.setattr(mod.MarketDataFeed, "get_instance", Mock(return_value=feed))
+        monkeypatch.setattr(mod, "_WATCH_S", 0.05)
+        monkeypatch.setattr(mod, "admit", AsyncMock())
+        await asyncio.wait_for(
+            mod.ws_market_data_proxy(socket, "stock", "second", "realtime", "raw"),
+            self.BOUND_S,
+        )
+        assert redis.zsets[mod.connections_key("u1")] == {}
+        return feed
+
+    @pytest.mark.asyncio
+    async def test_a_subscribe_that_never_returns_does_not_hold_an_expired_session(self, monkeypatch):
+        handle = _FakeHandle()
+
+        async def never(symbols):
+            await asyncio.Event().wait()
+
+        handle.subscribe = AsyncMock(side_effect=never)
+        socket = _FakeSocket('{"action": "subscribe", "symbols": ["AAPL"]}')
+        await self._run(monkeypatch, socket, handle)
+        assert socket.closed == (mod._CLOSE_SESSION_EXPIRED, "Session expired")
+        handle.close.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_pong_that_never_sends_does_not_hold_an_expired_session(self, monkeypatch):
+        socket = _FakeSocket('{"action": "ping"}', pong_hangs=True)
+        await self._run(monkeypatch, socket)
+        assert socket.closed == (mod._CLOSE_SESSION_EXPIRED, "Session expired")
+
+    @pytest.mark.asyncio
+    async def test_a_close_that_never_returns_does_not_hold_the_connection_open(self, monkeypatch, caplog):
+        monkeypatch.setattr(mod, "_CLEANUP_TIMEOUT_S", 0.2)
+        handle = _FakeHandle()
+
+        async def never():
+            await asyncio.Event().wait()
+
+        handle.close = AsyncMock(side_effect=never)
+        socket = _FakeSocket('{"action": "ping"}')
+        await self._run(monkeypatch, socket, handle)
+        assert socket.closed == (mod._CLOSE_SESSION_EXPIRED, "Session expired")
+        assert _guard_lines(caplog, "market_data_ws.cleanup_timeout")
+
+    @pytest.mark.asyncio
+    async def test_a_watcher_that_fails_ends_the_connection_loudly(self, monkeypatch, caplog):
+        async def broken(user_id, slot, expires_at):
+            raise RuntimeError("renew blew up")
+
+        monkeypatch.setattr(mod, "_watch_connection", broken)
+        socket = _FakeSocket('{"action": "ping"}')
+        await self._run(monkeypatch, socket)
+        assert socket.closed == (1000, "")
+        (line,) = _guard_lines(caplog, "market_data_ws.watch_failed")
+        assert "u1" in line and "RuntimeError" in line

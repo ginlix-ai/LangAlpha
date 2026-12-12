@@ -106,6 +106,16 @@ RUN uv run patchright install --with-deps chromium \
     && uv run playwright install --only-shell chromium \
     && uv run scrapling install
 
+# The PDF and widget renders run Chromium in its own sandbox unless told not
+# to, and that sandbox cannot start under a container runtime's default
+# seccomp profile, which denies the user namespaces it is built on to a
+# process without CAP_SYS_ADMIN. So the image runs those renders without it,
+# explicitly; the server logs a warning at each browser launch. Set
+# it to 1 where the container's seccomp profile allows user namespaces (with
+# the kernel allowing unprivileged ones): a launch that cannot sandbox then
+# fails rather than run without it. deploy/k8s/README.md, "Limits".
+ENV LANGALPHA_RENDER_BROWSER_SANDBOX=0
+
 # Copy application source
 COPY src/ src/
 # The project, editable, now that its packages are here: the install records

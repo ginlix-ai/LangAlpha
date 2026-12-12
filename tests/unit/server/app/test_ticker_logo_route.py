@@ -92,3 +92,26 @@ async def test_the_logo_fetch_sends_no_service_credential():
     (req,) = seen
     assert str(req.url) == "http://data.test/api/v1/data/logos/BRK.B?size=128"
     assert "x-service-token" not in req.headers and "x-user-id" not in req.headers
+
+
+async def test_a_relayed_logo_cannot_run_as_a_document_on_the_api_origin(client):
+    fetch, patches = _relay(httpx.Response(200, content=b"RIFF", headers={"content-type": "image/webp"}))
+    with patches[0], patches[1]:
+        resp = await client.get("/api/v1/market-data/logos/AAPL")
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in resp.headers["content-security-policy"]
+
+
+@pytest.mark.parametrize("content_type", ["image/svg+xml", "text/html", "application/json", ""])
+async def test_only_raster_images_are_relayed(client, content_type, caplog, monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    headers = {"content-type": content_type} if content_type else {}
+    fetch, patches = _relay(httpx.Response(200, content=b"<svg onload=alert(1)/>", headers=headers))
+    with patches[0], patches[1]:
+        resp = await client.get("/api/v1/market-data/logos/AAPL")
+    assert resp.status_code == 502
+    assert b"svg" not in resp.content
+    assert resp.headers["cache-control"] == "no-store"
+    assert any(
+        r.getMessage().startswith("[guard:logos.content_type]") for r in caplog.records
+    )

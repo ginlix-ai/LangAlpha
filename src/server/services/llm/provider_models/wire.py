@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -17,6 +18,15 @@ import httpx
 
 from src.llms.model_spec import canonical_reasoning_efforts
 from src.llms.reasoning import OFF_LEVELS
+from src.utils.guarded_fetch import (
+    IDENTITY_ENCODING,
+    OverCap,
+    UnexpectedEncoding,
+    read_uncompressed,
+)
+from src.utils.refusals import refused
+
+logger = logging.getLogger(__name__)
 
 FETCH_TIMEOUT_S = 8.0
 MAX_LIST_BYTES = 8 * 1024 * 1024
@@ -162,13 +172,32 @@ def build_list_request(
 
 
 async def read_capped(resp: httpx.Response, limit: int) -> bytes | None:
-    """The body, or None once it runs past ``limit`` bytes."""
-    body = bytearray()
-    async for chunk in resp.aiter_bytes():
-        body += chunk
-        if len(body) > limit:
-            return None
-    return bytes(body)
+    """The body, or None once it runs past ``limit`` bytes or when it came
+    compressed. The request asks for ``IDENTITY_ENCODING``; a compressed
+    answer is refused unread, since decoding a chunk is unbounded."""
+    try:
+        return await read_uncompressed(resp, lambda _body: limit)
+    except UnexpectedEncoding as e:
+        host = _host_of(resp)
+        refused(
+            logger,
+            "llm.compressed_answer",
+            "A model provider at %s answered compressed (%s) though asked for "
+            "an uncompressed body; the body was refused unread",
+            host,
+            e.encoding[:64],
+            key=host,
+        )
+        return None
+    except OverCap:
+        return None
+
+
+def _host_of(resp: httpx.Response) -> str:
+    try:
+        return resp.request.url.host or "?"
+    except RuntimeError:  # a response built without its request
+        return "?"
 
 
 def error_message(body: bytes) -> str:
@@ -192,7 +221,10 @@ async def fetch_list(
 
     async def _get() -> Any:
         async with httpx.AsyncClient(
-            timeout=timeout, transport=transport, follow_redirects=False
+            timeout=timeout,
+            transport=transport,
+            follow_redirects=False,
+            headers=IDENTITY_ENCODING,
         ) as client:
             async with client.stream("GET", req.url, headers=req.headers) as resp:
                 if resp.status_code != 200:

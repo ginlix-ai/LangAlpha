@@ -42,6 +42,7 @@ from fastapi import Response
 from src.server.services.mcp_oauth.http import OAuthHopBlocked, pinned_stream_client
 from src.utils.egress_guard import EgressBlockedError, pin_public_url
 from src.utils.cache.redis_cache import get_cache_client
+from src.server.utils.http_headers import INERT_ART_HEADERS
 
 logger = logging.getLogger(__name__)
 
@@ -95,20 +96,6 @@ _REFRESH_LOCK_MS = 60_000
 # reappear without waiting out both.
 _HIT_CACHE = f"public, max-age=86400, stale-while-revalidate={_HIT_FRESH}"
 _MISS_CACHE = "public, max-age=3600"
-
-# Brand art is fetched from third parties and, for an MCP server, from bytes
-# the server's own operator chose. SVG is a document format: navigated to
-# directly it executes script under whatever origin served it, and these
-# routes are same-origin with the app and unauthenticated. `sandbox` drops the
-# response into an opaque origin so a mark can never reach the app's session,
-# and `nosniff` keeps a mislabelled body from being re-read as HTML. Inline
-# style stays allowed because logos legitimately carry it, and neither header
-# affects the `<img>` render that is the only intended use.
-_ART_SAFETY = {
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-    "X-Content-Type-Options": "nosniff",
-}
-
 
 @dataclass(frozen=True)
 class BrandIcon:
@@ -590,12 +577,12 @@ async def icon_response(*sources: str | None) -> Response:
     icon = await _first_mark(sources)
     if icon is None:
         return Response(
-            status_code=404, headers={"Cache-Control": _MISS_CACHE, **_ART_SAFETY}
+            status_code=404, headers={"Cache-Control": _MISS_CACHE, **INERT_ART_HEADERS}
         )
     return Response(
         content=icon.content,
         media_type=icon.content_type,
-        headers={"Cache-Control": _HIT_CACHE, **_ART_SAFETY},
+        headers={"Cache-Control": _HIT_CACHE, **INERT_ART_HEADERS},
     )
 
 

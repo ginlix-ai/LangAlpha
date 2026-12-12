@@ -13,6 +13,9 @@ read timeout alone is an idle timeout a trickling server resets forever).
 from __future__ import annotations
 
 import asyncio
+import logging
+from collections.abc import AsyncIterator
+from urllib.parse import urlsplit
 
 import httpx2
 
@@ -23,6 +26,9 @@ from src.utils.egress_guard import (
     strip_reserved_headers,
 )
 from src.utils.host_pools import HostPoolTransport2
+from src.utils.refusals import refused
+
+logger = logging.getLogger(__name__)
 
 # One ladder for every OAuth hop: these are interactive, user-facing calls.
 DEFAULT_TIMEOUT = httpx2.Timeout(15.0, connect=5.0)
@@ -67,6 +73,12 @@ def oauth_http_client() -> httpx2.AsyncClient:
     )
 
 
+async def _no_body() -> AsyncIterator[bytes]:
+    """The chunks of a body that is left unread: none."""
+    return
+    yield
+
+
 async def pinned_request(
     client: httpx2.AsyncClient,
     method: str,
@@ -85,6 +97,12 @@ async def pinned_request(
         # caller spending a one-time grant must be able to retry it.
         raise OAuthHopBlocked(str(e), request_sent=False) from e
     url_pinned, send_headers, extensions = target.pinned_kwargs(headers)
+    # Asked uncompressed, whatever the caller asked: a decoder expands each
+    # chunk whole before the cap below could see it.
+    send_headers = {
+        k: v for k, v in send_headers.items() if k.lower() != "accept-encoding"
+    }
+    send_headers["Accept-Encoding"] = "identity"
     try:
         async with asyncio.timeout(HOP_DEADLINE_SECONDS):
             async with client.stream(
@@ -95,11 +113,35 @@ async def pinned_request(
                 content=content,
                 extensions=extensions,
             ) as upstream:
+                encoding = (
+                    upstream.headers.get("content-encoding") or "identity"
+                ).lower()
+                unread = encoding not in ("", "identity")
+                if unread:
+                    host = urlsplit(url).hostname
+                    if upstream.status_code < 400:
+                        refused(
+                            logger, "mcp_oauth.reply_coding",
+                            "OAuth hop %s to host %s refused: it answered content-encoding "
+                            "%r, which the byte guard cannot measure",
+                            method, host, encoding, key=host,
+                        )
+                        raise OAuthHopBlocked(
+                            f"{method} {url} answered content-encoding {encoding!r}; "
+                            "refusing a body the byte guard cannot measure"
+                        )
+                    # An error's status is what callers act on: it is
+                    # returned, with its body left unread.
+                    refused(
+                        logger, "mcp_oauth.reply_coding",
+                        "OAuth hop %s to host %s answered %d in content-encoding %r, "
+                        "which the byte guard cannot measure; its body is left unread",
+                        method, host, upstream.status_code, encoding, key=host,
+                    )
                 chunks: list[bytes] = []
                 seen = 0
-                # Decoded bytes, so a compressed bomb is measured at its
-                # expanded size — the number that actually costs memory.
-                async for chunk in upstream.aiter_bytes():
+                # Uncompressed, so the bytes counted are the bytes held.
+                async for chunk in upstream.aiter_bytes() if not unread else _no_body():
                     seen += len(chunk)
                     if seen > HOP_MAX_BYTES:
                         raise OAuthHopBlocked(

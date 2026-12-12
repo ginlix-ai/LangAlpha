@@ -126,3 +126,87 @@ def test_dev_mode_is_refused_on_a_server_of_many_users(monkeypatch, host_mode):
         )
     # Without dev_mode the provider runs there.
     DockerProvider(DockerConfig(), working_dir="/home/workspace")
+
+
+def _guard_lines(logs, guard):
+    return [e for e in logs if e["event"].startswith(f"[guard:{guard}]")]
+
+
+@pytest.fixture
+def fresh_refusals(monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+@pytest.mark.usefixtures("fresh_refusals")
+class TestRefusalsAreGuardLines:
+    @pytest.mark.asyncio
+    async def test_a_link_out_of_the_folder(self, runtime, folder, tmp_path):
+        from structlog.testing import capture_logs
+
+        (tmp_path / "server-env").write_bytes(b"KEY=secret")
+        (folder / "x").symlink_to(tmp_path / "server-env")
+        with capture_logs() as logs, pytest.raises(PermissionError):
+            await runtime.download_file("/home/workspace/x")
+        (line,) = _guard_lines(logs, "sandbox.host_file")
+        assert line["log_level"] == "warning"
+        assert "/home/workspace/x" in line["event"]
+        assert "outside" in line["event"]
+
+    @pytest.mark.asyncio
+    async def test_a_fifo(self, runtime, folder):
+        from structlog.testing import capture_logs
+
+        os.mkfifo(folder / "pipe")
+        with capture_logs() as logs, pytest.raises(PermissionError):
+            await asyncio.wait_for(runtime.download_file("/home/workspace/pipe"), 5)
+        (line,) = _guard_lines(logs, "sandbox.host_file")
+        assert "not a regular file" in line["event"]
+
+    def test_a_link_swapped_in(self, folder, tmp_path, monkeypatch):
+        from structlog.testing import capture_logs
+
+        (folder / "sub").mkdir()
+        (tmp_path / "elsewhere").mkdir()
+        (tmp_path / "elsewhere" / "f").write_bytes(b"outside")
+        real_realpath = os.path.realpath
+
+        def swap_then_resolve(path, *args, **kwargs):
+            resolved = real_realpath(path, *args, **kwargs)
+            if path.endswith("sub/f") and (folder / "sub").is_dir():
+                (folder / "sub").rmdir()
+                (folder / "sub").symlink_to(tmp_path / "elsewhere")
+            return resolved
+
+        monkeypatch.setattr(docker_provider.os.path, "realpath", swap_then_resolve)
+        with capture_logs() as logs, pytest.raises(PermissionError):
+            _host_open(str(folder), "/home/workspace", "/home/workspace/sub/f", os.O_RDONLY)
+        (line,) = _guard_lines(logs, "sandbox.host_file")
+        assert "changed into a link" in line["event"]
+
+    def test_dev_mode_on_a_server_of_many_users(self, monkeypatch):
+        from structlog.testing import capture_logs
+
+        import src.config.settings as settings
+
+        monkeypatch.setattr(settings, "HOST_MODE", "platform")
+        with capture_logs() as logs, pytest.raises(DockerDevModeNotAllowed):
+            DockerProvider(
+                DockerConfig(dev_mode=True, host_work_dir="/tmp/x"),
+                working_dir="/home/workspace",
+            )
+        (line,) = _guard_lines(logs, "sandbox.dev_mode")
+        assert "docker.dev_mode" in line["event"]
+        assert "HOST_MODE=oss" in line["event"]
+
+    def test_previews_left_on_loopback_on_a_server_of_many_users(self, monkeypatch):
+        from structlog.testing import capture_logs
+
+        import src.config.settings as settings
+
+        monkeypatch.setattr(settings, "HOST_MODE", "platform")
+        monkeypatch.setattr(docker_provider, "_LOOPBACK_PREVIEWS_TOLD", set())
+        with capture_logs() as logs:
+            DockerProvider(DockerConfig(), working_dir="/home/workspace")
+            DockerProvider(DockerConfig(), working_dir="/home/workspace")
+        (line,) = _guard_lines(logs, "sandbox.docker_publish")
+        assert "docker.publish_address" in line["event"]

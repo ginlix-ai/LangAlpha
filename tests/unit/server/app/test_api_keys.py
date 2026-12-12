@@ -73,7 +73,7 @@ async def client():
 async def test_get_api_keys(client):
     data = {
         "byok_enabled": True,
-        "keys": {"openai": "sk-abc123def456xyz"},
+        "keys": {"openai": "sk-abc123def456xyz789abc0"},
         "base_urls": {},
     }
     with (
@@ -464,7 +464,7 @@ async def test_a_withdrawn_providers_key_is_listed_for_removal(client):
     # as withdrawn so Settings offers to remove it, never as a connection.
     stored = {
         "byok_enabled": True,
-        "keys": {"openai": "sk-abc123def456xyz", "withdrawn-provider": "ark-old-key-91c2", "my-gw": "sk-gw-0000"},
+        "keys": {"openai": "sk-abc123def456xyz", "withdrawn-provider": "ark-old-key-0123456789-x-91c2", "my-gw": "sk-gw-0000"},
         "base_urls": {},
     }
     live = [{"name": "my-gw", "parent_provider": "openai"}]

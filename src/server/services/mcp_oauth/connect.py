@@ -115,6 +115,7 @@ from src.server.services.mcp_oauth.tokens import (
     build_context,
     exchange_token,
 )
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -610,10 +611,11 @@ async def _register_client(
     if isinstance(existing, Unreadable):
         # Stored under an earlier key: its secret is lost, so the client is no
         # use, and a new registration lets the reconnect replace the row.
-        logger.warning(
+        refused(
+            logger, "mcp_oauth.credentials_unreadable",
             "[mcp_oauth] re-registering %s for user=%s: the stored credentials "
-            "do not decrypt under the current key",
-            server_name, user_id,
+            "do not decrypt under the current key (BYOK_ENCRYPTION_KEY)",
+            server_name, user_id, key=(user_id, server_name),
         )
         existing = None
     if existing and existing.client_info:
@@ -628,11 +630,13 @@ async def _register_client(
             elif (
                 moved := _registered_elsewhere(existing, server_url, as_metadata)
             ) is not None:
-                logger.info(
+                refused(
+                    logger, "mcp_oauth.registration_not_reused",
                     "[mcp_oauth] re-registering %s: the stored registration was "
                     "made against a different %s",
                     server_name,
                     moved,
+                    key=(user_id, server_name),
                 )
             elif (
                 stored.token_endpoint_auth_method in _SECRET_AUTH_METHODS
@@ -1204,12 +1208,14 @@ async def start_sign_in(
         endpoints = as_metadata.model_dump(mode="json", exclude_none=True)
         refusal = foreign_sign_in_for(server_url, endpoints)
         if refusal is not None:
-            logger.warning(
+            refused(
+                logger, "mcp_oauth.sign_in_owner",
                 "[mcp_oauth] refusing the sign-in for %s at %s: its endpoints %s "
                 "are a connector family's sign-in service",
                 server_name,
                 urlsplit(server_url).hostname,
                 endpoint_hosts(endpoints),
+                key=urlsplit(server_url).hostname,
             )
             raise McpOAuthError(refusal)
         #
@@ -1222,10 +1228,23 @@ async def start_sign_in(
         try:
             await pin_public_url(authorize_endpoint, require_https=True)
         except Exception as e:
+            refused(
+                logger, "mcp_oauth.authorize_endpoint",
+                "[mcp_oauth] refusing the sign-in for %s: its authorization endpoint "
+                "at host %s is not a public HTTPS address (%s)",
+                server_name, urlsplit(authorize_endpoint).hostname, type(e).__name__,
+                key=urlsplit(authorize_endpoint).hostname,
+            )
             raise McpOAuthError(f"Refusing authorization endpoint: {e}")
         # The state record's secrets are sealed with the at-rest key, and the
         # connection is stored under it.
         if not encryption_configured():
+            refused(
+                logger, "mcp_oauth.encryption_key",
+                "[mcp_oauth] refusing the sign-in for %s: no at-rest encryption key "
+                "is configured; set BYOK_ENCRYPTION_KEY",
+                server_name, key="BYOK_ENCRYPTION_KEY",
+            )
             raise McpOAuthError(
                 f"{_SIGN_IN_NOT_SET_UP}: this deployment has no at-rest "
                 "encryption key (BYOK_ENCRYPTION_KEY) to store it under."
@@ -1383,8 +1402,11 @@ async def _claim_state(state: str) -> ConnectState | None:
     except Exception as e:
         # Spent like an unusable record. The type only: the error can quote
         # the statement's parameters, which include the key.
-        logger.warning(
-            "[mcp_oauth] state record could not be opened: %s", type(e).__name__
+        refused(
+            logger, "mcp_oauth.state_unsealed",
+            "[mcp_oauth] sign-in callback refused: its state record could not be "
+            "opened under the at-rest key (BYOK_ENCRYPTION_KEY): %s",
+            type(e).__name__, key="state",
         )
         return None
 
@@ -1537,11 +1559,15 @@ async def complete_callback(
         else ReconnectFinish(record)
     )
 
-    def _fail(reason: CallbackError, detail: str | None = None) -> str:
-        logger.warning(
-            "[mcp_oauth] callback failed user=%s server=%s reason=%s detail=%s",
-            record.user_id, server_name, reason, detail or "",
-        )
+    def _fail(
+        reason: CallbackError, detail: str | None = None, *, guard: str | None = None
+    ) -> str:
+        message = "[mcp_oauth] callback failed user=%s server=%s reason=%s detail=%s"
+        args = (record.user_id, server_name, reason, detail or "")
+        if guard is not None:
+            refused(logger, guard, message, *args, key=(record.user_id, server_name))
+        else:
+            logger.warning(message, *args)
         extra: dict[str, str] = {}
         if finish.plugin:
             extra["plugin"] = finish.plugin
@@ -1633,7 +1659,9 @@ async def complete_callback(
             record.server_url, record.as_metadata
         ) or foreign_sign_in(record.server_url, (record.token_endpoint,))
         if refusal is not None:
-            return _fail(CallbackError.BLOCKED_ENDPOINT, refusal)
+            return _fail(
+                CallbackError.BLOCKED_ENDPOINT, refusal, guard="mcp_oauth.sign_in_owner"
+            )
 
         # A save that can no longer land is refused while the code is unspent:
         # spending it at a vendor that allows one connected platform per account

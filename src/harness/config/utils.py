@@ -524,10 +524,46 @@ def configure_structlog(level: str = "INFO") -> None:
             # anything holding a token. Log output never passes through
             # src/server/utils/secret_redactor.py (that covers user-facing file
             # content), so this was the one path that could print a credential.
-            structlog.dev.ConsoleRenderer(
-                exception_formatter=structlog.dev.RichTracebackFormatter(
-                    show_locals=False
+            _redacting(
+                structlog.dev.ConsoleRenderer(
+                    exception_formatter=_redacted_traceback,
                 )
             ),
         ],
     )
+
+
+def _redact(text: str) -> str:
+    from src.observability.private_query import redact_credentials
+    from src.utils.error_text import redact_key_shapes
+
+    return redact_key_shapes(redact_credentials(text))
+
+
+def _redacting(renderer):
+    """``renderer`` with credentials masked in the line it renders.
+
+    structlog prints its lines itself, so the logging handler's
+    ``CredentialLogFilter`` never sees them: an event's values (an
+    exception's text passed as ``error=``) lose here what a line through the
+    handler loses there.
+    """
+
+    def render(logger, method_name, event_dict):
+        return _redact(renderer(logger, method_name, event_dict))
+
+    return render
+
+
+def _redacted_traceback(sio, exc_info) -> None:
+    """A traceback as the logging handler writes one, credentials masked.
+
+    Plain text, without frame locals: rich's renderer colours a URL in
+    pieces and wraps long lines, which leaves a credential in it out of reach
+    of the masking.
+    """
+    import io
+
+    buf = io.StringIO()
+    structlog.dev.plain_traceback(buf, exc_info)
+    sio.write(_redact(buf.getvalue()))

@@ -28,6 +28,7 @@ replaces:
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 from contextlib import ExitStack, asynccontextmanager
 from types import SimpleNamespace
@@ -52,6 +53,19 @@ from tests.conftest import create_test_app
 
 #: A brokerage grant's policy is finance's; with no finance its host is refused.
 finance = pytest.mark.pack("finance")
+
+
+@pytest.fixture(autouse=True)
+def _fresh_refusal_log(monkeypatch):
+    # Refusal lines are written once a minute per key; every test starts clean.
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+def _guard_lines(caplog, guard: str) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith(f"[guard:{guard}]")
+    ]
 
 # ---------------------------------------------------------------------------
 # Invented fixtures data (never copied from production)
@@ -212,6 +226,19 @@ def _vendor_sse(stream: httpx.AsyncByteStream, headers: dict | None = None):
             200,
             headers={"content-type": "text/event-stream", **(headers or {})},
             stream=stream,
+        )
+
+    return _make
+
+
+def _vendor_coded(status: int, coding: str):
+    """A streamed vendor answer whose body is in ``coding``, never read here."""
+
+    def _make() -> httpx.Response:
+        return httpx.Response(
+            status,
+            headers={"content-type": "application/json", "content-encoding": coding},
+            stream=_Chunks(b"\x00" * 16),
         )
 
     return _make
@@ -620,14 +647,17 @@ class TestGrantAuthorization:
         assert env.vendor.sends == 1
 
     @pytest.mark.asyncio
-    async def test_a_tool_the_grant_denies_is_blocked(self, env, client):
+    async def test_a_tool_the_grant_denies_is_blocked(self, env, client, caplog):
         env.grant = _grant(tool_denylist=["place_order"])
 
-        resp = await _post(client, token=_jwt(), body=_rpc(name="place_order"))
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            resp = await _post(client, token=_jwt(), body=_rpc(name="place_order"))
 
         assert resp.status_code == 403
         assert _error(resp) == "tool_blocked"
         assert env.vendor.sends == 0
+        [line] = _guard_lines(caplog, "relay.tool_blocked")
+        assert "'place_order'" in line and CONNECTION_ID in line
 
     @pytest.mark.asyncio
     async def test_a_tool_the_grant_does_not_deny_passes(self, env, client):
@@ -718,7 +748,7 @@ class TestGrantAuthorization:
 
     @finance
     @pytest.mark.asyncio
-    async def test_a_brokerage_grant_with_no_policy_is_refused(self, env, client):
+    async def test_a_brokerage_grant_with_no_policy_is_refused(self, env, client, caplog):
         """The fail-open hole the denylist inversion opened, closed here.
 
         A shipped broker always derives a denial -- an uncurated one derives the
@@ -731,11 +761,15 @@ class TestGrantAuthorization:
             destination_url="https://mcp.moomoo.com/mcp", tool_denylist=None
         )
 
-        resp = await _post(client, token=_jwt(), body=_rpc(name="trading_order_place"))
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            resp = await _post(client, token=_jwt(), body=_rpc(name="trading_order_place"))
 
         assert resp.status_code == 403
         assert _error(resp) == "policy_missing"
         assert env.vendor.sends == 0
+        [line] = _guard_lines(caplog, "relay.policy_missing")
+        assert "moomoo" in line and "'trading_order_place'" in line
+        assert "tool_denylist" in line
 
     @pytest.mark.asyncio
     async def test_a_grant_on_a_users_own_server_still_needs_no_policy(
@@ -1437,6 +1471,36 @@ class TestVendor401Disambiguation:
         assert env.reauth_reports == [(CONNECTION_ID, 2)]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("coding", ["br", "zstd"])
+    async def test_a_401_in_a_coding_the_relay_does_not_read_is_still_needs_reauth(
+        self, env, client, coding
+    ):
+        env.set_vendor(_vendor_coded(401, coding))
+        env.connection = AccessToken(
+            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1
+        )
+
+        resp = await _post(client, token=_jwt())
+
+        assert (resp.status_code, _error(resp)) == (401, "needs_reauth")
+        assert env.reauth_reports == [(CONNECTION_ID, 1)]
+
+    @pytest.mark.asyncio
+    async def test_a_401_in_a_coding_the_relay_does_not_read_still_retries_a_rotated_token(
+        self, env, client
+    ):
+        env.set_vendor(_vendor_coded(401, "br"), _vendor_json(status=200))
+        env.connection = AccessToken(
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2
+        )
+
+        resp = await _post(client, token=_jwt())
+
+        assert resp.status_code == 200
+        assert env.vendor.sends == 2
+        assert env.reauth_reports == []
+
+    @pytest.mark.asyncio
     async def test_401_with_no_newer_bundle_is_needs_reauth_without_a_retry(
         self, env, client
     ):
@@ -1621,6 +1685,7 @@ class TestVendorRedirects:
             resp = await _post(client, token=_jwt())
 
         assert _error(resp) == "vendor_redirect"
+        assert _guard_lines(caplog, "relay.vendor_redirect")
         log_text = "\n".join(r.getMessage() for r in caplog.records)
         assert "elsewhere.example" in log_text
         assert "SIGNEDSECRET" not in log_text
@@ -2395,6 +2460,20 @@ class TestHeaderCredential:
         assert env.kicks == [(USER_ID, HEADER_SERVER, "relay-rejected", True)]
 
     @pytest.mark.asyncio
+    async def test_a_vendor_refusal_in_a_coding_the_relay_does_not_read_still_schedules_the_probe(
+        self, env, client, row, caplog
+    ):
+        env.grant = _header_grant()
+        env.set_vendor(_vendor_coded(401, "br"))
+
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            response = await _post(client, token=_jwt())
+
+        assert (response.status_code, _error(response)) == (502, "reply_unreadable")
+        assert env.kicks == [(USER_ID, HEADER_SERVER, "relay-rejected", True)]
+        assert _guard_lines(caplog, "relay.reply_coding")
+
+    @pytest.mark.asyncio
     async def test_a_vendor_that_answers_schedules_nothing(self, env, client, row):
         env.grant = _header_grant()
 
@@ -2501,14 +2580,17 @@ class TestPlatformCredential:
         ],
     )
     async def test_a_platform_grant_forwards_only_exact_tools_and_metered_methods(
-        self, env, client, platform, frame, status, code
+        self, env, client, platform, frame, status, code, caplog
     ):
         body = json.dumps({"jsonrpc": "2.0", **frame}).encode()
 
-        response = await _post(client, token=_jwt(), body=body)
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            response = await _post(client, token=_jwt(), body=body)
 
         assert (response.status_code, _error(response)) == (status, code)
         assert env.vendor.sends == 0
+        guard = "relay.tool_blocked" if code == "tool_blocked" else "relay.method_blocked"
+        assert _guard_lines(caplog, guard)
 
 
 class TestPaidCallDispatch:
@@ -2846,6 +2928,17 @@ class TestGovernedInputRound:
         assert frame.calls == ["claim", "audit"]
 
     @pytest.mark.asyncio
+    async def test_an_answer_in_a_coding_the_relay_does_not_read_is_audited_once(
+        self, env, client, frame
+    ):
+        env.set_vendor(_vendor_coded(200, "br"))
+
+        resp = await _post(client, token=_jwt())
+
+        assert (resp.status_code, _error(resp)) == (502, "reply_unreadable")
+        assert frame.calls == ["claim", "audit"]
+
+    @pytest.mark.asyncio
     async def test_a_question_cut_short_keeps_it_taken(self, env, frame):
         env.set_vendor(_vendor_sse(_SlowStream(b"data: {\"jsonrpc\"", stall_s=30)))
         with patch("src.server.app.egress_relay.WALL_CLOCK_S", 0.2):
@@ -2979,3 +3072,57 @@ class TestSessionEraQuestion:
 
 def _client_for_route() -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=_build_app()), base_url="http://testserver")
+
+
+class _Chunks(httpx.AsyncByteStream):
+    def __init__(self, *chunks: bytes):
+        self.chunks = chunks
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            yield chunk
+
+    async def aclose(self) -> None:
+        pass
+
+
+class TestCompressedReplies:
+    """The reply is passed on as it arrives, so the relay asks for it
+    uncompressed, inflates gzip itself in bounded steps and reads no other
+    coding."""
+
+    @pytest.mark.asyncio
+    async def test_the_vendor_is_asked_for_an_uncompressed_reply(self, env, client):
+        env.set_vendor(_vendor_json())
+
+        await _post(client, token=_jwt())
+
+        assert env.vendor.requests[-1].headers["accept-encoding"] == "identity"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("coding", ["br", "zstd", "deflate", "gzip, gzip", "zstd, zstd"])
+    async def test_a_coding_other_than_gzip_is_not_read(self, env, client, coding, caplog):
+        env.set_vendor(_vendor_sse(_Chunks(b"\x00" * 16), headers={"content-encoding": coding}))
+
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            resp = await _post(client, token=_jwt())
+
+        assert (resp.status_code, _error(resp)) == (502, "reply_unreadable")
+        assert _guard_lines(caplog, "relay.reply_coding")
+
+    @pytest.mark.asyncio
+    async def test_a_gzip_reply_is_passed_on_decoded(self, env, client):
+        body = json.dumps({"jsonrpc": "2.0", "id": 7, "result": {"ok": True}}).encode()
+        packed = gzip.compress(body)
+        env.set_vendor(
+            _vendor_sse(
+                _Chunks(packed[:10], packed[10:]),
+                headers={"content-encoding": "gzip", "content-type": "application/json"},
+            )
+        )
+
+        resp = await _post(client, token=_jwt())
+
+        assert resp.status_code == 200
+        assert resp.content == body
+

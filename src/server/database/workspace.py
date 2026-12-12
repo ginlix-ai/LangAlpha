@@ -1823,6 +1823,14 @@ async def delete_workspace(
                     # No worker may serve the folder as linked once the
                     # tombstone is visible: a settle clears it.
                     await drop_workspace_links(cur, workspace_id)
+                    # Its threads' public links end with it. The share
+                    # lookup also refuses a deleted workspace; this keeps
+                    # no thread marked shared that nothing can open.
+                    await cur.execute(
+                        "UPDATE conversation_threads SET is_shared = FALSE"
+                        " WHERE workspace_id = %s AND is_shared",
+                        (workspace_id,),
+                    )
 
         if result:
             logger.info(f"Deleted workspace: {workspace_id}")

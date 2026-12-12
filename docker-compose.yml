@@ -81,11 +81,22 @@ services:
     mem_limit: 8g
     memswap_limit: 8g
     restart: unless-stopped
+    # On every interface: Docker computers on Linux reach the API through the
+    # Docker bridge (host.docker.internal), which a port bound to 127.0.0.1
+    # does not answer. With no sign-in, anything that reaches this port acts as
+    # you. On Linux a port Docker publishes skips ufw's rules, so ufw does not
+    # close it (rules in the DOCKER-USER chain do). To keep it off the network,
+    # set BACKEND_BIND to 127.0.0.1 (this machine only; on Linux that also
+    # cuts off Docker computers, as above) or to one interface's address, such
+    # as a VPN's.
     ports:
-      - "${BACKEND_PORT:-8000}:8000"
+      - "${BACKEND_BIND:-0.0.0.0}:${BACKEND_PORT:-8000}:8000"
     env_file: .env
     environment:
       BYOK_ENCRYPTION_KEY: ${BYOK_ENCRYPTION_KEY:-langalpha-local-dev-encryption-key}
+      # The web container's proxy names the API by its service name; an
+      # open-source server refuses a Host it does not know.
+      SERVER_ALLOWED_HOSTS: ${SERVER_ALLOWED_HOSTS:-backend}
       # `make up PROVIDER=...` sets this in the shell, which env_file never reads.
       SANDBOX_PROVIDER: ${SANDBOX_PROVIDER:-}
       # Default to Docker service names for inter-container networking.
@@ -190,8 +201,12 @@ services:
     working_dir: /app
     command: sh -c "npm install -g pnpm@12 && pnpm install --frozen-lockfile && pnpm dev --host 0.0.0.0"
     restart: unless-stopped
+    # This machine only. To open the app from other machines, set
+    # FRONTEND_BIND=0.0.0.0 and PUBLIC_APP_URL to the address they open
+    # (http://<host>:5173) in .env, and VITE_DEV_ALLOWED_HOSTS in web/.env to
+    # its name if that is not an IP address.
     ports:
-      - "${FRONTEND_PORT:-5173}:5173"
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-5173}:5173"
     environment:
       VITE_PROXY_BACKEND: http://backend:8000
     volumes:

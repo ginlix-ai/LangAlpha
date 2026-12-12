@@ -89,8 +89,8 @@ def test_check_at_boot_logs_each_once(multi_user, monkeypatch, caplog):
         connection_tls.check_at_boot("redis://redis.example.com:6379/0")
     lines = [r.getMessage() for r in caplog.records]
     assert len(lines) == 2
-    assert lines[0].startswith("config.tls | DB_SSLMODE=prefer")
-    assert lines[1].startswith("config.tls | REDIS_URL")
+    assert lines[0].startswith("[guard:tls.postgres] DB_SSLMODE=prefer")
+    assert lines[1].startswith("[guard:tls.redis] REDIS_URL")
 
 
 def test_check_at_boot_skips_redis_when_the_cache_is_off(multi_user, monkeypatch, caplog):

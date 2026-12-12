@@ -69,6 +69,7 @@ from src.server.services.automations.held import HeldChange, automation_held, he
 from src.server.services.claude_code.hosted import checks_automations
 from src.server.services.llm import user_models
 from src.server.utils.pg_sanitize import normalize_uuid
+from src.utils import refusals
 from src.utils.timezone_utils import zone_or_none
 
 logger = logging.getLogger(__name__)
@@ -871,6 +872,13 @@ class AutomationFile(DbJsonFile[dict[str, Any] | None, Document, FilePlan]):
         if await automation_held(
             user_id, kind, computer_id=call.computer_id, workspace_id=call.workspace_id, automation_id=automation_id, body=body, fields=fields
         ):
+            refusals.refused(
+                logger, "automations.held",
+                "refused a save of %s for user %s: a %s of automation %s waits for the user's OK, "
+                "which only `la automations` asks for",
+                self.file_name, user_id, kind, automation_id or "(new)",
+                key=(user_id, self.file_name, kind),
+            )
             raise _refuse(self.file_name, held_refusal(kind, automation_id), "forbidden")
         return change
 

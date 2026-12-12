@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from src.config import settings
 from src.utils.postgres_conninfo import tls_settings, tls_shortfall
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +89,6 @@ def check_at_boot(redis_url: str | None) -> None:
     """Log each warning once; ``redis_url`` is the URL the cache connects to,
     or None when the cache is off."""
     if warning := postgres_tls_warning():
-        logger.warning("config.tls | %s", warning)
+        refused(logger, "tls.postgres", "%s", warning)
     if redis_url and (warning := redis_tls_warning(redis_url)):
-        logger.warning("config.tls | %s", warning)
+        refused(logger, "tls.redis", "%s", warning)

@@ -13,6 +13,8 @@ from daytona import (
     SessionExecuteRequest,
 )
 
+from src.utils.refusals import refused
+
 from harness.core.paths import DEFAULT_SANDBOX_ROOT
 from harness.core.sandbox.providers._daytona_calls import CALL_TIMEOUT_S
 from harness.core.sandbox.providers._daytona_exec import (
@@ -210,12 +212,31 @@ class DaytonaRuntime(SandboxRuntime):
         # Commands here already run as root, so exec_as_root keeps the default.
         # The output is stdout and stderr together, as the toolbox has no
         # separate stderr, read and cut at the cap as it arrives.
-        return await exec_capped(self._sandbox.process, command, env=env, timeout=timeout)
+        return self._note_cut(
+            await exec_capped(self._sandbox.process, command, env=env, timeout=timeout),
+            self.exec_output_cap,
+        )
 
     async def exec_read(self, command: str, timeout: int = 60) -> ExecResult:
-        return await exec_capped(
-            self._sandbox.process, command, timeout=timeout, cap=READ_OUTPUT_CAP
+        return self._note_cut(
+            await exec_capped(
+                self._sandbox.process, command, timeout=timeout, cap=READ_OUTPUT_CAP
+            ),
+            READ_OUTPUT_CAP,
         )
+
+    def _note_cut(self, result: ExecResult, cap: int) -> ExecResult:
+        if result.stdout_truncated:
+            refused(
+                logger,
+                "sandbox.output_cap",
+                "Daytona sandbox %s: a command's output passed the %d-byte cap; only "
+                "its head was kept",
+                self.id,
+                cap,
+                key=self.id,
+            )
+        return result
 
     async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
         return await open_daytona_stream(self, command, keep_awake=keep_awake)

@@ -15,17 +15,18 @@ from fastapi import WebSocket, WebSocketException, status
 
 from src.config.settings import HOST_MODE, LOCAL_DEV_USER_ID
 from src.server.auth import owner_requests
-from src.server.auth.jwt_bearer import _decode_token
+from src.server.auth.jwt_bearer import AuthInfo, _decode_token
 from src.server.services.account import ACCOUNT_SUSPENDED, AccountSuspended, admit
 
 logger = logging.getLogger(__name__)
 
 
-async def authenticate_websocket(websocket: WebSocket) -> str:
+async def authenticate_websocket(websocket: WebSocket) -> AuthInfo:
     """Verify a Supabase JWT from a WebSocket handshake.
 
-    Call **before** ``websocket.accept()``.  Returns the ``user_id``
-    (Supabase ``sub`` claim).
+    Call **before** ``websocket.accept()``.  Returns the token's
+    ``AuthInfo``: the ``user_id`` (Supabase ``sub`` claim) and the session's
+    ``expires_at``, or the local identity with no expiry in OSS mode.
 
     Token sources (checked in order):
     1. ``Authorization: Bearer <token>`` header
@@ -37,10 +38,11 @@ async def authenticate_websocket(websocket: WebSocket) -> str:
     """
     if HOST_MODE == "oss":
         if not owner_requests.is_owner(websocket.scope):
+            owner_requests.note_refusal(websocket.scope)
             reason = owner_requests.refusal()
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason=reason)
             raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION, reason=reason)
-        return LOCAL_DEV_USER_ID
+        return AuthInfo(user_id=LOCAL_DEV_USER_ID)
 
     # 1. Try Authorization header
     token: str | None = None
@@ -71,4 +73,4 @@ async def authenticate_websocket(websocket: WebSocket) -> str:
         raise WebSocketException(
             code=status.WS_1008_POLICY_VIOLATION, reason=ACCOUNT_SUSPENDED
         ) from None
-    return auth_info.user_id
+    return auth_info

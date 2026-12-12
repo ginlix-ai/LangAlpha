@@ -184,14 +184,16 @@ async def _workspace_action_errors(action: str, workspace_id: str):
 # implementation while both paths are live rather than two that can drift.
 
 
-def workspace_response(workspace: dict) -> WorkspaceResponse:
+def workspace_response(workspace: dict, *, owner: bool = True) -> WorkspaceResponse:
+    """``owner`` False withholds the provider ref and the owner's config, which
+    only the owner of the machine sees (as ``computer_to_response`` does)."""
     computer_id = workspace.get("computer_id")
     return WorkspaceResponse(
         workspace_id=str(workspace["workspace_id"]),
         user_id=workspace["user_id"],
         name=workspace["name"],
         description=workspace.get("description"),
-        sandbox_id=workspace.get("sandbox_id"),
+        sandbox_id=workspace.get("sandbox_id") if owner else None,
         computer_id=str(computer_id) if computer_id else None,
         computer_name=workspace.get("computer_name") or None,
         dir_name=workspace.get("dir_name"),
@@ -204,7 +206,7 @@ def workspace_response(workspace: dict) -> WorkspaceResponse:
         updated_at=workspace["updated_at"],
         last_activity_at=workspace.get("last_activity_at"),
         stopped_at=workspace.get("stopped_at"),
-        config=workspace.get("config"),
+        config=workspace.get("config") if owner else None,
         is_pinned=workspace.get("is_pinned", False),
         sort_order=workspace.get("sort_order", 0),
         resource_tier=workspace.get("resource_tier", "standard"),
@@ -451,7 +453,7 @@ async def get_workspace(workspace_id: str, x_user_id: ReadUserId):
         workspace = await db_get_workspace(workspace_id)
         await workspace_access(workspace, x_user_id)
 
-        return workspace_response(workspace)
+        return workspace_response(workspace, owner=workspace["user_id"] == x_user_id)
 
     except HTTPException:
         raise
@@ -516,7 +518,9 @@ async def update_workspace(
 
         # The write returns the workspace's own row; its computer's fields
         # come from the read above.
-        return workspace_response({**workspace, **updated})
+        return workspace_response(
+            {**workspace, **updated}, owner=workspace["user_id"] == x_user_id
+        )
 
     except HTTPException:
         raise

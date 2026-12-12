@@ -353,9 +353,13 @@ async def get_sandbox_stats(
     workspace, _ = await reached_workspace_on_computer(workspace_id, x_user_id)
 
     if workspace.get("status") == "running":
-        return await _get_full_sandbox_stats(workspace_id, x_user_id, workspace)
+        stats = await _get_full_sandbox_stats(workspace_id, x_user_id, workspace)
     else:
-        return await _get_offline_sandbox_stats(workspace_id, workspace)
+        stats = await _get_offline_sandbox_stats(workspace_id, workspace)
+    if workspace.get("user_id") != x_user_id:
+        # The provider ref belongs to the machine's owner, not to its members.
+        stats.sandbox_id = None
+    return stats
 
 
 async def _get_offline_sandbox_stats(

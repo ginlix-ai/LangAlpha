@@ -41,6 +41,8 @@ from src.tools.web.types import (
     WebErrorType,
     WebToolError,
 )
+from src.utils.guarded_fetch import fetch_host
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +122,33 @@ def _target_status_error(status: int) -> Optional[WebError]:
     return None
 
 
+class UnusableCursor(ValueError):
+    """A pagination cursor that does not name this crawl's status endpoint."""
+
+
+def _cursor_query(cursor: Any, crawl_id: str, base_url: str) -> str:
+    """The query of a crawl's ``next`` cursor, checked to name this crawl.
+
+    The cursor's scheme, host and path are never requested, so the API key
+    cannot be steered elsewhere; its host is not checked either, since an
+    instance behind a proxy names its internal one. Its path is compared
+    after httpx resolves dot segments and decodes it, so an encoded ``..``
+    or ``/`` cannot pass as this crawl's path.
+    """
+    if not isinstance(cursor, str):
+        raise UnusableCursor("cursor is not a URL")
+    try:
+        parsed = httpx.URL(cursor)
+    except httpx.InvalidURL as e:
+        raise UnusableCursor("cursor is not a URL") from e
+    status_path = f"/v2/crawl/{crawl_id}"
+    # A proxy that strips a path prefix leaves the instance naming its root.
+    allowed = {httpx.URL(base_url + status_path).path, status_path}
+    if parsed.path not in allowed:
+        raise UnusableCursor("cursor names another path")
+    return parsed.query.decode("ascii")
+
+
 class FirecrawlAPI:
     """Raw-httpx Firecrawl client. Key is read lazily so a missing
     FIRECRAWL_API_KEY surfaces as a per-call error, not a build crash."""
@@ -163,10 +192,15 @@ class FirecrawlAPI:
     ) -> Dict[str, Any]:
         """GET /v2/crawl/{id} — job status + a page window of results.
 
-        ``page_url`` continues pagination from a response's ``next`` cursor
-        (an absolute URL); otherwise ``skip`` positions the first window.
+        ``page_url`` continues pagination from a response's ``next`` cursor:
+        only its query is used, on the configured base URL. Raises
+        ``UnusableCursor`` when it does not name this crawl's status path.
+        Otherwise ``skip`` positions the first window.
         """
-        url = page_url or f"{self.base_url}/v2/crawl/{crawl_id}"
+        url = f"{self.base_url}/v2/crawl/{crawl_id}"
+        if page_url is not None:
+            query = _cursor_query(page_url, crawl_id, self.base_url)
+            url = f"{url}?{query}" if query else url
         params = {"skip": skip} if page_url is None and skip else None
         return await self._request("GET", url, params=params)
 
@@ -423,20 +457,35 @@ class FirecrawlCrawlAdapter:
             next_url = data.get("next")
             hops = 0
             while next_url and hops < _MAX_STATUS_PAGES:
-                chunk = await api.crawl_status(job_id, page_url=next_url)
+                try:
+                    chunk = await api.crawl_status(job_id, page_url=next_url)
+                except UnusableCursor as e:
+                    refused(
+                        logger,
+                        "firecrawl.cursor",
+                        "Firecrawl crawl %s: status pagination stopped, %s (cursor host %r)",
+                        job_id, e, fetch_host(next_url) if isinstance(next_url, str) else "?",
+                        key=job_id,
+                    )
+                    break
                 pages.extend(_page_from_item(item) for item in chunk.get("data") or [])
                 next_url = chunk.get("next")
                 hops += 1
-            if next_url:
-                logger.warning(
-                    "Firecrawl crawl %s: status pagination truncated after %d pages",
-                    job_id,
-                    _MAX_STATUS_PAGES,
-                )
+            else:
+                if next_url:
+                    logger.warning(
+                        "Firecrawl crawl %s: status pagination truncated after %d pages",
+                        job_id,
+                        _MAX_STATUS_PAGES,
+                    )
         except httpx.HTTPError as e:
             raise _crawl_call_error(e)
 
         state = _CRAWL_STATES.get(data.get("status"), CrawlState.RUNNING)
+        if next_url and pages and state.terminal:
+            # The caller stops polling a finished job, so the pages past the
+            # cut would be lost; the next poll reaches them by ``skip``.
+            state = CrawlState.RUNNING
         error = None
         if state is CrawlState.FAILED:
             error = WebError(

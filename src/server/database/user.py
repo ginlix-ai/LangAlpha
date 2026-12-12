@@ -22,6 +22,7 @@ from src.server.database.user_lock import lock_user_profile
 from src.server.models.onboarding import ACCOUNT_SETUP_KEY
 from src.server.models.profile_vocabulary import structured_preferences
 from src.server.utils.db import UpdateQueryBuilder
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -114,12 +115,53 @@ async def create_user(
             return dict(result)
 
 
-async def find_user_by_email(email: str) -> Optional[Dict[str, Any]]:
-    """Find a user by email address (for legacy migration lookup)."""
+# A row made before this moment was never tied to a signed-in identity.
+# Every row made since
+# was made by a verified sign-in, and belongs to it.
+SIGNED_SIGN_IN_SINCE = "2026-02-10T04:54:20Z"
+
+
+async def claim_legacy_user(
+    email: str, user_id: str, auth_provider: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
+    """Re-key the one pre-sign-in row registered under ``email`` to ``user_id``.
+
+    ``email`` must be the address in the caller's verified token. Only a row
+    made before ``SIGNED_SIGN_IN_SINCE`` that no sign-in has touched since
+    (no ``auth_provider``, no ``last_login_at``: a claim and every sign-in
+    stamp them) is matched, and only when the address names exactly one such
+    row, compared case-insensitively. A row any signed-in account made or used
+    is never moved to another. One statement, so of two syncs racing for the
+    row one claims it and the other matches nothing. Child rows follow only
+    through ``ON UPDATE CASCADE`` foreign keys, as with ``migrate_user_id``.
+    """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("""
-                SELECT
+                WITH candidates AS (
+                    SELECT user_id FROM users
+                    WHERE lower(email) = lower(%(email)s)
+                      AND created_at < %(since)s::timestamptz
+                      AND auth_provider IS NULL
+                      AND last_login_at IS NULL
+                    LIMIT 2
+                ),
+                legacy AS (
+                    SELECT user_id AS legacy_id FROM candidates
+                    WHERE (SELECT count(*) FROM candidates) = 1
+                )
+                UPDATE users
+                SET user_id = %(user_id)s,
+                    email = %(email)s,
+                    auth_provider = %(auth_provider)s,
+                    last_login_at = NOW(),
+                    updated_at = NOW()
+                FROM legacy
+                WHERE users.user_id = legacy.legacy_id
+                  AND users.auth_provider IS NULL
+                  AND users.last_login_at IS NULL
+                RETURNING
+                    legacy.legacy_id,
                     user_id, email, name, avatar_url, timezone, locale,
                     onboarding_completed,
                     COALESCE(personalization_completed, FALSE) AS personalization_completed,
@@ -127,12 +169,54 @@ async def find_user_by_email(email: str) -> Optional[Dict[str, Any]]:
                     created_at, updated_at, last_login_at,
                     """ + _HAS_API_KEY + """,
                     """ + _HAS_OAUTH + """
-                FROM users
-                WHERE email = %s
-                LIMIT 1
-            """, (email,))
+            """, {
+                "email": email,
+                "user_id": user_id,
+                "auth_provider": auth_provider,
+                "since": SIGNED_SIGN_IN_SINCE,
+            })
             result = await cur.fetchone()
-            return dict(result) if result else None
+            if not result:
+                await _note_unclaimed(cur, email, user_id)
+                return None
+            user = dict(result)
+            legacy_id = user.pop("legacy_id")
+            logger.info(f"[user_db] claim_legacy_user {legacy_id} -> {user_id}")
+            return user
+
+
+async def _note_unclaimed(cur, email: str, user_id: str) -> None:
+    """Log rows under ``email`` that ``claim_legacy_user`` left where they are,
+    when there are any: the signed-in user then starts a new account."""
+    await cur.execute(
+        """
+        SELECT
+            count(*) AS rows,
+            count(*) FILTER (
+                WHERE created_at < %(since)s::timestamptz
+                  AND auth_provider IS NULL
+                  AND last_login_at IS NULL
+            ) AS claimable
+        FROM users
+        WHERE lower(email) = lower(%(email)s) AND user_id <> %(user_id)s
+        """,
+        {"email": email, "user_id": user_id, "since": SIGNED_SIGN_IN_SINCE},
+    )
+    found = await cur.fetchone()
+    if not found or not found["rows"]:
+        return
+    if found["claimable"] > 1:
+        reason = f"{found['claimable']} rows made before signed sign-in share its address"
+    else:
+        reason = "the row under its address was made or used by a signed-in account"
+    refused(
+        logger,
+        "users.legacy_claim",
+        "Did not move an existing account row to user %s: %s; a new account is made instead",
+        user_id,
+        reason,
+        key=user_id,
+    )
 
 
 async def migrate_user_id(old_user_id: str, new_user_id: str) -> Optional[Dict[str, Any]]:

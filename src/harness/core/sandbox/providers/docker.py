@@ -31,6 +31,7 @@ import aiohttp
 import structlog
 
 from src.config.settings import multi_user
+from src.utils.refusals import refused
 
 from harness.config.core import DockerConfig, PlatformSecretDefinition
 from harness.core.sandbox._defaults import sandbox_thread_env
@@ -477,6 +478,16 @@ class DockerRuntime(ExecSessionRuntime):
             # still in the group, so Docker's "not running" is not trusted there.
             running = (bool(inspect.get("Running")) or output.over) and group
             exit_code = -1 if inspect.get("Running") else inspect.get("ExitCode", -1)
+            if output.over:
+                refused(
+                    logger,
+                    "sandbox.output_cap",
+                    "Docker sandbox %s: a command's output passed the %d-byte cap; "
+                    "the rest was not read and the command was ended",
+                    self._id,
+                    output.cap,
+                    key=self._id,
+                )
 
             return ExecResult(
                 stdout=output.text(),
@@ -596,7 +607,13 @@ class DockerRuntime(ExecSessionRuntime):
         if (result.exit_code != 0 and not cut) or not listed:
             return entries
         if cut:
-            logger.warning("Docker directory listing cut short", sandbox_id=self._id)
+            refused(
+                logger,
+                "sandbox.output_cap",
+                "Docker sandbox %s: directory listing cut short at the output cap",
+                self._id,
+                key=f"{self._id}:list",
+            )
         for line in listed.split("\n"):
             if "\t" in line:
                 name, ftype = line.split("\t", 1)
@@ -991,6 +1008,13 @@ class DockerProvider(SandboxProvider):
         if config.dev_mode and multi_user():
             # The bind mount hands every user's sandbox a folder on the
             # server's own host, which the server reads and writes as itself.
+            refused(
+                logger,
+                "sandbox.dev_mode",
+                "Docker sandbox refused: docker.dev_mode is on, and it runs only on an "
+                "open-source server (HOST_MODE=oss); turn docker.dev_mode off",
+                key="docker.dev_mode",
+            )
             raise DockerDevModeNotAllowed(
                 "docker.dev_mode runs only on an open-source server (HOST_MODE=oss)"
             )
@@ -1014,11 +1038,14 @@ class DockerProvider(SandboxProvider):
         host = urlsplit(config.preview_base_url).hostname if config.preview_base_url else None
         if multi_user() or (host is not None and not _is_loopback(host)):
             _LOOPBACK_PREVIEWS_TOLD.add(told)
-            logger.warning(
-                "Docker preview ports are published on loopback, so previews will not be "
-                "reachable from other machines until docker.publish_address is set",
-                publish_address=config.publish_address,
-                preview_base_url=config.preview_base_url,
+            refused(
+                logger,
+                "sandbox.docker_publish",
+                "Docker preview ports are published on loopback (%s), so previews will "
+                "not be reachable from other machines (preview host %s) until "
+                "docker.publish_address is set",
+                config.publish_address,
+                host,
             )
 
     async def _server_address(self, client: Any) -> str | None:
@@ -1404,14 +1431,28 @@ class DockerProvider(SandboxProvider):
                     network=SANDBOX_NETWORK,
                 )
             except Exception as e:
-                logger.warning(
-                    "Could not move a Docker sandbox off Docker's default bridge, where "
-                    "other containers can reach it; it stays there",
-                    runtime_id=sandbox_id,
-                    container=container_id,
-                    error=str(e),
+                refused(
+                    logger,
+                    "sandbox.docker_network",
+                    "Could not move Docker sandbox %s off Docker's default bridge, where "
+                    "other containers can reach it; it stays there: %s",
+                    sandbox_id,
+                    str(e),
+                    key=sandbox_id,
                 )
         host = info.get("HostConfig")
+        if host is not None and container_id and not any(
+            str(opt).startswith("no-new-privileges")
+            for opt in host.get("SecurityOpt") or []
+        ):
+            refused(
+                logger,
+                "sandbox.docker_isolation",
+                "Docker sandbox %s was made without no-new-privileges, which cannot be "
+                "added to an existing container; it runs as made until it is recreated",
+                sandbox_id,
+                key=f"{sandbox_id}:no-new-privileges",
+            )
         if host is not None and container_id and int(host.get("PidsLimit") or 0) <= 0:
             try:
                 await client._query_json(
@@ -1421,11 +1462,14 @@ class DockerProvider(SandboxProvider):
                 )
                 changed = True
             except Exception as e:
-                logger.warning(
-                    "Could not set a process limit on a Docker sandbox; it stays unlimited",
-                    runtime_id=sandbox_id,
-                    container=container_id,
-                    error=str(e),
+                refused(
+                    logger,
+                    "sandbox.docker_isolation",
+                    "Could not set a process limit on Docker sandbox %s; it stays "
+                    "unlimited: %s",
+                    sandbox_id,
+                    str(e),
+                    key=f"{sandbox_id}:pids",
                 )
         if not changed:
             return info
@@ -1458,12 +1502,14 @@ class DockerProvider(SandboxProvider):
             if os.path.basename(source.rstrip("/")) == sandbox_id:
                 return  # a folder of its own, as create makes one
             _SHARED_WORK_DIR_TOLD.add(sandbox_id)
-            logger.warning(
-                "Docker sandbox predates per-user isolation: its working folder is a "
-                "host folder other sandboxes may share. Copy out what its user needs "
-                "and recreate the computer",
-                runtime_id=sandbox_id,
-                host_folder=source,
+            refused(
+                logger,
+                "sandbox.docker_mount",
+                "Docker sandbox %s predates per-user isolation: its working folder is "
+                "host folder %s, which other sandboxes may share. Copy out what its "
+                "user needs and recreate the computer",
+                sandbox_id,
+                source,
             )
             return
 

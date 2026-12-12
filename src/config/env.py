@@ -187,6 +187,15 @@ SERVER_BASE_URL: str = _url("SERVER_BASE_URL", "http://localhost:8000")
 # unless the frontend is served from its own host.
 PUBLIC_APP_URL: str = _url("PUBLIC_APP_URL", SERVER_BASE_URL, "from:SERVER_BASE_URL").rstrip("/")
 
+# Host names an open-source server answers past loopback names, IP addresses
+# and the hosts of its URL settings, comma-separated: a proxy's in front of it
+# that rewrites Host (docker-compose.yml's web container sends "backend"). Any
+# other Host is refused, so a web page on a name that resolves to this server
+# cannot act as its owner.
+SERVER_ALLOWED_HOSTS: tuple[str, ...] = tuple(
+    host.strip().lower() for host in os.getenv("SERVER_ALLOWED_HOSTS", "").split(",") if host.strip()
+)
+
 # Where this server serves previews that a browser cannot open directly (a
 # private E2B computer's ports) and the pages the agent publishes: a scheme and
 # host, each preview and page a subdomain of it. Unset turns the preview proxy

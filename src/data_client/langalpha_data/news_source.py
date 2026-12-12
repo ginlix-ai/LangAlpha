@@ -10,6 +10,9 @@ from .client import LangAlphaDataClient
 
 logger = logging.getLogger(__name__)
 
+# Per-ticker requests of one multi-ticker call in flight at once.
+_FANOUT_CONCURRENCY = 8
+
 
 def _normalize_article(raw: dict[str, Any]) -> dict[str, Any]:
     """Map LangAlpha Data article schema → common NewsArticle dict."""
@@ -92,17 +95,20 @@ class LangAlphaDataNewsSource:
         # Multi-ticker: parallel requests, merge & sort by published_at in the
         # requested direction (desc by default). Asking each ticker for `limit`
         # rows makes the merged top `limit` exact either way.
+        gate = asyncio.Semaphore(_FANOUT_CONCURRENCY)
+
         async def _fetch(ticker: str) -> list[dict[str, Any]]:
             try:
-                body = await self._client.get_news(
-                    ticker=ticker,
-                    limit=limit,
-                    published_after=published_after,
-                    published_before=published_before,
-                    order=order,
-                    sort=sort,
-                    user_id=user_id,
-                )
+                async with gate:
+                    body = await self._client.get_news(
+                        ticker=ticker,
+                        limit=limit,
+                        published_after=published_after,
+                        published_before=published_before,
+                        order=order,
+                        sort=sort,
+                        user_id=user_id,
+                    )
                 return [_normalize_article(r) for r in body.get("results", [])]
             except Exception:
                 logger.warning(

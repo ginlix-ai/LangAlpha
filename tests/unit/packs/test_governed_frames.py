@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import urlsplit
 
+import httpx
 import pytest
 
 from src.packs import Pack, ServerPart
@@ -155,7 +156,7 @@ async def _relay(grant: dict, tool: str, events: list, *, policy=ALLOW_ALL, send
 
     async def _send(*_a, **_k):
         events.append("send")
-        return SimpleNamespace(status_code=200)
+        return SimpleNamespace(status_code=200, headers=httpx.Headers())
 
     async def _pin(*_a, **_k):
         events.append("pin")

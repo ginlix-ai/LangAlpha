@@ -924,6 +924,10 @@ async def get_thread_by_share_token(share_token: str) -> Optional[Dict[str, Any]
     is_shared = TRUE, with the workspace's folder and the root of the computer it is on, which
     the agent's absolute paths are spelled with, and the roots of the
     computers it moved off, which an older turn's paths are spelled with.
+
+    A thread in a deleted workspace is not found, as its file links are not:
+    every route a thread token opens (metadata, replay, files, member
+    grants) resolves through here.
     """
     try:
         async with pool.get_db_connection() as conn:
@@ -951,6 +955,7 @@ async def get_thread_by_share_token(share_token: str) -> Optional[Dict[str, Any]
                     JOIN workspaces w ON w.workspace_id = t.workspace_id
                     LEFT JOIN computers c ON c.computer_id = w.computer_id
                     WHERE t.share_token = %s AND t.is_shared = TRUE
+                      AND w.status <> 'deleted'
                 """,
                     (share_token,),
                 )

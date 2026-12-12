@@ -96,3 +96,28 @@ async def test_window_bounds_reach_every_ticker_request():
         assert call["limit"] == 7
         assert call["published_after"] == "2026-03-01T00:00:00Z"
         assert call["published_before"] == "2026-03-02T00:00:00Z"
+
+
+@pytest.mark.asyncio
+async def test_multi_ticker_fan_out_is_bounded():
+    import asyncio
+
+    from src.data_client.langalpha_data import news_source
+
+    in_flight = 0
+    peak = 0
+
+    class _SlowClient:
+        async def get_news(self, **kwargs: Any) -> dict[str, Any]:
+            nonlocal in_flight, peak
+            in_flight += 1
+            peak = max(peak, in_flight)
+            await asyncio.sleep(0.01)
+            in_flight -= 1
+            return {"results": [_raw(kwargs["ticker"], 1)]}
+
+    tickers = [f"T{i}" for i in range(30)]
+    out = await LangAlphaDataNewsSource(_SlowClient()).get_news(tickers=tickers, limit=50)
+
+    assert len(out["results"]) == 30
+    assert peak == news_source._FANOUT_CONCURRENCY

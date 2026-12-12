@@ -24,14 +24,19 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+import structlog
 from daytona._utils.errors import intercept_errors
 from daytona._utils.timeout import http_timeout
 from daytona_toolbox_api_client_async import ExecuteRequest
 from daytona_toolbox_api_client_async.exceptions import ApiException
 from daytona_toolbox_api_client_async.rest import RESTResponse
 
+from src.utils.refusals import refused
+
 from harness.core.sandbox.providers._output_cap import CappedOutput, truncation_notice
 from harness.core.sandbox.runtime import OUTPUT_CAP, ExecResult
+
+logger = structlog.get_logger(__name__)
 
 _CHUNK = 64 * 1024
 # The object around the strings: a few short keys and numbers.
@@ -106,6 +111,16 @@ class _Text:
         return text
 
 
+def _refuse_reply(why: str) -> None:
+    refused(
+        logger,
+        "sandbox.daytona_reply",
+        "A Daytona toolbox answer was refused and reading stopped: %s",
+        why,
+        key=why,
+    )
+
+
 def _escape_start(buf: bytes, end: int) -> int:
     """Where to cut ``buf[:end]`` so that no escape is split: before the last
     escape when it starts in the final 12 bytes (a surrogate pair's length)."""
@@ -141,6 +156,7 @@ class _Reply:
     def feed(self, data: bytes) -> None:
         self._read += len(data)
         if self._read > _BODY_MAX:
+            _refuse_reply(f"it passed {_BODY_MAX} bytes")
             raise ValueError(f"the toolbox's answer passed {_BODY_MAX} bytes")
         while data:
             if self._string is not None:
@@ -176,6 +192,7 @@ class _Reply:
                 self.kept[self._value_key] = string
         else:
             if string.kept.over:
+                _refuse_reply("it has a key past its limit")
                 raise ValueError("the toolbox's answer has a key past its limit")
             self._key = string.text()
             self._frame += json.dumps(self._key).encode()
@@ -183,6 +200,7 @@ class _Reply:
 
     def _check_frame(self) -> None:
         if len(self._frame) > _FRAME_MAX:
+            _refuse_reply(f"its object outside the strings passed {_FRAME_MAX} bytes")
             raise ValueError("the toolbox's answer is not the object it sends")
 
     def finish(self) -> dict[str, Any]:
@@ -288,4 +306,15 @@ async def session_command_logs_capped(
     _, reply = await _read(
         api, response, _LOGS_ANSWERS, {"stdout": cap // 2, "stderr": cap // 2}
     )
+    if reply.cut("stdout") or reply.cut("stderr"):
+        refused(
+            logger,
+            "sandbox.output_cap",
+            "Daytona session %s: command %s's logs passed the %d-byte cap; only "
+            "their head was kept",
+            session_id,
+            command_id,
+            cap,
+            key=session_id,
+        )
     return CommandLogs(stdout=reply.text("stdout"), stderr=reply.text("stderr"))

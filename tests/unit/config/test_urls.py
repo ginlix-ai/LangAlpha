@@ -12,7 +12,7 @@ from unittest import mock
 import pytest
 
 from src.config import env
-from src.config.urls import check_at_boot, host_class, is_loopback_name
+from src.config.urls import check_at_boot, host_class, hostname_of, is_loopback_name, origin_of
 from src.server.services.egress.reachability import check_sandbox_urls
 
 _PROD = {
@@ -68,6 +68,53 @@ def check(provider: str, network_mode: str = "bridge") -> None:
 )
 def test_host_class(url, kind):
     assert host_class(url) == kind
+
+
+@pytest.mark.parametrize(
+    ("url_or_host", "host"),
+    [
+        ("https://Sandbox.Example.com.:443/x", "sandbox.example.com"),
+        ("sandbox.example.com.:8000", "sandbox.example.com"),
+        ("[::1]:8000", "::1"),
+        # One spelling per address, so two settings or a setting and a Host
+        # header that name the same one compare equal.
+        ("[0:0:0:0:0:0:0:1]:8000", "::1"),
+        ("http://[2001:DB8:0::5]:8000/", "2001:db8::5"),
+        ("[::ffff:10.0.0.5]", "10.0.0.5"),
+        ("[::ffff:a00:5]:8000", "10.0.0.5"),
+        ("http://[relay:8000", None),
+        ("", None),
+    ],
+)
+def test_hostname_of(url_or_host, host):
+    assert hostname_of(url_or_host) == host
+
+
+@pytest.mark.parametrize(
+    ("url", "origin"),
+    [
+        ("https://app.example.com/x?y", "https://app.example.com"),
+        ("http://[::1]:8000/", "http://[::1]:8000"),
+        ("app.example.com", None),
+        # An IPv6 host that does not parse names no origin; it is not an error
+        # in the CORS and loopback-guard setup that reads these settings.
+        ("http://[relay:8000", None),
+        ("http://[::1]@evil.example:8000", None),
+        ("http://[::1]x:8000", None),
+        # As a browser writes the Origin it sends: the CORS and guard lists
+        # compare it as a string.
+        ("http://[0:0::1]:5173", "http://[::1]:5173"),
+        ("http://[2001:DB8:0:0:1:0:0:1]:8000", "http://[2001:db8::1:0:0:1]:8000"),
+        ("http://[::ffff:127.0.0.1]:8000", "http://[::ffff:7f00:1]:8000"),
+        ("https://App.Example.com:443/", "https://app.example.com"),
+        ("http://app.example.com:80", "http://app.example.com"),
+        ("https://app.example.com:8443", "https://app.example.com:8443"),
+        ("http://user@app.example.com", None),
+        ("http://app.example.com:abc", None),
+    ],
+)
+def test_origin_of(url, origin):
+    assert origin_of(url) == origin
 
 
 @pytest.mark.parametrize(

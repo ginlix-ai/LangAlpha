@@ -13,6 +13,8 @@ from typing import ClassVar
 
 import structlog
 
+from src.utils.refusals import refused
+
 from harness.config.core import CoreConfig, PlatformSecretDefinition
 from harness.core.sandbox.runtime import (
     RuntimeState,
@@ -286,6 +288,15 @@ def require_platform_secret_capable(
         if cls is not None and not cls.trusted_host(config.sandbox):
             continue
         if not provider_kind_supports_platform_secrets(kind):
+            refused(
+                logger,
+                "sandbox.platform_secret_kind",
+                "%s computers refused: sandbox.platform_secrets has a catalog and "
+                "HOST_MODE is not oss, and %s cannot hold platform Secrets",
+                kind,
+                kind,
+                key=kind,
+            )
             raise PlatformSecretConfigurationError(
                 f"{kind} cannot hold platform Secrets"
             )

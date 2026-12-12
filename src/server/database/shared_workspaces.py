@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from typing import Any, Literal, Optional
 
 from psycopg.rows import dict_row, tuple_row
@@ -292,9 +292,35 @@ async def add_member(workspace_id: str, user_id: str, role: Role, added_by: str)
         return cur.rowcount == 1
 
 
-async def set_role(workspace_id: str, user_id: str, role: Role) -> Optional[Role]:
+#: Called with every listed person as ``(user_id, role)``, their rows locked
+#: in the transaction that changes one of them; it raises to refuse the change.
+MembersCheck = Callable[[list[tuple[str, Role]]], Awaitable[None]]
+
+
+async def _check_members(cur, workspace_id: str, check: Optional[MembersCheck]) -> None:
+    """Run ``check`` on the workspace's members with their rows locked, so a
+    concurrent change to the list waits for this one's commit and then reads
+    it (in user order, so two such changes never deadlock)."""
+    if check is None:
+        return
+    await cur.execute(
+        "SELECT user_id, role FROM shared_workspace_members "
+        "WHERE workspace_id = %s ORDER BY user_id FOR UPDATE",
+        (workspace_id,),
+    )
+    await check([(r[0], r[1]) for r in await cur.fetchall()])
+
+
+async def set_role(
+    workspace_id: str, user_id: str, role: Role, *, check: Optional[MembersCheck] = None
+) -> Optional[Role]:
     """The role before the change, or None when the person is not listed."""
-    async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
+    async with (
+        get_db_connection() as conn,
+        conn.transaction(),
+        conn.cursor(row_factory=tuple_row) as cur,
+    ):
+        await _check_members(cur, workspace_id, check)
         await cur.execute(
             """
             UPDATE shared_workspace_members m SET role = %s
@@ -309,9 +335,16 @@ async def set_role(workspace_id: str, user_id: str, role: Role) -> Optional[Role
     return row[0] if row else None
 
 
-async def remove_member(workspace_id: str, user_id: str) -> Optional[Role]:
+async def remove_member(
+    workspace_id: str, user_id: str, *, check: Optional[MembersCheck] = None
+) -> Optional[Role]:
     """The removed person's role, or None when they were not listed."""
-    async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
+    async with (
+        get_db_connection() as conn,
+        conn.transaction(),
+        conn.cursor(row_factory=tuple_row) as cur,
+    ):
+        await _check_members(cur, workspace_id, check)
         await cur.execute(
             "DELETE FROM shared_workspace_members "
             "WHERE workspace_id = %s AND user_id = %s RETURNING role",

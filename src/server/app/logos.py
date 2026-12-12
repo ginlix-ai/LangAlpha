@@ -14,6 +14,8 @@ from fastapi import APIRouter, Header, Query, Response
 
 from src.config.env import LANGALPHA_DATA_ENABLED
 from src.data_client.langalpha_data.logos import fetch_logo
+from src.server.utils.http_headers import INERT_ART_HEADERS
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +42,19 @@ async def get_ticker_logo(
     except httpx.HTTPError as e:
         logger.warning("logo relay failed for %s: %s", symbol, e)
         return Response(status_code=503, headers={"Cache-Control": "no-store", "Retry-After": "60"})
+    if upstream.status_code == 200:
+        media_type = upstream.headers.get("content-type", "").split(";")[0].strip().lower()
+        if not media_type.startswith("image/") or media_type == "image/svg+xml":
+            # Raster art only: this route is same-origin and anonymous, and a
+            # script-bearing document must not be served from it.
+            refused(
+                logger, "logos.content_type",
+                "logo relay for %s: refused content-type %r (raster images only)",
+                symbol, media_type, key=media_type,
+            )
+            return Response(status_code=502, headers={"Cache-Control": "no-store", **INERT_ART_HEADERS})
     headers = {k: upstream.headers[k] for k in _RELAYED_HEADERS if k in upstream.headers}
+    headers.update(INERT_ART_HEADERS)
     if upstream.status_code >= 500:
         # A failure holds only for now, whatever the upstream said about caching it.
         headers["cache-control"] = "no-store"

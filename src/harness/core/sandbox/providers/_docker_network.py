@@ -10,6 +10,8 @@ from typing import Any
 
 import structlog
 
+from src.utils.refusals import refused
+
 logger = structlog.get_logger(__name__)
 
 # The network a container joins when ``network_mode`` is "bridge": a bridge of
@@ -53,6 +55,14 @@ async def _ensure_sandbox_network(client: Any) -> str:
                 raise
         info = await client._query_json(f"networks/{SANDBOX_NETWORK}")
     if (info.get("Options") or {}).get(_NO_ICC) != "false":
+        refused(
+            logger,
+            "sandbox.docker_network",
+            "Docker network %s lets containers reach one another, so sandboxes are "
+            "refused on it; remove it and the provider makes it again without",
+            SANDBOX_NETWORK,
+            key=SANDBOX_NETWORK,
+        )
         raise RuntimeError(
             f"Docker network {SANDBOX_NETWORK!r} lets containers reach one another; "
             "remove it and the provider makes it again without"

@@ -21,9 +21,12 @@ from src.config.settings import HOST_MODE, LOCAL_DEV_USER_ID
 from src.observability.private_errors import failure
 from src.server.auth import owner_requests
 from src.server.auth.jwt_bearer import _decode_token
+from src.utils.refusals import refused
 
 # Type variable for generic return type preservation
 T = TypeVar("T")
+# Named apart from the ``logger`` that callers pass to the helpers below.
+_logger = logging.getLogger(__name__)
 
 _optional_bearer = HTTPBearer(auto_error=False)
 _SERVICE_TOKEN = os.getenv("INTERNAL_SERVICE_TOKEN", "")
@@ -238,6 +241,13 @@ async def require_service_caller(request: Request) -> None:
 ServiceCaller = Depends(require_service_caller)
 
 
+def _route_of(request: Request) -> str:
+    """The matched route's path template, for a log line: never the raw path,
+    whose ids and codes are the caller's."""
+    scope = getattr(request, "scope", None) or {}
+    return getattr(scope.get("route"), "path", None) or "an unmatched route"
+
+
 async def refuse_service_token(request: Request) -> None:
     """For the vault's routes, a person's own surface: 403 for a request
     carrying the service token (a wrong one is the resolver's 401), so a
@@ -245,8 +255,18 @@ async def refuse_service_token(request: Request) -> None:
     # Late: the principal module imports this one.
     from src.server.dependencies.principal import forbidden
 
-    matched, _ = _service_token_user_id(request)
+    matched, user_id = _service_token_user_id(request)
     if matched:
+        route = _route_of(request)
+        refused(
+            _logger,
+            "vault.service_token",
+            "Refused the service token on %s (X-User-Id %s): vault secrets are "
+            "reached only by the signed-in user",
+            route,
+            user_id,
+            key=(user_id, route),
+        )
         raise forbidden("Vault secrets are reached only by the signed-in user")
 
 
@@ -348,6 +368,16 @@ async def get_stamp_auth(
     else:
         user_id = await get_current_user_id(request, credentials)
     if not is_server_request(request):
+        route = _route_of(request)
+        refused(
+            _logger,
+            "threads.external_id_stamp",
+            "Refused user %s stamping a thread's external id on %s: only a channel "
+            "gateway sending X-Service-Token (INTERNAL_SERVICE_TOKEN) may",
+            user_id,
+            route,
+            key=(user_id, route),
+        )
         raise HTTPException(
             status_code=403,
             detail="Only a channel integration may stamp a thread's external id.",
@@ -382,6 +412,13 @@ def database_unavailable(
         detail="Database unavailable, please retry",
         headers={"Retry-After": "2"},
     )
+
+
+def upstream_failure(what: str) -> HTTPException:
+    """The 500 a route answers when a read from a data provider fails. The
+    upstream error's text can name the provider's URL and key, so it stays in
+    the log, which the caller writes."""
+    return HTTPException(status_code=500, detail=f"Failed to fetch {what}")
 
 
 def handle_api_exceptions(
