@@ -1195,6 +1195,10 @@ class LLM:
         params.update(self.parameters)
         params = ChatOpenRouterClient.factory_kwargs(params, self.extra_body, self.model)
 
+        # A user's key with no host named goes to OpenRouter's own default.
+        if self.api_key_override is not None:
+            env_isolation.pin_params("openrouter", params, self.custom_model_name)
+
         merged_headers = _merged_default_headers(params, self.default_headers)
         if merged_headers:
             params["default_headers"] = merged_headers

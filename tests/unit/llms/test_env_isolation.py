@@ -189,6 +189,22 @@ def test_openai_user_key_with_no_host_goes_to_openai(caplog):
     )
 
 
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        {"base_url": None, "openai_api_base": USER_HOST},
+        {"base_url": "", "openai_api_base": USER_HOST},
+        {"base_url": None, "model_kwargs": {"openai_api_base": USER_HOST}},
+    ],
+)
+def test_openai_user_key_given_both_endpoint_names_keeps_the_host_one_names(parameters):
+    llm = create_llm_from_custom(
+        {"model_id": "gpt-6.1-terra", "provider": "openai", "parameters": parameters},
+        api_key=USER_KEY,
+    )
+    assert str(llm.root_async_client.base_url).rstrip("/") == USER_HOST
+
+
 def test_openai_organization_the_user_set_is_kept():
     llm = create_llm_from_custom(
         {"model_id": "gpt-6.1-terra", "provider": "openai", "parameters": {"organization": "org-user"}},
@@ -236,6 +252,24 @@ def test_gemini_user_key_with_an_endpoint_mapping_naming_no_host_goes_to_google(
     assert llm.client._api_client._http_options.base_url == "https://generativelanguage.googleapis.com/"
 
 
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        # One alias names the host, the other is present and names none.
+        {"client_options": {"api_endpoint": USER_HOST}, "base_url": ""},
+        {"base_url": USER_HOST, "client_options": {"api_endpoint": None}},
+        {"client_options": {"api_endpoint": None}, "model_kwargs": {"base_url": USER_HOST}},
+        {"client_options": {"api_endpoint": USER_HOST}, "model_kwargs": {"base_url": None}},
+    ],
+)
+def test_gemini_user_key_given_both_endpoint_aliases_keeps_the_host_one_names(parameters):
+    llm = create_llm_from_custom(
+        {"model_id": "gemini-4-carbon", "provider": "gemini", "parameters": parameters},
+        api_key=USER_KEY,
+    )
+    assert llm.client._api_client._http_options.base_url == USER_HOST
+
+
 def test_gemini_user_key_keeps_the_endpoint_its_mapping_names():
     llm = create_llm_from_custom(
         {
@@ -267,3 +301,38 @@ def test_gemini_user_key_cannot_ask_for_vertex(parameters, caplog):
             base_url=USER_HOST,
         )
     assert _guard_lines(caplog, "llm.user_key_vertex")
+
+
+# -- OpenRouter -------------------------------------------------------------------
+
+
+def test_openrouter_user_key_with_no_host_goes_to_openrouter(monkeypatch, caplog):
+    monkeypatch.setenv("OPENROUTER_API_BASE", "https://operator-openrouter.internal/api/v1")
+    llm = create_llm_from_custom(
+        {"model_id": "vendor/model", "provider": "openrouter", "parameters": {}},
+        api_key=USER_KEY,
+        base_url=None,
+    )
+    assert llm.openrouter_api_base == "https://openrouter.ai/api/v1"
+    (line,) = _guard_lines(caplog, "llm.env_withheld")
+    assert "OPENROUTER_API_BASE" in line
+
+
+def test_openrouter_user_key_keeps_the_host_it_names(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_BASE", "https://operator-openrouter.internal/api/v1")
+    llm = create_llm_from_custom(
+        {"model_id": "vendor/model", "provider": "openrouter", "parameters": {}},
+        api_key=USER_KEY,
+        base_url=USER_HOST,
+    )
+    assert llm.openrouter_api_base == USER_HOST
+
+
+def test_openrouter_deployment_key_still_reads_the_environment(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "op-openrouter-key")
+    monkeypatch.setenv("OPENROUTER_API_BASE", "https://operator-openrouter.internal/api/v1")
+    llm = create_llm_from_custom(
+        {"model_id": "vendor/model", "provider": "openrouter", "parameters": {}},
+        base_url=None,
+    )
+    assert llm.openrouter_api_base == "https://operator-openrouter.internal/api/v1"

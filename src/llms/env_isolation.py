@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com"
 GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/"
 OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
+OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
 
 #: The environment variables each family's base-URL pin stands in for.
@@ -38,6 +39,7 @@ _BASE_URL_ENV = {
     "openai": ("OPENAI_BASE_URL", "OPENAI_API_BASE"),
     "anthropic": ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_URL", "LANGSMITH_GATEWAY"),
     "gemini": ("GOOGLE_GEMINI_BASE_URL", "LANGSMITH_GATEWAY"),
+    "openrouter": ("OPENROUTER_API_BASE",),
 }
 
 
@@ -71,6 +73,34 @@ def _param_value(params: Mapping | None, *keys: str) -> Any:
     return None
 
 
+def _one_endpoint(
+    params: dict, names: tuple[str, ...], default: str, model: str, family: str
+) -> None:
+    """Give the client one endpoint argument, ``base_url``: the first host
+    any of ``names`` gives at either level of ``params`` (a mapping names it
+    as ``api_endpoint``), else ``default``. Given two names for one field, a
+    client may take the one that names none, and then reads the environment.
+    """
+    from .llm import param_levels  # llm imports this module at load
+
+    endpoint = None
+    for _prefix, level in param_levels(params):
+        for key in names:
+            value = level.get(key)
+            if isinstance(value, Mapping):
+                value = value.get("api_endpoint")
+            if not endpoint and isinstance(value, str) and value:
+                endpoint = value
+    for key in names:
+        params.pop(key, None)
+    nested = params.get("model_kwargs")
+    if isinstance(nested, Mapping):
+        params["model_kwargs"] = {k: v for k, v in nested.items() if k not in names}
+    params["base_url"] = endpoint or default
+    if not endpoint:
+        _report_withheld(model, _base_url_env(family))
+
+
 def pin_params(family: str, params: dict, model: str) -> None:
     """Pin, in the constructor kwargs of a client on a user's key, what its SDK
     would otherwise take from the environment. A host the user named, at either
@@ -79,10 +109,9 @@ def pin_params(family: str, params: dict, model: str) -> None:
     from .llm import param_levels  # llm imports this module at load
 
     if family == "openai":
-        # Not OPENAI_API_BASE / OPENAI_BASE_URL.
-        if not _param_value(params, "base_url", "openai_api_base"):
-            params["base_url"] = OPENAI_DEFAULT_BASE_URL
-            _report_withheld(model, _base_url_env(family))
+        # Not OPENAI_API_BASE / OPENAI_BASE_URL. ``openai_api_base`` is the
+        # field ``base_url`` is an alias of.
+        _one_endpoint(params, ("base_url", "openai_api_base"), OPENAI_DEFAULT_BASE_URL, model, family)
     elif family == "anthropic":
         # Not ANTHROPIC_API_URL / ANTHROPIC_BASE_URL or a LangSmith gateway.
         if not _param_value(params, "base_url", "anthropic_api_url"):
@@ -109,20 +138,15 @@ def pin_params(family: str, params: dict, model: str) -> None:
             )
         if not any("vertexai" in level for _prefix, level in param_levels(params)):
             params["vertexai"] = False
-        # Not GOOGLE_GEMINI_BASE_URL or a LangSmith gateway. A mapping (in
-        # ``client_options``, or ``base_url`` given as one) names its host as
-        # ``api_endpoint``, and one that names none is replaced by the pin.
-        endpoint = _param_value(params, "base_url", "client_options")
-        if isinstance(endpoint, Mapping):
-            endpoint = endpoint.get("api_endpoint")
-        if not endpoint:
-            params.pop("client_options", None)
-            nested = params.get("model_kwargs")
-            if isinstance(nested, Mapping):
-                params["model_kwargs"] = {
-                    k: v for k, v in nested.items() if k not in ("base_url", "client_options")
-                }
-            params["base_url"] = GEMINI_DEFAULT_BASE_URL
+        # Not GOOGLE_GEMINI_BASE_URL or a LangSmith gateway. ``client_options``
+        # is an alias of ``base_url``, and either may be a mapping naming its
+        # host as ``api_endpoint``.
+        _one_endpoint(params, ("base_url", "client_options"), GEMINI_DEFAULT_BASE_URL, model, family)
+    elif family == "openrouter":
+        # Not OPENROUTER_API_BASE. Read after the client's own aliases are
+        # folded into ``base_url`` (``ChatOpenRouterClient.factory_kwargs``).
+        if not _param_value(params, "base_url"):
+            params["base_url"] = OPENROUTER_DEFAULT_BASE_URL
             _report_withheld(model, _base_url_env(family))
     else:
         raise ValueError(f"No environment pins for SDK family {family!r}")
