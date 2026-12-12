@@ -157,7 +157,7 @@ class TestDockerExecOutputCap:
         group_kill = make_exec_mock()
         runtime._container.exec = AsyncMock(side_effect=[exec_obj, group_kill])
 
-        result = await asyncio.wait_for(runtime.exec("yes", timeout=1), 5)
+        result = await asyncio.wait_for(runtime.exec("yes", timeout=1), 30)
 
         assert (result.stderr, result.exit_code) == ("timeout", -1)
         # The command's group was still ended.
@@ -368,7 +368,7 @@ class TestE2BOutputCap:
 
         sandbox = command_sandbox(script)
         result = await asyncio.wait_for(
-            _e2b_stream.run_capped(sandbox, "cmd", timeout=30, cap=16), 5
+            _e2b_stream.run_capped(sandbox, "cmd", timeout=30, cap=16), 30
         )
 
         assert sandbox.commands.killed.is_set()

@@ -49,6 +49,8 @@ afterEach(() => {
 });
 
 describe('the selected packs', () => {
+  // Its first import transforms and evaluates most of the app, which takes
+  // seconds on a loaded machine: the bound below only stops a hang.
   it('load into every registry without a clash', async () => {
     await expect(
       Promise.all([
@@ -106,7 +108,7 @@ describe('the selected packs', () => {
         import('@/components/jobProgress/progressKinds'),
       ]),
     ).resolves.toHaveLength(52);
-  });
+  }, 30_000);
 
   it('register a scene for every intro step', async () => {
     const { PAGE_INTROS } = await import('@/pages/Onboarding/registry');

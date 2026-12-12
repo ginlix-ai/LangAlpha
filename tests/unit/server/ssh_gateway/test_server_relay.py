@@ -28,6 +28,10 @@ from tests.unit.server.ssh_gateway.gateway_fakes import (
     _until,
 )
 
+# What each wait on an event may take before it counts as a hang: a bound,
+# never part of what a test asserts, so a loaded machine reads alike.
+_HANG_S = 10
+
 
 @pytest.mark.needs_host("loopback")
 class TestTheMachineSpeaksFirst:
@@ -49,7 +53,7 @@ class TestTheMachineSpeaksFirst:
             channel = _Channel()
             worker_end.connection_made(channel)  # type: ignore[arg-type]
             await asyncio.wait_for(
-                _until(lambda: channel.data == b"SSH-2.0-machine\r\n"), 2
+                _until(lambda: channel.data == b"SSH-2.0-machine\r\n"), _HANG_S
             )
 
 
@@ -103,7 +107,7 @@ class TestARelayEndToEnd:
                                 f.ready for f in gateway._forwards.get(TUNNEL, ())
                             )
                         ),
-                        2,
+                        _HANG_S,
                     )
                     yield gateway, machine_conn, worker
             finally:
@@ -145,12 +149,12 @@ class TestARelayEndToEnd:
         async with self._relay(keys, accept) as (_gateway, _machine, worker):
             reader, writer = await worker.open_connection(TUNNEL, 22)
             if then_eof:
-                got = await asyncio.wait_for(reader.read(), 2)
+                got = await asyncio.wait_for(reader.read(), _HANG_S)
             else:
-                got = await asyncio.wait_for(reader.readline(), 2)
+                got = await asyncio.wait_for(reader.readline(), _HANG_S)
             assert got == b"SSH-2.0-machine\r\n"
             if then_close:
-                await asyncio.wait_for(writer.channel.wait_closed(), 2)
+                await asyncio.wait_for(writer.channel.wait_closed(), _HANG_S)
             writer.close()
 
     @pytest.mark.enable_socket
@@ -175,7 +179,7 @@ class TestARelayEndToEnd:
         async with self._relay(keys, accept) as (_gateway, _machine, worker):
             with pytest.raises(asyncssh.ChannelOpenError):
                 await worker.open_connection(TUNNEL, 22)
-            await asyncio.wait_for(sshds[-1].lost.wait(), 2)
+            await asyncio.wait_for(sshds[-1].lost.wait(), _HANG_S)
 
     @pytest.mark.enable_socket
     @pytest.mark.asyncio
@@ -199,13 +203,13 @@ class TestARelayEndToEnd:
             assert gateway._abandoned.pending_for(machine_end)
 
             answer.set()
-            await asyncio.wait_for(_until(lambda: sshds), 2)
-            await asyncio.wait_for(sshds[0].lost.wait(), 2)
+            await asyncio.wait_for(_until(lambda: sshds), _HANG_S)
+            await asyncio.wait_for(sshds[0].lost.wait(), _HANG_S)
             assert not gateway._abandoned.pending_for(machine_end)
             assert not machine.is_closed() and not worker.is_closed()
 
             reader, writer = await worker.open_connection(TUNNEL, 22)
-            assert await asyncio.wait_for(reader.readline(), 2) == (
+            assert await asyncio.wait_for(reader.readline(), _HANG_S) == (
                 b"SSH-2.0-machine\r\n"
             )
             writer.close()
@@ -271,7 +275,7 @@ class TestMachinesOverSSH:
             assert raised.value.reason == relay.GATEWAY_NO_ANSWER
 
             answer.set()
-            await asyncio.wait_for(sessions_lost(sessions), 2)
+            await asyncio.wait_for(sessions_lost(sessions), _HANG_S)
             assert not conn.is_closed()
             assert TUNNEL in gateway._forwards
             assert not gateway._abandoned.pending_for(
@@ -292,7 +296,7 @@ class TestMachinesOverSSH:
             assert TUNNEL in gateway._forwards
             conn._transport.pause_reading()  # asleep: TCP up, nothing answered
 
-            await asyncio.wait_for(_until(lambda: TUNNEL not in gateway._forwards), 2)
+            await asyncio.wait_for(_until(lambda: TUNNEL not in gateway._forwards), _HANG_S)
             conn._transport.resume_reading()
 
     @pytest.mark.enable_socket

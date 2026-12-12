@@ -912,7 +912,9 @@ class _Tail:
         self.reader.cancel()
         try:
             os.killpg(self.proc.pid, 9)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
+            # macOS answers EPERM for a group whose members all ended but are
+            # not yet reaped, as a tail that ended itself leaves it.
             pass
         await self.proc.wait()
 

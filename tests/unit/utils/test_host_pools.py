@@ -373,8 +373,11 @@ async def test_a_pool_idle_past_its_keepalive_expiry_is_closed(server, pki):
         [pool] = transport._pools.values()
         await asyncio.sleep(0.3)
 
-        # No other request came: the pool and its socket were closed anyway.
+        # No other request came: the pool and its socket were closed anyway,
+        # the socket by a task of its own, awaited here (the bound only stops
+        # a hang).
         assert len(transport._pools) == 0
+        await asyncio.wait_for(asyncio.gather(*transport._closing), 10)
         assert pool.transport._pool.connections == []
         assert (
             await client.get(url, headers=headers, extensions=extensions)

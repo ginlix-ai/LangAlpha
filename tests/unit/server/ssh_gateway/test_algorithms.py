@@ -124,7 +124,7 @@ class TestPostQuantum:
                     connect_timeout=5,
                     kex_algs=client_kex,
                 ):
-                    await asyncio.wait_for(_until(lambda: TUNNEL in gateway._logins), 2)
+                    await asyncio.wait_for(_until(lambda: TUNNEL in gateway._logins), 10)
         finally:
             acceptor.close()
 

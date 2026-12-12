@@ -521,7 +521,7 @@ class TestRevocationRequest:
         monkeypatch.setattr(revocation, "REVOKE_DEADLINE_SECONDS", 0.05)
         revocation_wire.hang = True
 
-        await asyncio.wait_for(revocation.revoke_at_server(refresh_bundle()), 2)
+        await asyncio.wait_for(revocation.revoke_at_server(refresh_bundle()), 10)
 
     async def test_the_endpoint_is_pinned_like_every_other_hop(self, monkeypatch):
         """Public HTTPS only: a revocation endpoint is AS metadata, as untrusted
