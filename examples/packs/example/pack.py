@@ -77,5 +77,8 @@ PACK = Pack(
         # ``user_data.READING_LIST_FILE``, spelled out so the pack loads
         # without it.
         profile_files=("reading_list.json",),
+        # ``accounts.ENROLLED``: the readers the operator enrolls keep the
+        # address their tenant knows them by.
+        auth_providers=("example_enrolled",),
     ),
 )

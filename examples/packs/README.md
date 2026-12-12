@@ -59,6 +59,22 @@ agent adds pages to and the user reads. It shows each place a pack reaches:
   computer or the config sends reaches the service under that name. A user
   in no tenant (None) goes without the header; a tenant name a header cannot
   carry refuses the call, as a store that cannot be read does.
+- `accounts.py`: accounts the operator enrolls, from the command line
+  (`main`, whose docstring has the command), through
+  `src/server/pack_api/users.py`: a reader given a login at the sign-in
+  server that is not their mailbox, written under the address their tenant
+  knows them by. The pack declares the provider those accounts record,
+  `example_enrolled` (`auth_providers` in `pack.py`; a pack's providers are
+  `<pack>_<word>`), so a sign-in leaves that address alone, also while the
+  pack is left out of `packs`. It writes a new account, one it enrolled
+  before, or a stub with no provider and no email, and fills in a name and
+  picture where the account has none. It refuses, writing nothing, an
+  account that records another provider (one that has signed in already
+  records the sign-in server's) and one that records none but holds an
+  address. Enroll only once every backend runs the pack: a backend that does
+  not know its provider replaces the address at the reader's next sign-in,
+  and a rollback to a build without the pack hands those accounts back to
+  the sign-in's address.
 
 A pack's tests read what the relay would do through
 `src/server/pack_api/relay.py`: the headers a call carries (`wire_headers`),

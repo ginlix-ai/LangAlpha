@@ -19,6 +19,7 @@ import BottomTabBar from './components/BottomTabBar/BottomTabBar';
 import Main, { preloadRouteChunk } from './components/Main/Main';
 import PageLoading from './components/PageLoading/PageLoading';
 import AuthConfirm from './pages/Login/AuthConfirm';
+import { usePackPublicRoutes } from './pages/PackPublicPages';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from './contexts/AuthContext';
 import { useIsMobile } from './hooks/useIsMobile';
@@ -509,6 +510,7 @@ function AppearanceSync() {
 
 function App() {
   const { isLoggedIn, isInitialized, userId } = useAuth();
+  const packPublicRoutes = usePackPublicRoutes();
 
   useEffect(() => setSentryUser(isLoggedIn ? userId : null), [isLoggedIn, userId]);
 
@@ -610,6 +612,8 @@ function App() {
           <DesktopMenubar />
         </Suspense>
       } />
+      {/* The pages packs serve signed in or out (`ShellPart.publicPages`). */}
+      {packPublicRoutes}
       <Route path="/*" element={
         isLoggedIn ? <SuspendedGate><AuthenticatedShell /></SuspendedGate> : <Navigate to={APP_ENTRY_PATH} replace />
       } />

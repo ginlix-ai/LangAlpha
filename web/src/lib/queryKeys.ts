@@ -47,6 +47,10 @@ export const queryKeys = {
     // Check now's mutations, each carrying its credential as variables.
     claudeCodePlanCheck: () => [...queryKeys.features.claudeCode(), 'plan-check'],
   },
+  packs: {
+    /** The packs the server runs, from the read that needs no sign-in. */
+    public: () => ['packs', 'public'],
+  },
   platform: {
     all:    ['platform'],
     models: () => [...queryKeys.platform.all, 'models'],

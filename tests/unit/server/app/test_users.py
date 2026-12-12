@@ -6,6 +6,7 @@ platform access tier from the platform service, and the auth-sync endpoint
 (which reads its identity from get_current_auth_info, overridden per test).
 """
 
+import logging
 import uuid
 from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timezone
@@ -439,6 +440,11 @@ async def test_sync_of_an_existing_row_takes_the_token_email_never_the_body():
     with (
         patch(f"{DB}.db_get_user", new_callable=AsyncMock, return_value=existing),
         patch(f"{DB}.db_update_user", new_callable=AsyncMock) as update,
+        patch(
+            f"{DB}.db_refresh_sign_in",
+            new_callable=AsyncMock,
+            return_value={"email": "new@example.com", "auth_provider": "google"},
+        ) as refresh,
         patch(f"{DB}.claim_legacy_user", new_callable=AsyncMock) as claim,
         patch(
             f"{DB}.get_user_with_preferences",
@@ -454,9 +460,167 @@ async def test_sync_of_an_existing_row_takes_the_token_email_never_the_body():
             unchanged = await c.post("/api/v1/auth/sync", json={"email": "victim@example.com"})
 
     assert resp.status_code == 200 and unchanged.status_code == 200
-    assert update.await_count == 1
-    assert update.await_args.kwargs["email"] == "new@example.com"
+    # The address is written where the row's provider is decided, at write time.
+    from src.server.services.account_providers import kept_email_providers
+
+    refresh.assert_awaited_once_with(
+        SUPABASE_ID,
+        email="new@example.com",
+        auth_provider="google",
+        email_kept_for=kept_email_providers(),
+    )
+    update.assert_not_awaited()  # the sign-in was recorded within the hour
     claim.assert_not_awaited()
+
+
+def _kiosk(*providers: str):
+    """A pack that writes the accounts of the people it signs in under the
+    providers given."""
+    from src.packs import Pack, ServerPart
+
+    return Pack(name="kiosk", server=ServerPart(auth_providers=providers))
+
+
+def _existing_sync(existing, written=None):
+    return (
+        patch(f"{DB}.db_get_user", new_callable=AsyncMock, return_value=existing),
+        patch(f"{DB}.db_update_user", new_callable=AsyncMock),
+        patch(f"{DB}.db_refresh_sign_in", new_callable=AsyncMock, return_value=written),
+        patch(
+            f"{DB}.get_user_with_preferences",
+            new_callable=AsyncMock,
+            return_value={"user": existing, "preferences": None},
+        ),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("running", "declared", "row_provider", "kept"),
+    [
+        # The pack that wrote the row keeps its address, running or not.
+        (("kiosk",), ("kiosk_staff",), "kiosk_staff", {"kiosk_staff"}),
+        ((), ("kiosk_staff",), "kiosk_staff", {"kiosk_staff"}),
+        # Another account on the same server still follows the token.
+        (("kiosk",), ("kiosk_staff",), "google", {"kiosk_staff"}),
+        # Undeclared, a provider's name alone changes nothing.
+        (("kiosk",), (), "kiosk_staff", set()),
+        # A row with no provider recorded follows the token.
+        (("kiosk",), ("kiosk_staff",), None, {"kiosk_staff"}),
+    ],
+)
+async def test_sync_leaves_the_email_of_an_account_whose_provider_keeps_it(
+    deploy, running, declared, row_provider, kept
+):
+    """A pack declares the provider it records on the accounts it writes
+    (``ServerPart.auth_providers``), whose address the sign-in server never
+    sees; a sign-in then writes the rest of the row and leaves that address
+    alone, also while the pack is left out of ``packs``. The write is told
+    which providers keep their address, and decides on the row as it stands
+    then; the read before it only skips a write that would change nothing."""
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    deploy(*running, on_disk=(_kiosk(*declared),))
+    existing = _user(
+        SUPABASE_ID, email="real@example.com", auth_provider=row_provider, last_login_at=None
+    )
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="email", email="placeholder@example.com")
+    get_user, update, refresh, read = _existing_sync(existing)
+    with get_user, update as update_mock, refresh as refresh_mock, read:
+        async with _sync_client(info) as c:
+            resp = await c.post("/api/v1/auth/sync", json={})
+
+    assert resp.status_code == 200
+    written = update_mock.await_args.kwargs
+    assert "last_login_at" in written  # the sign-in is still recorded
+    assert "email" not in written and "auth_provider" not in written
+    if row_provider in kept:
+        refresh_mock.assert_not_awaited()
+    else:
+        refresh_mock.assert_awaited_once_with(
+            SUPABASE_ID,
+            email="placeholder@example.com",
+            auth_provider="email",
+            email_kept_for=frozenset(kept),
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("row_provider", "old_email", "said"),
+    [
+        ("notes_staff", "real@example.com", True),  # recorded under another provider
+        ("notes_staff", None, False),  # no address to replace
+        ("notes_staff", "  ", False),  # a blank one is none
+        ("email", "real@example.com", False),  # the sign-in's own provider
+        (None, "real@example.com", False),  # none recorded: backfilled with the sign-in's
+        ("kiosk_staff", "real@example.com", False),  # kept, so not replaced at all
+    ],
+)
+async def test_a_replaced_email_of_an_account_under_another_provider_is_said(
+    deploy, caplog, monkeypatch, row_provider, old_email, said
+):
+    """The write stands, and the log says it happened, naming the account
+    and its provider, never an address."""
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    deploy(on_disk=(_kiosk("kiosk_staff"),))
+    existing = _user(
+        SUPABASE_ID, email=old_email, auth_provider=row_provider, last_login_at=NOW
+    )
+    written = {"email": "placeholder@example.com", "auth_provider": row_provider or "email"}
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="email", email="placeholder@example.com")
+    get_user, update, refresh, read = _existing_sync(existing, written)
+    with get_user, update, refresh, read, caplog.at_level(logging.WARNING):
+        async with _sync_client(info) as c:
+            resp = await c.post("/api/v1/auth/sync", json={})
+
+    assert resp.status_code == 200
+    lines = [r.getMessage() for r in caplog.records if "[guard:users.email_replaced]" in r.getMessage()]
+    assert lines == (
+        [
+            f"[guard:users.email_replaced] A sign-in replaced the address of account "
+            f"{SUPABASE_ID}, recorded under another sign-in provider, {row_provider!r}"
+        ]
+        if said
+        else []
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_time_zone_longer_than_its_column_is_refused_before_any_write():
+    """The sync writes the address and the other columns in two statements,
+    so a value the second could not store is refused before the first."""
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    existing = _user(SUPABASE_ID, email="old@example.com", timezone=None, last_login_at=None)
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="google", email="new@example.com")
+    get_user, update, refresh, read = _existing_sync(existing)
+    with get_user, update as update_mock, refresh as refresh_mock, read:
+        async with _sync_client(info) as c:
+            resp = await c.post("/api/v1/auth/sync", json={"timezone": "x" * 101})
+
+    assert resp.status_code == 422
+    refresh_mock.assert_not_awaited()
+    update_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_sync_that_finds_no_row_hands_the_kept_providers_to_the_insert(deploy):
+    """The pack's own write can land between this sync's read and its
+    insert, so the insert is told which providers' rows keep their address."""
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    deploy(on_disk=(_kiosk("kiosk_staff"),))
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="email", email="placeholder@example.com")
+    get_user, claim, read, create = _first_sync()
+    async with _sync_client(info) as c:
+        with get_user, claim, read, create as create_mock:
+            resp = await c.post("/api/v1/auth/sync", json={})
+
+    assert resp.status_code == 200
+    assert create_mock.await_args.kwargs["email_kept_for"] == frozenset({"kiosk_staff"})
 
 
 # ---------------------------------------------------------------------------

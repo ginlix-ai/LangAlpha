@@ -41,6 +41,7 @@ PUBLIC_MODULES: tuple[str, ...] = (
     "src.server.pack_api.relay",  # refusing a governed call at the egress relay, credential kinds
     "src.server.pack_api.runtime",  # the handles one server process shares: the store, one-shot model calls
     "src.server.pack_api.user_data",  # what the pack keeps of a user, and its profile files
+    "src.server.pack_api.users",  # the account of a person the pack signs in by a route of its own
     "src.server.pack_api.wakeup_firing",  # firing a wakeup and the notice it leaves
     "src.server.pack_api.wakeup_kinds",  # the handler a pack gives for each wakeup kind
     "src.server.pack_api.wakeup_listing",  # listing and cancelling a thread's wakeups

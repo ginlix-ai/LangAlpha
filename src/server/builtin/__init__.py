@@ -98,11 +98,17 @@ def check_clashes() -> None:
     costs little and finds what the first did.
 
     One of these parts naming ``tables`` is refused too: its tables are the
-    base chain's, and only a pack's are held to a chain of their own. The
-    credential kinds, argument sources, audience sources and caller values
-    are read here as well, so a word two parts declare stops the process
-    before its MCP config names one, and so are the command outbox kinds the
-    running packs take."""
+    base chain's, and only a pack's are held to a chain of their own. So is
+    one naming ``auth_providers``: a provider is a pack's, named after it.
+    A pack's provider that is the one the base records on a shared
+    workspace's holder rows is refused, since the pack's writes would reach
+    those rows; the pack-name rule alone lets a pack named ``shared``
+    declare it.
+    The credential kinds, argument sources, audience sources and caller
+    values are read here as well, so a word two parts declare stops the
+    process before its MCP config names one, and so are the command outbox
+    kinds the running packs take."""
+    from src.server.database.shared_workspaces import HOLDER_AUTH_PROVIDER
     from src.server.services.commands import outbox
     from src.server.services.egress import builtin_parts
 
@@ -113,7 +119,19 @@ def check_clashes() -> None:
                 f"the server's own tables are the base migration chain's, and "
                 f"ServerPart.tables is a pack's"
             )
+        if part.server is not None and part.server.auth_providers:
+            raise packs.PackError(
+                f"the part {part.name!r} declares sign-in providers; "
+                f"ServerPart.auth_providers is a pack's, each name <pack>_<word>"
+            )
     packs.refuse_clashes(packs.declared)
+    for owner, names in packs.declared("auth_providers").all:
+        if HOLDER_AUTH_PROVIDER in names:
+            raise packs.PackError(
+                f"{packs.owner_words(owner)} declares the sign-in provider "
+                f"{HOLDER_AUTH_PROVIDER!r}, which the base records on a shared "
+                f"workspace's holder rows"
+            )
     builtin_parts.registry()
     builtin_parts.source_registry()
     builtin_parts.audience_registry()

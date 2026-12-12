@@ -61,6 +61,326 @@ class TestCreateUser:
         assert user2["email"] == "auth-updated@example.com"
         assert user2["auth_provider"] == "google"
 
+    async def test_create_user_from_auth_leaves_a_kept_provider_s_email(
+        self, patched_get_db_connection
+    ):
+        """A row its own sign-in route wrote keeps its address when a sign-in
+        arrives for it; one of another provider still takes the new address."""
+        from src.server.database.user import create_user_from_auth
+
+        for user_id, provider in (("kept-user", "kiosk_staff"), ("plain-user", "google")):
+            await create_user_from_auth(
+                user_id=user_id, email=f"{user_id}@example.com", auth_provider=provider
+            )
+
+        kept = await create_user_from_auth(
+            user_id="kept-user",
+            email="placeholder@example.com",
+            name="Kept User",
+            auth_provider="email",
+            email_kept_for=frozenset({"kiosk_staff"}),
+        )
+        plain = await create_user_from_auth(
+            user_id="plain-user",
+            email="moved@example.com",
+            auth_provider="google",
+            email_kept_for=frozenset({"kiosk_staff"}),
+        )
+        unlisted = await create_user_from_auth(
+            user_id="kept-user", email="placeholder@example.com", auth_provider="email"
+        )
+
+        assert kept["email"] == "kept-user@example.com"
+        assert kept["name"] == "Kept User" and kept["auth_provider"] == "kiosk_staff"
+        assert plain["email"] == "moved@example.com"
+        assert unlisted["email"] == "placeholder@example.com"
+
+    async def test_a_packs_write_leaves_another_providers_account_as_it_is(
+        self, patched_get_db_connection
+    ):
+        """A pack writes its own provider's accounts, and a stub that records
+        no provider and holds no email; an account another provider's sign-in
+        owns, or one that records none but holds an address, is left as it
+        is."""
+        from src.server.database.user import create_user_from_auth, get_user
+
+        await create_user_from_auth(
+            user_id="signed-up", email="mine@example.com", auth_provider="google"
+        )
+        await create_user_from_auth(user_id="unrecorded", email="old@example.com")
+        await create_user_from_auth(user_id="stub", name="Stub")
+
+        def write(user_id, email):
+            return create_user_from_auth(
+                user_id=user_id, email=email, auth_provider="kiosk_staff", own_rows_only=True
+            )
+
+        taken = await write("signed-up", "pack@example.com")
+        addressed = await write("unrecorded", "pack@example.com")
+        made = await write("new-kiosk", "new@example.com")
+        again = await write("new-kiosk", "moved@example.com")
+        adopted = await write("stub", "pack@example.com")
+
+        assert taken is None and addressed is None
+        assert (await get_user("signed-up"))["email"] == "mine@example.com"
+        unrecorded = await get_user("unrecorded")
+        assert (unrecorded["email"], unrecorded["auth_provider"]) == ("old@example.com", None)
+        assert made["auth_provider"] == "kiosk_staff" and made["email"] == "new@example.com"
+        assert again["email"] == "moved@example.com"
+        assert adopted["auth_provider"] == "kiosk_staff"
+        assert (adopted["email"], adopted["name"]) == ("pack@example.com", "Stub")
+
+    async def test_an_empty_provider_counts_as_none_in_every_write(
+        self, patched_get_db_connection, deploy
+    ):
+        """A row recording ``''`` is a row recording no provider: a pack takes
+        it as a stub only with no email, never fills it in, and a sign-in
+        backfills it."""
+        from src.server.database.user import (
+            create_user_from_auth,
+            get_user,
+            refresh_sign_in,
+        )
+        from src.server.pack_api.users import AccountRefused, fill_profile
+
+        deploy("kiosk", on_disk=(_writes("kiosk", "kiosk_staff"),))
+        for user_id, email in (
+            ("empty-stub", None), ("empty-addressed", "old@example.com"),
+            ("empty-filled", None), ("empty-signed-in", "old@example.com"),
+        ):
+            await create_user_from_auth(user_id=user_id, email=email, auth_provider="")
+
+        adopted = await create_user_from_auth(
+            user_id="empty-stub", email="pack@example.com", auth_provider="kiosk_staff",
+            own_rows_only=True,
+        )
+        addressed = await create_user_from_auth(
+            user_id="empty-addressed", email="pack@example.com", auth_provider="kiosk_staff",
+            own_rows_only=True,
+        )
+        with pytest.raises(AccountRefused):
+            await fill_profile("empty-filled", auth_provider="kiosk_staff", name="Ann", avatar_url=None)
+        signed_in = await refresh_sign_in(
+            "empty-signed-in", email="old@example.com", auth_provider="google",
+            email_kept_for=frozenset({"kiosk_staff"}),
+        )
+
+        assert (adopted["auth_provider"], adopted["email"]) == ("kiosk_staff", "pack@example.com")
+        assert addressed is None
+        assert (await get_user("empty-addressed"))["email"] == "old@example.com"
+        assert (await get_user("empty-filled"))["name"] is None
+        assert signed_in == {"email": "old@example.com", "auth_provider": "google"}
+
+    async def test_a_sign_in_never_takes_an_account_a_pack_wrote_after_it_read(
+        self, patched_get_db_connection
+    ):
+        """The sync reads a row, then a pack writes it, then the sync writes:
+        the write decides on the row as it stands, so the pack's address and
+        provider stay."""
+        from src.server.database.user import (
+            create_user_from_auth,
+            get_user,
+            refresh_sign_in,
+        )
+
+        await create_user_from_auth(user_id="raced", name="Stub")  # what the sync read
+        await create_user_from_auth(
+            user_id="raced", email="real@example.com", auth_provider="kiosk_staff",
+            own_rows_only=True,
+        )
+
+        written = await refresh_sign_in(
+            "raced", email="placeholder@example.com", auth_provider="email",
+            email_kept_for=frozenset({"kiosk_staff"}),
+        )
+
+        assert written is None  # nothing to change
+        user = await get_user("raced")
+        assert (user["email"], user["auth_provider"]) == ("real@example.com", "kiosk_staff")
+
+    async def test_a_sign_in_refreshes_an_account_of_its_own(self, patched_get_db_connection):
+        from src.server.database.user import create_user_from_auth, refresh_sign_in
+
+        await create_user_from_auth(user_id="own", email="old@example.com")
+
+        written = await refresh_sign_in(
+            "own", email="new@example.com", auth_provider="google",
+            email_kept_for=frozenset({"kiosk_staff"}),
+        )
+        again = await refresh_sign_in(
+            "own", email="new@example.com", auth_provider="github",
+            email_kept_for=frozenset({"kiosk_staff"}),
+        )
+
+        assert written == {"email": "new@example.com", "auth_provider": "google"}
+        assert again is None  # the provider is filled only where none is recorded
+
+    async def test_fill_profile_sets_only_what_a_packs_account_lacks(
+        self, patched_get_db_connection, deploy
+    ):
+        from src.server.database.user import create_user_from_auth, get_user
+        from src.server.pack_api.users import fill_profile
+
+        deploy("kiosk", on_disk=(_writes("kiosk", "kiosk_staff"),))
+        await create_user_from_auth(
+            user_id="fill-user", email="real@example.com", name="   ", auth_provider="kiosk_staff"
+        )
+
+        def fill(user_id, **given):
+            return fill_profile(user_id, auth_provider="kiosk_staff", **given)
+
+        assert await fill(
+            "fill-user", name="Ann", avatar_url="https://example.com/a.png",
+            email="placeholder@example.com",
+        )
+        user = await get_user("fill-user")
+        assert user["name"] == "Ann"  # a blank name counts as none
+        assert user["avatar_url"] == "https://example.com/a.png"
+        assert user["email"] == "real@example.com"  # one already there stays
+        # Nothing left to fill: the row is not written.
+        assert not await fill("fill-user", name="Bob", avatar_url=None)
+        assert (await get_user("fill-user"))["name"] == "Ann"
+        # No row: nothing to fill, and nothing refused.
+        assert await fill("no-such-user", name="Ann", avatar_url=None) is False
+
+    async def test_fill_profile_drops_the_cached_profile_of_its_own_account_alone(
+        self, patched_get_db_connection, deploy, monkeypatch
+    ):
+        """Changed or not, so a call repeated after one cut short before its
+        drop still drops it; never another provider's, never a missing one."""
+        from unittest.mock import AsyncMock
+
+        from src.server.database import user as user_db
+        from src.server.pack_api.users import AccountRefused, fill_profile
+
+        deploy("kiosk", on_disk=(_writes("kiosk", "kiosk_staff"),))
+        await user_db.create_user_from_auth(
+            user_id="cached", name="Ann", auth_provider="kiosk_staff"
+        )
+        await user_db.create_user_from_auth(user_id="cached-other", auth_provider="google")
+        dropped = AsyncMock()
+        monkeypatch.setattr(user_db, "invalidate_user_profile_cache", dropped)
+
+        assert await fill_profile("cached", auth_provider="kiosk_staff", name="Ann", avatar_url=None) is False
+        with pytest.raises(AccountRefused):
+            await fill_profile("cached-other", auth_provider="kiosk_staff", name="Ann", avatar_url=None)
+        assert await fill_profile("cached-none", auth_provider="kiosk_staff", name="Ann", avatar_url=None) is False
+
+        dropped.assert_awaited_once_with("cached")
+
+    async def test_a_pack_writes_on_its_own_connection_only_outside_a_transaction(
+        self, patched_get_db_connection, deploy, test_db_uri
+    ):
+        """A write inside the caller's transaction block would commit after
+        the cached profile is dropped: it is refused and writes nothing,
+        while the same connection outside a block writes at once."""
+        import logging
+
+        import psycopg
+
+        from src.server.services import account_providers
+
+        # Collected on the guard's own logger, not through ``caplog``: that
+        # captures on the root logger, whose handlers ``configure_logging``
+        # removes, and what else has run in the session decides whether it has.
+        lines: list[str] = []
+
+        class _Collector(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                lines.append(record.getMessage())
+
+        said = logging.getLogger(account_providers.__name__)
+        collector = _Collector(level=logging.WARNING)
+        was_disabled, said.disabled = said.disabled, False
+        said.addHandler(collector)
+
+        from src.server.database.user import get_user
+        from src.server.pack_api.users import create_user_from_auth, fill_profile
+
+        deploy("kiosk", on_disk=(_writes("kiosk", "kiosk_staff"),))
+        # The caller's own, beside the pool, as a pack's command opens one.
+        db_conn = await psycopg.AsyncConnection.connect(
+            test_db_uri, autocommit=True, prepare_threshold=None
+        )
+        try:
+            async with db_conn.transaction():
+                with pytest.raises(ValueError, match="autocommit"):
+                    await create_user_from_auth(
+                        "in-block", auth_provider="kiosk_staff",
+                        email="secret@example.com", conn=db_conn,
+                    )
+                with pytest.raises(ValueError, match="autocommit"):
+                    await fill_profile(
+                        "in-block", auth_provider="kiosk_staff", name="Ann",
+                        avatar_url=None, email="secret@example.com", conn=db_conn,
+                    )
+            assert await get_user("in-block") is None
+            refusals = [line for line in lines if "[guard:users.conn_in_transaction]" in line]
+            assert refusals and not any("example.com" in line for line in refusals)
+
+            row = await create_user_from_auth(
+                "outside-block", auth_provider="kiosk_staff", email="ann@example.com", conn=db_conn
+            )
+            assert await fill_profile(
+                "outside-block", auth_provider="kiosk_staff", name="Ann", avatar_url=None,
+                conn=db_conn,
+            )
+            assert row["email"] == "ann@example.com"
+            assert (await get_user("outside-block"))["name"] == "Ann"
+        finally:
+            said.removeHandler(collector)
+            said.disabled = was_disabled
+            await db_conn.close()
+
+    @pytest.mark.parametrize("provider", ["google", None, "reader_x"])
+    async def test_fill_profile_leaves_an_account_of_another_provider_as_it_is(
+        self, patched_get_db_connection, deploy, provider
+    ):
+        """One the sign-in server signed up, one recording no provider, and
+        one another running pack wrote."""
+        from src.server.database.user import create_user_from_auth, get_user
+        from src.server.pack_api.users import AccountRefused, fill_profile
+
+        deploy(
+            "kiosk", "reader",
+            on_disk=(_writes("kiosk", "kiosk_staff"), _writes("reader", "reader_x")),
+        )
+        user_id = f"not-kiosks-{provider}"
+        await create_user_from_auth(user_id=user_id, auth_provider=provider)
+
+        with pytest.raises(AccountRefused):
+            await fill_profile(
+                user_id, auth_provider="kiosk_staff", name="Ann",
+                avatar_url="https://example.com/a.png", email="placeholder@example.com",
+            )
+        user = await get_user(user_id)
+        assert (user["name"], user["avatar_url"], user["email"]) == (None, None, None)
+        assert user["auth_provider"] == provider
+
+    async def test_a_pack_stores_the_address_as_the_sign_in_server_does(
+        self, patched_get_db_connection, deploy
+    ):
+        from src.server.database.user import user_by_email
+        from src.server.pack_api.users import create_user_from_auth
+
+        deploy("kiosk", on_disk=(_writes("kiosk", "kiosk_staff"),))
+        row = await create_user_from_auth(
+            "cased", auth_provider="kiosk_staff", email="  Ann.Lee@Example.COM "
+        )
+
+        assert row["email"] == "ann.lee@example.com"
+        assert (await user_by_email("ANN.LEE@example.com"))["user_id"] == "cased"
+        # An address another account holds is not refused; a lookup by it
+        # then finds neither account.
+        await create_user_from_auth("twin", auth_provider="kiosk_staff", email="ann.lee@example.com")
+        assert await user_by_email("ann.lee@example.com") is None
+
+
+def _writes(name: str, *providers: str):
+    from src.packs import Pack, ServerPart
+
+    return Pack(name=name, server=ServerPart(auth_providers=providers))
+
 
 class TestGetUser:
     """Test user retrieval."""

@@ -7,5 +7,9 @@
     "fullAt": "Your reading list is full at {{limit}} pages. Remove one to add another.",
     "fetched_one": "{{count}} page fetched",
     "fetched_other": "{{count}} pages fetched"
+  },
+  "exampleSignIn": {
+    "method": "Continue with the example sign-in",
+    "declined": "The example sign-in signs no one in. Choose another way to sign in."
   }
 }

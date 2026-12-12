@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from psycopg.pq import TransactionStatus
 from httpx import ASGITransport, AsyncClient
 from langgraph.store.memory import InMemoryStore
 
@@ -889,3 +890,196 @@ async def test_a_handed_off_commands_found_pages_ride_its_report(deploy):
         "that kind."
     )
     assert staged.entries([True]) is None and await staged.parts[0].prepare() is None
+
+
+# --- enrolled accounts -----------------------------------------------------------
+
+
+class _Accounts:
+    """A connection that records the account writes, as the database would
+    answer them: ``found`` is the provider the account's row records, None
+    for a row the enrolment makes."""
+
+    def __init__(self, found: str | None = None) -> None:
+        self.found = found
+        self.recorded: str | None = found
+        self.statements: list[str] = []
+        self.filled: dict | None = None
+
+    def connect(self):
+        from contextlib import asynccontextmanager
+
+        accounts = self
+
+        class _Cursor:
+            rowcount = 0
+
+            async def execute(self, sql, params=()):
+                sql = " ".join(sql.split())
+                accounts.statements.append(sql.split(" ")[0])
+                if sql.startswith("INSERT INTO users"):
+                    provider = params[4]
+                    taken = accounts.found not in (None, provider)
+                    self.row = None if taken else {"user_id": params[0], "auth_provider": provider}
+                    accounts.recorded = None if taken else provider
+                elif sql.startswith("WITH filled"):
+                    # Filled, found, and recorded under the provider given.
+                    accounts.filled = params
+                    owned = accounts.recorded == params["auth_provider"]
+                    self.row = (owned, True, owned)
+
+            async def fetchone(self):
+                return self.row
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        class _Conn:
+            # As the command's own connection is: autocommit, outside a
+            # transaction, which the pack API checks.
+            autocommit = True
+            info = SimpleNamespace(transaction_status=TransactionStatus.IDLE)
+
+            def cursor(self, row_factory=None):
+                return _Cursor()
+
+        @asynccontextmanager
+        async def opened():
+            yield _Conn()
+
+        return opened()
+
+
+@pytest.mark.pack("example")
+def test_the_enrolled_provider_is_the_one_the_pack_declares():
+    from src.packs.example.accounts import ENROLLED
+    from src.packs.example.pack import PACK
+
+    assert PACK.server.auth_providers == (ENROLLED,)
+
+
+@pytest.mark.pack("example")
+@pytest.mark.parametrize("running", [("example",), ()])
+def test_an_enrolled_reader_keeps_their_address_whether_or_not_the_pack_runs(deploy, running):
+    from src.packs.example.accounts import ENROLLED
+    from src.server.services.account_providers import kept_email_providers
+
+    deploy(*running)
+    assert ENROLLED in kept_email_providers()
+
+
+class _Cache:
+    """The shared cache's client as a process outside the server finds it:
+    not connected until asked."""
+
+    def __init__(self, reachable: bool = True) -> None:
+        self.reachable = reachable
+        self.enabled = True
+        self.client = None
+        self.deleted: list[str] = []
+        self.disconnected = False
+
+    async def connect(self) -> None:
+        if not self.reachable:
+            self.enabled = False
+            raise ConnectionError("no cache here")
+        self.client = self
+
+    async def delete(self, key: str) -> None:
+        self.deleted.append(key)
+
+    async def disconnect(self) -> None:
+        self.disconnected = True
+
+
+@pytest.fixture
+def cache(monkeypatch) -> _Cache:
+    """The one client the command connects and the base drops profiles
+    through."""
+    made = _Cache()
+    monkeypatch.setattr("src.utils.cache.redis_cache.get_cache_client", lambda: made)
+    return made
+
+
+@pytest.mark.pack("example")
+def test_a_reader_is_enrolled_from_the_command_line(deploy, cache):
+    from src.packs.example import accounts
+
+    deploy("example")
+    db = _Accounts()
+
+    picture = "https://example.com/ann.png"
+    assert accounts.main(
+        [USER, "Reader@Example.com", "Ann Reader", picture],
+        connect=db.connect, cache=lambda: cache,
+    ) == 0
+    # Outside the server, the command connects the cache itself, so the
+    # account's cached prompt profile is dropped, and closes it after.
+    assert cache.deleted and all(USER in key for key in cache.deleted)
+    assert cache.disconnected
+    # The account, its preferences row, and the name and picture where it
+    # has none, under the provider the pack declares.
+    assert db.statements == ["INSERT", "INSERT", "WITH"]
+    assert db.filled == {
+        "user_id": USER,
+        "auth_provider": accounts.ENROLLED,
+        "name": "Ann Reader",
+        "avatar_url": picture,
+        "email": None,
+    }
+    assert accounts.main([USER, "not-an-address"], connect=db.connect, cache=lambda: cache) == 2
+    assert accounts.main(
+        [USER, "reader@example.com", "Ann", "http://example.com/a.png"],
+        connect=db.connect, cache=lambda: cache,
+    ) == 2
+
+
+@pytest.mark.pack("example")
+def test_a_reader_is_enrolled_where_the_cache_cannot_be_reached(deploy, monkeypatch):
+    from src.packs.example import accounts
+
+    deploy("example")
+    unreachable = _Cache(reachable=False)
+    monkeypatch.setattr("src.utils.cache.redis_cache.get_cache_client", lambda: unreachable)
+    db = _Accounts()
+
+    assert accounts.main(
+        [USER, "reader@example.com", "Ann Reader"], connect=db.connect, cache=lambda: unreachable
+    ) == 0
+    assert db.statements == ["INSERT", "INSERT", "WITH"]
+    assert unreachable.deleted == [] and not unreachable.disconnected
+
+
+@pytest.mark.pack("example")
+@pytest.mark.parametrize(
+    ("running", "found"),
+    [
+        # An account that signed in already follows its sign-in.
+        (("example",), "email"),
+        # A deployment that does not run the pack enrolls no one.
+        ((), None),
+    ],
+)
+def test_an_enrolment_the_base_refuses_writes_nothing_more(deploy, cache, running, found):
+    from src.packs.example import accounts
+
+    deploy(*running)
+    db = _Accounts(found=found)
+
+    assert accounts.main(
+        [USER, "reader@example.com", "Ann Reader"], connect=db.connect, cache=lambda: cache
+    ) == 1
+    assert "WITH" not in db.statements
+    assert cache.disconnected  # closed on the way out of a refusal too
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_a_signed_out_page_learns_the_sample_runs(deploy):
+    from tests.unit.server.app.test_public_packs import public_packs
+
+    deploy("example")
+    assert await public_packs() == ["example"]
