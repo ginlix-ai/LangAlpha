@@ -20,6 +20,7 @@ vi.mock('../components/WorkspacesLoadNote', () => ({ WorkspacesLoadNote: () => n
 vi.mock('../components/PluginsList', () => ({ PluginsList: () => <p>your plugins</p> }));
 vi.mock('../components/McpServers', () => ({ McpServers: () => <p>your connectors</p> }));
 vi.mock('../components/SkillsList', () => ({ SkillsList: () => <p>your skills</p> }));
+vi.mock('../components/discover/OrgSkillsSection', () => ({ OrgSkillsSection: () => <p>organization skills</p> }));
 vi.mock('../components/Discover', () => ({ Discover: () => <p>the catalog</p> }));
 
 // The Add menu inline: the Radix one opens on pointer events jsdom does not drive.
@@ -84,6 +85,30 @@ describe('the Plugins page on a server with no plugin catalog', () => {
     expect(viewSwitch()).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Browse catalog' })).not.toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Install from a git URL or zip' })).toBeInTheDocument();
+  });
+
+  it("lists the organization's skills with the person's own, where Discover would have shown them", async () => {
+    vi.mocked(getMarketplace).mockResolvedValue(listing(false));
+    const { answered } = renderPage('/plugins?tab=skills');
+    await answered();
+
+    expect(await screen.findByText('organization skills')).toBeInTheDocument();
+    expect(screen.getByText('your skills')).toBeInTheDocument();
+  });
+
+  it('leaves them off the other sections, and off a server that has a catalog', async () => {
+    vi.mocked(getMarketplace).mockResolvedValue(listing(false));
+    const { answered, unmount } = renderPage('/plugins?tab=mcp');
+    await answered();
+    expect(screen.getByText('your connectors')).toBeInTheDocument();
+    expect(screen.queryByText('organization skills')).not.toBeInTheDocument();
+    unmount();
+
+    vi.mocked(getMarketplace).mockResolvedValue(listing(true));
+    const again = renderPage('/plugins?tab=skills');
+    await again.answered();
+    expect(await screen.findByText('your skills')).toBeInTheDocument();
+    expect(screen.queryByText('organization skills')).not.toBeInTheDocument();
   });
 
   // A way in shown while the listing loads would be taken away on a server

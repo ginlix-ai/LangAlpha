@@ -62,6 +62,7 @@ vi.mock('../../hooks/useMcpOauthActions', async (importOriginal) => ({
 }));
 
 vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }));
+vi.mock('../discover/OrgSkillsSection', () => ({ OrgSkillsSection: () => <p>organization skills</p> }));
 
 /** A refusal as the API client rejects it: the server's `detail` under
  *  `response.data`. */
@@ -187,6 +188,13 @@ describe('Discover', () => {
     oauth.connect.mockReset();
     vi.mocked(getPlugins).mockResolvedValue({ plugins: [], max_plugins: 20, remaining_slots: 20 });
     vi.mocked(getMcpCatalog).mockResolvedValue({ servers: [], max_servers: 20 });
+  });
+
+  it("still lists the organization's skills when the catalog cannot be read", async () => {
+    vi.mocked(getMarketplace).mockRejectedValue(new Error('Request failed with status code 502'));
+    renderWithProviders(<Discover scope="skills" />);
+    expect(await screen.findByText('organization skills')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 
   it('splits the catalog into data vendors and skill collections, one vendor featured above', async () => {

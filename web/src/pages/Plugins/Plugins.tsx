@@ -12,6 +12,7 @@ import { PluginSecrets } from './components/PluginSecrets';
 import { PluginsList } from './components/PluginsList';
 import { WorkspacesLoadNote } from './components/WorkspacesLoadNote';
 import { DiscoverSummary } from './components/discover/DiscoverSummary';
+import { OrgSkillsSection } from './components/discover/OrgSkillsSection';
 import { PageHeader } from './components/shell/PageHeader';
 import { PluginsRail } from './components/shell/PluginsRail';
 import { YoursSummary } from './components/shell/YoursSummary';
@@ -73,7 +74,7 @@ function withoutDiscover(params: URLSearchParams, section: Section): URLSearchPa
   return next;
 }
 
-function SectionBody({ section, view }: { section: Section; view: SectionView }) {
+function SectionBody({ section, view, catalogOn }: { section: Section; view: SectionView; catalogOn: boolean | null }) {
   if (view === 'discover' && hasDiscover(section)) {
     return (
       <Suspense fallback={<ListSkeleton />}>
@@ -87,7 +88,8 @@ function SectionBody({ section, view }: { section: Section; view: SectionView })
     case 'mcp':
       return <McpServers />;
     case 'skills':
-      return <SkillsList />;
+      // With no catalog there is no Discover, so the organization's skills sit with the person's own.
+      return catalogOn === false ? <><SkillsList /><OrgSkillsSection /></> : <SkillsList />;
     case 'subagents':
       return <SubagentsList />;
     case 'brokerages':
@@ -191,7 +193,7 @@ function Plugins() {
                   rather than sliding: the rail already says where you went. */}
               <div key={`${section}:${view}`} className="plugins-content">
                 {SCOPED.has(section) && <WorkspacesLoadNote />}
-                <SectionBody section={section} view={view} />
+                <SectionBody section={section} view={view} catalogOn={catalogOn} />
               </div>
             </DetailPageProvider>
           </div>

@@ -733,6 +733,7 @@
     "emptyOwn": "Nothing added yet. Upload a skill's folder, a .zip or a SKILL.md, or paste one in, to teach the agent a workflow."
   },
   "discoverPage": {
+    "sectionOrganization": "From your organization",
     "catalogCount_one": "{{count}} in the catalog",
     "catalogCount_other": "{{count}} in the catalog",
     "vendorCount_one": "{{count}} data vendor",

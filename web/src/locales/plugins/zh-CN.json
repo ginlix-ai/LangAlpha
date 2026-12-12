@@ -698,6 +698,7 @@
     "emptyOwn": "还没有添加技能。上传技能文件夹、.zip 或 SKILL.md，或直接粘贴，教 Agent 一个新的工作流程。"
   },
   "discoverPage": {
+    "sectionOrganization": "来自你的组织",
     "catalogCount_other": "目录共 {{count}} 个",
     "vendorCount_other": "{{count}} 个数据供应商",
     "collectionCount_other": "{{count}} 个技能合集",
