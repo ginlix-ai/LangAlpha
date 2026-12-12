@@ -23,6 +23,7 @@ from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 import anyio
 import httpx2
@@ -47,6 +48,10 @@ from src.server.database.sql_fences import advisory_key
 from src.server.services.mcp_config import same_consented_url
 from src.server.services.mcp_oauth.resource import resource_indicator
 from src.server.services.mcp_oauth.revocation import revoke_at_server
+from src.server.services.mcp_oauth.sign_in_owner import (
+    endpoint_hosts,
+    foreign_sign_in_for,
+)
 from src.server.services.mcp_oauth.tokens import (
     TokenExchangeError,
     TokenFailure,
@@ -341,6 +346,24 @@ async def _do_refresh(
         if newer is not None:
             return newer
         raise TokenUnavailable("needs_reauth", "no token endpoint on record")
+    # The connect asked this, but the families known then may not be the ones
+    # known now. A credential of a family's sign-in service held for a server
+    # outside that family is neither renewed nor served again.
+    refusal = foreign_sign_in_for(row.server_url, row.as_metadata)
+    if refusal is not None:
+        logger.warning(
+            "[mcp_oauth] not refreshing connection %s: its sign-in endpoints %s "
+            "are a connector family's sign-in service and %s is not its member",
+            connection_id,
+            endpoint_hosts(row.as_metadata),
+            urlsplit(row.server_url).hostname,
+        )
+        newer = await _mark_refresh_outcome(
+            connection_id, row, ConnectionStatus.NEEDS_REAUTH, conn=conn
+        )
+        if newer is not None:
+            return newer
+        raise TokenUnavailable("needs_reauth", refusal)
 
     client_info = registered_client(row.client_info, row.client_secret)
     grant: dict[str, str] = {

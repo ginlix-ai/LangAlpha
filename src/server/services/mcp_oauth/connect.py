@@ -103,6 +103,11 @@ from src.server.services.mcp_oauth.redirects import (
 from src.server.services.mcp_oauth.lifecycle import settled_bundle
 from src.server.services.mcp_oauth.resource import resource_indicator
 from src.server.services.mcp_oauth.revocation import revoke_replaced
+from src.server.services.mcp_oauth.sign_in_owner import (
+    endpoint_hosts,
+    foreign_sign_in,
+    foreign_sign_in_for,
+)
 from src.server.services.mcp_oauth.tokens import (
     PROTOCOL_VERSION,
     TokenExchangeError,
@@ -1194,6 +1199,20 @@ async def start_sign_in(
         # registration below, which creates a client at the vendor that nothing
         # keeps unless the connect gets as far as parking its state.
         #
+        # A connector family's sign-in service issues its members' credentials,
+        # which only a member's own connector may hold (``sign_in_owner``).
+        endpoints = as_metadata.model_dump(mode="json", exclude_none=True)
+        refusal = foreign_sign_in_for(server_url, endpoints)
+        if refusal is not None:
+            logger.warning(
+                "[mcp_oauth] refusing the sign-in for %s at %s: its endpoints %s "
+                "are a connector family's sign-in service",
+                server_name,
+                urlsplit(server_url).hostname,
+                endpoint_hosts(endpoints),
+            )
+            raise McpOAuthError(refusal)
+        #
         # The authorize URL is opened by the user's browser, not by us — but it
         # must still be a public HTTPS endpoint, or the flow becomes an open
         # redirector into private address space.
@@ -1607,6 +1626,14 @@ async def complete_callback(
             validate_authorization_response_iss(iss, as_metadata)
         except Exception:
             return _fail(CallbackError.ISSUER_MISMATCH)
+
+        # Asked again of what the record carries, which may have been parked by
+        # a build that knew fewer connector families than this one.
+        refusal = foreign_sign_in_for(
+            record.server_url, record.as_metadata
+        ) or foreign_sign_in(record.server_url, (record.token_endpoint,))
+        if refusal is not None:
+            return _fail(CallbackError.BLOCKED_ENDPOINT, refusal)
 
         # A save that can no longer land is refused while the code is unspent:
         # spending it at a vendor that allows one connected platform per account
