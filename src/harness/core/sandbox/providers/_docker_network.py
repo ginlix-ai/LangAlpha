@@ -13,11 +13,17 @@ import structlog
 logger = structlog.get_logger(__name__)
 
 # The network a container joins when ``network_mode`` is "bridge": a bridge of
-# the provider's own on which containers cannot reach each other (no ICC),
-# while each still reaches the internet and, through the gateway, this host.
-# Docker's default bridge lets every container dial every other one.
+# the provider's own on which containers cannot dial each other's addresses
+# (no ICC). Docker's default bridge lets every container dial every other one.
+# It isolates nothing else: a container still reaches this host, every port
+# published on the host's addresses (another sandbox's included), and every
+# address the host routes to, private networks and the cloud metadata address
+# among them. Only the host's firewall closes those, which is why the bridge's
+# interface has a fixed name (``SANDBOX_INTERFACE``) for its rules to match.
 SANDBOX_NETWORK = "langalpha-sandbox"
+SANDBOX_INTERFACE = "br-langalpha"
 _NO_ICC = "com.docker.network.bridge.enable_icc"
+_BRIDGE_NAME = "com.docker.network.bridge.name"
 
 
 async def _ensure_sandbox_network(client: Any) -> str:
@@ -36,7 +42,7 @@ async def _ensure_sandbox_network(client: Any) -> str:
                     "Name": SANDBOX_NETWORK,
                     "Driver": "bridge",
                     "CheckDuplicate": True,
-                    "Options": {_NO_ICC: "false"},
+                    "Options": {_NO_ICC: "false", _BRIDGE_NAME: SANDBOX_INTERFACE},
                     "Labels": {"langalpha.sandbox": "true"},
                 }
             )

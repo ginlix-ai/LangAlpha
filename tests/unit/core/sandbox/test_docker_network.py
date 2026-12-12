@@ -57,7 +57,12 @@ class TestDockerSandboxNetwork:
         config = client.networks.create.call_args.args[0]
         assert config["Name"] == SANDBOX_NETWORK
         assert config["Driver"] == "bridge"
-        assert config["Options"] == {"com.docker.network.bridge.enable_icc": "false"}
+        assert config["Options"] == {
+            "com.docker.network.bridge.enable_icc": "false",
+            # A fixed interface name, for the host firewall's rules to match.
+            "com.docker.network.bridge.name": "br-langalpha",
+        }
+        assert len("br-langalpha") <= 15  # Linux's limit on an interface name
 
     @pytest.mark.asyncio
     async def test_one_another_worker_made_is_used(self):
@@ -276,3 +281,193 @@ class TestPreviewPortsTheServerDials:
             "0.0.0.0"
         ]
         docker_provider._server_gateway.assert_not_called()
+
+
+class TestReattachedContainers:
+    """A container made before the provider's own network and process limit
+    gets them when it is looked up again; one whose working folder is a host
+    folder other sandboxes share is reported, never changed."""
+
+    @staticmethod
+    def _info(networks, *, pids=0, ports=None, mounts=None):
+        return {
+            "Id": "c0ffee",
+            "State": {"Status": "running"},
+            "HostConfig": {"PidsLimit": pids},
+            "Mounts": mounts or [],
+            "NetworkSettings": {
+                "Networks": {name: {} for name in networks},
+                "Ports": ports or {},
+            },
+        }
+
+    def _provider(self, monkeypatch, before, after=None, *, refuse=(), **config):
+        monkeypatch.setattr(docker_provider, "multi_user", lambda: False)
+        provider = DockerProvider(DockerConfig(**config), working_dir="/home/workspace")
+        container = make_mock_container()
+        container.show = AsyncMock(side_effect=[before, after or before])
+        client = MagicMock()
+        client.containers.get = AsyncMock(return_value=container)
+
+        async def query(path, *args, **kwargs):
+            if any(part in path for part in refuse):
+                from aiodocker.exceptions import DockerError
+
+                raise DockerError(403, {"message": "refused"})
+            return {}
+
+        client._query_json = AsyncMock(side_effect=query)
+        provider._client = client
+        return provider, client, container
+
+    @staticmethod
+    def _calls(client):
+        return [
+            (c.args[0], c.kwargs.get("data")) for c in client._query_json.call_args_list
+        ]
+
+    @staticmethod
+    def _warnings(logs):
+        return [e for e in logs if e["log_level"] == "warning"]
+
+    @pytest.mark.asyncio
+    async def test_one_on_the_default_bridge_moves_to_the_sandbox_network(
+        self, monkeypatch
+    ):
+        before = self._info(
+            ["bridge"],
+            pids=4096,
+            ports={"13000/tcp": [{"HostIp": "127.0.0.1", "HostPort": "41000"}]},
+        )
+        # Leaving the default bridge gave the published port a new host port.
+        after = self._info(
+            [SANDBOX_NETWORK],
+            pids=4096,
+            ports={"13000/tcp": [{"HostIp": "127.0.0.1", "HostPort": "42000"}]},
+        )
+        provider, client, _ = self._provider(
+            monkeypatch, before, after, preview_proxy_ports="13000-13000"
+        )
+        runtime = await provider.get("docker-abc")
+        assert self._calls(client) == [
+            (f"networks/{SANDBOX_NETWORK}/connect", {"Container": "c0ffee"}),
+            ("networks/bridge/disconnect", {"Container": "c0ffee"}),
+        ]
+        assert runtime._host_port_map == {13000: 42000}
+
+    @pytest.mark.asyncio
+    async def test_one_left_on_both_networks_leaves_the_default_bridge(
+        self, monkeypatch
+    ):
+        provider, client, _ = self._provider(
+            monkeypatch, self._info(["bridge", SANDBOX_NETWORK], pids=4096)
+        )
+        await provider.get("docker-abc")
+        assert self._calls(client) == [
+            ("networks/bridge/disconnect", {"Container": "c0ffee"})
+        ]
+
+    @pytest.mark.asyncio
+    async def test_one_already_isolated_is_left_alone(self, monkeypatch):
+        provider, client, container = self._provider(
+            monkeypatch, self._info([SANDBOX_NETWORK], pids=4096)
+        )
+        await provider.get("docker-abc")
+        client._query_json.assert_not_called()
+        assert container.show.await_count == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("mode", ["default", "none", "host", "my-net"])
+    async def test_another_configured_mode_moves_nothing(self, monkeypatch, mode):
+        provider, client, _ = self._provider(
+            monkeypatch, self._info(["bridge"], pids=4096), network_mode=mode
+        )
+        await provider.get("docker-abc")
+        client._query_json.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_refused_move_is_one_warning_and_the_session_goes_on(
+        self, monkeypatch
+    ):
+        from structlog.testing import capture_logs
+
+        provider, client, _ = self._provider(
+            monkeypatch, self._info(["bridge"], pids=4096), refuse=("/connect",)
+        )
+        with capture_logs() as logs:
+            runtime = await provider.get("docker-abc")
+        assert runtime.id == "docker-abc"
+        # Never left without a network: no disconnect after a refused join.
+        assert [path for path, _ in self._calls(client)] == [
+            f"networks/{SANDBOX_NETWORK}/connect"
+        ]
+        warned = self._warnings(logs)
+        assert len(warned) == 1
+        assert warned[0]["runtime_id"] == "docker-abc"
+        assert "default bridge" in warned[0]["event"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("unlimited", [0, -1, None])
+    async def test_an_unlimited_process_count_gets_the_limit(
+        self, monkeypatch, unlimited
+    ):
+        provider, client, _ = self._provider(
+            monkeypatch, self._info([SANDBOX_NETWORK], pids=unlimited)
+        )
+        await provider.get("docker-abc")
+        assert self._calls(client) == [
+            ("containers/c0ffee/update", {"PidsLimit": docker_provider._PIDS_LIMIT})
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_refused_process_limit_is_one_warning(self, monkeypatch):
+        from structlog.testing import capture_logs
+
+        provider, _, _ = self._provider(
+            monkeypatch, self._info([SANDBOX_NETWORK], pids=0), refuse=("/update",)
+        )
+        with capture_logs() as logs:
+            await provider.get("docker-abc")
+        warned = self._warnings(logs)
+        assert len(warned) == 1
+        assert "process limit" in warned[0]["event"]
+
+    def _shared(self, monkeypatch, source, *, many_users=True):
+        mounts = [{"Type": "bind", "Source": source, "Destination": "/home/workspace"}]
+        info = self._info([SANDBOX_NETWORK], pids=4096, mounts=mounts)
+        provider, _, container = self._provider(monkeypatch, info)
+        container.show = AsyncMock(return_value=info)
+        monkeypatch.setattr(docker_provider, "multi_user", lambda: many_users)
+        monkeypatch.setattr(docker_provider, "_SHARED_WORK_DIR_TOLD", set())
+        return provider
+
+    @pytest.mark.asyncio
+    async def test_a_shared_host_folder_on_a_multi_user_server_is_told_once(
+        self, monkeypatch
+    ):
+        from structlog.testing import capture_logs
+
+        provider = self._shared(monkeypatch, "/srv/sandbox-work")
+        with capture_logs() as logs:
+            runtime = await provider.get("docker-abc")
+            await provider.get("docker-abc")
+        warned = self._warnings(logs)
+        assert len(warned) == 1
+        assert "recreate" in warned[0]["event"]
+        assert warned[0]["host_folder"] == "/srv/sandbox-work"
+        # Used as it is, its files through the daemon.
+        assert runtime._dev_mode is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("source", "many_users"),
+        [("/srv/sandbox-work/docker-abc", True), ("/srv/sandbox-work", False)],
+        ids=["a folder of its own", "a single-user server"],
+    )
+    async def test_otherwise_nothing_is_told(self, monkeypatch, source, many_users):
+        from structlog.testing import capture_logs
+
+        provider = self._shared(monkeypatch, source, many_users=many_users)
+        with capture_logs() as logs:
+            await provider.get("docker-abc")
+        assert self._warnings(logs) == []

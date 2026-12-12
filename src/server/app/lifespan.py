@@ -682,11 +682,17 @@ async def _lifespan(
     # one of its computers as too small.
     if runtime.agent_config is not None:
         from src.server.services.claude_code.hosted import check_sandbox_tiers
-        from src.server.services.egress.reachability import check_sandbox_urls
+        from src.server.services.egress.reachability import (
+            check_sandbox_urls,
+            routed_egress_warning,
+        )
 
         check_sandbox_tiers(runtime.agent_config.sandbox)
         # Whether the provider's sandboxes can dial the addresses minted for them.
         check_sandbox_urls(runtime.agent_config.sandbox)
+        # What Docker sandboxes reach that only the host's firewall closes.
+        if egress_warning := routed_egress_warning(runtime.agent_config.sandbox):
+            logger.warning(egress_warning)
 
     setup_settings.start()
 

@@ -41,6 +41,7 @@ from harness.core.sandbox.providers._docker_host_files import (
 )
 from harness.core.sandbox.providers._docker_image import ensure_image
 from harness.core.sandbox.providers._docker_network import (
+    SANDBOX_NETWORK,
     _ensure_sandbox_network,
     _is_loopback,
     _port_maps,
@@ -107,6 +108,11 @@ _END_GROUP_WAIT_S = 10
 # The settings the loopback-preview warning was already logged for: a provider
 # is built for every sandbox, and the warning is the process's, not each one's.
 _LOOPBACK_PREVIEWS_TOLD: set[tuple[str, str | None]] = set()
+# The sandboxes the shared-folder warning was logged for in this process: a
+# provider looks a sandbox up at every reattach.
+_SHARED_WORK_DIR_TOLD: set[str] = set()
+# Docker's default bridge network, on which containers dial one another.
+_DEFAULT_BRIDGE = "bridge"
 
 # Preview forwarders live in the container, so the container, not a worker's
 # memory, says which proxy port forwards which target: every worker may set
@@ -448,8 +454,10 @@ class DockerRuntime(ExecSessionRuntime):
             output = CappedOutput() if cap is None else CappedOutput(cap)
 
             async with cut:
+                # Armed before the start, so a cancel while it is entered still
+                # ends the group.
+                running = group
                 async with exec_obj.start() as stream:
-                    running = group
                     while True:
                         msg = await stream.read_out()
                         if msg is None:
@@ -461,9 +469,13 @@ class DockerRuntime(ExecSessionRuntime):
                             data = pid_line.feed(data)
                         if output.add(data):
                             break
+                # Within the command's timeout too, so a daemon that stalls
+                # here still lets the cleanup below end the group.
+                inspect = await exec_obj.inspect()
 
-            inspect = await exec_obj.inspect()
-            running = bool(inspect.get("Running")) and group
+            # Past the cap the leader may have exited with a background process
+            # still in the group, so Docker's "not running" is not trusted there.
+            running = (bool(inspect.get("Running")) or output.over) and group
             exit_code = -1 if inspect.get("Running") else inspect.get("ExitCode", -1)
 
             return ExecResult(
@@ -1314,7 +1326,11 @@ class DockerProvider(SandboxProvider):
             raise
 
         info = await container_obj.show()
+        info = await self._bring_up_to_isolation(
+            client, container_obj, info, sandbox_id
+        )
         mounts = info.get("Mounts", [])
+        self._warn_if_work_dir_shared(sandbox_id, mounts)
 
         # Detect dev_mode from existing bind mounts, while the config still
         # runs it; otherwise the container's files go through the daemon.
@@ -1345,6 +1361,111 @@ class DockerProvider(SandboxProvider):
             server_address=server_address,
             server_port_map=server_port_map,
         )
+
+    async def _bring_up_to_isolation(
+        self, client: Any, container_obj: Any, info: dict[str, Any], sandbox_id: str
+    ) -> dict[str, Any]:
+        """Give a container made before the provider's isolation what can still
+        change on it, and return its inspect, read again when anything did.
+
+        One on Docker's default bridge moves to the provider's own network when
+        that is configured: it joins first, so it is never without a network,
+        then leaves the default bridge. One without a process limit gets it.
+        ``no-new-privileges`` cannot change on an existing container, so it
+        stays as made. A call the daemon refuses is logged and the container
+        is used as it is: the user's session never fails on it.
+        """
+        changed = False
+        container_id = info.get("Id")
+        networks = (info.get("NetworkSettings") or {}).get("Networks") or {}
+        if (
+            self._config.network_mode == "bridge"
+            and _DEFAULT_BRIDGE in networks
+            and container_id
+        ):
+            try:
+                if SANDBOX_NETWORK not in networks:
+                    network = await _ensure_sandbox_network(client)
+                    await client._query_json(
+                        f"networks/{network}/connect",
+                        method="POST",
+                        data={"Container": container_id},
+                    )
+                    changed = True
+                await client._query_json(
+                    f"networks/{_DEFAULT_BRIDGE}/disconnect",
+                    method="POST",
+                    data={"Container": container_id},
+                )
+                changed = True
+                logger.info(
+                    "Moved a Docker sandbox onto its own network",
+                    runtime_id=sandbox_id,
+                    network=SANDBOX_NETWORK,
+                )
+            except Exception as e:
+                logger.warning(
+                    "Could not move a Docker sandbox off Docker's default bridge, where "
+                    "other containers can reach it; it stays there",
+                    runtime_id=sandbox_id,
+                    container=container_id,
+                    error=str(e),
+                )
+        host = info.get("HostConfig")
+        if host is not None and container_id and int(host.get("PidsLimit") or 0) <= 0:
+            try:
+                await client._query_json(
+                    f"containers/{container_id}/update",
+                    method="POST",
+                    data={"PidsLimit": _PIDS_LIMIT},
+                )
+                changed = True
+            except Exception as e:
+                logger.warning(
+                    "Could not set a process limit on a Docker sandbox; it stays unlimited",
+                    runtime_id=sandbox_id,
+                    container=container_id,
+                    error=str(e),
+                )
+        if not changed:
+            return info
+        # Leaving the default bridge moves the published ports, which may get
+        # new host ports.
+        return await container_obj.show()
+
+    def _warn_if_work_dir_shared(
+        self, sandbox_id: str, mounts: list[dict[str, Any]]
+    ) -> None:
+        """Say, once per sandbox for the process, when a multi-user server finds
+        a sandbox whose working folder is a host folder not its own.
+
+        A container made by an older dev-mode server had ``host_work_dir``
+        itself bound there, the same folder in every container, so its files
+        are shared with every other such sandbox. This provider cannot move
+        them into a container of its own without mixing other users' files
+        in, so the container is used as it is and the operator is told to
+        recreate it. Nothing is deleted.
+        """
+        if not multi_user() or sandbox_id in _SHARED_WORK_DIR_TOLD:
+            return
+        for mount in mounts:
+            if (
+                mount.get("Type") != "bind"
+                or mount.get("Destination") != self._working_dir
+            ):
+                continue
+            source = str(mount.get("Source") or "")
+            if os.path.basename(source.rstrip("/")) == sandbox_id:
+                return  # a folder of its own, as create makes one
+            _SHARED_WORK_DIR_TOLD.add(sandbox_id)
+            logger.warning(
+                "Docker sandbox predates per-user isolation: its working folder is a "
+                "host folder other sandboxes may share. Copy out what its user needs "
+                "and recreate the computer",
+                runtime_id=sandbox_id,
+                host_folder=source,
+            )
+            return
 
     async def prepare_reconnect(
         self, runtime: DockerRuntime, *, tier: str | None = None

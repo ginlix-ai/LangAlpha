@@ -225,6 +225,40 @@ With no data keys you still get Yahoo Finance prices, fundamentals, analyst data
 
 </details>
 
+<a id="docker-sandboxes-on-a-shared-server"></a>
+<details>
+<summary><b>Docker sandboxes on a shared server</b></summary>
+
+On a server with sign-in (`HOST_MODE` other than `oss`), Docker sandboxes join the `langalpha-sandbox` bridge network, where they cannot dial one another's addresses. They can still reach the host itself, ports published on its addresses (other sandboxes' previews included), other private addresses on its network and the cloud metadata address. The server cannot close these through the Docker API and logs a warning at start; close them in the Linux host's firewall.
+
+The provider creates the network with the interface name `br-langalpha`. A network made by an older version has Docker's default name, `br-` and the first 12 characters of the ID `docker network inspect langalpha-sandbox` shows: use that name below, or remove the network once no container is attached and the provider makes it again.
+
+```bash
+IF=br-langalpha
+API_ADDR=172.17.0.1  # the address SERVER_SANDBOX_URL names, as a sandbox resolves it (docker0's for host.docker.internal)
+API=8000             # the port SERVER_SANDBOX_URL names
+DNS=10.0.0.2         # the host's upstream DNS resolver, which sandboxes query
+# Routed through the host: the metadata address, private networks, other containers.
+iptables -I DOCKER-USER 1 -i $IF -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+iptables -I DOCKER-USER 2 -i $IF -p tcp -m conntrack --ctorigdst $API_ADDR --ctorigdstport $API -j RETURN
+iptables -I DOCKER-USER 3 -i $IF -d $DNS -p udp --dport 53 -j RETURN
+iptables -I DOCKER-USER 4 -i $IF -d $DNS -p tcp --dport 53 -j RETURN
+iptables -I DOCKER-USER 5 -i $IF -d 169.254.0.0/16 -j DROP
+iptables -I DOCKER-USER 6 -i $IF -d 10.0.0.0/8 -j DROP
+iptables -I DOCKER-USER 7 -i $IF -d 172.16.0.0/12 -j DROP
+iptables -I DOCKER-USER 8 -i $IF -d 192.168.0.0/16 -j DROP
+# The host's own addresses, and ports published on them, arrive on INPUT.
+iptables -I INPUT 1 -i $IF -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+iptables -I INPUT 2 -i $IF -d $API_ADDR -p tcp --dport $API -j ACCEPT
+iptables -I INPUT 3 -i $IF -j DROP
+```
+
+The `RELATED,ESTABLISHED` rules keep the server's own connections to a sandbox (previews, the browser view) working. The `DOCKER-USER` exception matches the address a sandbox dialed, before Docker forwards a published port to a container, so it holds whether the API runs on the host, in a container or on another machine. Allow any other address and port `SERVER_SANDBOX_URL` or `LANGALPHA_DATA_SANDBOX_URL` names the same way as `$API_ADDR` and `$API`. Docker leaves `DOCKER-USER` alone when it restarts, but neither chain survives a reboot unless you save it (`netfilter-persistent save` or your distribution's equivalent).
+
+A sandbox made by an older version keeps the environment it was created with, since Docker cannot change it on an existing container: the server environment variables it holds stay in it. Remove and recreate such a sandbox to give it only what a new one gets, and rotate any key it held.
+
+</details>
+
 ## Harness design
 
 **What context reaches the model, in what form, and what it can act on define the harness.**
