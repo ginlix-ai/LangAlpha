@@ -930,13 +930,41 @@ def _request_unread(proc: subprocess.Popen) -> bool:
     return struct.unpack("i", raw)[0] > 0
 
 
+def _crash_cause(proc: subprocess.Popen) -> str:
+    """What a killed server said on stderr as it went, for the error that
+    reports its closed connection: the tail, led by a hint when it crashed
+    importing an MCP SDK module.
+
+    Waits for the stderr drain first: the server can close its stdout, or
+    its stdin under our write, before the drain thread has read the cause.
+    The process is dead, so stderr ends promptly."""
+    drain = getattr(proc, "mcp_stderr_drain", None)
+    if drain is not None:
+        drain.join(timeout=_STDERR_DRAIN_JOIN_S)
+    stderr_tail = "\n".join(getattr(proc, "mcp_stderr_tail", ()))
+    cause = ""
+    if "No module named 'mcp." in stderr_tail:
+        cause += (
+            " — the server crashed importing an MCP SDK module its"
+            " runtime does not provide (incompatible mcp version in"
+            " its environment); launch it isolated via uvx/npx with"
+            " pinned versions"
+        )
+    if stderr_tail:
+        cause += f"\nserver stderr tail:\n{stderr_tail}"
+    return cause
+
+
 def _send_message(server_name: str, proc: subprocess.Popen, message: dict) -> None:
     try:
         proc.stdin.write(json.dumps(message) + "\n")
         proc.stdin.flush()
     except OSError as e:
         _kill_server(server_name, proc)
+        # A server that crashed before it read the request closed its stdin:
+        # the write fails where a read would have met EOF, with the same cause.
         error_msg = f"Failed to send request to MCP server {server_name}: {e}"
+        error_msg += _crash_cause(proc)
         print(f"ERROR: {error_msg}", file=sys.stderr)  # noqa: T201
         raise RuntimeError(error_msg)
 
@@ -1008,22 +1036,7 @@ def _read_reply(
         if line is None:  # EOF sentinel from the pump thread
             _kill_server(server_name, proc)
             error_msg = f"MCP server {server_name} closed connection"
-            # stdout EOF and the stderr drain race: a server that wrote its
-            # crash and exited can reach EOF here before the drain thread has
-            # read the cause. The process is dead, so stderr ends promptly.
-            drain = getattr(proc, "mcp_stderr_drain", None)
-            if drain is not None:
-                drain.join(timeout=_STDERR_DRAIN_JOIN_S)
-            stderr_tail = "\n".join(getattr(proc, "mcp_stderr_tail", ()))
-            if "No module named 'mcp." in stderr_tail:
-                error_msg += (
-                    " — the server crashed importing an MCP SDK module its"
-                    " runtime does not provide (incompatible mcp version in"
-                    " its environment); launch it isolated via uvx/npx with"
-                    " pinned versions"
-                )
-            if stderr_tail:
-                error_msg += f"\nserver stderr tail:\n{stderr_tail}"
+            error_msg += _crash_cause(proc)
             print(f"ERROR: {error_msg}", file=sys.stderr)  # noqa: T201
             raise RuntimeError(error_msg)
         try:
@@ -1221,8 +1234,10 @@ def _negotiate_stdio(
     error = None
     for attempt in (1, 2):
         request = _modern_request("server/discover", {}, version)
-        _send_message(server_name, proc, request)
         try:
+            # A probe the server closed its stdin on is a probe it never
+            # answered, as one it met with EOF: both restart once.
+            _send_message(server_name, proc, request)
             response = _read_reply(
                 server_name,
                 proc,
