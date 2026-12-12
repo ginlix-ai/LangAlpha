@@ -18,7 +18,7 @@ import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, get_args
+from typing import Any, assert_never
 
 import asyncssh
 import structlog
@@ -452,17 +452,18 @@ def _busy(target: SSHTarget) -> SSHMachineBusy:
     )
 
 
-def _when(since: Any) -> str:
+def _when(since: datetime) -> str:
     return f"{since:%H:%M} UTC on {since:%b} {since.day}"
 
 
-def _away_sentence(name: str, away: TunnelAway) -> str | None:
+def _away_sentence(name: str | None, away: TunnelAway) -> str:
     """The owner's sentence for a machine whose helper said why it is away,
-    or that has said nothing for a while; None for a reason not known here."""
+    or that has said nothing for a while. ``name`` is the machine's, or None
+    for one known by no name of its own."""
+    subject, named = (name, name) if name else ("The machine", "the machine")
     product = get_product().name
     at = f" at {_when(away.since)}" if away.since else ""
     since = f" since {_when(away.since)}" if away.since else ""
-    named = "the machine" if name == "The machine" else name
     # The app's helper is not on the Mac's PATH and needs its folder named, so
     # its owner is sent to the checks the app already shows.
     checks = (
@@ -470,36 +471,44 @@ def _away_sentence(name: str, away: TunnelAway) -> str | None:
         if away.helper
         else "Run langalpha-helper doctor there."
     )
-    return {
-        "asleep": f"{name} has been asleep{since}. It reconnects when it wakes.",
-        "shut_down": f"{name} shut down{at}. It reconnects when it starts again.",
-        # A Mac's shutdown says this too: macOS tells the helper nothing of why
-        # it is stopped, so the sentence holds for either.
-        "stopped": (
-            f"{name} went offline{at}: its {product} helper stopped. It "
-            "reconnects when the helper starts again; a Mac that restarted "
-            "starts it once someone logs in."
-        ),
-        "updating": f"{name} is updating its {product} helper and reconnects in a moment.",
-        "removed": (
-            f"{product}'s helper was removed from {named}{at}. Run the pairing "
-            "command there again to add it back."
-        ),
-        "blocked": (
-            f"{name} is on but cannot reach {product}'s connection server, so its "
-            f"network may block it. {checks}"
-        ),
-        "failing": (
-            f"{name} is on, but its connection to {product} keeps failing. {checks}"
-        ),
-        "silent": f"No word from {named}{since}. It may be off or offline. "
-        + (
-            f"If it is on, check that {product} is still installed there with "
-            "Remote control on."
-            if away.helper
-            else "If it is on, check that it has internet; it reconnects by itself."
-        ),
-    }.get(away.reason)
+    match away.reason:
+        case TunnelAwayReason.ASLEEP:
+            return f"{subject} has been asleep{since}. It reconnects when it wakes."
+        case TunnelAwayReason.SHUT_DOWN:
+            return f"{subject} shut down{at}. It reconnects when it starts again."
+        case TunnelAwayReason.STOPPED:
+            # A Mac's shutdown says this too: macOS tells the helper nothing
+            # of why it is stopped, so the sentence holds for either.
+            return (
+                f"{subject} went offline{at}: its {product} helper stopped. It "
+                "reconnects when the helper starts again; a Mac that restarted "
+                "starts it once someone logs in."
+            )
+        case TunnelAwayReason.UPDATING:
+            return f"{subject} is updating its {product} helper and reconnects in a moment."
+        case TunnelAwayReason.REMOVED:
+            return (
+                f"{product}'s helper was removed from {named}{at}. Run the pairing "
+                "command there again to add it back."
+            )
+        case TunnelAwayReason.BLOCKED:
+            return (
+                f"{subject} is on but cannot reach {product}'s connection server, so its "
+                f"network may block it. {checks}"
+            )
+        case TunnelAwayReason.FAILING:
+            return f"{subject} is on, but its connection to {product} keeps failing. {checks}"
+        case TunnelAwayReason.SILENT:
+            if away.helper:
+                look = (
+                    f"If it is on, check that {product} is still installed there with "
+                    "Remote control on."
+                )
+            else:
+                look = "If it is on, check that it has internet; it reconnects by itself."
+            return f"No word from {named}{since}. It may be off or offline. {look}"
+        case _:
+            assert_never(away.reason)
 
 
 def _away_of(reason: str) -> TunnelAway | None:
@@ -507,29 +516,35 @@ def _away_of(reason: str) -> TunnelAway | None:
     the bare refusal, a reason this worker does not know, or one that does
     not parse, which all read as not connected."""
     words = reason[len(GATEWAY_NOT_CONNECTED) :].split()
-    if len(words) != 2 or words[0] not in get_args(TunnelAwayReason):
+    if len(words) != 2:
+        return None
+    try:
+        away = TunnelAwayReason(words[0])
+    except ValueError:
         return None
     since = None
     if words[1].isdigit():
         since = datetime.fromtimestamp(int(words[1]), timezone.utc)
-    return TunnelAway(reason=words[0], since=since)  # type: ignore[arg-type]
+    return TunnelAway(reason=away, since=since)
 
 
 def not_connected_error(
-    name: str, *, computer_id: str | None = None, away: TunnelAway | None = None
+    name: str | None = None,
+    *,
+    computer_id: str | None = None,
+    away: TunnelAway | None = None,
 ) -> SSHConnectError:
     """What a dial through the gateway gets for a machine whose tunnel is down,
-    worded for why when ``away`` says."""
-    sentence = _away_sentence(name, away) if away is not None else None
-    return SSHConnectError(
-        "not_connected",
-        sentence
-        or (
-            f"{name} is not connected. It connects by itself whenever it is on "
-            "and online, so check that it is awake and has internet."
-        ),
-        computer_id=computer_id,
-    )
+    worded for why when ``away`` says; ``name`` as for :func:`_away_sentence`."""
+    if away is not None:
+        sentence = _away_sentence(name, away)
+    else:
+        sentence = (
+            f"{name or 'The machine'} is not connected. It connects by itself "
+            "whenever it is on and online, so check that it is awake and has "
+            "internet."
+        )
+    return SSHConnectError("not_connected", sentence, computer_id=computer_id)
 
 
 def _tunnel_error(target: SSHTarget, exc: asyncssh.ChannelOpenError) -> SSHConnectError:
@@ -543,7 +558,7 @@ def _tunnel_error(target: SSHTarget, exc: asyncssh.ChannelOpenError) -> SSHConne
     if exc.reason == GATEWAY_NOT_CONNECTED or exc.reason.startswith(
         GATEWAY_NOT_CONNECTED + " "
     ):
-        return not_connected_error(name, away=_away_of(exc.reason))
+        return not_connected_error(target.host or None, away=_away_of(exc.reason))
     if exc.reason == GATEWAY_NO_ANSWER:
         return _busy(target)
     if exc.reason == GATEWAY_STARTING:

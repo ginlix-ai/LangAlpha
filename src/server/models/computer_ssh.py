@@ -1,12 +1,12 @@
 """The SSH machine models of a computer: its key, probe, pairing and details."""
 
 from datetime import datetime
-from typing import Any, List, Literal, Optional, Union
+from typing import Any, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from harness.core.sandbox.providers.ssh_errors import TunnelAwayReason
 from src.config.product import get_product
+from src.server.contracts.tunnel_health import Health
 
 
 class ComputerSSHKeyResponse(BaseModel):
@@ -207,7 +207,7 @@ class ComputerSSHTunnelRequest(_ScriptForm):
     hostname: str = ""
 
 
-ComputerSSHHealthReason = Union[Literal["connected"], TunnelAwayReason]
+ComputerSSHHealthReason = Health
 
 
 class ComputerSSHCheck(BaseModel):

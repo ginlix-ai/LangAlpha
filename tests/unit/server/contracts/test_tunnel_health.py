@@ -303,3 +303,67 @@ class TestAHelperTooOldToSpeak:
     def test_a_tunnel_down_is_not_judged(self):
         assert not health.outdated(_row(), NOW)
         assert not health.outdated(None, NOW)
+
+
+class TestHowADialIsRefused:
+    """The gateway's answer to a dial to a tunnel with no connection open,
+    its precedence held in one place."""
+
+    _ASLEEP = {"health": "asleep", "health_since": NOW - timedelta(hours=1)}
+    _SAID = int((NOW - timedelta(hours=1)).timestamp())
+
+    @pytest.mark.parametrize(
+        "row,refusal",
+        [
+            (None, "not connected"),
+            ({"state": "paired_elsewhere", **_ASLEEP}, "paired elsewhere"),
+            ({"state": "unsettled"}, "starting"),
+            # Said before it went, which no connect has cleared since.
+            ({"state": "unsettled", **_ASLEEP}, f"not connected asleep {_SAID}"),
+            ({"state": "down", "disconnected_at": NOW - timedelta(minutes=1)}, "not connected"),
+            ({"state": "down", **_ASLEEP}, f"not connected asleep {_SAID}"),
+            # Its helper's word that it is updating does not outlast a restart.
+            (
+                {"state": "unsettled", "health": "updating", "health_since": NOW},
+                "starting",
+            ),
+        ],
+        ids=[
+            "gone",
+            "superseded",
+            "gateway-settling",
+            "asleep-gateway-settling",
+            "down",
+            "asleep",
+            "updating-gateway-settling",
+        ],
+    )
+    def test_its_reason(self, row, refusal):
+        assert health.dial_refusal(row and _row(**row), NOW) == refusal
+
+    def test_a_silent_machine_is_told_so_by_its_last_live(self):
+        row = _row(disconnected_at=NOW - timedelta(hours=1))
+        lost = int((NOW - timedelta(hours=1)).timestamp())
+
+        assert health.dial_refusal(row, NOW) == f"not connected silent {lost}"
+
+
+class TestWhyATunnelIsAway:
+    def test_a_helpers_tunnel_is_pointed_at_its_helper(self):
+        row = _row(helper_version="0.2.0")
+
+        away = health.away(row, NOW)
+        assert away is not None and (away.reason, away.helper) == ("silent", True)
+        assert health.away(_row(), NOW).helper is False
+
+    def test_a_connected_tunnel_is_not_away(self):
+        row = _row(
+            live=True,
+            state="live",
+            health="connected",
+            health_since=NOW,
+            disconnected_at=None,
+        )
+
+        assert health.read(row, NOW).reason == "connected"
+        assert health.away(row, NOW) is None

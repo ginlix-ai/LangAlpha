@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from typing import Literal
 
 ConnectErrorCode = Literal[
@@ -47,20 +48,22 @@ CHECK_MACHINE = (
 )
 
 
-# Why a tunneled machine's tunnel is down: what its helper announced before
-# it closed (asleep, shut_down, stopped, updating, removed), what its signed
-# failure report showed (blocked: the gateway unreachable; failing: another
-# failure), or that it has said nothing for a while (silent).
-TunnelAwayReason = Literal[
-    "asleep",
-    "shut_down",
-    "stopped",
-    "updating",
-    "removed",
-    "blocked",
-    "failing",
-    "silent",
-]
+class TunnelAwayReason(StrEnum):
+    """Why a tunneled machine's tunnel is down, as stored on its tunnel,
+    shown to its owner and carried in the gateway's refusal of a dial."""
+
+    # What its helper announced before it closed.
+    ASLEEP = "asleep"
+    SHUT_DOWN = "shut_down"
+    STOPPED = "stopped"
+    UPDATING = "updating"
+    REMOVED = "removed"
+    # What its signed failure report showed: the gateway unreachable, or
+    # another failure.
+    BLOCKED = "blocked"
+    FAILING = "failing"
+    # It has said nothing for a while.
+    SILENT = "silent"
 
 
 @dataclass(frozen=True)
@@ -68,7 +71,7 @@ class TunnelAway:
     """Why a tunneled machine's tunnel is down, and since when, for the
     sentence a dial to it gets. ``helper`` says whether a helper runs there,
     so a silent machine is pointed at the right thing to check; the gateway's
-    refusal cannot say, and leaves it False."""
+    refusal does not carry it, so one parsed from it leaves it False."""
 
     reason: TunnelAwayReason
     since: datetime | None = None

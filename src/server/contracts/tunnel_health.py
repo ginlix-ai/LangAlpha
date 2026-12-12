@@ -14,45 +14,47 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
-from harness.core.sandbox.providers.ssh_errors import TunnelAwayReason
+from harness.core.sandbox.providers.ssh_errors import (
+    GATEWAY_NOT_CONNECTED,
+    GATEWAY_PAIRED_ELSEWHERE,
+    GATEWAY_STARTING,
+    TunnelAway,
+    TunnelAwayReason,
+    not_connected_reason,
+)
 
-# Stored reasons. ``connected`` comes with a hello on a live tunnel; the
-# others say why the tunnel is down, as the helper announced it or reported.
-CONNECTED = "connected"
-ASLEEP: TunnelAwayReason = "asleep"
-SHUT_DOWN: TunnelAwayReason = "shut_down"
-STOPPED: TunnelAwayReason = "stopped"
-UPDATING: TunnelAwayReason = "updating"
-REMOVED: TunnelAwayReason = "removed"
-BLOCKED: TunnelAwayReason = "blocked"
-FAILING: TunnelAwayReason = "failing"
-# Judged when read: a tunnel down a while with no word from its machine.
-SILENT: TunnelAwayReason = "silent"
+# The stored health of a live tunnel, which comes with a hello; any other
+# says why the tunnel is down, as the helper announced it or reported, or, as
+# ``SILENT``, is judged when read.
+CONNECTED: Literal["connected"] = "connected"
+Health = Literal["connected"] | TunnelAwayReason
 
 # A stopping message's cause, by the health it leaves. A cause not here is a
 # newer helper's, and leaves the stored health as it was.
 STOPPING_HEALTH: Dict[str, TunnelAwayReason] = {
-    "shutdown": SHUT_DOWN,
-    "stopped": STOPPED,
-    "update": UPDATING,
-    "uninstall": REMOVED,
+    "shutdown": TunnelAwayReason.SHUT_DOWN,
+    "stopped": TunnelAwayReason.STOPPED,
+    "update": TunnelAwayReason.UPDATING,
+    "uninstall": TunnelAwayReason.REMOVED,
 }
 # Away for longer than a blip, as the machine itself said before its tunnel
 # closed: its computer reads stopped as soon as the tunnel is down, with none
 # of the grace a drop with no word gets. An update is left out: its helper is
 # back within seconds, which the grace rides out.
-GONE_AT_ONCE = frozenset({ASLEEP, SHUT_DOWN, REMOVED})
+GONE_AT_ONCE = frozenset(
+    {TunnelAwayReason.ASLEEP, TunnelAwayReason.SHUT_DOWN, TunnelAwayReason.REMOVED}
+)
 # A stopped helper is also one being restarted (by its service, the app or
 # its owner), back within seconds, and a Mac's shutdown reads stopped too: it
 # gets a short grace instead, which a restart rides out.
 STOPPED_GRACE = timedelta(seconds=15)
 # What the machine said before it went, which stands as its reason while the
 # tunnel is down.
-SAID_GOING = GONE_AT_ONCE | {STOPPED}
+SAID_GOING = GONE_AT_ONCE | {TunnelAwayReason.STOPPED}
 # The checks whose failure means the machine cannot reach the gateway at all.
 _GATEWAY_CHECKS = frozenset({"tcp_gateway", "dns_gateway"})
 
@@ -127,7 +129,7 @@ def announced(message: Mapping[str, Any]) -> Optional[TunnelAwayReason]:
     message, or a stopping cause this server does not know."""
     kind = message.get("type")
     if kind == "sleeping":
-        return ASLEEP
+        return TunnelAwayReason.ASLEEP
     cause = message.get("cause")
     if kind == "stopping" and isinstance(cause, str):
         return STOPPING_HEALTH.get(cause)
@@ -216,7 +218,7 @@ def from_report(stored: Stored, report: HelperReport, now: datetime) -> Stored:
     blocked = any(c.name in _GATEWAY_CHECKS and not c.ok for c in report.checks)
     return _set(
         stored,
-        BLOCKED if blocked else FAILING,
+        TunnelAwayReason.BLOCKED if blocked else TunnelAwayReason.FAILING,
         report.model_dump(mode="json"),
         now,
         helper_version=_text(report.version),
@@ -273,12 +275,19 @@ def last_live(row: Mapping[str, Any]) -> Optional[datetime]:
 class Reading:
     """A tunnel's health as its owner is shown it (``ComputerSSHHealth``)."""
 
-    reason: str
+    reason: Health
     since: Optional[datetime]
     detail: Dict[str, Any]
     helper_version: Optional[str]
     crashes_24h: int
     reported_at: Optional[datetime]
+
+    def away(self, *, helper: bool) -> Optional[TunnelAway]:
+        """Why the tunnel is down, for the sentence a dial gets; None while
+        it is connected. ``helper`` as ``TunnelAway`` takes it."""
+        if self.reason == CONNECTED:
+            return None
+        return TunnelAway(self.reason, self.since, helper=helper)
 
 
 # A helper that speaks the control channel says hello within seconds of its
@@ -321,7 +330,7 @@ def read(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[Reading]:
     stored = Stored.of(row)
     reported_at = _aware(row.get("reported_at"))
 
-    def reading(reason: str, since: Optional[datetime]) -> Reading:
+    def reading(reason: Health, since: Optional[datetime]) -> Reading:
         return Reading(
             reason=reason,
             since=_aware(since),
@@ -334,14 +343,14 @@ def read(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[Reading]:
     if row.get("live"):
         return reading(CONNECTED, stored.since) if stored.health == CONNECTED else None
     settled = state != "unsettled"
-    if stored.health in (BLOCKED, FAILING):
+    if stored.health in (TunnelAwayReason.BLOCKED, TunnelAwayReason.FAILING):
         # A failing helper reports every ten minutes, so a report this old
         # means the machine itself went away since.
         if settled and (reported_at is None or now - reported_at >= SILENT_AFTER):
-            return reading(SILENT, reported_at or stored.since)
-        return reading(stored.health, stored.since)
+            return reading(TunnelAwayReason.SILENT, reported_at or stored.since)
+        return reading(TunnelAwayReason(stored.health), stored.since)
     if stored.health in SAID_GOING:
-        return reading(stored.health, stored.since)
+        return reading(TunnelAwayReason(stored.health), stored.since)
     lost = last_live(row)
     if (
         settled
@@ -349,9 +358,40 @@ def read(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[Reading]:
         and now - lost >= SILENT_AFTER
         and (reported_at is None or now - reported_at >= SILENT_AFTER)
     ):
-        return reading(SILENT, lost)
-    if stored.health == UPDATING:
+        return reading(TunnelAwayReason.SILENT, lost)
+    if stored.health == TunnelAwayReason.UPDATING:
         if stored.since is not None and now - stored.since >= _UPDATE_TAKES:
-            return reading(SILENT, lost or stored.since)
-        return reading(UPDATING, stored.since)
+            return reading(TunnelAwayReason.SILENT, lost or stored.since)
+        return reading(TunnelAwayReason.UPDATING, stored.since)
     return None
+
+
+def away(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[TunnelAway]:
+    """Why the tunnel *row* is down as a dial is told it, or None when
+    nothing is known or it is up; a helper's tunnel is one whose helper
+    said its version, and a silent one is pointed at the helper."""
+    reading = read(row, now)
+    if reading is None:
+        return None
+    return reading.away(helper=bool(row and row.get("helper_version")))
+
+
+def dial_refusal(row: Optional[Mapping[str, Any]], now: datetime) -> str:
+    """How the gateway refuses a dial to the tunnel *row* (None when gone)
+    with no connection open.
+
+    Paired elsewhere when a newer pairing of its machine superseded it;
+    starting while the gateway is too new to judge a tunnel (its machine may
+    still be connecting back), unless the machine said it was going before
+    it went, which a connect would have cleared; else not connected, with
+    why where its helper said or it has been silent a while.
+    """
+    if row is None:
+        return GATEWAY_NOT_CONNECTED
+    state = row.get("state")
+    if state == "paired_elsewhere":
+        return GATEWAY_PAIRED_ELSEWHERE
+    why = away(row, now)
+    if state == "unsettled" and (why is None or why.reason not in SAID_GOING):
+        return GATEWAY_STARTING
+    return not_connected_reason(why)

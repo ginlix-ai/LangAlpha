@@ -28,6 +28,7 @@ from typing import (
 from psycopg import sql
 from psycopg.rows import dict_row
 
+from harness.core.sandbox.providers.ssh_errors import TunnelAwayReason
 from src.config.encryption import get_encryption_key
 from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
@@ -215,7 +216,7 @@ def _said_on_this_connection(reasons) -> str:
 # gets ``tunnel_health.STOPPED_GRACE``.
 _SAID_GONE = _said_on_this_connection(tunnel_health.GONE_AT_ONCE)
 _WITHIN_GRACE = (
-    f"(CASE WHEN {_said_on_this_connection({tunnel_health.STOPPED})}"
+    f"(CASE WHEN {_said_on_this_connection({TunnelAwayReason.STOPPED})}"
     f" THEN make_interval(secs => {tunnel_health.STOPPED_GRACE.total_seconds()})"
     f" ELSE make_interval(secs => {STATUS_GRACE.total_seconds()}) END)"
 )

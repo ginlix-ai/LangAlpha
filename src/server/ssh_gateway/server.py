@@ -15,13 +15,6 @@ from typing import NoReturn
 import asyncssh
 from psycopg import AsyncConnection
 
-from harness.core.sandbox.providers.ssh_errors import (
-    GATEWAY_NOT_CONNECTED,
-    GATEWAY_PAIRED_ELSEWHERE,
-    GATEWAY_STARTING,
-    TunnelAway,
-    not_connected_reason,
-)
 from src.config.logging_config import configure_logging
 from src.server.database import ssh_tunnels as tunnels_db
 from src.config.encryption import check_key_at_boot, encryption_configured
@@ -79,12 +72,6 @@ _LISTEN_BACKLOG = 4096
 _ANY_ADDRESS = frozenset({"0.0.0.0", "::"})
 # How long a failed dial waits to learn why before saying not connected.
 _DIAL_LOOKUP_TIMEOUT_S = 3
-# Why a dial to a tunnel with no connection open fails, by the tunnel's
-# ``state``; any other is not connected.
-_UNANSWERED_REASONS = {
-    "paired_elsewhere": GATEWAY_PAIRED_ELSEWHERE,
-    "unsettled": GATEWAY_STARTING,
-}
 
 
 class Gateway:
@@ -349,11 +336,8 @@ class Gateway:
         return open_relay(fwd, dialer_conn, orig_host, orig_port, self._abandoned)
 
     async def _unanswered(self, tunnel_id: str) -> NoReturn:
-        """Fail a dial to a tunnel with no connection open: paired elsewhere
-        when a newer pairing of its machine superseded it, starting while
-        this gateway is too new to judge a tunnel (its machine may still be
-        connecting back), else not connected, with why where its helper said
-        or it has been silent a while (``not_connected_reason``).
+        """Fail a dial to a tunnel with no connection open, saying why as
+        its row does (``tunnel_health.dial_refusal``).
 
         The row is read in a small share of the pool of its own and briefly,
         since a worker may dial a machine that is away every second: a read
@@ -362,7 +346,6 @@ class Gateway:
         Raises:
             asyncssh.ChannelOpenError: Always.
         """
-        reason = GATEWAY_NOT_CONNECTED
         try:
             async with asyncio.timeout(_DIAL_LOOKUP_TIMEOUT_S):
                 async with self._dial_lookups:
@@ -372,16 +355,7 @@ class Gateway:
                 "Could not read tunnel %s for a failed dial: %r", tunnel_id, e
             )
             row = None
-        if row is not None:
-            reading = tunnel_health.read(row, datetime.now(timezone.utc))
-            if reading is not None and reading.reason != tunnel_health.CONNECTED:
-                away = TunnelAway(reading.reason, reading.since)  # type: ignore[arg-type]
-                reason = not_connected_reason(away)
-            # What the machine said before it went holds while this gateway
-            # settles: a connect would have cleared it.
-            said = reading is not None and reading.reason in tunnel_health.SAID_GOING
-            if not (said and row["state"] == "unsettled"):
-                reason = _UNANSWERED_REASONS.get(row["state"], reason)
+        reason = tunnel_health.dial_refusal(row, datetime.now(timezone.utc))
         raise asyncssh.ChannelOpenError(asyncssh.OPEN_CONNECT_FAILED, reason)
 
     async def supersede(self, tunnel_id: str) -> bool:

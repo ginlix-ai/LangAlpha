@@ -18,6 +18,10 @@ import asyncssh
 import pytest
 
 from harness.core.sandbox.providers.ssh import generate_client_key
+from harness.core.sandbox.providers.ssh_errors import (
+    GATEWAY_NOT_CONNECTED,
+    GATEWAY_PAIRED_ELSEWHERE,
+)
 from src.server.services.ssh_tunnels import GatewayAddress
 from src.server.ssh_gateway import admission, endings, relay, server
 from src.server.ssh_gateway import login as gateway_login
@@ -705,7 +709,7 @@ class TestDials:
             assert TUNNEL not in gateway._forwards
             with pytest.raises(asyncssh.ChannelOpenError) as raised:
                 await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
-            assert raised.value.reason == server.GATEWAY_NOT_CONNECTED
+            assert raised.value.reason == GATEWAY_NOT_CONNECTED
 
     @pytest.mark.asyncio
     async def test_too_many_unanswered_opens_close_the_machine(
@@ -930,7 +934,7 @@ class TestSupersede:
         with pytest.raises(asyncssh.ChannelOpenError) as raised:
             await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
 
-        assert raised.value.reason == server.GATEWAY_PAIRED_ELSEWHERE
+        assert raised.value.reason == GATEWAY_PAIRED_ELSEWHERE
 
     @pytest.mark.asyncio
     async def test_a_dial_whose_read_fails_or_hangs_says_not_connected(
@@ -949,7 +953,7 @@ class TestSupersede:
             with pytest.raises(asyncssh.ChannelOpenError) as raised:
                 await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
 
-            assert raised.value.reason == server.GATEWAY_NOT_CONNECTED
+            assert raised.value.reason == GATEWAY_NOT_CONNECTED
 
 
 class TestWhyALoginEnded:

@@ -36,11 +36,7 @@ from pydantic import ValidationError
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers import ssh as ssh_provider
 from harness.core.sandbox.providers._ssh_connect import not_connected_error
-from harness.core.sandbox.providers.ssh_errors import (
-    SSHConnectError,
-    SSHFolderMarked,
-    TunnelAway,
-)
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
 from src.server.database.computer import (
     count_live_computers_of_kind,
     get_computer_for_workspace,
@@ -865,25 +861,19 @@ async def computer_unreachable(computer: Optional[Mapping[str, Any]], *, conn=No
 def not_connected_for(
     row: Optional[Mapping[str, Any]],
     *,
-    name: str = "The machine",
+    name: Optional[str] = None,
     computer_id: Optional[str] = None,
 ) -> SSHConnectError:
     """What a dial gets for a machine whose tunnel, *row* as ``ssh_tunnels``
     selects it (None when gone), is not up: worded for why where its helper
-    said, or it has been silent a while."""
-    reading = tunnel_health.read(row, datetime.now(timezone.utc))
-    away = None
-    if reading is not None and reading.reason != tunnel_health.CONNECTED:
-        away = TunnelAway(
-            reading.reason,  # type: ignore[arg-type]
-            reading.since,
-            helper=bool(row and row.get("helper_version")),
-        )
+    said, or it has been silent a while. ``name`` as ``not_connected_error``
+    takes it."""
+    away = tunnel_health.away(row, datetime.now(timezone.utc))
     return not_connected_error(name, computer_id=computer_id, away=away)
 
 
 async def tunnel_not_connected(
-    computer_id: str, tunnel_id: str, *, name: str = "The machine"
+    computer_id: str, tunnel_id: str, *, name: Optional[str] = None
 ) -> Optional[SSHConnectError]:
     """What a dial to the computer *computer_id* on the tunnel *tunnel_id*
     gets while that tunnel is down (``computer_tunnel_down``), known without

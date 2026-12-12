@@ -20,6 +20,7 @@ from harness.core.sandbox.providers.ssh_errors import (
     GATEWAY_PAIRED_ELSEWHERE,
     GATEWAY_STARTING,
     TunnelAway,
+    TunnelAwayReason,
     not_connected_reason,
 )
 
@@ -184,3 +185,21 @@ def test_the_apps_helper_sends_its_owner_to_the_checks_the_app_shows(reason):
 
     assert str(helper).endswith("Its checks are in the computer's details.")
     assert str(script).endswith("Run langalpha-helper doctor there.")
+
+
+@pytest.mark.parametrize(
+    "reason,starts",
+    [
+        (TunnelAwayReason.ASLEEP, "The machine has been asleep"),
+        (TunnelAwayReason.SILENT, "No word from the machine since"),
+        (TunnelAwayReason.REMOVED, "LangAlpha's helper was removed from the machine at"),
+    ],
+)
+def test_a_machine_with_no_name_reads_as_the_machine(reason, starts):
+    assert str(not_connected_error(away=TunnelAway(reason, _SINCE))).startswith(starts)
+    assert str(not_connected_error()).startswith("The machine is not connected.")
+
+
+def test_every_reason_has_its_sentence():
+    for reason in TunnelAwayReason:
+        assert str(not_connected_error("mac", away=TunnelAway(reason, _SINCE)))

@@ -186,10 +186,9 @@ async def away_error(
     if not is_own_computer(computer) or not computer.get("computer_id"):
         return None
     computer_id = str(computer["computer_id"])
-    label = name or "The machine"
     tunnel_id = tunnel_of(dict(computer))
     tunneled = bool(tunnel_id)
-    if tunneled and (down := await tunnel_not_connected(computer_id, tunnel_id, name=label)):
+    if tunneled and (down := await tunnel_not_connected(computer_id, tunnel_id, name=name)):
         return down
     row = await get_computer(computer_id)
     if row is None or row.get("status") != ComputerStatus.STOPPED:
@@ -211,6 +210,6 @@ async def away_error(
         return None
     return SSHConnectError(
         code,
-        f"{label} did not answer when it was last reached.",
+        f"{name or 'The machine'} did not answer when it was last reached.",
         computer_id=computer_id,
     )
