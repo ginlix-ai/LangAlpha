@@ -4,7 +4,7 @@
  * of time. App-wide, since the request can arrive while any page is open.
  *
  * Each action's `target` and `details` are what the server's builder for it
- * writes (`src/server/dependencies/cli_approval.py`).
+ * writes (`src/server/dependencies/cli_approval/`).
  */
 import { api } from '@/api/client';
 import { apiErrorObject, apiErrorStatus } from '@/api/errors';

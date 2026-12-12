@@ -13,7 +13,7 @@ import pytest
 from src.server.agent_files import db_json_route
 from src.server.agent_files.automations import AutomationsBackend
 from src.server.database.turn_targets import Place
-from src.server.dependencies import cli_approval
+from src.server.dependencies.cli_approval import turns
 from src.server.services.automations import file, held, lifecycle
 from src.server.services.llm.user_models import ModelSource
 from tests.unit.server.services.automations._fake_db import FakeAutomationsDb
@@ -104,7 +104,7 @@ def db(monkeypatch) -> FakeAutomationsDb:
             return None
         return Place(key, None, db.computers[key], None, key == HOME)
 
-    monkeypatch.setattr(cli_approval, "_turn_place", turn_place)
+    monkeypatch.setattr(turns, "_turn_place", turn_place)
     monkeypatch.setattr(held, "get_automation", db.get_automation)
     monkeypatch.setattr(held, "get_thread_auth_meta", get_thread_auth_meta)
     monkeypatch.setattr(lifecycle, "AutomationScheduler", scheduler)

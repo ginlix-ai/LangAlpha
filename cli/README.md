@@ -247,7 +247,7 @@ conversation the command runs in or the one that sent that conversation its
 current turn (`src/server/dependencies/principal.py`).
 
 Some requests wait for your OK in the LangAlpha app
-(`src/server/dependencies/cli_approval.py`): deleting a thread, a workspace
+(`src/server/dependencies/cli_approval/`): deleting a thread, a workspace
 or an automation, creating a workspace, removing another computer, and
 starting work on a computer other than the one asking. That last one is
 sending a message into a thread there, starting a thread in a workspace
