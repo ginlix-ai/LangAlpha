@@ -78,7 +78,7 @@ sandbox:
   # takes those credentials off the machine; the folder stays the owner's.
   ssh:
     auto_stop_interval: 7200 # seconds idle before each server worker drops its connection to the machine (2 h); the server never stops the computer for being idle, only its owner does
-    allow_private_addresses: false # true lets users add machines at private, loopback or link-local addresses
+    allow_private_addresses: false # true lets users add machines at private or loopback addresses; link-local and cloud metadata addresses are never dialed
     # true sends SSH machines what any computer gets from this server: the
     # built-in data servers' keys (FMP_API_KEY and the rest) and the GitHub
     # bot token. Each machine's owner can read them, so turn it on only where
@@ -94,6 +94,9 @@ sandbox:
     # these and from the machine itself (its tunnel), and every start brings
     # the line up to date. Empty admits any address. List a new address
     # beside the old one until the machines have started once from it.
+    # Dropbear cannot hold a key to addresses: a new Dropbear machine is
+    # refused, and one added before keeps logging in from anywhere, which its
+    # computer tells its owner.
     login_from: []
     connect_timeout: 10 # seconds
     keepalive_interval: 15 # seconds between keepalives on the pooled connection
@@ -110,9 +113,12 @@ sandbox:
   # (not code); an entry is the opt-in and works in OSS mode too. Uncomment the
   # FMP example to enable. Boot then fail-closes unless the provider's
   # namespace (DAYTONA_SECRET_NAMESPACE or E2B_SECRET_NAMESPACE) and the source
-  # env var are set. With HOST_MODE=platform the catalog may be empty: a
-  # built-in server env var named like a credential (*_API_KEY, *_SECRET,
-  # *_TOKEN, ...) with no entry is withheld from sandboxes, never plaintext.
+  # env var are set. With any HOST_MODE other than oss the catalog may be
+  # empty: built-in server env is then sent to a sandbox only under an
+  # allow-listed name (SANDBOX_ENV_ALLOWED in platform_secrets.py, a service
+  # URL such as LANGALPHA_DATA_URL) or through a catalog entry, and every
+  # other var is withheld, never sent as plaintext. Under oss, with no
+  # catalog entry, built-in server env stays plaintext.
   # platform_secrets:
   #   - source_env_var: "FMP_API_KEY"        # read from the host .env
   #     sandbox_env_var: "FMP_API_KEY"       # placeholder-bearing var in the sandbox
@@ -128,6 +134,11 @@ sandbox:
     memory_limit: "4g"
     cpu_count: 2.0
     network_mode: "bridge" # "bridge" (default) or "none" for full isolation
+    # Where preview ports are published. Loopback keeps them off the network;
+    # a server in a container on Linux also gets them on the Docker bridge
+    # gateway it reaches the host by, on its own. Set 0.0.0.0 only with a
+    # preview_base_url other machines open.
+    # publish_address: "127.0.0.1"
     dev_mode: false # true = bind-mount host dir (fast local dev, files shared instantly)
     # host_work_dir: "/tmp/langalpha-sandbox-work"  # Required when dev_mode is true
     # volumes:  # Extra mounts in "host:container[:ro]" format

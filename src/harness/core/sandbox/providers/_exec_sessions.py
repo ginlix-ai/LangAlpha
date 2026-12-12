@@ -144,26 +144,26 @@ class ExecSessionRuntime(SandboxRuntime):
             raise ValueError(f"Invalid session_id: {session_id!r}")
         if not _SESSION_ID_RE.match(command_id):
             raise ValueError(f"Invalid command_id: {command_id!r}")
-        # Single exec round-trip: emit all three files separated by a null
-        # byte. The exit code is read first, so a finished status never pairs
-        # with output read before the last of it was written. Exit 3 marks a
-        # missing session.
+        # Single exec round-trip: the exit code and both files, separated by
+        # a null byte. The exit code is read first, so a finished status
+        # never pairs with output read before the last of it was written,
+        # and printed first, so output the exec's cap cuts never takes it
+        # with it. Exit 3 marks a missing session.
         _SEP = "\\x00"
         result = await self.exec(
             f'{self._session_sh}cd "$R/{session_id}" 2>/dev/null || exit 3; '
             f"{_status_sh(command_id)}"
+            f"printf '%s{_SEP}' \"$e\"; "
             f"cat {command_id}.stdout 2>/dev/null; "
             f"printf '{_SEP}'; "
-            f"cat {command_id}.stderr 2>/dev/null; "
-            f"printf '{_SEP}%s' \"$e\"",
+            f"cat {command_id}.stderr 2>/dev/null",
             timeout=5,
         )
         if result.exit_code == 3:
             raise FileNotFoundError(f"No session {session_id}")
-        parts = result.stdout.split("\x00", 2)
-        stdout = parts[0] if len(parts) > 0 else ""
-        stderr = parts[1] if len(parts) > 1 else ""
-        exit_str = parts[2].strip() if len(parts) > 2 else ""
+        parts = result.stdout.split("\x00", 2) + ["", "", ""]
+        exit_str = parts[0].strip()
+        stdout, stderr = parts[1], parts[2]
         exit_code = int(exit_str) if exit_str.isdigit() else None
         return SessionCommandResult(
             cmd_id=command_id,
@@ -178,25 +178,26 @@ class ExecSessionRuntime(SandboxRuntime):
         _SEP = "\\x00"
         latest = _status_sh('"$id"')
         # Exit 3 marks a missing session; the newest .pid names its command.
-        # Its exit code is read before its output, as in session_command_logs.
+        # Its exit code is read before its output and printed ahead of it, as
+        # in session_command_logs.
         result = await self.exec(
             f'{self._session_sh}cd "$R/{session_id}" 2>/dev/null || exit 3; '
             "id=$(ls -t -- *.pid 2>/dev/null | head -1); id=${id%.pid}; "
             f"{latest}"
-            f"printf '%s{_SEP}' \"$id\"; "
+            f"printf '%s{_SEP}%s{_SEP}' \"$id\" \"$e\"; "
             f"cat \"$id.stdout\" 2>/dev/null; printf '{_SEP}'; "
-            f"cat \"$id.stderr\" 2>/dev/null; printf '{_SEP}%s' \"$e\"; true",
+            f"cat \"$id.stderr\" 2>/dev/null; true",
             timeout=5,
         )
         if result.exit_code == 3:
             return None
         parts = result.stdout.split("\x00", 3) + ["", "", "", ""]
-        exit_str = parts[3].strip()
+        exit_str = parts[1].strip()
         return SessionCommandResult(
             cmd_id=parts[0],
             exit_code=int(exit_str) if exit_str.isdigit() else None,
-            stdout=parts[1],
-            stderr=parts[2],
+            stdout=parts[2],
+            stderr=parts[3],
         )
 
     async def list_sessions(self) -> list[SessionState]:

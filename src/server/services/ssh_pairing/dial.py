@@ -19,6 +19,7 @@ from src.server.models.computer import (
     is_login_name,
 )
 from src.server.services.ssh_computers import is_public_key, probe
+from src.server.services.ssh_key_install import may_take_older
 from src.server.services.ssh_pairing.state import ReportedMachine
 from src.server.services.ssh_tunnels import gateway_public_address, tunnels_enabled
 
@@ -33,6 +34,10 @@ _PREFER_WAIT_S = 2.0
 # its loop dials at once, and a slow link or a slow ssh start eats into this.
 TUNNEL_WAIT_S = 45.0
 _TUNNEL_RETRY_S = 1.0
+# The machine's own sshd turned our key away; a tunnel ends at the same one.
+_KEY_REFUSED = frozenset({"auth_failed", "key_line_refused", "key_type_refused"})
+# A refusal whose sentence says more than any generic one can.
+_TELLING = ("key_line_refused", "key_type_refused")
 
 _IP = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -48,7 +53,9 @@ def _ip(value: str) -> Optional[_IP]:
 
 
 def _dialable(ip: _IP, settings: SSHConfig) -> bool:
-    if ip.is_unspecified or ip.is_multicast or ip.is_link_local:
+    # The connect's own rule, so a reported address the connect would refuse
+    # (a metadata service, link-local in any form) is never a candidate.
+    if ssh_provider.is_never_dialed(str(ip)):
         return False
     return settings.allow_private_addresses or ssh_provider.is_public_address(str(ip))
 
@@ -126,11 +133,13 @@ def parse_report(
 
     # A machine with no SSH server to dial can only connect out.
     tunnel_only = form.tunnel_only.strip() == "1"
+    own = {str(ip) for raw in form.addresses.split() if (ip := _ip(raw)) is not None}
     return ReportedMachine(
         username=username,
         hostname=printable(form.hostname, 255),
         os=form.os.strip()[:32],
         addresses=_unique(addresses),
+        own_addresses=[a for a in _unique(addresses) if a in own],
         host_keys=_unique(host_keys)[:_MAX_HOST_KEYS],
         ports=[int(p) for p in ports],
         can_tunnel=tunnel_only or form.can_tunnel.strip() == "1",
@@ -267,15 +276,53 @@ async def first_reachable(
 def may_tunnel(machine: ReportedMachine, missed: Sequence[Missed]) -> bool:
     """Whether a machine no address reached should connect out instead.
 
-    Not when its sshd answered and refused our key: a tunnel ends at the same
-    sshd. Something else answering at its address, a home router most often,
-    or an address on a private network, is just what a tunnel gets around.
+    Not when its sshd answered and refused our key, which it does only once
+    its host key matched, nor when an SSH server that shares no algorithm
+    with us answered at an address the machine names as its own: a tunnel
+    ends at the same sshd. Something else answering at its address, a home
+    router most often (an old sshd of its own included), or an address on a
+    private network, is just what a tunnel gets around.
     """
+    own = set(machine.own_addresses)
     return (
         tunnels_enabled()
         and machine.can_tunnel
-        and not any(m.failure.code == "auth_failed" for m in missed)
+        and not any(
+            m.failure.code in _KEY_REFUSED
+            or (m.failure.code == "unsupported" and m.host in own)
+            for m in missed
+        )
     )
+
+
+def older_line_asked(
+    missed: Sequence[Missed], login_from: Sequence[str], *, asked_before: bool
+) -> bool:
+    """Whether to ask the script to put the older line in place of ours and
+    report again: an SSH server that may take it turned our key away, and
+    the run has not been asked yet."""
+    return not asked_before and any(
+        m.failure.code in ("auth_failed", "key_line_refused")
+        and may_take_older(login_from, m.failure.server_version)
+        for m in missed
+    )
+
+
+def on_the_older_line(missed: Sequence[Missed]) -> List[Missed]:
+    """``missed`` once the machine holds the older line: a refusal there is
+    not about the line, so it is told as any refused key is."""
+    return [
+        Missed(
+            m.host,
+            m.port,
+            SSHConnectError(
+                "auth_failed", str(m.failure), server_version=m.failure.server_version
+            ),
+        )
+        if m.failure.code == "key_line_refused"
+        else m
+        for m in missed
+    ]
 
 
 def no_tunnel_note(machine: ReportedMachine) -> str:
@@ -302,11 +349,24 @@ def diagnosis(
     address that did not answer, so it wins, through a tunnel too, since the
     same sshd refused it. A tunnel that never reached the gateway is worded
     for the terminal that just set it up, and any other tunnel failure is the
-    transport's sentence. Of addresses dialed, something else answering comes
-    next, then silence.
+    transport's sentence. Of addresses dialed, an sshd too old to share an
+    algorithm with comes next, then something else answering, then silence.
     """
     user = machine.username
-    codes = {m.failure.code for m in missed}
+    own = set(machine.own_addresses)
+    # An old sshd at an address the machine does not name may be a router's,
+    # not the machine's: something else answered.
+    codes = {
+        "host_key_mismatch"
+        if m.failure.code == "unsupported" and m.host not in own
+        else m.failure.code
+        for m in missed
+    }
+    # Its sentence holds the line the machine's sshd does take, or the key
+    # types it does.
+    refused = next((m.failure for m in missed if m.failure.code in _TELLING), None)
+    if refused is not None:
+        return ComputerSSHPairingError(code=refused.code, message=str(refused))
     if "auth_failed" in codes:
         if user == "root":
             message = (
@@ -337,6 +397,16 @@ def diagnosis(
                 f"the machine can reach{where}, then run the command again."
             ),
         )
+    too_old = next(
+        (
+            m.failure
+            for m in missed
+            if m.failure.code == "unsupported" and m.host in own
+        ),
+        None,
+    )
+    if too_old is not None:
+        return ComputerSSHPairingError(code=too_old.code, message=str(too_old))
     tried = ", ".join(f"{m.host}:{m.port}" for m in missed[:3])
     note = no_tunnel_note(machine)
     # These two already say what this server does not do; the note adds only

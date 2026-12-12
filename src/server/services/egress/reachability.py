@@ -21,10 +21,15 @@ from harness.core.sandbox.providers import (
     provider_runs_remote,
 )
 from src.config import env
+from src.config.settings import multi_user
 from src.config.urls import enforce, host_class
 
 if TYPE_CHECKING:
     from harness.config.core import SandboxConfig
+
+
+# Where an operator is pointed for the firewall rules Docker sandboxes need.
+FIREWALL_DOC = "README.md, 'Docker sandboxes on a shared server'"
 
 
 def effective_relay_base_url(provider: str) -> str:
@@ -38,7 +43,10 @@ def effective_relay_base_url(provider: str) -> str:
     """
     if env.SERVER_SANDBOX_URL:
         return env.SERVER_SANDBOX_URL
-    if provider_reaches_host_through_alias(provider) and host_class(env.SERVER_BASE_URL) == "loopback":
+    if (
+        provider_reaches_host_through_alias(provider)
+        and host_class(env.SERVER_BASE_URL) == "loopback"
+    ):
         parts = urlsplit(env.SERVER_BASE_URL)
         port = f":{parts.port}" if parts.port else ""
         return f"{parts.scheme or 'http'}://host.docker.internal{port}"
@@ -75,6 +83,27 @@ def relay_reachability_warning(provider: str, base_url: str) -> str | None:
         "SERVER_SANDBOX_URL points at a URL that is reachable from the "
         "sandbox network: your backend's public domain, or a tunnel "
         "(e.g. cloudflared) during local development."
+    )
+
+
+def routed_egress_warning(sandbox: SandboxConfig) -> str | None:
+    """The warning a multi-user server logs once at start when its users may
+    get Docker sandboxes on a bridge network, or None.
+
+    Such a sandbox reaches whatever the host routes to, which only the host's
+    firewall can close and the Docker API cannot install. ``host`` and
+    ``none`` modes are not bridge networking and are not covered.
+    """
+    if not multi_user() or "docker" not in sandbox.creatable_providers():
+        return None
+    mode = sandbox.docker.network_mode
+    if mode in ("none", "host") or mode.startswith("container:"):
+        return None
+    return (
+        "Docker sandboxes on a bridge network can reach this host's ports, other "
+        "private addresses on its network and the cloud metadata address "
+        "(169.254.169.254) unless the host's firewall blocks them; see "
+        f"{FIREWALL_DOC} for the rules"
     )
 
 

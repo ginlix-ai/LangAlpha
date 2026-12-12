@@ -44,11 +44,11 @@ from src.server.services.ssh_computers import (
     check_ssh_capacity,
     client_key,
     ensure_client_key,
-    key_install,
     probe,
     probe_response,
     suggest_root_dir,
 )
+from src.server.services.ssh_key_install import key_install
 from src.server.dependencies.principal import ComputerAddUserId, ReadUserId
 
 logger = logging.getLogger(__name__)

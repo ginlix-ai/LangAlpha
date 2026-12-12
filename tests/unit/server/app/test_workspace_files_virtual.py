@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
+from harness.core.sandbox.search_found import GlobListing
 from src.server.agent_files.automations import AutomationsBackend
 from src.server.agent_files.user_data import UserDataBackend
 from src.server.agent_files.routes import route_for
@@ -170,7 +171,7 @@ async def test_the_panel_lists_the_data_files_running_or_stopped(workspace, file
     monkeypatch.setattr(crud, "db_get_workspace", AsyncMock(return_value={**WORKSPACE, "status": status}))
     sandbox = MagicMock()
     sandbox.is_ready.return_value = True
-    sandbox.aglob_files = AsyncMock(return_value=[f"{ROOT}/notes.md"])
+    sandbox.aglob_files = AsyncMock(return_value=GlobListing([f"{ROOT}/notes.md"]))
 
     @asynccontextmanager
     async def _acquire(*_):

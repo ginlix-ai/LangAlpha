@@ -17,6 +17,7 @@ from langgraph.store.memory import InMemoryStore
 
 from harness.agent.backends.composite import CompositeFilesystemBackend
 from harness.agent.backends.langgraph_store import StoreBackend
+from harness.agent.backends.results import GrepAnswer
 
 USER_PREFIX = "/home/workspace/.agents/user/memory/"
 WORKSPACE_PREFIX = "/home/workspace/.agents/workspace/memory/"
@@ -235,6 +236,39 @@ class TestSearchFanOut:
         matches = await composite.aglob_paths("*.md", USER_PREFIX)
         assert matches == [USER_PREFIX + "a.md"]
         sandbox.aglob_paths.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_glob_the_sandbox_cut_keeps_its_note_beside_the_routes(
+        self, composite, sandbox
+    ):
+        await composite.awrite_text(WORKSPACE_PREFIX + "b.md", "B")
+        sandbox.aglob_paths.return_value = GrepAnswer(
+            [f"{WORKING_DIR}/work/a.md"], ["[cut]"], cut=True
+        )
+
+        matches = await composite.aglob_paths("**/*.md", WORKING_DIR)
+
+        assert f"{WORKING_DIR}/work/a.md" in matches
+        assert WORKSPACE_PREFIX + "b.md" in matches
+        assert matches.notes == ("[cut]",) and matches.cut
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("head_limit", "noted"), [(None, True), (5, True), (1, False)])
+    async def test_a_grep_the_sandbox_cut_says_so_unless_the_page_is_full(
+        self, composite, sandbox, head_limit, noted
+    ):
+        """At the root the sandbox is asked for everything and the page is
+        cut here, so a page the cut left full lost nothing it shows."""
+        sandbox.workspace_dir = sandbox.computer_root = WORKING_DIR
+        sandbox.agrep_rich.return_value = GrepAnswer(
+            [f"{WORKING_DIR}/work/a.md", f"{WORKING_DIR}/work/b.md"], ["[cut]"], cut=True
+        )
+
+        found = await composite.agrep_rich("x", WORKING_DIR, head_limit=head_limit)
+
+        assert len(found) == (1 if head_limit == 1 else 2)
+        assert getattr(found, "notes", ()) == (("[cut]",) if noted else ())
+        assert getattr(found, "cut", False) is noted
 
 
 # A read-only store tier whose name shares memory's first letters, so a route

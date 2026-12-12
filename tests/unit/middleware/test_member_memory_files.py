@@ -630,6 +630,40 @@ class TestEveryEntryGoesByAnAlias:
         assert f"[showing first {len(shown)} of 1000 matches" in listed
         assert listed.endswith("of 1000 matches \u2014 narrow the pattern or pass a subdirectory path to see the rest]")
 
+    def test_a_cut_search_keeps_its_floor_and_its_notes(self):
+        from harness.agent.middleware.member_context.files import _listing_capped
+
+        note = "[The listing stopped after 1000 files: the search was cut.]"
+        paths = [f"/home/workspace/{'d' * 60}/{n}.md" for n in range(1000)]
+        listing = (
+            "Found at least 1000 file(s) matching '/**/*.md':\n"
+            + "\n".join(paths)
+            + f"\n\n{note}"
+        )
+        assert len(listing) > MEMORY_READ_CHARS
+        capped = _listing_capped(listing)
+        assert len(capped) <= MEMORY_READ_CHARS
+        body, _, tail = capped.partition("\n\n")
+        shown = body.split("\n")[1:]
+        assert shown == paths[: len(shown)] and 100 < len(shown) < 1000
+        assert tail == (
+            f"[showing first {len(shown)} of at least 1000 matches \u2014 narrow the pattern "
+            f"or pass a subdirectory path to see the rest]\n\n{note}"
+        )
+
+    def test_a_listing_whose_pattern_had_blank_lines_is_still_cut(self):
+        from harness.agent.middleware.member_context.files import _listing_capped
+
+        paths = [f"/home/workspace/{'d' * 60}/{n}.md" for n in range(1000)]
+        listing = "Found 1000 file(s) matching '*.md\\n\\n\\nx':\n" + "\n".join(paths)
+        assert len(listing) > MEMORY_READ_CHARS
+        capped = _listing_capped(listing)
+        assert len(capped) <= MEMORY_READ_CHARS
+        body, _, tail = capped.partition("\n\n")
+        shown = body.split("\n")[1:]
+        assert shown == paths[: len(shown)] and 100 < len(shown) < 1000
+        assert tail.startswith(f"[showing first {len(shown)} of 1000 matches")
+
     @pytest.mark.asyncio
     async def test_a_link_resolves_against_the_file_it_is_in(self):
         store = InMemoryStore()

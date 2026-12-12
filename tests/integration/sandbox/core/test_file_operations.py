@@ -88,7 +88,7 @@ class TestFileOperations:
         await shared_sandbox.aupload_file_bytes(f"{wd}/data/file2.py", b"# py2")
         await shared_sandbox.aupload_file_bytes(f"{wd}/data/file3.txt", b"text")
 
-        matches = await shared_sandbox.aglob_files("*.py", path=f"{wd}/data")
+        matches = (await shared_sandbox.aglob_files("*.py", path=f"{wd}/data")).paths
         assert len(matches) >= 2
         py_matches = [m for m in matches if m.endswith(".py")]
         assert len(py_matches) >= 2
@@ -104,7 +104,7 @@ class TestFileOperations:
         # A regular file named exactly like an excluded dir must not be dropped.
         await shared_sandbox.aupload_file_bytes(f"{wd}/proj/vendor", b"# a file, not a dir")
 
-        matches = await shared_sandbox.aglob_files("**/*", path=f"{wd}/proj")
+        matches = (await shared_sandbox.aglob_files("**/*", path=f"{wd}/proj")).paths
 
         assert any(m.endswith("/app.py") for m in matches)
         assert any(m.endswith("/vendor") for m in matches)
@@ -117,7 +117,9 @@ class TestFileOperations:
         wd = shared_sandbox._work_dir
         await shared_sandbox.aupload_file_bytes(f"{wd}/proj/node_modules/pkg/index.js", b"// dep")
 
-        matches = await shared_sandbox.aglob_files("**/*", path=f"{wd}/proj/node_modules")
+        matches = (
+            await shared_sandbox.aglob_files("**/*", path=f"{wd}/proj/node_modules")
+        ).paths
 
         assert any(m.endswith("/index.js") for m in matches)
 
@@ -138,7 +140,7 @@ class TestFileOperations:
 
         async def glob(pattern, path=root, hide=True):
             found = await shared_sandbox.aglob_files(pattern, path=path, hide_history=hide)
-            return sorted(m.removeprefix(f"{root}/") for m in found)
+            return sorted(m.removeprefix(f"{root}/") for m in found.paths)
 
         assert await glob("*.json") == ["src/a.json", "threads/own.json"]
         assert await glob("**/*", path=f"{root}/.agents") == [".agents/skills/s/SKILL.md"]
@@ -155,9 +157,9 @@ class TestFileOperations:
         await shared_sandbox.aupload_file_bytes(
             f"{wd}/data/searchable.txt", b"apple\nbanana\ncherry\napricot\n"
         )
-        matches = await shared_sandbox.agrep_content(
-            "ap", path=f"{wd}/data", output_mode="content"
-        )
+        matches = (
+            await shared_sandbox.agrep_content("ap", path=f"{wd}/data", output_mode="content")
+        ).entries
         assert len(matches) > 0
         match_text = "\n".join(matches)
         assert "apple" in match_text or "apricot" in match_text
@@ -168,9 +170,11 @@ class TestFileOperations:
         await shared_sandbox.aupload_file_bytes(f"{wd}/data/grep2.txt", b"goodbye world\n")
         await shared_sandbox.aupload_file_bytes(f"{wd}/data/grep3.txt", b"no match here\n")
 
-        matches = await shared_sandbox.agrep_content(
-            "world", path=f"{wd}/data", output_mode="files_with_matches"
-        )
+        matches = (
+            await shared_sandbox.agrep_content(
+                "world", path=f"{wd}/data", output_mode="files_with_matches"
+            )
+        ).entries
         assert len(matches) >= 2
 
     async def test_download_nonexistent(self, shared_sandbox):

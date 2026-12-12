@@ -213,7 +213,8 @@ function PairingView({
   // A refused key or an unsupported machine was reached at the right address,
   // so typing another one cannot help.
   const canEnterAddress = !!failed && !!pairing.machine
-    && failure?.code !== 'unsupported' && failure?.code !== 'auth_failed';
+    && failure?.code !== 'unsupported' && failure?.code !== 'auth_failed'
+    && failure?.code !== 'key_line_refused' && failure?.code !== 'key_type_refused';
   // What the status row says. A connect from the failed state says so on its
   // own button, so the row stays quiet then.
   const progressText = (): string | null => {

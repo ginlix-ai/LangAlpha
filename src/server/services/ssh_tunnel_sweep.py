@@ -54,7 +54,7 @@ UNUSED_FOR = timedelta(days=1)
 RETRY_AFTER = timedelta(seconds=SWEEP_INTERVAL_S)
 GIVE_UP_AFTER = timedelta(days=30)
 # The login the server holds no longer gets in, and never will again.
-_REFUSED_CODES = frozenset({"auth_failed", "host_key_mismatch"})
+_REFUSED_CODES = frozenset({"auth_failed", "key_type_refused", "host_key_mismatch"})
 STOP_GRACE = 30.0
 # Taking a tunnel off its machine is one short command; a machine silent past
 # this is taken to be away, and left to the sweep.

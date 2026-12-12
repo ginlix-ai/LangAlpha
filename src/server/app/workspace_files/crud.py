@@ -88,6 +88,7 @@ from src.server.services.workspace_files import (
     FromBackup,
     contained_target,
     files_from,
+    listing_marks,
     not_running_for_upload,
     reached_workspace_on_computer,
     owner_layout,
@@ -237,12 +238,13 @@ async def list_workspace_files(
             # This allows CLI autocomplete to populate later without blocking startup
             if not wait_for_sandbox and not sandbox.is_ready():
                 return {"files": [], "sandbox_ready": False}
-            files = await _live_listing(sandbox, paths.at(held), path, pattern, include_system)
+            files, cut = await _live_listing(sandbox, paths.at(held), path, pattern, include_system)
         return {
             "workspace_id": workspace_id,
             "path": path,
             "files": files,
             "sandbox_ready": True,
+            **listing_marks(cut),
         }
 
     async def backup(source: FromBackup) -> dict[str, Any]:
@@ -270,7 +272,7 @@ async def list_workspace_files(
 
 async def _live_listing(
     sandbox: Any, paths: RoutePaths, path: str, pattern: str, include_system: bool
-) -> list[str]:
+) -> tuple[list[str], bool]:
     work_dir, previous_dirs = paths.work_dir, paths.previous_dirs
     requested_dir = contained_listing_path(path, work_dir, previous_dirs)
     if requested_dir is None:
@@ -290,14 +292,12 @@ async def _live_listing(
     if glob_root is None:
         raise HTTPException(status_code=404, detail="Not found")
     await paths.resolved(sandbox, glob_root, detail="Not found")
-    absolute_paths: list[str] = await sandbox.aglob_files(
-        pattern, path=glob_root, allow_denied=allow_denied
-    )
+    listing = await sandbox.aglob_files(pattern, path=glob_root, allow_denied=allow_denied)
 
     allow_hidden = _requested_hidden_ok(path, work_dir, previous_dirs)
 
     files: list[str] = []
-    for absolute_path in absolute_paths:
+    for absolute_path in listing.paths:
         if not is_within(work_dir, absolute_path):
             continue
         client_path = to_client_path(sandbox, absolute_path, work_dir)
@@ -321,7 +321,8 @@ async def _live_listing(
         files.append(client_path)
 
     files = await paths.visible(files)
-    return await _with_virtual_files(files, paths.asked(path), paths.workspace["user_id"])
+    user_id = paths.workspace["user_id"]
+    return await _with_virtual_files(files, paths.asked(path), user_id), listing.cut
 
 
 async def _with_virtual_files(
@@ -424,15 +425,14 @@ async def resolve_workspace_file(
             glob_root = await contained_sandbox_path(sandbox, live_dir, work_dir=live_dir)
             if glob_root is None:
                 raise HTTPException(status_code=404, detail="Not found")
-            absolute_paths: list[str] = await sandbox.aglob_files(
-                name_glob(name), path=glob_root
-            )
+            listing = await sandbox.aglob_files(name_glob(name), path=glob_root)
         paths = [
             to_client_path(sandbox, p, live_dir)
-            for p in absolute_paths
+            for p in listing.paths
             if is_within(live_dir, p)
         ]
-        return await resolved(refolded or candidates, paths, writes, {"source": "sandbox"})
+        source = {"source": "sandbox", **listing_marks(listing.cut)}
+        return await resolved(refolded or candidates, paths, writes, source)
 
     async def backup(source: FromBackup) -> dict[str, Any]:
         paths = await backup_paths_named(workspace_id, name)

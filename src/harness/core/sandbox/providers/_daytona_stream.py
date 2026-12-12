@@ -15,6 +15,7 @@ from daytona import DaytonaNotFoundError, SessionExecuteRequest
 
 from harness.core.sandbox.providers import _streams
 from harness.core.sandbox.providers._daytona_calls import CALL_TIMEOUT_S
+from harness.core.sandbox.providers._daytona_exec import exec_capped
 from harness.core.sandbox.providers._streams import FedStream, pid_marked, stream_pid_file
 from harness.core.sandbox.runtime import ExecResult, StreamProcess
 
@@ -300,9 +301,9 @@ class DaytonaStream(FedStream):
         """From ``/``: Daytona starts an exec in the sandbox's working
         directory, which code in the sandbox may have removed, and an exec
         whose directory is gone does not start."""
-        result = await self._process.exec(command, cwd="/", timeout=10)
+        result = await exec_capped(self._process, command, cwd="/", timeout=10)
         code = result.exit_code
-        return ExecResult(stdout=result.result or "", stderr="", exit_code=-1 if code is None else code)
+        return ExecResult(stdout=result.stdout, stderr="", exit_code=-1 if code is None else code)
 
     async def _release(self) -> None:
         try:

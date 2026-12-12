@@ -155,6 +155,8 @@ async def execute_bash_command(
         # never started.
         "stderr": result.stderr or "",
         "exit_code": result.exit_code,
+        # The exec's cap kept only the head of stdout, which ends in its notice.
+        "stdout_truncated": result.stdout_truncated,
         "bash_id": None,
         "command_hash": command_hash,
         "mcp_trace": [],
@@ -548,8 +550,11 @@ async def run_foreground(
             _record_duration(failed)
             return failed
         # Short of its limit with no report, it reads as a foreground run
-        # always read: the exec's own exit code and output.
-        reply = _job_protocol.ForegroundReply(result.exit_code, result.stdout or "", cut=False)
+        # always read: the exec's own exit code and output. Output past the
+        # exec's cap took the report with it, and the exec's exit code is the
+        # wrapper's, so the command's is unknown (-1).
+        code = -1 if result.stdout_truncated else result.exit_code
+        reply = _job_protocol.ForegroundReply(code, result.stdout or "", cut=False)
     try:
         trace = tuple(await _jobs.collect_job_trace(exec_fn, spec.ref))
     except (_job_protocol.JobReplyError, JobExecFailed) as e:

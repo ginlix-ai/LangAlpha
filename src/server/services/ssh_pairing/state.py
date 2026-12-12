@@ -81,6 +81,9 @@ class ReportedMachine(BaseModel):
     hostname: str = ""
     os: str = ""
     addresses: List[str] = Field(default_factory=list)
+    # Of those, the ones the machine named as its own, as against where its
+    # report came from.
+    own_addresses: List[str] = Field(default_factory=list)
     host_keys: List[str] = Field(default_factory=list)
     ports: List[int] = Field(default_factory=lambda: [22])
     # Whether the script could connect the machine out, and the tunnel an

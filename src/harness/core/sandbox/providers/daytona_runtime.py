@@ -1,11 +1,13 @@
 """The runtime half of the Daytona provider: one SDK sandbox behind ``SandboxRuntime``."""
 
 import asyncio
+import shlex
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import structlog
 from daytona import (
+    DaytonaError,
     DaytonaNotFoundError,
     FileUpload,
     SessionExecuteRequest,
@@ -13,10 +15,15 @@ from daytona import (
 
 from harness.core.paths import DEFAULT_SANDBOX_ROOT
 from harness.core.sandbox.providers._daytona_calls import CALL_TIMEOUT_S
+from harness.core.sandbox.providers._daytona_exec import (
+    exec_capped,
+    session_command_logs_capped,
+)
 from harness.core.sandbox.providers._daytona_stream import open_daytona_stream
 from harness.core.sandbox.runtime import (
     ExecResult,
     PreviewInfo,
+    READ_OUTPUT_CAP,
     RuntimeState,
     SandboxGoneError,
     SandboxRuntime,
@@ -77,6 +84,8 @@ _COMMAND_IDS_KEPT = 256
 
 class DaytonaRuntime(SandboxRuntime):
     """Runtime that delegates to a Daytona SDK sandbox object."""
+
+    read_output_cap = READ_OUTPUT_CAP
 
     def __init__(
         self,
@@ -199,18 +208,14 @@ class DaytonaRuntime(SandboxRuntime):
         self, command: str, timeout: int = 60, *, env: dict[str, str] | None = None
     ) -> ExecResult:
         # Commands here already run as root, so exec_as_root keeps the default.
-        result = await self._sandbox.process.exec(command, env=env, timeout=timeout)
-        # SDK exec returns an object with .result (combined stdout+stderr)
-        # and .exit_code. There is no separate stderr field.
-        stdout = ""
-        if hasattr(result, "result"):
-            stdout = result.result or ""
-        elif hasattr(result, "output"):
-            stdout = result.output or ""
-        else:
-            stdout = str(result) if result else ""
-        exit_code = getattr(result, "exit_code", 0)
-        return ExecResult(stdout=stdout, stderr="", exit_code=exit_code)
+        # The output is stdout and stderr together, as the toolbox has no
+        # separate stderr, read and cut at the cap as it arrives.
+        return await exec_capped(self._sandbox.process, command, env=env, timeout=timeout)
+
+    async def exec_read(self, command: str, timeout: int = 60) -> ExecResult:
+        return await exec_capped(
+            self._sandbox.process, command, timeout=timeout, cap=READ_OUTPUT_CAP
+        )
 
     async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
         return await open_daytona_stream(self, command, keep_awake=keep_awake)
@@ -224,10 +229,6 @@ class DaytonaRuntime(SandboxRuntime):
         batch = [FileUpload(source=src, destination=dst) for src, dst in files]
         await self._sandbox.fs.upload_files(batch, timeout=_FS_TIMEOUT_S)
 
-    async def download_file(self, path: str) -> bytes:
-        # SDK's download_file uses *args dispatch; pass timeout positionally.
-        return await self._sandbox.fs.download_file(path, _FS_TIMEOUT_S)
-
     async def download_file_stream(self, path: str) -> AsyncIterator[bytes]:
         stream = await self._sandbox.fs.download_file_stream(
             path, timeout=_STREAM_TIMEOUT_S
@@ -235,6 +236,19 @@ class DaytonaRuntime(SandboxRuntime):
         try:
             async for chunk in stream:
                 yield chunk
+        except DaytonaError as e:
+            # The SDK fails a file with no bytes rather than ending: its part
+            # carries no data. The sandbox's word settles it, since an empty
+            # answer holds nothing; unanswered, the failure stands.
+            if "No file data received" not in str(e):
+                raise
+            target = shlex.quote(path)
+            try:
+                empty = await self.exec(f"[ -f {target} ] && [ ! -s {target} ]", timeout=15)
+            except Exception:
+                raise e from None
+            if empty.exit_code != 0:
+                raise
         finally:
             # Closes the SDK's connection when the reader stops early.
             aclose = getattr(stream, "aclose", None)
@@ -274,8 +288,8 @@ class DaytonaRuntime(SandboxRuntime):
             self._sandbox.process.get_session_command(
                 session_id, command_id, request_timeout=CALL_TIMEOUT_S
             ),
-            self._sandbox.process.get_session_command_logs(
-                session_id, command_id, request_timeout=CALL_TIMEOUT_S
+            session_command_logs_capped(
+                self._sandbox.process, session_id, command_id, request_timeout=CALL_TIMEOUT_S
             ),
         )
         return SessionCommandResult(
@@ -302,8 +316,8 @@ class DaytonaRuntime(SandboxRuntime):
         reads = [process.get_session(session_id, request_timeout=CALL_TIMEOUT_S)]
         if known is not None:
             reads.append(
-                process.get_session_command_logs(
-                    session_id, known, request_timeout=CALL_TIMEOUT_S
+                session_command_logs_capped(
+                    process, session_id, known, request_timeout=CALL_TIMEOUT_S
                 )
             )
         session, *early = await asyncio.gather(*reads, return_exceptions=True)
@@ -321,8 +335,8 @@ class DaytonaRuntime(SandboxRuntime):
         # its command wrote, so those are read again, after it.
         if logs is None or isinstance(logs, BaseException) or command.exit_code is not None:
             try:
-                logs = await process.get_session_command_logs(
-                    session_id, command.id, request_timeout=CALL_TIMEOUT_S
+                logs = await session_command_logs_capped(
+                    process, session_id, command.id, request_timeout=CALL_TIMEOUT_S
                 )
             except DaytonaNotFoundError:
                 # Deleted since its status was read, by whoever read it first.

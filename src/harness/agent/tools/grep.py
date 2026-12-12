@@ -161,7 +161,9 @@ def create_grep_tool(backend: FilesystemBackend) -> BaseTool:
 
             # Format output based on mode, virtualizing paths for agent
             if output_mode == "files_with_matches":
-                result = f"Found matches in {len(results)} file(s):\n"
+                # A search that was cut found at least these; its note says so.
+                at_least = "at least " if getattr(results, "cut", False) else ""
+                result = f"Found matches in {at_least}{len(results)} file(s):\n"
                 for file_path in results:
                     virtual_path = backend.virtualize_path(file_path)
                     result += f"{virtual_path}\n"

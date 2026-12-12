@@ -291,9 +291,12 @@ class TestProviderSurface:
         from harness.core.sandbox.providers.daytona_runtime import DaytonaRuntime
 
         inner = AsyncMock()
+        from tests.unit.core.sandbox.fake_daytona_toolbox import route_through_toolbox
+
         inner.process.exec = AsyncMock(
             return_value=type("R", (), {"result": "", "exit_code": 0})()
         )
+        route_through_toolbox(inner.process)
         runtime = DaytonaRuntime.__new__(DaytonaRuntime)
         runtime._sandbox = inner
 

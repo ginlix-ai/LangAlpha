@@ -18,7 +18,6 @@ import pytest
 from e2b import (
     AuthenticationException,
     BuildException,
-    CommandExitException,
     FileNotFoundException,
     RateLimitException,
     SandboxException,
@@ -27,6 +26,7 @@ from e2b import (
     Secret,
     SecretException,
     SecretNotFoundException,
+    TimeoutException,
 )
 from e2b.api.client.models import TemplateBuildStatus
 
@@ -35,13 +35,13 @@ from harness.core.sandbox.platform_secrets import (
     PlatformSecretConfigurationError,
     ResolvedPlatformSecret,
 )
-from harness.core.sandbox.providers import _image_recipe
+from harness.core.sandbox.providers import _e2b_stream, _image_recipe
 from harness.core.sandbox.providers import e2b as e2b_module
 from harness.core.sandbox.providers._image_recipe import Copy, ImageName, Run, image_recipe
 from harness.core.sandbox.providers.e2b import E2BProvider
+from harness.core.sandbox.providers._e2b_common import _exit_status
 from harness.core.sandbox.providers.e2b_runtime import (
     E2BRuntime,
-    _exit_status,
     _window,
 )
 from harness.core.sandbox.providers.e2b_secrets import (
@@ -54,38 +54,13 @@ from harness.core.sandbox.runtime import (
     SandboxRateLimitedError,
     SandboxTransientError,
 )
-
-
-def _info(state: str = "running", left_s: float = 3600) -> SimpleNamespace:
-    now = datetime.now(UTC)
-    return SimpleNamespace(
-        sandbox_id="sbx-1",
-        name="langalpha-standard-abc",
-        state=SimpleNamespace(value=state),
-        started_at=now,
-        end_at=now + timedelta(seconds=left_s),
-        cpu_count=1,
-        memory_mb=1024,
-    )
-
-
-def _client(info: SimpleNamespace | None = None, *, template: str = "ready") -> SimpleNamespace:
-    sandbox_api = SimpleNamespace(
-        get_info=AsyncMock(return_value=info or _info()),
-        connect=AsyncMock(),
-        set_timeout=AsyncMock(),
-        pause=AsyncMock(return_value=True),
-        kill=AsyncMock(return_value=True),
-        create=AsyncMock(),
-    )
-    template_api = SimpleNamespace(
-        get_tags=AsyncMock(return_value=[SimpleNamespace(tag="default", build_id="b1")]),
-        get_build_status=AsyncMock(
-            return_value=SimpleNamespace(status=SimpleNamespace(value=template))
-        ),
-        build=AsyncMock(),
-    )
-    return SimpleNamespace(AsyncSandbox=sandbox_api, AsyncTemplate=template_api)
+from tests.unit.core.sandbox.fake_e2b_sandbox import (
+    command_sandbox,
+    data_event,
+    e2b_client,
+    e2b_info,
+    end_event,
+)
 
 
 def _provider(
@@ -100,7 +75,7 @@ def _provider(
         working_dir="/home/workspace",
         platform_secrets=platform_secrets,
     )
-    provider._client = client or _client()
+    provider._client = client or e2b_client()
     # The name-to-id lookup goes through E2B's raw API, outside the bound client.
     provider._template_id = AsyncMock(return_value=template_id)
     # So is the listing a create falls back through.
@@ -130,7 +105,7 @@ class TestClassifyError:
 class TestNoImplicitResume:
     @pytest.mark.asyncio
     async def test_get_looks_up_without_connecting(self):
-        client = _client(_info("paused"))
+        client = e2b_client(e2b_info("paused"))
         runtime = await _provider(client).get("sbx-1")
 
         assert await runtime.get_state() is RuntimeState.STOPPED
@@ -138,7 +113,7 @@ class TestNoImplicitResume:
 
     @pytest.mark.asyncio
     async def test_work_on_a_paused_sandbox_is_transient_and_does_not_connect(self):
-        client = _client(_info("paused"))
+        client = e2b_client(e2b_info("paused"))
         runtime = await _provider(client).get("sbx-1")
 
         with pytest.raises(SandboxTransientError):
@@ -158,7 +133,7 @@ class TestKeepAlive:
 
     @pytest.mark.asyncio
     async def test_a_longer_deadline_set_elsewhere_is_kept(self):
-        client = _client(_info(left_s=20 * 3600))
+        client = e2b_client(e2b_info(left_s=20 * 3600))
         runtime = self._runtime(client)
         runtime._alive_until = 0.0
 
@@ -168,7 +143,7 @@ class TestKeepAlive:
 
     @pytest.mark.asyncio
     async def test_a_slipping_deadline_is_renewed_to_the_window(self):
-        client = _client(_info(left_s=600))
+        client = e2b_client(e2b_info(left_s=600))
         runtime = self._runtime(client)
         runtime._alive_until = 0.0
 
@@ -178,7 +153,7 @@ class TestKeepAlive:
 
     @pytest.mark.asyncio
     async def test_a_long_command_gets_a_deadline_past_its_own_timeout(self):
-        client = _client(_info(left_s=3000))
+        client = e2b_client(e2b_info(left_s=3000))
         runtime = self._runtime(client)
         runtime._alive_until = 0.0
 
@@ -190,7 +165,7 @@ class TestKeepAlive:
     @pytest.mark.asyncio
     async def test_a_shorter_window_keeps_the_deadline_work_needs(self):
         """Applied outright, a lowered auto-stop paused a command in flight."""
-        client = _client(_info(left_s=7200))
+        client = e2b_client(e2b_info(left_s=7200))
         runtime = self._runtime(client)
 
         await runtime.set_autostop_interval(10)
@@ -199,7 +174,7 @@ class TestKeepAlive:
 
     @pytest.mark.asyncio
     async def test_a_longer_window_extends_the_deadline(self):
-        client = _client(_info(left_s=600))
+        client = e2b_client(e2b_info(left_s=600))
         runtime = self._runtime(client)
 
         await runtime.set_autostop_interval(0)
@@ -208,7 +183,7 @@ class TestKeepAlive:
 
     @pytest.mark.asyncio
     async def test_a_sandbox_paused_under_a_held_handle_is_not_renewed(self):
-        client = _client(_info("paused", left_s=0))
+        client = e2b_client(e2b_info("paused", left_s=0))
         runtime = self._runtime(client)
         runtime._alive_until = 0.0
 
@@ -231,7 +206,7 @@ class TestStopEndsJobs:
     @pytest.mark.asyncio
     async def test_the_jobs_end_before_the_pause(self):
         order: list[str] = []
-        client = _client()
+        client = e2b_client()
         client.AsyncSandbox.pause.side_effect = lambda *a, **k: order.append("pause")
 
         async def end_jobs(exec_fn, jobs_dir, *a, **k):
@@ -246,7 +221,7 @@ class TestStopEndsJobs:
 
     @pytest.mark.asyncio
     async def test_a_failed_end_still_pauses(self):
-        client = _client()
+        client = e2b_client()
         runtime = self._runtime(client, sandbox=MagicMock())
         with patch(
             "harness.core.sandbox.jobs.runner.end_jobs", new=AsyncMock(side_effect=TimeoutError())
@@ -256,7 +231,7 @@ class TestStopEndsJobs:
 
     @pytest.mark.asyncio
     async def test_a_paused_sandbox_is_not_resumed_to_end_its_jobs(self):
-        client = _client(_info("paused"))
+        client = e2b_client(e2b_info("paused"))
         runtime = await _provider(client).get("sbx-1")
         end = AsyncMock()
         with patch("harness.core.sandbox.jobs.runner.end_jobs", new=end):
@@ -265,25 +240,56 @@ class TestStopEndsJobs:
         client.AsyncSandbox.connect.assert_not_awaited()
 
 
+class TestDownload:
+    @pytest.mark.asyncio
+    async def test_an_empty_file_streams_nothing_and_ends(self):
+        async def nothing():
+            return
+            yield b""  # pragma: no cover - makes this a generator
+
+        read = AsyncMock(side_effect=lambda *args, **kwargs: nothing())
+        sandbox = SimpleNamespace(files=SimpleNamespace(read=read))
+        runtime = E2BRuntime(
+            e2b_client(), "sbx-1", sandbox=sandbox, window_s=3600, max_timeout_s=3600
+        )
+
+        assert [c async for c in runtime.download_file_stream("/w/empty")] == []
+        assert await runtime.download_file("/w/empty") == b""
+        assert sandbox.files.read.await_args.kwargs["format"] == "stream"
+
+
 class TestExec:
     @pytest.mark.asyncio
     async def test_nonzero_exit_is_a_result_with_stderr_folded_in(self):
-        sandbox = MagicMock()
-        sandbox.commands.run = AsyncMock(
-            side_effect=CommandExitException(
-                stderr="", stdout="boom\n", exit_code=3, error=None
-            )
-        )
+        async def script(_):
+            yield data_event("stderr", b"profile noise\n")
+            yield data_event("stdout", b"boom\n")
+            yield end_event(3, "exit status 3")
+
+        sandbox = command_sandbox(script)
         runtime = E2BRuntime(
-            _client(), "sbx-1", sandbox=sandbox, window_s=3600, max_timeout_s=3600
+            e2b_client(), "sbx-1", sandbox=sandbox, window_s=3600, max_timeout_s=3600
         )
 
         result = await runtime.exec("false", timeout=30)
 
-        assert (result.stdout, result.stderr, result.exit_code) == ("boom\n", "", 3)
-        command = sandbox.commands.run.await_args.args[0]
-        assert command.startswith("exec 2>&1\n")
-        assert sandbox.commands.run.await_args.kwargs["user"] == "root"
+        assert (result.stdout, result.stderr, result.exit_code) == (
+            "profile noise\nboom\n",
+            "",
+            3,
+        )
+        assert sandbox.commands.run_args[0].startswith("exec 2>&1\n")
+        assert sandbox.commands.run_kwargs["user"] == "root"
+        assert sandbox.commands.run_kwargs["timeout"] == 30
+
+    @pytest.mark.asyncio
+    async def test_a_timeout_raises_as_the_sdk_does(self):
+        async def script(_):
+            yield data_event("stdout", b"partial")
+            raise TimeoutException("context deadline exceeded")
+
+        with pytest.raises(TimeoutException):
+            await _e2b_stream.run_capped(command_sandbox(script), "cmd", timeout=1, cap=64)
 
 
 class TestExitStatus:
@@ -315,14 +321,10 @@ class TestExitStatus:
 
     @pytest.mark.asyncio
     async def test_a_command_killed_by_a_signal_returns_the_shell_status(self):
-        sandbox = MagicMock()
-        sandbox.commands.run = AsyncMock(
-            side_effect=CommandExitException(
-                stderr="", stdout="", exit_code=-1, error="signal: killed"
-            )
-        )
+        async def script(_):
+            yield end_event(-1, "signal: killed")
 
-        result = await E2BRuntime._run(sandbox, "sleep 60", timeout=30)
+        result = await _e2b_stream.run_capped(command_sandbox(script), "sleep 60", timeout=30)
 
         assert result.exit_code == 137
 
@@ -335,7 +337,7 @@ class TestLifetimeAndTiers:
 
     @pytest.mark.asyncio
     async def test_create_pauses_on_timeout_and_never_auto_resumes(self):
-        client = _client()
+        client = e2b_client()
         client.AsyncSandbox.create.return_value = SimpleNamespace(sandbox_id="sbx-new")
         await _provider(client).create(tier="standard")
 
@@ -452,7 +454,7 @@ class TestTemplateReadiness:
 
     @pytest.mark.asyncio
     async def test_a_template_still_building_fails_transient_without_a_second_build(self):
-        client = _client(template="building")
+        client = e2b_client(template="building")
 
         with pytest.raises(SandboxTransientError, match="still building"):
             await self._create(client)
@@ -461,7 +463,7 @@ class TestTemplateReadiness:
 
     @pytest.mark.asyncio
     async def test_a_missing_template_with_auto_build_off_refuses(self):
-        client = _client()
+        client = e2b_client()
 
         with pytest.raises(RuntimeError, match="not built"):
             await self._create(client, template_id=None, template_auto_create=False)
@@ -469,7 +471,7 @@ class TestTemplateReadiness:
 
     @pytest.mark.asyncio
     async def test_a_failed_build_is_built_again(self):
-        client = _client(template="error")
+        client = e2b_client(template="error")
         await self._create(client)
 
         client.AsyncTemplate.build.assert_awaited_once()
@@ -479,7 +481,7 @@ class TestTemplateReadiness:
 
     @pytest.mark.asyncio
     async def test_a_ready_template_is_used_without_a_status_check(self):
-        client = _client(template="ready")
+        client = e2b_client(template="ready")
         await self._create(client)
 
         client.AsyncTemplate.build.assert_not_awaited()
@@ -492,7 +494,7 @@ class TestTemplateReadiness:
     @pytest.mark.asyncio
     async def test_a_failed_lookup_is_left_to_the_create_retry(self):
         # Returning the unchecked name would only meet the same 404 again.
-        client = _client(template="building")
+        client = e2b_client(template="building")
         client.AsyncTemplate.get_tags.side_effect = SandboxException(
             "503: unavailable", status_code=503
         )
@@ -511,7 +513,7 @@ class TestTemplateReadiness:
     @pytest.mark.asyncio
     async def test_a_refused_build_waits_only_on_one_under_way(self, after, raised):
         # Both checks found no template, and E2B took the other process's build.
-        client = _client(template="building")
+        client = e2b_client(template="building")
         client.AsyncTemplate.build.side_effect = BuildException(
             "400: build is not in waiting state"
         )
@@ -556,7 +558,7 @@ class TestTemplateReadiness:
     async def test_a_create_takes_the_newest_template_of_its_base(self, building):
         """No ready template for the exact pair: the newest ready one with the
         same base serves, and nothing is built or waited on."""
-        client = _client()
+        client = e2b_client()
         provider, wanted = self._fallback_provider(
             client, ready_others=["1-aaaaaaa2", "1-aaaaaaa1"], building=building
         )
@@ -574,7 +576,7 @@ class TestTemplateReadiness:
 
     @pytest.mark.asyncio
     async def test_a_new_base_with_nothing_to_fall_back_on_builds(self):
-        client = _client()
+        client = e2b_client()
         provider, wanted = self._fallback_provider(client, ready_others=[])
         client.AsyncSandbox.create.side_effect = [
             SandboxException("404: template not found", status_code=404),
@@ -590,7 +592,7 @@ class TestTemplateReadiness:
 
     @pytest.mark.asyncio
     async def test_a_create_error_other_than_404_is_not_a_template_check(self):
-        client = _client(template="ready")
+        client = e2b_client(template="ready")
         client.AsyncSandbox.create.side_effect = SandboxException(
             "502: bad gateway", status_code=502
         )
@@ -603,7 +605,7 @@ class TestTemplateReadiness:
     @pytest.mark.asyncio
     async def test_build_status_is_read_by_template_id(self):
         """By name, the status endpoint resolves only while the build runs."""
-        client = _client(template="building")
+        client = e2b_client(template="building")
         with pytest.raises(SandboxTransientError):
             await self._create(client, template_id="tpl-1")
 
@@ -636,7 +638,7 @@ class TestPlatformSecrets:
 
     @pytest.mark.asyncio
     async def test_create_binds_the_secret_by_rule_and_keeps_its_value_out_of_env(self):
-        client = _client()
+        client = e2b_client()
         client.AsyncSandbox.create.return_value = SimpleNamespace(sandbox_id="sbx-new")
         await _provider(client, platform_secrets=(_FMP,)).create(
             env_vars={"OTHER": "x"},
@@ -652,7 +654,7 @@ class TestPlatformSecrets:
     @pytest.mark.asyncio
     async def test_every_sandbox_trusts_the_egress_proxy_ca(self):
         """Without it, certifi and Node refuse a host the moment it has a rule."""
-        client = _client()
+        client = e2b_client()
         client.AsyncSandbox.create.return_value = SimpleNamespace(sandbox_id="sbx-new")
         await _provider(client).create(tier="standard")
 
@@ -664,7 +666,7 @@ class TestPlatformSecrets:
 
     @pytest.mark.asyncio
     async def test_a_remount_replaces_the_rules_and_never_touches_env(self):
-        client = _client()
+        client = e2b_client()
         client.AsyncSandbox.update_network = AsyncMock()
         runtime = E2BRuntime(
             client,
@@ -733,7 +735,7 @@ class TestPrivatePorts:
 
     @pytest.mark.asyncio
     async def test_a_private_deployment_creates_without_public_traffic(self):
-        client = _client()
+        client = e2b_client()
         client.AsyncSandbox.create.return_value = SimpleNamespace(sandbox_id="sbx-new")
         await _provider(client, public_traffic=False).create(tier="standard")
 
@@ -742,7 +744,7 @@ class TestPrivatePorts:
 
     @pytest.mark.asyncio
     async def test_privacy_rides_beside_the_secret_rules(self):
-        client = _client()
+        client = e2b_client()
         client.AsyncSandbox.create.return_value = SimpleNamespace(sandbox_id="sbx-new")
         await _provider(client, public_traffic=False, platform_secrets=(_FMP,)).create(
             platform_secret_bindings={"FMP_API_KEY": "prod-fmp"}, tier="standard"
@@ -754,7 +756,7 @@ class TestPrivatePorts:
     @pytest.mark.asyncio
     async def test_a_private_port_carries_its_token_and_is_not_browser_ready(self):
         runtime = E2BRuntime(
-            _client(),
+            e2b_client(),
             "sbx-1",
             sandbox=self._handle("tok-1"),
             window_s=3600,
@@ -773,7 +775,7 @@ class TestPrivatePorts:
     @pytest.mark.asyncio
     async def test_a_public_port_on_a_public_deployment_goes_to_the_browser(self):
         runtime = E2BRuntime(
-            _client(), "sbx-1", sandbox=self._handle(None), window_s=3600, max_timeout_s=3600
+            e2b_client(), "sbx-1", sandbox=self._handle(None), window_s=3600, max_timeout_s=3600
         )
 
         info = await runtime.get_preview_url(8080)
@@ -783,7 +785,7 @@ class TestPrivatePorts:
 
     @pytest.mark.asyncio
     async def test_a_public_sandbox_on_a_private_deployment_is_still_proxied(self):
-        client = _client()
+        client = e2b_client()
         client.AsyncSandbox.connect.return_value = self._handle(None)
         runtime = await _provider(client, public_traffic=False).get("sbx-1")
 
@@ -869,7 +871,7 @@ class TestMetricsSince:
 
     @staticmethod
     def _provider_with(samples) -> tuple[E2BProvider, SimpleNamespace]:
-        client = _client()
+        client = e2b_client()
         client.AsyncSandbox.get_metrics = AsyncMock(return_value=samples)
         return _provider(client), client
 
@@ -1033,9 +1035,9 @@ class TestAllocation:
 
     @pytest.mark.asyncio
     async def test_a_paused_sandbox_reads_as_stopped_with_its_template_size(self):
-        info = _info(state="paused")
+        info = e2b_info(state="paused")
         info.cpu_count, info.memory_mb = 2, 4096
-        client = _client(info)
+        client = e2b_client(info)
         client.AsyncSandbox.get_metrics = AsyncMock(
             return_value=[SimpleNamespace(disk_total=20 * 2**30)]
         )
@@ -1051,7 +1053,7 @@ class TestAllocation:
 
     @pytest.mark.asyncio
     async def test_a_disk_size_it_cannot_read_leaves_the_size_unreported(self):
-        client = _client()
+        client = e2b_client()
         client.AsyncSandbox.get_metrics = AsyncMock(side_effect=RuntimeError("down"))
 
         found = await _provider(client).allocation("sbx-1")

@@ -16,6 +16,7 @@ import pytest
 from fastapi import HTTPException
 
 from harness.core.sandbox.glob_runtime import expand_braces
+from harness.core.sandbox.search_found import GlobListing
 from src.server.app.share_files import resolve_shared_file
 from src.server.app.workspace_files._shared import previous_roots_of
 from src.server.app.workspace_files.crud import resolve_workspace_file
@@ -372,9 +373,9 @@ class TestWorkspaceRoute:
         mock_ws.return_value = before
         sandbox = MagicMock()
         sandbox.is_ready.return_value = True
-        sandbox.aglob_files = AsyncMock(return_value=[
+        sandbox.aglob_files = AsyncMock(return_value=GlobListing([
             f"{RENAMED_WORK_DIR}/report.md", f"{RENAMED_WORK_DIR}/New Name/report.md",
-        ])
+        ]))
         with (
             patch(f"{CRUD}.acquire_sandbox_to_change", _held(sandbox, after)),
             patch(f"{CRUD}.owner_work_dir", side_effect=lambda ws: f"{WORK_DIR}/{ws['dir_name']}"),
@@ -399,9 +400,9 @@ class TestWorkspaceRoute:
         mock_ws.return_value = _workspace("running")
         sandbox = MagicMock()
         sandbox.is_ready.return_value = True
-        sandbox.aglob_files = AsyncMock(return_value=[
+        sandbox.aglob_files = AsyncMock(return_value=GlobListing([
             "/home/workspace/a/model.py", "/home/workspace/b/model.py", "/home/workspace/.git/x/model.py",
-        ])
+        ]))
         with (
             patch(f"{CRUD}.acquire_sandbox_to_change", _held(sandbox, _workspace("running"))),
             patch(f"{CRUD}.contained_sandbox_path", new_callable=AsyncMock, return_value=WORK_DIR),
@@ -412,6 +413,23 @@ class TestWorkspaceRoute:
         assert (result["path"], result["match"], result["source"]) == ("b/model.py", "recent_write", "sandbox")
         assert result["matches"] == ["a/model.py", "b/model.py"]
 
+    @pytest.mark.parametrize("cut", [True, False])
+    async def test_a_name_search_the_sandbox_cut_is_marked_truncated(self, mock_ws, _wd, cut):
+        """A cut name search says so beside its source; a whole one does not."""
+        mock_ws.return_value = _workspace("running")
+        sandbox = MagicMock()
+        sandbox.is_ready.return_value = True
+        sandbox.aglob_files = AsyncMock(
+            return_value=GlobListing(["/home/workspace/a/model.py"], cut)
+        )
+        with (
+            patch(f"{CRUD}.acquire_sandbox_to_change", _held(sandbox, _workspace("running"))),
+            patch(f"{CRUD}.contained_sandbox_path", new_callable=AsyncMock, return_value=WORK_DIR),
+        ):
+            result = await resolve_workspace_file("ws-1", "user-1", _body("model.py"))
+        assert result["source"] == "sandbox"
+        assert result.get("truncated") is (True if cut else None)
+
     async def test_a_namesake_in_a_siblings_folder_is_not_a_match(self, mock_ws, _wd):
         """The search root is this workspace's folder; several share the computer.
 
@@ -421,10 +439,10 @@ class TestWorkspaceRoute:
         mock_ws.return_value = _workspace("running")
         sandbox = MagicMock()
         sandbox.is_ready.return_value = True
-        sandbox.aglob_files = AsyncMock(return_value=[
+        sandbox.aglob_files = AsyncMock(return_value=GlobListing([
             "/home/workspace/acme-ab12/results/model.py",
             "/home/workspace/other-zz99/results/model.py",
-        ])
+        ]))
         with (
             patch(f"{CRUD}.acquire_sandbox_to_change", _held(sandbox, _workspace("running"))),
             patch(f"{CRUD}.owner_work_dir", return_value="/home/workspace/acme-ab12"),
@@ -479,7 +497,7 @@ async def test_a_shared_thread_resolves_against_the_listing_it_browses():
     listing = ["results/report.md", "archive/report.md"]
     with (
         patch(f"{SHARE}.resolve_shared_files", new_callable=AsyncMock, return_value=_share_target()) as resolve,
-        patch(f"{SHARE}._visible_listing", new_callable=AsyncMock, return_value=(listing, "database")) as list_files,
+        patch(f"{SHARE}._visible_listing", new_callable=AsyncMock, return_value=(listing, {"source": "database"})) as list_files,
     ):
         result = await resolve_shared_file("tok", _body("report.md", writes=["archive/report.md"]))
     resolve.assert_awaited_once_with("tok", require_files=True)
@@ -503,7 +521,7 @@ async def test_a_shared_thread_resolves_a_link_from_before_a_move():
     )
     with (
         patch(f"{SHARE}.resolve_shared_files", new_callable=AsyncMock, return_value=target),
-        patch(f"{SHARE}._visible_listing", new_callable=AsyncMock, return_value=(["results/report.md"], "database")),
+        patch(f"{SHARE}._visible_listing", new_callable=AsyncMock, return_value=(["results/report.md"], {"source": "database"})),
     ):
         result = await resolve_shared_file("tok", _body("/srv/old/Old Name/results/report.md"))
     assert result["status"] == "resolved"
@@ -513,7 +531,7 @@ async def test_a_shared_thread_resolves_a_link_from_before_a_move():
     listing = ["results/report.md", "archive/report.md"]
     with (
         patch(f"{SHARE}.resolve_shared_files", new_callable=AsyncMock, return_value=target),
-        patch(f"{SHARE}._visible_listing", new_callable=AsyncMock, return_value=(listing, "database")),
+        patch(f"{SHARE}._visible_listing", new_callable=AsyncMock, return_value=(listing, {"source": "database"})),
     ):
         result = await resolve_shared_file(
             "tok", _body("report.md", writes=["/srv/old/Old Name/archive/report.md"])

@@ -77,6 +77,9 @@ class _FakeRuntime:
             raise FileNotFoundError(path)
         return self.files[resolved]
 
+    async def download_file_stream(self, path: str):
+        yield await self.download_file(path)
+
     async def upload_file(self, content: bytes, path: str) -> None:
         self.in_flight += 1
         self.max_in_flight = max(self.max_in_flight, self.in_flight)

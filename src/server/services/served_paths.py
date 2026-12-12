@@ -20,6 +20,7 @@ from harness.core.paths import (
     TRANSIENT_ROOT_PREFIX,
     SandboxLayout,
     is_agent_notes_path,
+    name_fold,
 )
 from src.server.utils.pg_sanitize import like_escape
 
@@ -42,6 +43,29 @@ PAGE_LIBRARY_DIR_NAMES: frozenset[str] = frozenset(
 _UNLOADABLE_DIR_SEGMENTS = tuple(
     f"/{d}/" for d in sorted(ALWAYS_HIDDEN_DIR_NAMES - PAGE_LIBRARY_DIR_NAMES)
 )
+
+# What the gates on a file leaving the workspace (a page's loads, a share, a
+# publish) compare a path with, through ``name_fold``: a disk that ignores
+# letter case and Unicode normalization (a Mac's, by default) opens
+# ``.AGENTS/`` or ``.Git/config`` as the files these name. The listing rules
+# above keep their spelling, since they only keep the panel tidy.
+_FOLDED_SYSTEM_DIR_PREFIXES = tuple(f"/{name_fold(p)}" for p in SYSTEM_DIR_PREFIXES)
+_FOLDED_HIDDEN_DIRS = tuple(f"/{name_fold(d)}" for d in sorted(HIDDEN_DIR_NAMES))
+_FOLDED_HIDDEN_DIR_PREFIXES = tuple(f"{d}/" for d in _FOLDED_HIDDEN_DIRS)
+_FOLDED_BASENAMES = tuple(name_fold(b) for b in _ALWAYS_HIDDEN_BASENAMES)
+_FOLDED_SUFFIXES = tuple(name_fold(s) for s in _ALWAYS_HIDDEN_SUFFIXES)
+_FOLDED_SEGMENTS = tuple(
+    name_fold(s) for s in (*_ALWAYS_HIDDEN_SEGMENTS, *_UNLOADABLE_DIR_SEGMENTS)
+)
+
+
+def _folded(client_path: str) -> str:
+    """``client_path`` with one leading ``/``, as the gates compare it."""
+    return f"/{name_fold(client_path).lstrip('/')}"
+
+
+def _is_notes(client_path: str) -> bool:
+    return is_agent_notes_path(name_fold(client_path))
 
 
 def is_hidden_path(client_path: str) -> bool:
@@ -124,10 +148,12 @@ def is_agent_machinery_path(client_path: str) -> bool:
     folder, and a page that runs a stranger's script has the reach of whatever
     this lets through.
     """
+    folded = _folded(client_path)
     return (
-        _is_transient_path(f"/{client_path.lstrip('/')}")
-        or is_hidden_path(client_path)
-        or client_path.startswith(SYSTEM_DIR_PREFIXES)
+        _is_transient_path(folded)
+        or folded in _FOLDED_HIDDEN_DIRS
+        or folded.startswith(_FOLDED_HIDDEN_DIR_PREFIXES)
+        or folded.startswith(_FOLDED_SYSTEM_DIR_PREFIXES)
     )
 
 
@@ -138,12 +164,11 @@ def page_may_load(client_path: str) -> bool:
     loads its scripts and styles from."""
     if is_agent_machinery_path(client_path):
         return False
-    normalized = f"/{client_path.lstrip('/')}"
+    folded = _folded(client_path)
     return not (
-        normalized.endswith(_ALWAYS_HIDDEN_BASENAMES)
-        or normalized.endswith(_ALWAYS_HIDDEN_SUFFIXES)
-        or any(seg in normalized for seg in _ALWAYS_HIDDEN_SEGMENTS)
-        or any(seg in normalized for seg in _UNLOADABLE_DIR_SEGMENTS)
+        folded.endswith(_FOLDED_BASENAMES)
+        or folded.endswith(_FOLDED_SUFFIXES)
+        or any(seg in folded for seg in _FOLDED_SEGMENTS)
     )
 
 
@@ -205,8 +230,8 @@ def shared_path_visible(scope: ShareScope, client_path: str) -> bool:
     return (
         scope.contains(client_path)
         and not is_always_hidden_path(client_path)
-        and not is_agent_machinery_path(client_path)
-        and not is_agent_notes_path(client_path)
+        and page_may_load(client_path)
+        and not _is_notes(client_path)
     )
 
 
@@ -221,5 +246,5 @@ def may_be_artifact(path: str) -> bool:
     return (
         len(path) <= _MAX_ARTIFACT_PATH
         and page_may_load(path)
-        and not is_agent_notes_path(path)
+        and not _is_notes(path)
     )

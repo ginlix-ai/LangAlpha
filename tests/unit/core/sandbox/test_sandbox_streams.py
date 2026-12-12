@@ -27,6 +27,7 @@ from harness.core.sandbox.providers.daytona_runtime import DaytonaRuntime
 from harness.core.sandbox.providers.docker import DockerRuntime
 from harness.core.sandbox.providers.e2b_runtime import E2BRuntime
 from harness.core.sandbox.runtime import ExecResult, StreamProcess
+from tests.unit.core.sandbox.fake_daytona_toolbox import route_through_toolbox
 
 MARK = f"{PID_MARK} 4242\n"
 
@@ -219,6 +220,7 @@ def _daytona(logs, *, ends_after=None):
     process.get_session_command = get_command
     process.send_session_command_input = AsyncMock()
     process.exec = AsyncMock(return_value=SimpleNamespace(result="", exit_code=0))
+    route_through_toolbox(process)
     raw = SimpleNamespace(
         id="sb", process=process, auto_stop_interval=60, refresh_activity=AsyncMock()
     )

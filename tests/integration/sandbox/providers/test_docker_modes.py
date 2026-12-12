@@ -119,7 +119,8 @@ class TestBindMountMode:
             host_work_dir=host_dir,
         ))
         rt = await provider.create(env_vars={"TEST_VAR": "bind_test"})
-        yield rt, host_dir
+        # Each container is bound to a folder of its own under host_work_dir.
+        yield rt, os.path.join(host_dir, rt.id)
         try:
             await rt.delete()
         except Exception:

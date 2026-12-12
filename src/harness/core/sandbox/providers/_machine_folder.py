@@ -40,7 +40,6 @@ from harness.core.sandbox.providers._script_run import ScriptResult
 from harness.core.sandbox.providers._ssh_root import refuse_root, root_dir_script
 from harness.core.sandbox.providers._ssh_shell import (
     BOOT_KEY_SH,
-    OUTPUT_CAP,
     FramedResult,
     check_env,
     computer_dir,
@@ -55,6 +54,7 @@ from harness.core.sandbox.providers._ssh_shell import (
 )
 from harness.core.sandbox.runtime import (
     DOWNLOAD_MAX_BYTES,
+    OUTPUT_CAP,
     ExecResult,
     PreviewInfo,
     RuntimeState,
@@ -93,7 +93,6 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
 
     # Changes when every process on the machine was ended (see BOOT_KEY_SH).
     session_boot_key_sh = f'$({BOOT_KEY_SH}echo "$__la_k")'
-    exec_output_cap = OUTPUT_CAP
     says_config_home = True
     # What logs and errors call a computer of this kind, and its provider kind.
     noun: ClassVar[str]

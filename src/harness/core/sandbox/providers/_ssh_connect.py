@@ -22,12 +22,26 @@ from typing import Any
 import asyncssh
 import structlog
 
+from harness.core.sandbox.browser_runtime.protocol import METADATA_HOSTS
+from harness.core.sandbox.providers._ssh_algorithms import (
+    CLIENT_ALGORITHMS,
+    HOST_KEY_ALGS,
+    negotiated,
+)
 from harness.core.sandbox.log_context import context_without_computer
+from harness.core.sandbox.providers._ssh_connect_errors import (
+    Handshake,
+    connect_error,
+    reason,
+    server_version,
+)
 from harness.core.sandbox.providers.ssh_errors import (
     SSHConnectError,
     SSHMachineBusy,
 )
 from src.config.product import get_product
+from src.utils.egress_guard import is_public_address as _egress_public
+from src.utils.egress_guard import never_listed
 
 logger = structlog.get_logger(__name__)
 
@@ -53,6 +67,25 @@ _NO_LOCAL_TRUST: dict[str, Any] = {
     "gss_auth": False,
     "host_based_auth": False,
 }
+
+def _log_negotiated(conn: asyncssh.SSHClientConnection, via: str) -> None:
+    """One line per connection on how it is protected, a warning when its key
+    exchange is not post-quantum: what was recorded under it can be decrypted
+    later by whoever kept the traffic. The server's version names the machines
+    whose SSH server needs an update (OpenSSH 9.9 or later)."""
+    found = negotiated(conn, peer="server")
+    fields = {
+        "via": via,
+        "kex": found.kex or "unknown",
+        "cipher": found.cipher,
+        "server_version": found.peer_version,
+    }
+    if found.post_quantum:
+        logger.info("SSH connection made", **fields)
+    else:
+        logger.warning(
+            "SSH connection made without a post-quantum key exchange", **fields
+        )
 
 
 @dataclass(frozen=True)
@@ -113,19 +146,65 @@ _CARRY_IPV4 = tuple(
 )
 
 
+_IP = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def _metadata_addresses() -> frozenset[_IP]:
+    found = set()
+    for host in METADATA_HOSTS:
+        try:
+            found.add(ipaddress.ip_address(host))
+        except ValueError:
+            continue  # a name, which resolves to link-local
+    return frozenset(found)
+
+
+# The cloud metadata services written as addresses. Those on link-local are
+# refused with the rest of it; the others (AWS's IPv6 one, Alibaba's) are not
+# link-local, and are refused by address.
+_METADATA_ADDRESSES = _metadata_addresses()
+
+
+def _carried(ip: _IP) -> _IP:
+    """The address a connection to *ip* reaches: an IPv6 form that carries an
+    IPv4 address reaches that address."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return ip.ipv4_mapped
+        if any(ip in prefix for prefix in _CARRY_IPV4):
+            return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return ip
+
+
 def is_public_address(address: str) -> bool:
     """Whether *address* is one the server may dial without allowing private ones.
 
     An IPv6 form that carries an IPv4 address is judged by that address, and
-    multicast never passes, though Python counts some of it as global.
+    multicast never passes, though Python counts some of it as global. Nor do
+    the ranges the egress guard holds non-global (site-local, SRv6 SIDs).
     """
-    ip: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(address)
-    if isinstance(ip, ipaddress.IPv6Address):
-        if ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        elif any(ip in prefix for prefix in _CARRY_IPV4):
-            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
-    return ip.is_global and not ip.is_multicast
+    ip = _carried(ipaddress.ip_address(address))
+    return ip.is_global and not ip.is_multicast and _egress_public(ip)
+
+
+def is_never_dialed(address: str) -> bool:
+    """Whether *address* is one the server never dials, private ones allowed or not.
+
+    Link-local is where a cloud's metadata service answers, with the
+    credentials of the host the server runs on, so it is refused at any
+    port, as are the metadata services' other addresses, any IPv6 form that
+    carries one of them, and addresses no machine is at (unspecified, which
+    reaches the server itself, and multicast).
+    """
+    raw = ipaddress.ip_address(address)
+    ip = _carried(raw)
+    return (
+        never_listed(raw)
+        or never_listed(ip)
+        or ip in _METADATA_ADDRESSES
+        or ip.is_unspecified
+        or ip.is_multicast
+    )
 
 
 async def dial_addresses(
@@ -137,16 +216,15 @@ async def dial_addresses(
     or link-local address would reach the server's neighbours rather than a
     machine the user brought. A name is resolved here, on every connect, and
     only the addresses that passed are dialed, so a name pointed somewhere
-    else later is caught at the next connect. ``allow_private`` skips the
-    check and returns *host* for the connect to resolve itself.
+    else later is caught at the next connect. ``allow_private`` passes private
+    and loopback addresses too, but never one :func:`is_never_dialed` refuses.
 
     Raises:
         SSHConnectError: ``unreachable`` when the name does not resolve,
             ``timeout`` when resolving takes longer than *timeout*, and
-            ``private_address`` when any address it resolves to is not public.
+            ``private_address`` when any address it resolves to is not public,
+            or with ``allow_private``, is one never dialed.
     """
-    if allow_private:
-        return [host]
     name = host.strip().strip("[]").rstrip(".")
     try:
         addresses = [str(ipaddress.ip_address(name))]
@@ -171,8 +249,16 @@ async def dial_addresses(
             raise SSHConnectError("unreachable", f"{host} could not be found.")
     # Every address must pass: a name that maps to one public and one private
     # address is an attack shape, not a configuration.
+    what = "is" if addresses == [name] else "points to"
+    if allow_private:
+        if any(is_never_dialed(a) for a in addresses):
+            raise SSHConnectError(
+                "private_address",
+                f"{host} {what} a link-local or cloud metadata address, which "
+                "this server never connects to.",
+            )
+        return addresses
     if not all(is_public_address(a) for a in addresses):
-        what = "is" if addresses == [name] else "points to"
         raise SSHConnectError(
             "private_address",
             f"{host} {what} a private or local address. This server connects "
@@ -295,13 +381,16 @@ class _Gateway:
             )
         access = await loader()
         try:
-            return await asyncssh.connect(
+            host_key = asyncssh.import_public_key(access.host_key)
+            conn = await asyncssh.connect(
                 access.host,
                 access.port,
                 username=GATEWAY_DIALER,
-                known_hosts=([asyncssh.import_public_key(access.host_key)], [], []),
+                known_hosts=([host_key], [], []),
+                server_host_key_algs=_pinned_host_key_algs([host_key]),
                 client_keys=[asyncssh.import_private_key(access.dialer_key)],
                 **_NO_LOCAL_TRUST,
+                **CLIENT_ALGORITHMS,
                 connect_timeout=_GATEWAY_CONNECT_TIMEOUT_S,
                 keepalive_interval=15,
                 keepalive_count_max=2,
@@ -315,10 +404,12 @@ class _Gateway:
                 error=(
                     f"no answer within {_GATEWAY_CONNECT_TIMEOUT_S}s"
                     if isinstance(e, TimeoutError)
-                    else _reason(e)
+                    else reason(e)
                 ),
             )
             raise SSHConnectError("gateway_unreachable", _GATEWAY_DOWN) from e
+        _log_negotiated(conn, "gateway")
+        return conn
 
 
 _gateways: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _Gateway] = (
@@ -389,9 +480,14 @@ async def _through_gateway(
     gateway = _gateway()
     for attempt in range(2):
         conn = await gateway.connection()
+        handshake = Handshake()
         try:
-            return await asyncssh.connect(
-                target.tunnel or "", target.port, tunnel=conn, **options
+            machine = await asyncssh.connect(
+                target.tunnel or "",
+                target.port,
+                tunnel=conn,
+                client_factory=lambda: handshake,
+                **options,
             )
         except (OSError, asyncssh.Error, TimeoutError) as e:
             # A connection that is closing refuses new channels a loop turn
@@ -412,23 +508,15 @@ async def _through_gateway(
                 # or in a handshake the machine did answer. Neither says the
                 # machine is away.
                 raise SSHConnectError("gateway_unreachable", _GATEWAY_DOWN) from e
-            raise _connect_error(target, e) from e
+            raise connect_error(
+                target, e, handshake, options["client_keys"][0]
+            ) from e
+        _log_negotiated(machine, "tunnel")
+        return machine
     raise AssertionError("unreachable")  # pragma: no cover
 
 
 # -- Connecting -----------------------------------------------------------------
-
-# On first contact, the key a machine is asked for is the one that gets pinned.
-# OpenSSH's own order, rather than asyncssh's, which leads with RSA.
-_FIRST_CONTACT_HOST_KEY_ALGS = (
-    "ssh-ed25519",
-    "ecdsa-sha2-nistp256",
-    "ecdsa-sha2-nistp384",
-    "ecdsa-sha2-nistp521",
-    "rsa-sha2-512",
-    "rsa-sha2-256",
-    "ssh-rsa",
-)
 
 
 def _pinned_host_key_algs(keys: list[asyncssh.SSHKey]) -> list[str]:
@@ -436,49 +524,23 @@ def _pinned_host_key_algs(keys: list[asyncssh.SSHKey]) -> list[str]:
 
     asyncssh would take them in the order the keys are listed, so a machine
     pinned by all its keys would be held to whichever its pairing read first.
+    Only those first contact accepts: a pinned RSA key is asked for its SHA-2
+    signatures, never ``ssh-rsa``.
+
+    Raises:
+        SSHConnectError: ``unsupported`` when no pinned key can sign with one
+            of them, as a DSA key cannot.
     """
-    offered = [alg.decode() for key in keys for alg in key.sig_algorithms]
-    preferred = [alg for alg in _FIRST_CONTACT_HOST_KEY_ALGS if alg in offered]
-    return preferred + [alg for alg in dict.fromkeys(offered) if alg not in preferred]
-
-
-def _reason(exc: BaseException) -> str:
-    """Why a connect failed, in words, not an errno dump."""
-    if isinstance(exc, socket.gaierror):
-        return "its name did not resolve"
-    if isinstance(exc, ConnectionRefusedError):
-        return "the connection was refused"
-    if isinstance(exc, (ConnectionResetError, asyncssh.ConnectionLost)):
-        return "the connection closed before login finished"
-    if isinstance(exc, OSError) and exc.errno in (
-        errno.EHOSTUNREACH,
-        errno.ENETUNREACH,
-    ):
-        return "there is no route to it"
-    return str(exc).strip() or type(exc).__name__
-
-
-def _connect_error(target: SSHTarget, exc: BaseException) -> SSHConnectError:
-    where = f"{target.host} on port {target.port}"
-    if isinstance(exc, asyncssh.PermissionDenied):
-        return SSHConnectError(
-            "auth_failed",
-            f"{target.label} did not accept our key. Add the public key to "
-            f"~/.ssh/authorized_keys for {target.username} on that machine.",
+    offered = {alg.decode() for key in keys for alg in key.sig_algorithms}
+    preferred = [alg for alg in HOST_KEY_ALGS if alg in offered]
+    if not preferred:
+        raise SSHConnectError(
+            "unsupported",
+            "The machine's pinned host key is of a kind too weak to trust "
+            f"({', '.join(sorted({key.get_algorithm() for key in keys}))}). Give "
+            "its SSH server an Ed25519 key, then reconnect the computer to it.",
         )
-    if isinstance(exc, asyncssh.HostKeyNotVerifiable):
-        return SSHConnectError(
-            "host_key_mismatch",
-            f"{target.host} presented a different host key from the one pinned "
-            "when this computer was added. If the machine was reinstalled, "
-            "reconnect the computer to it.",
-        )
-    if isinstance(exc, TimeoutError):
-        return SSHConnectError(
-            "timeout",
-            f"{where} did not answer within {int(target.connect_timeout)} seconds.",
-        )
-    return SSHConnectError("unreachable", f"Could not reach {where}: {_reason(exc)}.")
+    return preferred
 
 
 def _retryable_connect(exc: BaseException) -> bool:
@@ -533,6 +595,7 @@ async def connect(target: SSHTarget, private_key: str) -> asyncssh.SSHClientConn
         raise ValueError(f"Invalid SSH key: {e}") from None
     options: dict[str, Any] = {
         **_NO_LOCAL_TRUST,
+        **CLIENT_ALGORITHMS,
         "username": target.username,
         "known_hosts": known_hosts,
         "client_keys": [client_key],
@@ -540,7 +603,7 @@ async def connect(target: SSHTarget, private_key: str) -> asyncssh.SSHClientConn
         "server_host_key_algs": (
             _pinned_host_key_algs(known_hosts[0])
             if known_hosts
-            else list(_FIRST_CONTACT_HOST_KEY_ALGS)
+            else list(HOST_KEY_ALGS)
         ),
         "keepalive_interval": target.keepalive_interval,
         # asyncssh drops the connection on the tick after count_max unanswered
@@ -561,16 +624,29 @@ async def connect(target: SSHTarget, private_key: str) -> asyncssh.SSHClientConn
     delays = iter(_CONNECT_RETRY_DELAYS_S)
     index = 0
     while True:
+        handshake = Handshake()
         try:
-            return await asyncssh.connect(addresses[index], target.port, **options)
+            conn = await asyncssh.connect(
+                addresses[index],
+                target.port,
+                client_factory=lambda: handshake,
+                **options,
+            )
         except (OSError, asyncssh.Error, TimeoutError) as e:
             if index + 1 < len(addresses) and _try_next_address(e):
                 index += 1
                 continue
-            delay = next(delays, None) if _retryable_connect(e) else None
+            failure = connect_error(target, e, handshake, client_key)
+            # A reset that was the server refusing every host key type we
+            # asked for would only be refused again.
+            retry = _retryable_connect(e) and failure.code == "unreachable"
+            delay = next(delays, None) if retry else None
             if delay is None:
-                raise _connect_error(target, e) from e
+                raise failure from e
             await asyncio.sleep(delay)
+        else:
+            _log_negotiated(conn, "direct")
+            return conn
 
 
 # How LangAlpha's helper identifies itself in the SSH handshake. A machine it
@@ -581,7 +657,7 @@ HELPER_ID_PREFIX = "SSH-2.0-LangAlphaHelper_"
 
 def answered_by_helper(conn: asyncssh.SSHClientConnection) -> bool:
     """Whether LangAlpha's helper, rather than an sshd, answered the handshake."""
-    return str(conn.get_extra_info("server_version") or "").startswith(HELPER_ID_PREFIX)
+    return server_version(conn).startswith(HELPER_ID_PREFIX)
 
 
 def host_key_line(conn: asyncssh.SSHClientConnection) -> tuple[str, str]:
@@ -591,3 +667,16 @@ def host_key_line(conn: asyncssh.SSHClientConnection) -> tuple[str, str]:
         raise SSHConnectError("unreachable", "The machine presented no host key.")
     line = key.export_public_key("openssh").decode().strip()
     return line, key.get_fingerprint("sha256")
+
+
+def public_key_of(private_key: str) -> str:
+    """The OpenSSH public line of ``private_key``.
+
+    Raises:
+        ValueError: ``private_key`` is not a key.
+    """
+    try:
+        key = asyncssh.import_private_key(private_key)
+    except (asyncssh.KeyImportError, ValueError) as e:
+        raise ValueError(f"Invalid SSH key: {e}") from None
+    return key.export_public_key("openssh").decode().strip()

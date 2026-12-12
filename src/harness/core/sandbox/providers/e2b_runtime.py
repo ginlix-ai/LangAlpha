@@ -18,8 +18,6 @@ from typing import Any
 import structlog
 from e2b import (
     AsyncSandbox,
-    CommandExitException,
-    CommandResult,
     FileNotFoundException,
     SandboxInfo,
 )
@@ -27,13 +25,14 @@ from e2b.sandbox.filesystem.filesystem import FileType, WriteEntry
 
 from harness.config.core import PlatformSecretDefinition
 from harness.core.paths import DEFAULT_SANDBOX_ROOT, SandboxLayout
-from harness.core.sandbox.providers._e2b_common import _USER, _exit_status
-from harness.core.sandbox.providers._e2b_stream import open_e2b_stream
+from harness.core.sandbox.providers._e2b_common import _USER
+from harness.core.sandbox.providers._e2b_stream import open_e2b_stream, run_capped
 from harness.core.sandbox.providers._exec_sessions import ExecSessionRuntime
 from harness.core.sandbox.providers.e2b_secrets import egress_rules
 from harness.core.sandbox.runtime import (
     ExecResult,
     PreviewInfo,
+    READ_OUTPUT_CAP,
     RuntimeState,
     SandboxTransientError,
     StreamProcess,
@@ -98,6 +97,7 @@ class E2BRuntime(ExecSessionRuntime):
     # A paused sandbox keeps its processes (its memory is snapshotted), and a
     # cold boot ends them all, which is exactly when the kernel's boot id changes.
     session_boot_key_sh = "$(cat /proc/sys/kernel/random/boot_id)"
+    read_output_cap = READ_OUTPUT_CAP
 
     def __init__(
         self,
@@ -316,33 +316,18 @@ class E2BRuntime(ExecSessionRuntime):
         # Commands here already run as root, so exec_as_root keeps the default.
         # The streams merge in the shell rather than by joining two buffers,
         # which keeps them in the order they were written.
+        # Read as it arrives and cut at the cap, where the command is killed.
         sandbox = await self._ready(timeout)
-        result = await self._run(
-            sandbox, f"exec 2>&1\n{command}", timeout=timeout, envs=env
-        )
-        return ExecResult(
-            stdout=result.stdout + result.stderr, stderr="", exit_code=result.exit_code
+        return await run_capped(sandbox, f"exec 2>&1\n{command}", timeout=timeout, envs=env)
+
+    async def exec_read(self, command: str, timeout: int = 60) -> ExecResult:
+        sandbox = await self._ready(timeout)
+        return await run_capped(
+            sandbox, f"exec 2>&1\n{command}", timeout=timeout, cap=READ_OUTPUT_CAP
         )
 
     async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
         return await open_e2b_stream(self, command, keep_awake=keep_awake)
-
-    @staticmethod
-    async def _run(
-        sandbox: AsyncSandbox,
-        command: str,
-        *,
-        timeout: int,
-        envs: dict[str, str] | None = None,
-    ) -> CommandResult:
-        try:
-            return await sandbox.commands.run(
-                command, envs=envs or None, user=_USER, timeout=timeout
-            )
-        except CommandExitException as exc:
-            # A nonzero exit is a result here, not an error.
-            exc.exit_code = _exit_status(exc.exit_code, exc.error)
-            return exc
 
     # -- File I/O --
 
@@ -365,16 +350,6 @@ class E2BRuntime(ExecSessionRuntime):
         await sandbox.files.write_files(
             entries, user=_USER, request_timeout=_FS_TIMEOUT_S
         )
-
-    async def download_file(self, path: str) -> bytes:
-        sandbox = await self._ready()
-        try:
-            data = await sandbox.files.read(
-                path, format="bytes", user=_USER, request_timeout=_FS_TIMEOUT_S
-            )
-        except FileNotFoundException as exc:
-            raise FileNotFoundError(path) from exc
-        return bytes(data)
 
     async def download_file_stream(self, path: str) -> AsyncIterator[bytes]:
         sandbox = await self._ready()

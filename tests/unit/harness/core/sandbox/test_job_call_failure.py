@@ -177,6 +177,7 @@ async def test_a_server_command_keeps_what_the_runtime_said_on_its_own(sandbox):
         "stdout": "partial",
         "stderr": said,
         "exit_code": -1,
+        "stdout_truncated": False,
         "bash_id": None,
         "command_hash": result["command_hash"],
         "mcp_trace": [],

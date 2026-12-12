@@ -46,7 +46,7 @@ from deepagents.backends.protocol import (
     WriteResult,
 )
 
-from harness.agent.backends.results import EditTextResult
+from harness.agent.backends.results import EditTextResult, GrepAnswer
 from harness.agent.transcript.store import BorrowedFiles
 from harness.core.paths import langalpha_config_dir
 from harness.core.path_fold import on_file_mount, resolve_agent_path
@@ -66,6 +66,7 @@ from harness.core.sandbox.jobs.runner import (
 )
 from harness.core.sandbox.livefs_mount import HistoryFiles, MountHandle, TranscriptReach
 from harness.core.sandbox.runtime import PreviewInfo
+from harness.core.sandbox.search_found import GlobListing, GrepFound
 
 logger = structlog.get_logger(__name__)
 
@@ -75,6 +76,39 @@ OperationCallback = Callable[[dict[str, Any]], None]
 # Seconds to wait for the create-only existence pre-check (`test -e`). Generous
 # because cold-start sandboxes can take a few seconds to respond on first call.
 _FILE_EXISTS_TIMEOUT_SECONDS = 10
+
+# What a search cut at the read cap tells the agent, by what it found.
+_TOO_MUCH = "the search printed more than one search brings back"
+_CUT_NOTES = {
+    "glob": "[The listing stopped after {n} files: {why}, so more files match "
+    "than these. Narrow the pattern or pass a subdirectory path.]",
+    "files_with_matches": "[The search stopped after {n} files: {why}, so more "
+    "files match than these. Narrow the pattern or the path, or add a glob or "
+    "type filter.]",
+    "count": "[Counts for the first {n} files only: {why}, so more files "
+    "match. Narrow the path, or add a glob or type filter.]",
+    "content": "[Only the first {n} lines of matches came back: {why}, so the "
+    "rest were not read. Narrow the pattern or the path, add a glob or type "
+    "filter, or count them with output_mode=\"count\".]",
+}
+
+
+def _glob_answer(listing: GlobListing) -> list[str]:
+    """A glob's paths, saying where its listing was cut."""
+    if not listing.cut:
+        return listing.paths
+    note = _CUT_NOTES["glob"].format(n=len(listing.paths), why=_TOO_MUCH)
+    return GrepAnswer(listing.paths, [note], cut=True)
+
+
+def _grep_answer(found: GrepFound, output_mode: str) -> list[Any]:
+    """A grep's entries, saying where its output was cut."""
+    if found.cut_after is None:
+        return found.entries
+    note = _CUT_NOTES.get(output_mode, _CUT_NOTES["content"])
+    return GrepAnswer(
+        found.entries, [note.format(n=found.cut_after, why=_TOO_MUCH)], cut=True
+    )
 
 
 class SandboxBackend(SandboxBackendProtocol):
@@ -473,20 +507,20 @@ class SandboxBackend(SandboxBackendProtocol):
             logger.debug("agrep failed", pattern=pattern, error=str(exc))
             return GrepResult(error=str(exc))
 
-        return GrepResult(matches=self._parse_grep_matches(raw))
+        return GrepResult(matches=self._parse_grep_matches(raw.entries))
 
     async def aglob(self, pattern: str, path: str = "/") -> GlobResult:
         """Return files matching `pattern` under `path`."""
         normalized_path = self._normalize_path(path)
         try:
-            file_paths = await self.sandbox.aglob_files(
+            listing = await self.sandbox.aglob_files(
                 pattern, normalized_path, hide_history=True
             )
         except Exception as exc:
             logger.debug("aglob failed", pattern=pattern, error=str(exc))
             return GlobResult(error=str(exc))
 
-        file_infos: list[FileInfo] = [cast(FileInfo, {"path": fp}) for fp in file_paths]
+        file_infos: list[FileInfo] = [cast(FileInfo, {"path": fp}) for fp in listing.paths]
         return GlobResult(matches=file_infos)
 
     async def adownload_files(self, paths: list[str]) -> list[FileDownloadResponse]:
@@ -548,7 +582,8 @@ class SandboxBackend(SandboxBackendProtocol):
             res = await self.sandbox.execute_bash_command(**kwargs)
             output = (res.get("stdout") or "") + (res.get("stderr") or "")
             exit_code = int(res.get("exit_code") or 0)
-            return ExecuteResponse(output=output, exit_code=exit_code, truncated=False)
+            truncated = res.get("stdout_truncated") is True
+            return ExecuteResponse(output=output, exit_code=exit_code, truncated=truncated)
         except Exception as e:
             logger.exception("Failed to execute command")
             return ExecuteResponse(output=str(e), exit_code=1, truncated=False)
@@ -678,7 +713,7 @@ class SandboxBackend(SandboxBackendProtocol):
         (pattern, path, glob) per the deepagents contract. rg runs from this
         backend's folder, which the composite matches a filter from as well.
         """
-        return await self.sandbox.agrep_content(
+        found = await self.sandbox.agrep_content(
             pattern=pattern,
             path=path,
             output_mode=output_mode,
@@ -694,10 +729,12 @@ class SandboxBackend(SandboxBackendProtocol):
             offset=offset,
             folder=self.workspace_dir,
         )
+        return _grep_answer(found, output_mode)
 
     async def aglob_paths(self, pattern: str, path: str = ".") -> list[str]:
-        """Return glob matches as a flat list of paths (no dataclass wrapper)."""
-        return await self.sandbox.aglob_files(pattern, path, hide_history=True)
+        """Return glob matches as a flat list of paths, a ``GrepAnswer``
+        saying so where the listing was cut."""
+        return _glob_answer(await self.sandbox.aglob_files(pattern, path, hide_history=True))
 
     # --- Detached jobs (Bash and ExecuteCode that can outlast their call) ---
 

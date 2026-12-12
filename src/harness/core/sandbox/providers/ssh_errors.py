@@ -10,6 +10,10 @@ from typing import Literal
 
 ConnectErrorCode = Literal[
     "auth_failed",
+    # A login refused by an sshd that predates the key line's options.
+    "key_line_refused",
+    # A login refused by an sshd that takes no key of our key's type.
+    "key_type_refused",
     "unreachable",
     "refused",
     "timeout",
@@ -47,14 +51,22 @@ class SSHConnectError(RuntimeError):
     ``code`` is what a client words its copy from; ``str(exc)`` is a sentence
     the machine's owner can act on, so unlike other provider text it may be
     shown to them. ``computer_id`` names the computer, where the raiser knows
-    it, for its ``computer_unreachable`` frame.
+    it, for its ``computer_unreachable`` frame. ``server_version`` is the
+    identification string the machine's SSH server sent, when the handshake
+    got that far: it tells which key line the server could have taken.
     """
 
     def __init__(
-        self, code: ConnectErrorCode, message: str, *, computer_id: str | None = None
+        self,
+        code: ConnectErrorCode,
+        message: str,
+        *,
+        computer_id: str | None = None,
+        server_version: str = "",
     ) -> None:
         self.code: ConnectErrorCode = code
         self.computer_id = computer_id
+        self.server_version = server_version
         super().__init__(message)
 
     @property

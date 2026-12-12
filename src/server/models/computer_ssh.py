@@ -1,0 +1,270 @@
+"""The SSH machine models of a computer: its key, probe, pairing and details."""
+
+from datetime import datetime
+from typing import Any, List, Literal, Optional
+
+from pydantic import BaseModel, Field, field_validator
+
+from src.config.product import get_product
+
+
+class ComputerSSHKeyResponse(BaseModel):
+    """The caller's SSH client key, which every machine they add must trust."""
+
+    public_key: str = Field(description="OpenSSH public key line")
+    fingerprint: str = Field(description="SHA256 fingerprint of the public key")
+    authorized_keys_command: str = Field(
+        description=(
+            "A shell command that adds the key to the login account's "
+            "authorized_keys, run once on the machine"
+        )
+    )
+
+
+class ComputerSSHProbeResponse(BaseModel):
+    """What a probe found on the machine, for the user to confirm before adding it."""
+
+    host_key: str = Field(
+        description="The machine's host key as an OpenSSH line, pinned on create"
+    )
+    fingerprint: str = Field(description="SHA256 fingerprint of the host key")
+    os: str
+    arch: str
+    distro: str
+    home: str
+    shell: str
+    is_root: bool
+    has_sudo: bool = Field(
+        description="Whether the account may sudo without a password"
+    )
+    disk_free_bytes: Optional[int] = None
+    model: str = Field("", description="A Mac's model name; empty elsewhere")
+    cpu: str = Field(
+        "", description="The processor as the system names it; empty when not read"
+    )
+    cores: Optional[int] = None
+    memory_bytes: Optional[int] = None
+    supported: bool = Field(description="Whether a computer can run on the machine")
+    problems: List[str] = Field(
+        default_factory=list,
+        description="Why it cannot, or what will not work, one sentence each",
+    )
+    hostname: str = Field("", description="The machine's own name for itself")
+    helper: bool = Field(
+        False,
+        description=f"{get_product().name}'s helper answers for the machine rather than an sshd",
+    )
+    claude_code_blocked: bool = Field(
+        False,
+        description="Whether an organization's managed Claude Code settings on the machine keep Claude Code from running there",
+    )
+    suggested_root_dir: str = Field(
+        description=(
+            "The folder a computer created without root_dir would work in: "
+            "~/langalpha in the login's home, or the next free ~/langalpha-N "
+            "when another of the caller's computers already uses it, or a "
+            "computer the caller does not have (another account's, or another "
+            "server's) marked it on the machine"
+        ),
+    )
+
+
+class ComputerSSHPairingResponse(BaseModel):
+    """A pairing: the command that adds a machine by being run on it."""
+
+    token: str = Field(
+        description="Names the pairing in the routes below; also in the command"
+    )
+    command: str = Field(
+        description="One line to run on the machine as the account the agent will use"
+    )
+    script_url: str = Field(
+        description="The script the command runs, for reading first"
+    )
+    expires_at: datetime
+    local_only: bool = Field(
+        False,
+        description=(
+            "The command reaches this server only from the machine running it, "
+            "so it can add that machine and no other"
+        ),
+    )
+
+
+class ComputerSSHPairingMachine(BaseModel):
+    """What the machine said about itself when the command ran."""
+
+    username: str
+    hostname: str
+    os: str = Field("", description="uname -s: Linux or Darwin")
+    addresses: List[str] = Field(
+        description="Where it may be reached, the one it reported from first"
+    )
+
+
+class ComputerSSHPairingTarget(BaseModel):
+    """The address and account that logged in."""
+
+    host: str
+    port: int
+    username: str
+    tunnel_id: Optional[str] = Field(
+        None,
+        description=(
+            "Set when the machine was reached through its tunnel; a create "
+            "passes it on, and host is then only the machine's name"
+        ),
+    )
+
+
+class ComputerSSHPairingError(BaseModel):
+    code: str = Field(
+        description=(
+            "unreachable, refused (the machine's tunnel is up but its SSH "
+            "server turned the connection away), timeout, auth_failed, "
+            "key_line_refused (the machine's SSH server turned away the "
+            "line for our key), key_type_refused (it takes none of our key "
+            "types), "
+            "host_key_mismatch (something else answered there), "
+            "private_address, not_connected (the "
+            "machine's tunnel did not come up), gateway_unreachable (the "
+            "tunnel gateway did not answer), no_host_key (the machine named "
+            "no SSH host keys, so it was not dialed) or script_failed (the "
+            "command stopped on the machine; the message is what it printed)"
+        )
+    )
+    message: str = Field(description="A sentence the client may show as is")
+
+
+class ComputerSSHPairingStatus(BaseModel):
+    """Where a pairing stands, for the dialog that polls it."""
+
+    status: Literal["waiting", "checking", "tunneling", "ready", "failed"] = Field(
+        description=(
+            "waiting for the command to run; checking while the server dials "
+            "the machine; tunneling while the machine, which could not be "
+            "dialed, sets up a tunnel and is reached through it; ready with "
+            "target and probe; failed with error"
+        )
+    )
+    expires_at: datetime
+    machine: Optional[ComputerSSHPairingMachine] = None
+    target: Optional[ComputerSSHPairingTarget] = None
+    probe: Optional[ComputerSSHProbeResponse] = Field(
+        None, description="As POST /ssh/probe answers, for the machine that logged in"
+    )
+    error: Optional[ComputerSSHPairingError] = None
+
+
+# A form field the pairing script posts is cut to this, so what a pairing
+# keeps of one stays small. The route caps the whole body before parsing it.
+_MAX_FORM_FIELD = 16384
+
+
+class _ScriptForm(BaseModel):
+    """A form the pairing script posts, every field text and none refused.
+
+    The script prints the answer's body, so a field of the wrong shape or
+    length is cut to text here and judged where it is read: a JSON 422 would
+    reach the machine's terminal as noise.
+    """
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _as_text(cls, value: Any) -> str:
+        return str(value)[:_MAX_FORM_FIELD]
+
+
+class ComputerSSHPairingReport(_ScriptForm):
+    """What the script reports of the machine it runs on, all of it unchecked."""
+
+    user: str = ""
+    os: str = ""
+    hostname: str = ""
+    host_keys: str = ""
+    ports: str = ""
+    addresses: str = ""
+    can_tunnel: str = ""
+    # "1" from a machine with no SSH server to dial, such as one LangAlpha's
+    # helper answers for: it is reached through a tunnel or not at all.
+    tunnel_only: str = ""
+    tunnel_id: str = ""
+    # The run of the command that sent this, a report or a stop.
+    run: str = ""
+    # "older" once the run put the older form of the key's line in place of
+    # the current one, as it does when the answer asks it to.
+    key_line: str = ""
+    # Sent with only the run beside it, and set even when empty: the script
+    # stopping, and why.
+    failed: Optional[str] = None
+
+
+class ComputerSSHTunnelRequest(_ScriptForm):
+    """The script's ask for a tunnel: the public half of the key it made."""
+
+    public_key: str = ""
+    hostname: str = ""
+
+
+class ComputerSSHInfo(BaseModel):
+    """Where an ssh computer's machine is, as its owner entered it."""
+
+    host: str
+    port: int
+    username: str
+    fingerprint: Optional[str] = Field(
+        None, description="SHA256 fingerprint of the pinned host key"
+    )
+    tunnel: bool = Field(
+        False,
+        description=(
+            "The machine connects out through a tunnel rather than being "
+            "dialed; host is then only its name"
+        ),
+    )
+    tunnel_connected: Optional[bool] = Field(
+        None,
+        description="Whether the tunnel is up now; null when there is none or it is not known",
+    )
+    paired_elsewhere: bool = Field(
+        False,
+        description=(
+            "The tunnel is down because its machine paired again, as with another "
+            f"{get_product().name} account or server, and let it go; reconnecting the machine "
+            "brings it back"
+        ),
+    )
+    helper: bool = Field(
+        False,
+        description=(
+            f"{get_product().name}'s helper answers for the machine rather than an sshd, "
+            "as on a Mac under remote control; our key is then in the helper's "
+            "own folder, never in ~/.ssh/authorized_keys"
+        ),
+    )
+    os: Optional[str] = Field(
+        None,
+        description="The machine's system as uname -s names it; null on a computer added before it was kept",
+    )
+    model: Optional[str] = Field(
+        None,
+        description='A Mac\'s model name, as System Information gives it ("MacBook Pro"); null elsewhere',
+    )
+    distro: Optional[str] = Field(
+        None,
+        description='The system and its version ("macOS 15.4", "Ubuntu 24.04 LTS")',
+    )
+    arch: Optional[str] = Field(
+        None, description="The processor architecture, as uname -m names it"
+    )
+    cpu: Optional[str] = Field(None, description="The processor as the system names it")
+    cores: Optional[int] = None
+    memory_bytes: Optional[int] = None
+    key_line_note: Optional[str] = Field(
+        None,
+        description=(
+            "What the owner should know of our key's line on the machine, as "
+            "a sentence: that it cannot carry a restriction this deployment "
+            "asks of it; null when there is nothing to say"
+        ),
+    )

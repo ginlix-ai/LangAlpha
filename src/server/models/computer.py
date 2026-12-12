@@ -11,14 +11,25 @@ import posixpath
 import re
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from harness.core.sandbox.browser_runtime.protocol import BringRefusal, StreamQualityName
 from harness.core.sandbox.providers.ssh_errors import MACHINE_ID_PATTERN
-from src.config.product import get_product
 
+# fmt: off
+from src.server.models.computer_browser import (  # noqa: F401
+    BrowserChoicesSaved, BrowserChoicesUpdate, BrowserId, BrowserProfile, BrowserSigninBringRequest,
+    BrowserSigninBringResponse, BrowserSigninRefusal, BrowserSigninSource,
+    BrowserSigninSourcesResponse, ComputerBrowser, ComputerBrowserQualityRequest,
+)
+from src.server.models.computer_ssh import (  # noqa: F401
+    _MAX_FORM_FIELD, ComputerSSHInfo, ComputerSSHKeyResponse, ComputerSSHPairingError,
+    ComputerSSHPairingMachine, ComputerSSHPairingReport, ComputerSSHPairingResponse,
+    ComputerSSHPairingStatus, ComputerSSHPairingTarget, ComputerSSHProbeResponse,
+    ComputerSSHTunnelRequest, _ScriptForm,
+)
+# fmt: on
 from src.server.services.persistence.sync_result import UnsavedReason
 
 
@@ -369,249 +380,6 @@ class ComputerCreate(BaseModel):
         return self
 
 
-class ComputerSSHKeyResponse(BaseModel):
-    """The caller's SSH client key, which every machine they add must trust."""
-
-    public_key: str = Field(description="OpenSSH public key line")
-    fingerprint: str = Field(description="SHA256 fingerprint of the public key")
-    authorized_keys_command: str = Field(
-        description=(
-            "A shell command that adds the key to the login account's "
-            "authorized_keys, run once on the machine"
-        )
-    )
-
-
-class ComputerSSHProbeResponse(BaseModel):
-    """What a probe found on the machine, for the user to confirm before adding it."""
-
-    host_key: str = Field(
-        description="The machine's host key as an OpenSSH line, pinned on create"
-    )
-    fingerprint: str = Field(description="SHA256 fingerprint of the host key")
-    os: str
-    arch: str
-    distro: str
-    home: str
-    shell: str
-    is_root: bool
-    has_sudo: bool = Field(
-        description="Whether the account may sudo without a password"
-    )
-    disk_free_bytes: Optional[int] = None
-    model: str = Field("", description="A Mac's model name; empty elsewhere")
-    cpu: str = Field("", description="The processor as the system names it; empty when not read")
-    cores: Optional[int] = None
-    memory_bytes: Optional[int] = None
-    supported: bool = Field(description="Whether a computer can run on the machine")
-    problems: List[str] = Field(
-        default_factory=list,
-        description="Why it cannot, or what will not work, one sentence each",
-    )
-    hostname: str = Field("", description="The machine's own name for itself")
-    helper: bool = Field(
-        False,
-        description=f"{get_product().name}'s helper answers for the machine rather than an sshd",
-    )
-    claude_code_blocked: bool = Field(
-        False,
-        description="Whether an organization's managed Claude Code settings on the machine keep Claude Code from running there",
-    )
-    suggested_root_dir: str = Field(
-        description=(
-            "The folder a computer created without root_dir would work in: "
-            "~/langalpha in the login's home, or the next free ~/langalpha-N "
-            "when another of the caller's computers already uses it, or a "
-            "computer the caller does not have (another account's, or another "
-            "server's) marked it on the machine"
-        ),
-    )
-
-
-class ComputerSSHPairingResponse(BaseModel):
-    """A pairing: the command that adds a machine by being run on it."""
-
-    token: str = Field(
-        description="Names the pairing in the routes below; also in the command"
-    )
-    command: str = Field(
-        description="One line to run on the machine as the account the agent will use"
-    )
-    script_url: str = Field(
-        description="The script the command runs, for reading first"
-    )
-    expires_at: datetime
-    local_only: bool = Field(
-        False,
-        description=(
-            "The command reaches this server only from the machine running it, "
-            "so it can add that machine and no other"
-        ),
-    )
-
-
-class ComputerSSHPairingMachine(BaseModel):
-    """What the machine said about itself when the command ran."""
-
-    username: str
-    hostname: str
-    os: str = Field("", description="uname -s: Linux or Darwin")
-    addresses: List[str] = Field(
-        description="Where it may be reached, the one it reported from first"
-    )
-
-
-class ComputerSSHPairingTarget(BaseModel):
-    """The address and account that logged in."""
-
-    host: str
-    port: int
-    username: str
-    tunnel_id: Optional[str] = Field(
-        None,
-        description=(
-            "Set when the machine was reached through its tunnel; a create "
-            "passes it on, and host is then only the machine's name"
-        ),
-    )
-
-
-class ComputerSSHPairingError(BaseModel):
-    code: str = Field(
-        description=(
-            "unreachable, refused (the machine's tunnel is up but its SSH "
-            "server turned the connection away), timeout, auth_failed, "
-            "host_key_mismatch (something else answered there), "
-            "private_address, not_connected (the "
-            "machine's tunnel did not come up), gateway_unreachable (the "
-            "tunnel gateway did not answer), no_host_key (the machine named "
-            "no SSH host keys, so it was not dialed) or script_failed (the "
-            "command stopped on the machine; the message is what it printed)"
-        )
-    )
-    message: str = Field(description="A sentence the client may show as is")
-
-
-class ComputerSSHPairingStatus(BaseModel):
-    """Where a pairing stands, for the dialog that polls it."""
-
-    status: Literal["waiting", "checking", "tunneling", "ready", "failed"] = Field(
-        description=(
-            "waiting for the command to run; checking while the server dials "
-            "the machine; tunneling while the machine, which could not be "
-            "dialed, sets up a tunnel and is reached through it; ready with "
-            "target and probe; failed with error"
-        )
-    )
-    expires_at: datetime
-    machine: Optional[ComputerSSHPairingMachine] = None
-    target: Optional[ComputerSSHPairingTarget] = None
-    probe: Optional[ComputerSSHProbeResponse] = Field(
-        None, description="As POST /ssh/probe answers, for the machine that logged in"
-    )
-    error: Optional[ComputerSSHPairingError] = None
-
-
-# A form field the pairing script posts is cut to this, so what a pairing
-# keeps of one stays small. The route caps the whole body before parsing it.
-_MAX_FORM_FIELD = 16384
-
-
-class _ScriptForm(BaseModel):
-    """A form the pairing script posts, every field text and none refused.
-
-    The script prints the answer's body, so a field of the wrong shape or
-    length is cut to text here and judged where it is read: a JSON 422 would
-    reach the machine's terminal as noise.
-    """
-
-    @field_validator("*", mode="before")
-    @classmethod
-    def _as_text(cls, value: Any) -> str:
-        return str(value)[:_MAX_FORM_FIELD]
-
-
-class ComputerSSHPairingReport(_ScriptForm):
-    """What the script reports of the machine it runs on, all of it unchecked."""
-
-    user: str = ""
-    os: str = ""
-    hostname: str = ""
-    host_keys: str = ""
-    ports: str = ""
-    addresses: str = ""
-    can_tunnel: str = ""
-    # "1" from a machine with no SSH server to dial, such as one LangAlpha's
-    # helper answers for: it is reached through a tunnel or not at all.
-    tunnel_only: str = ""
-    tunnel_id: str = ""
-    # The run of the command that sent this, a report or a stop.
-    run: str = ""
-    # Sent with only the run beside it, and set even when empty: the script
-    # stopping, and why.
-    failed: Optional[str] = None
-
-
-class ComputerSSHTunnelRequest(_ScriptForm):
-    """The script's ask for a tunnel: the public half of the key it made."""
-
-    public_key: str = ""
-    hostname: str = ""
-
-
-class ComputerSSHInfo(BaseModel):
-    """Where an ssh computer's machine is, as its owner entered it."""
-
-    host: str
-    port: int
-    username: str
-    fingerprint: Optional[str] = Field(
-        None, description="SHA256 fingerprint of the pinned host key"
-    )
-    tunnel: bool = Field(
-        False,
-        description=(
-            "The machine connects out through a tunnel rather than being "
-            "dialed; host is then only its name"
-        ),
-    )
-    tunnel_connected: Optional[bool] = Field(
-        None,
-        description="Whether the tunnel is up now; null when there is none or it is not known",
-    )
-    paired_elsewhere: bool = Field(
-        False,
-        description=(
-            "The tunnel is down because its machine paired again, as with another "
-            f"{get_product().name} account or server, and let it go; reconnecting the machine "
-            "brings it back"
-        ),
-    )
-    helper: bool = Field(
-        False,
-        description=(
-            f"{get_product().name}'s helper answers for the machine rather than an sshd, "
-            "as on a Mac under remote control; our key is then in the helper's "
-            "own folder, never in ~/.ssh/authorized_keys"
-        ),
-    )
-    os: Optional[str] = Field(
-        None,
-        description="The machine's system as uname -s names it; null on a computer added before it was kept",
-    )
-    model: Optional[str] = Field(
-        None,
-        description="A Mac's model name, as System Information gives it (\"MacBook Pro\"); null elsewhere",
-    )
-    distro: Optional[str] = Field(
-        None, description='The system and its version ("macOS 15.4", "Ubuntu 24.04 LTS")'
-    )
-    arch: Optional[str] = Field(None, description="The processor architecture, as uname -m names it")
-    cpu: Optional[str] = Field(None, description="The processor as the system names it")
-    cores: Optional[int] = None
-    memory_bytes: Optional[int] = None
-
-
 class ComputerTierSpec(BaseModel):
     """One spec preset a provider offers, as its config sizes it."""
 
@@ -722,126 +490,6 @@ class ComputerFilesBackupRequest(BaseModel):
             "the last backup as it is"
         )
     )
-
-
-class ComputerBrowserQualityRequest(BaseModel):
-    """Request model for how sharply a computer's live browser view is drawn,
-    as the route before ``PATCH /browser`` took it."""
-
-    quality: Optional[StreamQualityName] = Field(
-        description=(
-            "The live view's quality; null follows the computer's size. It "
-            "applies the next time the browser opens"
-        )
-    )
-
-
-class BrowserChoicesUpdate(BaseModel):
-    """What a computer's owner changes about its browser: only the fields sent,
-    saved together. Each applies the next time the browser opens."""
-
-    quality: Optional[StreamQualityName] = Field(
-        None, description="The live view's quality; null follows the computer's size"
-    )
-    window: Optional[bool] = Field(
-        None,
-        description=(
-            "Whether the browser also opens as a window on the Mac's screen, "
-            "beside the Browser tab. Only a Mac under remote control can show one"
-        ),
-    )
-    signins: Optional[bool] = Field(
-        None,
-        description=(
-            "Whether sites stay signed in between the browser's starts. Every "
-            "save signs the browser out of every site, closing it if it is open "
-            "on what it kept, so sending it as it is signs out"
-        ),
-    )
-
-    @field_validator("window", "signins")
-    @classmethod
-    def _yes_or_no(cls, value: Optional[bool]) -> bool:
-        # Only quality has a null meaning; a default is not validated.
-        if value is None:
-            raise ValueError("must be true or false")
-        return value
-
-    @model_validator(mode="after")
-    def _changes_something(self) -> "BrowserChoicesUpdate":
-        if not self.model_fields_set:
-            raise ValueError("name at least one of quality, window or signins")
-        return self
-
-
-class ComputerBrowser(BaseModel):
-    """What a computer's browser is set to, as its machine is handed it."""
-
-    quality: Optional[StreamQualityName] = Field(
-        None, description="The live view's quality; null follows the computer's size"
-    )
-    signins: bool = Field(
-        description=(
-            "Whether sites stay signed in between the browser's starts; never "
-            "on a computer holding shared workspaces"
-        )
-    )
-    window: bool = Field(description="Whether the browser also shows as a window on the Mac's screen")
-    window_available: bool = Field(
-        description="Whether this computer can show one: a Mac under remote control"
-    )
-
-
-class BrowserChoicesSaved(BaseModel):
-    browser: ComputerBrowser
-    applied: bool = Field(
-        description=(
-            "Whether its machine has the choices, or is not running and takes them before "
-            "its next browser. False when a running machine did not answer: it takes "
-            "them at its next acquire, and a browser open meanwhile keeps what it had."
-        )
-    )
-
-
-#: Why no everyday browser's sign-ins were listed or brought: the machine's own
-#: reasons, or the server's, a computer that is not a machine of the person's
-#: own or does not keep sign-ins (``unavailable``), or one not running.
-BrowserSigninRefusal = Literal[BringRefusal, "unavailable", "not_running"]
-
-# A browser's id from the machine's list, and a profile folder as Chromium names
-# them ("Default", "Profile 3"). A source outside these is not listed, since a
-# bring would refuse it.
-BrowserId = Annotated[str, Field(pattern=r"^[a-z]{1,32}$", description="The browser's id")]
-BrowserProfile = Annotated[
-    str, Field(pattern=r"^[A-Za-z0-9 _.-]{1,128}$", description="The profile's folder")
-]
-
-
-class BrowserSigninSource(BaseModel):
-    browser: BrowserId
-    name: str = Field(description="The browser's name, as the person knows it")
-    profile: BrowserProfile
-    profile_name: str = Field(description="The name the person gave the profile")
-
-
-class BrowserSigninSourcesResponse(BaseModel):
-    sources: List[BrowserSigninSource] = Field(default_factory=list)
-    # Why none are listed.
-    reason: Optional[BrowserSigninRefusal] = None
-
-
-class BrowserSigninBringRequest(BaseModel):
-    browser: BrowserId
-    profile: BrowserProfile
-
-
-class BrowserSigninBringResponse(BaseModel):
-    done: bool
-    # Cookies set in the computer's browser.
-    count: int = 0
-    # Cookies the person's browser holds that could not be brought.
-    skipped: int = 0
-    reason: Optional[BrowserSigninRefusal] = None
 
 
 class ComputerRenameRequest(BaseModel):
@@ -1015,7 +663,9 @@ class ComputerMakePrimaryIntent(BaseModel):
 class ComputerRemovalIntent(BaseModel):
     """A remove that moves Home off this computer first (``home_to``)."""
 
-    state: Literal["waiting_for_home", "home_did_not_move", "not_removed", "removed"] = Field(
+    state: Literal[
+        "waiting_for_home", "home_did_not_move", "not_removed", "removed"
+    ] = Field(
         description=(
             "waiting_for_home until Home's move ends; home_did_not_move when it "
             "failed or was cancelled, and the computer stays primary; "
@@ -1291,7 +941,8 @@ class ComputerRemoveResponse(BaseModel):
         description="Null for a computer on any kind but ssh, and when the key was kept on request",
     )
     files: Optional[ComputerFilesRemoval] = Field(
-        None, description="Null unless the removal was asked to delete the machine's files"
+        None,
+        description="Null unless the removal was asked to delete the machine's files",
     )
     token: Optional[ComputerTokenRemoval] = Field(
         None,

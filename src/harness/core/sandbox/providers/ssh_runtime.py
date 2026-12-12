@@ -27,10 +27,15 @@ from harness.core.sandbox.providers._machine_folder import (
 )
 from harness.core.sandbox.providers._ssh_authorized_key import (
     admits,
-    authorized_key_line,
     converge_script,
+    converged_line,
+    is_dropbear,
 )
-from harness.core.sandbox.providers._ssh_connect import SSHTarget
+from harness.core.sandbox.providers._ssh_connect import (
+    SSHTarget,
+    public_key_of,
+    server_version,
+)
 from harness.core.sandbox.providers._ssh_pool import pool
 from harness.core.sandbox.providers._ssh_shell import (
     SUDO_CHECK,
@@ -71,6 +76,27 @@ SUPPORTED_OS = ("Linux", "Darwin")
 # A file call that moves data may take SHORT_S plus this long per byte, so
 # a machine whose file server hangs fails the call rather than holding it.
 _SFTP_MIN_RATE = 128 * 1024
+
+
+# What a create or start tells the server its owner should know of the key's
+# line on the machine: a sentence, or None for nothing. Registered once per
+# worker by the server, as the client key loader is.
+KeyLineNoticer = Callable[[SSHTarget, "str | None"], Awaitable[None]]
+_key_line_noticer: KeyLineNoticer | None = None
+
+# Why a machine's line keeps no ``login_from``, for its owner.
+_NO_FROM_ON_DROPBEAR = (
+    "This machine's SSH server is Dropbear, which cannot limit the addresses "
+    "a key logs in from, so our key logs in to it from any address, where "
+    "this service asks that it log in only from its own. OpenSSH can hold it "
+    "to them."
+)
+
+
+def set_key_line_noticer(noticer: KeyLineNoticer | None) -> None:
+    """Register how this worker records what the owner is told of a line."""
+    global _key_line_noticer
+    _key_line_noticer = noticer
 
 
 class _ConnectionLost(SandboxTransientError):
@@ -250,17 +276,18 @@ class SSHRuntime(MachineFolderRuntime[Link]):
         await self._ensure_key_line(link)
 
     async def _ensure_key_line(self, link: Link) -> None:
-        """Bring the machine's line for the client key to the current one.
+        """Make the machine's one line for the client key the one its sshd
+        takes (``converged_line``): every create and start, so a change to
+        the line or to ``login_from`` reaches the machines already added.
 
-        Only where the deployment names ``login_from``: without it the line
-        admits any address, and a line the owner narrowed by hand is theirs
-        to keep. A line that would not admit this very connection is left as
-        it is, so a ``login_from`` missing the address the deployment now
-        connects from never locks it out. Best effort: the owner may keep the
-        file read only, and the computer starts all the same.
+        A line the owner changed by hand is theirs to keep. A line that would
+        not admit this very connection is left as it is, so a ``login_from``
+        missing the address the deployment now connects from never locks it
+        out; for the same reason, a server whose options are not known keeps
+        the line it has, and Dropbear, which has no ``from=``, keeps its own
+        when ``login_from`` is set, its owner told so. Best effort: the owner
+        may keep the file read only, and the computer starts all the same.
         """
-        if not self._login_from:
-            return
         assert link.facts is not None
         seen_from = link.facts.client_address
         if not admits(self._login_from, seen_from):
@@ -272,22 +299,32 @@ class SSHRuntime(MachineFolderRuntime[Link]):
                 seen_from=seen_from or None,
             )
             return
+        version = server_version(link.conn)
+        note = None
         try:
-            public_key = (
-                asyncssh.import_private_key(await self._load_key())
-                .export_public_key("openssh")
-                .decode()
+            line = converged_line(
+                public_key_of(await self._load_key()), self._login_from, version
             )
-            outcome = (
-                await self._run(
-                    link,
-                    converge_script(authorized_key_line(public_key, self._login_from)),
+            if line is not None:
+                outcome = (await self._run(link, converge_script(line))).strip()
+                if outcome == "updated":
+                    logger.info(
+                        "Brought the SSH key line up to date",
+                        target=self._target.label,
+                        sandbox_id=self._id,
+                    )
+            elif self._login_from and is_dropbear(version):
+                note = _NO_FROM_ON_DROPBEAR
+                logger.warning(
+                    "The machine's SSH server takes no key line that keeps SSH "
+                    "login_from; its key line was left as it is",
+                    target=self._target.label,
+                    sandbox_id=self._id,
                 )
-            ).strip()
         except SandboxTransientError:
             # A lost connection is the start's to retry.
             raise
-        except (RuntimeError, ValueError, asyncssh.KeyImportError) as e:
+        except (RuntimeError, ValueError) as e:
             logger.warning(
                 "Could not bring the SSH key line up to date",
                 target=self._target.label,
@@ -295,11 +332,20 @@ class SSHRuntime(MachineFolderRuntime[Link]):
                 error=str(e) or type(e).__name__,
             )
             return
-        if outcome == "updated":
-            logger.info(
-                "Brought the SSH key line up to date",
+        await self._tell_owner(note)
+
+    async def _tell_owner(self, note: str | None) -> None:
+        noticer = _key_line_noticer
+        if noticer is None:
+            return
+        try:
+            await noticer(self._target, note)
+        except Exception as e:  # noqa: BLE001 - what the owner is shown, never worth a start
+            logger.warning(
+                "Could not record what the owner is told of the SSH key line",
                 target=self._target.label,
                 sandbox_id=self._id,
+                error=str(e) or type(e).__name__,
             )
 
     async def _stop_processes(self, link: Link) -> str:

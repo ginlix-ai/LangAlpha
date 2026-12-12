@@ -46,12 +46,12 @@ from harness.core.sandbox.providers._script_run import (
 from harness.core.sandbox.providers._ssh_root import root_dir_script
 from harness.core.sandbox.providers._ssh_shell import (
     BOOT,
-    OUTPUT_CAP,
     TERM_GRACE_S,
     FramedResult,
     computers_dir,
 )
 from harness.core.sandbox.runtime import (
+    OUTPUT_CAP,
     STREAM_CHUNK_BYTES,
     ExecResult,
     PreviewInfo,

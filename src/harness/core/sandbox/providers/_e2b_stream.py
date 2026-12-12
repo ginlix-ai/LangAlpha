@@ -1,4 +1,5 @@
-"""A process in an E2B sandbox, started with stdin, its output pushed through callbacks.
+"""A process in an E2B sandbox, started with stdin, its output pushed through
+callbacks; and ``exec``'s run of one, its output cut at the cap.
 
 The SDK privates this needs live here alone, as of e2b 2.53.1 (pinned in
 pyproject): ``Commands._rpc``, ``Commands._create_handle``,
@@ -23,8 +24,9 @@ from e2b.envd.versions import ENVD_ENVD_CLOSE
 from e2b.sandbox_async.commands.command_handle import AsyncCommandHandle
 
 from harness.core.sandbox.providers._e2b_common import _USER, _exit_status
+from harness.core.sandbox.providers._output_cap import CappedOutput
 from harness.core.sandbox.providers._streams import FedStream, pid_marked, stream_pid_file
-from harness.core.sandbox.runtime import ExecResult, StreamProcess
+from harness.core.sandbox.runtime import OUTPUT_CAP, ExecResult, StreamProcess
 
 if TYPE_CHECKING:
     from harness.core.sandbox.providers.e2b_runtime import E2BRuntime
@@ -35,6 +37,11 @@ logger = structlog.get_logger(__name__)
 # idle window renews more often, at a quarter of it, the runtime's renewal
 # slack, so the deadline never comes near while the stream is open.
 _KEEP_ALIVE_S = 60
+# How long a command the cap killed gets to report its end, and the status it
+# reports when that never comes (a child it left still holds its output open):
+# SIGKILL's, as the shell reports it.
+_KILL_SETTLE_S = 5
+_KILLED = 128 + 9
 
 
 def _closes_stdin(sandbox: AsyncSandbox) -> bool:
@@ -99,6 +106,115 @@ async def _run_plain(sandbox: AsyncSandbox, command: str, timeout: float) -> Exe
         with contextlib.suppress(Exception):
             await handle.disconnect()
     return ExecResult(stdout="", stderr="", exit_code=result.exit_code)
+
+
+async def run_capped(
+    sandbox: AsyncSandbox,
+    command: str,
+    *,
+    timeout: float,
+    envs: dict[str, str] | None = None,
+    cap: int = OUTPUT_CAP,
+) -> ExecResult:
+    """Run *command* through ``commands.run`` to its end, its stdout and
+    stderr kept together in the order they arrive, up to ``cap`` bytes.
+
+    A command that writes past the cap is killed there, and its output ends
+    with the notice. A nonzero exit is a result, not an error; a timeout or a
+    dropped event stream raises as ``commands.run`` does.
+    """
+    output = CappedOutput(cap)
+    capped = asyncio.Event()
+    handle: AsyncCommandHandle | None = None
+
+    # The handle calls this from a task of its own, which cannot run before
+    # ``run`` below next awaits, and by then ``handle`` is set. The handle
+    # keeps every chunk it hands over, for its result, so each is dropped
+    # here once kept.
+    def on_output(text: str) -> None:
+        assert handle is not None
+        handle._stdout_chunks.clear()
+        handle._stderr_chunks.clear()
+        if output.add(text.encode()):
+            capped.set()
+
+    # Started in the task that waits on it: the SDK bounds the event stream by
+    # ``timeout`` with a deadline that cancels the task that opened it, which
+    # reads that as its TimeoutException only while waiting on the handle, as
+    # a foreground run does. Opened here, the deadline would cancel the caller.
+    async def run() -> int:
+        nonlocal handle
+        handle = await sandbox.commands.run(
+            command,
+            background=True,
+            envs=envs or None,
+            user=_USER,
+            timeout=timeout,
+            on_stdout=on_output,
+            on_stderr=on_output,
+        )
+        return await _exit_code(handle)
+
+    ended = asyncio.ensure_future(run())
+    cut = asyncio.ensure_future(capped.wait())
+    kill_sent = False
+    try:
+        await asyncio.wait((ended, cut), return_when=asyncio.FIRST_COMPLETED)
+        if ended.done():
+            exit_code = ended.result()
+        else:
+            # Output arrived, so the handle is set.
+            assert handle is not None
+            kill_sent = True
+            await _end_command(handle)
+            await asyncio.wait((ended,), timeout=_KILL_SETTLE_S)
+            exit_code = _KILLED
+            if ended.done() and not ended.cancelled() and ended.exception() is None:
+                exit_code = ended.result()
+    finally:
+        # A call that returns or raises before the command ended must not
+        # leave it running; the cap above sends its kill once, itself.
+        if handle is not None and not kill_sent and not _finished(ended):
+            await _end_command(handle)
+        cut.cancel()
+        ended.cancel()
+        await asyncio.wait((cut, ended), timeout=_KILL_SETTLE_S)
+        if handle is not None:
+            with contextlib.suppress(Exception):
+                await handle.disconnect()
+    return ExecResult(
+        stdout=output.text(), stderr="", exit_code=exit_code, stdout_truncated=output.over
+    )
+
+
+def _finished(ended: asyncio.Future[int]) -> bool:
+    """Whether the command ended and reported its status."""
+    return ended.done() and not ended.cancelled() and ended.exception() is None
+
+
+async def _end_command(handle: AsyncCommandHandle) -> None:
+    """Kill the command, once, within ``_KILL_SETTLE_S`` and whether or not
+    the caller is cancelled meanwhile. A kill that fails is logged, not raised:
+    the caller's result or error is the one that counts."""
+
+    async def kill() -> None:
+        try:
+            async with asyncio.timeout(_KILL_SETTLE_S):
+                await handle.kill()
+        except Exception as exc:  # noqa: BLE001 - the caller's outcome stands
+            logger.warning(
+                "Could not kill an E2B command", error=str(exc) or type(exc).__name__
+            )
+
+    await asyncio.shield(asyncio.ensure_future(kill()))
+
+
+async def _exit_code(handle: AsyncCommandHandle) -> int:
+    try:
+        result = await handle.wait()
+    except CommandExitException as exc:
+        return _exit_status(exc.exit_code, exc.error)
+    return result.exit_code
 
 
 async def open_e2b_stream(

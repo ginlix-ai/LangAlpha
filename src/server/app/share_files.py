@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import Response, StreamingResponse
@@ -54,6 +55,7 @@ from src.server.services.workspace_file_containment import (
 )
 from src.server.services.workspace_files import (
     HOME_NOT_ON_COMPUTER_REASON,
+    listing_marks,
     previous_dir_names_of,
     to_client_path,
 )
@@ -173,8 +175,9 @@ async def _shared_file_bytes(
 
 async def _live_listing(
     sandbox, target: SharedFileTarget, normalized_path: str
-) -> list[str]:
-    """Visible paths under a directory, from the sandbox that holds them."""
+) -> tuple[list[str], bool]:
+    """Visible paths under a directory, from the sandbox that holds them, and
+    whether its read cap cut the listing."""
     work_dir = target.work_dir
     # The contained directory, never the raw one: the sandbox validator
     # prefix-tests the computer root, which holds every sibling workspace and
@@ -184,21 +187,22 @@ async def _live_listing(
     glob_root = await contained_sandbox_path(sandbox, glob_root, work_dir=work_dir)
     if glob_root is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
-    absolute_paths = await sandbox.aglob_files("**/*", path=glob_root)
+    listing = await sandbox.aglob_files("**/*", path=glob_root)
     files = []
-    for absolute in absolute_paths:
+    for absolute in listing.paths:
         if not is_within(work_dir, absolute):
             continue
         client_path = to_client_path(sandbox, absolute, work_dir)
         if target.visible(client_path):
             files.append(client_path)
-    return files
+    return files, listing.cut
 
 
 async def _visible_listing(
     target: SharedFileTarget, normalized_path: str
-) -> tuple[list[str], str]:
-    """Visible paths under a directory and where they came from.
+) -> tuple[list[str], dict[str, Any]]:
+    """Visible paths under a directory, and the marks saying where they came
+    from and whether the listing was cut (``listing_marks``).
 
     A warm sandbox answers first; anything short of a route error there falls
     back to the manifest, which is what an unauthenticated caller must never be
@@ -207,7 +211,7 @@ async def _visible_listing(
     sandbox = warm_sandbox(target.workspace, target.workspace_id)
     if sandbox is not None:
         try:
-            files = await _live_listing(sandbox, target, normalized_path)
+            files, cut = await _live_listing(sandbox, target, normalized_path)
         except HTTPException:
             raise
         except Exception as e:
@@ -218,8 +222,8 @@ async def _visible_listing(
             if await folder_unmoved(
                 target.workspace_id, target.workspace.get("dir_name")
             ):
-                return files, "sandbox"
-    return await _stored_listing(target, normalized_path), "database"
+                return files, {"source": "sandbox", **listing_marks(cut)}
+    return await _stored_listing(target, normalized_path), {"source": "database"}
 
 
 async def _stored_listing(target: SharedFileTarget, normalized_path: str) -> list[str]:
@@ -262,8 +266,8 @@ async def list_shared_files(
     if normalized_path is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
 
-    files, source = await _visible_listing(target, normalized_path)
-    return {"path": path, "files": files, "source": source}
+    files, marks = await _visible_listing(target, normalized_path)
+    return {"path": path, "files": files, **marks}
 
 
 @share_files_router.post("/shared/{share_token}/files/resolve")
@@ -293,9 +297,9 @@ async def resolve_shared_file(share_token: str, body: ResolveFileRefRequest):
         )
         if p
     ]
-    files, source = await _visible_listing(target, "")
+    files, marks = await _visible_listing(target, "")
     result = resolve_file_ref(candidates, files, recent_writes)
-    return {**result, "source": source}
+    return {**result, **marks}
 
 
 @share_files_router.get("/shared/{share_token}/files/read")

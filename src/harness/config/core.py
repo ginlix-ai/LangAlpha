@@ -945,10 +945,13 @@ class DockerConfig(ResourceTieredConfig):
     Mount options (combined freely):
 
     * **dev_mode + host_work_dir** — bind-mount a host directory as the
-      sandbox working directory.  Files appear on both sides instantly.
+      sandbox working directory, a folder of its own per container under
+      ``host_work_dir``.  Files appear on both sides instantly.  Only an
+      open-source server (``HOST_MODE=oss``) runs it.
     * **volumes** — arbitrary extra mounts in Docker bind format
-      (``"host_path:container_path[:ro]"``).  Useful for datasets, models,
-      or credentials that should be available inside the sandbox.
+      (``"host_path:container_path[:ro]"``), mounted into every container
+      this provider creates, whoever it belongs to.  Useful for datasets or
+      models every sandbox may read.
 
     Examples::
 
@@ -968,7 +971,6 @@ class DockerConfig(ResourceTieredConfig):
           host_work_dir: "/Users/me/work"
           volumes:
             - "/data/models:/mnt/models:ro"
-            - "/secrets/keys:/run/secrets:ro"
     """
 
     # No TIER_CEILING: the host is the limit, and Docker refuses a container
@@ -990,9 +992,23 @@ class DockerConfig(ResourceTieredConfig):
     dev_mode: bool = False
     host_work_dir: str | None = None
     volumes: list[str] = Field(default_factory=list)
+    # "bridge" joins a bridge network of the provider's own on which containers
+    # cannot reach one another, though each reaches the internet and this
+    # host. Anything else is Docker's own network mode or a network's name
+    # ("none", "host", "default" for Docker's default bridge, where containers
+    # reach one another).
     network_mode: str = "bridge"
     preview_proxy_ports: str = "13000-13009"
     preview_base_url: str | None = None
+    # The host address preview ports are published on, where the browser
+    # opens them. Loopback keeps them from other machines on the network. A
+    # server in a container on a native Linux daemon (the compose stack)
+    # reaches the host only by a bridge gateway, which loopback does not
+    # answer, so an open-source server publishes each port there as well,
+    # found on its own; every container on the host reaches that address. A
+    # multi-user server never adds it: one there, or a preview_base_url naming
+    # another host, needs this set to an address those reach.
+    publish_address: str = "127.0.0.1"
 
 
 def _single_tier() -> dict[str, ResourceTier]:

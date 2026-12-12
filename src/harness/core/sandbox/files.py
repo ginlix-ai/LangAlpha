@@ -39,10 +39,18 @@ from harness.core.sandbox.livefs_runtime.protocol import MOUNT
 from harness.core.sandbox.path_resolution import held_back, rg_excluded
 from harness.core.sandbox.retry import RetryPolicy
 from harness.core.sandbox.runtime import (
+    DOWNLOAD_MAX_BYTES,
     RuntimeState,
     SandboxFailureKind,
     SandboxGoneError,
     SandboxTransientError,
+)
+from harness.core.sandbox.search_found import (
+    GlobListing,
+    GrepFound,
+    parse_counts,
+    read_search,
+    search_output,
 )
 
 from harness.core.sandbox._shared import (
@@ -243,33 +251,25 @@ async def _classify_by_liveness(
     return SandboxTransientError(f"{op} failed on {path}: {exc}")
 
 
-async def adownload_file_bytes(sandbox: "Sandbox", filepath: str) -> bytes | None:
-    """Download raw bytes from sandbox.
+def _download_max(_: bytes) -> int:
+    return DOWNLOAD_MAX_BYTES
 
-    This path is safe to retry automatically. Concurrency is bounded by a
-    semaphore to limit event-loop pressure from concurrent downloads.
+
+async def adownload_file_bytes(sandbox: "Sandbox", filepath: str) -> bytes | None:
+    """Download raw bytes from sandbox, at most ``DOWNLOAD_MAX_BYTES`` of them.
+
+    ``adownload_file_bytes_capped`` with that cap: the file is the sandbox's,
+    which anything running there can grow without end.
 
     Returns:
         Bytes if downloaded, or None if the file genuinely does not exist.
 
     Raises:
+        FileOverCap: If the file passes ``DOWNLOAD_MAX_BYTES``.
         SandboxGoneError: If the sandbox itself is no longer there.
         SandboxTransientError: If a transient sandbox transport error persists.
     """
-    await sandbox._wait_ready()
-
-    try:
-        async with sandbox._download_semaphore:
-            result = await sandbox._download_call(
-                filepath,
-                retry_policy=RetryPolicy.SAFE,
-            )
-        if result:
-            safe_record(workspace_fs_bytes, len(result), {"op": "read"})
-        return result
-    except Exception as e:
-        await _raise_normalized(sandbox, e, op="download_file", path=filepath)
-        return None
+    return await adownload_file_bytes_capped(sandbox, filepath, _download_max)
 
 
 class FileOverCap(Exception):
@@ -279,21 +279,33 @@ class FileOverCap(Exception):
         super().__init__(limit)
         self.limit = limit
 
+    def __str__(self) -> str:
+        mib = 1024 * 1024
+        limit = f"{self.limit // mib} MiB" if self.limit >= mib else f"{self.limit} bytes"
+        return (
+            f"File is larger than the {limit} read whole here. Use bash for a file "
+            "this size: `grep`, `head`, `tail` or `sed -n` to read part of it, "
+            "`sed -i` or a script to change it."
+        )
+
 
 async def adownload_file_bytes_capped(
     sandbox: "Sandbox", filepath: str, cap: Callable[[bytes], int]
 ) -> bytes | None:
     """Download a whole file, stopping as soon as it passes ``cap`` of what has
-    arrived. None if the file does not exist.
+    arrived, or ``DOWNLOAD_MAX_BYTES`` if that is lower. None if the file does
+    not exist.
 
-    Streamed, so the cap fires mid-transfer, where ``adownload_file_bytes``
-    holds the whole file first. Nothing leaves before the download ends, so
-    unlike ``astream_file_bytes`` a transient failure starts it over, under
-    the retry and the semaphore ``adownload_file_bytes`` has.
+    Streamed, so the cap is counted on the bytes as they arrive, never on a
+    size the sandbox reports, which is only its word and can grow before the
+    read. Nothing leaves before the download ends, so unlike
+    ``astream_file_bytes`` a transient failure starts it over. Safe to retry
+    automatically; a semaphore bounds the downloads one sandbox holds at once.
 
     Raises:
         FileOverCap: When the bytes pass the cap.
-        SandboxGoneError, SandboxTransientError: As ``adownload_file_bytes``.
+        SandboxGoneError: If the sandbox itself is no longer there.
+        SandboxTransientError: If a transient sandbox transport error persists.
     """
     await sandbox._wait_ready()
 
@@ -304,7 +316,7 @@ async def adownload_file_bytes_capped(
         try:
             async for chunk in stream:
                 buffer.extend(chunk)
-                limit = cap(buffer)
+                limit = min(cap(buffer), DOWNLOAD_MAX_BYTES)
                 if len(buffer) > limit:
                     raise FileOverCap(limit)
         finally:
@@ -313,7 +325,7 @@ async def adownload_file_bytes_capped(
 
     try:
         async with sandbox._download_semaphore:
-            # A download's deadline, as ``_download_call`` gives one.
+            # A download's deadline: its size is unknown until it arrives.
             result = await sandbox._runtime_call(
                 download,
                 retry_policy=RetryPolicy.SAFE,
@@ -399,7 +411,7 @@ async def aread_file_text(sandbox: "Sandbox", filepath: str) -> str | None:
     """Read a UTF-8 text file from the sandbox.
 
     This path is safe to retry automatically. ``None`` means absent (or not
-    decodable as UTF-8); sandbox failures propagate from
+    decodable as UTF-8); sandbox failures and ``FileOverCap`` propagate from
     ``adownload_file_bytes``.
     """
     content_bytes = await sandbox.adownload_file_bytes(filepath)
@@ -756,12 +768,13 @@ async def aglob_files(
     *,
     allow_denied: bool = False,
     hide_history: bool = False,
-) -> list[str]:
+) -> GlobListing:
     """Async glob; safe to retry automatically.
 
-    An empty list means no matches. A broken sandbox raises — returning ``[]``
+    No paths means no matches. A broken sandbox raises — answering none
     made "the sandbox is unreachable" indistinguishable from "this workspace
-    has no files", which call sites then reported as success.
+    has no files", which call sites then reported as success. A listing
+    past the read cap comes back ``cut``, its paths the ones before the cut.
 
     ``hide_history`` is for the agent's own globs: an ``AGENT_HISTORY_DIRS``
     subtree is skipped when a wildcard reaches it, and listed when the path or
@@ -777,7 +790,7 @@ async def aglob_files(
         )
         if not is_allowed:
             logger.error(f"Access denied: {path} is not in allowed directories")
-            return []
+            return GlobListing()
 
     try:
         search_path = sandbox._normalize_search_path(path)
@@ -810,22 +823,15 @@ async def aglob_files(
             f"{shlex.quote(json.dumps(spec))}"
         )
 
-        assert sandbox.runtime is not None
-        result = await sandbox._exec_call(
-            cmd,
-            timeout=30,
-            retry_policy=RetryPolicy.SAFE,
-        )
-
-        output = result.stdout.strip() if result.stdout else ""
-        if not output:
-            return []
-        return output.split("\n")
+        output, cut = search_output(await read_search(sandbox, cmd, timeout=30))
+        if cut:
+            logger.warning("Glob output passed the read cap", path=logged_path(path))
+        return GlobListing(output.split("\n") if output else [], cut)
 
     except Exception as e:
         await _raise_normalized(sandbox, e, op="glob", path=path)
         logger.warning("Async glob failed", pattern_length=len(pattern), path=logged_path(path), error_type=type(e).__name__)
-        return []
+        return GlobListing()
 
 
 async def agrep_content(
@@ -845,13 +851,14 @@ async def agrep_content(
     head_limit: int | None = None,
     offset: int = 0,
     folder: str | None = None,
-) -> Any:
+) -> GrepFound:
     """Async ripgrep; safe to retry automatically.
 
-    An empty result means no matches; a broken sandbox raises. ``folder`` is
-    the turn's folder where the caller holds one of its own, as a backend
-    pinned to a folder does, so rg matches a filter from where the caller
-    reads it; without one, it is the sandbox's.
+    No entries means no matches; a broken sandbox raises; output past the
+    read cap comes back cut (``GrepFound.cut_after``). ``folder`` is the
+    turn's folder where the caller holds one of its own, as a backend pinned
+    to a folder does, so rg matches a filter from where the caller reads it;
+    without one, it is the sandbox's.
     """
     await sandbox._wait_ready()
 
@@ -859,7 +866,7 @@ async def agrep_content(
         path
     ):
         logger.error(f"Access denied: {path} is not in allowed directories")
-        return []
+        return GrepFound()
 
     try:
         cmd = ["rg"]
@@ -923,12 +930,7 @@ async def agrep_content(
         elif bound:
             cmd_str += f" | head -n {bound}"
         cmd_str += "; exit ${lost:-$?}"
-        assert sandbox.runtime is not None
-        result = await sandbox._exec_call(
-            cmd_str,
-            timeout=60,
-            retry_policy=RetryPolicy.SAFE,
-        )
+        result = await read_search(sandbox, cmd_str, timeout=60)
         if getattr(result, "exit_code", None) == _GREP_CWD_MISSING:
             logger.warning(
                 "Grep ran outside its directory, which is missing",
@@ -936,30 +938,17 @@ async def agrep_content(
                 path=logged_path(path),
             )
 
-        output = result.stdout.strip() if result.stdout else ""
+        output, cut = search_output(result)
+        if cut:
+            logger.warning("Grep output passed the read cap", path=logged_path(path))
         if not output:
-            return []
+            # Cut inside its first entry (one line past the cap): none came.
+            return GrepFound(cut_after=0 if cut else None)
 
+        results_strs: list[Any]
         if output_mode == "count":
-            count_results: list[tuple[str, int]] = []
-            for line in output.split("\n"):
-                if ":" in line:
-                    parts = line.rsplit(":", 1)
-                    if len(parts) == 2:
-                        try:
-                            count_results.append((parts[0], int(parts[1])))
-                        except ValueError:
-                            count_results.append((line, 0))
-                else:
-                    count_results.append((line, 0))
-
-            if offset > 0:
-                count_results = count_results[offset:]
-            if head_limit:
-                count_results = count_results[:head_limit]
-            return count_results
-
-        if output_mode == "content":
+            results_strs = parse_counts(output)
+        elif output_mode == "content":
             render = functools.partial(
                 render_grep_json,
                 output,
@@ -975,13 +964,16 @@ async def agrep_content(
                 results_strs = render()
         else:
             results_strs = output.split("\n")
+        reached = len(results_strs)
         if offset > 0:
             results_strs = results_strs[offset:]
         if head_limit:
             results_strs = results_strs[:head_limit]
-        return results_strs
+        # A page already full lost nothing it asked for to the cut.
+        full = bool(head_limit) and len(results_strs) == head_limit
+        return GrepFound(results_strs, reached if cut and not full else None)
 
     except Exception as e:
         await _raise_normalized(sandbox, e, op="grep", path=path)
         logger.warning("Async grep failed", pattern_length=len(pattern), path=logged_path(path), error_type=type(e).__name__)
-        return []
+        return GrepFound()

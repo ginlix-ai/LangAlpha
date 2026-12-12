@@ -4,6 +4,12 @@ tunnel=TUNNEL_URL
 d="$HOME/TUNNEL_DIR"
 lock="$d/setup.lock"
 held=
+fresh=
+# The tunnel key's type, as ssh-keygen takes it, for a key made from here on:
+# P-384, which every OpenSSH since 5.7 makes. A key made before keeps its
+# type, and the file its name (id_ed25519), by which the loop and its
+# uninstaller find the tunnel's ssh.
+tunnel_key_type='-t ecdsa -b 384'
 
 # Writes a file whole under this run's own name and moves it into place, so
 # whoever reads it, a running loop or a run beside this one, finds the old
@@ -135,15 +141,30 @@ draw_pause() {
   seed=$(( (seed + 1) * 75 % 65537 - 1 ))
   pause=$(( $1 / 2 + seed % ($1 + 1) ))
 }
+# The key exchanges ssh is told to prefer: the gateway's, in its order, so
+# the post-quantum hybrid it shares with OpenSSH 9.9 and later (ML-KEM) comes
+# first, then X25519. The gateway lists Streamlined NTRU Prime too, but agrees
+# on it only where its own SSH library has it, so an OpenSSH 9.0 to 9.8 may
+# end on X25519. Only those this ssh lists are passed, since a name it does
+# not know stops it, and they are asked at every try, since ssh may be updated.
+kex_wanted='TUNNEL_KEX'
 delay=5
 while [ -d "$d" ]; do
   started=$(date +%s)
   date > "$log"
+  kex=$(ssh -Q kex 2>/dev/null | W="$kex_wanted" awk '
+    { have[$0] = 1 }
+    END {
+      n = split(ENVIRON["W"], want, " ")
+      for (i = 1; i <= n; i++) if (want[i] in have) s = s (s == "" ? "" : ",") want[i]
+      print s
+    }')
   ssh -F /dev/null -N -T -o BatchMode=yes -o ExitOnForwardFailure=yes \
     -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=15 \
     -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known_hosts" \
     -o CheckHostIP=no -o IdentitiesOnly=yes -o IdentityFile="$d/id_ed25519" \
-    -o IdentityAgent=none -p "$port" -R "langalpha:22:localhost:$sshd_port" \
+    -o IdentityAgent=none ${kex:+-o KexAlgorithms=$kex} \
+    -p "$port" -R "langalpha:22:localhost:$sshd_port" \
     "$login@$gateway" 2>> "$log" &
   child=$!
   wait "$child"
@@ -234,6 +255,21 @@ EOF
   fi
 }
 
+# Takes back a tunnel this run set up, once the pairing it was for failed.
+# Left in place when a later run reuses it: that run marked it in_use.
+take_back() {
+  undo=
+  [ -d "$d" ] || return 0
+  [ -n "$held" ] || lock_setup
+  if [ -e "$d/in_use" ]; then
+    unlock_setup
+    echo "Left the tunnel in place: another run of the command is using it."
+    return 0
+  fi
+  sh "$d/UNINSTALL_SCRIPT"
+  echo "Took the tunnel this command set up off this machine again."
+}
+
 # Leaves this machine holding an SSH connection open to PRODUCT, which reaches
 # the machine's own sshd through it. A later run keeps the tunnel's key, so it
 # keeps the same tunnel, and the computers already on it keep working.
@@ -249,12 +285,16 @@ connect_out() {
   case "$d" in *[!A-Za-z0-9._/@+-]*) fail "The tunnel cannot be kept in $d, whose path has characters it cannot use." ;; esac
   mkdir -p "$d" && chmod 700 "$d" || fail "Could not create $d."
   lock_setup
+  # A tunnel this run sets up is its own to take back should the pairing
+  # fail; one an earlier run left, or a run beside this one set up while
+  # this one waited for the lock, is the tunnel of computers already here.
+  if [ -r "$d/tunnel_id" ]; then : > "$d/in_use"; else fresh=1; fi
   if [ ! -f "$d/id_ed25519" ]; then
     # Made under this run's own name, then linked into place, which fails once
     # the name is taken: should a run get past the lock, the first key in
     # place still wins and every run uses it.
     rm -f "$d/id_ed25519.$$" "$d/id_ed25519.$$.pub"
-    ssh-keygen -q -t ed25519 -N '' -C langalpha-tunnel -f "$d/id_ed25519.$$" </dev/null >/dev/null \
+    ssh-keygen -q $tunnel_key_type -N '' -C langalpha-tunnel -f "$d/id_ed25519.$$" </dev/null >/dev/null \
       && { ln "$d/id_ed25519.$$" "$d/id_ed25519" 2>/dev/null || [ -f "$d/id_ed25519" ] \
         || mv "$d/id_ed25519.$$" "$d/id_ed25519"; } \
       || fail "Could not make a key for the tunnel."
@@ -298,20 +338,27 @@ connect_out() {
 
 echo "Asking PRODUCT to connect..."
 set --
-[ -r "$d/tunnel_id" ] && set -- --data-urlencode "tunnel_id=$(cat "$d/tunnel_id")"
+# A tunnel already here may be one a run beside this one just set up, and
+# this run may be paired through it: marked in_use, that run leaves it.
+if [ -r "$d/tunnel_id" ]; then
+  (: > "$d/in_use") 2>/dev/null
+  set -- --data-urlencode "tunnel_id=$(cat "$d/tunnel_id")"
+fi
 command -v ssh >/dev/null 2>&1 && command -v ssh-keygen >/dev/null 2>&1 \
   && set -- ${1+"$@"} --data-urlencode can_tunnel=1
-send ${1+"$@"}
+report_in ${1+"$@"}
 if [ "$code" = 202 ] && [ "$(printf '%s\n' "$body" | sed -n 1p)" = TUNNEL_CUE ]; then
   printf '%s\n' "$body" | sed 1d
   connect_out
+  [ -z "$fresh" ] || undo=take_back
   echo "Asking PRODUCT to connect through the tunnel..."
-  send --data-urlencode "tunnel_id=$tid" --data-urlencode can_tunnel=1
+  report_in --data-urlencode "tunnel_id=$tid" --data-urlencode can_tunnel=1
   printf '%s\n' "$body"
   [ "$code" = 200 ] && exit 0
   if [ -s "$d/tunnel.log" ]; then
     echo "The tunnel's last try, from $d/tunnel.log:"
     tail -n 5 "$d/tunnel.log"
   fi
+  [ -z "$fresh" ] || take_back
   exit 1
 fi

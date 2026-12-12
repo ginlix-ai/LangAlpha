@@ -36,13 +36,10 @@ class FakeSandboxCalls:
     async def _upload_files_call(self, files: Any, **kwargs: Any) -> Any:
         return await self._runtime_call(self.runtime.upload_files, files, **kwargs)
 
-    async def _download_call(self, path: str, **kwargs: Any) -> Any:
-        return await self._runtime_call(self.runtime.download_file, path, **kwargs)
-
 
 def with_call_helpers(box: Any) -> Any:
     """Give an instance (a SimpleNamespace, say) the helpers, bound to it."""
-    for name in ("_exec_call", "_upload_call", "_upload_files_call", "_download_call"):
+    for name in ("_exec_call", "_upload_call", "_upload_files_call"):
         setattr(box, name, getattr(FakeSandboxCalls, name).__get__(box))
     return box
 

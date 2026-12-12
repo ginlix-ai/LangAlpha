@@ -1,18 +1,13 @@
 import asyncio
-import hashlib
 import json
-import shlex
 import shutil
 import subprocess
-import time
-from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from harness.config.core import SSHConfig
-from harness.core.sandbox.providers._ssh_authorized_key import authorized_key_line
 from harness.core.sandbox.providers.ssh import SSHProbe
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.models.computer import (
@@ -21,21 +16,20 @@ from src.server.models.computer import (
 )
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
 from src.server.services import ssh_computers
-from src.server.services.ssh_pairing import dial, flow, script, state
+from src.server.services.ssh_pairing import dial, flow, state
 from src.server.services.ssh_tunnels import GatewayAddress
-
-_KEY = (
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+from tests.unit.server.services.ssh_pairing_fakes import (
+    _FAKE_CURL,
+    _Redis,
+    _store,
+    _KEY,
+    _OTHER_KEY,
+    _SECOND_KEY,
+    _SETTINGS,
+    _TUNNEL,
+    _TUNNEL_NAME,
+    _pairing,
 )
-_OTHER_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHVXzG7KIOqaXH6YHUnmlYDxqplyW8Ds"
-# Another machine's, whole, for what parses a key rather than only stores it.
-_SECOND_KEY = (
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINtrK5WFrGlR2uf038jBnBgAvICChwc8DD1Mw46Bixsq"
-)
-_TUNNEL = "5b0f3c1e-8d2a-4c6b-9e7f-1a2b3c4d5e6f"
-# What this deployment's gateway key names its machines' tunnels.
-_TUNNEL_NAME = "tunnel-0a1b2c3d"
-_SETTINGS = SSHConfig()
 
 
 def _machine(username="ubuntu", **fields):
@@ -192,12 +186,65 @@ def _missed(*codes):
         (("host_key_mismatch", "timeout"), "unreachable"),
         (("timeout", "timeout"), "timeout"),
         (("private_address",), "private_address"),
+        # The refusal that says which line the machine's sshd does take wins.
+        (("auth_failed", "key_line_refused", "timeout"), "key_line_refused"),
+        # An sshd that answered too old to agree on algorithms beats silence
+        # and something else answering.
+        (("timeout", "unsupported", "host_key_mismatch"), "unsupported"),
+        (("unsupported", "auth_failed"), "auth_failed"),
     ],
 )
 def test_the_diagnosis_names_the_most_telling_failure(codes, expected):
-    error = dial.diagnosis(_machine(), _missed(*codes), tunneled=False)
+    missed = _missed(*codes)
+    machine = _machine(own_addresses=[m.host for m in missed])
+
+    error = dial.diagnosis(machine, missed, tunneled=False)
 
     assert error.code == expected
+
+
+@pytest.mark.parametrize("code", ["key_line_refused", "unsupported"])
+@pytest.mark.parametrize("tunneled", [False, True])
+def test_a_refusal_that_says_what_to_do_keeps_its_sentence(code, tunneled):
+    """Its sentence holds what the generic ones cannot: the line the
+    machine's sshd takes, or the algorithms an old sshd lacks."""
+    failure = SSHConnectError(code, f"the {code} sentence")
+    missed = [dial.Missed("198.51.100.1", 22, failure)]
+    machine = _machine(own_addresses=["198.51.100.1"])
+
+    error = dial.diagnosis(machine, missed, tunneled=tunneled)
+
+    assert (error.code, error.message) == (code, f"the {code} sentence")
+
+
+def test_an_old_sshd_at_an_address_the_machine_does_not_name_is_something_else():
+    """A router's old sshd at the public address is not the machine's to
+    update: the owner is told something else answered, and may enter the
+    address that reaches the machine."""
+    missed = _missed("unsupported")
+
+    error = dial.diagnosis(_machine(), missed, tunneled=False)
+
+    assert error.code == "host_key_mismatch"
+    assert "Something other than this machine answered" in error.message
+
+
+@pytest.mark.parametrize(
+    "code,tunnels",
+    [
+        ("auth_failed", False),
+        ("key_line_refused", False),
+        # What answered may be a router's old sshd, which a tunnel gets past.
+        ("unsupported", True),
+        ("timeout", True),
+    ],
+)
+def test_only_a_refused_key_keeps_the_machine_from_a_tunnel(
+    monkeypatch, code, tunnels
+):
+    monkeypatch.setattr(dial, "tunnels_enabled", lambda: True)
+
+    assert dial.may_tunnel(_machine(can_tunnel=True), _missed(code)) is tunnels
 
 
 def test_a_refused_root_login_says_how_to_allow_it():
@@ -206,382 +253,11 @@ def test_a_refused_root_login_says_how_to_allow_it():
     assert "PermitRootLogin" in error.message
 
 
-def _pairing(*, token="abc", base="https://example.com", expires_in=15 * 60, **fields):
-    return state.PairingState(
-        token=token,
-        user_id="u",
-        base=base,
-        expires_at=datetime.now(timezone.utc) + timedelta(seconds=expires_in),
-        **fields,
-    )
-
-
-def _report_url(token="abc"):
-    return f"https://example.com/api/v1/computers/ssh/pairings/{token}/report"
-
-
-# A token shaped as ``create_pairing`` makes one. Too long to turn up by chance
-# in a run's id or a host key, which a short one like "abc" now and then did.
-_TOKEN = "5d1c0f7e9a2b4c6d8e0f1a2b3c4d5e6f"
-
-# Keeps its arguments, and the config it reads on its stdin when told to.
-_FAKE_CURL = (
-    'printf "%s\\n" "$@" >> "$HOME/curl-args"; '
-    'case " $* " in *" -K - "*) cat > "$HOME/curl-config" ;; esac; '
-)
-
-
-def _serve(monkeypatch, pairing=None, tunnel_name=_TUNNEL_NAME):
-    """The script's render for *pairing*, its key ours."""
-
-    async def load(token):
-        return pairing if pairing is not None else _pairing(token=token)
-
-    async def key(user_id):
-        return {"public_key": f"{_KEY} langalpha"}
-
-    monkeypatch.setattr(state, "load", load)
-    monkeypatch.setattr(script, "ensure_client_key", key)
-    monkeypatch.setattr(
-        script, "deployment_tunnel_name", AsyncMock(return_value=tunnel_name)
-    )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("login_from", [[], ["203.0.113.7", "198.51.100.0/24"]])
-async def test_the_script_authorizes_the_key_once_and_reports_back(
-    tmp_path, monkeypatch, login_from
-):
-    """The script runs with curl and sshd faked, as a machine would run it.
-
-    The line it writes is the one each start converges to, so a machine
-    paired under a ``login_from`` is not rewritten on its first start.
-    """
-    _serve(monkeypatch)
-    rendered = await script.render_script(_TOKEN, SSHConfig(login_from=login_from))
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for name, body in {
-        "uname": "echo Linux",
-        "curl": _FAKE_CURL + 'printf "Connected.\\n200"',
-    }.items():
-        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
-        (bin_dir / name).chmod(0o755)
-    env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin"}
-    (tmp_path / ".ssh").mkdir()
-    (tmp_path / ".ssh" / "authorized_keys").write_text("ssh-rsa OLD")
-
-    for _ in range(2):
-        run = subprocess.run(
-            ["sh", "-c", rendered], env=env, capture_output=True, text=True
-        )
-        assert run.returncode == 0, run.stderr
-    assert "Connected." in run.stdout
-
-    keys = (tmp_path / ".ssh" / "authorized_keys").read_text()
-    line = authorized_key_line(f"{_KEY} langalpha", login_from)
-    assert keys == f"ssh-rsa OLD\n{line}\n"
-    args = (tmp_path / "curl-args").read_text()
-    # The token stays off curl's arguments, which any account can list.
-    assert _TOKEN not in args
-    assert "user=" in args
-    # Each run names itself, so the server tells the two apart.
-    runs = [a for a in args.splitlines() if a.startswith("run=")]
-    assert len(runs) == 2 and len(set(runs)) == 2 and "run=" not in runs
-    config = (tmp_path / "curl-config").read_text()
-    assert config == f'url = "{_report_url(_TOKEN)}"\n'
-
-
-@pytest.mark.asyncio
-async def test_a_script_that_stops_tells_the_server_why(tmp_path, monkeypatch):
-    """Without it the dialog would wait on a run that has ended until it expires."""
-    _serve(monkeypatch)
-    rendered = await script.render_script("abc", _SETTINGS)
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for name, body in {"uname": "echo Linux", "curl": _FAKE_CURL}.items():
-        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
-        (bin_dir / name).chmod(0o755)
-    # A file where the folder goes: the script cannot authorize the key.
-    (tmp_path / ".ssh").write_text("")
-    run = subprocess.run(
-        ["sh", "-c", rendered],
-        env={"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin"},
-        capture_output=True,
-        text=True,
-    )
-
-    assert run.returncode == 1
-    told = (tmp_path / "curl-args").read_text().splitlines()
-    assert f"failed=Could not create {tmp_path}/.ssh." in told
-    assert any(a.startswith("run=") and a != "run=" for a in told)
-    assert (tmp_path / "curl-config").read_text() == f'url = "{_report_url()}"\n'
-
-
-# Stand-ins for what a tunneled run reaches on a Linux machine, the service
-# managers among them, so nothing here starts, stops or reads a real service.
-# The report answers 202 to send the run off to tunnel, and then 200.
-_TUNNEL_FAKES = {
-    "uname": "echo Linux",
-    "curl": _FAKE_CURL
-    + """
-case $(cat "$HOME/curl-config") in
-  *'/tunnel"'*) printf 'tunnel_id=%s\\ngateway_host=gw.example\\ngateway_port=2022\\n' "$TID"
-    printf 'known_hosts=[gw.example]:2022 ssh-ed25519 AAAAgateway\\n200' ;;
-  *) n=$(( $(cat "$HOME/reports" 2>/dev/null || echo 0) + 1 )); echo $n > "$HOME/reports"
-    if [ $((n % 2)) = 1 ]; then printf 'tunnel\\nIt connects out.\\n202'; else printf 'Connected.\\n200'; fi ;;
-esac""",
-    "ssh-keyscan": "echo localhost ssh-ed25519 AAAAmachine",
-    "ssh-keygen": """
-y=
-while [ $# -gt 0 ]; do case $1 in -y) y=1 ;; -f) f=$2; shift ;; esac; shift; done
-if [ -n "$y" ]; then echo "ssh-ed25519 AAAA$(cksum < "$f" | cut -d' ' -f1)"
-else echo "key $$" > "$f" && echo "ssh-ed25519 AAAAx" > "$f.pub"; fi""",
-    "ssh": "exit 0",
-    "systemctl": 'echo "$*" >> "$HOME/systemctl.log"',
-    "loginctl": "exit 0",
-    "crontab": "exit 0",
-    "launchctl": 'echo "$*" >> "$HOME/launchctl.log"; exit 1',
-}
-
-
-@pytest.mark.asyncio
-async def test_tunnels_to_two_deployments_live_side_by_side(tmp_path, monkeypatch):
-    """One login paired with two deployments keeps a tunnel to each, and
-    pairing again with one replaces only its own, keeping its key."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for name, body in _TUNNEL_FAKES.items():
-        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
-        (bin_dir / name).chmod(0o755)
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setattr(script, "tunnels_enabled", lambda: True)
-    units = home / ".config" / "systemd" / "user"
-    deployments = {
-        "tunnel-aaaaaaaa": "11111111-1111-4111-8111-111111111111",
-        "tunnel-bbbbbbbb": "22222222-2222-4222-8222-222222222222",
-    }
-
-    async def pair(name):
-        _serve(monkeypatch, tunnel_name=name)
-        run = subprocess.run(
-            ["sh", "-c", await script.render_script("abc", _SETTINGS)],
-            env={
-                "HOME": str(home),
-                "PATH": f"{bin_dir}:/usr/bin:/bin",
-                "TID": deployments[name],
-            },
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        assert run.returncode == 0, run.stdout + run.stderr
-
-    await pair("tunnel-aaaaaaaa")
-    key = (home / ".langalpha" / "tunnel-aaaaaaaa" / "id_ed25519").read_text()
-    await pair("tunnel-bbbbbbbb")
-    await pair("tunnel-aaaaaaaa")
-
-    for name, tunnel_id in deployments.items():
-        d = home / ".langalpha" / name
-        assert (d / "tunnel_id").read_text() == f"{tunnel_id}\n"
-        uninstall = (d / "uninstall.sh").read_text()
-        assert f"label=ai.langalpha.{name}\n" in uninstall
-        assert f"unit=langalpha-{name}.service\n" in uninstall
-        assert f"ExecStart=/bin/sh {d}/run.sh\n" in (
-            units / f"langalpha-{name}.service"
-        ).read_text()
-    assert (home / ".langalpha" / "tunnel-aaaaaaaa" / "id_ed25519").read_text() == key
-    log = (home / "systemctl.log").read_text().splitlines()
-    assert log.count("--user enable --now langalpha-tunnel-aaaaaaaa.service") == 2
-    assert log.count("--user enable --now langalpha-tunnel-bbbbbbbb.service") == 1
-    # Pairing again took down its own service, and never the other's.
-    assert log.count("--user disable --now langalpha-tunnel-aaaaaaaa.service") == 1
-    assert "--user disable --now langalpha-tunnel-bbbbbbbb.service" not in log
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("tunnels", [False, True])
-async def test_the_script_parses(monkeypatch, tunnels):
-    _serve(monkeypatch)
-    monkeypatch.setattr(script, "tunnels_enabled", lambda: tunnels)
-    rendered = await script.render_script("abc", _SETTINGS)
-
-    run = subprocess.run(["sh", "-n"], input=rendered, capture_output=True, text=True)
-
-    assert run.returncode == 0, run.stderr
-    assert ("setup.lock" in rendered) is tunnels
-
-
-# Every script as rendered, by sha256, pinned when its parts moved out of
-# Python strings: the parts are reassembled, never rewritten. Changed since:
-# the key line, which carries its options, the URLs, which reach curl as
-# config on its stdin, the host keys asked of the machine's own sshd when no
-# file has them, the tunnel loop's waits, drawn at random, the run each
-# report and stop names, and the tunnel's folder and service, named for the
-# deployment (named ``tunnel``, the tunneled ones render as pinned before),
-# and the setup lock, a file the shell creates exclusively.
-_RENDERED = {
-    ("https://langalpha.example.com", False): (
-        "164822f6f1dd3da3692d25d8303c49b61072679dcd8ca7f2cdaf75bb167738ea"
-    ),
-    ("https://langalpha.example.com", True): (
-        "6ea0ced1a79cd6ee8e48f6468bbef77698bee3e4fa8c6f25b2255a4d987d30d4"
-    ),
-    ("http://127.0.0.1:8000", False): (
-        "075b2891f7524801fa0f587509217b062dfac0790f4d8b04e9b5abfa77cac524"
-    ),
-    ("http://127.0.0.1:8000", True): (
-        "8e556cc62a2fbc5219b8ccd348cd27600d763a33b040a6c8d8171309eea48b5b"
-    ),
-    ("http://[::1]:8000", False): (
-        "2b70537889e0496254c0999740ee53fc4bec8f71d9307c85dcde00e176327d1e"
-    ),
-    ("http://[::1]:8000", True): (
-        "7ff69889589a79c8b474a37b7b041af6e735a1c82cbb1b836eacd621077feeac"
-    ),
-    (None, False): "59d0a2e548d9fa61be969ee269ed92e8620e74903b4fc7f3357faf1a8c489c89",
-}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("base,tunnels", list(_RENDERED))
-async def test_the_script_renders_byte_for_byte_as_it_did(monkeypatch, base, tunnels):
-    async def load(token):
-        if base is None:
-            return None
-        return _pairing(token=token, base=base)
-
-    async def key(user_id):
-        assert user_id == "u"
-        return {"public_key": f"{_KEY} langalpha"}
-
-    monkeypatch.setattr(state, "load", load)
-    monkeypatch.setattr(script, "ensure_client_key", key)
-    monkeypatch.setattr(script, "tunnels_enabled", lambda: tunnels)
-    monkeypatch.setattr(
-        script, "deployment_tunnel_name", AsyncMock(return_value=_TUNNEL_NAME)
-    )
-
-    rendered = await script.render_script("0123456789abcdef0123456789abcdef", _SETTINGS)
-
-    assert hashlib.sha256(rendered.encode()).hexdigest() == _RENDERED[(base, tunnels)]
-
-
-@pytest.mark.asyncio
-async def test_an_expired_command_says_so_instead_of_failing_silently(monkeypatch):
-    async def load(token):
-        return None
-
-    monkeypatch.setattr(state, "load", load)
-    run = subprocess.run(
-        ["sh", "-c", await script.render_script("gone", _SETTINGS)],
-        capture_output=True,
-        text=True,
-    )
-
-    assert run.returncode == 1
-    assert "expired" in run.stderr
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("login_from", [[], ["203.0.113.7"]])
-async def test_the_helper_is_given_the_line_the_script_would_authorize(
-    monkeypatch, login_from
-):
-    _serve(monkeypatch)
-    settings = SSHConfig(login_from=login_from)
-
-    line = await script.pairing_key("abc", settings)
-
-    assert line == authorized_key_line(f"{_KEY} langalpha", login_from)
-    assert shlex.quote(line) in await script.render_script("abc", settings)
-
-
-@pytest.mark.asyncio
-async def test_an_expired_pairing_gives_the_helper_no_key(monkeypatch):
-    monkeypatch.setattr(state, "load", AsyncMock(return_value=None))
-
-    assert await script.pairing_key("gone", _SETTINGS) is None
-
-
-class _Redis:
-    """The few hash commands a pairing uses, each transaction applied whole."""
-
-    def __init__(self):
-        self.hashes = {}
-
-    async def hgetall(self, key):
-        return dict(self.hashes.get(key, {}))
-
-    def pipeline(self, transaction):
-        assert transaction
-        return _Pipeline(self)
-
-
-class _Pipeline:
-    def __init__(self, redis):
-        self.redis, self.queued = redis, []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    def __getattr__(self, command):
-        return lambda *args, **kwargs: self.queued.append((command, args, kwargs))
-
-    async def execute(self):
-        hashes, results = self.redis.hashes, []
-        for command, args, kwargs in self.queued:
-            key = args[0]
-            if command == "exists":
-                results.append(int(key in hashes))
-            elif command == "hset":
-                fields = kwargs.get("mapping") or {args[1]: args[2]}
-                hashes.setdefault(key, {}).update(
-                    {f.encode(): v.encode() for f, v in fields.items()}
-                )
-                results.append(len(fields))
-            elif command == "hsetnx":
-                fields = hashes.setdefault(key, {})
-                results.append(int(args[1].encode() not in fields))
-                fields.setdefault(args[1].encode(), args[2].encode())
-            elif command == "hmget":
-                fields = hashes.get(key, {})
-                results.append([fields.get(f.encode()) for f in args[1]])
-            elif command == "hdel":
-                for field in args[1:]:
-                    hashes.get(key, {}).pop(field.encode(), None)
-                results.append(len(args) - 1)
-            elif command == "pexpireat":
-                if args[1] <= time.time() * 1000:
-                    hashes.pop(key, None)
-                results.append(1)
-        return results
-
-
 @pytest.fixture
 def redis(monkeypatch):
     fake = _Redis()
     monkeypatch.setattr(state, "_redis", lambda: fake)
     return fake
-
-
-async def _store(*, expires_in=15 * 60, **fields):
-    """A pairing as the mint left it, then the given fields as their writers would."""
-    pairing = _pairing(expires_in=expires_in)
-    minted = {
-        "user_id": pairing.user_id,
-        "base": pairing.base,
-        "expires_at": pairing.expires_at.isoformat(),
-    }
-    await state._write(pairing, {"pairing": json.dumps(minted), **fields})
-    return await state.load(pairing.token)
 
 
 @pytest.mark.asyncio
@@ -1092,40 +768,6 @@ async def test_the_command_hands_curl_its_url_on_stdin(
     assert config == f'url = "{pairing.script_url}"\n'
 
 
-@pytest.mark.parametrize(
-    "base,local",
-    [
-        ("http://localhost:8000", True),
-        ("http://127.0.0.1:8000", True),
-        ("http://[::1]:8000", True),
-        ("http://app.localhost", True),
-        ("http://192.168.1.20:8000", False),
-        ("https://langalpha.example.com", False),
-    ],
-)
-def test_a_loopback_base_makes_a_command_for_this_machine_only(base, local):
-    assert state.base_is_local(base) is local
-
-
-@pytest.mark.parametrize(
-    "configured,expected",
-    [
-        ("http://host.docker.internal:8000", "http://127.0.0.1:8000"),
-        ("http://host.containers.internal:8000/", "http://127.0.0.1:8000"),
-        ("https://langalpha.example.com/", "https://langalpha.example.com"),
-        ("http://192.168.1.20:8000", "http://192.168.1.20:8000"),
-        ("", "http://127.0.0.1:8000"),
-        ("http://localhost:8000", "http://127.0.0.1:8000"),
-    ],
-)
-def test_a_base_only_containers_resolve_gives_way_to_the_browsers(
-    monkeypatch, configured, expected
-):
-    monkeypatch.setattr(state, "effective_relay_base_url", lambda kind: configured)
-
-    assert state.pairing_base("http://127.0.0.1:8000/") == expected
-
-
 @pytest.fixture
 def dial_budget(monkeypatch):
     """The budget replaced by a recorder, and the dial by a counter."""
@@ -1306,3 +948,20 @@ async def test_a_bound_pairing_keeps_its_computer_across_workers(redis, monkeypa
     )
 
     assert (await state.load(minted.token)).computer_id == "c-1"
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "169.254.169.254",  # link-local, where most clouds' metadata answers
+        "fd00:ec2::254",  # AWS's IPv6 metadata service, not link-local
+        "100.100.100.200",  # Alibaba's metadata service
+        "64:ff9b::a9fe:a9fe",  # link-local through NAT64
+        "fe80::1",
+        "224.0.0.1",
+    ],
+)
+def test_an_address_the_connect_never_dials_is_no_candidate(address):
+    machine = _machine(addresses=[address, "203.0.113.10"])
+    tried = dial.candidates(machine, settings=_ANYWHERE, tunnel_id=None)
+    assert [c.host for c in tried] == ["203.0.113.10"]

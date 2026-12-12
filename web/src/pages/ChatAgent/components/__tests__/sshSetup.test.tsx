@@ -318,6 +318,19 @@ describe('pairing', () => {
     expect(await screen.findByText('me@198.51.100.7:2222')).toBeInTheDocument();
   });
 
+  it.each(['key_line_refused', 'key_type_refused'])('offers no address when the machine itself refused the key: %s', async (code) => {
+    mockStatus.mockResolvedValue(status({
+      status: 'failed',
+      machine: MACHINE,
+      error: { code, message: 'The machine refused the key line.' },
+    }));
+    open();
+    await pickSsh(userEvent.setup());
+
+    expect(await screen.findByText('The machine refused the key line.')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Host or SSH command' })).not.toBeInTheDocument();
+  });
+
   it('keeps the login the command ran as', async () => {
     mockStatus.mockResolvedValue(status({
       status: 'failed',
