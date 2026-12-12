@@ -26,8 +26,15 @@ ENV VITE_CDN_BASE=${VITE_CDN_BASE}
 # Declared without a default or an ENV, so a build that passes nothing keeps
 # the app's own default, which an empty variable here would override. No
 # web/.env reaches the build (.dockerignore): pass values as build arguments.
+# tests/unit/deploy/test_web_image_build_args.py fails when the app reads a
+# build setting that has no ARG here.
 ARG VITE_PRIVACY_URL
 ARG VITE_SUPPORT_CONTACT_ENABLED
+ARG VITE_CONTACT_EMAILS
+ARG VITE_SENTRY_DSN
+ARG VITE_SENTRY_ENVIRONMENT
+ARG VITE_COOKIE_DOMAIN
+ARG VITE_APP_ENTRY_PATH
 # The product the build carries, the same way: unset keeps the app's default
 # (finance, LangAlpha's name and pages), while a value passed empty means
 # none, so VITE_PACKS= builds the app with no pack. A deployment takes these
