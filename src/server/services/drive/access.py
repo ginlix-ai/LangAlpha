@@ -22,6 +22,9 @@ from src.server.services.features import Member
 
 NO_SUCH_SPACE = "No such space"
 
+#: The space kinds this build knows; a space of any other kind is left alone.
+KNOWN_KINDS = ("personal", "org", "team")
+
 
 def canonical_id(value: str, message: str) -> str:
     """``value`` as a canonical id; anything else names nothing."""
@@ -36,7 +39,10 @@ def reached(space: Space, user_id: str, member: Member | None) -> Space | None:
     (None: in no organization, or suspended there), saying whether they
     manage it: their own space, or a team they are an admin of. Nothing
     tells the server who an organization's admins are, so no one manages its
-    space yet. None for a space they may not use."""
+    space yet. None for a space they may not use, and for one of a kind this
+    build does not know, which is left alone."""
+    if space.kind not in KNOWN_KINDS:
+        return None
     if space.kind == "personal":
         return dataclasses.replace(space, manager=True) if space.user_id == user_id else None
     if member is None or member.org.id != space.org_id:
@@ -179,7 +185,7 @@ async def folder_shown(user_id: str, space_ref: str) -> str | None:
         return None
     try:
         space = await rows.get_space(canonical_id(space_ref, NO_SUCH_SPACE))
-        if space is None:
+        if space is None or space.kind not in KNOWN_KINDS:
             return None
         if space.kind == "personal":
             return space.folder if space.user_id == user_id else None

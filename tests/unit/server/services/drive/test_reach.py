@@ -558,3 +558,23 @@ async def test_a_listing_reads_no_titles_so_a_colleagues_thread_stays_off(drive_
         async with drive_client(Principal(USER, "session")) as c:
             listed = (await c.get("/api/v1/drive/team-alpha/entries")).json()["entries"]
     assert [e["modified_by"]["thread_id"] for e in listed] == [f"t-{USER}", None]
+
+
+def test_a_space_of_an_unknown_kind_is_reached_by_no_one():
+    """The kind decides what a caller may do there, so one this build does
+    not know is left alone, the owner's and a member's alike."""
+    odd = replace(ALPHA, kind="shelf")
+    assert reached(odd, USER, _member()) is None
+    assert reached(replace(MINE, kind="shelf"), USER, None) is None
+
+
+@pytest.mark.asyncio
+async def test_a_space_of_an_unknown_kind_is_not_found_by_id():
+    odd = replace(ALPHA, kind="shelf")
+    with (
+        patch(f"{READS}.get_space", AsyncMock(return_value=odd)),
+        patch(MEMBER_OF, AsyncMock(return_value=_member())),
+    ):
+        with pytest.raises(DriveError) as refused:
+            await drive.reach(USER, odd.space_id)
+    assert refused.value.code == "not_found"

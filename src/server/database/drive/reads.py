@@ -382,24 +382,33 @@ async def changes(space_id: str, since: int, limit: int | None = None) -> Change
     return Changes(entries=[entry_from_row(r) for r in rows], cursor=cursor, resync=False)
 
 
+#: The space kinds this build maintains; the sweep passes over any other.
+_KNOWN_KIND = "s.kind IN ('personal', 'org', 'team')"
+
+
 async def spaces_to_maintain(trash_days: int, grace_seconds: int, limit: int) -> list[str]:
     """Spaces the sweep has work in: trash or tombstones past their days,
     released copies past their grace, or undo copies whose time is up
     (``ix_drive_entries_undo``), at most ``limit`` of each. Of the last,
     those whose copy has been due longest: a pass ends a batch of each
     space's windows, so with more spaces due than a pass takes, one left
-    out is first in a later pass."""
+    out is first in a later pass. A space of a kind this build does not know
+    is left alone, and is passed over before each limit, so it never takes a
+    known space's place in a pass."""
     rows = await fetch(
         f"""
         (SELECT DISTINCT e.space_id::text AS space_id FROM drive_entries e
-          WHERE {EXPIRED_SQL} LIMIT %(limit)s)
+           JOIN drive_spaces s ON s.space_id = e.space_id
+          WHERE {_KNOWN_KIND} AND {EXPIRED_SQL} LIMIT %(limit)s)
         UNION
-        (SELECT DISTINCT space_id::text FROM drive_contents
-          WHERE released_at < now() - make_interval(secs => %(grace)s) LIMIT %(limit)s)
+        (SELECT DISTINCT c.space_id::text FROM drive_contents c
+           JOIN drive_spaces s ON s.space_id = c.space_id
+          WHERE {_KNOWN_KIND} AND c.released_at < now() - make_interval(secs => %(grace)s) LIMIT %(limit)s)
         UNION
-        (SELECT space_id::text FROM drive_entries
-          WHERE undo_until <= now() AND deleted_at IS NULL
-          GROUP BY space_id ORDER BY min(undo_until) LIMIT %(limit)s)
+        (SELECT e.space_id::text FROM drive_entries e
+           JOIN drive_spaces s ON s.space_id = e.space_id
+          WHERE {_KNOWN_KIND} AND e.undo_until <= now() AND e.deleted_at IS NULL
+          GROUP BY e.space_id ORDER BY min(e.undo_until) LIMIT %(limit)s)
         """,
         {"days": trash_days, "hours": TOMBSTONE_HOURS, "grace": grace_seconds, "limit": limit},
     )
