@@ -8,11 +8,13 @@ be read together.
 
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from harness.core.paths import SandboxLayout, name_fold
+from harness.core.sandbox.providers import _ssh_bootstrap as bootstrap
 from harness.core.sandbox.providers.ssh_errors import (
     MACHINE_ID_PATTERN,
     SSHConnectError,
@@ -24,6 +26,48 @@ from src.config.product import get_product
 # A file, not ``.langalpha``: that is the runtime's folder in the home, and a
 # home holding it must not read as some computer's root.
 ROOT_MARKER = ".langalpha-root"
+
+# A new computer's folder when none is named: ``~/langalpha``, then
+# ``~/langalpha-2`` and on, the first one free.
+_DEFAULT_ROOT = "langalpha"
+_DEFAULT_ROOTS = 99
+
+
+def default_root_dirs(home: str) -> list[str]:
+    """The folders a new computer on a login with *home* may be given, in
+    the order they are offered."""
+    base = posixpath.join(home or "/", _DEFAULT_ROOT)
+    return [base] + [f"{base}-{n}" for n in range(2, _DEFAULT_ROOTS + 1)]
+
+
+# Part of the probe: ``rootmark<n>=<id>`` for each default folder (``n`` its
+# place in ``default_root_dirs``) whose mark names a computer that still has
+# its folder on the login, which ``root_dir_script`` refuses with exit 10.
+# The marks are on the machine alone: a computer of another account, or of
+# another server, appears in no database the suggestion reads. Expects the
+# login's real home in ``$h``.
+DEFAULT_ROOT_MARKS_SH = (
+    f'(c="$h/{bootstrap.STATE_DIR}/computers"; n=1\n'
+    f'while [ "$n" -le {_DEFAULT_ROOTS} ]; do\n'
+    f'  r="$h"/{_DEFAULT_ROOT}; [ "$n" = 1 ] || r="$r-$n"\n'
+    f'  if [ -f "$r/{ROOT_MARKER}" ] && [ ! -L "$r" ]; then\n'
+    f'    o=; {{ read -r o < "$r/{ROOT_MARKER}"; }} 2>/dev/null\n'
+    '    [ -n "$o" ] && [ -d "$c/$o" ] && printf \'rootmark%s=%s\\n\' "$n" "$o"\n'
+    "  fi\n"
+    "  n=$((n + 1))\n"
+    "done)\n"
+)
+
+
+def default_root_marks(home: str, facts: Mapping[str, str]) -> dict[str, str]:
+    """The default folders other computers hold, each with the computer its
+    mark names, from the probe's ``DEFAULT_ROOT_MARKS_SH`` lines."""
+    marks: dict[str, str] = {}
+    for n, path in enumerate(default_root_dirs(home), start=1):
+        owner = facts.get(f"rootmark{n}", "").strip()
+        if owner:
+            marks[path] = owner
+    return marks
 
 
 # One claim of a root at a time on the login, from the look at the folder to

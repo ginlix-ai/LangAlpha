@@ -421,7 +421,9 @@ class ComputerSSHProbeResponse(BaseModel):
         description=(
             "The folder a computer created without root_dir would work in: "
             "~/langalpha in the login's home, or the next free ~/langalpha-N "
-            "when another of the caller's computers already uses it"
+            "when another of the caller's computers already uses it, or a "
+            "computer the caller does not have (another account's, or another "
+            "server's) marked it on the machine"
         ),
     )
 

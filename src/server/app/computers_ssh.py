@@ -22,7 +22,7 @@ from starlette.requests import ClientDisconnect
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.app import computers
-from src.server.database.computer import get_computer, get_computers_for_user
+from src.server.database.computer import get_computer
 from src.server.dependencies.usage_limits import assert_provider_allowed
 from src.server.models.computer import (
     ComputerSSHAddress,
@@ -47,7 +47,7 @@ from src.server.services.ssh_computers import (
     key_install,
     probe,
     probe_response,
-    suggested_root_dir,
+    suggest_root_dir,
 )
 from src.server.dependencies.principal import ComputerAddUserId, ReadUserId
 
@@ -212,12 +212,8 @@ async def probe_ssh(request: ComputerSSHProbeRequest, x_user_id: ComputerAddUser
         )
     return probe_response(
         found,
-        suggested_root_dir=suggested_root_dir(
-            await get_computers_for_user(x_user_id),
-            home=found.home,
-            host_key=found.host_key,
-            host=request.host,
-            port=request.port,
+        suggested_root_dir=await suggest_root_dir(
+            x_user_id, found, host=request.host, port=request.port
         ),
     )
 
