@@ -57,11 +57,13 @@ pub async fn run(dir: &Path) -> Result<()> {
     folder::prepare(dir)?;
     let last_run = marker::begin(dir)?;
     marker::on_panic(dir.to_path_buf());
-    if let LastRun::Unclean(_) = last_run {
-        let cause = last_run.detail().unwrap_or("no cause recorded");
-        warn!("The last run ended without a clean stop: {cause}");
-    } else {
-        info!(last_run = last_run.word(), "Starting");
+    match last_run {
+        LastRun::Unclean(_) => {
+            let cause = last_run.detail().unwrap_or("no cause recorded");
+            warn!("The last run ended without a clean stop: {cause}");
+        }
+        LastRun::Lost => info!("The machine went down while the last run was running"),
+        _ => info!(last_run = last_run.word(), "Starting"),
     }
     watchdog::start(dir.to_path_buf())?;
     let account = Account::current()?;

@@ -66,6 +66,7 @@ fn lines(written: &Written, running: Option<u32>, now: SystemTime) -> Vec<(&'sta
         LastRun::First => "none before this one".into(),
         LastRun::Unclean(None) => "ended unexpectedly".into(),
         LastRun::Unclean(Some(detail)) => format!("ended unexpectedly: {detail}"),
+        LastRun::Lost => "ended when the machine went down".into(),
     };
     let log = match &state.log {
         None => "the terminal it was started from".into(),

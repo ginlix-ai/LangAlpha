@@ -261,7 +261,7 @@ pub fn keep_awake(on: bool) -> anyhow::Result<()> {
 }
 
 /// The id of this boot, which tells a reboot from a restart of the helper.
-fn boot_id() -> Option<String> {
+pub fn boot_id() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
         let name = c"kern.bootsessionuuid";

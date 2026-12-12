@@ -246,7 +246,7 @@ class ComputerSSHHealthDetail(BaseModel):
     while connected, an announcement's cause, or a signed report's body."""
 
     last_run: Optional[str] = Field(
-        None, description="How the helper's previous run ended: clean, unclean or first"
+        None, description="How the helper's previous run ended: clean, unclean, lost (the machine went down under it) or first"
     )
     last_run_detail: Optional[str] = Field(None, description="Its panic message, when there was one")
     wsl: Optional[bool] = None

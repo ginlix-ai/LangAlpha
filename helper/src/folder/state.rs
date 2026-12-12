@@ -267,4 +267,12 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn reads_back_a_run_the_machine_lost() {
+        let lost = STATE_EXAMPLE.replace("last_run=clean", "last_run=lost");
+        let written = State::parse(&lost).expect(&lost);
+        assert_eq!(written.state.last_run, LastRun::Lost);
+        assert_eq!(written.state.render_as(4242, "0.2.0"), lost);
+    }
 }

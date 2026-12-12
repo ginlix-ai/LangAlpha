@@ -26,8 +26,9 @@ them, so neither side can drift alone.
   goes on without control.
 - `hello` comes first on every connect, then `state` whenever it changes.
   `last_run` is `clean`, `unclean` (the previous run left its marker and
-  didn't stop cleanly) or `first`; `last_run_detail` carries a panic message
-  when there was one. `slept_s` is how long the machine was announced asleep
+  didn't stop cleanly), `lost` (it left its marker in an earlier boot: the
+  machine went down with it running) or `first`; `last_run_detail` carries a
+  panic message when there was one, and never comes with `lost`. `slept_s` is how long the machine was announced asleep
   before this connect, or null.
 - `sleeping` and `stopping` come just before the helper closes the tunnel on
   purpose. The gateway answers each with `ack` and records the cause, so the
