@@ -80,6 +80,7 @@ async def test_live_run_maps_to_running_with_reconnect(threads_client):
         ],
         "runs": [],
         "steers": [],
+        "messages": [],
     }
 
 
@@ -156,6 +157,7 @@ async def test_terminal_attempt_maps_to_public_vocabulary(
         ],
         "runs": [],
         "steers": [],
+        "messages": [],
     }
 
 
@@ -187,7 +189,7 @@ async def test_thread_absent_from_ledger_is_omitted(threads_client):
     resp, _ = await _liveness(threads_client, {}, tid)
 
     assert resp.status_code == 200
-    assert resp.json() == {"liveness": [], "runs": [], "steers": []}
+    assert resp.json() == {"liveness": [], "runs": [], "steers": [], "messages": []}
 
 
 @pytest.mark.asyncio
@@ -212,7 +214,7 @@ async def test_empty_ids_returns_empty_without_query(threads_client):
     resp, ledger = await _liveness(threads_client, {}, " , ,")
 
     assert resp.status_code == 200
-    assert resp.json() == {"liveness": [], "runs": [], "steers": []}
+    assert resp.json() == {"liveness": [], "runs": [], "steers": [], "messages": []}
     ledger.assert_not_awaited()
 
 
@@ -306,7 +308,7 @@ async def test_runs_alone_read_no_threads(threads_client):
     resp, ledger, owned = await _liveness_runs(threads_client, {}, {}, {"runs": rid})
 
     assert resp.status_code == 200
-    assert resp.json() == {"liveness": [], "runs": [], "steers": []}
+    assert resp.json() == {"liveness": [], "runs": [], "steers": [], "messages": []}
     ledger.assert_not_awaited()
     owned.assert_awaited_once_with([rid], CALLER)
 
@@ -393,6 +395,7 @@ async def test_a_taken_steer_names_its_run_and_that_run_answers_in_runs(
         "steers": [
             {"steer_id": sid, "thread_id": tid, "state": "taken", "run_id": rid}
         ],
+        "messages": [],
     }
     ledger.assert_not_awaited()
     owned.assert_not_awaited()
@@ -437,6 +440,7 @@ async def test_a_steer_no_run_took_names_no_run(threads_client, state):
         "steers": [
             {"steer_id": sid, "thread_id": tid, "state": state, "run_id": None}
         ],
+        "messages": [],
     }
 
 
@@ -447,7 +451,7 @@ async def test_an_unknown_steer_is_omitted(threads_client):
         threads_client, {}, {"steers": str(uuid.uuid4())}
     )
 
-    assert resp.json() == {"liveness": [], "runs": [], "steers": []}
+    assert resp.json() == {"liveness": [], "runs": [], "steers": [], "messages": []}
 
 
 @pytest.mark.asyncio
@@ -565,3 +569,34 @@ async def test_owned_steers_drop_non_uuid_ids_before_bind():
 
     assert got == {}
     cursor.execute.assert_not_called()
+
+
+OWNED_MESSAGES = "src.server.database.agent_messages.get_owned_messages"
+
+
+async def _messages(threads_client, rows, ids):
+    with patch(OWNED_MESSAGES, AsyncMock(return_value=rows)) as owned:
+        resp = await threads_client.get(
+            "/api/v1/threads/dispatches/liveness", params={"messages": ids}
+        )
+    return resp, owned
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turn", [4, None])
+async def test_a_message_names_the_turn_that_holds_it_or_none_yet(threads_client, turn):
+    mid, tid = str(uuid.uuid4()), str(uuid.uuid4())
+    row = {"message_id": mid, "thread_id": tid, "as_report": False, "turn_index": turn}
+
+    resp, owned = await _messages(threads_client, [row], mid)
+
+    assert resp.json()["messages"] == [row]
+    owned.assert_awaited_once_with([mid], CALLER)
+
+
+@pytest.mark.asyncio
+async def test_another_users_message_is_not_returned(threads_client):
+    resp, owned = await _messages(threads_client, [], str(uuid.uuid4()))
+
+    assert resp.json()["messages"] == []
+    assert owned.await_args.args[1] == CALLER

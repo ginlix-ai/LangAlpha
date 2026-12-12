@@ -72,6 +72,9 @@ export interface LocationState {
   focusTurn?: number;
   fromThreadId?: string;
   fromWorkspaceId?: string;
+  /** Whether `fromThreadId` is a Home thread, which the back button names as
+   *  the Chief of Staff. Absent from a hand-off, which only Home makes. */
+  fromHome?: boolean;
   /**
    * Widget context snapshots forwarded from the dashboard's send. Re-seeds
    * the chat input's deck rail on mount so the user sees the same chips they

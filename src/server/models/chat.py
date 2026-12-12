@@ -403,13 +403,48 @@ class CommandReport(BaseModel):
     chart_layers: Optional[List[PublishedLayer]] = None
 
 
+class AgentMessageReport(BaseModel):
+    """Another agent's message to this thread (``message_agent``).
+
+    ``thread_id`` is the sending thread, and ``workspace_id`` and
+    ``workspace_name`` its workspace (None for Home). ``sender_kind`` says
+    who sent it: an automation's run (``sender_name`` its name), a
+    workspace's analyst, or the Chief of Staff in Home. ``text`` is the
+    message as sent, which the row shows; a share drops it with the rest.
+    """
+
+    kind: Literal["agent_message"]
+    thread_id: str
+    workspace_id: Optional[str] = None
+    workspace_name: Optional[str] = None
+    sender_kind: Literal["automation", "workspace", "home"]
+    sender_name: Optional[str] = None
+    message_id: str
+    text: str
+
+
+class AutomationStoppedReport(BaseModel):
+    """An automation saved from this thread that was switched off: after
+    ``failures`` failed runs in a row (``max_failures``), or at once when the
+    user's own model key was rejected (``provider_auth``). ``file_name`` is
+    its file under the user's automations folder."""
+
+    kind: Literal["automation_stopped"]
+    automation_id: str
+    name: str
+    reason: Literal["max_failures", "provider_auth"]
+    failures: Optional[int] = None
+    file_name: str
+
+
 # What a report-back turn announces, kept on its query row for display only.
 # The turn's own message is model-facing and hidden from the user, so history
 # shows a labelled row built from this instead. Only the server's own
 # report-back requests keep it: any other request has it dropped once parsed,
 # so a malformed one is still refused there.
 ReportSource = Annotated[
-    AnalystReport | TaskReport | CommandReport, Field(discriminator="kind")
+    AnalystReport | TaskReport | CommandReport | AgentMessageReport | AutomationStoppedReport,
+    Field(discriminator="kind"),
 ]
 
 

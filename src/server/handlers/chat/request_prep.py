@@ -40,6 +40,8 @@ from src.server.contracts.turn_kinds import (
 from src.server.database import conversation as qr_db
 from src.server.database.conversation.threads_write import remember_thread_llm_model
 from src.server.services.forks.model import ForkLineage
+from src.server.services.turn_origin import CONFIG_KEY as TURN_ORIGIN_KEY
+from src.server.services.turn_origin import turn_origin
 from src.server.services.llm.thread_model import NamedModel
 from src.server.services.runs.pending_input import (
     PENDING_INPUT_KEY,
@@ -620,6 +622,8 @@ def build_turn_context(
     carried_unwatched: bool | None = None,
     home_away: HomeAway | None = None,
     home_back: dict[str, Any] | None = None,
+    saved_from_thread_id: str | None = None,
+    own_data: bool = True,
 ) -> TurnContext:
     """What this turn knows about itself: the request's surface plus the prior row.
 
@@ -636,7 +640,9 @@ def build_turn_context(
     from ``carry.carried_unwatched``). ``sent_at`` is when the server
     received the request, ahead of admission and the workspace's start.
     ``home_away`` and ``home_back`` say where a Home turn runs
-    (``home_placement``).
+    (``home_placement``). ``saved_from_thread_id`` is the thread an
+    automation's turn was saved from and ``own_data`` whether the build
+    binds ``message_agent`` (see ``services/turn_origin.py``).
 
     The zone is the profile's before the request's: a channel or an
     automation's own request names none, and the request alone would put
@@ -652,8 +658,7 @@ def build_turn_context(
         sent_at=sent_at,
         platform=request.platform,
         device=request.device,
-        origin=request.origin.type if request.origin else None,
-        origin_agent=request.origin.agent if request.origin else None,
+        origin=turn_origin(request, saved_from=saved_from_thread_id, own_data=own_data),
         surface_rules=request.surface_rules,
         inherits_rules=inherits_rules or is_notification_turn(request),
         unwatched=(
@@ -973,6 +978,7 @@ def build_graph_config(
     base_checkpoint_id: str | None = None,
     from_server: bool = False,
     job_env: Mapping[str, str] | None = None,
+    turn_origin: Any = None,
 ) -> dict:
     """Build the LangGraph ``config`` dict for an agent turn.
 
@@ -989,7 +995,9 @@ def build_graph_config(
     (``turn_start_checkpoint_id``). ``from_server`` says the server sent the
     request, so the trace believes the origin it names. ``job_env`` is what
     the packs read off the request for the turn's sandbox jobs
-    (``pack_context.read``).
+    (``pack_context.read``). ``turn_origin`` is the turn's origin
+    (``TurnContext.origin``), which ``message_agent`` reads to name who the
+    message is from and what it may reach.
     """
     langsmith_tags = get_langsmith_tags(locale=request.locale)
     langsmith_metadata = get_langsmith_metadata(
@@ -1030,6 +1038,8 @@ def build_graph_config(
     # the jobs get it and the prompt never does.
     if job_env:
         configurable[JOB_ENV_KEY] = dict(job_env)
+    if turn_origin is not None:
+        configurable[TURN_ORIGIN_KEY] = turn_origin
     if extra_configurable:
         configurable.update(extra_configurable)
     if skill_contexts:

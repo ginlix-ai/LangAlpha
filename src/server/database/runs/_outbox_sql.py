@@ -7,19 +7,56 @@ outbox's modules use (``outbox``, ``steers``, ``task_steers``,
 from typing import Any, Dict, List, Sequence
 
 from src.server.database import pool
+from src.server.database.agent_messages import AGENT_MESSAGE_HOOK, AUTOMATION_STOPPED_HOOK
 from src.server.database.runs.alerts import REPORT_HOOK_TYPES
 from src.server.database.runs.alerts import sql_list as _sql_list
 
 
-# A pending steer keeps ``next_retry_at='infinity'`` for its whole life, so a
-# build without a steer executor never sees it: across a blue/green flip the
-# old color's drainer claims any pending row whose ``next_retry_at`` is due and
-# nacks an unknown hook type toward dead. When a steer is due lives in its
-# payload instead (``due_at``), which only this build's claim reads; every
-# write that parks a steer again drops it.
+# A pending job of these types keeps ``next_retry_at='infinity'`` for its whole
+# life, so a build without its executor never sees it: across a blue/green flip
+# the old color's drainer claims any pending row whose ``next_retry_at`` is due
+# and nacks an unknown hook type toward dead. When one is due lives in its
+# payload instead (``due_at``), which only this build's claim reads
+# (``outbox._PAYLOAD_DUE_SQL``); every write that parks one again drops it, so
+# ``'infinity'`` without ``due_at`` is parked. A type joins here in the release
+# that adds it; one an older build can run gains nothing.
+PAYLOAD_DUE_TYPES = ("steer", AGENT_MESSAGE_HOOK, AUTOMATION_STOPPED_HOOK)
+_PAYLOAD_DUE_TYPES_SQL = _sql_list(PAYLOAD_DUE_TYPES)
+
+
 def _steer_due_at_sql(payload: str, at: str) -> str:
     """``payload`` (a jsonb expression) due at ``at``."""
     return f"(({payload}) - 'due_at') || jsonb_build_object('due_at', {at})"
+
+
+def due_retry_sql(at: str, a: str = "") -> str:
+    """The ``next_retry_at`` that makes a pending job due at ``at``:
+    ``'infinity'`` for a type due by its payload (``due_payload_sql``).
+    ``a`` is the hook_outbox alias, if any."""
+    c = f"{a}." if a else ""
+    return (
+        f"CASE WHEN {c}hook_type IN {_PAYLOAD_DUE_TYPES_SQL}"
+        f" THEN 'infinity'::timestamptz ELSE {at} END"
+    )
+
+
+def due_payload_sql(payload: str, at: str, a: str = "") -> str:
+    """``payload`` (a jsonb expression) of a job made due at ``at``: with
+    ``due_at`` for a type due by its payload, as it is otherwise."""
+    c = f"{a}." if a else ""
+    return (
+        f"CASE WHEN {c}hook_type IN {_PAYLOAD_DUE_TYPES_SQL}"
+        f" THEN {_steer_due_at_sql(payload, at)} ELSE {payload} END"
+    )
+
+
+def parked_sql(a: str) -> str:
+    """The job ``a`` waits on something other than the clock: ``'infinity'``
+    and not due by its payload."""
+    return (
+        f"({a}.next_retry_at IS NOT DISTINCT FROM 'infinity'::timestamptz"
+        f" AND NOT ({a}.payload ? 'due_at'))"
+    )
 
 
 # The report-backs on a thread's own chain. The report types a live turn may
@@ -149,7 +186,7 @@ async def _repark_thread_steers(
 ) -> None:
     """Drop the holds and set when the rows come due: now (``due_at``), or
     never on their own (parked, for the next turn to take in). Either way
-    ``next_retry_at`` stays ``infinity`` (see ``_STEER_DUE_SQL``).
+    ``next_retry_at`` stays ``infinity`` (see ``_PAYLOAD_DUE_SQL``).
     ``claimed_too`` takes a row back from an executor that has not posted it
     yet. ``exhausted`` keeps the row from the claim safety net."""
     statuses = "('pending', 'claimed')" if claimed_too else "('pending')"

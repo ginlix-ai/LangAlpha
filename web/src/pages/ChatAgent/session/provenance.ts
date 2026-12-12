@@ -34,6 +34,8 @@ function packReportFields(source: CommandReportSource): PackCommandReportProvena
 /**
  * A report-back's row, named by what it reports on. Null without a source
  * (a share's replay, an older row), which keeps the row hidden as it always was.
+ * Another agent's message and an automation's stop notice arrive the same
+ * way and are drawn as rows too.
  */
 export function reportRowProvenance(source?: ReportSource): MessageProvenance | null {
   switch (source?.kind) {
@@ -71,6 +73,19 @@ export function reportRowProvenance(source?: ReportSource): MessageProvenance | 
         toolCallId: source.tool_call_id ?? null,
         ...packReportFields(source),
       };
+    case 'agent_message':
+      return {
+        kind: 'agent_message',
+        threadId: source.thread_id,
+        workspaceId: source.workspace_id ?? null,
+        workspaceName: source.workspace_name ?? null,
+        senderKind: source.sender_kind,
+        senderName: source.sender_name ?? null,
+        messageId: source.message_id,
+        text: source.text ?? null,
+      };
+    case 'automation_stopped':
+      return { kind: 'automation_stopped', automationId: source.automation_id, name: source.name };
     default:
       return null;
   }

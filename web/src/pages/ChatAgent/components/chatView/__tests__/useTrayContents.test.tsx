@@ -16,7 +16,7 @@ import { trayContentsOf, useTrayWork, type WorkChips } from '../useTrayContents'
 import { threadWork, trayWorking } from '../threadStatus';
 
 function working(chips: WorkChips): boolean {
-  const contents = trayContentsOf({ ...chips, reportBack: null }, null);
+  const contents = trayContentsOf({ ...chips, reportBack: null, linked: null }, null);
   return !!contents && trayWorking(contents, threadWork(chips, false));
 }
 

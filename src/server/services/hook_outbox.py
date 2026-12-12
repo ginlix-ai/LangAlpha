@@ -52,6 +52,10 @@ TASK_RB_INFLIGHT_QUOTA = 3
 # too, and one deploy restarting many computers can end many commands at
 # once, so they get the same share.
 COMMAND_RB_INFLIGHT_QUOTA = 3
+# A message from another agent or an automation's stop notice holds its slot
+# through a notification turn too, and one agent can message many threads at
+# once, so each gets the same share.
+AGENT_MESSAGE_INFLIGHT_QUOTA = 3
 # market_target jobs ride out admission refusals holding their slot, and each
 # thread's notices are their own chain, so one market-wide move (or a session
 # close, which every target on the venue warns ahead of) makes a job due on
@@ -74,6 +78,8 @@ _INFLIGHT_QUOTAS = {
     "task_report_back": TASK_RB_INFLIGHT_QUOTA,
     "restart_resume": RESTART_RESUME_INFLIGHT_QUOTA,
     "command_report_back": COMMAND_RB_INFLIGHT_QUOTA,
+    "agent_message": AGENT_MESSAGE_INFLIGHT_QUOTA,
+    "automation_stopped": AGENT_MESSAGE_INFLIGHT_QUOTA,
     "market_target": MARKET_TARGET_INFLIGHT_QUOTA,
     "wakeup": WAKEUP_INFLIGHT_QUOTA,
     "push": PUSH_INFLIGHT_QUOTA,

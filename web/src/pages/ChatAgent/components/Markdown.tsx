@@ -20,6 +20,8 @@ import WorkspaceImage from './WorkspaceImage';
 import { isFilePath, isImagePath, normalizeFilePath, parseFolderHref, parseWsPath } from '../utils/filePaths';
 import { useWorkspaceFolders } from '../contexts/WorkspaceContext';
 import { useLinkActions } from '../contexts/LinkActionsContext';
+import { threadIdOfRoute } from '../utils/threadLinks';
+import { ThreadLinkChip } from './ThreadLinkChip';
 import { isWebAddress, WebLinkMenu } from './WebLinkMenu';
 import { DriveLinkMenu } from './DriveLinkMenu';
 import { classifyAgentPath, onOtherComputer, parseAgentHref, parseAgentPath } from '../utils/agentPaths';
@@ -381,13 +383,23 @@ const chatBlockquote = ({ node: _node, ...props }: MarkdownComponentProps) => (
 // A page of this app opens in place, through the router and past the host's
 // leave guard; anything else opens in a new tab so the conversation survives
 // the detour, unless the chat around it takes the click (an app or file link
-// it opens as a panel tab). A modified click is always the new tab. Where the
-// chat has a computer's browser, a web link's right-click menu offers it too,
-// and a Drive link's menu offers the Drive page the plain click goes past.
+// it opens as a panel tab). A thread's link is a chip (`ThreadLinkChip`). A
+// modified click is always the new tab. Where the chat has a computer's
+// browser, a web link's right-click menu offers it too, and a Drive link's
+// menu offers the Drive page the plain click goes past.
 function MarkdownLink({ href, ...props }: MarkdownComponentProps) {
   const route = useInRouterContext() ? appRoutePath(href) : null;
-  const { openShareLink, openAppRoute, openInBrowser, drive } = useLinkActions();
+  const { openShareLink, openAppRoute, openInBrowser, drive, threads } = useLinkActions();
   if (isFootnoteLink(props)) return <FootnoteLink href={href} {...props} />;
+  // A thread of the user's reads as one, a chip rather than an address.
+  const threadId = threadIdOfRoute(route);
+  if (threadId !== null && route !== null) {
+    return (
+      <ThreadLinkChip threadId={threadId} route={route} pasted={textOf(props.children).trim() === href} plain={!threads}>
+        {props.children}
+      </ThreadLinkChip>
+    );
+  }
   if (route !== null) {
     const driveRoute = driveRouteLocation(route) !== null;
     // The link's own styling stays with the link: text here reads as text.

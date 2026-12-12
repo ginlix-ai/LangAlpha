@@ -11,7 +11,7 @@ from typing import Any, Dict, List
 from psycopg.rows import dict_row
 
 from src.server.database import pool
-from src.server.database.runs._outbox_sql import _park_uncounted
+from src.server.database.runs._outbox_sql import _park_uncounted, due_payload_sql, due_retry_sql
 from src.server.database.runs.alerts import table as alert_table
 from src.server.database.runs.command_runs import NOTICE_HOOK_TYPE as COMMAND_NOTICE_HOOK
 from src.server.database.runs.outbox import _exhaust_alerts, waiting_alert_sql
@@ -84,18 +84,15 @@ async def wait_for_room(job_id: str, *, attempts: int, wait_s: int) -> bool:
     Code turns at once as they may (``too_many_turns``). Room opens as turns
     on other threads end, which release nothing on this one, so it asks again
     by the clock, and the claim does not count: it waits as long as those
-    turns run. A steer is due by its own clock (``due_at``). A notice refused
+    turns run. A type due by its payload is due by its ``due_at``. A notice refused
     for a suspended account waits the same way, for as long as the suspension
     lasts. False when the fence was lost."""
     later = "NOW() + make_interval(secs => %(wait_s)s::int)"
     return await _park_uncounted(
         job_id,
         attempts=attempts,
-        due=f"CASE WHEN hook_type = 'steer' THEN 'infinity'::timestamptz ELSE {later} END",
-        payload_add=(
-            f"CASE WHEN hook_type = 'steer' THEN jsonb_build_object('due_at', {later})"
-            " ELSE '{}'::jsonb END"
-        ),
+        due=due_retry_sql(later),
+        payload_add=due_payload_sql("'{}'::jsonb", later),
         params={"wait_s": wait_s},
     )
 
@@ -135,8 +132,8 @@ async def revive_dead_alerts(
                 SET status = 'pending',
                     lease_expires_at = NULL,
                     completed_at = NULL,
-                    next_retry_at = NOW(),
-                    payload = (o.payload - 'steered_run_id' - 'due_at')
+                    next_retry_at = {due_retry_sql("NOW()", "o")},
+                    payload = {due_payload_sql("o.payload - 'steered_run_id' - 'due_at'", "NOW()", "o")}
                         || jsonb_build_object('revived', {_ALERT_REVIVALS_SQL} + 1)
                 WHERE o.status = 'dead'
                   AND o.hook_type IN {alerts.revived_types_sql}

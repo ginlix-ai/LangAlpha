@@ -6,7 +6,7 @@
 # `required` or `implement` member of a class or part already listed. src/packs/UPGRADING.md says what to do.
 
 [version]
-version: 2
+version: 3
 
 [src.packs: the pack contract]
 src.packs.Declared: namedtuple
@@ -693,6 +693,7 @@ harness.agent.tools.turn_tool: module
 harness.agent.tools.turn_tool.input_schema
 harness.agent.tools.turn_tool.turn_tool
 harness.agent.wire: module
+harness.agent.wire.TurnOrigin
 harness.agent.wire.rejection_feedback
 harness.agent.wire.store_label
 harness.config: module
@@ -1034,6 +1035,8 @@ reserved.comment_anchor_kind.named
 reserved.comment_anchor_kind.region
 reserved.comment_anchor_kind.text
 reserved.dotless_name: a user feed event type or refusal code with no dot is the base's; a pack's is <pack>.<name>
+reserved.outbox_hook_type.agent_message
+reserved.outbox_hook_type.automation_stopped
 reserved.outbox_hook_type.command_notice
 reserved.outbox_hook_type.command_report_back
 reserved.outbox_hook_type.report_back

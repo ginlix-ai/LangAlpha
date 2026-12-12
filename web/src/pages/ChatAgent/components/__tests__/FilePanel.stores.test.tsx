@@ -48,7 +48,7 @@ const FILES = ['notes.md'];
  *  part of it the panel follows here. */
 const panel = ({ marketWatch, ...props }: Record<string, unknown> & { marketWatch?: MarketWatchState } = {}) => {
   const contents = trayContentsOf({
-    watch: marketWatch?.symbols.length ? marketWatch : null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null,
+    watch: marketWatch?.symbols.length ? marketWatch : null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null, linked: null,
   }, null);
   const status: ThreadStatus = {
     contents,

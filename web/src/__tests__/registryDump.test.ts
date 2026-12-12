@@ -2352,6 +2352,7 @@ async function statusTables() {
       focus: null,
       from: null,
       threadId: STATUS_THREAD,
+      linked: [],
       onOpenTask: () => {},
       onOpenCommand: () => {},
       onJumpToLatest: () => {},

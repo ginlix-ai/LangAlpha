@@ -4,7 +4,7 @@ the user or the Chief of Staff.
 One ``steer`` row per message, parked at insert (``next_retry_at='infinity'``).
 The next model call on the thread holds it (``steered_run_id``) and the step
 that reads it confirms it; a row no turn takes becomes due (``due_at``, see
-``outbox._STEER_DUE_SQL``) and its executor starts a turn with it. Every ending
+``outbox._PAYLOAD_DUE_SQL``) and its executor starts a turn with it. Every ending
 writes an ``outcome`` and closes the row, so a row without one is live.
 """
 

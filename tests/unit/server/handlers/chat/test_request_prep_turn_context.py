@@ -627,7 +627,30 @@ class TestBuildTurnContext:
         )
 
         # The display-only keys never reach the model's context.
-        assert ctx.origin == "agent"
+        assert (ctx.origin.kind, ctx.origin.agent, ctx.origin.thread_id) == (
+            "agent",
+            "chief_of_staff",
+            "home-t-1",
+        )
+        # No report-back was reserved for it.
+        assert ctx.origin.reports_back is None
+
+    def test_a_wired_hand_off_says_its_thread_is_told_where_message_agent_is_bound(self):
+        from src.server.models.chat import ThreadOrigin
+        from src.server.services.turn_origin import REPORTS_BACK_CLAUSE
+
+        request = self._request(
+            origin=ThreadOrigin(type="agent", id="home-t-1", agent="chief_of_staff")
+        )
+        request.origin_home_thread_id = "home-t-1"
+
+        bound = build_turn_context(request, PriorThread(), user_profile=None)
+        shared = build_turn_context(
+            request, PriorThread(), user_profile=None, own_data=False
+        )
+
+        assert bound.origin.reports_back == REPORTS_BACK_CLAUSE
+        assert shared.origin.reports_back is None
 
     def test_the_send_carries_its_skip_and_when_the_server_received_it(self):
         """The cold summary a send can skip is judged at its arrival, ahead of

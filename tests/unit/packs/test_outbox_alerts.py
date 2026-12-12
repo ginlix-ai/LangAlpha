@@ -30,7 +30,7 @@ def test_a_packs_alert_reaches_the_table_ahead_of_the_base(deploy):
     assert table.alerts["tide"] is pack.server.outbox_alerts()["tide"]
     assert table.types_sql == "('tide', 'wakeup', 'command_notice')"
     assert table.silent_types_sql == "('command_notice')"
-    assert table.revived_types_sql == "('tide', 'wakeup', 'command_report_back')"
+    assert table.revived_types_sql == "('tide', 'wakeup', 'command_report_back', 'agent_message', 'automation_stopped')"
     assert f"WHEN 'tide' THEN {_OWED}" in table.owed_sql
     assert outbox_alerts.alert_ordering_keys("t-1") == ["tide:t-1", "wakeup:t-1", "command_notice:t-1"]
 
@@ -52,9 +52,10 @@ def test_with_no_pack_on_disk_the_table_holds_the_base_alerts(deploy):
     assert table.running_types_sql == "('wakeup', 'command_notice')"
     assert table.report_types_sql == (
         "hook_type IN ('task_report_back', 'report_back', 'command_report_back', "
+        "'agent_message', 'automation_stopped', "
         "'wakeup', 'command_notice')"
     )
-    assert table.revived_types_sql == "('wakeup', 'command_report_back')"
+    assert table.revived_types_sql == "('wakeup', 'command_report_back', 'agent_message', 'automation_stopped')"
 
 
 def test_a_pack_that_does_not_run_keeps_its_lifecycle_and_is_never_offered(deploy):
@@ -67,7 +68,7 @@ def test_a_pack_that_does_not_run_keeps_its_lifecycle_and_is_never_offered(deplo
     # Never made due, revived, listed for a live turn or offered.
     assert table.running == {"wakeup", "command_notice"}
     assert table.silent_types_sql == "('tide', 'command_notice')"
-    assert table.revived_types_sql == "('wakeup', 'command_report_back')"
+    assert table.revived_types_sql == "('wakeup', 'command_report_back', 'agent_message', 'automation_stopped')"
     assert table.running_types_sql == "('wakeup', 'command_notice')"
     assert table.ordering_keys("t-1", running=True) == ["wakeup:t-1", "command_notice:t-1"]
     assert table.ordering_keys("t-1") == ["tide:t-1", "wakeup:t-1", "command_notice:t-1"]
@@ -87,7 +88,7 @@ def test_finance_keeps_its_alert_in_the_lifecycle_whether_or_not_it_runs(deploy,
     assert on.types == off.types
     assert on.running == set(on.types)
     assert on.silent_types_sql == "('command_notice')"
-    assert on.revived_types_sql == "('market_target', 'wakeup', 'command_report_back')"
+    assert on.revived_types_sql == "('market_target', 'wakeup', 'command_report_back', 'agent_message', 'automation_stopped')"
 
 
 @pytest.mark.parametrize(

@@ -18,7 +18,7 @@ import { LinkActionsContext, type LinkActions } from '../../contexts/LinkActions
 
 function show(content: string, opener: LinkActions['openInBrowser'], openShareLink: LinkActions['openShareLink'] = null) {
   render(
-    <LinkActionsContext value={{ openShareLink, openAppRoute: null, openInBrowser: opener, drive: true }}>
+    <LinkActionsContext value={{ openShareLink, openAppRoute: null, openInBrowser: opener, drive: true, openThread: null, threads: true }}>
       <Markdown variant="chat" content={content} onOpenFile={() => {}} />
     </LinkActionsContext>,
   );
@@ -56,7 +56,9 @@ describe('a web link in a reply', () => {
 });
 
 describe('a Drive link where the reader has no Drive', () => {
-  const drive = (on: boolean) => ({ openShareLink: null, openAppRoute: () => true, openInBrowser: null, drive: on });
+  const drive = (on: boolean): LinkActions => ({
+    openShareLink: null, openAppRoute: () => true, openInBrowser: null, drive: on, openThread: null, threads: true,
+  });
 
   it('is text, whether it names a Drive path or the Drive page', () => {
     render(

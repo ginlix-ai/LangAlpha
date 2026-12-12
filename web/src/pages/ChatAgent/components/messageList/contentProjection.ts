@@ -58,7 +58,7 @@ export interface ContentProjection {
 
 const RETAINED_TYPES = new Set<RenderBlock['type']>([
   'subagent_task', 'html_widget', 'user_question', 'create_workspace', 'start_question', 'delegate_to_analyst',
-  'delete_workspace', 'stop_workspace', 'delete_thread', 'credit_pause', 'tool_approval', 'past_plan',
+  'delete_workspace', 'stop_workspace', 'delete_thread', 'credit_pause', 'tool_approval', 'past_plan', 'agent_message',
 ]);
 
 /** Outcomes stay; lookups fold. A collapsed turn shows the answer and what the
@@ -443,6 +443,10 @@ export function visibleProjection(
   return projected.filter((p) => !isOrphanAssistantMessage(p.message, isSubagentView, root, leftOf?.(p.message)));
 }
 
+/** Calls drawn as a card of their own rather than in the activity timeline,
+ *  which end the prose before them as an activity block does. */
+const CALL_CARDS = new Set<RenderBlock['type']>(['agent_message', 'delegate_to_analyst', 'create_workspace']);
+
 /**
  * The text block still being written, or -1. Only the last one is, and only
  * with no activity after it and no tool call running: prose the model turned
@@ -455,6 +459,7 @@ export function streamingTextBlockIndex(blocks: RenderBlock[]): number {
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     if (b.type === 'text') text = i;
+    if (CALL_CARDS.has(b.type)) activity = i;
     if (b.type === 'activity') {
       if (b.items.some((item) => item._liveState === 'active' && item.type === 'tool_call')) return -1;
       activity = i;

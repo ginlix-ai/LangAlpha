@@ -40,6 +40,7 @@ export function panelWidthKind(kind: PanelTabKind | null): PanelWidthKind {
       return 'surface';
     case 'tool':
     case 'sources':
+    case 'message':
       return 'detail';
     case null:
     case 'empty':

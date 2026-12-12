@@ -6,7 +6,7 @@ import { queryOptions, useQuery } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { isLastingRefusal } from '@/api/errors';
 import type { ThreadsResponse } from '@/types/api';
-import { getRecentThreads, getThread, getThreadForkCount, getThreadShareStatus, getWorkspaceThreads } from './api';
+import { fetchAutomationsSavedFrom, getRecentThreads, getThread, getThreadForkCount, getThreadShareStatus, getWorkspaceThreads } from './api';
 
 /**
  * One thread, read to learn its workspace on a direct link. No retry: the chat
@@ -75,5 +75,17 @@ export function threadShareQuery(threadId: string) {
     staleTime: 30_000,
     // A refusal stands: asking again only doubles the request.
     retry: (count, error) => count < 1 && !isLastingRefusal(error),
+  });
+}
+
+/**
+ * The automations saved from a thread, which report to it. Under the
+ * automations' list prefix, so an edit on the Automations page rereads it.
+ */
+export function automationsSavedFromQuery(threadId: string) {
+  return queryOptions({
+    queryKey: queryKeys.automations.list({ savedFromThreadId: threadId }),
+    queryFn: () => fetchAutomationsSavedFrom(threadId),
+    staleTime: 30_000,
   });
 }

@@ -37,7 +37,7 @@ function wrap(children: ReactNode) {
 
 function statusOf(contents: Partial<TrayContents>, allWakeups: Wakeup[] | null = null): ThreadStatus {
   const full: TrayContents = {
-    plan: null, watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null, ...contents,
+    plan: null, watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null, linked: null, ...contents,
   };
   return {
     contents: trayContentsOf(full, full.plan),

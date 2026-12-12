@@ -152,7 +152,10 @@ envelope:
       is state only and reads the same at both levels. surface_rules is the
       rendered envelope/surface_rules.md.j2 paragraph, supplied only on a turn
       whose delivery rules are not the last ones still on the wire.
-    kwargs: [opened, local_tz, market_line, elapsed_human, sessions_closed, market, surface, symbol, origin, is_subagent, surface_rules]
+      started_by names who started the turn and the thread it came from;
+      reports_back is the sentence, worded by the caller, that a hand-off's
+      dispatching thread is told when the turn ends.
+    kwargs: [opened, local_tz, market_line, elapsed_human, sessions_closed, market, surface, symbol, started_by, reports_back, is_subagent, surface_rules]
 
   surface_rules:
     template: envelope/surface_rules.md.j2

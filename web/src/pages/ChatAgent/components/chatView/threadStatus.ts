@@ -8,7 +8,7 @@ import type { ShownPlan } from '../messageList/requestPlans';
 import type { TrayContents, TrayTasks, TrayWork } from './useTrayContents';
 
 /** The Status panel's own sections, which a tray chip opens it scrolled to. */
-export type BaseStatusSectionId = 'needs' | 'plan' | 'working' | 'wakeups' | 'done';
+export type BaseStatusSectionId = 'needs' | 'plan' | 'working' | 'wakeups' | 'done' | 'linked';
 
 /** A section of base's, or one a pack adds (`chatStatus`) by its own id. */
 export type StatusSectionId = BaseStatusSectionId | (string & {});

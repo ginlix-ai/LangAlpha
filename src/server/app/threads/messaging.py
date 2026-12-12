@@ -1352,6 +1352,10 @@ async def get_dispatches_liveness(
         "",
         description="Comma-separated steer ids to resolve to the run that took each.",
     ),
+    messages: str = Query(
+        "",
+        description="Comma-separated message_agent message ids to read.",
+    ),
 ):
     """Batched, client-keyed dispatch liveness — N cards in one round-trip.
 
@@ -1378,25 +1382,39 @@ async def get_dispatches_liveness(
     that it is omitted, as unowned and unknown ones are, and the client
     falls back to the run it was steered into. A reported hand-off keeps its
     link through its report's ``steer_ids``.
+
+    ``messages`` reads ``message_agent`` sends by their ``message_id``: the
+    thread each went to and ``as_report``, true once the message closed the
+    report-back of the hand-off its sender was working on (it was the
+    sender's last step). Known while the message's outbox row lives, as a
+    steer is; unknown and foreign ids are omitted.
     """
     thread_ids = _liveness_ids(ids, "ids", x_user_id)
     run_ids = _liveness_ids(runs, "runs", x_user_id)
     steer_ids = _liveness_ids(steers, "steers", x_user_id)
+    message_ids = _liveness_ids(messages, "messages", x_user_id)
 
-    if not thread_ids and not run_ids and not steer_ids:
-        return {"liveness": [], "runs": [], "steers": []}
+    if not thread_ids and not run_ids and not steer_ids and not message_ids:
+        return {"liveness": [], "runs": [], "steers": [], "messages": []}
 
+    from src.server.database import agent_messages as messages_db
     from src.server.database.runs import handoff_liveness
     from src.server.database.runs import lifecycle as tl_db
 
     async def _read(fetch, wanted: list[str]) -> dict:
         return await fetch(wanted, x_user_id) if wanted else {}
 
+    async def _messages() -> list:
+        if not message_ids:
+            return []
+        return await messages_db.get_owned_messages(message_ids, x_user_id)
+
     # Independent reads, each on its own pooled connection.
-    rows, run_rows, steer_rows = await asyncio.gather(
+    rows, run_rows, steer_rows, message_rows = await asyncio.gather(
         _read(tl_db.get_latest_attempts_for_threads, thread_ids),
         _read(handoff_liveness.get_owned_runs, run_ids),
         _read(handoff_liveness.get_owned_steers, steer_ids),
+        _messages(),
     )
 
     liveness = []
@@ -1447,7 +1465,12 @@ async def get_dispatches_liveness(
         for sid, steer in steer_rows.items()
     ]
 
-    return {"liveness": liveness, "runs": pinned, "steers": resolved}
+    return {
+        "liveness": liveness,
+        "runs": pinned,
+        "steers": resolved,
+        "messages": message_rows,
+    }
 
 
 @router.post("/{thread_id}/cancel", status_code=200)
@@ -1576,8 +1599,10 @@ async def retry_thread(
 
     The path holds a computer's token to the send guard as a send's does,
     and a retry on another computer waits for the user's OK here, before the
-    admission. Its origin is not stamped: the retry runs the stored turn
-    again, whoever sent that.
+    admission. Its origin is not stamped but read off the turn's query row:
+    the retry runs the stored turn again as whoever sent it, so an
+    automation's or another agent's turn keeps its reach and is not read as
+    the user writing.
     """
     from src.server.database.runs import lifecycle as tl_db
     from src.server.handlers.chat.admission_gate import admission_conflict_detail
@@ -1587,7 +1612,7 @@ async def retry_thread(
         can_retry,
         input_rerun_request,
         read_pending_input,
-        retried_wake_fields,
+        retried_replay_fields,
     )
 
     checked = await cli_approval.admit_retry(raw_request, principal, thread_id, body)
@@ -1681,7 +1706,7 @@ async def retry_thread(
                 reasoning_effort=(body.reasoning_effort if body else None),
                 fast_mode=(body.fast_mode if body else None),
                 keep_full_context=bool(body and body.keep_full_context),
-                **await retried_wake_fields(thread_id, latest["turn_index"]),
+                **await retried_replay_fields(thread_id, latest["turn_index"]),
             )
     except BaseException:
         # The admission above acquired a burst slot; every

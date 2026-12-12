@@ -10,7 +10,7 @@ import type {
 import type { PageLinkSpec, StructuredError } from '@/utils/rateLimitError';
 import type { PlanBilled } from '@/api/model';
 import type { CliWait } from '@/lib/claudeCodeQueue';
-import type { DispatchingAgent, ReportOutcome } from './api';
+import type { AgentMessageSenderKind, DispatchingAgent, ReportOutcome } from './api';
 import type { CommandFailureReason, CommandTool } from './commands';
 import type { PackApprovalFields, PackCommandReportProvenance } from '@/packs/wire';
 
@@ -573,7 +573,15 @@ export type MessageProvenance =
       kind: 'command_report'; tool: CommandTool; description: string | null; status: 'completed' | 'failed' | 'stopped';
       failureReason: CommandFailureReason | null;
       toolCallId: string | null;
-    } & PackCommandReportProvenance);
+    } & PackCommandReportProvenance)
+  /** A message another thread's agent sent this one. Unlike the reports it is
+   *  drawn with its text, which is the point of it; a share drops the text. */
+  | {
+      kind: 'agent_message'; threadId: string; workspaceId: string | null; workspaceName: string | null;
+      senderKind: AgentMessageSenderKind; senderName: string | null; messageId: string; text: string | null;
+    }
+  /** An automation saved from this thread that the server switched off. */
+  | { kind: 'automation_stopped'; automationId: string; name: string };
 
 /** One OHLCV bar a chart pick gave the agent. Times are ISO8601. */
 export interface PreviewBar {

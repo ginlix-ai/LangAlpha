@@ -1084,6 +1084,7 @@
     },
     "backToWorkflow": "Back to workflow",
     "backToMain": "Back to main",
+    "backToConversation": "Back to the conversation",
     "scrollToTop": "Scroll to the top of the conversation",
     "forkedFrom": "Forked from {{title}}",
     "forkedFromDeleted": "Forked from a deleted chat",
@@ -1347,6 +1348,9 @@
       "commands_other": "{{count}} commands",
       "commandsPercent_one": "{{count}} command · {{percent}}",
       "commandsPercent_other": "{{count}} commands · {{percent}}",
+      "linked_one": "{{count}} linked",
+      "linked_other": "{{count}} linked",
+      "linkedFrom": "From {{name}}",
       "commandsHeading": "Running in the background",
       "show": "Show this thread's work"
     },
@@ -1392,7 +1396,50 @@
       "stopped": "was stopped",
       "taskFinished": "finished",
       "taskFailed": "failed",
-      "commandStoppedEarly": "stopped early"
+      "commandStoppedEarly": "stopped early",
+      "sentMessage": "{{sender}} sent a message",
+      "sentMessages_other": "{{sender}} sent {{count}} messages",
+      "messagesFromAgents_other": "{{count}} messages from {{agents}} agents",
+      "openMessage": "Open message",
+      "showAll": "Show all",
+      "messageWords_one": "{{count}} word",
+      "messageWords_other": "{{count}} words",
+      "stoppedRunning": "stopped running"
+    },
+    "messageSlip": {
+      "to": "Message to {{title}}",
+      "groupToOneAgent_one": "Sent {{count}} message to 1 agent",
+      "groupToOneAgent_other": "Sent {{count}} messages to 1 agent",
+      "groupToAgents_other": "Sent {{count}} messages to {{agents}} agents",
+      "groupNotSent_one": "{{count}} not sent",
+      "groupNotSent_other": "{{count}} not sent",
+      "groupAllNotSent_one": "{{count}} message not sent",
+      "groupAllNotSent_other": "{{count}} messages not sent",
+      "messageCount_one": "{{count}} message",
+      "messageCount_other": "{{count}} messages",
+      "aConversation": "a conversation",
+      "aMessage": "Message",
+      "gone": "This message is no longer in the chat. Close the tab.",
+      "sending": "Sending…",
+      "sent": "Sent",
+      "sentAsReport": "Sent as the report",
+      "notSent": "Not sent",
+      "notSentReason": "Not sent: {{reason}}",
+      "reasons": {
+        "bad_target": "not a conversation",
+        "self": "this conversation",
+        "not_found": "no such conversation",
+        "archived": "archived or deleted",
+        "other_computer": "on another computer",
+        "analyst_thread": "an Analyst's conversation",
+        "loop_limit": "too many messages back and forth",
+        "failed": "couldn't be saved"
+      },
+      "open": "Open",
+      "openConversation": "Open conversation"
+    },
+    "threadLink": {
+      "pasted": "Conversation"
     },
     "taskCard": {
       "statusRunning": "Running",
@@ -1899,7 +1946,15 @@
       "subagentOfType": "{{type}} subagent",
       "showMore_one": "Show {{count}} more",
       "showMore_other": "Show {{count}} more",
-      "showLess": "Show less"
+      "showLess": "Show less",
+      "linked": "Linked",
+      "startedBy": "Started by",
+      "messaged": "Messaged",
+      "reportsHere": "Reports here",
+      "aConversation": "A conversation",
+      "messagesBoth": "{{sent}} sent, {{received}} received",
+      "messagesSent": "{{sent}} sent",
+      "messagesReceived": "{{received}} received"
     },
     "plan": {
       "label": "Plan",

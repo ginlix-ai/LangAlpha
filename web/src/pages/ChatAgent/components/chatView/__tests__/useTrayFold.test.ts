@@ -166,7 +166,7 @@ describe('useTrayFold: measuring the tray', () => {
 });
 
 const CONTENTS: TrayContents = {
-  plan: null, watch: { symbols: ['NVDA'] }, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null,
+  plan: null, watch: { symbols: ['NVDA'] }, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null, linked: null,
 };
 
 /** A tray with chips, so a fold runs as liquid; a notice above the composer folds it. */

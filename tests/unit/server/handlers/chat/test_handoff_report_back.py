@@ -60,8 +60,12 @@ class _ExecHarness:
         lease_ok=True,
         guard_owned=True,
         thread_busy=False,
+        messages=((), False, False),
     ):
         self.cache = cache
+        # What the run sent the dispatching thread: none unless a test says.
+        self.messages = AsyncMock(return_value=messages)
+        self.mark_as_report = AsyncMock()
         self.park = AsyncMock(return_value=thread_busy)
         self.away = AsyncMock(return_value=False)
         self.post = AsyncMock(return_value=post_result)
@@ -71,13 +75,20 @@ class _ExecHarness:
         self.requeue = AsyncMock(return_value="pending")
         self.guard_owned = guard_owned
         self.guard_entries = 0
+        # The fenced transaction's cursor, which a closing message is marked
+        # on, in a savepoint of its connection's transaction.
+        @asynccontextmanager
+        async def _savepoint():
+            yield
+
+        self.cur = SimpleNamespace(connection=SimpleNamespace(transaction=_savepoint))
 
         harness = self
 
         @asynccontextmanager
         async def _guard(job_id, attempts):
             harness.guard_entries += 1
-            yield harness.guard_owned
+            yield SimpleNamespace(cur=harness.cur) if harness.guard_owned else None
 
         self.fenced_guard = _guard
 
@@ -105,6 +116,10 @@ class _ExecHarness:
                 AsyncMock(return_value=False),
             ),
             patch.object(notify_turn, "_TERMINAL_POLL", 0.0),
+            patch.object(executor, "_messages_to_dispatcher", self.messages),
+            patch(
+                "src.server.database.agent_messages.mark_as_report", self.mark_as_report
+            ),
         ]
 
     async def run(self, job: dict) -> None:
@@ -2083,3 +2098,325 @@ async def test_watch_wakes_closes_when_a_resync_snapshot_fails(wake_listener):
         with pytest.raises(StopAsyncIteration):
             await gen.__anext__()
     assert "th-fail" not in wake_listener._subs
+
+
+# ---------------------------------------------------------------------------
+# A message to the dispatching thread as the analyst's last step is the report
+# ---------------------------------------------------------------------------
+
+
+def _latest_is(run_id: str):
+    """The analyst thread's latest run, and no summary of this job started."""
+    import contextlib
+
+    stack = contextlib.ExitStack()
+    stack.enter_context(
+        patch(
+            "src.server.database.runs.lifecycle.get_latest_attempt",
+            AsyncMock(return_value={"conversation_response_id": run_id}),
+        )
+    )
+    stack.enter_context(
+        patch(
+            "src.server.database.runs.lifecycle.find_run_by_request_key",
+            AsyncMock(return_value=None),
+        )
+    )
+    return stack
+
+
+@pytest.mark.asyncio
+async def test_a_message_as_the_last_step_closes_the_report_back():
+    """Case 1: the message is the report. Nothing is posted; the pair is
+    released as a summary turn's end would, and the message is marked as
+    the report for the sender's slip."""
+    cache = _FakeCache()
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+
+    h = _ExecHarness(cache, messages=(("m-2",), True, False))
+    with _latest_is("ptc-run-1"), patch.object(
+        executor.wake, "publish_wake", AsyncMock()
+    ) as publish:
+        await h.run(_job(analyst))
+
+    h.post.assert_not_awaited()
+    h.park.assert_not_awaited()
+    assert not cache.client.sets.get(keys.watch_key(dispatcher))
+    assert keys.origin_key(analyst) not in cache.kv
+    publish.assert_awaited_once_with(cache, dispatcher, cleared=True)
+    h.mark_as_report.assert_awaited_once_with(["m-2"], cur=h.cur)
+
+
+@pytest.mark.asyncio
+async def test_a_closing_mark_that_fails_leaves_the_pair_for_the_retry():
+    """The mark is written before the pair is released, so a failed one
+    nacks the job with the pair still standing, which the retry closes."""
+    cache = _FakeCache()
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+
+    h = _ExecHarness(cache, messages=(("m-2",), True, False))
+    h.mark_as_report.side_effect = RuntimeError("db down")
+    with _latest_is("ptc-run-1"), patch.object(
+        executor.wake, "publish_wake", AsyncMock()
+    ) as publish:
+        with pytest.raises(RuntimeError):
+            await h.run(_job(analyst))
+
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
+    assert keys.origin_key(analyst) in cache.kv
+    publish.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_closing_message_overtaken_by_a_newer_run_leaves_it_the_pair():
+    """A newer run on the analyst's thread took the report over: it owes
+    its own, so the close releases nothing."""
+    cache = _FakeCache()
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+
+    h = _ExecHarness(cache, messages=(("m-2",), False, False))
+    with _latest_is("newer-run"):
+        await h.run(_job(analyst))
+
+    h.post.assert_not_awaited()
+    assert analyst in cache.client.sets[keys.watch_key(dispatcher)]
+    h.mark_as_report.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_closing_message_still_posts_a_report_an_automation_sends_on():
+    """Only the summary turn sends to the automation run's targets, so the
+    report is posted, with the plain outcome."""
+    cache = _FakeCache()
+    _seed_dispatched(cache, "cos-1", ["ptc-1"])
+
+    h = _ExecHarness(cache, messages=(("m-2",), False, False))
+    with patch.object(executor.requested_from, "deliveries", return_value=[object()]):
+        await h.run(_job("ptc-1"))
+        h.post.assert_awaited_once()
+        owed = h.post.await_args.args[1]
+        assert owed.last_step_messages == ("m-2",) and not owed.closed_by_message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("final_status", ["error", "cancelled"])
+async def test_a_run_that_did_not_complete_reports_whatever_it_sent(final_status):
+    """Case 4: a failed or stopped run reports as before; what it sent is
+    not read."""
+    cache = _FakeCache()
+    _seed_dispatched(cache, "cos-1", ["ptc-1"])
+
+    h = _ExecHarness(cache, messages=(("m-2",), True, False))
+    await h.run(_job("ptc-1", final_status=final_status))
+
+    h.messages.assert_not_awaited()
+    h.post.assert_awaited_once()
+    assert not h.post.await_args.args[1].closed_by_message
+
+
+def _owed(**kwargs) -> executor.OwedAnalystReport:
+    return executor.OwedAnalystReport(
+        origin=_origin("ptc-1"),
+        dispatcher_thread_id="cos-1",
+        analyst_thread_id="ptc-1",
+        final_status=kwargs.pop("final_status", "completed"),
+        run_id="ptc-run-1",
+        **kwargs,
+    )
+
+
+async def _told(owed) -> str:
+    with (
+        patch.object(executor, "_workspace_name", AsyncMock(return_value="Semis")),
+        patch.object(executor, "_reported_runs", AsyncMock(return_value=["ptc-run-1"])),
+        patch.object(executor, "_taken_hand_offs", AsyncMock(return_value=[])),
+    ):
+        message, _ = await executor.report_message(owed)
+    return message
+
+
+_H = (
+    "<system>\n"
+    'The analysis you dispatched (thread ptc-1 in the "Semis" workspace) has '
+    "completed. It last messaged you before more work, so its result may not be "
+    "in that message; read it with `la threads output ptc-1`.\n"
+    "</system>"
+)
+
+
+@pytest.mark.asyncio
+async def test_a_message_before_more_work_points_the_report_at_the_result():
+    """Case 2: wording H, verbatim."""
+    assert await _told(_owed(messaged_before=True)) == _H
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "owed",
+    [
+        _owed(),
+        # Ended on a message, but posted for an automation's sends.
+        _owed(last_step_messages=("m-2",), messaged_before=True),
+        _owed(final_status="error", messaged_before=True),
+    ],
+    ids=["no-message", "last-step-message", "failed"],
+)
+async def test_other_reports_keep_their_outcome(owed):
+    told = await _told(owed)
+    assert "messaged you" not in told
+    assert told.startswith("<system>\nThe analysis you dispatched (thread ptc-1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sent", "last", "expected"),
+    [
+        # A message in the last step (anywhere in its batch), another before.
+        ({"m-1", "m-2"}, {"m-9", "m-2"}, (("m-2",), True, False)),
+        # Messaged, then a step that sent nothing.
+        ({"m-1"}, set(), ((), True, False)),
+        # The last step was an earlier run's of the chain: still the last.
+        ({"m-1"}, {"m-1"}, (("m-1",), False, False)),
+        # Its last step messaged another thread only.
+        ({"m-1"}, {"m-7"}, ((), True, False)),
+        # Nothing to the dispatching thread.
+        (set(), {"m-7"}, ((), False, False)),
+    ],
+    ids=["last-and-before", "before-only", "across-interrupt", "other-thread", "none"],
+)
+async def test_what_the_run_sent_the_dispatching_thread(sent, last, expected):
+    with (
+        patch(
+            "src.server.database.runs.lifecycle.get_continued_runs",
+            AsyncMock(return_value=["run-a", "run-b"]),
+        ),
+        patch(
+            "src.server.database.agent_messages.has_messaged", AsyncMock(return_value=True)
+        ),
+        patch(
+            "src.server.database.agent_messages.still_going_by_runs", AsyncMock(return_value=False)
+        ),
+        patch(
+            "src.server.database.agent_messages.delivered_by_runs", AsyncMock(return_value=sent)
+        ) as sent_by,
+        patch(
+            "src.server.services.agent_messages.last_step_messages",
+            AsyncMock(return_value=last),
+        ) as last_step,
+    ):
+        got = await executor._messages_to_dispatcher("ptc-1", "cos-1", "run-b")
+
+    assert got == expected
+    sent_by.assert_awaited_once_with("ptc-1", "cos-1", ["run-a", "run-b"])
+    if sent:
+        last_step.assert_awaited_once_with("ptc-1")
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_never_messaged_the_thread_costs_one_read():
+    """The common report: one query rules messages out, so the continued runs
+    and the checkpoint are never read."""
+    with (
+        patch(
+            "src.server.database.agent_messages.has_messaged", AsyncMock(return_value=False)
+        ) as messaged,
+        patch(
+            "src.server.database.runs.lifecycle.get_continued_runs", AsyncMock()
+        ) as continued,
+        patch("src.server.database.agent_messages.delivered_by_runs", AsyncMock()) as sent_by,
+        patch("src.server.services.agent_messages.last_step_messages", AsyncMock()) as last,
+    ):
+        got = await executor._messages_to_dispatcher("ptc-1", "cos-1", "run-b")
+
+    assert got == ((), False, False)
+    messaged.assert_awaited_once_with("ptc-1", "cos-1")
+    continued.assert_not_awaited()
+    sent_by.assert_not_awaited()
+    last.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("continued", "asked"),
+    [(["run-a", "run-b"], ["run-a", "run-b"]), (None, ["run-b"])],
+    ids=["continued-runs", "its-own-run"],
+)
+async def test_a_message_still_on_its_way_is_read_before_the_delivered_ones(continued, asked):
+    """A message settles only forward, so asking what is still going first
+    means the delivered read after it cannot miss one settling in between."""
+    order = []
+    with (
+        patch("src.server.database.agent_messages.has_messaged", AsyncMock(return_value=True)),
+        patch(
+            "src.server.database.runs.lifecycle.get_continued_runs",
+            AsyncMock(return_value=continued),
+        ),
+        patch(
+            "src.server.database.agent_messages.still_going_by_runs",
+            AsyncMock(side_effect=lambda *a: order.append("going") or True),
+        ) as going,
+        patch(
+            "src.server.database.agent_messages.delivered_by_runs",
+            AsyncMock(side_effect=lambda *a: order.append("delivered") or set()),
+        ),
+    ):
+        got = await executor._messages_to_dispatcher("ptc-1", "cos-1", "run-b")
+
+    assert got == ((), False, True)
+    assert order == ["going", "delivered"]
+    going.assert_awaited_once_with("ptc-1", "cos-1", asked)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "deliveries, payload_extra",
+    [([object()], {}), ([], {"dispatched_run_id": "rb-1"})],
+    ids=["summary-must-post", "summary-started"],
+)
+async def test_a_summary_no_message_can_replace_goes_when_the_messages_cannot_be_read(
+    deliveries, payload_extra
+):
+    """An automation's deliveries need the summary, and a started summary is
+    already the report: a failed read of the messages words it plainly
+    instead of holding it back."""
+    cache = _FakeCache()
+    _seed_dispatched(cache, "cos-1", ["ptc-1"])
+    with (
+        patch.object(executor.requested_from, "deliveries", return_value=deliveries),
+        patch.object(executor, "_messages_to_dispatcher", AsyncMock(side_effect=RuntimeError("db"))),
+    ):
+        owed = await executor.analyst_report_verdict(cache, _job("ptc-1", **payload_extra))
+
+    assert isinstance(owed, executor.OwedAnalystReport)
+    assert owed.last_step_messages == () and owed.messaged_before is False
+
+
+@pytest.mark.asyncio
+async def test_a_report_a_message_can_replace_waits_for_the_messages_to_be_read():
+    cache = _FakeCache()
+    _seed_dispatched(cache, "cos-1", ["ptc-1"])
+    with (
+        patch.object(executor.requested_from, "deliveries", return_value=[]),
+        patch.object(executor, "_messages_to_dispatcher", AsyncMock(side_effect=RuntimeError("db"))),
+        pytest.raises(RuntimeError),
+    ):
+        await executor.analyst_report_verdict(cache, _job("ptc-1"))
+
+
+@pytest.mark.asyncio
+async def test_a_steered_report_leaves_a_closing_message_to_its_executor():
+    """A live turn never takes in a report its message already made."""
+    from src.server.services.report_back import steer
+
+    with patch.object(
+        executor,
+        "analyst_report_verdict",
+        AsyncMock(return_value=_owed(last_step_messages=("m-2",))),
+    ):
+        offer = await steer._analyst_offer(
+            {"hook_outbox_id": "job-1", "run_id": "ptc-run-1"}, "cos-1"
+        )
+    assert offer is None

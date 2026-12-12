@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { Activity, AlarmClock, Folder, Terminal } from 'lucide-react';
+import { Activity, AlarmClock, ArrowLeftRight, CornerUpLeft, Folder, Link as LinkGlyph, Terminal, Timer } from 'lucide-react';
 import chatViewParts from 'virtual:packs/chatView';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
@@ -26,6 +26,7 @@ import { RunGlyph } from '../messageList/runCard';
 import { planHeading, planProgress, stepTitle } from '../messageList/requestPlans';
 import { chipLabel, chipShortLabel, nearestChipNote } from '../wakeupLabels';
 import { CHIP, CHIP_BUTTON } from './chipStyle';
+import { linkedThreadFallback, type LinkedItem } from './linkedThreads';
 import { useThreadReadings, type ThreadReadings } from './threadReadings';
 import { PlanTicks, TaskGlyph } from './trayGlyphs';
 import type { TrayDensity } from './trayDensity';
@@ -99,6 +100,7 @@ const BASE_FACES: { [K in BaseChipId]: BaseFaceOf<K> } = {
   tasks: tasksFace,
   analysts: analystsFace,
   reportBack: (label, density) => statusFace(label, density),
+  linked: linkedFace,
 };
 
 /** The chips the selected packs draw, by entry; two packs drawing one fails at load. */
@@ -357,5 +359,40 @@ function analystsFace(threads: RosterAnalyst[], density: TrayDensity, { t, local
     name: running > 0 ? t('agents.tray.analystsRunning', { count: threads.length, running }) : count,
     icon: <Folder aria-hidden="true" className="h-3 w-3 shrink-0" />,
     working: running > 0,
+  }, density, locale);
+}
+
+const GLYPH = 'h-3 w-3 shrink-0';
+
+/** One link as a chip names it: the way it is tied here, then who it is. */
+function linkedLabel(item: LinkedItem, t: TFunction): { glyph: ReactNode; label: string } {
+  switch (item.kind) {
+    case 'startedBy': {
+      const glyph = <CornerUpLeft aria-hidden="true" className={GLYPH} />;
+      if (item.chief) return { glyph, label: t('chat.tray.linkedFrom', { name: t('agents.chiefOfStaff') }) };
+      return { glyph, label: item.title ?? linkedThreadFallback(item, t) };
+    }
+    case 'messaged':
+      return { glyph: <ArrowLeftRight aria-hidden="true" className={GLYPH} />, label: item.title ?? linkedThreadFallback(item, t) };
+    case 'startedByAutomation':
+      return { glyph: <Timer aria-hidden="true" className={GLYPH} />, label: item.name ?? t('chat.provenance.automation') };
+    case 'reports':
+      return { glyph: <Timer aria-hidden="true" className={GLYPH} />, label: item.name };
+  }
+}
+
+/** The threads and automations this one is tied to: a lone link by its name, several as a count. */
+function linkedFace(items: LinkedItem[], density: TrayDensity, { t, locale }: FaceContext): ChipFace {
+  if (items.length === 1) {
+    const { glyph, label } = linkedLabel(items[0], t);
+    return loneRowFace({ glyph, label, title: label }, density);
+  }
+  const count = t('chat.tray.linked', { count: items.length });
+  return countListFace({
+    count: items.length,
+    label: count,
+    name: count,
+    icon: <LinkGlyph aria-hidden="true" className={GLYPH} />,
+    working: false,
   }, density, locale);
 }

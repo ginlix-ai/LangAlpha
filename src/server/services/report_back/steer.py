@@ -10,7 +10,8 @@ the eligibility reads a report needs.
 Report-backs a live turn takes in as a steer:
 
 A report owed to a thread (a task's ``task_report_back``, a background
-command's ``command_report_back``, an analyst's ``report_back``) waits in the
+command's ``command_report_back``, an analyst's ``report_back``, another
+agent's ``agent_message`` and an automation's ``automation_stopped``) waits in the
 outbox until its executor posts it as a turn of its own, which it does only
 once the thread has no live turn. While the thread's agent is still working,
 the turn takes the report in instead, before its next model call:
@@ -23,7 +24,8 @@ that turn ends, as is a report that lands after the turn's last model call.
 
 Whether a report is still owed is its executor's verdict
 (``task_report_verdict``, ``command_report_verdict``,
-``analyst_report_verdict``), so the two paths never disagree. What is left to the executor: a report an executor holds (its POST
+``analyst_report_verdict``, ``agent_message_verdict``,
+``automation_stopped_verdict``), so the two paths never disagree. What is left to the executor: a report an executor holds (its POST
 may be in flight), one whose own turn was already admitted (its POST landed
 before the job recorded it), an analyst's report from an automation run (the
 turn carries that run's delivery stamp, which a steer cannot), and anything
@@ -41,7 +43,8 @@ background command's (``command_runs.result_delivered_at``).
 One whose own wake turn was admitted is not left to its executor: it is
 stamped to that turn and closed. Each is read once more after the hold, so
 one that stopped being owed in between (delivered elsewhere, or a wakeup a
-cancel ended outright) is closed rather than shown.
+cancel ended outright) is closed rather than shown; so is an automation's
+stop notice whose automation was resumed in between.
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ from harness.agent.middleware.steering import ALL_KINDS, SteeredReport
 from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
 from src.server.contracts.handoff_keys import ANALYST_THREAD_FIELD, analyst_thread_of
 from src.server.database.runs.alerts import table as alert_table
+from src.server.services.report_back import agent_message as agent_message_rb
 from src.server.services.report_back import command as command_rb
 from src.server.services.report_back.notify_turn import NotOwed, ReportPipeline
 from src.server.services.wakeups import inline as wakeup_inline
@@ -236,9 +240,13 @@ class SteeredReportInbox:
         held -= await _alerts_settled_since_read(
             [job for job in jobs if str(job["hook_outbox_id"]) in held], run_id
         )
-        closed: list[str] = []
+        resumed = await _stops_settled_since_read(
+            [job for job in jobs if str(job["hook_outbox_id"]) in held], run_id
+        )
+        held -= resumed
+        closed: list[str] = list(resumed)
         try:
-            closed = await report_holds_db.close_unowed_report_jobs(unowed)
+            closed += await report_holds_db.close_unowed_report_jobs(unowed)
         except Exception:
             logger.warning(
                 f"[REPORT_STEER] Closing reports owed nothing on {thread_id} failed",
@@ -566,6 +574,38 @@ async def _alerts_settled_since_read(held: list[dict], run_id: str) -> set[str]:
     return closed
 
 
+async def _stops_settled_since_read(held: list[dict], run_id: str) -> set[str]:
+    """The held stop notices closed because their automation was resumed or
+    deleted between the offer's read and the hold, as for alerts above. A
+    failed read leaves them held, to be shown as read."""
+    from src.server.database.agent_messages import (
+        AUTOMATION_STOPPED_HOOK,
+        close_resumed_held_stops,
+    )
+
+    stops = [
+        str(job["hook_outbox_id"])
+        for job in held
+        if job["hook_type"] == AUTOMATION_STOPPED_HOOK
+    ]
+    if not stops:
+        return set()
+    try:
+        closed = set(await close_resumed_held_stops(stops, run_id))
+    except Exception:
+        logger.warning(
+            f"[REPORT_STEER] Re-reading held stop notices {stops} failed",
+            exc_info=True,
+        )
+        return set()
+    if closed:
+        logger.info(
+            f"[REPORT_STEER] Run {run_id} closed {len(closed)} stop notice(s) "
+            f"whose automation was resumed since its read"
+        )
+    return closed
+
+
 async def _stamp_held_notices(job_ids: list[str], run_id: str) -> None:
     """Stamp the notices among ``job_ids`` delivered to ``run_id`` ahead of
     the confirm that closes them, each by its own type: the alerts, and the
@@ -599,6 +639,8 @@ async def _decide(job: dict, thread_id: str) -> SteeredReport | NotOwed | None:
             return await _task_offer(job)
         if job["hook_type"] == "command_report_back":
             return await _command_offer(job)
+        if job["hook_type"] in agent_message_rb.PIPELINES:
+            return await _pipeline_offer(job, agent_message_rb.PIPELINES[job["hook_type"]])
         offer = _ALERT_OFFERS.get(job["hook_type"])
         if offer is not None:
             return await offer(job)
@@ -670,8 +712,12 @@ async def _analyst_offer(job: dict, thread_id: str) -> SteeredReport | None:
     cache = get_cache_client()
     owed = await analyst_report_verdict(cache, job)
     # Nothing owed is the executor's to drop too: its drop owns the pair's
-    # teardown.
-    if isinstance(owed, NotOwed) or not owed.steerable_into(thread_id):
+    # teardown, as its close does of a report the run's last message made.
+    if (
+        isinstance(owed, NotOwed)
+        or not owed.steerable_into(thread_id)
+        or owed.closed_by_message
+    ):
         return None
     # Its summary run already started (the executor recovers the job from
     # there), or a newer run took the report over (the executor drops it).
@@ -680,6 +726,10 @@ async def _analyst_offer(job: dict, thread_id: str) -> SteeredReport | None:
     ):
         return None
     if await overtaking_run(job.get("run_id"), owed.analyst_thread_id):
+        return None
+    # A message the run sent this thread is still on its way, and may be the
+    # one that closes the report: the executor takes the report after it.
+    if owed.message_going:
         return None
     # A hand-off from this thread still waits on the analyst's: the run that
     # reads it reports back instead (the executor waits it out).

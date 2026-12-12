@@ -70,7 +70,8 @@ type TabBody =
   | { kind: 'pack'; packKind: string; spec: object }
   | ({ kind: 'drive'; preview: boolean } & DriveTabSpec)
   | ({ kind: 'tool'; preview: boolean } & ToolTabSpec)
-  | { kind: 'sources'; preview: boolean; messageId: string };
+  | { kind: 'sources'; preview: boolean; messageId: string }
+  | { kind: 'message'; preview: boolean; messageId: string };
 
 export type FileTab = { id: string } & TabBody;
 
@@ -101,7 +102,7 @@ export type HistoryDirection = 'back' | 'forward';
 const MAX_HISTORY = 50;
 
 /** The kinds that live only as long as the transcript, or the watch, they point into. */
-const EPHEMERAL_KINDS = ['tool', 'sources', 'status'] as const satisfies readonly FileTab['kind'][];
+const EPHEMERAL_KINDS = ['tool', 'sources', 'message', 'status'] as const satisfies readonly FileTab['kind'][];
 type EphemeralKind = (typeof EPHEMERAL_KINDS)[number];
 type PersistableTab = Exclude<FileTab, { kind: 'empty' | EphemeralKind }>;
 
@@ -123,7 +124,7 @@ export function isListingTab(tab: FileTab): boolean {
 
 /** A tab that the next open of its kind may take over. */
 export function isOnLoan(tab: FileTab): tab is Extract<FileTab, { preview: boolean }> {
-  return (tab.kind === 'file' || tab.kind === 'drive' || tab.kind === 'tool' || tab.kind === 'sources') && tab.preview;
+  return (tab.kind === 'file' || tab.kind === 'drive' || tab.kind === 'tool' || tab.kind === 'sources' || tab.kind === 'message') && tab.preview;
 }
 
 /** `tab` kept: a tab on loan taken off it, any other as it is. */
@@ -368,6 +369,7 @@ function sameView(a: TabBody, b: TabBody): boolean {
     case 'drive': return b.kind === 'drive' && drivePlaceKey(a.loc) === drivePlaceKey(b.loc);
     case 'tool': return b.kind === 'tool' && b.toolCallId === a.toolCallId;
     case 'sources': return b.kind === 'sources' && b.messageId === a.messageId;
+    case 'message': return b.kind === 'message' && b.messageId === a.messageId;
     default: return b.kind === a.kind;
   }
 }
@@ -869,6 +871,15 @@ export function useFileTabs(
     }), { loan: true }));
   }, []);
 
+  /** One tab per received message; a first open lands on the loaned message tab. */
+  const openMessage = useCallback((messageId: string) => {
+    setState((prev) => place(prev, (t) => t.kind === 'message' && t.messageId === messageId, (existing) => ({
+      kind: 'message',
+      messageId,
+      preview: existing?.kind === 'message' ? existing.preview : true,
+    }), { loan: true }));
+  }, []);
+
   const pinTab = useCallback((id: string) => {
     patchTab(id, kept);
   }, [patchTab]);
@@ -931,6 +942,7 @@ export function useFileTabs(
     retargetTab,
     openTool,
     openSources,
+    openMessage,
     openDrive,
     goDrive,
     trackDrive,
@@ -942,7 +954,7 @@ export function useFileTabs(
   }), [
     state.tabs, activeTab, openPaths,
     activate, openFile, pinTab, closeTab, closeTabs, closeOut, newTab, showListing, openSettings, openMemory, openStatus, openBrowser,
-    openPreview, openTab, updateTab, retargetTab, openTool, openSources, openDrive, goDrive, trackDrive, patchTab, clearLocation, historyTarget, stepHistory, forgetPaths,
+    openPreview, openTab, updateTab, retargetTab, openTool, openSources, openMessage, openDrive, goDrive, trackDrive, patchTab, clearLocation, historyTarget, stepHistory, forgetPaths,
   ]);
 }
 

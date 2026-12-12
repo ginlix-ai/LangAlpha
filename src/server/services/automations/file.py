@@ -51,6 +51,7 @@ from harness.core.sandbox.livefs_mount import CallContext
 from src.server.database import automation as auto_db
 from src.server.database.home_workspace import get_home_workspace_id, is_home_id
 from src.server.database.user_lock import lock_user_writes
+from src.server.contracts.automation_keys import SAVED_FROM_THREAD_KEY
 from src.server.models.automation import (
     SCHEDULE_FIELD,
     AutomationCreate,
@@ -531,6 +532,10 @@ def _plan_create(entry: _Entry, call: CallContext, zone: str, problems: _Problem
             data[key] = getattr(entry, key)
     if "delivery" in written:
         data["delivery_config"] = entry.delivery
+    # The conversation that saved it, which its runs may report to. Never
+    # shown in the file, and kept by every update.
+    if call.thread_id:
+        data["metadata"] = {SAVED_FROM_THREAD_KEY: call.thread_id}
     for other_kind, kind_field in SCHEDULE_FIELD.items():
         value = getattr(entry, kind_field)
         # Another kind's field left null reads as absent, as on an update.

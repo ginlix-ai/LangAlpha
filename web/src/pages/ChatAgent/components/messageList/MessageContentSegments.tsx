@@ -7,6 +7,8 @@ import type { OpenFileHandler } from '../../utils/fileLocation';
 import UserQuestionCard from '../UserQuestionCard';
 import CreateWorkspaceCard from '../CreateWorkspaceCard';
 import { WorkspaceCreatedSlip } from './WorkspaceCreatedSlip';
+import { AgentMessageSlip } from '../agentMessages/AgentMessageSlip';
+import { AgentMessageGroup } from '../agentMessages/AgentMessageGroup';
 import StartQuestionCard from '../StartQuestionCard';
 import SecretaryConfirmCard from '../SecretaryConfirmCard';
 import CreditPauseCard from '../CreditPauseCard';
@@ -119,7 +121,7 @@ interface TextBlockProps {
  *  did. Nothing is held past the turn either: the hold only applies while the
  *  message streams, so a settle or an error releases it. */
 const HOLDS_FOR_PROSE = new Set<RenderBlock['type']>([
-  'activity', 'subagent_task', 'html_widget', 'compact_artifact', 'notification',
+  'activity', 'subagent_task', 'html_widget', 'compact_artifact', 'notification', 'agent_message',
 ]);
 
 /** Whether a block waits for the prose above it: a pack's kind says for its own. */
@@ -127,7 +129,13 @@ function holdsForProse(block: RenderBlock): boolean {
   return block.type === 'pack' ? packBlockKind(block.kind)?.holdsForProse === true : HOLDS_FOR_PROSE.has(block.type);
 }
 
-type RunKind = 'pill' | 'line' | 'subagent' | 'analyst';
+type RunKind = 'pill' | 'line' | 'subagent' | 'analyst' | 'message';
+
+/** Kinds whose run reads past what the fold has closed, so sends with only
+ *  hidden working between them read as one batch in a collapsed turn. The
+ *  closed blocks keep their places just ahead of the run, so opening the turn
+ *  parts it again. */
+const READS_PAST_FOLDED = new Set<RunKind>(['message']);
 
 /** Whitespace between two blocks, such as the "\n\n" a model writes between
  *  two tool calls. It draws nothing, so it is treated as nothing: it neither
@@ -311,6 +319,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
       return id && subagentTasks[id]?.type !== WORKFLOW_TASK_TYPE ? 'subagent' : null;
     }
     if (block.type === 'delegate_to_analyst') return !readOnly && proposalOf(block) ? 'analyst' : null;
+    if (block.type === 'agent_message') return 'message';
     return null;
   };
 
@@ -341,12 +350,15 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
   // spawns, analyst hand-offs) sharing a fold and visibility state is gathered
   // into one element.
   const drawn: Array<{ kind: RunKind | null; members: number[] }> = [];
+  const foldedShut = (j: number) => blockFolds[j] && !blockIsVisible[j];
   for (let i = 0; i < renderBlocks.length; i++) {
     if (heldForProse[i] || isBlankText(renderBlocks[i])) continue;
     const kind = runKind(renderBlocks[i]);
     const members = [i];
+    const passed: number[] = [];
     for (let j = i + 1; kind && j < renderBlocks.length; j++) {
       if (isBlankText(renderBlocks[j])) continue;
+      if (READS_PAST_FOLDED.has(kind) && blockIsVisible[i] && foldedShut(j) && !heldForProse[j]) { passed.push(j); continue; }
       if (
         runKind(renderBlocks[j]) !== kind
         || heldForProse[j]
@@ -355,8 +367,11 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
       ) break;
       members.push(j);
     }
+    // What the run read past and did not end on keeps its own place, ahead of it.
+    const last = members[members.length - 1];
+    for (const j of passed) if (j < last) drawn.push({ kind: null, members: [j] });
     drawn.push({ kind, members });
-    i = members[members.length - 1];
+    i = last;
   }
 
   // The cards a row can hand its place to as its call lands: a call's own
@@ -447,6 +462,19 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
 
         if (block.type === 'notification') {
           return <React.Fragment key={block.key}>{renderNotification((block as NotificationRenderBlock).segment)}</React.Fragment>;
+        }
+
+        if (block.type === 'agent_message') {
+          const callId = block.proc.toolCall?.id;
+          return (
+            <AgentMessageSlip
+              key={block.key}
+              proc={block.proc}
+              readOnly={readOnly}
+              isStreaming={isStreaming}
+              onOpenDetail={onToolCallDetailClick && callId ? () => onToolCallDetailClick(callId) : undefined}
+            />
+          );
         }
 
         if (block.type === 'text') {
@@ -685,6 +713,16 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
                   onApprove={answers ? onApproveAnalyst : undefined}
                   onReject={answers ? onRejectAnalyst : undefined}
                   dispatcherContext={dispatcherContext}
+                />
+              );
+            } else if (kind === 'message' && run.length > 1) {
+              content = (
+                <AgentMessageGroup
+                  key={firstKey}
+                  procs={run.flatMap((idx) => { const b = renderBlocks[idx]; return b.type === 'agent_message' ? [b.proc] : []; })}
+                  readOnly={readOnly}
+                  isStreaming={isStreaming}
+                  onOpenDetail={onToolCallDetailClick}
                 />
               );
             } else {

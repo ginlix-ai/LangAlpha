@@ -24,7 +24,7 @@ export const CAPTION = 'inline-flex max-w-full min-w-0 items-center gap-1.5 text
 // text on the bubble's edge, its line no taller. The shift is a translate, not
 // a negative margin: the caption sits in a box sized to it, and a negative
 // right margin would shrink that box below the text and truncate it.
-const LINKED = cn(
+export const LINKED = cn(
   CAPTION,
   '-my-0.5 translate-x-1.5 cursor-pointer rounded-md px-1.5 py-0.5 text-left outline-hidden transition-colors',
   'hover:bg-(--color-bg-hover) hover:text-(--color-text-secondary) focus-visible:ring-2 focus-visible:ring-ring',
@@ -92,7 +92,9 @@ export function MessageProvenanceLabel({ provenance, readOnly, className }: Mess
     case 'analyst_report':
     case 'task_report':
     case 'command_report':
-      // The list draws a report as a line of its own (`ReportRow`), never as
+    case 'agent_message':
+    case 'automation_stopped':
+      // The list draws a report as a row of its own (`ReportRow`), never as
       // a caption over a bubble.
       return null;
   }

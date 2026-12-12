@@ -528,11 +528,11 @@ async def test_status_slice_lists_recent_notification_runs():
         out = await read_task_report_back_status("t1")
 
     assert out["recent_report_back_run_ids"] == ["rb-2", "rb-1"]
-    # A background command's report drains on the same chain, so it is
-    # recent the same way.
+    # A background command's report and another agent's message drain on
+    # the same chain, so they are recent the same way.
     assert recents.await_args.args == (
         "t1",
-        ("task_report_back", "command_report_back"),
+        ("task_report_back", "command_report_back", "agent_message", "automation_stopped"),
     )
 
 

@@ -370,6 +370,35 @@ def test_sends_a_chief_of_staff_hand_off_as_its_name_and_id_alone():
     assert _answers(shown) == [""]
 
 
+def test_a_message_slip_names_nothing_of_the_conversation_it_went_to():
+    """The slip keeps whether and when it went, not which of the owner's
+    conversations took it."""
+    slip = {
+        "thread_id": "33333333-3333-3333-3333-333333333333",
+        "status": "sent",
+        "reason": None,
+        "message_id": "m-1",
+        "title": "NVDA earnings",
+        "workspace_name": "Chips",
+        "home": False,
+    }
+    shown = _shown(
+        [
+            _call("message_agent", {"to": slip["thread_id"], "message": "hi"}, "msg-1", "call_m"),
+            _answer(f"Sent to {slip['thread_id']}.", slip, call_id="call_m"),
+        ]
+    )
+    assert [(c["name"], c["args"]) for c in _calls(shown)] == [("message_agent", {})]
+    result = shown[1]["data"]
+    assert result["content"] == ""
+    assert result["artifact"] == {
+        "status": "sent",
+        "reason": None,
+        "message_id": "m-1",
+        "home": False,
+    }
+
+
 def test_keeps_the_answer_of_a_call_that_reuses_a_secretary_id():
     shown = _shown(
         [

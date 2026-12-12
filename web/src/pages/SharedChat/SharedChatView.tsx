@@ -18,6 +18,7 @@ import { dirTarget, fileTarget, stampTarget, type PackTarget, type TabKindName }
 import { packTabView } from '../ChatAgent/components/filePanel/tabViews';
 import { handOffToggleFocus } from '../ChatAgent/components/filePanel/panelToggleFocus';
 import { WorkspaceProvider } from '../ChatAgent/contexts/WorkspaceContext';
+import { LinkActionsContext, SHARE_LINK_ACTIONS } from '../ChatAgent/contexts/LinkActionsContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@/components/ui/use-toast';
@@ -609,7 +610,9 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
     return <ShareUnavailable variant="failed" onRetry={() => window.location.reload()} />;
   }
 
+  // The sharer's threads are not the reader's to open, so links to them are text.
   return (
+    <LinkActionsContext value={SHARE_LINK_ACTIONS}>
     <div
       className="pf-shell relative flex h-screen w-full overflow-hidden"
       style={{ backgroundColor: 'var(--color-bg-page)' }}
@@ -782,5 +785,6 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
         </>
       ))}
     </div>
+    </LinkActionsContext>
   );
 }

@@ -827,7 +827,34 @@ export type ReportSource =
       /** The subagent's role. Absent on reports from before it was kept. */
       subagent_type?: string;
     }
+  /** A message another thread's agent sent this one with `message_agent`. */
+  | {
+      kind: 'agent_message';
+      /** The sender's thread. */
+      thread_id: string;
+      /** The sender's workspace; null for Home. */
+      workspace_id?: string | null;
+      workspace_name?: string | null;
+      sender_kind: AgentMessageSenderKind;
+      /** The automation's name when an automation's run sent it. */
+      sender_name?: string | null;
+      /** The id the sender's slip carries for the same message. */
+      message_id: string;
+      /** The message as written. Shares drop it. */
+      text?: string | null;
+    }
+  /** An automation saved from this thread that the server switched off. */
+  | {
+      kind: 'automation_stopped'; automation_id: string; name: string;
+      reason: 'max_failures' | 'provider_auth';
+      failures?: number | null;
+      file_name?: string | null;
+    }
   | CommandReportSource;
+
+/** Who sent an agent message: an automation's run, a workspace's analyst, or
+ *  the Chief of Staff in Home. */
+export type AgentMessageSenderKind = 'automation' | 'workspace' | 'home';
 
 /** A Bash or ExecuteCode call in this thread that ran on in the background
  *  and has now ended. Of the stops, only the user's reports. What it did for

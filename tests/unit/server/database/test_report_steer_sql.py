@@ -11,6 +11,7 @@ import pytest
 from src.server.database.runs import outbox
 from src.server.database.runs import notification_parking
 from src.server.database.runs import report_holds
+from src.server.database.runs._outbox_sql import due_payload_sql, due_retry_sql, parked_sql
 from src.server.database.runs.alerts import table as alert_table
 
 _RUN = "00000000-0000-0000-0000-00000000000a"
@@ -77,12 +78,14 @@ async def test_a_release_drops_the_hold_with_the_park(mock_db_connection, mock_c
 
     sql = _sql(mock_cursor)
     silent = alert_table().silent_types_sql
+    unheld = "o.payload - 'steered_run_id'"
     assert (
         f"SET next_retry_at = CASE WHEN o.hook_type IN {silent}"
-        " THEN o.next_retry_at ELSE NOW() END,"
-        " payload = o.payload - 'steered_run_id'"
+        f" THEN o.next_retry_at ELSE {due_retry_sql('NOW()', 'o')} END,"
+        f" payload = {due_payload_sql(unheld, 'NOW()', 'o')}"
     ) in sql
-    assert "o.next_retry_at = 'infinity'::timestamptz" in sql
+    # Only a parked row: one due by its payload, or backing off, is left alone.
+    assert parked_sql("o") in sql
 
 
 @pytest.mark.asyncio
@@ -120,10 +123,23 @@ async def test_a_live_turn_lists_command_notices_on_both_their_keys(
     await report_holds.list_steerable_report_jobs("t-1")
 
     sql = _sql(mock_cursor)
-    assert "hook_type IN ('task_report_back', 'report_back', 'command_report_back')" in sql
+    assert (
+        "hook_type IN ('task_report_back', 'report_back', 'command_report_back', "
+        "'agent_message', 'automation_stopped')"
+    ) in sql
     assert "'command_notice'" in sql
     thread, keys, _ = _params(mock_cursor)
     assert thread == "t-1" and "command_notice:t-1" in keys
+
+
+@pytest.mark.asyncio
+async def test_a_steered_job_names_its_receiving_thread(mock_db_connection, mock_cursor):
+    """A message's verdict finds its receiver by the row's thread, so a job
+    taken in mid-turn without it reads as owed nothing and closes unread."""
+    await report_holds.list_steerable_report_jobs("t-1")
+
+    select = _sql(mock_cursor).split(" FROM ")[0]
+    assert "conversation_thread_id" in select
 
 
 @pytest.mark.asyncio
@@ -175,6 +191,59 @@ async def test_an_unowed_close_takes_only_an_unheld_row_and_stamps_nothing(
     assert _params(mock_cursor) == ([_JOB],)
 
 
+@pytest.mark.asyncio
+async def test_a_held_stop_notice_closes_only_once_its_automation_runs_again(
+    mock_db_connection, mock_cursor
+):
+    from src.server.database import agent_messages
+
+    mock_cursor.fetchall.return_value = [(_JOB,)]
+
+    assert await agent_messages.close_resumed_held_stops([_JOB], _RUN) == [_JOB]
+
+    sql = _sql(mock_cursor)
+    # Only what this run holds, and only while nothing closed it.
+    assert "o.status = 'pending'" in sql
+    assert "o.payload->>'steered_run_id' = %s::text" in sql
+    assert "NOT EXISTS ( SELECT 1 FROM automations a" in sql
+    assert "a.status = 'disabled'" in sql
+    assert _params(mock_cursor) == ([_JOB], "automation_stopped", _RUN)
+
+
+@pytest.mark.asyncio
+async def test_a_new_stop_notice_closes_the_one_still_waiting_from_an_earlier_stop():
+    """Resumed and stopped again before the first notice went: the thread is
+    told once, about the stop that holds now. A notice a live turn already
+    holds is being read and is left to it."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.server.database import agent_messages
+
+    cur = MagicMock()
+    cur.execute = AsyncMock()
+    thread = "00000000-0000-0000-0000-0000000000c1"
+    await agent_messages.enqueue_automation_stopped(cur, {
+        "automation_id": "00000000-0000-0000-0000-0000000000a1",
+        "user_id": "u-1", "saved_from_thread_id": thread, "disable_reason": "failures",
+    })
+
+    close, insert = (re.sub(r"\s+", " ", c.args[0]).strip() for c in cur.execute.call_args_list)
+    assert close.startswith("UPDATE hook_outbox SET status = 'done'")
+    assert "status = 'pending'" in close and "NOT (payload ? 'steered_run_id')" in close
+    assert cur.execute.call_args_list[0].args[1] == (
+        thread, "automation_stopped", "00000000-0000-0000-0000-0000000000a1"
+    )
+    assert insert.startswith("INSERT INTO hook_outbox")
+
+
+@pytest.mark.asyncio
+async def test_a_take_holding_no_stop_notice_runs_no_statement(mock_db_connection, mock_cursor):
+    from src.server.database import agent_messages
+
+    assert await agent_messages.close_resumed_held_stops([], _RUN) == []
+    mock_cursor.execute.assert_not_called()
+
+
 def test_the_dead_compensation_is_the_shared_clear_with_an_error_wake():
     sql = re.sub(r"\s+", " ", outbox._DEAD_REPORT_BACK_COMPENSATION_SQL)
     assert "FROM dead_rows" in sql
@@ -191,3 +260,45 @@ def test_a_clear_matches_a_report_named_under_either_key_and_names_both():
     assert "payload ?| array['analyst_thread_id', 'ptc_thread_id']" in sql
     analyst = "COALESCE(payload->>'analyst_thread_id', payload->>'ptc_thread_id')"
     assert f"'analyst_thread_id', {analyst}, 'ptc_thread_id', {analyst}," in sql
+
+
+@pytest.mark.asyncio
+async def test_a_message_is_still_going_while_pending_or_claimed_under_a_run(
+    mock_db_connection, mock_cursor
+):
+    from src.server.database import agent_messages
+
+    mock_cursor.fetchone.return_value = (True,)
+
+    assert await agent_messages.still_going_by_runs("t-a", "t-b", ["r-1", "r-2"]) is True
+
+    sql = _sql(mock_cursor)
+    assert "status IN ('pending', 'claimed')" in sql
+    assert "payload->>'sent_by_run_id' = ANY(%s)" in sql
+    assert _params(mock_cursor) == ("t-b", agent_messages.AGENT_MESSAGE_HOOK, "t-a", ["r-1", "r-2"])
+
+
+@pytest.mark.asyncio
+async def test_no_runs_means_no_message_going_and_no_statement(mock_db_connection, mock_cursor):
+    from src.server.database import agent_messages
+
+    assert await agent_messages.still_going_by_runs("t-a", "t-b", []) is False
+    mock_cursor.execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_message_counts_as_delivered_only_once_a_run_read_it(mock_db_connection, mock_cursor):
+    """Taken into a live run, or the turn it opened completed: a turn that
+    failed before its first step never read it."""
+    from src.server.database import agent_messages
+
+    mock_cursor.fetchall.return_value = [("m-1",)]
+    assert await agent_messages.delivered_by_runs("t-a", "t-b", ["r-1"]) == {"m-1"}
+
+    sql = _sql(mock_cursor)
+    assert "status = 'done'" in sql
+    assert "payload ? 'steered_run_id'" in sql
+    assert (
+        "r.conversation_response_id = (payload->>'dispatched_run_id')::uuid "
+        "AND r.status = 'completed'"
+    ) in sql

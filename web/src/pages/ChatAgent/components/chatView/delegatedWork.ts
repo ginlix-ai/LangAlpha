@@ -21,10 +21,11 @@ export const ROSTER_IDLE_TURNS = 5;
 
 /**
  * When each turn that started new work here began (epoch ms): typed here,
- * from a chat app, an automation, or handed in by another agent. A report-back
- * only brings finished work in, and steering joins a turn already running. A
- * turn counts once the agent answers it: a send the server refused, or that
- * failed before any reply arrived, keeps its bubble but started nothing.
+ * from a chat app, an automation, or handed in or messaged by another agent.
+ * A report-back only brings finished work in, and steering joins a turn
+ * already running. A turn counts once the agent answers it: a send the server
+ * refused, or that failed before any reply arrived, keeps its bubble but
+ * started nothing.
  */
 export function countedTurnStarts(messages: readonly ChatMessage[]): number[] {
   const starts: number[] = [];
@@ -41,7 +42,8 @@ export function countedTurnStarts(messages: readonly ChatMessage[]): number[] {
     // A steer the server refused, left in place with its error.
     if ((m as { queueError?: unknown }).queueError) continue;
     const kind = m.provenance?.kind;
-    unanswered = isReportKind(kind) ? null : m.timestamp.getTime();
+    // Another agent's message can ask for new work, as a hand-off does.
+    unanswered = isReportKind(kind) && kind !== 'agent_message' ? null : m.timestamp.getTime();
   }
   return starts;
 }

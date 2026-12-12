@@ -93,7 +93,6 @@ def build_context_middleware(
             platform=turn.platform,
             device=turn.device,
             origin=turn.origin,
-            origin_agent=turn.origin_agent,
             surface_rules=turn.surface_rules,
             inherits_rules=turn.inherits_rules,
             disk_free_mb=turn.disk_free_mb,

@@ -15,6 +15,7 @@ import { ComposerTray, ComposerTrayStrip } from '../ComposerTray';
 import { ThreadStatusContext, threadWork, type ThreadStatus } from '../threadStatus';
 import { FixedThreadQuotes } from '@/packs/finance/chat/threadQuotes';
 import type { ThreadQuote } from '@/packs/finance/chat/threadQuotesContext';
+import type { LinkedItem, LinkedThread } from '../linkedThreads';
 import type { TrayContents } from '../useTrayContents';
 import type { RosterTask } from '../delegatedWork';
 import type { RosterAnalyst } from '../useAnalystRoster';
@@ -164,7 +165,7 @@ const AN_LONG = analyst('a1', 'Semiconductor supply chain deep dive (Asia, 2024 
 const ANALYSTS = [AN_LONG, analyst('a2', 'Rates', 'Fed path', true), analyst('a3', 'Energy', 'OPEC+ cuts', false)];
 const AN_NEEDS = analyst('a4', 'Semiconductor supply chain deep dive (Asia, 2024 to 2030)', 'Size the AI capex cycle', false, 'needs_input');
 
-const EMPTY: TrayContents = { plan: null, watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null };
+const EMPTY: TrayContents = { plan: null, watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null, linked: null };
 
 interface Scenario {
   id: string;
@@ -175,6 +176,14 @@ interface Scenario {
   reportBackKey?: string;
   awaitingAnswer?: boolean;
 }
+
+const LINK_ROW: LinkedThread = {
+  threadId: 'l1', workspaceId: 'w1', title: 'Q3 earnings model, segment margins and the guidance bridge', workspaceName: 'Earnings',
+  home: false, senderKind: null, senderName: null, sent: 2, received: 1,
+};
+const LINK_CHIEF: LinkedItem = { kind: 'startedBy', threadId: 'l0', title: null, chief: true, exchange: null };
+const LINK_MESSAGED: LinkedItem = { kind: 'messaged', row: LINK_ROW, title: LINK_ROW.title };
+const LINK_AUTOMATION: LinkedItem = { kind: 'reports', automationId: 'au1', name: 'Morning market brief' };
 
 const RB_KEY = 'chat.taskReportBackPending';
 
@@ -203,11 +212,16 @@ const SCENARIOS: Scenario[] = [
   { id: 'an-needs', group: 'analysts', label: 'Analysts, a lone one needing input', contents: { analysts: [AN_NEEDS] } },
   { id: 'an-many-needs', group: 'analysts', label: 'Analysts, several with one needing input', contents: { analysts: [...ANALYSTS, AN_NEEDS] } },
   { id: 'report-back', group: 'reportBack', label: 'Report back, the longest label', contents: {}, reportBackKey: RB_KEY },
+  { id: 'linked-chief', group: 'linked', label: 'Linked, started by Chief of Staff', contents: { linked: [LINK_CHIEF] } },
+  { id: 'linked-messaged', group: 'linked', label: 'Linked, a lone messaged thread with a long title', contents: { linked: [LINK_MESSAGED] } },
+  { id: 'linked-automation', group: 'linked', label: 'Linked, a lone automation', contents: { linked: [LINK_AUTOMATION] } },
+  { id: 'linked-many', group: 'linked', label: 'Linked, three', contents: { linked: [LINK_CHIEF, LINK_MESSAGED, LINK_AUTOMATION] } },
   {
     id: 'all', group: 'combo', label: 'Everything at once', reportBackKey: RB_KEY,
     contents: {
       plan: PLAN_12, watch: { symbols: ['NVDA', 'AMD'] }, wakeups: wakeups([W_AT, W_CRON, W_PRICE_NVDA]),
       commands: CMDS.slice(0, 2), tasks: { rows: TASKS, unnamedRunning: false }, analysts: ANALYSTS,
+      linked: [LINK_CHIEF, LINK_MESSAGED, LINK_AUTOMATION],
     },
   },
   {

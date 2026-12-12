@@ -15,7 +15,7 @@ import { ReportFailure } from '@/components/ui/error-banner';
 import { isReportable, planStopOf } from '@/lib/upstreamFailure';
 import { SentMessageBody } from './SentMessageBody';
 import type { StructuredError } from '@/utils/rateLimitError';
-import { countDedupedSources, type CreditPauseState, type MessageProvenance, type UserMessage, type PendingToolCallChunk, type ProvenanceRecord, type AnalystProposalState, type SubagentTaskRecord, type ToolApprovalState, type TurnStop, type WidgetDraft } from '@/types/chat';
+import type { CreditPauseState, MessageProvenance, UserMessage, PendingToolCallChunk, AnalystProposalState, SubagentTaskRecord, ToolApprovalState, TurnStop, WidgetDraft } from '@/types/chat';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { AttachmentCard, InlineWidgetDeck } from './attachments';
 import { PackUserDecks } from './packUserDecks';
@@ -48,7 +48,8 @@ import { CollapseClockContext, isFreshSend, playEntrance, turnEndDelays } from '
 import { useMessageTyping, useProseReport } from './proseTyping';
 import { TurnLiveMark } from './TurnLiveMark';
 import type { TurnFile } from '../../utils/turnFiles';
-import { holdsAnswerText, isEmptyProjection, projectMessageContent, showsRunningStep, type ContentProjection } from './contentProjection';
+import { isFoldedAway, messageSourceCount } from './foldedAway';
+import { isEmptyProjection, projectMessageContent, showsRunningStep, type ContentProjection } from './contentProjection';
 import { isImeComposing } from '@/lib/ime';
 import { onScreenKeyboardUp } from '@/lib/visualViewport';
 import { EMPTY_OBJ } from './types';
@@ -307,26 +308,17 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // distinct sources (every result URL), so it intentionally runs ahead of the
   // panel's visible row count: the panel groups a whole web search into one
   // deck, but the pill still reports how many pages were actually read.
-  const sourceCount = useMemo(() => {
-    if (!isAssistant || isSubagentView) return 0;
-    return countDedupedSources(message.provenanceRecords as Record<string, ProvenanceRecord> | undefined);
-  }, [message.provenanceRecords, isAssistant, isSubagentView]);
+  const { provenanceRecords, role } = message;
+  const sourceCount = useMemo(
+    () => messageSourceCount({ role, provenanceRecords }, isSubagentView),
+    [role, provenanceRecords, isSubagentView],
+  );
 
-  // A folded turn keeps out only its answer: a mid-turn bubble's activity is
-  // behind the fold row, and so is its prose unless some of it reads as an
-  // answer (`holdsAnswerText`). Once that is taken away a bubble can have
-  // nothing left to draw, and an assistant
-  // bubble with nothing in it is an avatar beside a blank column — the same
-  // thing `isOrphanAssistantMessage` keeps off screen. The bubble stays in
-  // state either way: turn indices are counted positionally over it.
-  const foldedAway = fold === 'collapsed'
-    && isAssistant
-    && !isTurnTail
-    && !holdsAnswerText(projection, endsReply)
-    && !(message.error as boolean)
-    && !message.stopped
-    && sourceCount === 0
-    && !projection.hasRetained;
+  // A bubble its folded turn leaves empty would be an avatar beside a blank
+  // column, the same thing `isOrphanAssistantMessage` keeps off screen. The
+  // bubble stays in state either way: turn indices are counted positionally
+  // over it.
+  const foldedAway = isFoldedAway({ fold, message, projection, isTurnTail, endsReply, sourceCount });
   // The footer row reads the message only through these, so a streaming
   // bubble can reuse its row across chunks: the message is a new object on
   // every chunk, and a row that read it would rebuild its buttons, icons and

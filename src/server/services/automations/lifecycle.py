@@ -39,6 +39,7 @@ from src.server.database.workspace import (
     get_or_create_home_workspace,
     get_workspace,
 )
+from src.server.contracts.automation_keys import SAVED_FROM_THREAD_KEY
 from src.server.models.automation import (
     AutomationCreate,
     AutomationUpdate,
@@ -624,6 +625,15 @@ async def update_automation(
         update_kwargs["next_run_at"] = AutomationScheduler.calculate_first_run(
             cron_expr, tz_name
         )
+
+    # The thread it was saved from is written once, at create: a metadata
+    # write replaces the whole column, so it carries the stored one over.
+    saved_from = (current.get("metadata") or {}).get(SAVED_FROM_THREAD_KEY)
+    if update_kwargs.get("metadata") is not None and saved_from:
+        update_kwargs["metadata"] = {
+            **update_kwargs["metadata"],
+            SAVED_FROM_THREAD_KEY: saved_from,
+        }
 
     if not update_kwargs:
         return current

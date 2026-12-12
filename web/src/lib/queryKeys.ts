@@ -281,6 +281,14 @@ export const queryKeys = {
     dispatchActivity: (ids: string[], revision: string) =>
       [...queryKeys.threads.dispatchLivenessAll(), 'activity', [...ids].sort(), revision],
   },
+  agentMessages: {
+    // How a message an agent sent stands: delivered, the turn it landed in,
+    // and whether it closed the report-back of the work its sender was
+    // handed. Read through the dispatch liveness route by the message's id,
+    // but kept apart from its keys: what patches those reads (a thread's
+    // title, its rows) expects their shapes, not this one's.
+    status: (messageId: string) => ['agentMessages', 'status', messageId],
+  },
   workspaceFiles: {
     all:  ['workspaceFiles'],
     // Every listing and body of one workspace, for a change that rewrites

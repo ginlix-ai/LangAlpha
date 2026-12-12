@@ -3,7 +3,7 @@ import {
   Search, Globe, FilePlus, FileText, FilePen, FolderSearch, SquareChevronRight, Wrench,
   Newspaper, Brain, User, Clock, ClipboardList, Zap, Settings, Terminal,
   Sparkles, BookText, BookMarked, HardDrive, Plug, Send, Contact, AlarmClock, Activity,
-  Copy, LayoutDashboard, MessagesSquare,
+  Copy, LayoutDashboard, MessagesSquare, Mail,
 } from 'lucide-react';
 import toolParts from 'virtual:packs/chatTools';
 import { mergeLookup } from '@/packs/merge';
@@ -73,6 +73,9 @@ const BASE_TOOLS = {
   // Messaging
   send_message:             { displayName: 'Send Message',         i18nKey: 'sendMessage',         icon: Send },
   list_message_targets:     { displayName: 'Message Targets',      i18nKey: 'messageTargets',      icon: Contact },
+  // Another thread's agent; a sent one is drawn as its slip (AgentMessageSlip),
+  // so this names it while it is written and in its detail view.
+  message_agent:            { displayName: 'Message',              i18nKey: 'messageAgent',        icon: Mail },
   // Drawn as the widget itself; named only on the line shown before it draws.
   ShowWidget:               { displayName: 'Widget',               i18nKey: 'showWidget',          icon: LayoutDashboard },
 } satisfies Record<string, ToolDisplayEntry>;
@@ -447,6 +450,8 @@ function inProgressTextOf(info: CallInfo | null, rawToolName: string, args: Tool
     }
     case 'list_message_targets':
       return tr?.('listingMessageTargets') ?? 'listing message targets...';
+    case 'message_agent':
+      return tr?.('sendingMessage') ?? 'sending message...';
     default:
       return tr?.('processing') ?? 'processing...';
   }
@@ -690,6 +695,7 @@ export function getPreparingText(toolName: string, argsLength: number, t?: TFn):
     case 'Grep':
       return tr?.('buildingSearchPattern') ?? 'building search pattern...';
     case 'send_message':
+    case 'message_agent':
       return tr?.('composingMessage', { size: sizeLabel }) ?? `composing message${sizeLabel}...`;
     case 'list_message_targets':
       return tr?.('preparingRequest') ?? 'preparing request...';

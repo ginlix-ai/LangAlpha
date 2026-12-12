@@ -11,14 +11,16 @@ import { MessageBubble } from './messageList/MessageBubble';
 import { SharedThreadContext } from './messageList/SharedThreadContext';
 import { bubbleSender, continuesSender, type BubbleSender } from '../session/sharedThread';
 import { TurnFold } from './messageList/TurnFold';
+import { isFoldedAway, messageSourceCount } from './messageList/foldedAway';
+import { planAgentMessageRuns } from './messageList/agentMessageRuns';
 import { AgentPlan } from './messageList/AgentPlan';
 import type { ShownPlan } from './messageList/requestPlans';
 import { contextHead, holdsAnswerText, isBareAssistantMessage, projectMessageContent, visibleProjection } from './messageList/contentProjection';
 import { renderNotification } from './messageList/notices';
 import type { NotificationRenderBlock } from './messageList/buildRenderBlocks';
 import { useMessageActions } from './messageList/MessageActionsContext';
-import { isReportRow, leadingContextNotices } from './messageList/messagePredicates';
-import { ReportRow, type ReportProvenance } from './messageList/ReportRow';
+import { leadingContextNotices, reportOf, reportShape, steeredAgentMessage } from './messageList/messagePredicates';
+import { ReportRow } from './messageList/ReportRow';
 import { planReportBlocks } from './messageList/blockKinds';
 import { HandoffPlacesContext, placeHandoffs, samePlaces } from './analystHandoff/reportLinks';
 import {
@@ -450,6 +452,39 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     return runs;
   }, [items, visible, sharedView, plans, dividerAt]);
 
+  // How a turn's bubbles draw: a bubble only ever folds when its turn shows
+  // the row that unfolds it. A turn with no fold row (no initiating message)
+  // keeps the verbose shape rather than hiding prose behind nothing, as does a
+  // settled turn with nothing to fold.
+  const foldOf = React.useCallback((turnIndex: number | null): FoldState => {
+    const info = turnIndex === null ? undefined : turnFolds.get(turnIndex);
+    return !info
+      ? 'unfolded'
+      : info.isLive
+        ? 'live'
+        : !info.foldable
+          ? 'unfolded'
+          : turnIndex !== null && expandedTurns.has(turnIndex) ? 'expanded' : info.noAnswer ? 'process' : 'collapsed';
+  }, [turnFolds, expandedTurns]);
+
+  // What the list draws: steered agent messages that came in back to back
+  // fold into one entry (`planAgentMessageRuns`).
+  const entries = React.useMemo(
+    () => planAgentMessageRuns(items, visible, {
+      dividerAt,
+      heads,
+      isHidden: (at) => isFoldedAway({
+        fold: foldOf(visible[at].turnIndex),
+        message: visible[at].message,
+        projection: project(visible[at].message),
+        isTurnTail: turnTails[at],
+        endsReply: replyEnds[at],
+        sourceCount: messageSourceCount(visible[at].message, isSubagentView),
+      }),
+    }),
+    [items, visible, dividerAt, heads, project, foldOf, turnTails, replyEnds, isSubagentView],
+  );
+
   // Empty state - show when no messages exist (hidden in subagent view). A
   // fork with nothing of its own yet and none of its source's to show still
   // draws its divider, which says why.
@@ -500,16 +535,21 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // otherwise replace the gap below it.
   // A fork's divider joins the rows at its place under a key of its own, so
   // its arrival leaves every row the element it was.
-  const withForkDivider = (rows: React.ReactElement[]): React.ReactElement[] => (forkDivider && dividerAt >= 0
-    ? [...rows.slice(0, dividerAt), <ForkDivider key="fork-divider" divider={forkDivider} />, ...rows.slice(dividerAt)]
-    : rows);
+  const withForkDivider = (rows: React.ReactElement[]): React.ReactElement[] => {
+    if (!forkDivider || dividerAt < 0) return rows;
+    // `dividerAt` counts items, and a run of messages is one row for several.
+    const slot = entries.findIndex((entry) => entry.item >= dividerAt);
+    const at = slot === -1 ? rows.length : slot;
+    return [...rows.slice(0, at), <ForkDivider key="fork-divider" divider={forkDivider} />, ...rows.slice(at)];
+  };
   const list = (
     <ProseTypingContext value={typing}>
     <CollapseClockContext value={collapseClock}>
     {/* Measured, so the cards lay out for this column: a desktop chat panel
         beside a chart is narrower than any phone layout assumes. */}
     <CardColumn className={`font-content ${isMobile ? 'sibling-space-y-4' : 'sibling-space-y-6'}`}>
-      {withForkDivider(items.map((item) => {
+      {withForkDivider(entries.map((entry) => {
+        const item = items[entry.item];
         if (item.kind === 'quiet') {
           return <QuietChecksRow key={`quiet-checks-${item.checks[0].turnIndex}`} checks={item.checks} />;
         }
@@ -536,36 +576,43 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
         // thread the divider names for it.
         const borrowedFrom = forkDivider && turnIndex !== null && turnIndex < forkDivider.turn_base
           ? borrowedTurnOwner(forkDivider, turnIndex) : null;
-        if (isReportRow(message)) {
+        const shape = reportShape(message);
+        const report = shape && reportOf(message);
+        if (report) {
           const prev = visible[i - 1]?.message;
+          // Steered messages that came in together: the row stands for each.
+          const members = entry.run?.flatMap((at) => {
+            const provenance = steeredAgentMessage(visible[at].message);
+            return provenance ? [{ id: visible[at].message.id as string, provenance }] : [];
+          });
+          const reportPlan = shape === 'box' ? plans?.get(message.id as string) : undefined;
           // A fragment, not a wrapper: `together` closes the list's own gap.
           return (
             <React.Fragment key={message.id as string}>
               {above}
               <ReportRow
                 id={message.id as string}
-                provenance={message.provenance as ReportProvenance}
-                together={!head && !holdAbove && !!prev && isReportRow(prev)}
+                provenance={report}
+                members={members}
+                together={!head && !holdAbove && shape === 'line' && !!prev && reportShape(prev) === 'line'}
                 readOnly={readOnly}
                 dispatcherContext={dispatcherContext}
                 blocks={reportBlocks.byReport.get(message.id as string)}
                 taskThreadId={borrowedFrom}
+                steered={shape === 'line'}
               />
+              {/* Another agent's message that began a turn asked for work of
+                  its own, so the plan it set is drawn under it. */}
+              {reportPlan && (
+                <div className={isMobile ? 'mt-4' : 'mt-6'}>
+                  <AgentPlan {...reportPlan} heading />
+                </div>
+              )}
             </React.Fragment>
           );
         }
-        // A bubble only ever folds when its turn shows the row that unfolds it:
-        // a turn with no fold row (no initiating message) keeps the verbose
-        // shape rather than hiding prose behind nothing, as does a settled turn
-        // with nothing to fold.
         const info = turnIndex === null ? undefined : turnFolds.get(turnIndex);
-        const fold: FoldState = !info
-          ? 'unfolded'
-          : info.isLive
-            ? 'live'
-            : !info.foldable
-              ? 'unfolded'
-              : turnIndex !== null && expandedTurns.has(turnIndex) ? 'expanded' : info.noAnswer ? 'process' : 'collapsed';
+        const fold = foldOf(turnIndex);
         const bubbleProps = {
           message,
           contentProjection: project(message),

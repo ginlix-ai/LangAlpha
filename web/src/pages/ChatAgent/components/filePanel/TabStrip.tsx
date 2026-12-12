@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeft, BookMarked, BookOpen, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderTree, Globe, HardDrive, LayoutDashboard, Maximize2, Minimize2, PanelRight, Plus, ScrollText, Settings, Trash2, X, XCircle, type LucideIcon } from 'lucide-react';
+import { Activity, ArrowLeft, BookMarked, BookOpen, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderTree, Globe, HardDrive, LayoutDashboard, Mail, Maximize2, Minimize2, PanelRight, Plus, ScrollText, Settings, Trash2, X, XCircle, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -14,6 +14,7 @@ import { fillLocation } from '@/lib/driveLinks';
 import { nameOf, parentOf } from '@/pages/Drive/drivePaths';
 import { isToolCallFailed } from './toolCallFailure';
 import type { ToolCallProcessRecord } from '../ToolCallDetailView';
+import { MESSAGE_AGENT_TOOL, readMessageCall } from '../agentMessages/messageCall';
 import { appFaviconGlyph } from '../messaging/appGlyph';
 import { messagingAppName, platformOf, readMessageDelivery } from '../messaging/messageDelivery';
 import { countDedupedSources, type ProvenanceRecord } from '@/types/chat';
@@ -21,7 +22,8 @@ import { useArtifactRecord } from '@/hooks/useArtifact';
 import { targetFor } from '@/lib/artifactTarget';
 import { AnimatePresence, motion } from '@/lib/framer';
 import { TWEEN } from '@/lib/motion';
-import { useTranscriptReads, type TranscriptReader } from './useTranscript';
+import { useTranscriptReads, type ReceivedMessage, type TranscriptReader } from './useTranscript';
+import { agentMessageSender } from '../agentMessages/sender';
 import { focusToggleWhenRendered } from './panelToggleFocus';
 import { lastInputWasPointer } from '@/lib/inputModality';
 import { useWorkspaceFolders, useWorkspaceId } from '../../contexts/WorkspaceContext';
@@ -66,11 +68,12 @@ interface TabStripProps {
 }
 
 /** What a tool or sources tab is named from; the tab itself holds only an id. */
-type TabSource = ToolCallProcessRecord | Record<string, ProvenanceRecord> | undefined;
+type TabSource = ToolCallProcessRecord | Record<string, ProvenanceRecord> | ReceivedMessage | undefined;
 
 function readTabSource(reader: TranscriptReader, tab: FileTab): TabSource {
   if (tab.kind === 'tool') return reader.toolCall(tab.toolCallId);
   if (tab.kind === 'sources') return reader.sources(tab.messageId);
+  if (tab.kind === 'message') return reader.agentMessage(tab.messageId);
   return undefined;
 }
 
@@ -102,6 +105,16 @@ function readToolCall(proc: ToolCallProcessRecord, t: TFunction, root: string | 
   const call = proc.toolCall ? { ...proc.toolCall } : undefined;
   const artifact = proc.toolCallResult?.artifact;
   const title = isTaskTool(toolName) ? t('toolArtifact:subagentTask') : getCompletedRowTitle(toolName, call, t, { record: proc, root });
+  if (toolName === MESSAGE_AGENT_TOOL) {
+    // Named as its slip is; the target's own title is the slip's to look up.
+    const sent = readMessageCall(proc);
+    return {
+      name: t('chat.messageSlip.to', { title: sent.title ?? t('chat.messageSlip.aConversation') }),
+      Glyph: Mail,
+      detail: null,
+      failed: sent.status === 'not_sent' && !proc.isInProgress,
+    };
+  }
   if (toolName === 'send_message') {
     // The app's favicon names where it went; its name moves to the hint. A
     // send that did not go is marked as a failed call is.
@@ -175,6 +188,15 @@ function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | 
       const reading = readToolCall(proc, t, root, names);
       toolReadings.set(proc, { t, root, names, reading });
       return reading;
+    }
+    case 'message': {
+      // Named as its row's caption is; a message gone from the transcript keeps a plain name.
+      const message = source as ReceivedMessage | undefined;
+      return {
+        name: message ? t('chat.provenance.sentMessage', { sender: agentMessageSender(message, t) }) : t('chat.messageSlip.aMessage'),
+        Glyph: Mail,
+        detail: null,
+      };
     }
     case 'sources':
       return { name: t('filePanel:sourcesTab', { count: countDedupedSources(source as Record<string, ProvenanceRecord> | undefined) }), Glyph: BookOpen, detail: null };

@@ -808,6 +808,19 @@ describe('useFileTabs transcript tabs', () => {
     expect(result.current.activeTab).toMatchObject({ kind: 'sources', messageId: 'm2', preview: true });
   });
 
+  it('opens one message tab per received message, on loan, and stores none', () => {
+    const { result } = renderHook(() => useFileTabs('ws', 't1'));
+    act(() => result.current.openMessage('a'));
+    act(() => result.current.openMessage('b'));
+    expect(kinds(result.current.tabs)).toEqual(['message']);
+    expect(result.current.activeTab).toMatchObject({ kind: 'message', messageId: 'b', preview: true });
+    act(() => result.current.pinTab(result.current.activeId));
+    act(() => result.current.openMessage('a'));
+    act(() => result.current.openMessage('b'));
+    expect(kinds(result.current.tabs)).toEqual(['message', 'message']);
+    expect(stored(threadTabsStorageKey('ws', 't1'))?.tabs ?? []).toEqual([]);
+  });
+
   it('stores none of them, and comes back on the stored tab before the one that was in front', () => {
     const { result, unmount } = renderHook(() => useFileTabs('ws', 't1'));
     act(() => result.current.openFile('a.md', { pin: true }));

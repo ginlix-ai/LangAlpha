@@ -1,5 +1,5 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
-import type { ProvenanceRecord } from '@/types/chat';
+import type { MessageProvenance, ProvenanceRecord } from '@/types/chat';
 import type { WriteEvent } from '../../utils/fileRefResolver';
 import type { ToolCallProcessRecord } from '../ToolCallDetailView';
 
@@ -9,12 +9,17 @@ import type { ToolCallProcessRecord } from '../ToolCallDetailView';
  * a prop: each read returns the same value until what it reads changes, and
  * only a component whose read changed renders again.
  */
+/** A message another thread's agent sent, as its report row holds it. */
+export type ReceivedMessage = Extract<MessageProvenance, { kind: 'agent_message' }>;
+
 export interface TranscriptReader {
   subscribe: (onChange: () => void) => () => void;
   /** A tool call's live record: the main transcript first, then each subagent's. */
   toolCall: (toolCallId: string) => ToolCallProcessRecord | undefined;
   /** One turn's provenance. */
   sources: (messageId: string) => Record<string, ProvenanceRecord> | undefined;
+  /** A received agent message by the server's id for it; undefined once its row has left the transcript. */
+  agentMessage: (messageId: string) => ReceivedMessage | undefined;
   /** Every turn's provenance merged in order, the earliest turn winning a shared key. */
   allSources: () => Record<string, ProvenanceRecord>;
   /** Every Write/Edit in the thread, newest first. */
