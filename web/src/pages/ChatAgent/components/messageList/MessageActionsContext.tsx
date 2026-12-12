@@ -58,6 +58,8 @@ export interface MessageActions {
    *  click and the card's busy state must agree on it. */
   downloadKeyFor?: (path: string, workspaceId?: string) => string;
   onOpenSources?: (messageId: string) => void;
+  /** Opens a message another thread's agent sent, whole, beside the chat, by the server's id for it; absent where there is no panel to open it in (a shared chat). */
+  onOpenAgentMessage?: (messageId: string) => void;
   /** Opens a pack's tab beside the chat, as a card's click asks (a stock's live chart); absent where there is no panel to land in. */
   onOpenPackTab?: (target: PackTarget) => void;
   /** Opens a file or a pack's target (a chart) beside the chat on one of its

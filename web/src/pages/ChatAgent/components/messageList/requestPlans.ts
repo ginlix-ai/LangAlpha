@@ -5,7 +5,7 @@
  */
 import type { TFunction } from 'i18next';
 import type { PlanSnapshot, PlanStep } from '@/types/chat';
-import { isReportRow, opensTurn, type MessageLike } from './messagePredicates';
+import { opensTurn, reportShape, type MessageLike } from './messagePredicates';
 
 /** What the plans are read from: a message's turn role and its snapshots. */
 export type PlanMessage = MessageLike & {
@@ -15,13 +15,19 @@ export type PlanMessage = MessageLike & {
   planSnapshots?: readonly PlanSnapshot[];
 };
 
+/** Whether a message asks for work of its own: one the user sent, or
+ *  another agent's message that began a turn (drawn boxed). A report-back's
+ *  row, or a message a running turn took in, carries the request on. */
+function startsRequest(message: PlanMessage): boolean {
+  return opensTurn(message) && reportShape(message) !== 'line';
+}
+
 /** When the newest request began (epoch ms): the time of the message that
- *  asked for it, null where that message is not loaded. A report-back's row
- *  carries the request on rather than starting one. */
+ *  asked for it, null where that message is not loaded. */
 export function requestBegan(messages: readonly PlanMessage[]): number | null {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
-    if (!opensTurn(message) || isReportRow(message)) continue;
+    if (!startsRequest(message)) continue;
     return message.timestamp instanceof Date ? message.timestamp.getTime() : null;
   }
   return null;
@@ -58,7 +64,7 @@ interface RequestPlan {
 
 /**
  * Each request's plan, newest snapshot wins: a request runs from a message
- * the user sent until the next one, through every turn between, report-back
+ * that asked for work (`startsRequest`) until the next one, through every turn between, report-back
  * turns included, since they carry the same work on. Every request has an
  * entry, empty steps for one that set no plan, in thread order, so the last
  * is the request being worked now. The loaded history can start inside a
@@ -69,7 +75,7 @@ function plansByRequest(messages: readonly PlanMessage[]): RequestPlan[] {
   let current: RequestPlan = { openerId: null, steps: [] };
   const plans: RequestPlan[] = [current];
   for (const message of messages) {
-    if (opensTurn(message) && !isReportRow(message)) {
+    if (startsRequest(message)) {
       current = { openerId: typeof message.id === 'string' ? message.id : null, steps: [] };
       plans.push(current);
       continue;

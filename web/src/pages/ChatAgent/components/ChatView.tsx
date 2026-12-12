@@ -35,6 +35,7 @@ import { ChatAppsPromptCard } from '@/pages/Onboarding/ChatAppsPromptCard';
 import { cardDownloadKey, trackPending } from '../utils/downloadNotice';
 import { summarizeThread, offloadThread, cancelSubagentTask, triggerFileDownload, resolveWorkspaceFile, sendSteerNow, sendSubagentMessageNow, type NextSummary } from '../utils/api';
 import { downloadTarget } from '../utils/fileRefResolver';
+import { automationsSavedFromQuery } from '../utils/threadQueries';
 import { toast } from '@/components/ui/use-toast';
 import { mergeWarmingDisplay } from '../utils/warmWorkspace';
 import { useChatMessages } from '../hooks/useChatMessages';
@@ -90,7 +91,7 @@ import { useTurnEndBelowView } from './chatView/useTurnEndBelowView';
 import { TurnEndContext } from './messageList/turnEnd';
 import ShareButton from './ShareButton';
 import { WorkspaceProvider } from '../contexts/WorkspaceContext';
-import { LinkActionsContext } from '../contexts/LinkActionsContext';
+import { LinkActionsContext, type LinkedPlace } from '../contexts/LinkActionsContext';
 import type { BrowserUse } from '../session/stream/browserUse';
 import { RouteLeaveGuardContext } from '../contexts/RouteLeaveGuardContext';
 import SubagentStatusBar from './SubagentStatusBar';
@@ -1035,8 +1036,13 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         void queryClient.invalidateQueries({ queryKey: queryKeys.user.preferences() });
       }
       profileWrittenRef.current = false;
+      // An automation the agent saved from here is linked to this thread,
+      // which the tray and the Status panel list.
+      if (currentThreadId && currentThreadId !== '__default__') {
+        void queryClient.invalidateQueries({ queryKey: automationsSavedFromQuery(currentThreadId).queryKey });
+      }
     }
-  }, [isLoading, refreshOwnFiles, queryClient, isHome]);
+  }, [isLoading, refreshOwnFiles, queryClient, isHome, currentThreadId]);
 
 
 
@@ -1079,6 +1085,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     popPanelHistory,
     handleOpenFileFromChat,
     handleOpenSourcesFromChat,
+    handleOpenAgentMessage,
     handleOpenStatusFromChat,
     handleToolCallDetailClick,
     handleCloseDetailPanel,
@@ -1117,7 +1124,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   });
   // A reader without a Drive sees its links as text.
   const driveOn = useFeatureEnabled('drive');
-  const links = useMemo(() => ({ ...linkActions, drive: driveOn }), [linkActions, driveOn]);
 
   // Whether the file panel covers the chat, and the composer that moves to the
   // file's foot while it does (chatView/useChatCover).
@@ -1262,12 +1268,12 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // Every exit to another thread marks itself intentional as it goes, and
   // asks the file panel about unsaved drafts first (`leaveToThread`). A task
   // id opens one of the thread's tasks there.
-  const goToThread = useCallback((targetThreadId: string, navState: LocationState, taskId?: string) => {
+  const goToThread = useCallback((targetThreadId: string, navState: LocationState, taskId?: string, place?: LinkedPlace) => {
     intentionalExitRef.current = true;
-    navigate(threadPath(targetThreadId, taskId), { state: navState });
+    navigate({ pathname: threadPath(targetThreadId, taskId), search: place?.search ?? '', hash: place?.hash ?? '' }, { state: navState });
   }, [navigate]);
-  const leaveToThread = useCallback((targetThreadId: string, navState: LocationState, taskId?: string) => {
-    leaveFiles(() => goToThread(targetThreadId, navState, taskId));
+  const leaveToThread = useCallback((targetThreadId: string, navState: LocationState, taskId?: string, place?: LinkedPlace) => {
+    leaveFiles(() => goToThread(targetThreadId, navState, taskId, place));
   }, [leaveFiles, goToThread]);
   // A task card in a turn a fork borrowed opens in the thread that holds the
   // task's runs; the route looks up its workspace.
@@ -1285,6 +1291,43 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       dispatcherThreadId === fromThreadId && fromWorkspaceId ? { workspaceId: fromWorkspaceId } : {},
     );
   }, [leaveToThread, fromThreadId, fromWorkspaceId]);
+  // Another thread a message or a link names opens from here as a hand-off's
+  // does, linked back to this one, whose back button then returns here. A
+  // link to this very thread leaves nothing and links nothing back: it only
+  // takes the jump to the turn or the query and fragment it names, keeping the
+  // trail the view has. A link's own query and fragment ride to the thread it
+  // opens, the trail with them. An
+  // open that lands after a read is dropped once this view is no longer the
+  // one in front.
+  const openLinkedThread = useCallback((targetThreadId: string, targetWorkspaceId?: string | null, focusTurn?: number, place?: LinkedPlace) => {
+    if (!isActiveRef.current) return;
+    if (targetThreadId === currentThreadId) {
+      // From one of its tasks, the link names the main conversation: show it,
+      // keeping the trail the view arrived with.
+      const onTask = activeAgentIdRef.current !== 'main';
+      if (focusTurn === undefined && !place && !onTask) return;
+      if (onTask) showMainTranscript();
+      const pathname = onTask ? threadPath(targetThreadId) : location.pathname;
+      navigate(
+        place
+          ? { pathname, search: place.search ?? '', hash: place.hash ?? '' }
+          : { pathname, search: location.search },
+        { replace: true, state: { ...(location.state as LocationState | null), ...(focusTurn !== undefined ? { focusTurn } : {}) } },
+      );
+      return;
+    }
+    leaveToThread(targetThreadId, {
+      ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
+      ...(focusTurn !== undefined ? { focusTurn } : {}),
+      ...(currentThreadId && currentThreadId !== '__default__'
+        ? { fromThreadId: currentThreadId, fromWorkspaceId: workspaceId, fromHome: isHome }
+        : {}),
+    }, undefined, place);
+  }, [leaveToThread, currentThreadId, workspaceId, isHome, navigate, location.pathname, location.search, location.state, activeAgentIdRef, showMainTranscript]);
+  const links = useMemo(
+    () => ({ ...linkActions, drive: driveOn, openThread: openLinkedThread, threads: true }),
+    [linkActions, driveOn, openLinkedThread],
+  );
 
   // The header's trail: the workspace, the thread once it has a name, and the
   // subagent or workflow open in it, a workflow's own step under its run. The
@@ -1362,6 +1405,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     onRevealFiles: revealFiles,
     onRevealMessage: revealMessage,
     onOpenSources: handleOpenSourcesFromChat,
+    onOpenAgentMessage: handleOpenAgentMessage,
     onToolCallDetailClick: handleToolCallDetailClick,
     onOpenPackTab: handleOpenPackTab,
     onOpenArtifactComment: handleOpenArtifactComment,
@@ -1745,7 +1789,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                     ? t('chat.backToWorkflow', 'Back to workflow')
                     : t('chat.backToMain', 'Back to main')
                   : state?.fromThreadId
-                    ? t('agents.backToChiefOfStaff')
+                    ? (state.fromHome === false ? t('chat.backToConversation') : t('agents.backToChiefOfStaff'))
                     : t('workspace.backToThreads')
               }
               onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'; }}

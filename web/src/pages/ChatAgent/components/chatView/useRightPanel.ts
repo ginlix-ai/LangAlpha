@@ -385,6 +385,12 @@ export function useRightPanel({
     landInFilePanel({ kind: 'sources', messageId });
   }, [landInFilePanel]);
 
+  // A received agent message opens whole as a tab of the file view, on a
+  // phone too, as a turn's sources do.
+  const handleOpenAgentMessage = useCallback((messageId: string) => {
+    landInFilePanel({ kind: 'message', messageId });
+  }, [landInFilePanel]);
+
   // Opens the Status tab (live market watch) from the persistent chip; the
   // tab reads the live watch state from `marketWatch`.
   const handleOpenStatusFromChat = useCallback(() => {
@@ -589,8 +595,8 @@ export function useRightPanel({
     return loc !== null;
   }, [openInPanel]);
 
-  // Whether the reader has a Drive is the view's to add (ChatView).
-  const linkActions = useMemo<Omit<LinkActions, 'drive'>>(
+  // Whether the reader has a Drive, and how a thread opens, are the view's to add (ChatView).
+  const linkActions = useMemo<Omit<LinkActions, 'drive' | 'openThread' | 'threads'>>(
     () => ({ openShareLink: handleOpenShareLink, openAppRoute: handleOpenAppRoute, openInBrowser }),
     [handleOpenShareLink, handleOpenAppRoute, openInBrowser],
   );
@@ -826,6 +832,7 @@ export function useRightPanel({
     popPanelHistory,
     handleOpenFileFromChat,
     handleOpenSourcesFromChat,
+    handleOpenAgentMessage,
     handleOpenStatusFromChat,
     handleToolCallDetailClick,
     handleCloseDetailPanel,

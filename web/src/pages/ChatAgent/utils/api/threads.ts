@@ -6,6 +6,7 @@ import { authSessionCheck } from '@/lib/authResets';
 import type { Thread, ThreadsResponse } from '@/types/api';
 import type { WakeupCancelResponse, WakeupsResponse } from '@/types/wakeups';
 import type { CommandStopResponse, CommandsResponse } from '@/types/commands';
+import type { Automation } from '@/types/automation';
 
 export interface ThreadCreatedInfo {
   thread_id: string;
@@ -153,6 +154,17 @@ export async function fetchWakeups(threadId: string): Promise<WakeupsResponse> {
   if (!threadId) throw new Error('Thread ID is required');
   const { data } = await api.get<WakeupsResponse>(`/api/v1/threads/${threadId}/wakeups`);
   return data;
+}
+
+/** The automations saved from the thread, whose runs may report to it and
+ *  whose stop notice reaches it. The newest 50, which is more than a thread
+ *  saves. */
+export async function fetchAutomationsSavedFrom(threadId: string): Promise<Automation[]> {
+  if (!threadId) throw new Error('Thread ID is required');
+  const { data } = await api.get<{ automations: Automation[] }>('/api/v1/automations', {
+    params: { saved_from_thread_id: threadId, limit: 50 },
+  });
+  return data.automations;
 }
 
 /** Cancel the named wakeups, or every one with `'all'`. The answer carries each

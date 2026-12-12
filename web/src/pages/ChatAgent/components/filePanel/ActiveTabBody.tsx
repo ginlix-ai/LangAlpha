@@ -21,6 +21,7 @@ import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 // they load when looked at rather than with the panel.
 const DetailPanel = React.lazy(withCopy(() => import('../DetailPanel'), ['automation']));
 const SourcesPanel = React.lazy(() => import('../SourcesPanel'));
+const ReceivedMessageDetail = React.lazy(() => import('../agentMessages/ReceivedMessageDetail').then((m) => ({ default: m.ReceivedMessageDetail })));
 // The Drive tab is the Drive page's own code, its viewers and editor included.
 const DriveTab = React.lazy(withCopy(() => import('@/pages/Drive/DriveTab'), ['drive', 'mcp', 'pageViewer']));
 
@@ -105,6 +106,8 @@ export function ActiveTabBody({
           onOpenFile={onOpenFile}
         />
       );
+    case 'message':
+      return <MessageTabBody transcript={transcript} messageId={activeTab.messageId} />;
     case 'sources':
       return <SourcesTabBody transcript={transcript} messageId={activeTab.messageId} onOpenFile={onOpenFile} />;
     case 'file': {
@@ -219,6 +222,29 @@ function ToolTabBody({ transcript, toolCallId, onOpenFile, onOpenSubagentTask }:
         onOpenFile={onOpenFile ?? undefined}
         onOpenSubagentTask={onOpenSubagentTask ?? undefined}
       />
+    </Suspense>
+  );
+}
+
+/** A received agent message, following its row in the transcript. */
+function MessageTabBody({ transcript, messageId }: {
+  transcript: TranscriptReader | null;
+  messageId: string;
+}): React.ReactNode {
+  const { t } = useTranslation();
+  const message = useTranscriptRead(transcript, (reader) => reader.agentMessage(messageId));
+  // The tab holds only the id, so a row the chat no longer has (a regenerated
+  // turn) leaves it nothing to draw.
+  if (!message) {
+    return (
+      <p className="px-6 py-10 text-center text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+        {t('chat.messageSlip.gone')}
+      </p>
+    );
+  }
+  return (
+    <Suspense fallback={null}>
+      <ReceivedMessageDetail key={messageId} message={message} />
     </Suspense>
   );
 }

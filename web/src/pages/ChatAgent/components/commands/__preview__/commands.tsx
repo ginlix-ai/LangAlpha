@@ -188,7 +188,7 @@ function Surfaces(): React.ReactElement {
   const [opened, setOpened] = useState<string | null>(null);
   const running = runningCommands(listing);
   const contents: TrayContents = {
-    plan: null, watch: null, wakeups: null, analysts: null, reportBack: null,
+    plan: null, watch: null, wakeups: null, analysts: null, reportBack: null, linked: null,
     commands: running.length ? running : null,
     tasks: { rows: TASKS, unnamedRunning: false },
   };

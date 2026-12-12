@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import type { ProvenanceRecord, SubagentTaskRecord } from '@/types/chat';
+import type { MessageProvenance, ProvenanceRecord, SubagentTaskRecord } from '@/types/chat';
 import type { ToolCallLike } from '../../utils/fileRefResolver';
 import type { ToolCallProcessRecord } from '../ToolCallDetailView';
 
@@ -14,6 +14,8 @@ export interface TranscriptMessage {
   toolCallProcesses?: Record<string, ToolCallLike>;
   subagentTasks?: Record<string, Pick<SubagentTaskRecord, 'status'>>;
   provenanceRecords?: Record<string, ProvenanceRecord>;
+  /** What a report-back row is of (a received agent message, among others). */
+  provenance?: MessageProvenance | null;
 }
 
 /** A subagent's own messages, and the lane its calls run on (`task:<id>`). */

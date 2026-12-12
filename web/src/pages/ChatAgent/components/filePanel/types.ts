@@ -89,7 +89,7 @@ export interface SortOption {
  * The kinds of tab the panel draws itself. A pack's tab is `pack` and names
  * its own kind (`packKind`), which is never one of these.
  */
-export const BASE_TAB_KINDS = ['empty', 'file', 'settings', 'memory', 'status', 'browser', 'preview', 'drive', 'tool', 'sources'] as const;
+export const BASE_TAB_KINDS = ['empty', 'file', 'settings', 'memory', 'status', 'browser', 'preview', 'drive', 'tool', 'sources', 'message'] as const;
 export type BaseTabKind = (typeof BASE_TAB_KINDS)[number];
 
 export function isBaseTabKind(kind: string): kind is BaseTabKind {
@@ -180,6 +180,8 @@ export type PanelTarget =
   | ({ kind: 'tool'; seq: number } & ToolTabSpec)
   /** A turn's provenance, opened as a tab in the Files panel. */
   | { kind: 'sources'; seq: number; messageId: string }
+  /** A message another thread's agent sent, by the server's id for it, opened whole as a tab in the Files panel. */
+  | { kind: 'message'; seq: number; messageId: string }
   /** An entry in the reader's memory store, opened in the singleton Memory tab. */
   | { kind: 'memory'; seq: number; key: string; tier: MemoryTier }
   /** The live market watch, opened in the singleton Status tab. */
@@ -198,7 +200,7 @@ export type PanelTarget =
  * store's list resolves, and clears the target itself then. Either way the
  * clear names the ask's `seq`, so an ask landed in between is kept.
  */
-export const ONE_SHOT_KINDS = ['file', 'preview', 'pack', 'drive', 'tool', 'sources', 'status', 'browser'] as const satisfies readonly PanelTarget['kind'][];
+export const ONE_SHOT_KINDS = ['file', 'preview', 'pack', 'drive', 'tool', 'sources', 'message', 'status', 'browser'] as const satisfies readonly PanelTarget['kind'][];
 export type OneShotKind = (typeof ONE_SHOT_KINDS)[number];
 
 export function isOneShotKind(kind: PanelTarget['kind'] | null | undefined): kind is OneShotKind {

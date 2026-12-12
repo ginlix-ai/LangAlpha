@@ -46,21 +46,59 @@ export function isSteeringContinuation(message: MessageLike): boolean {
   return message.role === 'assistant' && !!message.isSteering;
 }
 
-/**
- * A report-back's row: the turn's own message is written for the model, so
- * the row is drawn as its label alone, with no bubble, actions or minimap
- * entry. It still opens its turn like any user message.
- */
-export function isReportRow(message: MessageLike & { provenance?: unknown }): boolean {
-  if (message.role !== 'user') return false;
-  const kind = (message.provenance as MessageProvenance | undefined)?.kind;
-  return isReportKind(kind);
+type AnalystReport = Extract<MessageProvenance, { kind: 'analyst_report' }>;
+type TaskReport = Extract<MessageProvenance, { kind: 'task_report' }>;
+type CommandReport = Extract<MessageProvenance, { kind: 'command_report' }>;
+type AutomationStopped = Extract<MessageProvenance, { kind: 'automation_stopped' }>;
+export type AgentMessage = Extract<MessageProvenance, { kind: 'agent_message' }>;
+/** A message as the report predicates read it. */
+export type ReportMessage = MessageLike & { provenance?: unknown };
+
+/** The provenance a report-back's row carries. */
+export type ReportProvenance = AnalystReport | TaskReport | CommandReport | AgentMessage | AutomationStopped;
+
+/** The provenance kinds a report-back's row carries, drawn as a row of its
+ *  own and never counted as a turn the user started: the reports, another
+ *  agent's message, and an automation's stop notice. */
+export function isReportKind(kind: unknown): boolean {
+  return kind === 'analyst_report' || kind === 'task_report' || kind === 'command_report'
+    || kind === 'agent_message' || kind === 'automation_stopped';
 }
 
-/** The provenance kinds a report-back's row carries, drawn as a line of its
- *  own and never counted as a turn the user started. */
-export function isReportKind(kind: MessageProvenance['kind'] | undefined): boolean {
-  return kind === 'analyst_report' || kind === 'task_report' || kind === 'command_report';
+function isReportProvenance(value: unknown): value is ReportProvenance {
+  if (typeof value !== 'object' || value === null || !('kind' in value)) return false;
+  return isReportKind(value.kind);
+}
+
+/** What a message's `provenance` field says, when it is a report-back's. */
+export function reportOf(message: { provenance?: unknown }): ReportProvenance | null {
+  return isReportProvenance(message.provenance) ? message.provenance : null;
+}
+
+/**
+ * How a user message draws as a report-back: not at all (`null`), as one
+ * `line`, or as a `box`. The turn's own message is written for the model, so
+ * a report is drawn as its label alone, with no bubble, actions or minimap
+ * entry; it still opens its turn like any user message. Another agent's
+ * message that a run already going took in is a line; one that began its own
+ * turn is boxed.
+ */
+export function reportShape(message: ReportMessage): 'line' | 'box' | null {
+  if (message.role !== 'user') return null;
+  const report = reportOf(message);
+  if (!report) return null;
+  return report.kind === 'agent_message' && !message.steeringDelivered ? 'box' : 'line';
+}
+
+/** A report-back's row (`reportShape` is not null). */
+export function isReportRow(message: ReportMessage): boolean {
+  return reportShape(message) !== null;
+}
+
+/** The message another agent sent, when a run already going took it in. */
+export function steeredAgentMessage(message: ReportMessage): AgentMessage | null {
+  const report = reportOf(message);
+  return report?.kind === 'agent_message' && reportShape(message) === 'line' ? report : null;
 }
 
 /**

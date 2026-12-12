@@ -8,6 +8,8 @@ import type { SubagentInfo } from '../messageList/types';
 import { requestBegan, threadPlans, type ShownPlan, type ThreadPlans } from '../messageList/requestPlans';
 import { owedReportKey, trayContentsOf, useTrayWork } from './useTrayContents';
 import { awaitsReport, threadWork, type StatusSectionId, type ThreadStatus } from './threadStatus';
+import { linkedThreadsEqual, linkedThreadsOf, withoutAnalysts } from './linkedThreads';
+import { useLinkedItems } from './useLinkedItems';
 
 type TrayWorkInputs = Omit<Parameters<typeof useTrayWork>[0], 'wakeups'>;
 
@@ -46,6 +48,17 @@ export function useThreadStatusValue({
   const allWakeups = useThreadWakeups(threadId, isActive);
   const chips = useTrayWork({ ...trayInputs, wakeups: allWakeups });
   const work = useMemo(() => threadWork(chips, awaitingAnswer), [chips, awaitingAnswer]);
+  // The threads it messaged or heard from, less the Analysts it handed work
+  // to, whose rows are in Working and Done. Rebuilt with the transcript, kept
+  // while no message moves it.
+  const analystIds = useMemo(
+    () => new Set([...work.needs, ...work.working.analysts, ...work.done.analysts].map((a) => a.threadId)),
+    [work],
+  );
+  const nextLinked = useMemo(() => withoutAnalysts(linkedThreadsOf(messages), analystIds), [messages, analystIds]);
+  const [linked, setLinked] = useState(nextLinked);
+  if (linked !== nextLinked && !linkedThreadsEqual(linked, nextLinked)) setLinked(nextLinked);
+  const linkedItems = useLinkedItems(threadId, linked);
   // A report the tray can only name: an owed report whose sender is no
   // longer working, so no chip is already waiting on it. An Analyst waiting
   // on the user has not finished, and its row says so.
@@ -59,7 +72,7 @@ export function useThreadStatusValue({
   const waiting = awaitsReport(work, { wakeups: chips.wakeups, reportBack }, began);
   const plans = useMemo(() => threadPlans(messages, !!isLoading, waiting), [messages, isLoading, waiting]);
   const trayPlan = plans.tray;
-  const contents = useMemo(() => trayContentsOf({ ...chips, reportBack }, trayPlan), [chips, reportBack, trayPlan]);
+  const contents = useMemo(() => trayContentsOf({ ...chips, reportBack, linked: linkedItems }, trayPlan), [chips, reportBack, linkedItems, trayPlan]);
   // The plans are read again with every transcript change; the latest one
   // holds while its steps and state do.
   const latestSteps = plans.latest?.steps ?? null;

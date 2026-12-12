@@ -306,9 +306,10 @@ interface ThreadReportBackStatus {
   owed_report_kinds?: OwedReportKind[] | null;
 }
 
-/** Whose report a thread is owed: a subagent's, a background command's, or
- *  an Analyst's. */
-export type OwedReportKind = 'task' | 'command' | 'analyst';
+/** Whose report a thread is owed: a subagent's, a background command's, an
+ *  Analyst's, or a message (another thread's agent's, or an automation's stop
+ *  notice), which opens a turn of its own as a command's notice does. */
+export type OwedReportKind = 'task' | 'command' | 'analyst' | 'message';
 
 /** What a status read in hand says is owed, which an arm seeds the watch with. */
 export type OwedReportsRead = Pick<Partial<ThreadReportBackStatus>, 'owed_threads' | 'owed_report_kinds'>;
@@ -482,6 +483,59 @@ export async function getHandoffLiveness({ threads, runs, steers }: LivenessAsk)
     runs: pages.flatMap((p) => p.runs),
     steers: pages.flatMap((p) => p.steers),
   };
+}
+
+/** A message an agent sent, as the liveness route reads it by id. */
+export interface AgentMessageLiveness {
+  message_id: string;
+  /** The thread it went to. */
+  thread_id: string;
+  /** True once the message closed the report-back of the hand-off its sender
+   *  was working on, which the server settles shortly after that turn ends. */
+  as_report: boolean;
+  /** The receiving thread's turn that holds the message (the turn index a
+   *  `focusTurn` jump takes); null until it is delivered. */
+  turn_index: number | null;
+}
+
+/**
+ * How one `message_agent` send stands, or null once the server no longer
+ * knows it (its record is purged a week after it settles) or it is not the
+ * caller's. Asks made in the same tick share one request.
+ */
+export function getAgentMessageLiveness(messageId: string): Promise<AgentMessageLiveness | null> {
+  return new Promise((resolve, reject) => {
+    const waiting = livenessAsks.get(messageId);
+    if (waiting) waiting.push({ resolve, reject });
+    else livenessAsks.set(messageId, [{ resolve, reject }]);
+    livenessFlush ??= setTimeout(flushLivenessAsks, 0);
+  });
+}
+
+// The sends a transcript draws each ask how they stand as they mount, so the
+// asks of one tick go as one request, up to the server's cap of ids per call.
+type LivenessWaiter = { resolve: (row: AgentMessageLiveness | null) => void; reject: (error: unknown) => void };
+const livenessAsks = new Map<string, LivenessWaiter[]>();
+let livenessFlush: ReturnType<typeof setTimeout> | null = null;
+const LIVENESS_IDS_PER_CALL = 100;
+
+function flushLivenessAsks(): void {
+  livenessFlush = null;
+  const asks = [...livenessAsks];
+  livenessAsks.clear();
+  for (let i = 0; i < asks.length; i += LIVENESS_IDS_PER_CALL) {
+    const batch = asks.slice(i, i + LIVENESS_IDS_PER_CALL);
+    // Bounded, as the cancel call is: the client sets no timeout of its own,
+    // and a slip's Open waits on this read before it goes.
+    api.get('/api/v1/threads/dispatches/liveness', { params: { messages: batch.map(([id]) => id).join(',') }, timeout: 5000 })
+      .then(({ data }) => {
+        const rows = new Map(((data?.messages ?? []) as AgentMessageLiveness[]).map((row) => [row.message_id, row]));
+        for (const [id, waiters] of batch) for (const w of waiters) w.resolve(rows.get(id) ?? null);
+      })
+      .catch((error: unknown) => {
+        for (const [, waiters] of batch) for (const w of waiters) w.reject(error);
+      });
+  }
 }
 
 // SSE event name of a report-back wake on GET /threads/{id}/watch. Contract:

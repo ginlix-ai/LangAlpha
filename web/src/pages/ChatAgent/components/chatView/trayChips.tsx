@@ -15,7 +15,10 @@ import { AgentPlan } from '../messageList/AgentPlan';
 import { planHeading } from '../messageList/requestPlans';
 import { RunGlyph } from '../messageList/runCard';
 import { WakeupListRows } from '../wakeups/WakeupList';
+import { LinkedItemRow } from './LinkedSection';
+import { linkedItemKey } from './linkedThreads';
 import { AnalystRow, InTrayList, TaskRow } from './statusRows';
+import { useOpenLinkedItem } from './useOpenLinkedItem';
 import { useThreadStatus, workSection, type StatusSectionId, type ThreadStatus } from './threadStatus';
 import type { TrayDensity } from './trayDensity';
 import { CHIP } from './chipStyle';
@@ -39,6 +42,7 @@ const CHIPS: { [K in Exclude<TrayChipId, PackChipId>]?: ComponentType<ChipProps<
   commands: CommandsChip,
   tasks: TasksChip,
   analysts: AnalystsChip,
+  linked: LinkedChip,
 };
 
 /** One of the tray's chips, at the row's density: the control its face asks for (`ChipFace.kind`). */
@@ -188,6 +192,24 @@ function AnalystsChip({ value: threads, face, status }: ChipProps<'analysts'>) {
       {threads.map((thread) => (
         <li key={thread.threadId}>
           <AnalystRow thread={thread} onOpen={() => openThread(thread)} />
+        </li>
+      ))}
+    </ListChip>
+  );
+}
+
+/** The threads and automations this one is tied to. Last in the row, since
+ *  it is only a way to them. */
+function LinkedChip({ value: items, face }: ChipProps<'linked'>) {
+  const { t } = useTranslation();
+  const open = useOpenLinkedItem();
+  // The face names a lone link.
+  if (face.kind === 'button') return <FaceButton face={face} onClick={() => open(items[0])} />;
+  return (
+    <ListChip face={face} heading={t('chat.status.linked')} section="linked">
+      {items.map((item) => (
+        <li key={linkedItemKey(item)}>
+          <LinkedItemRow item={item} />
         </li>
       ))}
     </ListChip>

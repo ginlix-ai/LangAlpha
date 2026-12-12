@@ -31,6 +31,10 @@ export function findMessageElement(viewport: HTMLElement, id: string): HTMLEleme
   for (const el of viewport.querySelectorAll<HTMLElement>('[data-message-id]')) {
     if (el.dataset.messageId === id) return el;
   }
+  // A message folded into a run of messages is found as its run's row.
+  for (const el of viewport.querySelectorAll<HTMLElement>('[data-message-ids]')) {
+    if (el.dataset.messageIds?.split(' ').includes(id)) return el;
+  }
   return null;
 }
 

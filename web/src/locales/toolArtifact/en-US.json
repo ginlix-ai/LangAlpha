@@ -94,6 +94,7 @@
     "user": "Account",
     "sendMessage": "Send Message",
     "messageTargets": "Message Targets",
+    "messageAgent": "Message",
     "appCommand": "{{app}} · {{command}}",
     "scheduleWakeup": "Wakeups"
   },

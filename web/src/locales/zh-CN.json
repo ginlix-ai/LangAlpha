@@ -1073,6 +1073,7 @@
     },
     "backToWorkflow": "返回工作流",
     "backToMain": "返回主对话",
+    "backToConversation": "返回对话",
     "scrollToTop": "滚动到对话顶部",
     "forkedFrom": "分叉自 {{title}}",
     "forkedFromDeleted": "分叉自已删除的对话",
@@ -1334,6 +1335,9 @@
       "commands_other": "{{count}} 个命令",
       "commandsPercent_one": "{{count}} 个命令 · {{percent}}",
       "commandsPercent_other": "{{count}} 个命令 · {{percent}}",
+      "linked_one": "{{count}} 个关联",
+      "linked_other": "{{count}} 个关联",
+      "linkedFrom": "来自 {{name}}",
       "commandsHeading": "后台运行中",
       "show": "显示此对话的工作"
     },
@@ -1379,7 +1383,45 @@
       "stopped": "已被停止",
       "taskFinished": "已完成",
       "taskFailed": "已失败",
-      "commandStoppedEarly": "已提前停止"
+      "commandStoppedEarly": "已提前停止",
+      "sentMessage": "{{sender}} 发来消息",
+      "sentMessages_other": "{{sender}} 发来 {{count}} 条消息",
+      "messagesFromAgents_other": "{{agents}} 个 Agent 发来 {{count}} 条消息",
+      "openMessage": "打开消息",
+      "showAll": "展开全文",
+      "messageWords_other": "{{count}} 字",
+      "stoppedRunning": "已停止运行"
+    },
+    "messageSlip": {
+      "to": "发给 {{title}} 的消息",
+      "groupToOneAgent_other": "向 1 个 Agent 发送了 {{count}} 条消息",
+      "groupToAgents_other": "向 {{agents}} 个 Agent 发送了 {{count}} 条消息",
+      "groupNotSent_other": "{{count}} 条未发送",
+      "groupAllNotSent_other": "{{count}} 条消息未发送",
+      "messageCount_other": "{{count}} 条消息",
+      "aConversation": "一个对话",
+      "aMessage": "消息",
+      "gone": "此消息已不在对话中。请关闭标签页。",
+      "sending": "发送中…",
+      "sent": "已发送",
+      "sentAsReport": "已作为汇报发送",
+      "notSent": "未发送",
+      "notSentReason": "未发送：{{reason}}",
+      "reasons": {
+        "bad_target": "不是对话",
+        "self": "就是当前对话",
+        "not_found": "找不到该对话",
+        "archived": "已归档或删除",
+        "other_computer": "在另一台电脑上",
+        "analyst_thread": "是分析师的对话",
+        "loop_limit": "来回消息过多",
+        "failed": "保存失败"
+      },
+      "open": "打开",
+      "openConversation": "打开对话"
+    },
+    "threadLink": {
+      "pasted": "对话"
     },
     "taskCard": {
       "statusRunning": "运行中",
@@ -1880,7 +1922,15 @@
       "subagentOfType": "{{type}} 子 Agent",
       "showMore_one": "再显示 {{count}} 项",
       "showMore_other": "再显示 {{count}} 项",
-      "showLess": "收起"
+      "showLess": "收起",
+      "linked": "关联",
+      "startedBy": "发起方",
+      "messaged": "互发消息",
+      "reportsHere": "向此汇报",
+      "aConversation": "一个对话",
+      "messagesBoth": "发出 {{sent}} 条，收到 {{received}} 条",
+      "messagesSent": "发出 {{sent}} 条",
+      "messagesReceived": "收到 {{received}} 条"
     },
     "plan": {
       "label": "计划",

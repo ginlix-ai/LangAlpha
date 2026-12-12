@@ -20,6 +20,8 @@ import { DirectToolDetail } from './mcp/DirectToolDetail';
 import { ToolCallCommandState } from './commands/CommandState';
 import { ToolCallProgress } from '@/components/jobProgress/JobProgressSlots';
 import { isCommandTool } from './commands/commandWords';
+import { AgentMessageDetail } from './agentMessages/AgentMessageDetail';
+import { MESSAGE_AGENT_TOOL } from './agentMessages/messageCall';
 
 // --- Public types ---
 
@@ -98,7 +100,9 @@ export default function ToolCallDetailView({
         ref={scrollContainerRef}
         className={cn('term-panel-scroller px-4 py-4 overflow-x-hidden', !isMobile && 'flex-1 min-h-0 overflow-y-auto')}
       >
-        {isTask ? (
+        {toolName === MESSAGE_AGENT_TOOL ? (
+          <AgentMessageDetail proc={toolCallProcess} />
+        ) : isTask ? (
           <TaskToolContent
             description={subagentDescription}
             type={subagentType}

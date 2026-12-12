@@ -17,6 +17,7 @@ import { shareInOrder, shownCount } from './chatView/statusFold';
 import { cn } from '@/lib/utils';
 import type { RosterAnalyst } from './chatView/useAnalystRoster';
 import { StatusSection } from './StatusSection';
+import { LinkedSection } from './chatView/LinkedSection';
 import { statusSectionsFor } from './statusSections';
 
 const TERTIARY = { color: 'var(--color-text-tertiary)' as const };
@@ -204,8 +205,8 @@ function DoneSection({ status }: StatusSectionProps): ReactElement | null {
 
 /**
  * What waits on the reader comes first, then the plan, the work running now,
- * the wakeups, and the work that has ended; a pack the server runs places
- * its own among them.
+ * the wakeups, the work that has ended, and the threads this one is tied to;
+ * a pack the server runs places its own among them.
  */
 const sectionsFor = statusSectionsFor([
   { id: 'needs', Section: NeedsSection },
@@ -213,6 +214,7 @@ const sectionsFor = statusSectionsFor([
   { id: 'working', Section: WorkingSection },
   { id: 'wakeups', Section: WakeupsSection },
   { id: 'done', Section: DoneSection },
+  { id: 'linked', Section: LinkedSection },
 ]);
 
 /**
@@ -234,7 +236,7 @@ function StatusPanelBody({ status }: { status: ThreadStatus }): ReactElement {
   const { counts } = work;
   // An empty section says so only when nothing else is here, so a thread
   // with work going on does not read as idle beside it.
-  const hasOther = counts.needs + counts.working + counts.done > 0 || !!plan;
+  const hasOther = counts.needs + counts.working + counts.done + (status.contents?.linked?.length ?? 0) > 0 || !!plan;
   const sections = sectionsFor(useServerPacks());
 
   // A chip asked for a section: bring it to the top of the panel.
