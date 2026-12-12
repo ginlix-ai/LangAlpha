@@ -454,6 +454,8 @@ def test_hosted_daytona_env_excludes_plaintext_and_mounts_secret(monkeypatch):
         ("CLIENT_SECRET", True),
         ("AWS_SECRET_ACCESS_KEY", True),
         ("GITHUB_TOKEN", True),
+        ("INTERNAL_SERVICE_TOKEN", True),
+        ("INTERNAL_SERVICE_ROLLOVER_TOKEN", True),
         ("DB_PASSWORD", True),
         ("LANGALPHA_DATA_URL", False),
         ("LANGALPHA_DATA_TOKEN_FILE", False),
@@ -565,6 +567,53 @@ def test_ungated_modes_keep_current_plaintext_behavior(
 
     assert bindings == {}
     assert env_vars["FMP_API_KEY"] == "real-fmp-value"
+
+
+@pytest.mark.parametrize(
+    "name", ["INTERNAL_SERVICE_TOKEN", "INTERNAL_SERVICE_ROLLOVER_TOKEN"]
+)
+def test_hosted_env_withholds_the_service_token_under_an_allowed_name(
+    monkeypatch, name
+):
+    """A built-in server passing the service token's value, or its rollover's,
+    under a name a hosted sandbox may receive still does not deliver it."""
+    monkeypatch.setenv(name, "svc-token-value")
+    config = _config(platform_secrets=())
+    config.mcp.servers[0].env = {"LANGALPHA_DATA_URL": f"${{{name}}}"}
+    sandbox = _hosted_sandbox(monkeypatch, config)
+
+    env_vars = sandbox._build_sandbox_env_vars(
+        build_platform_secret_bindings(sandbox.config)
+    )
+
+    assert "LANGALPHA_DATA_URL" not in env_vars
+    assert "svc-token-value" not in env_vars.values()
+
+
+def test_the_service_token_never_reaches_a_sandbox(monkeypatch):
+    """Neither the service token nor its rollover is passed into a sandbox,
+    even where a built-in server's env names them."""
+    from harness.core.sandbox.sandbox import Sandbox
+
+    monkeypatch.setattr("src.config.env.HOST_MODE", "oss")
+    config = _config(provider="docker", namespace="", platform_secrets=())
+    config.mcp.servers[0].env = {
+        "FMP_API_KEY": "real-fmp-value",
+        "INTERNAL_SERVICE_TOKEN": "svc-token-value",
+        "INTERNAL_SERVICE_ROLLOVER_TOKEN": "svc-next-value",
+    }
+    with patch(
+        "harness.core.sandbox.sandbox.create_provider",
+        return_value=fake_provider("docker"),
+    ):
+        sandbox = Sandbox(config)
+
+    env_vars = sandbox._build_sandbox_env_vars({})
+
+    assert env_vars["FMP_API_KEY"] == "real-fmp-value"
+    assert "INTERNAL_SERVICE_TOKEN" not in env_vars
+    assert "INTERNAL_SERVICE_ROLLOVER_TOKEN" not in env_vars
+    assert not {"svc-token-value", "svc-next-value"} & set(env_vars.values())
 
 
 @pytest.mark.parametrize("trusted", [False, True])

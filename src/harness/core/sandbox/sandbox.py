@@ -569,7 +569,7 @@ class Sandbox:
                 continue
             if hasattr(server, "env") and server.env:
                 for key, value in server.env.items():
-                    if key == "INTERNAL_SERVICE_TOKEN":
+                    if key in ("INTERNAL_SERVICE_TOKEN", "INTERNAL_SERVICE_ROLLOVER_TOKEN"):
                         continue  # Never inject platform token into sandbox
                     if key in settled:
                         continue  # Its part's to set, below

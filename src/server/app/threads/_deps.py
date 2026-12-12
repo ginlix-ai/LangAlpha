@@ -20,6 +20,11 @@ def _get_service_token() -> str:
     return os.getenv("INTERNAL_SERVICE_TOKEN", "")
 
 
+def _get_service_rollover_token() -> str:
+    """Read INTERNAL_SERVICE_ROLLOVER_TOKEN at call time, like the token."""
+    return os.getenv("INTERNAL_SERVICE_ROLLOVER_TOKEN", "")
+
+
 def _track_task(task: asyncio.Task) -> None:
     """Hold a strong reference to *task* until it completes."""
     _background_tasks.add(task)
