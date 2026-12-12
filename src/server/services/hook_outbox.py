@@ -108,6 +108,18 @@ COMPUTER_RELEASE_INTERVAL = 15.0
 # approval unanswered past ``notification_parking.CARD_IDLE``: the report comes
 # within this of the card's ten minutes.
 IDLE_CARD_INTERVAL = 30.0
+# A job of a type this build has no executor for was most likely written by a
+# newer build draining the same table during a deploy. While a live drainer
+# can execute the type (it records the types it can every
+# ``EXECUTOR_PRESENCE_INTERVAL``, and is live for ``EXECUTOR_PRESENCE_LIVE``
+# after), this build hands the job back uncounted, due again in
+# ``UNKNOWN_TYPE_RETRY_SECONDS``; otherwise it nacks it toward dead. Having
+# handed one back, it claims no job of that type for
+# ``EXECUTOR_PRESENCE_INTERVAL``, so a backlog of them is the newer build's to
+# take rather than this one's to hand back over and over.
+EXECUTOR_PRESENCE_INTERVAL = 30.0
+EXECUTOR_PRESENCE_LIVE = 90
+UNKNOWN_TYPE_RETRY_SECONDS = 5
 # How often the drainer closes report-backs parked for their thread past
 # ``PARKED_REPORT_TTL_DAYS``, and what waits behind one as old. Days late
 # either way.
@@ -161,6 +173,11 @@ class _Sweep:
     interval: float
     run: Callable[[], Awaitable[Iterable[Dict[str, Any]]]]
     on_row: Callable[[Dict[str, Any]], Awaitable[None]]
+
+
+async def _record_executor_presence() -> Iterable[Dict[str, Any]]:
+    await outbox_db.record_executor_presence(list(_EXECUTORS))
+    return ()
 
 
 async def _log_revived_cleanup(row: Dict[str, Any]) -> None:
@@ -257,9 +274,18 @@ class HookOutboxDrainer:
         self._stopping = asyncio.Event()
         # task -> hook_type, so per-type quotas can count in-flight work.
         self._inflight: Dict[asyncio.Task, str] = {}
+        # Types this drainer handed a job of back, and until when it claims
+        # none of them (``_unknown_type``).
+        self._set_aside: Dict[str, float] = {}
         # When each sweep is next due, by name (``_run_due_sweeps``).
         self._due: Dict[str, float] = {}
         self._sweeps = (
+            # First, so a newer build's first pass records the types it can
+            # execute before it claims, and an older build hands their jobs back.
+            _Sweep(
+                "executor presence", EXECUTOR_PRESENCE_INTERVAL,
+                _record_executor_presence, _no_row,
+            ),
             # Dead-park expired claims that already burned max_attempts
             # leases (crashed owners never nack); their chains unwedge here.
             # The watch_clear compensation rides the same statement.
@@ -391,7 +417,14 @@ class HookOutboxDrainer:
                     hook_type: quota - running.count(hook_type)
                     for hook_type, quota in _INFLIGHT_QUOTAS.items()
                 }
-                excluded = [t for t, left in room.items() if left <= 0] or None
+                now = time.monotonic()
+                self._set_aside = {
+                    t: until for t, until in self._set_aside.items() if until > now
+                }
+                excluded = [
+                    *(t for t, left in room.items() if left <= 0),
+                    *self._set_aside,
+                ] or None
                 batch = min(
                     CLAIM_BATCH, free, *(left for left in room.values() if left > 0)
                 )
@@ -482,16 +515,7 @@ class HookOutboxDrainer:
         attempts = job["attempts"]  # fence token for this lease generation
         executor = _EXECUTORS.get(hook_type)
         if executor is None:
-            logger.error(
-                f"[HookOutbox] unknown hook_type={hook_type} job={job_id}; "
-                f"nacking toward dead"
-            )
-            try:
-                await outbox_db.nack_outbox_job(
-                    job_id, attempts=attempts, max_attempts=MAX_ATTEMPTS
-                )
-            except Exception:
-                logger.error(f"[HookOutbox] nack failed for {job_id}", exc_info=True)
+            await self._unknown_type(job)
             return
         try:
             await executor(job)
@@ -503,23 +527,7 @@ class HookOutboxDrainer:
                 f"run={job.get('run_id')} (attempt {attempts})",
                 exc_info=True,
             )
-            try:
-                new_status = await outbox_db.nack_outbox_job(
-                    job_id, attempts=attempts, max_attempts=MAX_ATTEMPTS
-                )
-            except Exception:
-                logger.error(f"[HookOutbox] nack failed for {job_id}", exc_info=True)
-                return
-            if new_status == "exhausted":
-                await self._exhausted(job)
-            elif new_status == "dead":
-                # A dead report_back's watch_clear compensation was
-                # inserted atomically by the nack statement itself.
-                logger.error(
-                    f"[HookOutbox] job={job_id} type={hook_type} dead "
-                    f"after {attempts} attempts"
-                )
-                await self._close_followup(job)
+            await self._nack(job)
             return
         try:
             await outbox_db.ack_outbox_job(job_id, attempts=attempts)
@@ -530,6 +538,59 @@ class HookOutboxDrainer:
             logger.warning(f"[HookOutbox] ack failed for {job_id}", exc_info=True)
             return
         await self._close_followup(job)
+
+    async def _unknown_type(self, job: Dict[str, Any]) -> None:
+        """A job of a type this build has no executor for: handed back for a
+        live drainer that has one (``outbox.hand_back_unknown_type``), else
+        nacked toward dead. A hand-back that fails is nacked too: the claim
+        would count anyway once its lease expired."""
+        job_id = str(job["hook_outbox_id"])
+        label = f"[HookOutbox] unknown hook_type={job['hook_type']} job={job_id}"
+        try:
+            handed_back = await outbox_db.hand_back_unknown_type(
+                job_id,
+                attempts=job["attempts"],
+                retry_seconds=UNKNOWN_TYPE_RETRY_SECONDS,
+                live_seconds=EXECUTOR_PRESENCE_LIVE,
+            )
+        except Exception:
+            logger.error(f"{label}: hand-back failed; nacking", exc_info=True)
+        else:
+            if handed_back:
+                logger.info(f"{label}: handed back for a build that runs it")
+                self._set_aside[job["hook_type"]] = (
+                    time.monotonic() + EXECUTOR_PRESENCE_INTERVAL
+                )
+                return
+            logger.error(
+                f"{label}: no live build runs it (or the lease was lost); "
+                f"nacking toward dead"
+            )
+        await self._nack(job)
+
+    async def _nack(self, job: Dict[str, Any]) -> None:
+        """Count a failed claim toward the ceiling, and follow up on the row
+        the nack settled or killed."""
+        job_id = str(job["hook_outbox_id"])
+        attempts = job["attempts"]
+        try:
+            new_status = await outbox_db.nack_outbox_job(
+                job_id, attempts=attempts, max_attempts=MAX_ATTEMPTS
+            )
+        except Exception:
+            logger.error(f"[HookOutbox] nack failed for {job_id}", exc_info=True)
+            return
+        if new_status == "exhausted":
+            await self._exhausted(job)
+        elif new_status == "dead":
+            # A dead report_back's watch_clear compensation was
+            # inserted atomically by the nack statement itself.
+            spent = attempts - int((job.get("payload") or {}).get("waited") or 0)
+            logger.error(
+                f"[HookOutbox] job={job_id} type={job['hook_type']} dead "
+                f"after {spent} attempts"
+            )
+            await self._close_followup(job)
 
     async def _exhausted(self, job: Dict[str, Any]) -> None:
         """A row out of attempts that its type settled rather than letting it

@@ -14,12 +14,17 @@ from src.server.database.runs.alerts import sql_list as _sql_list
 
 # A pending job of these types keeps ``next_retry_at='infinity'`` for its whole
 # life, so a build without its executor never sees it: across a blue/green flip
-# the old color's drainer claims any pending row whose ``next_retry_at`` is due
-# and nacks an unknown hook type toward dead. When one is due lives in its
-# payload instead (``due_at``), which only this build's claim reads
-# (``outbox._PAYLOAD_DUE_SQL``); every write that parks one again drops it, so
-# ``'infinity'`` without ``due_at`` is parked. A type joins here in the release
-# that adds it; one an older build can run gains nothing.
+# the old color's drainer claims any pending row whose ``next_retry_at`` is due,
+# and a build from before ``outbox.hand_back_unknown_type`` nacks an unknown
+# hook type toward dead. When one is due lives in its payload instead
+# (``due_at``), which only this build's claim reads (``outbox._PAYLOAD_DUE_SQL``);
+# every write that parks one again drops it, so ``'infinity'`` without
+# ``due_at`` is parked. These types were added while such builds could still
+# run. A type added once none can needs no place here, since a build without
+# its executor hands it back uncounted while a live drainer has it. That
+# covers a deploy's overlap, not a rollback: with no live drainer to run it,
+# the older build nacks the job dead, where a job of these types waits out a
+# rollback untouched for a roll forward to deliver.
 PAYLOAD_DUE_TYPES = ("steer", AGENT_MESSAGE_HOOK, AUTOMATION_STOPPED_HOOK)
 _PAYLOAD_DUE_TYPES_SQL = _sql_list(PAYLOAD_DUE_TYPES)
 
@@ -276,12 +281,21 @@ def _task_returned_entry(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 async def _park_uncounted(
-    job_id: str, *, attempts: int, due: str, payload_add: str, params: Dict[str, Any]
+    job_id: str,
+    *,
+    attempts: int,
+    due: str,
+    payload_add: str,
+    params: Dict[str, Any],
+    drop: Sequence[str] = ("steered_run_id", "due_at"),
+    where: str = "TRUE",
 ) -> bool:
     """Make a CLAIMED job pending again, fenced to the caller's lease, without
-    counting the claim (``waited``); False when the fence was lost. ``due``
-    is its ``next_retry_at`` and ``payload_add`` what joins its payload, both
-    SQL over ``params``."""
+    counting the claim (``waited``); False when the fence was lost or the row
+    failed ``where``. ``due`` is its ``next_retry_at``, ``payload_add`` what
+    joins its payload and ``where`` a further condition on the row, all SQL
+    over ``params``; ``drop`` names the payload keys it loses."""
+    kept = "payload" + "".join(f" - '{key}'" for key in drop)
     async with pool.get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
@@ -290,11 +304,11 @@ async def _park_uncounted(
                 SET status = 'pending',
                     lease_expires_at = NULL,
                     next_retry_at = {due},
-                    payload = (payload - 'steered_run_id' - 'due_at')
+                    payload = ({kept})
                         || jsonb_build_object('waited', COALESCE((payload->>'waited')::int, 0) + 1)
                         || {payload_add}
                 WHERE hook_outbox_id = %(job_id)s::uuid AND status = 'claimed'
-                  AND attempts = %(attempts)s
+                  AND attempts = %(attempts)s AND ({where})
                 """,
                 {**params, "job_id": job_id, "attempts": attempts},
             )

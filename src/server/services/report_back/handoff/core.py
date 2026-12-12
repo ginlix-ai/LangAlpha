@@ -180,8 +180,8 @@ async def _exec_watch_clear(job: dict) -> None:
 def register_outbox_executors() -> None:
     """Register this module's executors with the outbox drainer.
 
-    Called from app setup BEFORE the drainer starts — an unregistered type's
-    jobs nack toward dead.
+    Called from app setup BEFORE the drainer starts: a type this drainer cannot
+    run is left to another that can, or nacked toward dead.
     """
     from src.server.ports.outbox import register_hook_executor
 
