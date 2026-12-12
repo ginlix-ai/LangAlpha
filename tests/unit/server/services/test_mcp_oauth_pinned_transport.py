@@ -295,3 +295,69 @@ async def test_an_uncompressed_hop_answer_under_the_cap_is_read(monkeypatch):
 
     assert response.json() == {"issuer": "https://auth.example.test"}
     assert seen[0].headers.get_list("accept-encoding") == ["identity"]
+
+
+def _gzip_answer(status: int):
+    import gzip
+
+    def respond(request):
+        return httpx2.Response(
+            status,
+            headers={"content-encoding": "gzip", "content-type": "application/json"},
+            stream=httpx2.ByteStream(gzip.compress(b'{"error": "temporarily_unavailable"}')),
+        )
+
+    return respond
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 503])
+async def test_a_compressed_error_answer_keeps_its_status_and_is_left_unread(
+    monkeypatch, status, caplog
+):
+    from httpx2._decoders import GZipDecoder
+
+    from src.server.services.mcp_oauth.http import pinned_request
+
+    decoded: list[bytes] = []
+    real = GZipDecoder.decode
+    monkeypatch.setattr(
+        GZipDecoder, "decode", lambda self, data: decoded.append(data) or real(self, data)
+    )
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    client = _hop_client(monkeypatch, _gzip_answer(status))
+
+    with caplog.at_level("WARNING", logger="src.server.services.mcp_oauth.http"):
+        response = await pinned_request(client, "POST", "https://auth.example.test/token")
+
+    assert (response.status_code, response.content) == (status, b"")
+    assert decoded == []
+    [line] = [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith("[guard:mcp_oauth.reply_coding]")
+    ]
+    assert "left unread" in line
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status, kind", [(503, "RETRYABLE"), (400, "REJECTED"), (502, "AMBIGUOUS"), (200, "BLOCKED")]
+)
+async def test_a_token_answer_in_gzip_is_classified_by_its_status(monkeypatch, status, kind):
+    """An error status says what the token endpoint did without its body; a
+    200 whose body cannot be read is refused, since it may have spent the grant."""
+    from src.server.services.mcp_oauth import tokens
+
+    client = _hop_client(monkeypatch, _gzip_answer(status))
+    monkeypatch.setattr(tokens, "oauth_http_client", lambda: client)
+
+    with pytest.raises(tokens.TokenExchangeError) as exc:
+        await tokens.exchange_token(
+            "https://auth.example.test/token",
+            {"grant_type": "refresh_token", "refresh_token": "rt"},
+            client_info=tokens.OAuthClientInformationFull(
+                client_id="c", redirect_uris=["https://app.example/cb"]
+            ),
+        )
+
+    assert exc.value.kind is tokens.TokenFailure[kind]

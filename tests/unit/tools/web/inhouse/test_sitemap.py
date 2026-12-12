@@ -74,7 +74,7 @@ def site(monkeypatch):
     reads: list[tuple[str, int]] = []
     agents.clear()
 
-    async def fetch_capped(url, cap, *, user_agent=None):
+    async def fetch_capped(url, cap, *, user_agent=None, connect_timeout=None):
         agents.append(user_agent)
         reads.append((url, cap(b"")))
         if url not in pages:
@@ -161,6 +161,55 @@ def test_a_gzip_bomb_is_inflated_no_further_than_the_cap(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_sitemap_gzipped_in_several_members_is_read_whole(site):
+    pages, _ = site
+    xml = _urlset("https://site.example/a", "https://site.example/b")
+    pages["https://site.example/robots.txt"] = b"Sitemap: https://site.example/s.xml.gz\n"
+    pages["https://site.example/s.xml.gz"] = gzip.compress(xml[:40]) + gzip.compress(xml[40:])
+
+    assert await sitemap.fetch_sitemap_urls("site.example") == [
+        {"url": "https://site.example/a"},
+        {"url": "https://site.example/b"},
+    ]
+
+
+def test_gzip_members_share_one_cap(monkeypatch):
+    monkeypatch.setattr(sitemap, "_SITEMAP_CAP", 64 * 1024)
+    member = gzip.compress(b"\0" * (48 * 1024))
+    assert len(sitemap._inflated(member)) == 48 * 1024
+    with pytest.raises(ValueError, match="cap"):
+        sitemap._inflated(member + member)
+
+
+@pytest.mark.asyncio
+async def test_a_sitemap_of_many_empty_gzip_members_is_refused_after_a_few(
+    site, monkeypatch, caplog
+):
+    """Each member's remainder is a copy of the rest of the body, so the
+    members read are counted, not the body's length."""
+    import zlib
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    made: list[int] = []
+    real = zlib.decompressobj
+    monkeypatch.setattr(
+        sitemap.zlib, "decompressobj", lambda *a: made.append(1) or real(*a)
+    )
+    pages, _ = site
+    pages["https://site.example/robots.txt"] = b"Sitemap: https://site.example/s.xml.gz\n"
+    pages["https://site.example/s.xml.gz"] = gzip.compress(b"") * 100_000 + gzip.compress(
+        _urlset("https://site.example/a")
+    )
+
+    assert await sitemap.fetch_sitemap_urls("site.example") == []
+    assert len(made) == sitemap._MAX_GZIP_MEMBERS
+    assert any(
+        r.getMessage().startswith("[guard:sitemap.refused]") and "members" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+@pytest.mark.asyncio
 async def test_an_index_is_followed_for_its_first_children_only(site):
     pages, reads = site
     children = [f"https://site.example/s{i}.xml" for i in range(50)]
@@ -200,3 +249,50 @@ async def test_a_walk_makes_a_bounded_number_of_reads(site):
     await sitemap.fetch_sitemap_urls("site.example")
 
     assert len(reads) == sitemap._MAX_READS
+
+
+
+class _Unscanned(list):
+    """A walk's collected URLs, which no membership test may scan."""
+
+    def __contains__(self, item):
+        raise AssertionError("scanned the collected URLs for one membership test")
+
+
+@pytest.mark.asyncio
+async def test_a_sitemap_of_many_urls_is_deduplicated_without_scanning_those_collected(site):
+    """Each URL costs one set lookup, so a walk allowed tens of thousands of
+    URLs stays linear in them."""
+    pages, _reads = site
+    locs = [f"https://site.example/p/{i}" for i in range(40_000)]
+    pages["https://site.example/s.xml"] = _urlset(*locs[:10], *locs)
+    walk = sitemap._Walk(40_000, urls=_Unscanned())
+
+    await sitemap._parse_sitemap("https://site.example/s.xml", walk)
+
+    assert list(walk.urls) == locs
+
+
+@pytest.mark.asyncio
+async def test_a_host_silent_on_https_still_gets_its_http_sitemap(monkeypatch):
+    """A port that never answers costs one connect timeout, not the walk."""
+    import httpx
+
+    from src.utils import guarded_fetch
+
+    monkeypatch.setattr(sitemap, "_CONNECT_TIMEOUT", 0.05)
+
+    class Silent(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            if request.url.scheme == "https":
+                await asyncio.sleep(request.extensions["timeout"]["connect"])
+                raise httpx.ConnectTimeout("no answer", request=request)
+            if request.url.path == "/robots.txt":
+                return httpx.Response(200, content=b"Sitemap: http://site.example/s.xml\n")
+            return httpx.Response(200, content=_urlset("http://site.example/a"))
+
+    monkeypatch.setattr(guarded_fetch, "GuardedAsyncTransport", Silent)
+
+    urls = await sitemap.fetch_sitemap_urls("site.example", timeout=1.0)
+
+    assert urls == [{"url": "http://site.example/a"}]

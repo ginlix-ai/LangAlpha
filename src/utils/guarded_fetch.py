@@ -88,10 +88,18 @@ class GuardedAsyncTransport(httpx.AsyncBaseTransport):
                 logger, "egress.destination", "refused a fetch from %r: not a public host", host, key=host
             )
             raise BlockedAddressError(f"Blocked host: {host!r}", request=request)
+        # The lookup counts against the connect timeout, as it does when
+        # httpcore resolves a name itself.
+        connect_timeout = (request.extensions.get("timeout") or {}).get("connect")
         try:
-            addresses = await asyncio.to_thread(_resolve, host)
+            async with asyncio.timeout(connect_timeout):
+                addresses = await asyncio.to_thread(_resolve, host)
         except socket.gaierror as exc:
             raise UnresolvableHost(f"DNS resolution failed for {host!r}", request=request) from exc
+        except TimeoutError:
+            raise httpx.ConnectTimeout(
+                f"DNS resolution for {host!r} took over {connect_timeout}s", request=request
+            ) from None
         for ip in addresses:
             if _ip_is_blocked(ip):
                 refused(
@@ -219,15 +227,18 @@ async def plain_chunks(
     is the caller's to refuse before reading.
 
     Raises:
-        httpx.DecodingError: When a gzip body does not inflate.
+        httpx.DecodingError: When a gzip body does not inflate, or ends
+            inside a member.
     """
     if compressed_coding(response) is None:
         async for chunk in response.aiter_bytes():
             yield chunk
         return
     inflate = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    fed = False
     async for chunk in response.aiter_raw():
         data = chunk
+        fed = fed or bool(data)
         while data:
             if inflate.eof:
                 # A gzip body may be several members back to back: the bytes
@@ -240,6 +251,8 @@ async def plain_chunks(
             if out:
                 yield out
             data = inflate.unused_data if inflate.eof else inflate.unconsumed_tail
+    if fed and not inflate.eof:
+        raise httpx.DecodingError("gzip body ended inside a member")
 
 
 def _response_host(response: httpx.Response) -> str:
@@ -322,11 +335,16 @@ def fetch_host(url: str) -> str:
 
 
 async def fetch_capped(
-    url: str, cap: Callable[[bytes], int], *, user_agent: str | None = None
+    url: str,
+    cap: Callable[[bytes], int],
+    *,
+    user_agent: str | None = None,
+    connect_timeout: float | None = None,
 ) -> bytes:
     """The body at ``url``, fetched through :class:`GuardedAsyncTransport` and
     stopped as soon as it passes ``cap`` of what has arrived, sent with
-    ``user_agent`` when given, else httpx's own.
+    ``user_agent`` when given, else httpx's own. Each connection attempt may
+    take ``connect_timeout`` when given, else the whole deadline.
 
     Streamed, so the cap fires mid-transfer: a Content-Length header is only a
     claim until the bytes arrive. Asked uncompressed, and refused when
@@ -344,18 +362,20 @@ async def fetch_capped(
     """
     try:
         async with asyncio.timeout(FETCH_DEADLINE):
-            return await _fetch_capped(url, cap, user_agent)
+            return await _fetch_capped(url, cap, user_agent, connect_timeout)
     except TimeoutError:
         raise httpx.ReadTimeout(f"no whole answer within {FETCH_DEADLINE:.0f}s") from None
 
 
-async def _fetch_capped(url: str, cap: Callable[[bytes], int], user_agent: str | None) -> bytes:
+async def _fetch_capped(
+    url: str, cap: Callable[[bytes], int], user_agent: str | None, connect_timeout: float | None
+) -> bytes:
     headers = dict(IDENTITY_ENCODING)
     if user_agent is not None:
         headers["User-Agent"] = user_agent
     async with httpx.AsyncClient(
         transport=GuardedAsyncTransport(),
-        timeout=FETCH_DEADLINE,
+        timeout=httpx.Timeout(FETCH_DEADLINE, connect=connect_timeout or FETCH_DEADLINE),
         headers=headers,
     ) as client:
         async with final_response(client, client.build_request("GET", url)) as response:

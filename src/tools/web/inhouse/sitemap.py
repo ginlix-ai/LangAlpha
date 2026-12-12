@@ -53,6 +53,12 @@ _MAX_READS = 20
 # The protocol's limit on URLs in one sitemap.
 _MAX_LOCS = 50_000
 _GZIP_MAGIC = b"\x1f\x8b"
+# Members of one gzipped sitemap read: a tool writes one, and a few joined
+# files are as many as a sitemap is made of.
+_MAX_GZIP_MEMBERS = 8
+# Short against the walk's own deadline, so a host that never answers on
+# HTTPS still leaves time to try HTTP.
+_CONNECT_TIMEOUT = 5.0
 
 
 @dataclass
@@ -61,6 +67,8 @@ class _Walk:
 
     max_urls: int
     urls: list[str] = field(default_factory=list)
+    #: ``urls`` as a set, so a sitemap of many URLs costs one lookup each.
+    seen: set[str] = field(default_factory=set)
     reads_left: int = _MAX_READS
 
     @property
@@ -78,7 +86,9 @@ async def _read(url: str, cap: int, walk: _Walk) -> bytes | None:
     if not walk.take_read():
         return None
     try:
-        return await fetch_capped(url, lambda _body: cap, user_agent=_USER_AGENT)
+        return await fetch_capped(
+            url, lambda _body: cap, user_agent=_USER_AGENT, connect_timeout=_CONNECT_TIMEOUT
+        )
     except (UnexpectedStatus, UnexpectedEncoding, OverCap, httpx.HTTPError, httpx.InvalidURL) as e:
         logger.debug(f"Sitemap read skipped for {url}: {e!r}")
         return None
@@ -110,14 +120,24 @@ async def _find_sitemap_url(domain: str, walk: _Walk) -> list[str]:
 
 def _inflated(body: bytes) -> bytes:
     """``body``, gunzipped if it is gzip, never past ``_SITEMAP_CAP``: a few
-    kilobytes of gzip can inflate to gigabytes."""
+    kilobytes of gzip can inflate to gigabytes. Members sent back to back are
+    read in turn, at most ``_MAX_GZIP_MEMBERS`` of them, under the one cap:
+    each member's remainder is a copy of the rest of the body."""
     if not body.startswith(_GZIP_MAGIC):
         return body
-    inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
-    out = inflater.decompress(body, _SITEMAP_CAP + 1)
-    if len(out) > _SITEMAP_CAP or inflater.unconsumed_tail:
-        raise ValueError("gzipped sitemap inflates past the cap")
-    return out
+    out: list[bytes] = []
+    size = 0
+    rest = body
+    for _ in range(_MAX_GZIP_MEMBERS):
+        inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        out.append(inflater.decompress(rest, _SITEMAP_CAP + 1 - size))
+        size += len(out[-1])
+        if size > _SITEMAP_CAP or inflater.unconsumed_tail:
+            raise ValueError("gzipped sitemap inflates past the cap")
+        rest = inflater.unused_data
+        if not rest.startswith(_GZIP_MAGIC):
+            return b"".join(out)
+    raise ValueError(f"gzipped sitemap has more than {_MAX_GZIP_MEMBERS} members")
 
 
 def _sitemap_locs(data: bytes) -> tuple[bool, list[str]]:
@@ -182,7 +202,8 @@ async def _parse_sitemap(url: str, walk: _Walk, max_depth: int = _MAX_DEPTH) -> 
         is_index, locs = _sitemap_locs(_inflated(body))
     except (ValueError, expat.ExpatError, zlib.error) as e:
         if isinstance(e, ValueError):
-            # A DTD, or gzip that inflates past the cap: refused, not malformed.
+            # A DTD, or gzip that inflates past the cap or joins too many
+            # members: refused, not malformed.
             host = fetch_host(url)
             refused(logger, "sitemap.refused", "skipped a sitemap on %r: %s", host, e, key=host)
         else:
@@ -199,7 +220,8 @@ async def _parse_sitemap(url: str, walk: _Walk, max_depth: int = _MAX_DEPTH) -> 
     for loc in locs:
         if walk.full:
             break
-        if loc not in walk.urls:
+        if loc not in walk.seen:
+            walk.seen.add(loc)
             walk.urls.append(loc)
 
 

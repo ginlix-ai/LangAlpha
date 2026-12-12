@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
 from urllib.parse import urlsplit
 
 import httpx2
@@ -72,6 +73,12 @@ def oauth_http_client() -> httpx2.AsyncClient:
     )
 
 
+async def _no_body() -> AsyncIterator[bytes]:
+    """The chunks of a body that is left unread: none."""
+    return
+    yield
+
+
 async def pinned_request(
     client: httpx2.AsyncClient,
     method: str,
@@ -109,22 +116,32 @@ async def pinned_request(
                 encoding = (
                     upstream.headers.get("content-encoding") or "identity"
                 ).lower()
-                if encoding not in ("", "identity"):
+                unread = encoding not in ("", "identity")
+                if unread:
                     host = urlsplit(url).hostname
+                    if upstream.status_code < 400:
+                        refused(
+                            logger, "mcp_oauth.reply_coding",
+                            "OAuth hop %s to host %s refused: it answered content-encoding "
+                            "%r, which the byte guard cannot measure",
+                            method, host, encoding, key=host,
+                        )
+                        raise OAuthHopBlocked(
+                            f"{method} {url} answered content-encoding {encoding!r}; "
+                            "refusing a body the byte guard cannot measure"
+                        )
+                    # An error's status is what callers act on: it is
+                    # returned, with its body left unread.
                     refused(
                         logger, "mcp_oauth.reply_coding",
-                        "OAuth hop %s to host %s refused: it answered content-encoding "
-                        "%r, which the byte guard cannot measure",
-                        method, host, encoding, key=host,
-                    )
-                    raise OAuthHopBlocked(
-                        f"{method} {url} answered content-encoding {encoding!r}; "
-                        "refusing a body the byte guard cannot measure"
+                        "OAuth hop %s to host %s answered %d in content-encoding %r, "
+                        "which the byte guard cannot measure; its body is left unread",
+                        method, host, upstream.status_code, encoding, key=host,
                     )
                 chunks: list[bytes] = []
                 seen = 0
                 # Uncompressed, so the bytes counted are the bytes held.
-                async for chunk in upstream.aiter_bytes():
+                async for chunk in upstream.aiter_bytes() if not unread else _no_body():
                     seen += len(chunk)
                     if seen > HOP_MAX_BYTES:
                         raise OAuthHopBlocked(
