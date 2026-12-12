@@ -90,6 +90,12 @@ def _records(cache: Cache, ref: jobs.JobRef) -> list[dict]:
     return [r for e in cache.client.events(ref.command_id) for r in e["records"]]
 
 
+def _counts(cache: Cache, ref: jobs.JobRef) -> list[float]:
+    """The done counts a job has reported, in order. A record need not carry
+    one: a slot can report a percentage or a message alone."""
+    return [r["done"] for r in _records(cache, ref) if "done" in r]
+
+
 async def _until(check, timeout: float = 60.0) -> None:
     deadline = time.monotonic() + timeout
     while not check():
@@ -104,8 +110,8 @@ class TestJobProgress:
         b = await _launch(shared_sandbox, 12, "b", every=0.4)
         async with _followed(shared_sandbox.runtime, [a.ref, b.ref], stream=stream) as cache:
             for running, n in ((a, 20), (b, 12)):
-                await _until(lambda: [r["done"] for r in _records(cache, running.ref)][-1:] == [n])
-                done = [r["done"] for r in _records(cache, running.ref)]
+                await _until(lambda: _counts(cache, running.ref)[-1:] == [n])
+                done = _counts(cache, running.ref)
                 # Forward only, never a slot moved back.
                 assert done == sorted(done)
 
