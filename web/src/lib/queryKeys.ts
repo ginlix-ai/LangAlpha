@@ -424,9 +424,8 @@ export const queryKeys = {
   // list and the share dialogs' lookups, so all of them sit under `all`.
   orgLibrary: {
     all:       ['orgLibrary'],
-    lists:     () => [...queryKeys.orgLibrary.all, 'list'],
-    list:      (kind: string) => [...queryKeys.orgLibrary.lists(), kind],
-    published: (target: string) => [...queryKeys.orgLibrary.all, 'published', target],
+    list:      () => [...queryKeys.orgLibrary.all, 'list'],
+    published: (skillName: string) => [...queryKeys.orgLibrary.all, 'published', skillName],
   },
   // The knowledge bases. A base is a Drive space, so its entries and their
   // histories sit under the space's Drive prefix: its change feed and a
