@@ -1,0 +1,115 @@
+"""A tunnel's stored health and its owner's asks, against real Postgres.
+
+The fold runs at the database's clock under the row's lock, a connect clears
+what was said before it, and a signed report is kept only while the tunnel
+is down.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+import pytest_asyncio
+
+from src.server.contracts import tunnel_health
+from src.server.database import ssh_tunnels as db
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
+
+USER = "test-user-ssh-tunnel-health"
+HELLO = {
+    "type": "hello",
+    "version": "0.2.0",
+    "os": "macos",
+    "arch": "aarch64",
+    "wsl": False,
+    "boot_id": "b",
+    "last_run": "unclean",
+    "last_run_detail": "panicked",
+    "uptime_s": 3,
+    "slept_s": None,
+}
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def tunnel(patched_get_db_connection, test_db_pool):
+    from src.server.database.user import create_user, get_user
+
+    if await get_user(USER) is None:
+        await create_user(user_id=USER, email=f"{USER}@example.com", name="Test")
+    async with test_db_pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO ssh_tunnels (user_id, public_key, fingerprint, paired_at,"
+            " connected_at, seen_at)"
+            " VALUES (%s, 'ssh-ed25519 AAAA', %s, NOW(), NOW(), NOW())"
+            " RETURNING tunnel_id::text AS tunnel_id",
+            (USER, uuid.uuid4().hex),
+        )
+        tunnel_id = (await cur.fetchone())["tunnel_id"]
+    try:
+        yield tunnel_id
+    finally:
+        async with test_db_pool.connection() as conn:
+            await conn.execute("DELETE FROM ssh_tunnels WHERE user_id = %s", (USER,))
+
+
+async def _row(tunnel_id: str) -> dict:
+    found = await db.get_tunnels([tunnel_id])
+    return found[tunnel_id]
+
+
+async def test_one_unclean_run_is_counted_once_across_its_reconnects(tunnel):
+    """Each reconnect of a run says its last run was unclean; the run's start,
+    now less its uptime, is the same each time."""
+    await db.record_control(tunnel, [HELLO])
+    await db.record_control(tunnel, [{**HELLO, "uptime_s": 4}])
+    assert await db.mark_connected(tunnel)
+    await db.record_control(tunnel, [{**HELLO, "uptime_s": 5}])
+
+    row = await _row(tunnel)
+    assert len(row["unclean_runs"]) == 1
+    assert tunnel_health.read(row, row["health_since"]).crashes_24h == 1
+
+
+async def test_a_connect_clears_what_was_said_before_it(tunnel):
+    await db.record_control(tunnel, [{**HELLO, "last_run": "clean"}, {"type": "sleeping"}])
+    assert (await _row(tunnel))["health"] == "asleep"
+
+    assert await db.mark_connected(tunnel)
+
+    row = await _row(tunnel)
+    assert (row["health"], row["health_detail"], row["health_since"]) == (None, None, None)
+    assert row["helper_version"] == "0.2.0"
+
+
+async def test_a_fold_is_dated_by_the_database(tunnel, test_db_pool):
+    await db.record_control(tunnel, [HELLO])
+
+    async with test_db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT health_since >= connected_at AS after FROM ssh_tunnels"
+            " WHERE tunnel_id = %s",
+            (tunnel,),
+        )
+        assert (await cur.fetchone())["after"]
+
+
+async def test_a_report_is_kept_only_while_the_tunnel_is_down(tunnel, test_db_pool):
+    report = tunnel_health.HelperReport(checks=[{"name": "tcp_gateway", "ok": False}])
+    await db.record_control(tunnel, [HELLO])
+
+    assert await db.record_report(tunnel, report)
+    row = await _row(tunnel)
+    assert (row["health"], row["reported_at"] is not None) == ("connected", True)
+
+    await db.mark_disconnected(tunnel)
+    assert await db.record_report(tunnel, report)
+    row = await _row(tunnel)
+    assert row["health"] == "blocked"
+    assert row["health_detail"]["checks"][0]["name"] == "tcp_gateway"
+    assert len(row["unclean_runs"]) == 1
+
+    async with test_db_pool.connection() as conn:
+        await conn.execute("DELETE FROM ssh_tunnels WHERE tunnel_id = %s", (tunnel,))
+    assert not await db.record_report(tunnel, report)

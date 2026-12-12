@@ -1,0 +1,284 @@
+"""What a tunneled machine's helper last said of itself, kept per tunnel
+(``ssh_tunnels.health``, migration 168), and how it reads to its owner.
+
+Two writers keep it: the gateway, from what the helper says on its control
+channel (``helper/contract/control-from-helper``), and the signed report a
+helper sends the API when its tunnel cannot come up (``helper/contract/report``).
+Each change is folded into the stored row here, at the database's clock, so
+``health_since`` and the tunnel's ``connected_at`` compare. Whether a machine
+has gone silent is judged when the row is read, never stored: silence is the
+absence of any write.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+
+from pydantic import BaseModel, Field
+
+from harness.core.sandbox.providers.ssh_errors import TunnelAwayReason
+
+# Stored reasons. ``connected`` comes with a hello on a live tunnel; the
+# others say why the tunnel is down, as the helper announced it or reported.
+CONNECTED = "connected"
+ASLEEP: TunnelAwayReason = "asleep"
+SHUT_DOWN: TunnelAwayReason = "shut_down"
+STOPPED: TunnelAwayReason = "stopped"
+UPDATING: TunnelAwayReason = "updating"
+REMOVED: TunnelAwayReason = "removed"
+BLOCKED: TunnelAwayReason = "blocked"
+FAILING: TunnelAwayReason = "failing"
+# Judged when read: a tunnel down a while with no word from its machine.
+SILENT: TunnelAwayReason = "silent"
+
+# A stopping message's cause, by the health it leaves. A cause not here is a
+# newer helper's, and leaves the stored health as it was.
+STOPPING_HEALTH: Dict[str, TunnelAwayReason] = {
+    "shutdown": SHUT_DOWN,
+    "stopped": STOPPED,
+    "update": UPDATING,
+    "uninstall": REMOVED,
+}
+# The checks whose failure means the machine cannot reach the gateway at all.
+_GATEWAY_CHECKS = frozenset({"tcp_gateway", "dns_gateway"})
+
+# How long a tunnel stays down with no word before it reads as silent.
+SILENT_AFTER = timedelta(minutes=15)
+# Starts of the helper's runs that followed an unclean end, kept this long
+# and this many at most.
+_UNCLEAN_WINDOW = timedelta(hours=24)
+_UNCLEAN_MAX = 10
+# Every hello of one run names the same unclean end, so starts this close
+# are that one run, the gap being clock and transit between its hellos.
+_SAME_RUN = timedelta(seconds=10)
+
+# The hello fields kept in a connected health's detail, beside the state
+# message's.
+_HELLO_FIELDS = ("last_run", "last_run_detail", "wsl", "arch")
+_STATE_FIELDS = ("transport", "attempts", "last_error")
+
+
+class HelperCheck(BaseModel):
+    """One of a helper's checks: a fixed name, and a fixed failure kind when
+    not ok, never free text."""
+
+    name: str
+    ok: bool
+    failure: Optional[str] = None
+
+
+class HelperReport(BaseModel):
+    """The body of a helper's signed failure report (``helper/contract/report``).
+    Fields a newer helper adds are dropped."""
+
+    version: Optional[str] = None
+    os: Optional[str] = None
+    failing_since: Optional[datetime] = None
+    attempts: Optional[int] = None
+    last_error: Optional[str] = None
+    checks: List[HelperCheck] = Field(default_factory=list, max_length=32)
+
+
+@dataclass(frozen=True)
+class Stored:
+    """A tunnel's health columns as they stand, and as a write leaves them."""
+
+    health: Optional[str]
+    detail: Dict[str, Any]
+    since: Optional[datetime]
+    helper_version: Optional[str] = None
+    helper_os: Optional[str] = None
+    unclean: Tuple[datetime, ...] = ()
+
+    @classmethod
+    def of(cls, row: Mapping[str, Any]) -> "Stored":
+        return cls(
+            health=row.get("health"),
+            detail=dict(row.get("health_detail") or {}),
+            since=row.get("health_since"),
+            helper_version=row.get("helper_version"),
+            helper_os=row.get("helper_os"),
+            unclean=tuple(
+                t for t in (_aware(t) for t in row.get("unclean_runs") or ()) if t
+            ),
+        )
+
+
+def announced(message: Mapping[str, Any]) -> Optional[TunnelAwayReason]:
+    """Why a machine said it is about to close its tunnel: the health a
+    ``sleeping`` or ``stopping`` message leaves, or None for any other
+    message, or a stopping cause this server does not know."""
+    kind = message.get("type")
+    if kind == "sleeping":
+        return ASLEEP
+    cause = message.get("cause")
+    if kind == "stopping" and isinstance(cause, str):
+        return STOPPING_HEALTH.get(cause)
+    return None
+
+
+def _recent(
+    unclean: Iterable[datetime], now: datetime, *, run_start: Optional[datetime] = None
+) -> Tuple[datetime, ...]:
+    """The unclean ends still within the window, with *run_start* added
+    unless a run already kept is that same one."""
+    kept = sorted(t for t in unclean if now - t <= _UNCLEAN_WINDOW)
+    if run_start is not None and not any(abs(t - run_start) <= _SAME_RUN for t in kept):
+        kept = sorted([*kept, run_start])
+    return tuple(kept[-_UNCLEAN_MAX:])
+
+
+def _set(
+    stored: Stored,
+    health: str,
+    detail: Dict[str, Any],
+    now: datetime,
+    *,
+    since: Optional[datetime] = None,
+    helper_version: Optional[str] = None,
+    helper_os: Optional[str] = None,
+    unclean: Optional[Tuple[datetime, ...]] = None,
+) -> Stored:
+    """*stored* moved to *health*. Its since moves with the health unless
+    given; what else is not given stays as it was."""
+    if since is None:
+        since = stored.since if stored.health == health and stored.since else now
+    return Stored(
+        health=health,
+        detail=detail,
+        since=since,
+        helper_version=helper_version or stored.helper_version,
+        helper_os=helper_os or stored.helper_os,
+        unclean=stored.unclean if unclean is None else unclean,
+    )
+
+
+def fold(stored: Stored, messages: Iterable[Mapping[str, Any]], now: datetime) -> Stored:
+    """*stored* after what the helper said on its control channel, in order,
+    *now* being the database's clock.
+
+    A ``hello`` starts a connected health anew, since now, and keeps its run's
+    start when the run before it ended unclean; a ``state`` adds to it;
+    ``sleeping`` and ``stopping`` say why the tunnel is about to go.
+    Anything else leaves it as it was.
+    """
+    for message in messages:
+        kind = message.get("type")
+        if kind == "hello":
+            detail = {k: message.get(k) for k in _HELLO_FIELDS}
+            if stored.health == CONNECTED:
+                detail.update({k: stored.detail[k] for k in _STATE_FIELDS if k in stored.detail})
+            run_start = None
+            if message.get("last_run") == "unclean":
+                uptime = message.get("uptime_s")
+                up = uptime if isinstance(uptime, int) and uptime >= 0 else 0
+                run_start = now - timedelta(seconds=up)
+            stored = _set(
+                stored,
+                CONNECTED,
+                detail,
+                now,
+                since=now,
+                helper_version=_text(message.get("version")),
+                helper_os=_text(message.get("os")),
+                unclean=_recent(stored.unclean, now, run_start=run_start),
+            )
+        elif kind == "state":
+            detail = dict(stored.detail) if stored.health == CONNECTED else {}
+            detail.update({k: message.get(k) for k in _STATE_FIELDS})
+            stored = _set(stored, CONNECTED, detail, now)
+        elif (health := announced(message)) is not None:
+            stored = _set(stored, health, {"cause": _text(message.get("cause"))}, now)
+    return stored
+
+
+def from_report(stored: Stored, report: HelperReport, now: datetime) -> Stored:
+    """*stored* after a signed failure report: blocked when its checks show
+    the gateway unreachable, else failing. The report is the detail."""
+    blocked = any(c.name in _GATEWAY_CHECKS and not c.ok for c in report.checks)
+    return _set(
+        stored,
+        BLOCKED if blocked else FAILING,
+        report.model_dump(mode="json"),
+        now,
+        helper_version=_text(report.version),
+        helper_os=_text(report.os),
+    )
+
+
+def _text(value: Any) -> Optional[str]:
+    return value[:64] if isinstance(value, str) and value else None
+
+
+def _aware(value: Any) -> Optional[datetime]:
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def last_live(row: Mapping[str, Any]) -> Optional[datetime]:
+    """When the tunnel was last up: its disconnect, else when the gateway
+    last saw it (a gateway that died wrote no disconnect), else its pairing."""
+    connected = _aware(row.get("connected_at"))
+    disconnected = _aware(row.get("disconnected_at"))
+    if disconnected is not None and (connected is None or disconnected >= connected):
+        return disconnected
+    return _aware(row.get("seen_at")) or _aware(row.get("created_at"))
+
+
+@dataclass(frozen=True)
+class Reading:
+    """A tunnel's health as its owner is shown it (``ComputerSSHHealth``)."""
+
+    reason: str
+    since: Optional[datetime]
+    detail: Dict[str, Any]
+    helper_version: Optional[str]
+    crashes_24h: int
+    reported_at: Optional[datetime]
+
+
+def read(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[Reading]:
+    """The health of the tunnel *row* (as ``ssh_tunnels`` selects it), or None
+    when nothing is known.
+
+    Connected only while the tunnel is live; announced or reported reasons
+    only while it is not. Silent once it has been down ``SILENT_AFTER`` with
+    no announcement and no report meanwhile, judged only while the gateway is
+    settled. A tunnel its machine paired again past reads as that, elsewhere.
+    """
+    if not row or not row.get("tunnel_id"):
+        return None
+    state = row.get("state")
+    if state == "paired_elsewhere":
+        return None
+    stored = Stored.of(row)
+    reported_at = _aware(row.get("reported_at"))
+
+    def reading(reason: str, since: Optional[datetime]) -> Reading:
+        return Reading(
+            reason=reason,
+            since=_aware(since),
+            detail=stored.detail,
+            helper_version=stored.helper_version,
+            crashes_24h=len(_recent(stored.unclean, now)),
+            reported_at=reported_at,
+        )
+
+    if row.get("live"):
+        return reading(CONNECTED, stored.since) if stored.health == CONNECTED else None
+    if stored.health in (ASLEEP, SHUT_DOWN, STOPPED, REMOVED, BLOCKED, FAILING):
+        return reading(stored.health, stored.since)
+    lost = last_live(row)
+    if (
+        state != "unsettled"
+        and lost is not None
+        and now - lost >= SILENT_AFTER
+        and (reported_at is None or now - reported_at >= SILENT_AFTER)
+    ):
+        return reading(SILENT, lost)
+    if stored.health == UPDATING:
+        return reading(UPDATING, stored.since)
+    return None

@@ -45,6 +45,22 @@ CHECK_MACHINE = (
 )
 
 
+# Why a tunneled machine's tunnel is down: what its helper announced before
+# it closed (asleep, shut_down, stopped, updating, removed), what its signed
+# failure report showed (blocked: the gateway unreachable; failing: another
+# failure), or that it has said nothing for a while (silent).
+TunnelAwayReason = Literal[
+    "asleep",
+    "shut_down",
+    "stopped",
+    "updating",
+    "removed",
+    "blocked",
+    "failing",
+    "silent",
+]
+
+
 class SSHConnectError(RuntimeError):
     """The machine could not be reached, refused us, or cannot host a computer.
 

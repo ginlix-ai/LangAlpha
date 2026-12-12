@@ -1,0 +1,217 @@
+"""A tunneled machine's health: what each thing its helper says leaves
+stored, and how the stored row reads to its owner, silence included."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from src.server.contracts import tunnel_health as health
+from src.server.contracts.tunnel_health import Stored
+
+NOW = datetime(2026, 12, 8, 14, 0, tzinfo=timezone.utc)
+TUNNEL = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+HELLO = {
+    "type": "hello",
+    "version": "0.2.0",
+    "os": "linux",
+    "arch": "x86_64",
+    "wsl": True,
+    "boot_id": "b",
+    "last_run": "clean",
+    "last_run_detail": None,
+    "uptime_s": 3,
+    "slept_s": None,
+}
+STATE = {"type": "state", "attempts": 7, "last_error": "timed out", "transport": "2022"}
+NOTHING = Stored(None, {}, None)
+
+
+def _row(**fields):
+    """A tunnel row as ``ssh_tunnels`` selects it: settled, down for an hour."""
+    return {
+        "tunnel_id": TUNNEL,
+        "state": "down",
+        "live": False,
+        "created_at": NOW - timedelta(days=2),
+        "connected_at": NOW - timedelta(hours=2),
+        "disconnected_at": NOW - timedelta(hours=1),
+        "seen_at": NOW - timedelta(hours=1),
+        **fields,
+    }
+
+
+class TestWhatIsStored:
+    def test_a_hello_and_its_state_make_one_connected_health(self):
+        stored = health.fold(NOTHING, [HELLO, STATE], NOW)
+
+        assert (stored.health, stored.since) == ("connected", NOW)
+        assert stored.detail == {
+            "last_run": "clean",
+            "last_run_detail": None,
+            "wsl": True,
+            "arch": "x86_64",
+            "transport": "2022",
+            "attempts": 7,
+            "last_error": "timed out",
+        }
+        assert (stored.helper_version, stored.helper_os) == ("0.2.0", "linux")
+
+    def test_a_state_keeps_the_hellos_since_and_a_hello_starts_it_again(self):
+        then = NOW - timedelta(minutes=5)
+        stored = health.fold(NOTHING, [HELLO], then)
+
+        assert health.fold(stored, [STATE], NOW).since == then
+        assert health.fold(stored, [HELLO], NOW).since == NOW
+
+    def test_one_unclean_run_counts_once_however_often_it_reconnects(self):
+        """Every hello of a run names how the run before it ended, so its
+        reconnects say unclean again; they are the one run, by its start."""
+        unclean = {**HELLO, "last_run": "unclean", "last_run_detail": "panicked"}
+        stored = NOTHING
+        for minutes in range(12):
+            at = NOW + timedelta(minutes=minutes)
+            stored = health.fold(stored, [{**unclean, "uptime_s": 60 * minutes + 3}], at)
+
+        assert stored.unclean == (NOW - timedelta(seconds=3),)
+        assert stored.detail["last_run_detail"] == "panicked"
+
+    def test_each_unclean_run_is_kept_a_day_ten_at_most(self):
+        unclean = {**HELLO, "last_run": "unclean"}
+        stored = NOTHING
+        for minutes in range(12):
+            stored = health.fold(stored, [unclean], NOW + timedelta(minutes=minutes))
+
+        assert len(stored.unclean) == 10
+        connected = {
+            "tunnel_id": TUNNEL,
+            "live": True,
+            "health": "connected",
+            "unclean_runs": list(stored.unclean),
+        }
+        assert health.read(connected, NOW + timedelta(minutes=12)).crashes_24h == 10
+        assert health.read(connected, NOW + timedelta(days=2)).crashes_24h == 0
+
+    def test_only_a_hello_touches_the_crash_history(self):
+        stored = health.fold(NOTHING, [{**HELLO, "last_run": "unclean"}], NOW)
+        report = health.HelperReport(checks=[{"name": "tcp_gateway", "ok": False}])
+
+        later = NOW + timedelta(minutes=1)
+        assert health.fold(stored, [STATE, {"type": "sleeping"}], later).unclean == stored.unclean
+        assert health.from_report(stored, report, later).unclean == stored.unclean
+
+    @pytest.mark.parametrize(
+        "message,reason",
+        [
+            ({"type": "sleeping", "cause": "system sleep"}, "asleep"),
+            ({"type": "stopping", "cause": "shutdown"}, "shut_down"),
+            ({"type": "stopping", "cause": "stopped"}, "stopped"),
+            ({"type": "stopping", "cause": "update"}, "updating"),
+            ({"type": "stopping", "cause": "uninstall"}, "removed"),
+        ],
+    )
+    def test_a_farewell_says_why(self, message, reason):
+        stored = health.fold(NOTHING, [HELLO, message], NOW)
+
+        assert stored.health == reason
+        assert stored.detail == {"cause": message["cause"]}
+        assert health.announced(message) == reason
+
+    def test_what_the_gateway_does_not_know_leaves_it_as_it_was(self):
+        stored = health.fold(NOTHING, [HELLO], NOW)
+
+        assert health.fold(
+            stored,
+            [{"type": "stopping", "cause": "restart"}, {"type": "future"}],
+            NOW,
+        ) == stored
+        assert health.announced({"type": "stopping", "cause": "restart"}) is None
+
+    @pytest.mark.parametrize(
+        "failed,reason",
+        [("tcp_gateway", "blocked"), ("dns_gateway", "blocked"), ("https_api", "failing")],
+    )
+    def test_a_report_is_blocked_when_the_gateway_is_unreachable(self, failed, reason):
+        checks = [
+            {"name": name, "ok": name != failed, "failure": None}
+            for name in ("dns_gateway", "tcp_gateway", "https_api")
+        ]
+        report = health.HelperReport(version="0.2.0", os="linux", checks=checks)
+        stored = health.from_report(NOTHING, report, NOW)
+
+        assert stored.health == reason
+        assert stored.detail["checks"] == checks
+        assert stored.helper_version == "0.2.0"
+
+
+class TestHowItReads:
+    def test_connected_only_while_the_tunnel_is_live(self):
+        stored = {"health": "connected", "health_since": NOW, "health_detail": {}}
+
+        assert health.read(_row(live=True, state="live", **stored), NOW).reason == "connected"
+        # A live tunnel whose helper said nothing of itself is not known.
+        assert health.read(_row(live=True, state="live"), NOW) is None
+
+    def test_an_announced_reason_stands_while_down(self):
+        since = NOW - timedelta(hours=3)
+        reading = health.read(
+            _row(health="asleep", health_since=since, health_detail={"cause": "system sleep"}),
+            NOW,
+        )
+
+        assert (reading.reason, reading.since) == ("asleep", since)
+        assert reading.detail == {"cause": "system sleep"}
+
+    def test_a_connected_machine_down_a_while_with_no_word_is_silent(self):
+        lost = NOW - timedelta(minutes=16)
+        row = _row(health="connected", disconnected_at=lost, seen_at=lost)
+
+        reading = health.read(row, NOW)
+        assert (reading.reason, reading.since) == ("silent", lost)
+        # Not yet: down under fifteen minutes.
+        assert health.read(row, lost + timedelta(minutes=14)) is None
+
+    def test_a_machine_with_no_helper_goes_silent_too(self):
+        assert health.read(_row(), NOW).reason == "silent"
+
+    def test_a_gateway_that_lapsed_without_a_disconnect_dates_silence_from_its_last_beat(self):
+        seen = NOW - timedelta(minutes=20)
+        row = _row(connected_at=NOW - timedelta(hours=1), disconnected_at=None, seen_at=seen)
+
+        assert health.read(row, NOW).since == seen
+
+    def test_a_recent_report_or_a_settling_gateway_keeps_it_from_reading_silent(self):
+        assert health.read(_row(reported_at=NOW - timedelta(minutes=5)), NOW) is None
+        assert health.read(_row(state="unsettled"), NOW) is None
+
+    def test_an_update_reads_updating_until_it_runs_long(self):
+        row = _row(
+            health="updating",
+            health_since=NOW - timedelta(minutes=2),
+            disconnected_at=NOW - timedelta(minutes=2),
+        )
+
+        assert health.read(row, NOW).reason == "updating"
+        assert health.read(row, NOW + timedelta(minutes=20)).reason == "silent"
+
+    def test_a_tunnel_paired_elsewhere_or_gone_has_none(self):
+        assert health.read(_row(state="paired_elsewhere", health="asleep"), NOW) is None
+        assert health.read({"state": "down"}, NOW) is None
+        assert health.read(None, NOW) is None
+
+    def test_a_reading_counts_the_crashes_of_the_last_day(self):
+        unclean = [NOW - timedelta(hours=h) for h in (1, 2, 3, 4, 30)]
+        row = _row(
+            live=True,
+            state="live",
+            health="connected",
+            health_since=NOW,
+            health_detail={"last_run": "unclean"},
+            unclean_runs=unclean,
+            helper_version="0.2.0",
+        )
+
+        reading = health.read(row, NOW)
+        assert (reading.reason, reading.since, reading.crashes_24h) == ("connected", NOW, 4)
+        assert (reading.detail, reading.helper_version) == ({"last_run": "unclean"}, "0.2.0")
