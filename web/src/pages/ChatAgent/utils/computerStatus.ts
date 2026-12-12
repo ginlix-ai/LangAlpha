@@ -200,7 +200,7 @@ const PHASE_OF: Record<'running' | 'stopped' | 'starting' | 'stopping', Connecti
 /** How a machine the user brings is reached, which decides what brings it back. */
 export type OwnMachineWay = 'remoteControl' | 'tunnel' | 'direct';
 
-/** More unclean ends than this in a day is worth saying; one or two is a reboot. */
+/** More unclean ends than this in a day is worth saying; one or two may be a force quit. */
 const CRASHES_SHOWN_ABOVE = 3;
 
 /** One reading of a machine whose status is its connection, for every surface that shows it. */

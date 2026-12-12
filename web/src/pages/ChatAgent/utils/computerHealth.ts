@@ -164,6 +164,8 @@ export function awayLead(t: Translate, away: ShownAway, when: string): string {
  * these say what to check, or point at the checks its details already show.
  */
 const REMOTE_CONTROL_DETAIL: Partial<Record<AwayReason, (t: Translate, away: ShownAway) => string>> = {
+  // The helper is a login item: after a restart it runs only once someone logs in.
+  stopped: (t) => t('computer.health.detailRemoteControl.stopped'),
   silent: (t) => t('computer.health.detailRemoteControl.silent'),
   blocked: (t) => t('computer.health.detailRemoteControl.blocked'),
   failing: (t, away) => {

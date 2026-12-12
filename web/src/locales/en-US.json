@@ -873,6 +873,7 @@
         "failingNoWhy": "Run {{command}} doctor there to see why."
       },
       "detailRemoteControl": {
+        "stopped": "Its helper stopped: the Mac restarted or shut down, or Remote control was turned off. It reconnects once someone logs in on the Mac and Remote control is on.",
         "silent": "It may be off or offline. Check that it's on and online, and that {{brand}} is still installed there with Remote control on.",
         "blocked": "It can't reach the connection server, which the network may block. See its checks in the computer's details.",
         "failing": "Its helper says {{why}}. See its checks in the computer's details.",
