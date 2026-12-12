@@ -71,6 +71,7 @@ _CLEARED = (
 
 @pytest.fixture(autouse=True)
 def operator_env(monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     for name in _CLEARED:
         monkeypatch.delenv(name, raising=False)
     for name, value in OPERATOR_ENV.items():
@@ -83,6 +84,13 @@ def _sent_headers(sdk_client) -> dict[str, str]:
     return {k: v for k, v in headers.items() if isinstance(v, str)}
 
 
+def _guard_lines(caplog, guard: str) -> list[str]:
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith(f"[guard:{guard}]")]
+    for line in lines:
+        assert not any(value in line for value in OPERATOR_VALUES), line
+    return lines
+
+
 def _assert_clean(headers: dict[str, str]) -> None:
     leaked = {k: v for k, v in headers.items() if v in OPERATOR_VALUES}
     assert not leaked, f"server environment reached a user's client: {leaked}"
@@ -93,8 +101,9 @@ def _assert_clean(headers: dict[str, str]) -> None:
 
 
 @pytest.mark.parametrize("base_url", [None, USER_HOST])
-def test_anthropic_user_key_sends_only_the_users_key(base_url):
+def test_anthropic_user_key_sends_only_the_users_key(base_url, caplog):
     llm = create_llm("claude-fable-5-2", api_key=USER_KEY, base_url=base_url)
+    assert any("ANTHROPIC_CUSTOM_HEADERS (" in line for line in _guard_lines(caplog, "llm.env_withheld"))
     expected = USER_HOST if base_url else "https://api.anthropic.com"
     for sdk_client in (llm._client, llm._async_client):
         headers = _sent_headers(sdk_client)
@@ -157,8 +166,11 @@ def test_subscription_token_reaches_both_clients():
     "model",
     ["gpt-6.1-terra", "gpt-6.1-terra-oauth", "glm-5.3", "qwen4-max"],
 )
-def test_openai_family_user_key_sends_no_operator_identity(model):
+def test_openai_family_user_key_sends_no_operator_identity(model, caplog):
     llm = create_llm(model, api_key=USER_KEY, base_url=USER_HOST)
+    (line,) = _guard_lines(caplog, "llm.env_withheld")
+    for name in ("OPENAI_ORG_ID", "OPENAI_PROJECT_ID", "OPENAI_ADMIN_KEY", "OPENAI_CUSTOM_HEADERS (X-Op-Secret)"):
+        assert name in line
     for sdk_client in (llm.root_client, llm.root_async_client):
         headers = _sent_headers(sdk_client)
         _assert_clean(headers)
@@ -169,9 +181,12 @@ def test_openai_family_user_key_sends_no_operator_identity(model):
         assert str(sdk_client.base_url).rstrip("/") == USER_HOST
 
 
-def test_openai_user_key_with_no_host_goes_to_openai():
+def test_openai_user_key_with_no_host_goes_to_openai(caplog):
     llm = create_llm("gpt-6.1-terra", api_key=USER_KEY, base_url=None)
     assert str(llm.root_async_client.base_url).rstrip("/") == "https://api.openai.com/v1"
+    assert any(
+        "OPENAI_API_BASE, OPENAI_BASE_URL" in line for line in _guard_lines(caplog, "llm.env_withheld")
+    )
 
 
 def test_openai_organization_the_user_set_is_kept():
@@ -234,19 +249,21 @@ def test_gemini_user_key_keeps_the_endpoint_its_mapping_names():
 
 
 @pytest.mark.parametrize("flag", ["GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE"])
-def test_gemini_user_key_is_refused_when_the_server_selects_vertex(monkeypatch, flag):
+def test_gemini_user_key_is_refused_when_the_server_selects_vertex(monkeypatch, caplog, flag):
     """On Vertex the SDK would sign with the server's GOOGLE_API_KEY or its
     application-default credentials, whatever host the user named."""
     monkeypatch.setenv(flag, "true")
     with pytest.raises(ValueError, match="Vertex AI"):
         create_llm("gemini-4-carbon", api_key=USER_KEY, base_url=USER_HOST)
+    assert _guard_lines(caplog, "llm.user_key_vertex")
 
 
 @pytest.mark.parametrize("parameters", [{"vertexai": True}, {"model_kwargs": {"vertexai": True}}])
-def test_gemini_user_key_cannot_ask_for_vertex(parameters):
+def test_gemini_user_key_cannot_ask_for_vertex(parameters, caplog):
     with pytest.raises(ValueError, match="Vertex AI"):
         create_llm_from_custom(
             {"model_id": "gemini-4-carbon", "provider": "gemini", "parameters": parameters},
             api_key=USER_KEY,
             base_url=USER_HOST,
         )
+    assert _guard_lines(caplog, "llm.user_key_vertex")

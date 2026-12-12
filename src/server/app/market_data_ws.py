@@ -36,6 +36,7 @@ from src.server.services.cache._series_cache_core import spawn_bg_task
 from src.server.services.market_data_feed import MarketDataFeed, to_protocol_record
 from src.utils.cache.redis_cache import get_cache_client
 from src.utils.cache.slot_guard import SlotLease, lease_slot
+from src.utils.refusals import refused
 from src.packs.finance.market_hours import current_trading_date
 from src.observability import (
     safe_add,
@@ -125,11 +126,29 @@ async def _watch_connection(
             try:
                 await admit(user_id)
             except AccountSuspended:
+                refused(
+                    logger, "market_data_ws.account_suspended",
+                    "market data websocket of user %s closed with 1008: the account is suspended",
+                    user_id, key=user_id,
+                )
                 return status.WS_1008_POLICY_VIOLATION, ACCOUNT_SUSPENDED, "account_suspended"
-            except Exception:
+            except Exception as e:
                 # A read that failed is not a suspension: the stream stays and
                 # the next tick asks again.
                 logger.debug("WS account re-check failed", exc_info=True)
+                refused(
+                    logger, "market_data_ws.account_check_failed",
+                    "market data websocket of user %s kept open: the account re-check failed (%s)",
+                    user_id, type(e).__name__, key="admit",
+                )
+
+
+def _watch_failed(user_id: str, error: Optional[BaseException]) -> None:
+    refused(
+        logger, "market_data_ws.watch_failed",
+        "market data websocket of user %s closed: its slot and session watcher failed (%s)",
+        user_id, type(error).__name__, key=user_id,
+    )
 
 # Track completed backfills to avoid re-triggering after TTL expiry
 _backfill_done: dict[str, str] = {}  # cache_key → data_date
@@ -209,7 +228,9 @@ def _schedule_flush(cache_key: str) -> None:
     _scheduled_flushes[cache_key] = loop.create_task(_later())
 
 
-def _cap_subscribe(current: set[str], symbols: list) -> list[str]:
+def _cap_subscribe(
+    current: set[str], symbols: list, *, user_id: Optional[str] = None
+) -> list[str]:
     """Bound one subscribe frame: drop entries that are not a symbol
     (``_SYMBOL_RE``), trim the rest, and enforce the per-connection symbol
     cap."""
@@ -231,9 +252,12 @@ def _cap_subscribe(current: set[str], symbols: list) -> list[str]:
             seen.add(upper)
             budget -= 1
     if len(allowed) < len(symbols):
-        logger.warning(
-            "WS subscribe frame capped: %d requested, %d accepted (cap %d)",
-            len(symbols), len(allowed), _MAX_WS_SYMBOLS,
+        refused(
+            logger, "market_data_ws.subscribe_cap",
+            "WS subscribe frame capped for user %s: %d requested, %d accepted "
+            "(%d not a symbol or over %d characters, %d past the cap of %d a connection)",
+            user_id, len(symbols), len(allowed), len(symbols) - len(valid), _MAX_SYMBOL_LEN,
+            len(valid) - len(allowed), _MAX_WS_SYMBOLS, key=user_id,
         )
     return allowed
 
@@ -520,7 +544,11 @@ async def ws_market_data_proxy(
         stale_after=_SLOT_STALE_S,
     ) as slot:
         if not slot.allowed:
-            logger.warning("WS proxy refused: user=%s is at the connection cap", user_id)
+            refused(
+                logger, "market_data_ws.connection_cap",
+                "WS proxy refused: user=%s is at the connection cap of %d (closed with 1013)",
+                user_id, _MAX_WS_CONNECTIONS_PER_USER, key=user_id,
+            )
             await websocket.close(
                 code=status.WS_1013_TRY_AGAIN_LATER, reason="Too many market data connections"
             )
@@ -593,7 +621,7 @@ async def ws_market_data_proxy(
                 if not isinstance(symbols, list):
                     return  # a string here would subscribe its characters
                 if action == "subscribe" and symbols:
-                    symbols = _cap_subscribe(handle.subscribed_symbols, symbols)
+                    symbols = _cap_subscribe(handle.subscribed_symbols, symbols, user_id=user_id)
                     if symbols:
                         await handle.subscribe(symbols)
                 elif action == "unsubscribe" and symbols:
@@ -626,6 +654,7 @@ async def ws_market_data_proxy(
                         ended = watch_task.result()
                         _disconnect_reason = ended[2]
                     else:
+                        _watch_failed(user_id, watch_task.exception())
                         _disconnect_reason = "server_error"
                     break
 
@@ -660,6 +689,7 @@ async def ws_market_data_proxy(
                         ended = watch_task.result()
                         _disconnect_reason = ended[2]
                     else:
+                        _watch_failed(user_id, watch_task.exception())
                         _disconnect_reason = "server_error"
                     break
                 if disconnect_task in done:
@@ -683,7 +713,12 @@ async def ws_market_data_proxy(
             try:
                 await asyncio.wait_for(_release(), _CLEANUP_TIMEOUT_S)
             except asyncio.TimeoutError:
-                logger.warning("WS proxy clean-up timed out: user=%s market=%s", user_id, market)
+                refused(
+                    logger, "market_data_ws.cleanup_timeout",
+                    "WS proxy clean-up timed out after %.0fs: user=%s market=%s; "
+                    "bars still buffered were not written to the cache",
+                    _CLEANUP_TIMEOUT_S, user_id, market, key=user_id,
+                )
 
             try:
                 if ended is not None:

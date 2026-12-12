@@ -355,12 +355,17 @@ def _first_sync(claimed=None):
     )
 
 
+def _guard_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:")]
+
+
 @pytest.mark.asyncio
-async def test_sync_claims_a_legacy_row_only_under_the_token_email():
+async def test_sync_claims_a_legacy_row_only_under_the_token_email(caplog, monkeypatch):
     """A body naming another account's email cannot pick the row: the claim
     and the new row both take the signed token's email."""
     from src.server.auth.jwt_bearer import AuthInfo
 
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     info = AuthInfo(user_id=SUPABASE_ID, auth_provider="google", email="me@example.com")
     get_user, claim, read, create = _first_sync()
     async with _sync_client(info) as c:
@@ -370,6 +375,22 @@ async def test_sync_claims_a_legacy_row_only_under_the_token_email():
     assert resp.status_code == 200
     claim_mock.assert_awaited_once_with("me@example.com", SUPABASE_ID, "google")
     assert create_mock.await_args.kwargs["email"] == "me@example.com"
+    (line,) = _guard_lines(caplog)
+    assert line.startswith("[guard:users.body_email]") and SUPABASE_ID in line
+    assert "victim@example.com" not in line and "me@example.com" not in line
+
+
+@pytest.mark.asyncio
+async def test_sync_with_the_token_s_own_email_in_the_body_logs_nothing(caplog):
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="google", email="me@example.com")
+    get_user, claim, read, create = _first_sync()
+    async with _sync_client(info) as c:
+        with get_user, claim, read, create:
+            resp = await c.post("/api/v1/auth/sync", json={"email": "Me@Example.com"})
+    assert resp.status_code == 200
+    assert _guard_lines(caplog) == []
 
 
 @pytest.mark.asyncio

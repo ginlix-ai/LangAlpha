@@ -31,6 +31,11 @@ def _sandbox_network_exists(monkeypatch):
     stub_sandbox_network(monkeypatch)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_refusals(monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
 class TestDockerSandboxNetwork:
     def _client(self, *, existing=None, conflict=False):
         from aiodocker.exceptions import DockerError
@@ -78,6 +83,17 @@ class TestDockerSandboxNetwork:
         with pytest.raises(RuntimeError, match="reach one another"):
             await _ensure_sandbox_network(client)
         client.networks.create.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_the_refused_network_is_a_guard_line(self):
+        from structlog.testing import capture_logs
+
+        client = self._client(existing={"Options": {}})
+        with capture_logs() as logs, pytest.raises(RuntimeError):
+            await _ensure_sandbox_network(client)
+        (line,) = [e for e in logs if e["log_level"] == "warning"]
+        assert line["event"].startswith("[guard:sandbox.docker_network]")
+        assert SANDBOX_NETWORK in line["event"]
 
     def _provider(self, **config):
         provider = DockerProvider(DockerConfig(**config), working_dir="/home/workspace")
@@ -289,11 +305,13 @@ class TestReattachedContainers:
     folder other sandboxes share is reported, never changed."""
 
     @staticmethod
-    def _info(networks, *, pids=0, ports=None, mounts=None):
+    def _info(
+        networks, *, pids=0, ports=None, mounts=None, security=("no-new-privileges:true",)
+    ):
         return {
             "Id": "c0ffee",
             "State": {"Status": "running"},
-            "HostConfig": {"PidsLimit": pids},
+            "HostConfig": {"PidsLimit": pids, "SecurityOpt": list(security)},
             "Mounts": mounts or [],
             "NetworkSettings": {
                 "Networks": {name: {} for name in networks},
@@ -403,7 +421,8 @@ class TestReattachedContainers:
         ]
         warned = self._warnings(logs)
         assert len(warned) == 1
-        assert warned[0]["runtime_id"] == "docker-abc"
+        assert warned[0]["event"].startswith("[guard:sandbox.docker_network]")
+        assert "docker-abc" in warned[0]["event"]
         assert "default bridge" in warned[0]["event"]
 
     @pytest.mark.asyncio
@@ -430,7 +449,25 @@ class TestReattachedContainers:
             await provider.get("docker-abc")
         warned = self._warnings(logs)
         assert len(warned) == 1
+        assert warned[0]["event"].startswith("[guard:sandbox.docker_isolation]")
         assert "process limit" in warned[0]["event"]
+
+    @pytest.mark.asyncio
+    async def test_one_made_without_no_new_privileges_is_a_guard_line(
+        self, monkeypatch
+    ):
+        from structlog.testing import capture_logs
+
+        provider, client, _ = self._provider(
+            monkeypatch, self._info([SANDBOX_NETWORK], pids=4096, security=())
+        )
+        with capture_logs() as logs:
+            runtime = await provider.get("docker-abc")
+        assert runtime.id == "docker-abc"
+        client._query_json.assert_not_called()
+        (line,) = self._warnings(logs)
+        assert line["event"].startswith("[guard:sandbox.docker_isolation]")
+        assert "no-new-privileges" in line["event"]
 
     def _shared(self, monkeypatch, source, *, many_users=True):
         mounts = [{"Type": "bind", "Source": source, "Destination": "/home/workspace"}]
@@ -453,8 +490,9 @@ class TestReattachedContainers:
             await provider.get("docker-abc")
         warned = self._warnings(logs)
         assert len(warned) == 1
+        assert warned[0]["event"].startswith("[guard:sandbox.docker_mount]")
         assert "recreate" in warned[0]["event"]
-        assert warned[0]["host_folder"] == "/srv/sandbox-work"
+        assert "/srv/sandbox-work" in warned[0]["event"]
         # Used as it is, its files through the daemon.
         assert runtime._dev_mode is False
 

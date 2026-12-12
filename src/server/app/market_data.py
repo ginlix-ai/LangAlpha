@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from src.server.dependencies.principal import DataReadUserId
 from src.server.utils.api import upstream_failure
+from src.utils.refusals import refused
 
 from src.server.models.market_data import (
     IntradayDataPoint,
@@ -95,8 +96,15 @@ def _window(from_date: Optional[str], to_date: Optional[str]) -> None:
         raise HTTPException(status_code=422, detail="from is after to")
 
 
-def _check_symbol_length(symbol: str) -> None:
+def _check_symbol_length(
+    symbol: str, *, route: str = "/api/v1/market-data", user_id: Optional[str] = None
+) -> None:
     if len(symbol) > _MAX_SYMBOL_LENGTH:
+        refused(
+            logger, "market_data.symbol_length",
+            "%s refused a symbol of %d characters for user %s: the cap is %d",
+            route, len(symbol), user_id, _MAX_SYMBOL_LENGTH, key=user_id,
+        )
         raise HTTPException(status_code=422, detail="Symbol is too long")
 
 
@@ -295,7 +303,11 @@ async def _get_intraday(
     in the cache's, as it always has."""
     _check_interval(interval, is_index)
     _window(from_date, to_date)
-    _check_symbol_length(symbol)
+    _check_symbol_length(
+        symbol,
+        route=f"{router.prefix}/intraday/{'indexes' if is_index else 'stocks'}/{{symbol}}",
+        user_id=user_id,
+    )
     requested = _requested(symbol)
     symbol = _series_symbol(symbol, is_index=is_index)
     try:
@@ -335,7 +347,11 @@ async def _get_batch_intraday(
     _check_interval(request.interval, is_index)
     _window(request.from_date, request.to_date)
     for symbol in request.symbols:
-        _check_symbol_length(symbol)
+        _check_symbol_length(
+            symbol,
+            route=f"{router.prefix}/intraday/{'indexes' if is_index else 'stocks'}",
+            user_id=user_id,
+        )
     try:
         service = IntradayCacheService.get_instance()
         fetch = service.get_batch_indexes if is_index else service.get_batch_stocks
@@ -410,7 +426,9 @@ async def get_stock_daily(
 ) -> DailyResponse:
     """Get daily historical data for a single stock."""
     _window(from_date, to_date)
-    _check_symbol_length(symbol)
+    _check_symbol_length(
+        symbol, route=f"{router.prefix}/daily/stocks/{{symbol}}", user_id=user_id
+    )
     try:
         return await _get_daily(
             _series_symbol(symbol, is_index=False), user_id, from_date, to_date,
@@ -437,7 +455,9 @@ async def get_index_daily(
 ) -> DailyResponse:
     """Get daily historical data for a single index."""
     _window(from_date, to_date)
-    _check_symbol_length(symbol)
+    _check_symbol_length(
+        symbol, route=f"{router.prefix}/daily/indexes/{{symbol}}", user_id=user_id
+    )
     try:
         return await _get_daily(
             _series_symbol(symbol, is_index=True), user_id, from_date, to_date, is_index=True,
@@ -512,6 +532,12 @@ async def search_stocks(
     if not query or not query.strip():
         raise HTTPException(status_code=422, detail="Query parameter is required and cannot be empty")
     if len(exchange) > _MAX_SEARCH_EXCHANGES or any(len(e) > 16 for e in exchange):
+        refused(
+            logger, "market_data.search_exchange_cap",
+            "%s/search/stocks refused %d exchange filters for user %s: "
+            "the cap is %d filters of at most 16 characters",
+            router.prefix, len(exchange), user_id, _MAX_SEARCH_EXCHANGES, key=user_id,
+        )
         raise HTTPException(status_code=422, detail="Too many or too long exchange filters")
 
     try:

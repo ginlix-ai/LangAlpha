@@ -41,6 +41,8 @@ from src.tools.web.types import (
     WebErrorType,
     WebToolError,
 )
+from src.utils.guarded_fetch import fetch_host
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -458,9 +460,12 @@ class FirecrawlCrawlAdapter:
                 try:
                     chunk = await api.crawl_status(job_id, page_url=next_url)
                 except UnusableCursor as e:
-                    logger.warning(
-                        "Firecrawl crawl %s: status pagination stopped, %s: %.200r",
-                        job_id, e, next_url,
+                    refused(
+                        logger,
+                        "firecrawl.cursor",
+                        "Firecrawl crawl %s: status pagination stopped, %s (cursor host %r)",
+                        job_id, e, fetch_host(next_url) if isinstance(next_url, str) else "?",
+                        key=job_id,
                     )
                     break
                 pages.extend(_page_from_item(item) for item in chunk.get("data") or [])

@@ -16,10 +16,12 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
 from src.data_client.edgar_access import EdgarIdentityMissing, edgar_headers
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/sec-proxy", tags=["SEC Proxy"])
+_ROUTE = "/api/v1/sec-proxy/document"
 
 # Allowed SEC domains for security
 ALLOWED_HOSTS = {"www.sec.gov", "sec.gov", "efts.sec.gov"}
@@ -81,6 +83,13 @@ def _is_sec_url(url: str) -> bool:
         return False
     return parsed.scheme == "https" and parsed.hostname in ALLOWED_HOSTS
 
+
+def _host(url: str) -> str:
+    try:
+        return urlparse(url).hostname or "?"
+    except ValueError:
+        return "?"
+
 # The viewer frames a filing in a rounded panel, and a filing rarely styles a
 # scrollbar of its own, so the browser's would run flush against that panel's
 # edge. This one matches the app's (web/src/styles/tokens.css). A filing gets
@@ -126,6 +135,11 @@ async def proxy_sec_document(
 ):
     """Proxy SEC EDGAR documents to bypass CORS for iframe embedding."""
     if not _is_sec_url(url):
+        refused(
+            logger, "sec_proxy.destination",
+            "SEC proxy refused a document on %s: only https on %s is fetched",
+            _host(url), ", ".join(sorted(ALLOWED_HOSTS)), key=_ROUTE,
+        )
         raise HTTPException(
             status_code=400,
             detail="Only SEC EDGAR URLs (sec.gov) are allowed",
@@ -142,6 +156,11 @@ async def proxy_sec_document(
     try:
         await asyncio.wait_for(_FETCH_SLOTS.acquire(), timeout=_SLOT_WAIT_SECONDS)
     except asyncio.TimeoutError:
+        refused(
+            logger, "sec_proxy.busy",
+            "SEC proxy answered 503 on %s: all %d fetch slots stayed taken for %.0fs",
+            _ROUTE, _CONCURRENT_FETCHES, _SLOT_WAIT_SECONDS, key=_ROUTE,
+        )
         raise HTTPException(
             status_code=503,
             detail="SEC proxy is busy, try again shortly",
@@ -171,13 +190,28 @@ async def _fetch_document(url: str, headers: dict[str, str]) -> Response:
                     await resp.aclose()
                 url = urljoin(str(resp.url), resp.headers["location"])
                 if not _is_sec_url(url):
-                    logger.warning("SEC proxy refused a redirect off SEC hosts")
+                    refused(
+                        logger, "sec_proxy.redirect",
+                        "SEC proxy refused a redirect to %s: only https on SEC hosts is followed",
+                        _host(url),
+                        key=_host(url),
+                    )
                     raise HTTPException(
                         status_code=502, detail="SEC EDGAR redirected outside sec.gov"
                     )
             else:
+                refused(
+                    logger, "sec_proxy.redirect",
+                    "SEC proxy gave up after %d redirects, the last to %s",
+                    _MAX_REDIRECTS, _host(url), key=_host(url),
+                )
                 raise HTTPException(status_code=502, detail="SEC EDGAR redirected too many times")
     except _TooLarge:
+        refused(
+            logger, "sec_proxy.document_size",
+            "SEC proxy refused a document from %s past its cap of %d MB",
+            _host(url), _MAX_DOCUMENT_BYTES // (1024 * 1024), key=_host(url),
+        )
         raise HTTPException(
             status_code=502, detail="SEC EDGAR document is too large to show here"
         )
@@ -205,6 +239,12 @@ async def _fetch_document(url: str, headers: dict[str, str]) -> Response:
         if media == "text/html":
             content = _with_filing_scrollbars(content)
     else:
+        refused(
+            logger, "sec_proxy.download_only",
+            "SEC proxy served a %s document from %s as a download, not in the viewer: "
+            "only text/html and text/plain are shown in place",
+            media[:80], _host(url), key=media[:80],
+        )
         media_type = "application/octet-stream"
         response_headers["Content-Disposition"] = "attachment"
 
@@ -225,6 +265,12 @@ async def _read_capped(resp: httpx.Response) -> bytearray:
     decoder = None
     if encoding not in ("", "identity"):
         if encoding not in _DECODERS:
+            refused(
+                logger, "sec_proxy.encoding",
+                "SEC proxy refused a document from %s sent as %r: it reads only %s",
+                resp.request.url.host, encoding[:40], ", ".join(sorted(_DECODERS)),
+                key=encoding[:40],
+            )
             raise httpx.DecodingError(f"unread encoding {encoding!r}", request=resp.request)
         decoder = _DECODERS[encoding]()
     received = 0

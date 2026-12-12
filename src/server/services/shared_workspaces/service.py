@@ -59,6 +59,7 @@ from src.server.services.shared_workspaces.turns import (
     end_access_of_unreached,
     lost,
 )
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -344,6 +345,17 @@ async def _keeps_a_manager(shared: SharedAccess, leaving: str) -> db.MembersChec
             if active[user_id]:
                 return
         if others:
+            refused(
+                logger,
+                "shared_workspace.last_manager",
+                "role change refused: user %s asked to take manager from %s in shared "
+                "workspace %s, which would leave no active manager while others "
+                "are listed",
+                shared.caller,
+                leaving,
+                shared.workspace_id,
+                key=(shared.caller, shared.workspace_id),
+            )
             raise _refusal(
                 409, "last_manager",
                 "Make someone else a manager first: a shared workspace needs one.",

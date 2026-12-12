@@ -104,7 +104,8 @@ async def _ask(proxy_url: str, head: bytes) -> tuple[asyncio.StreamReader, async
 @pytest.mark.needs_host("loopback")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "[::1]", "2130706433"])
-async def test_a_tunnel_to_loopback_is_refused_and_never_dialed(host):
+async def test_a_tunnel_to_loopback_is_refused_and_never_dialed(host, monkeypatch, caplog):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     async with _Server() as internal, egress_proxy() as proxy:
         _, writer, status = await _ask(
             proxy.url, f"CONNECT {host}:{internal.port} HTTP/1.1\r\n\r\n".encode()
@@ -113,6 +114,7 @@ async def test_a_tunnel_to_loopback_is_refused_and_never_dialed(host):
     assert status.startswith(b"HTTP/1.1 403")
     assert proxy.refusal is not None and "blocked" in str(proxy.refusal)
     assert internal.heads == []
+    assert any(r.getMessage().startswith("[guard:egress.destination]") for r in caplog.records)
 
 
 @pytest.mark.needs_host("loopback")
@@ -515,7 +517,8 @@ async def test_a_compressed_page_under_the_cap_is_read_inflated():
 
 
 @pytest.mark.asyncio
-async def test_a_page_too_large_for_tier1_falls_through_to_the_browser():
+async def test_a_page_too_large_for_tier1_falls_through_to_the_browser(monkeypatch, caplog):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     crawler = ScraplingCrawler()
     html = (
         "<html><head><title>Big</title></head><body>"
@@ -543,6 +546,7 @@ async def test_a_page_too_large_for_tier1_falls_through_to_the_browser():
     t2.assert_awaited_once()
     assert output.failure_kind is None
     assert "words here" in output.markdown
+    assert any(r.getMessage().startswith("[guard:crawler.page_over_cap]") for r in caplog.records)
 
 def test_a_proxied_browser_session_sends_everything_through_the_proxy():
     pytest.importorskip("scrapling")
@@ -568,7 +572,9 @@ def test_an_unproxied_browser_session_is_left_as_it_was():
 
 
 @pytest.mark.asyncio
-async def test_a_url_resolving_inward_spawns_no_engine(monkeypatch):
+async def test_a_url_resolving_inward_spawns_no_engine(monkeypatch, caplog):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
     def getaddrinfo(host, port, **kwargs):
         return [(2, 1, 6, "", ("10.0.0.5", port))]
 
@@ -584,6 +590,8 @@ async def test_a_url_resolving_inward_spawns_no_engine(monkeypatch):
     fast.assert_not_awaited()
     t2.assert_not_awaited()
     t3.assert_not_awaited()
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:egress.destination]")]
+    assert "intranet.example" in line and "/admin" not in line
 
 
 @pytest.mark.needs_host("loopback")

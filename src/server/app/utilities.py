@@ -17,6 +17,8 @@ from datetime import datetime
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
+from src.utils.refusals import refused
+
 logger = logging.getLogger(__name__)
 INTERNAL_SERVER_ERROR_DETAIL = "Internal Server Error"
 
@@ -73,12 +75,20 @@ async def health_check():
         checkpointer_health = await get_checkpointer_health(runtime.checkpointer)
         error = checkpointer_health.pop("error", None)
         if error:
-            logger.warning("Checkpointer health check failed: %s", error)
+            refused(
+                logger, "health.error_withheld",
+                "Checkpointer health check failed (error kept out of /health): %s",
+                error, key="checkpointer",
+            )
         result["checkpointer"] = checkpointer_health
         if checkpointer_health.get("status") == "unhealthy":
             result["status"] = "degraded"
     except Exception as e:
-        logger.warning("Checkpointer health check raised: %s", e)
+        refused(
+            logger, "health.error_withheld",
+            "Checkpointer health check raised (error kept out of /health): %s",
+            e, key="checkpointer",
+        )
         result["checkpointer"] = {"status": "error"}
         result["status"] = "degraded"
 

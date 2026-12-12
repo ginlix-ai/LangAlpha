@@ -53,6 +53,14 @@ from tests.unit.server.services.test_mcp_oauth_connect import (
     _fake_http_client,
 )
 
+
+
+@pytest.fixture(autouse=True)
+def _fresh_refusal_log(monkeypatch):
+    # Refusal lines are written once a minute per key; every test starts clean.
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
 # The connect flow's seams and the shared SQL recorder, as this module's
 # fixtures.
 redis = connect_suite.redis
@@ -462,6 +470,7 @@ class TestRevocationRequest:
         assert revocation_wire.requests == []
         [warning] = [r for r in caplog.records if r.levelno == logging.WARNING]
         message = warning.getMessage()
+        assert message.startswith("[guard:mcp_oauth.revocation_origin]")
         assert "auth.demo.test" in message
         for leaked in (
             "secret-query",

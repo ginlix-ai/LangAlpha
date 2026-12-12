@@ -120,6 +120,19 @@ async def test_get_stamp_auth_non_service_caller_delegates():
     delegate.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_get_stamp_auth_logs_a_caller_the_server_did_not_send(caplog, monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    with patch.object(api, "_SERVICE_TOKEN", ""), patch.object(
+        api, "is_server_request", return_value=False
+    ), patch.object(api, "get_current_user_id", new=AsyncMock(return_value="user-9")):
+        with pytest.raises(HTTPException) as exc:
+            await api.get_stamp_auth(_req(), None)
+    assert exc.value.status_code == 403
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:")]
+    assert line.startswith("[guard:threads.external_id_stamp]") and "user-9" in line
+
+
 # ---------------------------------------------------------------------------
 # service_token_matches — the pure constant-time compare primitive
 # (shared with threads.py's dispatch preflight)

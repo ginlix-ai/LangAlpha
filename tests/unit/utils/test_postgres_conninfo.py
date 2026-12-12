@@ -118,10 +118,12 @@ def test_system_is_passed_as_a_bundle_path(tmp_path, monkeypatch):
     assert _libpq(url)["sslmode"] == "verify-full"
 
 
-def test_system_with_no_bundle_is_left_to_libpq(monkeypatch):
+def test_system_with_no_bundle_is_left_to_libpq(monkeypatch, caplog):
     monkeypatch.setattr(conninfo, "_default_bundles", lambda: ["/nonexistent/ca.pem"])
     target = postgres_target(environ={"DB_SSLROOTCERT": "system"})
     assert target.sslrootcert == "system"
+    (record,) = [r for r in caplog.records if r.getMessage().startswith("[guard:tls.postgres_rootcert]")]
+    assert record.levelname == "ERROR" and "DB_SSLROOTCERT" in record.getMessage()
 
 
 def test_system_resolution_order(tmp_path):

@@ -16,13 +16,23 @@ import socket
 from typing import TYPE_CHECKING
 
 import asyncssh
+import structlog
 
-from harness.core.sandbox.providers._ssh_algorithms import HOST_KEY_ALGS, namelist
+from harness.core.sandbox.providers._ssh_algorithms import (
+    CLIENT_ALGORITHMS,
+    GUARDS,
+    HOST_KEY_ALGS,
+    logged_names,
+    unshared,
+)
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.config.product import get_product
+from src.utils import refusals
 
 if TYPE_CHECKING:
     from harness.core.sandbox.providers._ssh_connect import SSHTarget
+
+logger = structlog.get_logger(__name__)
 
 
 def server_version(conn: asyncssh.SSHClientConnection) -> str:
@@ -61,27 +71,6 @@ def reason(exc: BaseException) -> str:
     return str(exc).strip() or type(exc).__name__
 
 
-# What each of a KEXINIT's name-lists settles, in their order (RFC 4253 7.1):
-# key exchanges, host key types, then a cipher, a MAC and a compression each
-# way, client to server first.
-_LISTS = (
-    "key exchange",
-    "host key type",
-    "cipher",
-    "cipher",
-    "MAC",
-    "MAC",
-    "compression",
-    "compression",
-)
-# A cipher that authenticates what it encrypts, so no MAC is agreed beside it.
-_AEAD = (
-    b"chacha20-poly1305@openssh.com",
-    b"aes128-gcm@openssh.com",
-    b"aes256-gcm@openssh.com",
-)
-# Not algorithms: the extensions a KEXINIT announces among its key exchanges.
-_MARKERS = (b"ext-info-", b"kex-strict-", b"kexguess2@")
 # asyncssh's reason when the two sides share no algorithm of one kind.
 _NO_MATCH = re.compile(
     r"No matching (key exchange|encryption|MAC|compression) algorithm"
@@ -114,6 +103,43 @@ _BROKEN_BECAUSE = {
     "MAC": "any of those: MD5 is broken",
     "compression": "any of those",
 }
+# The client's own list of each kind.
+_OURS = {
+    "key exchange": CLIENT_ALGORITHMS["kex_algs"],
+    "host key type": list(HOST_KEY_ALGS),
+    "cipher": CLIENT_ALGORITHMS["encryption_algs"],
+    "MAC": CLIENT_ALGORITHMS["mac_algs"],
+    "compression": CLIENT_ALGORITHMS["compression_algs"],
+}
+_LOGGED_VERSION = 80
+
+
+def _where(target: SSHTarget) -> str:
+    where = f"{target.host or 'the machine'} port {target.port}"
+    return f"{where} through tunnel {target.tunnel}" if target.tunnel else where
+
+
+def _log_unshared(
+    target: SSHTarget, kind: str, version: str, offered: list[str] | None
+) -> None:
+    """The connect refused for want of an algorithm of ``kind`` in common."""
+    refusals.refused(
+        logger,
+        GUARDS[kind],
+        "SSH connection to %s refused: the server (%r) shares no %s with this "
+        "server's allowed list [%s] (CLIENT_ALGORITHMS in "
+        "harness/core/sandbox/providers/_ssh_algorithms.py); %s. The machine's "
+        "sshd_config setting for it is %s",
+        _where(target),
+        version[:_LOGGED_VERSION],
+        kind,
+        ", ".join(_OURS[kind]),
+        "the server offered [" + logged_names(offered) + "]"
+        if offered is not None
+        else "the server's own list was not received",
+        _ALLOW[kind][1],
+        key=_where(target),
+    )
 
 
 def _is_broken(kind: str, name: str) -> bool:
@@ -192,10 +218,6 @@ def nothing_in_common(
     return SSHConnectError("unsupported", sentence, server_version=server_version)
 
 
-def _first_shared(asked: list[bytes], offered: list[bytes]) -> bytes | None:
-    return next((alg for alg in asked if alg in offered), None)
-
-
 def unmatched(
     target: SSHTarget, conn: asyncssh.SSHClientConnection
 ) -> SSHConnectError | None:
@@ -206,40 +228,37 @@ def unmatched(
     pinned machine whose server no longer offers its pinned key's type, but
     still one worth taking, has had its keys changed rather than grown old.
     """
-    client = getattr(conn, "_client_kexinit", b"")
-    server = getattr(conn, "_server_kexinit", b"")
-    if not client or not server:
+    found = unshared(conn)
+    if found is None:
         return None
-    chosen: dict[int, bytes | None] = {}
-    for index, kind in enumerate(_LISTS):
-        asked = namelist(client, index)
-        offered = namelist(server, index)
-        if index == 0:
-            asked = [a for a in asked if not a.startswith(_MARKERS)]
-            offered = [o for o in offered if not o.startswith(_MARKERS)]
-        if kind == "MAC" and chosen.get(index - 2) in _AEAD:
-            continue
-        if not asked or not offered:
-            return None
-        chosen[index] = _first_shared(asked, offered)
-        if chosen[index] is not None:
-            continue
-        version = server_version(conn)
-        if (
-            kind == "host key type"
-            and target.host_key
-            and set(offered) & {alg.encode() for alg in HOST_KEY_ALGS}
-        ):
-            return SSHConnectError(
-                "host_key_mismatch",
-                f"{target.host} no longer offers the kind of host key pinned when "
-                "this computer was added. If the machine was reinstalled, "
-                "reconnect the computer to it.",
-                server_version=version,
-            )
-        names = [o.decode("ascii", "replace") for o in offered]
-        return nothing_in_common(target, kind, version, names)
-    return None
+    kind, _, offered = found
+    version = server_version(conn)
+    if (
+        kind == "host key type"
+        and target.host_key
+        and set(offered) & {alg.encode() for alg in HOST_KEY_ALGS}
+    ):
+        refusals.refused(
+            logger,
+            "ssh.host_key",
+            "SSH connection to %s refused: the server (%r) no longer offers the "
+            "type of host key pinned when the computer was added; it offers [%s]. "
+            "Reconnect the computer if the machine was reinstalled",
+            _where(target),
+            version[:_LOGGED_VERSION],
+            logged_names([o.decode("ascii", "replace") for o in offered]),
+            key=_where(target),
+        )
+        return SSHConnectError(
+            "host_key_mismatch",
+            f"{target.host} no longer offers the kind of host key pinned when "
+            "this computer was added. If the machine was reinstalled, "
+            "reconnect the computer to it.",
+            server_version=version,
+        )
+    names = [o.decode("ascii", "replace") for o in offered]
+    _log_unshared(target, kind, version, names)
+    return nothing_in_common(target, kind, version, names)
 
 
 def _key_type_refused(
@@ -257,6 +276,20 @@ def _key_type_refused(
         listed = ", ".join(
             sorted(alg.decode("ascii", "replace") for alg in taken)[:_SHOWN]
         )
+        refusals.refused(
+            logger,
+            "ssh.key_type",
+            "SSH login to %s refused: the server (%r) takes only keys of the "
+            "types [%s] (PubkeyAcceptedAlgorithms in its sshd_config), and this "
+            "server's client key is %s",
+            _where(target),
+            version[:_LOGGED_VERSION],
+            logged_names(
+                sorted(alg.decode("ascii", "replace") for alg in taken)
+            ),
+            key_type,
+            key=_where(target),
+        )
         return SSHConnectError(
             "key_type_refused",
             f"{target.label} did not accept our key: its SSH server takes only "
@@ -271,6 +304,18 @@ def _key_type_refused(
         and key_type == "ssh-ed25519"
         and (int(dropbear[1]), int(dropbear[2])) < (2020, 79)
     ):
+        refusals.refused(
+            logger,
+            "ssh.key_type",
+            "SSH login to %s refused: the server is Dropbear %s.%s, which takes "
+            "%s keys only from 2020.79, and this server's client key is %s",
+            _where(target),
+            dropbear[1],
+            dropbear[2],
+            key_type,
+            key_type,
+            key=_where(target),
+        )
         return SSHConnectError(
             "key_type_refused",
             f"{target.label} did not accept our key: its SSH server is Dropbear "
@@ -305,6 +350,16 @@ def connect_error(
             server_version=version,
         )
     if isinstance(exc, asyncssh.HostKeyNotVerifiable):
+        refusals.refused(
+            logger,
+            "ssh.host_key",
+            "SSH connection to %s refused: the server (%r) presented a host key "
+            "that does not match the one pinned when the computer was added. "
+            "Reconnect the computer if the machine was reinstalled",
+            _where(target),
+            version[:_LOGGED_VERSION],
+            key=_where(target),
+        )
         return SSHConnectError(
             "host_key_mismatch",
             f"{target.host} presented a different host key from the one pinned "
@@ -318,6 +373,7 @@ def connect_error(
     if isinstance(exc, asyncssh.KeyExchangeFailed) and (
         found_kind := _NO_MATCH.match(exc.reason)
     ):
+        _log_unshared(target, _KINDS[found_kind[1]], version, None)
         return nothing_in_common(target, _KINDS[found_kind[1]], version, [])
     if isinstance(exc, TimeoutError):
         return SSHConnectError(

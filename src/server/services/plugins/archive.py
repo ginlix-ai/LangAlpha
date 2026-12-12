@@ -29,6 +29,7 @@ import bisect
 import bz2
 import gzip
 import io
+import logging
 import lzma
 import stat
 import struct
@@ -42,6 +43,9 @@ from src.server.services.plugins.agents import AGENTS_DIR, is_agent_file
 from src.server.services.plugins.discover import _VENDOR_DIRS
 from src.server.services.plugins.errors import PluginFatal
 from src.server.services.plugins.paths import split_member
+from src.utils.refusals import refused
+
+logger = logging.getLogger(__name__)
 
 # Sized for marketplace repos, which arrive whole before one plugin is
 # selected (openai/plugins: ~5300 files, ~45 MiB uncompressed). The ratio
@@ -372,6 +376,11 @@ def _zip_lists_over(raw: bytes, cap: int) -> bool:
 
 def _extract_zip(raw: bytes) -> tuple[dict[str, bytes], dict[str, str]]:
     if _zip_lists_over(raw, MAX_MEMBERS):
+        refused(
+            logger, "plugins.archive_limit",
+            "refused a plugin zip: more than %d members", MAX_MEMBERS,
+            key="too_many_members",
+        )
         raise _fatal(
             f"archive has more than {MAX_MEMBERS} members",
             code="too_many_members",
@@ -407,6 +416,12 @@ def _extract_zip(raw: bytes) -> tuple[dict[str, bytes], dict[str, str]]:
             # Only these inflate in bounded steps. bzip2 and LZMA are refused
             # because zipfile cannot bound their output per step.
             if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                refused(
+                    logger, "plugins.archive_limit",
+                    "refused a plugin zip: member %r uses compression method %d "
+                    "(only stored and deflate are accepted)",
+                    info.filename, info.compress_type, key="unsupported_compression",
+                )
                 raise _fatal(
                     f"member {info.filename!r} uses an unsupported compression "
                     "method (only stored and deflate are accepted)",
@@ -527,6 +542,12 @@ class _CappedReader:
         # the stream moves, as reading there would be.
         target = offset + (self._inner.tell() if whence == 1 else 0)
         if whence in (0, 1) and target > self._limit:
+            refused(
+                logger, "plugins.archive_limit",
+                "refused a plugin tar: a member's data reaches past the %d MiB "
+                "uncompressed size limit",
+                self._limit // (1024 * 1024), key="too_large",
+            )
             raise _fatal(
                 "archive exceeds the uncompressed size limit "
                 f"({self._limit // (1024 * 1024)} MiB)",

@@ -360,3 +360,17 @@ class TestSandboxProviderABC:
         assert provider.is_transient_error(ConnectionError("test")) is False
         assert provider.is_transient_error(ValueError("test")) is False
         assert provider.is_transient_error(RuntimeError("test")) is False
+
+
+@pytest.mark.asyncio
+async def test_a_download_past_the_cap_is_a_guard_line(monkeypatch):
+    from structlog.testing import capture_logs
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    monkeypatch.setattr(runtime_module, "STREAM_CHUNK_BYTES", 4)
+    monkeypatch.setattr(runtime_module, "DOWNLOAD_MAX_BYTES", 10)
+    with capture_logs() as logs, pytest.raises(ValueError):
+        await _FileRuntime(b"x" * 1000).download_file("/work/big")
+    (line,) = [e for e in logs if e["event"].startswith("[guard:sandbox.download_cap]")]
+    assert line["log_level"] == "warning"
+    assert "/work/big" in line["event"]

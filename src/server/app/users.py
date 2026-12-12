@@ -15,6 +15,7 @@ from src.llms.preferences import (
     TuningError,
     validate_tuning,
 )
+from src.utils.refusals import refused
 from src.utils.storage import get_public_url, upload_bytes
 
 from src.server.auth.jwt_bearer import get_current_auth_info, AuthInfo
@@ -171,6 +172,16 @@ async def sync_user(
     user_id = auth_info.user_id
     auth_provider = auth_info.auth_provider
     email = auth_info.email
+    if body.email and body.email.strip().lower() != (email or "").lower():
+        refused(
+            logger,
+            "users.body_email",
+            "Ignored the email in user %s's sign-in sync: the account's email is the "
+            "signed token's, %s",
+            user_id,
+            "which differs" if email else "which carries none or marks it unconfirmed",
+            key=user_id,
+        )
 
     # 1. Already exists by UUID?
     existing = await db_get_user(user_id)

@@ -59,6 +59,7 @@ from src.server.services.egress.execution_token import (
     mint_execution_token,
 )
 from src.server.services.wakeups.placed import placed_note
+from src.utils import refusals
 
 logger = logging.getLogger(__name__)
 
@@ -163,9 +164,11 @@ class OrderAttemptLedger:
             AttemptStatus.PROPOSED,
             AttemptStatus.APPROVED,
         ):
-            logger.warning(
-                "[ORDERS] %s/%s: attempt %s refused before approval: %s",
+            refusals.refused(
+                logger, "orders.arguments",
+                "[ORDERS] brokerage %s tool %r: attempt %s refused before approval: %s",
                 vendor, tool, attempt.attempt_id, problem,
+                key=(self._user_id, vendor, tool),
             )
             refused = await refuse_attempt(
                 attempt.attempt_id, f"{REFUSAL_PREFIX} {problem}. The order was not sent."
@@ -299,6 +302,13 @@ class OrderAttemptLedger:
                 args_sha256=row.get("args_sha256"),
             )
         except ExecutionTokenError as e:
+            refusals.refused(
+                logger, "orders.execution_token",
+                "[ORDERS] brokerage %s tool %r: attempt %s cannot be authorized "
+                "for execution: %s; set EGRESS_RELAY_SECRET (at least 32 bytes)",
+                row.get("vendor"), row.get("tool"), attempt_id, e,
+                key="EGRESS_RELAY_SECRET",
+            )
             # The attempt is spent either way: leaving it in ``submitting``
             # would make a call that never left the host look in flight.
             settled = await complete_attempt(

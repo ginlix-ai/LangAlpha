@@ -13,6 +13,8 @@ read timeout alone is an idle timeout a trickling server resets forever).
 from __future__ import annotations
 
 import asyncio
+import logging
+from urllib.parse import urlsplit
 
 import httpx2
 
@@ -23,6 +25,9 @@ from src.utils.egress_guard import (
     strip_reserved_headers,
 )
 from src.utils.host_pools import HostPoolTransport2
+from src.utils.refusals import refused
+
+logger = logging.getLogger(__name__)
 
 # One ladder for every OAuth hop: these are interactive, user-facing calls.
 DEFAULT_TIMEOUT = httpx2.Timeout(15.0, connect=5.0)
@@ -105,6 +110,13 @@ async def pinned_request(
                     upstream.headers.get("content-encoding") or "identity"
                 ).lower()
                 if encoding not in ("", "identity"):
+                    host = urlsplit(url).hostname
+                    refused(
+                        logger, "mcp_oauth.reply_coding",
+                        "OAuth hop %s to host %s refused: it answered content-encoding "
+                        "%r, which the byte guard cannot measure",
+                        method, host, encoding, key=host,
+                    )
                     raise OAuthHopBlocked(
                         f"{method} {url} answered content-encoding {encoding!r}; "
                         "refusing a body the byte guard cannot measure"

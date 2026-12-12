@@ -15,11 +15,16 @@ from __future__ import annotations
 import asyncio
 import functools
 import ipaddress
+import logging
 import socket
 from collections.abc import Mapping
 from concurrent.futures import Executor
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
+
+from src.utils.refusals import refused
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "NEVER_LISTED",
@@ -325,6 +330,13 @@ def _refuse_scope(host: str, address: str) -> None:
     """No public destination is named with an IPv6 scope id, which sets an
     address apart from its unscoped self wherever the two are compared."""
     if "%" in address:
+        refused(
+            logger,
+            "egress.destination",
+            "refused egress to %r: an address with a scope id",
+            host,
+            key=host,
+        )
         raise EgressBlockedError(f"egress to {host!r} is blocked: an address with a scope id")
 
 
@@ -368,6 +380,14 @@ def _admitted(
     """Refuse ``addrs`` unless every one passes, and all on the same side of
     the operator's list."""
     if allowed_networks and any(never_listed(addr) for addr in addrs):
+        refused(
+            logger,
+            "egress.destination",
+            "refused egress to %r: it %s a link-local or metadata address, which no listed network admits",
+            host,
+            verb,
+            key=host,
+        )
         raise EgressBlockedError(
             f"egress to {host!r} is blocked: {verb} a link-local or metadata address"
         )

@@ -138,6 +138,23 @@ async def test_a_demotion_and_a_removal_at_once_leave_one():
 
 
 @pytest.mark.asyncio
+async def test_a_last_manager_refusal_is_said_in_the_log(monkeypatch, caplog):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    members = _Members({"a": "manager", "c": "member"})
+    with caplog.at_level("WARNING"):
+        results = await _run(members, lambda: (
+            service.set_role(SharedAccess(ROW, "a", "manager"), "a", "member"),
+        ))
+    assert len(_refused(results)) == 1
+    lines = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("[guard:shared_workspace.last_manager]")
+    ]
+    assert len(lines) == 1 and "ws-1" in lines[0]
+
+
+@pytest.mark.asyncio
 async def test_an_inactive_manager_does_not_keep_the_workspace_run():
     members = _Members({"a": "manager", "b": "manager", "c": "member"})
     results = await _run(

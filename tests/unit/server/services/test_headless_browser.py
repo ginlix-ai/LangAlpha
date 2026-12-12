@@ -91,7 +91,8 @@ async def test_a_render_context_takes_no_downloads_whatever_it_asks():
 
 
 @pytest.mark.asyncio
-async def test_a_render_keeps_its_first_window_and_closes_any_other():
+async def test_a_render_keeps_its_first_window_and_closes_any_other(monkeypatch, caplog):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     context = MagicMock()
     context.route = AsyncMock()
     context.route_web_socket = AsyncMock()
@@ -100,14 +101,44 @@ async def test_a_render_keeps_its_first_window_and_closes_any_other():
     browser = MagicMock()
     browser.new_context = AsyncMock(return_value=context)
     first, popup = MagicMock(close=AsyncMock()), MagicMock(close=AsyncMock())
-    async with hb.gated_context(browser, MagicMock()):
-        event, on_page = context.on.call_args.args
-        assert event == "page"
-        on_page(first)
-        on_page(popup)
-        await asyncio.sleep(0)
+    another = MagicMock(close=AsyncMock())
+    with caplog.at_level("WARNING", logger=hb.__name__):
+        async with hb.gated_context(browser, MagicMock()):
+            event, on_page = context.on.call_args.args
+            assert event == "page"
+            on_page(first)
+            on_page(popup)
+            on_page(another)
+            await asyncio.sleep(0)
     first.close.assert_not_awaited()
     popup.close.assert_awaited_once()
+    another.close.assert_awaited_once()
+    # Said once per render, however many windows it opens.
+    lines = [r for r in caplog.records if r.getMessage().startswith("[guard:render.popup_closed]")]
+    assert len(lines) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_declined_download_is_said_in_the_log(monkeypatch, caplog):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    context = MagicMock()
+    context.route = AsyncMock()
+    context.route_web_socket = AsyncMock()
+    context.add_init_script = AsyncMock()
+    context.close = AsyncMock()
+    browser = MagicMock()
+    browser.new_context = AsyncMock(return_value=context)
+    first = MagicMock(close=AsyncMock())
+    with caplog.at_level("WARNING", logger=hb.__name__):
+        async with hb.gated_context(browser, MagicMock()):
+            _event, on_page = context.on.call_args.args
+            on_page(first)
+            event, on_download = first.on.call_args.args
+            assert event == "download"
+            on_download(MagicMock())
+    assert any(
+        r.getMessage().startswith("[guard:render.download_refused]") for r in caplog.records
+    )
 
 
 # --- The launch -----------------------------------------------------------------
@@ -117,10 +148,12 @@ async def test_a_render_keeps_its_first_window_and_closes_any_other():
 def _no_browser(tmp_path):
     """No cached browser, and an OOM wrapper that needs no driver to find."""
     saved = (hb._browser, hb._playwright, hb._oom_wrapper, hb._users, hb._idle_watch)
-    saved_logged = (hb._sandbox_failure_logged, hb._sandbox_fallback)
+    saved_logged = (hb._sandbox_failure_logged, hb._sandbox_fallback, hb._env_withheld_logged)
     hb._browser = hb._playwright = hb._idle_watch = None
     hb._sandbox_failure_logged = False
     hb._sandbox_fallback = False
+    # Said once per process; its own test turns it back on.
+    hb._env_withheld_logged = True
     wrapper = tmp_path / "chromium"
     wrapper.touch()
     hb._oom_wrapper = str(wrapper)
@@ -131,7 +164,7 @@ def _no_browser(tmp_path):
         if hb._idle_watch is not None:
             hb._idle_watch.cancel()
         hb._browser, hb._playwright, hb._oom_wrapper, hb._users, hb._idle_watch = saved
-        hb._sandbox_failure_logged, hb._sandbox_fallback = saved_logged
+        hb._sandbox_failure_logged, hb._sandbox_fallback, hb._env_withheld_logged = saved_logged
 
 
 def _launching(*results):
@@ -172,6 +205,23 @@ async def test_chromium_launches_in_its_sandbox_with_none_of_the_servers_secrets
 
 
 @pytest.mark.asyncio
+async def test_the_withheld_environment_is_named_once(_no_browser, monkeypatch, caplog):
+    monkeypatch.delenv(hb.SANDBOX_SETTING, raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    hb._env_withheld_logged = False
+    with caplog.at_level("WARNING", logger=hb.__name__):
+        hb._browser_env()
+        hb._browser_env()
+    lines = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("[guard:render.env_withheld]")
+    ]
+    assert len(lines) == 1
+    assert "ANTHROPIC_API_KEY" in lines[0] and "sk-test" not in lines[0]
+
+
+@pytest.mark.asyncio
 async def test_without_the_sandbox_only_when_asked_and_said_so(
     _no_browser, monkeypatch, caplog
 ):
@@ -184,7 +234,10 @@ async def test_without_the_sandbox_only_when_asked_and_said_so(
     assert options["chromium_sandbox"] is False
     assert "--no-zygote" in options["args"]
     assert any(
-        r.levelname == "WARNING" and hb.SANDBOX_SETTING in r.getMessage() for r in caplog.records
+        r.levelname == "WARNING"
+        and r.getMessage().startswith("[guard:render.sandbox_off]")
+        and hb.SANDBOX_SETTING in r.getMessage()
+        for r in caplog.records
     )
 
 
@@ -254,6 +307,7 @@ async def test_unset_falls_back_without_the_sandbox_and_warns_once(
     assert [c.kwargs["chromium_sandbox"] for c in calls] == [True, False, False]
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert len(warnings) == 1
+    assert warnings[0].startswith("[guard:render.sandbox_fallback]")
     assert f"{hb.SANDBOX_SETTING}=1" in warnings[0]
     assert not [r for r in caplog.records if r.levelname == "ERROR"]
 
@@ -321,6 +375,7 @@ async def test_the_sandbox_fix_is_logged_once_however_many_renders_fail(
 ):
     from playwright.async_api import Error as PlaywrightError
 
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     monkeypatch.setenv(hb.SANDBOX_SETTING, "1")
     with caplog.at_level("DEBUG", logger=hb.__name__):
         for _ in range(2):
@@ -334,7 +389,15 @@ async def test_the_sandbox_fix_is_logged_once_however_many_renders_fail(
 
     errors = [r for r in caplog.records if r.levelname == "ERROR"]
     assert len(errors) == 1
+    assert errors[0].getMessage().startswith("[guard:render.sandbox_required]")
     assert "Failed to move to new namespace" in errors[0].getMessage()
+    # Each later refused render is still said, at WARNING and keyed.
+    repeats = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelname == "WARNING" and r.getMessage().startswith("[guard:render.sandbox_required]")
+    ]
+    assert len(repeats) == 1 and f"{hb.SANDBOX_SETTING}=1" in repeats[0]
 
 
 @pytest.mark.asyncio
@@ -409,6 +472,7 @@ async def test_a_noexec_temp_folder_launches_without_the_wrapper_and_says_why(
     assert "--no-zygote" not in options["args"]
     assert not list(_oom_host.glob("langalpha-render-*"))
     message = next(r.getMessage() for r in caplog.records if "OOM score" in r.getMessage())
+    assert message.startswith("[guard:render.oom_score]")
     assert "noexec" in message and "TMPDIR" in message and str(_oom_host) in message
     # Decided once per process: the next launch does not try again.
     assert await hb._oom_first() is None

@@ -29,7 +29,9 @@ from src.utils.guarded_fetch import (
     UnexpectedEncoding,
     UnexpectedStatus,
     fetch_capped,
+    fetch_host,
 )
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +181,12 @@ async def _parse_sitemap(url: str, walk: _Walk, max_depth: int = _MAX_DEPTH) -> 
     try:
         is_index, locs = _sitemap_locs(_inflated(body))
     except (ValueError, expat.ExpatError, zlib.error) as e:
-        logger.debug(f"Failed to parse sitemap XML from {url}: {e}")
+        if isinstance(e, ValueError):
+            # A DTD, or gzip that inflates past the cap: refused, not malformed.
+            host = fetch_host(url)
+            refused(logger, "sitemap.refused", "skipped a sitemap on %r: %s", host, e, key=host)
+        else:
+            logger.debug(f"Failed to parse sitemap XML from {url}: {e}")
         return
 
     if is_index:

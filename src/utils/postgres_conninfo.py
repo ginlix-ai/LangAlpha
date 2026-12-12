@@ -18,18 +18,37 @@ TLS is one policy for the server, read unprefixed whatever pool asks:
   because the libpq inside the psycopg wheel has no certificate directory of
   its own to read. Set with ``DB_SSLMODE`` unset, the mode is ``verify-full``.
 
-Standard library only, and nothing imported from ``src``: the migration
-chains load this file by its path, and the operator scripts import it without
-``src.config``, whose import loads the repository's ``.env``.
+Standard library only, and nothing imported from ``src`` but the log helper
+where it can be: the migration chains load this file by its path, and the
+operator scripts import it without ``src.config``, whose import loads the
+repository's ``.env``.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import ssl
 from collections.abc import Iterable, Mapping
 from typing import Any, NamedTuple
 from urllib.parse import quote
+
+try:
+    from src.utils.refusals import refused
+except ImportError:  # loaded by its path, where src is not importable
+
+    def refused(
+        logger: logging.Logger,
+        guard: str,
+        message: str,
+        *args: object,
+        key: object | None = None,
+        level: int = logging.WARNING,
+    ) -> None:
+        logger.log(level, f"[guard:{guard}] {message}", *args)
+
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "DEFAULT_SSLMODE",
@@ -94,6 +113,14 @@ def resolve_system_rootcert(
     for path in chosen:
         if path and os.path.isfile(path):
             return path
+    refused(
+        logger,
+        "tls.postgres_rootcert",
+        "DB_SSLROOTCERT=system names no CA bundle on this machine (SSL_CERT_FILE, the "
+        "operating system's or certifi's), so Postgres connections will fail certificate "
+        "checks: set DB_SSLROOTCERT to a CA bundle's path",
+        level=logging.ERROR,
+    )
     return SYSTEM_ROOTCERT
 
 

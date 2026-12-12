@@ -5,6 +5,7 @@ size, or grow one after its size was read. So the bound is counted on the
 bytes as they arrive, never taken from what the sandbox says of the file.
 """
 
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -87,6 +88,24 @@ async def test_a_download_stops_once_the_file_passes_the_cap(sandbox):
     assert over.value.limit == CAP
     assert closed == ["/home/workspace/grows.log"]
     assert sandbox._download_semaphore._value == 4
+
+
+@pytest.mark.asyncio
+async def test_a_download_refused_at_the_cap_says_so_in_the_log(sandbox, caplog, monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    sandbox.runtime.download_file_stream = _endless([])
+
+    with caplog.at_level(logging.WARNING), pytest.raises(FileOverCap):
+        await sandbox.adownload_file_bytes("/home/workspace/grows.log")
+    with caplog.at_level(logging.WARNING), pytest.raises(FileOverCap):
+        await sandbox.adownload_file_bytes_capped("/home/workspace/a.bin", lambda _: 10)
+
+    lines = [
+        r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:sandbox.file_cap]")
+    ]
+    assert len(lines) == 2
+    assert "/home/workspace/grows.log" in lines[0] and "DOWNLOAD_MAX_BYTES" in lines[0]
+    assert "/home/workspace/a.bin" in lines[1] and "the cap its caller set" in lines[1]
 
 
 @pytest.mark.asyncio

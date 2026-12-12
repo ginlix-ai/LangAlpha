@@ -62,6 +62,7 @@ from src.server.models.computer import (
 from src.server.services.ssh_dial_budget import spend_dials
 from src.server.services.ssh_key_install import key_line_refused
 from src.server.services.ssh_tunnels import tunnels_enabled
+from src.utils import refusals
 
 logger = logging.getLogger(__name__)
 
@@ -252,6 +253,15 @@ async def probe(
                 host=host,
             )
             if refused is not None:
+                refusals.refused(
+                    logger,
+                    "ssh.key_line_refused",
+                    "%s turned away the deployment's key line: its SSH server "
+                    "(%s) predates the line's options (restrict, port-forwarding)",
+                    host,
+                    e.server_version[:80] or "unknown version",
+                    key=host,
+                )
                 raise refused from e
         raise
 

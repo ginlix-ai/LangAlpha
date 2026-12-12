@@ -21,6 +21,7 @@ private app); Docker computers on this machine can name any host instead.
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 from collections.abc import Mapping
 from typing import Any
@@ -29,6 +30,9 @@ from fastapi import HTTPException
 
 from src.config.product import get_product
 from src.config.urls import hostname_of, is_loopback_name
+from src.utils.refusals import refused
+
+logger = logging.getLogger(__name__)
 
 OWNER_SECRET_ENV = "LANGALPHA_OWNER_SECRET"
 OWNER_HEADER = "x-langalpha-owner"
@@ -80,7 +84,26 @@ def refusal() -> str:
     return f"This server takes a request with no token only from the {get_product().name} app."
 
 
+def note_refusal(scope: Mapping[str, Any]) -> None:
+    """Log a refusal the computers' own host decided; any other is the app's
+    secret missing, which is ordinary traffic."""
+    if not _names_sandbox_host(scope):
+        return
+    host = _sandbox_only_host()
+    route = getattr(scope.get("route"), "path", None) or scope.get("type", "request")
+    refused(
+        logger,
+        "owner.sandbox_host",
+        "Refused a request with no token sent to the computers' host %s (SERVER_SANDBOX_URL) "
+        "for %s: the owner fallback never answers there, so a caller must carry a token",
+        host,
+        route,
+        key=host,
+    )
+
+
 def refuse_unless_owner(scope: Mapping[str, Any]) -> None:
     """Raise 401 where the open-source owner fallback would answer anyone else."""
     if not is_owner(scope):
+        note_refusal(scope)
         raise HTTPException(status_code=401, detail=refusal())

@@ -27,6 +27,7 @@ from src.server.models.news import (
 from src.server.services.cache.news_cache_service import NewsCacheService, news_cache_key
 from src.server.dependencies.principal import DataReadUserId
 from src.utils.cache.throttle import throttle
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -52,9 +53,10 @@ _CURSOR_PATTERN = r"^[A-Za-z0-9._~:=+/%-]+$"
 # Requests the shared cache cannot answer, per user per minute. The web app
 # polls a cached feed once a minute and pages by cursor as the reader scrolls.
 _UNCACHED_PER_MINUTE = 60
+_ROUTE = "/api/v1/news"
 
 
-def _parse_tickers(raw: str | None) -> list[str] | None:
+def _parse_tickers(raw: str | None, *, user_id: str | None = None) -> list[str] | None:
     """The distinct, upper-cased tickers of a comma-separated list a feed can serve.
 
     ``None`` when the request names no ticker (the general feed). A list that
@@ -67,8 +69,21 @@ def _parse_tickers(raw: str | None) -> list[str] | None:
     if not tickers:
         return None
     if len(tickers) > _MAX_TICKERS:
+        refused(
+            logger, "news.ticker_cap",
+            "%s refused %d tickers for user %s: the cap is %d a request",
+            _ROUTE, len(tickers), user_id, _MAX_TICKERS, key=user_id,
+        )
         raise HTTPException(status_code=422, detail=f"At most {_MAX_TICKERS} tickers per request")
-    return [t for t in tickers if _TICKER_RE.match(t)]
+    served = [t for t in tickers if _TICKER_RE.match(t)]
+    if len(served) < len(tickers):
+        left_out = [t[:24] for t in tickers if not _TICKER_RE.match(t)]
+        refused(
+            logger, "news.ticker_filter",
+            "%s left out %d of %d tickers for user %s, of a shape no feed is asked for: %s",
+            _ROUTE, len(left_out), len(tickers), user_id, left_out[:5], key=user_id,
+        )
+    return served
 
 
 def _parse_instant(name: str, value: str | None) -> str | None:
@@ -278,7 +293,7 @@ async def get_news(
         description="Target a specific news provider (e.g. 'tickertick')",
     ),
 ) -> NewsCompactResponse:
-    ticker_list = _parse_tickers(tickers)
+    ticker_list = _parse_tickers(tickers, user_id=user_id)
     published_after = _parse_instant("published_after", published_after)
     published_before = _parse_instant("published_before", published_before)
     if ticker_list is not None and not ticker_list:
@@ -348,6 +363,11 @@ async def get_news(
 
     async def _check_uncached_budget() -> None:
         if not await throttle(f"news_uncached:{user_id}", _UNCACHED_PER_MINUTE, 60):
+            refused(
+                logger, "news.uncached_rate",
+                "%s answered 429 to user %s: past %d uncached requests a minute",
+                _ROUTE, user_id, _UNCACHED_PER_MINUTE, key=user_id,
+            )
             raise HTTPException(
                 status_code=429,
                 detail="Too many news requests. Please wait a minute.",

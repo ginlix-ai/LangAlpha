@@ -11,12 +11,18 @@ from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import structlog
+
+from src.utils.refusals import refused
+
 if TYPE_CHECKING:
     from harness.core.sandbox.platform_secrets import (
         ReconciledPlatformSecret,
         ResolvedPlatformSecret,
     )
 
+
+logger = structlog.get_logger(__name__)
 
 # How long a call waits for a lazy init before it reports the sandbox as still
 # starting: an archived restore's own budget.
@@ -593,6 +599,15 @@ class SandboxRuntime(ABC):
             async for chunk in stream:
                 data += chunk
                 if len(data) > DOWNLOAD_MAX_BYTES:
+                    refused(
+                        logger,
+                        "sandbox.download_cap",
+                        "Download of %s refused: it is larger than the %d bytes a "
+                        "download holds",
+                        path,
+                        DOWNLOAD_MAX_BYTES,
+                        key=path,
+                    )
                     raise ValueError(
                         f"{path} is larger than the {DOWNLOAD_MAX_BYTES} bytes a download holds"
                     )

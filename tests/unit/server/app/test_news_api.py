@@ -31,6 +31,18 @@ ARTICLE = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _fresh_refusals(monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+def _guard_lines(caplog, guard: str) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith(f"[guard:{guard}]")
+    ]
+
+
 @pytest_asyncio.fixture
 async def client():
     from src.server.app.news import router
@@ -448,6 +460,19 @@ async def test_invalid_parameters_never_reach_a_provider(client, query):
     source.get_news.assert_not_awaited()
 
 
+async def test_a_list_past_the_ticker_cap_is_logged_with_the_route(client, caplog):
+    source, cache = _passthrough_source()
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch("src.data_client.get_news_data_provider", AsyncMock(return_value=source)),
+    ):
+        resp = await client.get("/api/v1/news?tickers=" + ",".join(f"T{i}" for i in range(51)))
+
+    assert resp.status_code == 422
+    (line,) = _guard_lines(caplog, "news.ticker_cap")
+    assert "/api/v1/news" in line and "51" in line
+
+
 async def test_tickers_are_deduplicated_and_capped_list_accepted(client):
     source, cache = _passthrough_source()
     tickers = ",".join(f"T{i}" for i in range(50)) + ",t0,%20T1%20"
@@ -524,7 +549,7 @@ async def test_a_date_time_keeps_its_zone_reading_and_its_fraction(client, sent,
     assert kwargs["published_before"] == forwarded
 
 
-async def test_uncached_requests_are_throttled_per_user(client):
+async def test_uncached_requests_are_throttled_per_user(client, caplog):
     source, cache = _passthrough_source()
     with (
         patch("src.server.app.news._cache", cache),
@@ -536,6 +561,8 @@ async def test_uncached_requests_are_throttled_per_user(client):
     assert resp.status_code == 429
     assert limit.await_args.args[0].startswith("news_uncached:")
     source.get_news.assert_not_awaited()
+    (line,) = _guard_lines(caplog, "news.uncached_rate")
+    assert "/api/v1/news" in line and "cursor" not in line
 
 
 async def test_cached_reads_are_not_throttled(client):
@@ -574,7 +601,7 @@ async def test_unavailable_provider_error_names_only_the_provider(client):
         ("tickers=O:AAPL251219C00150000,0700.HK,%5EGSPC", ["0700.HK", "^GSPC"]),
     ],
 )
-async def test_a_symbol_no_feed_covers_is_left_out_and_the_rest_served(client, query, served):
+async def test_a_symbol_no_feed_covers_is_left_out_and_the_rest_served(client, query, served, caplog):
     source, cache = _passthrough_source()
     with (
         patch("src.server.app.news._cache", cache),
@@ -586,6 +613,8 @@ async def test_a_symbol_no_feed_covers_is_left_out_and_the_rest_served(client, q
     assert resp.status_code == 200
     assert source.get_news.await_args.kwargs["tickers"] == served
     assert cache.set.await_args.kwargs["tickers"] == served
+    # One line for the request, however many symbols it left out.
+    assert len(_guard_lines(caplog, "news.ticker_filter")) == 1
 
 
 @pytest.mark.parametrize("query", ["tickers=BTC%2FUSD", "tickers=*,a%20b", "tickers=" + "A" * 30])

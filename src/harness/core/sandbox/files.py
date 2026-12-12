@@ -11,6 +11,7 @@ import errno
 import functools
 import hashlib
 import json
+import logging
 import posixpath
 import shlex
 from collections.abc import AsyncIterator, Callable, Iterable
@@ -25,6 +26,7 @@ from src.observability import (
     safe_record,
     workspace_fs_bytes,
 )
+from src.utils.refusals import refused
 
 from harness.core.paths import (
     AGENT_HISTORY_DIRS,
@@ -63,6 +65,8 @@ if TYPE_CHECKING:
     from harness.core.sandbox.sandbox import Sandbox
 
 logger = structlog.get_logger(__name__)
+# The ``[guard:...]`` lines, through the logging handler as ``refused`` expects.
+_guard_log = logging.getLogger(__name__)
 
 # Outside sed's own exit codes (0, 1, 2, 4); EISDIR's number, for the reader.
 _IS_DIRECTORY_EXIT = errno.EISDIR
@@ -126,6 +130,11 @@ def __getattr__(name: str) -> Any:
 def _lock_scope(sandbox: "Sandbox") -> str:
     """Key that separates one sandbox's path locks from another's."""
     return str(getattr(sandbox, "sandbox_id", None) or "unbound")
+
+
+def _guard_key(sandbox: "Sandbox", path: str) -> str:
+    """What a guard's repeated lines are told apart by: the sandbox and path."""
+    return f"{getattr(sandbox, 'sandbox_id', None) or 'unbound'}:{logged_path(path)}"
 
 
 def path_write_lock(
@@ -331,7 +340,19 @@ async def adownload_file_bytes_capped(
                 retry_policy=RetryPolicy.SAFE,
                 total_timeout=sandbox.runtime.transfer_deadline_s(None),
             )
-    except FileOverCap:
+    except FileOverCap as over:
+        refused(
+            _guard_log,
+            "sandbox.file_cap",
+            "download of %s from sandbox %s refused: it passed %d bytes, %s",
+            logged_path(filepath),
+            getattr(sandbox, "sandbox_id", None),
+            over.limit,
+            "the ceiling on any download (DOWNLOAD_MAX_BYTES)"
+            if over.limit == DOWNLOAD_MAX_BYTES
+            else "the cap its caller set",
+            key=_guard_key(sandbox, filepath),
+        )
         raise
     except Exception as e:
         await _raise_normalized(sandbox, e, op="download_file_stream", path=filepath)
@@ -825,7 +846,14 @@ async def aglob_files(
 
         output, cut = search_output(await read_search(sandbox, cmd, timeout=30))
         if cut:
-            logger.warning("Glob output passed the read cap", path=logged_path(path))
+            refused(
+                _guard_log,
+                "sandbox.search_cap",
+                "glob output under %s passed the read cap (READ_OUTPUT_CAP); "
+                "only the paths before the cut came back, marked as cut",
+                logged_path(path),
+                key=f"glob:{_guard_key(sandbox, path)}",
+            )
         return GlobListing(output.split("\n") if output else [], cut)
 
     except Exception as e:
@@ -940,7 +968,14 @@ async def agrep_content(
 
         output, cut = search_output(result)
         if cut:
-            logger.warning("Grep output passed the read cap", path=logged_path(path))
+            refused(
+                _guard_log,
+                "sandbox.search_cap",
+                "grep output under %s passed the read cap (READ_OUTPUT_CAP); "
+                "only the entries before the cut came back, marked as cut",
+                logged_path(path),
+                key=f"grep:{_guard_key(sandbox, path)}",
+            )
         if not output:
             # Cut inside its first entry (one line past the cap): none came.
             return GrepFound(cut_after=0 if cut else None)

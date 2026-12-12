@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -22,6 +23,9 @@ from src.server.services.ssh_computers import is_public_key, probe
 from src.server.services.ssh_key_install import may_take_older
 from src.server.services.ssh_pairing.state import ReportedMachine
 from src.server.services.ssh_tunnels import gateway_public_address, tunnels_enabled
+from src.utils import refusals
+
+logger = logging.getLogger(__name__)
 
 # A report is the machine's word about itself, so each list is capped: a dial
 # per address and port it names, and every one at once.
@@ -56,8 +60,29 @@ def _dialable(ip: _IP, settings: SSHConfig) -> bool:
     # The connect's own rule, so a reported address the connect would refuse
     # (a metadata service, link-local in any form) is never a candidate.
     if ssh_provider.is_never_dialed(str(ip)):
+        if not (ip.is_unspecified or ip.is_multicast or ip.is_link_local):
+            refusals.refused(
+                logger,
+                "ssh.address",
+                "SSH pairing will not dial reported address %s: it is a cloud "
+                "metadata address or carries a link-local one, never dialed",
+                ip,
+                key=ip,
+            )
         return False
-    return settings.allow_private_addresses or ssh_provider.is_public_address(str(ip))
+    if settings.allow_private_addresses or ssh_provider.is_public_address(str(ip)):
+        return True
+    if ip.is_global and not ip.is_multicast:
+        refusals.refused(
+            logger,
+            "ssh.address",
+            "SSH pairing will not dial reported address %s: it is in a range this "
+            "server holds non-public (site-local, SRv6 and the like); "
+            "sandbox.ssh.allow_private_addresses allows it",
+            ip,
+            key=ip,
+        )
+    return False
 
 
 def source_addresses(client_host: Optional[str], headers: Any) -> List[str]:

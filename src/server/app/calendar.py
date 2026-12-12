@@ -18,6 +18,7 @@ from src.server.models.calendar import (
 from src.server.services.cache.earnings_cache_service import EarningsCacheService
 from src.server.dependencies.principal import DataReadUserId
 from src.server.utils.api import upstream_failure
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,11 @@ _MAX_RANGE_DAYS = 92
 
 
 def _default_dates(
-    from_date: Optional[str], to_date: Optional[str]
+    from_date: Optional[str],
+    to_date: Optional[str],
+    *,
+    route: str = "/api/v1/calendar",
+    user_id: Optional[str] = None,
 ) -> tuple[str, str]:
     """Fill in missing dates with today and the week after the start; a date given
     must be an ISO day, and the range must not end before it starts or span
@@ -45,6 +50,11 @@ def _default_dates(
     if first > last:
         raise HTTPException(status_code=422, detail="from is after to")
     if (last - first).days + 1 > _MAX_RANGE_DAYS:
+        refused(
+            logger, "calendar.range_cap",
+            "%s refused a %d-day range for user %s: the cap is %d days",
+            route, (last - first).days + 1, user_id, _MAX_RANGE_DAYS, key=user_id,
+        )
         raise HTTPException(
             status_code=422, detail=f"The range spans at most {_MAX_RANGE_DAYS} days"
         )
@@ -62,7 +72,9 @@ async def get_economic_calendar(
     ),
 ) -> EconomicCalendarResponse:
     """Get upcoming and past economic data releases (GDP, CPI, etc.)."""
-    from_date, to_date = _default_dates(from_date, to_date)
+    from_date, to_date = _default_dates(
+        from_date, to_date, route="/api/v1/calendar/economic", user_id=user_id
+    )
 
     try:
         fmp_client = FMPClient()
@@ -98,7 +110,9 @@ async def get_earnings_calendar(
     ),
 ) -> EarningsCalendarResponse:
     """Get upcoming and past earnings announcements with EPS and revenue data."""
-    from_date, to_date = _default_dates(from_date, to_date)
+    from_date, to_date = _default_dates(
+        from_date, to_date, route="/api/v1/calendar/earnings", user_id=user_id
+    )
 
     # Check cache
     cached = await _earnings_cache.get(from_date, to_date)

@@ -34,6 +34,7 @@ from src.server.services.mcp_oauth.tokens import (
     token_request_auth,
 )
 from src.utils.hosts import canonical_host
+from src.utils.refusals import refused
 
 if TYPE_CHECKING:
     from src.server.services.mcp_oauth.connect import ConnectState
@@ -75,11 +76,13 @@ async def revoke_at_server(bundle: RefreshBundle, *, keep: Iterable[str | None] 
         # endpoint at another origin is one the metadata chose and nothing has
         # vouched for, so the tokens are left to expire there instead. Hosts
         # only: a URL can carry a credential in its query.
-        logger.warning(
+        refused(
+            logger, "mcp_oauth.revocation_origin",
             "[mcp_oauth] not revoking at %s: the revocation endpoint is not at "
             "the token endpoint's origin (%s)",
             host,
             _host_of(str(token_endpoint)) if token_endpoint else None,
+            key=host,
         )
         return
     client = registered_client(bundle.client_info, bundle.client_secret)

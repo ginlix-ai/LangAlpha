@@ -38,6 +38,18 @@ _STATUS_MSG = '{"type":"status","status":"connected"}'
 _USER = AuthInfo(user_id="u1")
 
 
+@pytest.fixture(autouse=True)
+def _fresh_refusals(monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+def _guard_lines(caplog, guard: str) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith(f"[guard:{guard}]")
+    ]
+
+
 # ---------------------------------------------------------------------------
 # role 2 — cache serializer (Redis buffer shape)
 # ---------------------------------------------------------------------------
@@ -480,10 +492,15 @@ class TestCapSubscribe:
         out = mod._cap_subscribe(set(), ["AAPL", 42, "", "X" * 25, None])
         assert out == ["AAPL"]
 
-    def test_per_connection_budget_enforced(self, monkeypatch):
+    def test_per_connection_budget_enforced(self, monkeypatch, caplog):
         monkeypatch.setattr(mod, "_MAX_WS_SYMBOLS", 3)
-        out = mod._cap_subscribe({"A", "B"}, ["C", "D"])
+        out = mod._cap_subscribe({"A", "B"}, ["C", "D", "*"], user_id="u1")
         assert out == ["C"]
+        (line,) = _guard_lines(caplog, "market_data_ws.subscribe_cap")
+        assert "u1" in line and "1 not a symbol" in line and "1 past the cap of 3" in line
+        # A user sending more such frames is not logged frame by frame.
+        mod._cap_subscribe({"A", "B"}, ["C", "D"], user_id="u1")
+        assert len(_guard_lines(caplog, "market_data_ws.subscribe_cap")) == 1
 
     def test_already_subscribed_symbols_cost_no_budget(self, monkeypatch):
         monkeypatch.setattr(mod, "_MAX_WS_SYMBOLS", 2)
@@ -590,7 +607,7 @@ class TestConnectionCap:
         monkeypatch.setattr(mod.MarketDataFeed, "get_instance", get_instance)
         return get_instance
 
-    def test_a_connection_over_the_cap_is_refused_before_the_feed(self, monkeypatch):
+    def test_a_connection_over_the_cap_is_refused_before_the_feed(self, monkeypatch, caplog):
         redis = _Redis()
         get_instance = self._setup(monkeypatch, redis, cap=1)
         client = _ws_app()
@@ -603,6 +620,8 @@ class TestConnectionCap:
             assert exc.value.code == status.WS_1013_TRY_AGAIN_LATER
             assert get_instance.call_count == 1
             assert len(redis.zsets[mod.connections_key("u1")]) == 1
+        (line,) = _guard_lines(caplog, "market_data_ws.connection_cap")
+        assert "user=u1" in line
 
     def test_a_closed_connection_frees_its_slot(self, monkeypatch):
         redis = _Redis()
@@ -661,7 +680,7 @@ class TestSessionWatch:
         # Not 1008: the client reconnects with a fresh token.
         assert exc.value.code == mod._CLOSE_SESSION_EXPIRED
 
-    def test_a_suspended_account_is_disconnected(self, monkeypatch):
+    def test_a_suspended_account_is_disconnected(self, monkeypatch, caplog):
         from src.server.services.account import AccountSuspended
 
         suspended = AccountSuspended(status_code=403, detail={"message": "suspended"})
@@ -675,8 +694,10 @@ class TestSessionWatch:
                 ws.receive_json()
         assert exc.value.code == status.WS_1008_POLICY_VIOLATION
         assert admit.await_count == 2
+        (line,) = _guard_lines(caplog, "market_data_ws.account_suspended")
+        assert "u1" in line
 
-    def test_a_failed_account_read_keeps_the_connection(self, monkeypatch):
+    def test_a_failed_account_read_keeps_the_connection(self, monkeypatch, caplog):
         admit = AsyncMock(side_effect=RuntimeError("auth service down"))
         self._setup(monkeypatch, admit)
         client = _ws_app()
@@ -687,6 +708,9 @@ class TestSessionWatch:
             ws.send_json({"action": "ping"})
             assert ws.receive_json() == {"type": "pong"}
         assert admit.await_count >= 2
+        # Once a minute, however many ticks failed.
+        (line,) = _guard_lines(caplog, "market_data_ws.account_check_failed")
+        assert "RuntimeError" in line and "auth service down" not in line
 
     def test_the_local_identity_is_never_rechecked(self, monkeypatch):
         admit = AsyncMock()
@@ -772,7 +796,7 @@ class TestControlFrameAgainstTheSession:
         assert socket.closed == (mod._CLOSE_SESSION_EXPIRED, "Session expired")
 
     @pytest.mark.asyncio
-    async def test_a_close_that_never_returns_does_not_hold_the_connection_open(self, monkeypatch):
+    async def test_a_close_that_never_returns_does_not_hold_the_connection_open(self, monkeypatch, caplog):
         monkeypatch.setattr(mod, "_CLEANUP_TIMEOUT_S", 0.2)
         handle = _FakeHandle()
 
@@ -783,3 +807,16 @@ class TestControlFrameAgainstTheSession:
         socket = _FakeSocket('{"action": "ping"}')
         await self._run(monkeypatch, socket, handle)
         assert socket.closed == (mod._CLOSE_SESSION_EXPIRED, "Session expired")
+        assert _guard_lines(caplog, "market_data_ws.cleanup_timeout")
+
+    @pytest.mark.asyncio
+    async def test_a_watcher_that_fails_ends_the_connection_loudly(self, monkeypatch, caplog):
+        async def broken(user_id, slot, expires_at):
+            raise RuntimeError("renew blew up")
+
+        monkeypatch.setattr(mod, "_watch_connection", broken)
+        socket = _FakeSocket('{"action": "ping"}')
+        await self._run(monkeypatch, socket)
+        assert socket.closed == (1000, "")
+        (line,) = _guard_lines(caplog, "market_data_ws.watch_failed")
+        assert "u1" in line and "RuntimeError" in line

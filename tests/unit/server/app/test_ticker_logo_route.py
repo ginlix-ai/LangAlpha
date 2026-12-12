@@ -103,7 +103,8 @@ async def test_a_relayed_logo_cannot_run_as_a_document_on_the_api_origin(client)
 
 
 @pytest.mark.parametrize("content_type", ["image/svg+xml", "text/html", "application/json", ""])
-async def test_only_raster_images_are_relayed(client, content_type):
+async def test_only_raster_images_are_relayed(client, content_type, caplog, monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     headers = {"content-type": content_type} if content_type else {}
     fetch, patches = _relay(httpx.Response(200, content=b"<svg onload=alert(1)/>", headers=headers))
     with patches[0], patches[1]:
@@ -111,3 +112,6 @@ async def test_only_raster_images_are_relayed(client, content_type):
     assert resp.status_code == 502
     assert b"svg" not in resp.content
     assert resp.headers["cache-control"] == "no-store"
+    assert any(
+        r.getMessage().startswith("[guard:logos.content_type]") for r in caplog.records
+    )

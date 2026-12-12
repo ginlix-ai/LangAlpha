@@ -8,6 +8,12 @@ import errno
 import os
 import stat
 
+import structlog
+
+from src.utils.refusals import refused
+
+logger = structlog.get_logger(__name__)
+
 
 def make_work_folder(parent: str, name: str) -> str:
     """Make the folder *name* under *parent* for one container to share, with
@@ -55,6 +61,7 @@ def _host_open(host_work_dir: str, working_dir: str, sandbox_path: str, flags: i
     root = os.path.realpath(host_work_dir)
     resolved = os.path.realpath(_host_resolve(host_work_dir, working_dir, sandbox_path))
     if os.path.commonpath([root, resolved]) != root:
+        _refuse(host_work_dir, sandbox_path, "it leads outside the sandbox's folder")
         raise PermissionError(f"{sandbox_path} leads outside the sandbox's folder")
     parts = [p for p in os.path.relpath(resolved, root).split(os.sep) if p != "."]
     if not parts:
@@ -82,9 +89,22 @@ def _host_open(host_work_dir: str, working_dir: str, sandbox_path: str, flags: i
         os.close(folder)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
+        _refuse(host_work_dir, sandbox_path, "it is not a regular file")
         raise PermissionError(f"{sandbox_path} is not a regular file")
     os.set_blocking(fd, True)
     return fd
+
+
+def _refuse(host_work_dir: str, sandbox_path: str, why: str) -> None:
+    refused(
+        logger,
+        "sandbox.host_file",
+        "Docker dev-mode file access to %s refused: %s (host folder %s)",
+        sandbox_path,
+        why,
+        host_work_dir,
+        key=f"{host_work_dir}:{sandbox_path}",
+    )
 
 
 def _host_write(
@@ -108,6 +128,14 @@ def _open_unfollowed(sandbox_path: str, name: str, flags: int, folder: int) -> i
             e.errno == errno.ENOTDIR
             and stat.S_ISLNK(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode)
         ):
+            refused(
+                logger,
+                "sandbox.host_file",
+                "Docker dev-mode file access to %s refused: it changed into a link "
+                "while it was opened",
+                sandbox_path,
+                key=sandbox_path,
+            )
             raise PermissionError(
                 f"{sandbox_path} changed into a link while it was opened"
             ) from e

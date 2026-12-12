@@ -19,6 +19,7 @@ from src.utils.postgres_conninfo import (
     postgres_target,
     tls_fell_back_to_plaintext,
 )
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -52,9 +53,12 @@ def warn_if_plaintext(conn, session: str = "Postgres") -> None:
     if session in _warned_plaintext or not tls_fell_back_to_plaintext(conn):
         return
     _warned_plaintext.add(session)
-    logger.warning(
-        f"{session} session is unencrypted — the server did not offer TLS "
-        "(DB_SSLMODE=prefer). Set DB_SSLMODE=verify-full to fail closed instead."
+    refused(
+        logger,
+        "tls.postgres",
+        "%s session is unencrypted — the server did not offer TLS "
+        "(DB_SSLMODE=prefer). Set DB_SSLMODE=verify-full to fail closed instead.",
+        session,
     )
 
 

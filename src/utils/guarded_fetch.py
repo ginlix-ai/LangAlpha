@@ -20,6 +20,7 @@ policy and dials the address it checked.
 
 import asyncio
 import ipaddress
+import logging
 import socket
 import zlib
 from collections.abc import AsyncIterator, Callable
@@ -31,6 +32,9 @@ from httpx._decoders import SUPPORTED_DECODERS
 
 from src.utils.egress_guard import is_public_address
 from src.utils.host_pools import HostPoolTransport
+from src.utils.refusals import refused
+
+logger = logging.getLogger(__name__)
 
 
 class BlockedAddressError(httpx.RequestError):
@@ -80,6 +84,9 @@ class GuardedAsyncTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         host = request.url.host
         if not host or host == "localhost":
+            refused(
+                logger, "egress.destination", "refused a fetch from %r: not a public host", host, key=host
+            )
             raise BlockedAddressError(f"Blocked host: {host!r}", request=request)
         try:
             addresses = await asyncio.to_thread(_resolve, host)
@@ -87,6 +94,14 @@ class GuardedAsyncTransport(httpx.AsyncBaseTransport):
             raise UnresolvableHost(f"DNS resolution failed for {host!r}", request=request) from exc
         for ip in addresses:
             if _ip_is_blocked(ip):
+                refused(
+                    logger,
+                    "egress.destination",
+                    "refused a fetch or redirect to %r: it resolves to the non-public address %s",
+                    host,
+                    ip,
+                    key=host,
+                )
                 raise BlockedAddressError(
                     f"Blocked private/reserved address {ip} for host {host!r}",
                     request=request,
@@ -227,6 +242,14 @@ async def plain_chunks(
             data = inflate.unused_data if inflate.eof else inflate.unconsumed_tail
 
 
+def _response_host(response: httpx.Response) -> str:
+    """The host ``response`` came from, for a log line, or ``?``."""
+    try:
+        return response.request.url.host or "?"
+    except RuntimeError:
+        return "?"
+
+
 async def read_uncompressed(response: httpx.Response, cap: Callable[[bytes], int]) -> bytes:
     """``response``'s body as sent, stopped as soon as it passes ``cap`` of
     what has arrived. Every coding httpx would decode is refused first, so
@@ -236,14 +259,31 @@ async def read_uncompressed(response: httpx.Response, cap: Callable[[bytes], int
         UnexpectedEncoding: When the answer is compressed.
         OverCap: When the body passes the cap.
     """
+    host = _response_host(response)
     coding = compressed_coding(response)
     if coding is not None:
+        refused(
+            logger,
+            "fetch.compressed",
+            "refused the answer from %r: it came compressed (%.40r) though asked uncompressed",
+            host,
+            coding,
+            key=host,
+        )
         raise UnexpectedEncoding(coding)
     body = bytearray()
     async for chunk in response.aiter_bytes():
         body.extend(chunk)
         limit = cap(body)
         if len(body) > limit:
+            refused(
+                logger,
+                "fetch.over_cap",
+                "stopped reading the answer from %r: it passed the %d-byte cap",
+                host,
+                limit,
+                key=host,
+            )
             raise OverCap(limit)
     return bytes(body)
 

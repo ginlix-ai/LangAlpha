@@ -125,8 +125,10 @@ async def test_a_failed_server_the_config_no_longer_names_counts_as_required(mon
 
 
 @pytest.mark.parametrize("raises", [False, True])
-async def test_checkpointer_error_text_stays_in_the_log(monkeypatch, raises):
+async def test_checkpointer_error_text_stays_in_the_log(monkeypatch, raises, caplog):
     from src.server.utils import checkpointer
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
 
     _install(monkeypatch, None)
     detail = "connection failed: host db.internal port 5432"
@@ -142,3 +144,7 @@ async def test_checkpointer_error_text_stays_in_the_log(monkeypatch, raises):
 
     assert body["status"] == "degraded"
     assert "db.internal" not in json.dumps(body)
+    assert any(
+        r.getMessage().startswith("[guard:health.error_withheld]") and "db.internal" in r.getMessage()
+        for r in caplog.records
+    )

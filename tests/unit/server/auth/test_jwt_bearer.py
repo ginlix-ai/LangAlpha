@@ -22,6 +22,15 @@ from tests.unit.server.auth.tokens import (
 
 
 @pytest.fixture(autouse=True)
+def _fresh_refusals(monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+def _guard_lines(caplog, guard: str) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith(f"[guard:{guard}]")]
+
+
+@pytest.fixture(autouse=True)
 def session_keys():
     keys = StaticKeys(public_jwk(SESSION_KEY, SESSION_KID))
     with patch.object(jwt_bearer, "_signing_keys", keys):
@@ -81,16 +90,27 @@ async def _refused(token: str) -> HTTPException:
 
 
 @pytest.mark.asyncio
-async def test_an_outside_apps_token_is_not_a_session():
+async def test_an_outside_apps_token_is_not_a_session(caplog):
     """The project's OAuth server signs an app's token with the session keys
     and audience; its client_id keeps it off every session route."""
     await _refused(session_token(client_id="third-party-app"))
+    (line,) = _guard_lines(caplog, "auth.outside_app_token")
+    assert "'third-party-app'" in line and USER_ID in line
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("missing", ["exp", "sub"])
-async def test_a_token_without_an_expiry_or_subject_is_refused(missing):
+async def test_a_token_without_an_expiry_or_subject_is_refused(missing, caplog):
     await _refused(session_token(**{missing: None}))
+    (line,) = _guard_lines(caplog, "auth.token_claims")
+    assert repr(missing) in line
+
+
+@pytest.mark.asyncio
+async def test_an_expired_or_foreign_token_logs_no_guard_line(caplog):
+    await _refused(session_token(exp=1_000_000_000))
+    await _refused(session_token(aud="https://api.example.test"))
+    assert not [r for r in caplog.records if r.getMessage().startswith("[guard:")]
 
 
 @pytest.mark.asyncio
@@ -100,7 +120,7 @@ async def test_a_token_for_another_audience_is_refused():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("alg", ["HS256", "none"])
-async def test_a_header_naming_another_algorithm_is_refused_before_any_key_lookup(alg):
+async def test_a_header_naming_another_algorithm_is_refused_before_any_key_lookup(alg, caplog):
     """Neither a shared-secret token nor an unsigned one is checked against
     the keys, so neither can spend a key refetch."""
     header = base64.urlsafe_b64encode(
@@ -111,6 +131,8 @@ async def test_a_header_naming_another_algorithm_is_refused_before_any_key_looku
     with patch.object(jwt_bearer, "_signing_keys", keys):
         await _refused(f"{header.decode()}.{body.decode()}.c2ln")
     keys.get.assert_not_awaited()
+    (line,) = _guard_lines(caplog, "auth.token_algorithm")
+    assert repr(alg) in line
 
 
 @pytest.mark.asyncio

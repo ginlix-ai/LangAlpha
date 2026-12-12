@@ -97,7 +97,8 @@ class TestCentralDirectoryCount:
         monkeypatch.setattr(zipfile, "_EndRecData", end_record)
         assert archive._zip_lists_over(raw, archive.MAX_MEMBERS)
 
-    def test_the_count_matches_the_cap_exactly(self, monkeypatch):
+    def test_the_count_matches_the_cap_exactly(self, monkeypatch, caplog):
+        monkeypatch.setattr("src.utils.refusals._seen", {})
         monkeypatch.setattr(archive, "MAX_MEMBERS", 5)
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
@@ -109,9 +110,17 @@ class TestCentralDirectoryCount:
 
         with zipfile.ZipFile(buf, "a") as zf:
             zf.writestr("f5.txt", b"x")
-        with pytest.raises(PluginFatal) as exc:
+        with caplog.at_level("WARNING", logger=archive.logger.name), pytest.raises(PluginFatal) as exc:
             archive.extract_plugin_archive(buf.getvalue())
         assert "too_many_members" in _codes(exc)
+        assert _guard_lines(caplog, "plugins.archive_limit")
+
+
+def _guard_lines(caplog, guard: str) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith(f"[guard:{guard}]")
+    ]
 
 
 def _lying_member(
@@ -145,27 +154,30 @@ class TestUnboundedCodecs:
         ids=["bzip2-file", "lzma-file", "bzip2-link"],
     )
     def test_a_codec_zipfile_inflates_unbounded_is_refused_unread(
-        self, compress_type, symlink
+        self, compress_type, symlink, monkeypatch, caplog
     ):
         """zipfile gives bzip2 and LZMA no output limit, so the bounded read
         that holds a deflate member to its budget still inflated all of
         these, a file's or a link target's, before anything was refused."""
         payload = 16 * 1024 * 1024
         raw = _lying_member(compress_type, symlink=symlink, payload=payload)
+        monkeypatch.setattr("src.utils.refusals._seen", {})
         tracemalloc.start()
         try:
-            with pytest.raises(PluginFatal) as exc:
+            with caplog.at_level("WARNING", logger=archive.logger.name), pytest.raises(PluginFatal) as exc:
                 archive.extract_plugin_archive(raw)
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
         assert "unsupported_compression" in _codes(exc)
+        [line] = _guard_lines(caplog, "plugins.archive_limit")
+        assert "payload.bin" in line
         assert peak < payload // 2
 
 
 class TestTarSkippedData:
     def test_skipping_a_member_cannot_inflate_past_the_budget(
-        self, monkeypatch
+        self, monkeypatch, caplog
     ):
         """A skipped member's data is seeked over, to an offset its header
         declares, and a compressed stream inflates everything on the way."""
@@ -191,10 +203,12 @@ class TestTarSkippedData:
             "_DECOMPRESSORS",
             ((b"\x1f\x8b", lambda f: Spy(fileobj=f)),),
         )
-        with pytest.raises(PluginFatal) as exc:
+        monkeypatch.setattr("src.utils.refusals._seen", {})
+        with caplog.at_level("WARNING", logger=archive.logger.name), pytest.raises(PluginFatal) as exc:
             archive.extract_plugin_archive(buf.getvalue())
         assert "too_large" in _codes(exc)
         assert furthest <= limit
+        assert _guard_lines(caplog, "plugins.archive_limit")
 
 
 def _patched_record(*, flags: int = 0, version: int = 20) -> bytes:

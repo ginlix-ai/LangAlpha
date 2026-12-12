@@ -60,6 +60,7 @@ import httpx
 from src.config.settings import RENDER_BROWSER_SANDBOX_ENV, render_browser_sandbox_mode
 from src.utils.egress_guard import EgressBlockedError, resolve_public_ips
 from src.utils.guarded_fetch import GuardedAsyncTransport
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -449,17 +450,39 @@ def _one_window(context) -> None:
     first: list[Any] = []
     # Held until done: the loop keeps only a weak reference to a task.
     closing: set[asyncio.Task] = set()
+    popups = [0]
 
     def close(page) -> None:
         if not first:
             first.append(page)
+            page.on("download", _download_refused)
             return
+        popups[0] += 1
+        if popups[0] == 1:
+            refused(
+                logger,
+                "render.popup_closed",
+                "a rendered page opened another window, which was closed: "
+                "a render keeps one window",
+                key="popup",
+            )
         task = asyncio.ensure_future(page.close())
         closing.add(task)
         task.add_done_callback(closing.discard)
         settle_later(task)
 
     context.on("page", close)
+
+
+def _download_refused(_download) -> None:
+    """Playwright still announces a download its context declines."""
+    refused(
+        logger,
+        "render.download_refused",
+        "a rendered page started a download, which was declined: "
+        "render contexts take no downloads",
+        key="download",
+    )
 
 
 @asynccontextmanager
@@ -602,6 +625,8 @@ _sandbox_failure_logged = False
 #: Process-local: set when an unconfigured launch found the sandbox cannot
 #: start here, so later launches go straight to an unsandboxed browser.
 _sandbox_fallback = False
+#: Process-local: the withheld environment is listed once.
+_env_withheld_logged = False
 
 
 def _is_sandbox_failure(text: str) -> bool:
@@ -617,10 +642,19 @@ def _log_sandbox_failure(text: str) -> None:
     telling = [line.strip() for line in text.splitlines() if _is_sandbox_failure(line)]
     excerpt = (" | ".join(telling) or text.strip())[:_EXCERPT_CHARS]
     if _sandbox_failure_logged:
-        logger.debug("render browser sandbox still cannot start: %s", excerpt)
+        refused(
+            logger,
+            "render.sandbox_required",
+            "render refused: Chromium's sandbox still cannot start on this host "
+            "(%s=1); the first ERROR line of this guard says how to fix it",
+            SANDBOX_SETTING,
+            key="launch",
+        )
         return
     _sandbox_failure_logged = True
-    logger.error(
+    refused(
+        logger,
+        "render.sandbox_required",
         "render browser unavailable: Chromium's sandbox cannot start on this host, "
         "so widget checks and PDF export fail until one of these is done. "
         "(1) Let the browser create unprivileged user namespaces: where AppArmor "
@@ -633,15 +667,29 @@ def _log_sandbox_failure(text: str) -> None:
         "Chromium said: %s",
         SANDBOX_SETTING,
         excerpt,
+        level=logging.ERROR,
     )
 
 
 def _browser_env() -> dict[str, str]:
+    global _env_withheld_logged
     env = {
         name: value
         for name, value in os.environ.items()
         if name in _BROWSER_ENV_NAMES or name.startswith("LC_")
     }
+    withheld = sorted(name for name in os.environ if name not in env)
+    if withheld and not _env_withheld_logged:
+        _env_withheld_logged = True
+        refused(
+            logger,
+            "render.env_withheld",
+            "render browser starts without %d of the server's environment "
+            "variables (only PATH, HOME, TMPDIR, TZ, locale, fontconfig and XDG "
+            "ones pass): %s",
+            len(withheld),
+            ", ".join(withheld)[:2000],
+        )
     env.setdefault("PATH", os.defpath)
     env.setdefault("HOME", tempfile.gettempdir())
     return env
@@ -849,7 +897,9 @@ async def _oom_first() -> str | None:
     # fail every launch through the wrapper with a bare EACCES.
     if not os.access(wrapper, os.X_OK):
         shutil.rmtree(wrapper.parent, ignore_errors=True)
-        logger.warning(
+        refused(
+            logger,
+            "render.oom_score",
             "render browser launches without its OOM score: its launcher cannot "
             "be executed from %s (a noexec mount); mount it with exec, or set "
             "TMPDIR to a directory that allows it, to keep the score",
@@ -870,7 +920,9 @@ async def _launch_options(sandboxed: bool, announce: bool = True) -> dict[str, A
         "env": _browser_env(),
     }
     if not sandboxed and announce:
-        logger.warning(
+        refused(
+            logger,
+            "render.sandbox_off",
             "render browser launching WITHOUT Chromium's sandbox (%s=0): "
             "a page that exploits the renderer runs as this server's user",
             SANDBOX_SETTING,
@@ -929,7 +981,9 @@ async def _start_chromium(playwright_error: type, async_playwright: Any, mode: s
                 and _is_sandbox_failure(text)
             ):
                 _sandbox_fallback = True
-                logger.warning(
+                refused(
+                    logger,
+                    "render.sandbox_fallback",
                     "render browser: Chromium's sandbox could not start here, so "
                     "renders run without it. This usually means the host restricts "
                     "unprivileged user namespaces (AppArmor on Ubuntu 23.10 and "

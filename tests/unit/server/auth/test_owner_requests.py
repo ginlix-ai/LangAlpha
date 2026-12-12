@@ -122,6 +122,19 @@ def test_a_request_naming_the_computers_own_host_is_never_the_owner(oss, monkeyp
     assert client.get("/user", headers={"Host": "localhost:8080", **FROM_APP}).json() == OWNER
 
 
+def test_a_refusal_at_the_computers_host_is_logged_and_others_are_not(oss, monkeypatch, caplog):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    _sandbox_host(monkeypatch, "https://sandbox.example.com")
+    monkeypatch.setenv(owner_requests.OWNER_SECRET_ENV, SECRET)
+    client = _client()
+    client.get("/user", headers={"Host": "localhost:8080"})
+    assert not [r for r in caplog.records if r.getMessage().startswith("[guard:")]
+    client.get("/jwt", headers={"Host": "sandbox.example.com", **FROM_APP})
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:")]
+    assert line.startswith("[guard:owner.sandbox_host]")
+    assert "sandbox.example.com" in line and "SERVER_SANDBOX_URL" in line and "/jwt" in line
+
+
 @pytest.mark.parametrize(
     ("sandbox_url", "host"),
     [

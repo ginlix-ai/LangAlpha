@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -23,6 +24,9 @@ from src.utils.guarded_fetch import (
     UnexpectedEncoding,
     read_uncompressed,
 )
+from src.utils.refusals import refused
+
+logger = logging.getLogger(__name__)
 
 FETCH_TIMEOUT_S = 8.0
 MAX_LIST_BYTES = 8 * 1024 * 1024
@@ -173,8 +177,27 @@ async def read_capped(resp: httpx.Response, limit: int) -> bytes | None:
     answer is refused unread, since decoding a chunk is unbounded."""
     try:
         return await read_uncompressed(resp, lambda _body: limit)
-    except (OverCap, UnexpectedEncoding):
+    except UnexpectedEncoding as e:
+        host = _host_of(resp)
+        refused(
+            logger,
+            "llm.compressed_answer",
+            "A model provider at %s answered compressed (%s) though asked for "
+            "an uncompressed body; the body was refused unread",
+            host,
+            e.encoding[:64],
+            key=host,
+        )
         return None
+    except OverCap:
+        return None
+
+
+def _host_of(resp: httpx.Response) -> str:
+    try:
+        return resp.request.url.host or "?"
+    except RuntimeError:  # a response built without its request
+        return "?"
 
 
 def error_message(body: bytes) -> str:

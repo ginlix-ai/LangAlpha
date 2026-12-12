@@ -28,13 +28,15 @@ import asyncio
 import logging
 from typing import Literal, Optional
 
-from mcp_servers._browser import fetch_fast, fetch_with_session, make_session
+from mcp_servers._browser import PageTooLarge, fetch_fast, fetch_with_session, make_session
 from mcp_servers._extract import to_markdown
 from src.utils.egress_guard import (
     EgressBlockedError,
     EgressResolutionError,
     pin_public_url,
 )
+from src.utils.guarded_fetch import fetch_host
+from src.utils.refusals import refused
 
 from .backend import CrawlOutput
 from .egress_proxy import egress_proxy
@@ -213,6 +215,15 @@ class ScraplingCrawler:
             # The browser tiers would follow the same chain into the same
             # refusal, so none is spawned.
             raise
+        except PageTooLarge:
+            host = fetch_host(url)
+            refused(
+                logger,
+                "crawler.page_over_cap",
+                "the HTTP-only fetch of a page on %r passed its size cap; left to the browser tiers",
+                host,
+                key=host,
+            )
         except ImportError:
             # curl_cffi not installed — skip Tier 1 (scrapling without [fetchers])
             logger.debug(f"Tier 1 unavailable (curl_cffi not installed), using Tier 2 for {url}")
@@ -298,7 +309,14 @@ class ScraplingCrawler:
         async with self._http_sem:
             # Checked here too, though the proxy checks every hop, so a URL
             # refused outright costs no engine and reads as a refusal.
-            await pin_public_url(url, require_https=False)
+            try:
+                await pin_public_url(url, require_https=False)
+            except EgressBlockedError as e:
+                if not isinstance(e, EgressResolutionError):
+                    refused(
+                        logger, "egress.destination", "crawler refused a URL: %s", e, key=fetch_host(url)
+                    )
+                raise
             async with egress_proxy() as proxy:
                 # curl reports a CONNECT the proxy answered with an error as a
                 # tunnel failure naming only the status, and a plain-http hop

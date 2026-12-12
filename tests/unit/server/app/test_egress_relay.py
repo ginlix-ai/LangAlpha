@@ -54,6 +54,19 @@ from tests.conftest import create_test_app
 #: A brokerage grant's policy is finance's; with no finance its host is refused.
 finance = pytest.mark.pack("finance")
 
+
+@pytest.fixture(autouse=True)
+def _fresh_refusal_log(monkeypatch):
+    # Refusal lines are written once a minute per key; every test starts clean.
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+def _guard_lines(caplog, guard: str) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith(f"[guard:{guard}]")
+    ]
+
 # ---------------------------------------------------------------------------
 # Invented fixtures data (never copied from production)
 # ---------------------------------------------------------------------------
@@ -634,14 +647,17 @@ class TestGrantAuthorization:
         assert env.vendor.sends == 1
 
     @pytest.mark.asyncio
-    async def test_a_tool_the_grant_denies_is_blocked(self, env, client):
+    async def test_a_tool_the_grant_denies_is_blocked(self, env, client, caplog):
         env.grant = _grant(tool_denylist=["place_order"])
 
-        resp = await _post(client, token=_jwt(), body=_rpc(name="place_order"))
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            resp = await _post(client, token=_jwt(), body=_rpc(name="place_order"))
 
         assert resp.status_code == 403
         assert _error(resp) == "tool_blocked"
         assert env.vendor.sends == 0
+        [line] = _guard_lines(caplog, "relay.tool_blocked")
+        assert "'place_order'" in line and CONNECTION_ID in line
 
     @pytest.mark.asyncio
     async def test_a_tool_the_grant_does_not_deny_passes(self, env, client):
@@ -732,7 +748,7 @@ class TestGrantAuthorization:
 
     @finance
     @pytest.mark.asyncio
-    async def test_a_brokerage_grant_with_no_policy_is_refused(self, env, client):
+    async def test_a_brokerage_grant_with_no_policy_is_refused(self, env, client, caplog):
         """The fail-open hole the denylist inversion opened, closed here.
 
         A shipped broker always derives a denial -- an uncurated one derives the
@@ -745,11 +761,15 @@ class TestGrantAuthorization:
             destination_url="https://mcp.moomoo.com/mcp", tool_denylist=None
         )
 
-        resp = await _post(client, token=_jwt(), body=_rpc(name="trading_order_place"))
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            resp = await _post(client, token=_jwt(), body=_rpc(name="trading_order_place"))
 
         assert resp.status_code == 403
         assert _error(resp) == "policy_missing"
         assert env.vendor.sends == 0
+        [line] = _guard_lines(caplog, "relay.policy_missing")
+        assert "moomoo" in line and "'trading_order_place'" in line
+        assert "tool_denylist" in line
 
     @pytest.mark.asyncio
     async def test_a_grant_on_a_users_own_server_still_needs_no_policy(
@@ -1665,6 +1685,7 @@ class TestVendorRedirects:
             resp = await _post(client, token=_jwt())
 
         assert _error(resp) == "vendor_redirect"
+        assert _guard_lines(caplog, "relay.vendor_redirect")
         log_text = "\n".join(r.getMessage() for r in caplog.records)
         assert "elsewhere.example" in log_text
         assert "SIGNEDSECRET" not in log_text
@@ -2559,14 +2580,17 @@ class TestPlatformCredential:
         ],
     )
     async def test_a_platform_grant_forwards_only_exact_tools_and_metered_methods(
-        self, env, client, platform, frame, status, code
+        self, env, client, platform, frame, status, code, caplog
     ):
         body = json.dumps({"jsonrpc": "2.0", **frame}).encode()
 
-        response = await _post(client, token=_jwt(), body=body)
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            response = await _post(client, token=_jwt(), body=body)
 
         assert (response.status_code, _error(response)) == (status, code)
         assert env.vendor.sends == 0
+        guard = "relay.tool_blocked" if code == "tool_blocked" else "relay.method_blocked"
+        assert _guard_lines(caplog, guard)
 
 
 class TestPaidCallDispatch:
@@ -3077,12 +3101,14 @@ class TestCompressedReplies:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("coding", ["br", "zstd", "deflate", "gzip, gzip", "zstd, zstd"])
-    async def test_a_coding_other_than_gzip_is_not_read(self, env, client, coding):
+    async def test_a_coding_other_than_gzip_is_not_read(self, env, client, coding, caplog):
         env.set_vendor(_vendor_sse(_Chunks(b"\x00" * 16), headers={"content-encoding": coding}))
 
-        resp = await _post(client, token=_jwt())
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            resp = await _post(client, token=_jwt())
 
         assert (resp.status_code, _error(resp)) == (502, "reply_unreadable")
+        assert _guard_lines(caplog, "relay.reply_coding")
 
     @pytest.mark.asyncio
     async def test_a_gzip_reply_is_passed_on_decoded(self, env, client):

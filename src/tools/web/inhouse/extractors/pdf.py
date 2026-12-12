@@ -68,9 +68,8 @@ class PdfExtractor(ContentExtractor):
 
                 return await read_uncompressed(resp, lambda _body: _MAX_PDF_SIZE)
         except OverCap:
-            logger.warning(
-                f"PDF exceeded {_MAX_PDF_SIZE} bytes during streaming: {url}"
-            )
+            # read_uncompressed logged the refusal ([guard:fetch.over_cap]).
+            logger.debug(f"PDF exceeded {_MAX_PDF_SIZE} bytes during streaming")
             return None
         except UnexpectedEncoding as e:
             raise ExtractorError(

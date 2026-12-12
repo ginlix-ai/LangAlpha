@@ -43,6 +43,8 @@ from urllib.parse import urlsplit
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from src.config.urls import CONTAINER_ALIASES, hostname_of, is_loopback_name, origin_of
+from src.server.utils.secret_redactor import redact_capability_paths
+from src.utils import refusals
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +66,7 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 _NAMEABLE_HOST = re.compile(r"[a-z0-9._:-]{1,253}")
 _NAMEABLE_ORIGIN = re.compile(r"https?://[a-z0-9._:\[\]-]{1,262}")
 _REFUSAL_CODE = {"host": "host_not_allowed", "origin": "origin_not_allowed"}
+_GUARD = {"host": "host.not_allowed", "origin": "origin.not_allowed"}
 _REMEDY = {
     "host": "add it to SERVER_ALLOWED_HOSTS, or set SERVER_BASE_URL or PUBLIC_APP_URL to it",
     "origin": "set PUBLIC_APP_URL to the URL the app is opened at",
@@ -287,33 +290,37 @@ class LoopbackOriginGuard:
         return "origin"
 
     def _log_refusal(self, scope: Scope, refused: str) -> None:
-        """Names each refused Host or Origin once per process at WARNING, so an
-        operator sees what to add without a log line per request."""
+        """Names each refused Host or Origin at WARNING, at most once a minute
+        each, so an operator sees what to add without a log line per request."""
         name = refused.encode()
         raw = next((v for k, v in scope.get("headers") or () if k == name), b"")
         value = raw.decode("latin-1")[: _LOGGED_VALUE_CHARS + 1]
         key = (refused, value)
-        if key not in self._logged:
-            if len(self._logged) < _LOGGED_VALUES_CAP:
-                self._logged.add(key)
-                logger.warning(
-                    "Refused a request with %s %s (%s %s): not one this server is "
-                    "configured for; to allow it, %s",
-                    refused.capitalize(),
-                    _loggable(value),
-                    scope["type"],
-                    _loggable(scope["path"]),
-                    _REMEDY[refused],
-                )
-                return
+        if key not in self._logged and len(self._logged) >= _LOGGED_VALUES_CAP:
             if not self._logged_full:
                 self._logged_full = True
-                logger.warning(
+                refusals.refused(
+                    logger,
+                    _GUARD[refused],
                     "Refused requests with %d distinct Host or Origin values; "
                     "further values are not logged",
                     _LOGGED_VALUES_CAP,
                 )
-        logger.debug("Refused a request with %s %s", refused, _loggable(value))
+            logger.debug("Refused a request with %s %s", refused, _loggable(value))
+            return
+        self._logged.add(key)
+        refusals.refused(
+            logger,
+            _GUARD[refused],
+            "Refused a request with %s %s (%s %s): not one this server is "
+            "configured for; to allow it, %s",
+            refused.capitalize(),
+            _loggable(value),
+            scope["type"],
+            _loggable(redact_capability_paths(scope["path"])),
+            _REMEDY[refused],
+            key=value,
+        )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):

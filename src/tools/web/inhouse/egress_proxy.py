@@ -32,6 +32,7 @@ from src.utils.egress_guard import (
     EgressResolutionError,
     resolve_public_ips,
 )
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ class EgressProxy:
         except EgressBlockedError as e:
             if self.refusal is None:
                 self.failure = e
-            logger.info("Crawler egress refused: %s", e)
+            refused(logger, "egress.destination", "crawler connection refused: %s", e, key=host)
             return b"403 Forbidden"
         except (OSError, asyncio.TimeoutError) as e:
             if isinstance(e, ConnectionRefusedError):

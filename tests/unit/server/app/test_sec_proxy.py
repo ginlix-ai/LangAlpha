@@ -15,6 +15,18 @@ from src.server.app.sec_proxy import _with_filing_scrollbars
 _FILING = "https://www.sec.gov/Archives/edgar/data/320193/000032019326000010/a.htm"
 
 
+@pytest.fixture(autouse=True)
+def _fresh_refusals(monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+def _guard_lines(caplog, guard: str) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith(f"[guard:{guard}]")
+    ]
+
+
 class _Unread(httpx.AsyncByteStream):
     def __init__(self, body: bytes) -> None:
         self._body = body
@@ -60,6 +72,16 @@ def test_the_proxy_sends_the_declared_identity(monkeypatch, requests):
     assert request.headers["User-Agent"] == "Jane Doe jane@doe-research.dev"
     # Compressed: EDGAR sends a filing at a tenth of its size or less.
     assert request.headers["Accept-Encoding"] == "gzip"
+
+
+def test_a_url_off_the_sec_hosts_is_refused_and_logged_by_host(monkeypatch, requests, caplog):
+    monkeypatch.setenv("EDGAR_IDENTITY", "Jane Doe jane@doe-research.dev")
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(sec_proxy.proxy_sec_document(url="https://internal.example/a?key=secret"))
+    assert refused.value.status_code == 400
+    assert requests == []
+    (line,) = _guard_lines(caplog, "sec_proxy.destination")
+    assert "internal.example" in line and "secret" not in line
 
 
 def test_without_an_identity_the_proxy_answers_503_and_sends_nothing(monkeypatch, requests):
@@ -118,12 +140,14 @@ def _redirecting(monkeypatch, location: str) -> list[httpx.Request]:
         "http://www.sec.gov/Archives/a.htm",  # off https
     ],
 )
-def test_a_redirect_off_the_sec_hosts_is_refused_and_never_fetched(monkeypatch, location):
+def test_a_redirect_off_the_sec_hosts_is_refused_and_never_fetched(monkeypatch, location, caplog):
     sent = _redirecting(monkeypatch, location)
     with pytest.raises(HTTPException) as refused:
         asyncio.run(sec_proxy.proxy_sec_document(url=_FILING))
     assert refused.value.status_code == 502
     assert [request.url.host for request in sent] == ["www.sec.gov"]
+    (line,) = _guard_lines(caplog, "sec_proxy.redirect")
+    assert "meta-data" not in line and "/Archives" not in line
 
 
 def test_a_redirect_between_sec_hosts_is_followed(monkeypatch):
@@ -145,12 +169,13 @@ def test_a_redirect_between_sec_hosts_is_followed(monkeypatch):
     ]
 
 
-def test_a_redirect_loop_on_sec_hosts_gives_up(monkeypatch):
+def test_a_redirect_loop_on_sec_hosts_gives_up(monkeypatch, caplog):
     sent = _redirecting(monkeypatch, _FILING)
     with pytest.raises(HTTPException) as refused:
         asyncio.run(sec_proxy.proxy_sec_document(url=_FILING))
     assert refused.value.status_code == 502
     assert len(sent) == sec_proxy._MAX_REDIRECTS + 1
+    assert _guard_lines(caplog, "sec_proxy.redirect")
 
 
 def _answering(monkeypatch, response: httpx.Response) -> None:
@@ -179,16 +204,18 @@ def test_a_filing_runs_in_an_opaque_origin_with_no_script(monkeypatch):
 
 
 @pytest.mark.parametrize("upstream", ["image/svg+xml", "application/xhtml+xml", "application/pdf", "text/xml"])
-def test_anything_but_html_or_text_is_handed_over_as_a_download(monkeypatch, upstream):
+def test_anything_but_html_or_text_is_handed_over_as_a_download(monkeypatch, upstream, caplog):
     _answering(monkeypatch, httpx.Response(200, content=b"<svg onload=alert(1)/>",
                                            headers={"content-type": upstream}))
     response = asyncio.run(sec_proxy.proxy_sec_document(url=_FILING))
     assert response.headers["content-type"] == "application/octet-stream"
     assert response.headers["content-disposition"] == "attachment"
     assert "sandbox" in response.headers["content-security-policy"]
+    (line,) = _guard_lines(caplog, "sec_proxy.download_only")
+    assert upstream in line
 
 
-def test_a_document_declaring_more_than_the_cap_is_refused_unread(monkeypatch):
+def test_a_document_declaring_more_than_the_cap_is_refused_unread(monkeypatch, caplog):
     monkeypatch.setattr(sec_proxy, "_MAX_DOCUMENT_BYTES", 1024)
     _answering(monkeypatch, httpx.Response(
         200, content=b"x" * 2048, headers={"content-type": "text/html"},
@@ -196,6 +223,8 @@ def test_a_document_declaring_more_than_the_cap_is_refused_unread(monkeypatch):
     with pytest.raises(HTTPException) as refused:
         asyncio.run(sec_proxy.proxy_sec_document(url=_FILING))
     assert refused.value.status_code == 502
+    (line,) = _guard_lines(caplog, "sec_proxy.document_size")
+    assert "www.sec.gov" in line
 
 
 def test_a_document_streaming_past_the_cap_is_cut_off(monkeypatch):
@@ -214,6 +243,17 @@ def test_a_document_streaming_past_the_cap_is_cut_off(monkeypatch):
         asyncio.run(sec_proxy.proxy_sec_document(url=_FILING))
     assert refused.value.status_code == 502
     assert len(read) < 100
+
+
+def test_an_encoding_the_proxy_does_not_read_is_refused(monkeypatch, caplog):
+    _answering(monkeypatch, httpx.Response(
+        200, content=b"\x00\x01", headers={"content-type": "text/html", "content-encoding": "br"},
+    ))
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(sec_proxy.proxy_sec_document(url=_FILING))
+    assert refused.value.status_code == 502
+    (line,) = _guard_lines(caplog, "sec_proxy.encoding")
+    assert "'br'" in line
 
 
 def test_a_compressed_filing_is_still_shown(monkeypatch):
@@ -318,7 +358,7 @@ def test_the_fifth_concurrent_fetch_waits_for_a_slot(monkeypatch):
     assert started == 5
 
 
-def test_a_fetch_that_cannot_get_a_slot_in_time_answers_503(monkeypatch):
+def test_a_fetch_that_cannot_get_a_slot_in_time_answers_503(monkeypatch, caplog):
     async def run():
         monkeypatch.setattr(sec_proxy, "_FETCH_SLOTS", asyncio.Semaphore(0))
         monkeypatch.setattr(sec_proxy, "_SLOT_WAIT_SECONDS", 0.01)
@@ -329,6 +369,8 @@ def test_a_fetch_that_cannot_get_a_slot_in_time_answers_503(monkeypatch):
         asyncio.run(run())
     assert busy.value.status_code == 503
     assert busy.value.headers["Retry-After"] == "5"
+    (line,) = _guard_lines(caplog, "sec_proxy.busy")
+    assert "/api/v1/sec-proxy/document" in line
 
 
 def test_the_slot_is_released_when_the_fetch_fails(monkeypatch):

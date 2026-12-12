@@ -12,6 +12,7 @@ import pytest
 from src.utils.guarded_fetch import (
     BlockedAddressError,
     GuardedAsyncTransport,
+    OverCap,
     UnexpectedEncoding,
     UnresolvableHost,
     _ip_is_blocked,
@@ -82,18 +83,23 @@ class TestTransportGuard:
             await transport.handle_async_request(self._request("http://127.0.0.1:8003/api/auth/validate"))
 
     @pytest.mark.asyncio
-    async def test_localhost_blocked(self):
+    async def test_localhost_blocked(self, monkeypatch, caplog):
+        monkeypatch.setattr("src.utils.refusals._seen", {})
         transport = GuardedAsyncTransport()
         with pytest.raises(BlockedAddressError, match="Blocked host"):
             await transport.handle_async_request(self._request("http://localhost/x"))
+        assert any(r.getMessage().startswith("[guard:egress.destination]") for r in caplog.records)
 
     @pytest.mark.asyncio
-    async def test_dns_rebinding_blocked(self):
+    async def test_dns_rebinding_blocked(self, monkeypatch, caplog):
         """A public hostname that resolves to a private IP is rejected."""
+        monkeypatch.setattr("src.utils.refusals._seen", {})
         transport = GuardedAsyncTransport()
         with patch("src.utils.guarded_fetch._resolve", return_value=["10.1.2.3"]):
             with pytest.raises(BlockedAddressError, match="private/reserved"):
                 await transport.handle_async_request(self._request("http://evil.example/pdf"))
+        (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:egress.destination]")]
+        assert "'evil.example'" in line and "10.1.2.3" in line and "/pdf" not in line
 
     @pytest.mark.asyncio
     async def test_public_host_delegates(self):
@@ -254,11 +260,23 @@ class TestFetchCappedAnswers:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("coding", ["gzip", "br", "zstd", "identity, deflate"])
-    async def test_a_compressed_answer_is_refused(self, monkeypatch, coding):
+    async def test_a_compressed_answer_is_refused(self, monkeypatch, caplog, coding):
+        monkeypatch.setattr("src.utils.refusals._seen", {})
         self._serving(monkeypatch, lambda request: httpx.Response(200, headers={"content-encoding": coding}, stream=httpx.ByteStream(b"x")))
 
         with pytest.raises(UnexpectedEncoding):
             await fetch_capped("https://example.com/a", lambda _body: 100)
+        assert any(r.getMessage().startswith("[guard:fetch.compressed]") for r in caplog.records)
+
+    @pytest.mark.asyncio
+    async def test_an_answer_over_the_cap_is_refused_and_logged(self, monkeypatch, caplog):
+        monkeypatch.setattr("src.utils.refusals._seen", {})
+        self._serving(monkeypatch, lambda request: httpx.Response(200, content=b"x" * 200))
+
+        with pytest.raises(OverCap):
+            await fetch_capped("https://example.com/a?sig=s3cret", lambda _body: 100)
+        (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:fetch.over_cap]")]
+        assert "'example.com'" in line and "100-byte" in line and "s3cret" not in line
 
     @pytest.mark.asyncio
     async def test_a_coding_that_does_not_compress_is_read_as_sent(self, monkeypatch):

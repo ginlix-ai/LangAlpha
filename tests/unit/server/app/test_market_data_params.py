@@ -111,6 +111,46 @@ async def test_search_query_is_bounded(client):
     search.assert_not_awaited()
 
 
+def _guard_lines(caplog, guard: str) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith(f"[guard:{guard}]")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("path", "route"),
+    [
+        ("/api/v1/market-data/intraday/stocks/" + "A" * 40,
+         "/api/v1/market-data/intraday/stocks/{symbol}"),
+        ("/api/v1/market-data/daily/indexes/" + "A" * 40,
+         "/api/v1/market-data/daily/indexes/{symbol}"),
+    ],
+)
+async def test_a_symbol_past_the_length_cap_is_logged_with_its_route(
+    client, caplog, monkeypatch, path, route
+):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    resp = await client.get(path)
+
+    assert resp.status_code == 422
+    (line,) = _guard_lines(caplog, "market_data.symbol_length")
+    assert route in line and "A" * 40 not in line
+
+
+async def test_too_many_exchange_filters_are_logged(client, caplog, monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    with patch("src.server.services.symbol_search.search_symbols", AsyncMock()):
+        resp = await client.get(
+            "/api/v1/market-data/search/stocks?query=a&"
+            + "&".join(f"exchange=E{i}" for i in range(21))
+        )
+
+    assert resp.status_code == 422
+    (line,) = _guard_lines(caplog, "market_data.search_exchange_cap")
+    assert "/api/v1/market-data/search/stocks" in line
+
+
 async def test_snapshot_symbol_list_is_bounded(client):
     resp = await client.get("/api/v1/market-data/snapshots/stocks?symbols=" + "A," * 5000)
     assert resp.status_code == 422

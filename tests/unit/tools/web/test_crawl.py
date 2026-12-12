@@ -267,6 +267,7 @@ class TestFirecrawlCrawlAdapter:
         running so the next poll fetches the rest by `skip`."""
         firecrawl, adapter = self._adapter(monkeypatch)
         monkeypatch.setenv("FIRECRAWL_BASE_URL", "https://fc.example")
+        monkeypatch.setattr("src.utils.refusals._seen", {})
         asked: list[str] = []
 
         async def fake_request_json(method, url, **kwargs):
@@ -280,6 +281,8 @@ class TestFirecrawlCrawlAdapter:
         assert [p.url for p in status.pages] == [PAGE_A]
         assert status.state is CrawlState.RUNNING and status.error is None
         assert "pagination stopped" in caplog.text and "test-key" not in caplog.text
+        assert any(r.getMessage().startswith("[guard:firecrawl.cursor]") for r in caplog.records)
+        assert "skip=1" not in caplog.text
 
     async def test_an_unusable_cursor_with_nothing_collected_keeps_the_state(self, monkeypatch):
         firecrawl, adapter = self._adapter(monkeypatch)
@@ -293,6 +296,7 @@ class TestFirecrawlCrawlAdapter:
 
     async def test_the_logged_cursor_is_capped(self, monkeypatch, caplog):
         firecrawl, adapter = self._adapter(monkeypatch)
+        monkeypatch.setattr("src.utils.refusals._seen", {})
         cursor = "https://fc.example/" + "x" * 5000
 
         async def fake_request_json(method, url, **kwargs):

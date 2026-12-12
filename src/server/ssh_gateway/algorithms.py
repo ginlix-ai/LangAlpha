@@ -7,7 +7,14 @@ import logging
 import asyncssh
 from asyncssh.kex import get_kex_algs
 
-from harness.core.sandbox.providers._ssh_algorithms import negotiated, offered
+from harness.core.sandbox.providers._ssh_algorithms import (
+    GUARDS,
+    logged_names,
+    negotiated,
+    offered,
+    unshared,
+)
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -90,3 +97,28 @@ def log_login(conn: asyncssh.SSHServerConnection, who: str) -> None:
             found.cipher,
             found.peer_version,
         )
+
+
+def log_unshared(conn: asyncssh.SSHServerConnection, peer: tuple | None) -> None:
+    """A connection that closed in its handshake, when that was for want of an
+    algorithm in common with the gateway: what the client offered, and what
+    the gateway allows. ``peer`` is the connection's peername, read while it
+    was open."""
+    found = unshared(conn)
+    if found is None:
+        return
+    kind, theirs, ours = found
+    host = str(peer[0]).partition("%")[0] if peer else "unknown"
+    refused(
+        logger,
+        GUARDS[kind].replace("ssh.", "ssh_gateway.", 1),
+        "Tunnel gateway refused a connection from %s: it shares no %s with the "
+        "gateway, which allows [%s] (src/server/ssh_gateway/algorithms.py); "
+        "the client %r offered [%s]",
+        host,
+        kind,
+        ", ".join(o.decode("ascii", "replace") for o in ours),
+        str(conn.get_extra_info("client_version") or "")[:80],
+        logged_names([t.decode("ascii", "replace") for t in theirs]),
+        key=host,
+    )

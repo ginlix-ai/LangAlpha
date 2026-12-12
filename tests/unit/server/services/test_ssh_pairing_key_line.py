@@ -375,8 +375,10 @@ _REPORT = {
     "key_line,status", [("", 202), ("older", 422)], ids=["first", "on-the-older-line"]
 )
 async def test_a_report_refused_by_dropbear_asks_once_for_the_older_line(
-    redis, monkeypatch, key_line, status
+    redis, monkeypatch, caplog, key_line, status
 ):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
     async def probe(private_key, **_):
         raise SSHConnectError(
             "key_line_refused", "refused", server_version="SSH-2.0-dropbear_2025.89"
@@ -394,9 +396,17 @@ async def test_a_report_refused_by_dropbear_asks_once_for_the_older_line(
     )
 
     assert answer[0] == status
+    fallback = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("[guard:ssh.key_install_fallback]")
+    ]
     if status == 202:
         assert answer[1].splitlines()[0] == script.KEY_CUE
+        [line] = fallback
+        assert "dropbear_2025.89" in line and "dev@box" in line
     else:
+        assert fallback == []
         view = (await state.load("abc")).view()
         assert view.error.code == "auth_failed"
         assert "refused our key" in view.error.message

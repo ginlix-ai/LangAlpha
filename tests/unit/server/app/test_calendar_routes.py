@@ -69,6 +69,20 @@ async def test_a_range_past_the_cap_or_malformed_is_refused_before_the_provider(
 
 
 @pytest.mark.parametrize("kind", ["economic", "earnings"])
+async def test_a_range_past_the_cap_is_logged_with_its_route(client, no_cache, kind, caplog, monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    with patch("src.server.app.calendar.FMPClient", return_value=_fmp(return_value=[])):
+        resp = await client.get(f"/api/v1/calendar/{kind}?from=2025-01-01&to=2025-04-03")
+
+    assert resp.status_code == 422
+    (line,) = [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith("[guard:calendar.range_cap]")
+    ]
+    assert f"/api/v1/calendar/{kind}" in line and "93-day" in line
+
+
+@pytest.mark.parametrize("kind", ["economic", "earnings"])
 async def test_a_range_at_the_cap_reaches_the_provider(client, no_cache, kind):
     fmp = _fmp(return_value=[])
     with patch("src.server.app.calendar.FMPClient", return_value=fmp):

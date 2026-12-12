@@ -772,3 +772,39 @@ def test_oss_env_keeps_every_builtin_name(monkeypatch):
 
     assert env_vars["REGION"] == "eu"
     assert env_vars["VENDOR_BEARER"] == "opaque-value"
+
+
+def test_withheld_env_is_one_guard_line_of_names(monkeypatch):
+    import logging
+
+    from structlog.testing import capture_logs
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    monkeypatch.setenv("FMP_API_KEY", "real-fmp-value")
+    sandbox = _hosted_sandbox(monkeypatch, _config(platform_secrets=()))
+    bindings = build_platform_secret_bindings(sandbox.config)
+
+    with capture_logs() as logs:
+        sandbox._build_sandbox_env_vars(bindings)
+        sandbox._build_sandbox_env_vars(bindings)
+
+    (line,) = [e for e in logs if e["event"].startswith("[guard:sandbox.env_withheld]")]
+    assert line["log_level"] == logging.getLevelName(logging.ERROR).lower()
+    assert "FMP_API_KEY" in line["event"]
+    assert "SANDBOX_ENV_ALLOWED" in line["event"]
+    assert "real-fmp-value" not in line["event"]
+
+
+def test_a_catalog_kind_without_secrets_is_a_guard_line(monkeypatch):
+    from structlog.testing import capture_logs
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    with capture_logs() as logs, pytest.raises(PlatformSecretConfigurationError):
+        require_platform_secret_capable(_config(), ("docker",), host_mode="platform")
+    (line,) = [
+        e
+        for e in logs
+        if e["event"].startswith("[guard:sandbox.platform_secret_kind]")
+    ]
+    assert "docker" in line["event"]
+    assert "sandbox.platform_secrets" in line["event"]

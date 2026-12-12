@@ -183,8 +183,9 @@ def vault_app(monkeypatch):
 @pytest.mark.parametrize(
     "path", ["/api/v1/mcp/vault/secrets/API_KEY/reveal", "/api/v1/mcp/vault/secrets"]
 )
-async def test_service_token_never_reaches_the_vault(vault_app, path):
+async def test_service_token_never_reaches_the_vault(vault_app, path, caplog, monkeypatch):
     """No service reads a user's secrets through these routes."""
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     client, reveal = vault_app
     async with client:
         resp = await client.get(
@@ -192,6 +193,9 @@ async def test_service_token_never_reaches_the_vault(vault_app, path):
         )
     assert resp.status_code == 403
     reveal.assert_not_awaited()
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:")]
+    assert line.startswith("[guard:vault.service_token]")
+    assert "user-1" in line and "API_KEY" not in line and "/api/v1/mcp/vault/secrets" in line
 
 
 @pytest.mark.asyncio

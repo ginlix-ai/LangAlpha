@@ -223,7 +223,9 @@ def _hop_client(monkeypatch, respond) -> httpx2.AsyncClient:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("layers", [1, 2])
-async def test_a_compressed_hop_answer_is_refused_before_decoding(monkeypatch, layers):
+async def test_a_compressed_hop_answer_is_refused_before_decoding(
+    monkeypatch, layers, caplog
+):
     """A decoder expands each chunk whole before the byte cap sees it, so a
     compressed answer is refused unread: no decoder ever runs on it."""
     import gzip
@@ -253,7 +255,11 @@ async def test_a_compressed_hop_answer_is_refused_before_decoding(monkeypatch, l
         ),
     )
 
-    with pytest.raises(OAuthHopBlocked, match="content-encoding"):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    with (
+        caplog.at_level("WARNING", logger="src.server.services.mcp_oauth.http"),
+        pytest.raises(OAuthHopBlocked, match="content-encoding"),
+    ):
         await pinned_request(
             client,
             "GET",
@@ -261,6 +267,11 @@ async def test_a_compressed_hop_answer_is_refused_before_decoding(monkeypatch, l
         )
 
     assert decoded == []
+    [line] = [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith("[guard:mcp_oauth.reply_coding]")
+    ]
+    assert "auth.example.test" in line and "/.well-known" not in line
 
 
 @pytest.mark.asyncio

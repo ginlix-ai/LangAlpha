@@ -33,6 +33,18 @@ from src.server.services.mcp_oauth.lifecycle import AccessToken
 #: The order gate is finance's, and with no finance a brokerage's host is refused.
 pytestmark = pytest.mark.pack("finance")
 
+
+@pytest.fixture(autouse=True)
+def _fresh_refusal_log(monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+def _guard_lines(caplog, guard: str) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith(f"[guard:{guard}]")
+    ]
+
 SECRET = "unit-test-relay-secret-0000000000"
 OTHER_SECRET = "unit-test-relay-secret-1111111111"
 
@@ -211,10 +223,13 @@ async def test_a_non_order_tool_never_reaches_the_gate():
 
 
 @pytest.mark.asyncio
-async def test_an_order_without_the_header_is_refused():
-    with pytest.raises(RelayRejection) as excinfo:
+async def test_an_order_without_the_header_is_refused(caplog):
+    with caplog.at_level("WARNING"), pytest.raises(RelayRejection) as excinfo:
         await _prepare(headers={})
     _rejection(excinfo)
+    [line] = _guard_lines(caplog, "relay.governed_call")
+    assert "brokerage moomoo" in line and repr(ORDER_TOOL) in line
+    assert "execution_required" in line
 
 
 @pytest.mark.asyncio
@@ -367,9 +382,12 @@ async def test_an_order_frame_claims_its_dispatch_before_it_is_sent():
 
 
 @pytest.mark.asyncio
-async def test_a_second_frame_for_a_dispatched_attempt_never_reaches_the_vendor():
+async def test_a_second_frame_for_a_dispatched_attempt_never_reaches_the_vendor(caplog):
     prepared, _ = await _prepare(headers={EXECUTION_HEADER: _token()})
-    rejection, claim, client = await _open(prepared, claimed=None)
+    with caplog.at_level("WARNING"):
+        rejection, claim, client = await _open(prepared, claimed=None)
+    [line] = _guard_lines(caplog, "relay.governed_call")
+    assert "moomoo" in line and repr(ORDER_TOOL) in line and "dispatch" in line
 
     assert isinstance(rejection, RelayRejection)
     assert rejection.status == 403
@@ -425,10 +443,12 @@ def _frame(method: str, params: dict | None = None, *, notification: bool = Fals
     ],
     ids=["resources/read", "prompts/get", "completion/complete", "logging/setLevel"],
 )
-async def test_a_method_not_offered_on_a_governed_connection_is_refused(body):
-    with pytest.raises(RelayRejection) as excinfo:
+async def test_a_method_not_offered_on_a_governed_connection_is_refused(body, caplog):
+    with caplog.at_level("WARNING"), pytest.raises(RelayRejection) as excinfo:
         await _prepare(body=body)
     assert (excinfo.value.status, excinfo.value.code) == (403, RelayError.METHOD_BLOCKED)
+    [line] = _guard_lines(caplog, "relay.method_blocked")
+    assert json.loads(body)["method"] in line and "connection" in line
 
 
 @pytest.mark.asyncio
@@ -449,13 +469,14 @@ async def test_the_handshake_and_the_tool_list_pass(body):
 
 
 @pytest.mark.asyncio
-async def test_a_tool_call_with_no_id_is_refused_on_a_governed_connection():
+async def test_a_tool_call_with_no_id_is_refused_on_a_governed_connection(caplog):
     body = _frame(
         "tools/call", {"name": READ_TOOL, "arguments": {}}, notification=True
     )
-    with pytest.raises(RelayRejection) as excinfo:
+    with caplog.at_level("WARNING"), pytest.raises(RelayRejection) as excinfo:
         await _prepare(body=body)
     assert (excinfo.value.status, excinfo.value.code) == (400, RelayError.BAD_REQUEST)
+    assert _guard_lines(caplog, "relay.method_blocked")
 
 
 @pytest.mark.asyncio
@@ -469,14 +490,18 @@ async def test_a_tool_call_with_no_id_is_refused_on_a_governed_connection():
     ],
     ids=["upper", "title", "separator", "nested"],
 )
-async def test_an_order_with_two_spellings_of_one_key_is_refused(arguments):
+async def test_an_order_with_two_spellings_of_one_key_is_refused(arguments, caplog):
     """The card reads one spelling and a lenient vendor may read the other, so
     the frame never reaches the order gate, whatever token it carries."""
     sha = (hash_args(arguments) or {})["sha256"]
-    with pytest.raises(RelayRejection) as excinfo:
+    with caplog.at_level("WARNING"), pytest.raises(RelayRejection) as excinfo:
         await _prepare(
             body=_body(arguments=arguments),
             headers={EXECUTION_HEADER: _token(args_sha256=sha)},
             attempt=_attempt(args_sha256=sha),
         )
     assert (excinfo.value.status, excinfo.value.code) == (400, RelayError.BAD_REQUEST)
+    [line] = _guard_lines(caplog, "relay.colliding_arguments")
+    assert "brokerage moomoo" in line and repr(ORDER_TOOL) in line
+    # Key names only, never the order's values.
+    assert "SELL" not in line and "100" not in line

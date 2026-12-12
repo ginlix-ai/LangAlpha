@@ -25,6 +25,24 @@ def test_a_client_cannot_name_an_external_thread_id():
     assert cleared.platform == "slack"
 
 
+def test_a_dropped_server_only_field_is_said_in_the_log(monkeypatch, caplog):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    request = ChatRequest.model_validate(_BODY)
+    with (
+        patch.object(messaging, "is_server_request", return_value=False),
+        caplog.at_level("WARNING"),
+    ):
+        messaging._client_body(request, object(), user_id="u-1")
+    lines = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("[guard:chat.server_only_fields]")
+    ]
+    assert len(lines) == 1
+    assert "external_thread_id" in lines[0] and "u-1" in lines[0]
+    assert "C123:t1" not in lines[0]
+
+
 def test_the_server_keeps_the_external_thread_id_it_names():
     request = ChatRequest.model_validate(_BODY)
     with patch.object(messaging, "is_server_request", return_value=True):

@@ -22,6 +22,7 @@ from src.server.database.user_lock import lock_user_profile
 from src.server.models.onboarding import ACCOUNT_SETUP_KEY
 from src.server.models.profile_vocabulary import structured_preferences
 from src.server.utils.db import UpdateQueryBuilder
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -176,11 +177,46 @@ async def claim_legacy_user(
             })
             result = await cur.fetchone()
             if not result:
+                await _note_unclaimed(cur, email, user_id)
                 return None
             user = dict(result)
             legacy_id = user.pop("legacy_id")
             logger.info(f"[user_db] claim_legacy_user {legacy_id} -> {user_id}")
             return user
+
+
+async def _note_unclaimed(cur, email: str, user_id: str) -> None:
+    """Log rows under ``email`` that ``claim_legacy_user`` left where they are,
+    when there are any: the signed-in user then starts a new account."""
+    await cur.execute(
+        """
+        SELECT
+            count(*) AS rows,
+            count(*) FILTER (
+                WHERE created_at < %(since)s::timestamptz
+                  AND auth_provider IS NULL
+                  AND last_login_at IS NULL
+            ) AS claimable
+        FROM users
+        WHERE lower(email) = lower(%(email)s) AND user_id <> %(user_id)s
+        """,
+        {"email": email, "user_id": user_id, "since": SIGNED_SIGN_IN_SINCE},
+    )
+    found = await cur.fetchone()
+    if not found or not found["rows"]:
+        return
+    if found["claimable"] > 1:
+        reason = f"{found['claimable']} rows made before signed sign-in share its address"
+    else:
+        reason = "the row under its address was made or used by a signed-in account"
+    refused(
+        logger,
+        "users.legacy_claim",
+        "Did not move an existing account row to user %s: %s; a new account is made instead",
+        user_id,
+        reason,
+        key=user_id,
+    )
 
 
 async def migrate_user_id(old_user_id: str, new_user_id: str) -> Optional[Dict[str, Any]]:

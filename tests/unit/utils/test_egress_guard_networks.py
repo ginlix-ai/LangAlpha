@@ -95,9 +95,10 @@ async def test_link_local_refused_even_when_listed(address):
     ["fd00:ec2::254", "fd20:ce::254", "100.100.100.200", "::ffff:100.100.100.200"],
     ids=["aws ipv6", "gcp ipv6", "alibaba", "alibaba mapped"],
 )
-async def test_metadata_off_link_local_refused_even_when_listed(address):
+async def test_metadata_off_link_local_refused_even_when_listed(address, monkeypatch, caplog):
     # Some clouds answer metadata outside link-local; a list wide enough to
     # hold one is valid, but never reaches it.
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     wide = (
         ipaddress.ip_network("fd00::/8"),
         ipaddress.ip_network("100.64.0.0/10"),
@@ -106,6 +107,10 @@ async def test_metadata_off_link_local_refused_even_when_listed(address):
     assert MCPConfig(private_networks=["fd00::/8", "100.64.0.0/10"]).allowed_networks
     with _resolving(address), pytest.raises(EgressBlockedError, match="metadata"):
         await pin_public_url("http://meta.example.com/", allowed_networks=wide)
+    assert any(
+        r.getMessage().startswith("[guard:egress.destination]") and "meta.example.com" in r.getMessage()
+        for r in caplog.records
+    )
     with _resolving("fd00:ec2::5"):
         pinned = await pin_public_url("http://warehouse.example.com/", allowed_networks=wide)
     assert pinned.ip == "fd00:ec2::5"
@@ -183,10 +188,15 @@ async def test_a_literal_with_a_scope_id_is_refused_whatever_the_list(scope):
 
 
 @pytest.mark.asyncio
-async def test_a_name_resolving_to_a_scoped_address_is_refused():
+async def test_a_name_resolving_to_a_scoped_address_is_refused(monkeypatch, caplog):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     wide = (ipaddress.ip_network("fd00::/8"),)
     with _resolving("fd00:ec2::254%0"), pytest.raises(EgressBlockedError, match="scope"):
         await pin_public_url("http://meta.example.com/", allowed_networks=wide)
+    assert any(
+        r.getMessage().startswith("[guard:egress.destination]") and "scope id" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 def test_never_listed_compares_by_value_whatever_the_scope():

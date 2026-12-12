@@ -25,6 +25,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from src.config.settings import HOST_MODE, LOCAL_DEV_USER_ID, SUPABASE_URL
 from src.server.auth import owner_requests
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -200,7 +201,19 @@ async def _decode_token(token: str) -> AuthInfo:
         kid = header.get("kid")
         # Refused before the key lookup, so a token in another algorithm
         # cannot spend an unknown-kid refetch.
-        if header.get("alg") not in ALGORITHMS or not kid:
+        if header.get("alg") not in ALGORITHMS:
+            alg = str(header.get("alg"))[:16]
+            refused(
+                logger,
+                "auth.token_algorithm",
+                "Refused a session token signed with %r: only %s are taken; the "
+                "auth project must sign sessions with asymmetric keys",
+                alg,
+                ", ".join(ALGORITHMS),
+                key="algorithm",
+            )
+            raise HTTPException(status_code=401, detail="Invalid token")
+        if not kid:
             raise HTTPException(status_code=401, detail="Invalid token")
         signing_key = await _signing_keys.get(kid)
         if signing_key is None:
@@ -224,6 +237,15 @@ async def _decode_token(token: str) -> AuthInfo:
         # only the routes that take an app's token (``oauth_resource``), never
         # as a session.
         if "client_id" in payload:
+            refused(
+                logger,
+                "auth.outside_app_token",
+                "Refused an outside app's token (client_id %r) as a session for "
+                "user %s: it is taken only on the routes for apps",
+                str(payload["client_id"])[:64],
+                user_id,
+                key="client_id",
+            )
             raise HTTPException(status_code=401, detail="Invalid token")
         app_metadata = payload.get("app_metadata")
         auth_provider = (
@@ -238,6 +260,15 @@ async def _decode_token(token: str) -> AuthInfo:
         )
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.MissingRequiredClaimError as exc:
+        refused(
+            logger,
+            "auth.token_claims",
+            "Refused a session token with no %r claim: every session must carry exp and sub",
+            exc.claim,
+            key=exc.claim,
+        )
+        raise HTTPException(status_code=401, detail="Invalid token")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid token")
 

@@ -26,6 +26,7 @@ from src.config.settings import get_allowed_origins
 from src.observability import init_otel_runtime, shutdown_otel_runtime
 from src.server.services.runs.executor import LocalRunExecutor
 from src.server.services import activity
+from src.utils.refusals import refused
 from src.server.services.background_registry_store import BackgroundRegistryStore
 from src.config.env import RenamedSettingError
 from src.server.services.preview_base import (
@@ -49,6 +50,27 @@ _ACCEPTABLE_INIT_COMMS = (
     "dumb-init",
     "podman-init",
 )
+
+
+def _note_ca_bundle() -> None:
+    """Say when outbound TLS verifies against a bundle the deployment named
+    instead of certifi's, which ``setup`` uses only when none is named."""
+    import certifi
+
+    own = certifi.where()
+    for name in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+        path = os.environ.get(name)
+        if path and path != own:
+            refused(
+                logger,
+                "tls.ca_bundle",
+                "Outbound HTTPS verifies against %s=%s, not certifi's bundle; a bundle "
+                "without the public CAs fails every call to a public host. Unset %s "
+                "to use certifi's",
+                name,
+                path,
+                name,
+            )
 
 
 def _log_container_hardening() -> None:
@@ -348,6 +370,7 @@ async def _lifespan(
     from src.config.urls import check_at_boot
 
     check_at_boot()
+    _note_ca_bundle()
 
     # What the open-source server's guard accepts, built with the app.
     if (loopback_guard := getattr(app.state, "loopback_guard", None)) is not None:
@@ -704,7 +727,7 @@ async def _lifespan(
         check_sandbox_urls(runtime.agent_config.sandbox)
         # What Docker sandboxes reach that only the host's firewall closes.
         if egress_warning := routed_egress_warning(runtime.agent_config.sandbox):
-            logger.warning(egress_warning)
+            refused(logger, "sandbox.docker_egress", "%s", egress_warning)
 
     setup_settings.start()
 

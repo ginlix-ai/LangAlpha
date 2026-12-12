@@ -42,6 +42,7 @@ from harness.core.sandbox.providers.ssh_errors import (
 from src.config.product import get_product
 from src.utils.egress_guard import is_public_address as _egress_public
 from src.utils.egress_guard import never_listed
+from src.utils.refusals import refused
 
 logger = structlog.get_logger(__name__)
 
@@ -252,6 +253,16 @@ async def dial_addresses(
     what = "is" if addresses == [name] else "points to"
     if allow_private:
         if any(is_never_dialed(a) for a in addresses):
+            refused(
+                logger,
+                "ssh.address",
+                "SSH connection to %s refused: it resolves to %s, which holds a "
+                "link-local or cloud metadata address, never dialed even with "
+                "sandbox.ssh.allow_private_addresses on",
+                host,
+                ", ".join(addresses[:6]),
+                key=host,
+            )
             raise SSHConnectError(
                 "private_address",
                 f"{host} {what} a link-local or cloud metadata address, which "
@@ -259,6 +270,16 @@ async def dial_addresses(
             )
         return addresses
     if not all(is_public_address(a) for a in addresses):
+        refused(
+            logger,
+            "ssh.address",
+            "SSH connection to %s refused: it resolves to %s, not every one a "
+            "public address; sandbox.ssh.allow_private_addresses allows private "
+            "ones",
+            host,
+            ", ".join(addresses[:6]),
+            key=host,
+        )
         raise SSHConnectError(
             "private_address",
             f"{host} {what} a private or local address. This server connects "
@@ -387,7 +408,9 @@ class _Gateway:
                 access.port,
                 username=GATEWAY_DIALER,
                 known_hosts=([host_key], [], []),
-                server_host_key_algs=_pinned_host_key_algs([host_key]),
+                server_host_key_algs=_pinned_host_key_algs(
+                    [host_key], where=f"the tunnel gateway {access.host}:{access.port}"
+                ),
                 client_keys=[asyncssh.import_private_key(access.dialer_key)],
                 **_NO_LOCAL_TRUST,
                 **CLIENT_ALGORITHMS,
@@ -519,7 +542,9 @@ async def _through_gateway(
 # -- Connecting -----------------------------------------------------------------
 
 
-def _pinned_host_key_algs(keys: list[asyncssh.SSHKey]) -> list[str]:
+def _pinned_host_key_algs(
+    keys: list[asyncssh.SSHKey], *, where: str = ""
+) -> list[str]:
     """The pinned keys' algorithms in first contact's order of preference.
 
     asyncssh would take them in the order the keys are listed, so a machine
@@ -534,6 +559,17 @@ def _pinned_host_key_algs(keys: list[asyncssh.SSHKey]) -> list[str]:
     offered = {alg.decode() for key in keys for alg in key.sig_algorithms}
     preferred = [alg for alg in HOST_KEY_ALGS if alg in offered]
     if not preferred:
+        refused(
+            logger,
+            "ssh.host_key_algorithm",
+            "SSH connection to %s refused: its pinned host key (%s) signs with "
+            "none of the host key algorithms this server allows [%s] "
+            "(harness/core/sandbox/providers/_ssh_algorithms.py)",
+            where or "a machine",
+            ", ".join(sorted({key.get_algorithm() for key in keys})),
+            ", ".join(HOST_KEY_ALGS),
+            key=where or None,
+        )
         raise SSHConnectError(
             "unsupported",
             "The machine's pinned host key is of a kind too weak to trust "
@@ -601,7 +637,9 @@ async def connect(target: SSHTarget, private_key: str) -> asyncssh.SSHClientConn
         "client_keys": [client_key],
         "connect_timeout": target.connect_timeout,
         "server_host_key_algs": (
-            _pinned_host_key_algs(known_hosts[0])
+            _pinned_host_key_algs(
+                known_hosts[0], where=f"{target.host} port {target.port}"
+            )
             if known_hosts
             else list(HOST_KEY_ALGS)
         ),

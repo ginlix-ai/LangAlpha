@@ -79,6 +79,7 @@ from src.utils.egress_guard import (
 )
 from src.utils.guarded_fetch import compressed_coding, gzip_only
 from src.utils.host_pools import HostPoolTransport
+from src.utils.refusals import refused
 
 if TYPE_CHECKING:
     from src.server.services.connector_families import GovernedFrame
@@ -392,7 +393,7 @@ async def prepare_relay(
     # family whose rules are read below is the one about to be dialled.
     member = connector_families.member_for_url(grant["destination_url"])
     if member is not None:
-        _check_frame(canonical, _GOVERNED_METHODS, "connection")
+        _check_frame(canonical, _GOVERNED_METHODS, "connection", grant=grant)
     if canonical.method == "tools/call":
         denylist = grant.get("tool_denylist")
         # NULL means the denial was never computed, and for a family's member
@@ -405,6 +406,12 @@ async def prepare_relay(
         # while the destination is pinned from the address consent was given
         # for and cannot drift.
         if denylist is None and member is not None:
+            refused(
+                logger, "relay.policy_missing",
+                "refused %s tool %r on grant %s: the connection's capability "
+                "policy (tool_denylist) has not been computed; reconnect or resync it",
+                member, canonical.tool_name, _grant_label(grant), key=_grant_label(grant),
+            )
             raise RelayRejection(
                 403,
                 RelayError.POLICY_MISSING,
@@ -418,6 +425,12 @@ async def prepare_relay(
         # under an allowlist a variant spelling failed shut where here it would
         # sail through.
         if denylist and folded_contains(denylist, canonical.tool_name):
+            refused(
+                logger, "relay.tool_blocked",
+                "refused tool %r on grant %s (%s): the user declined its capability group",
+                canonical.tool_name, _grant_label(grant), member or "no family",
+                key=(_grant_label(grant), canonical.tool_name),
+            )
             raise RelayRejection(
                 403,
                 RelayError.TOOL_BLOCKED,
@@ -435,6 +448,13 @@ async def prepare_relay(
             and claims.caller != CALLER_HOST
             and folded_contains(direct_only, canonical.tool_name)
         ):
+            refused(
+                logger, "relay.tool_blocked",
+                "refused tool %r on grant %s (%s) from the sandbox: it is bound "
+                "directly to the model",
+                canonical.tool_name, _grant_label(grant), member or "no family",
+                key=(_grant_label(grant), canonical.tool_name),
+            )
             raise RelayRejection(
                 403,
                 RelayError.TOOL_BLOCKED,
@@ -447,11 +467,17 @@ async def prepare_relay(
         # would otherwise be priced as an unknown tool.
         offered = platform.config.tools if platform is not None else None
         if offered is not None and canonical.tool_name not in offered:
+            refused(
+                logger, "relay.tool_blocked",
+                "refused tool %r on built-in server %s: the server's config does not offer it",
+                canonical.tool_name, platform.config.name,
+                key=(platform.config.name, canonical.tool_name),
+            )
             raise RelayRejection(
                 403, RelayError.TOOL_BLOCKED, "tool is not offered on this server"
             )
     if platform is not None:
-        _check_frame(canonical, _PLATFORM_METHODS, "server")
+        _check_frame(canonical, _PLATFORM_METHODS, "server", grant=grant)
     if canonical.method == "tools/call":
         # Whatever bound the tool or approved the call, a frame that reaches
         # the vendor passes here.
@@ -488,18 +514,36 @@ async def prepare_relay(
             # spellings of one key are refused, so the value shown is the
             # value sent.
             if (pair := colliding_keys(canonical.arguments or {})) is not None:
+                refused(
+                    logger, "relay.colliding_arguments",
+                    "refused %s %s tool %r on grant %s: arguments %r and %r name the same field",
+                    getattr(family, "name", "?"), member, tool, _grant_label(grant),
+                    pair[0], pair[1],
+                    key=(_grant_label(grant), tool),
+                )
                 raise RelayRejection(
                     400,
                     RelayError.BAD_REQUEST,
                     f"arguments {pair[0]!r} and {pair[1]!r} name the same field",
                 )
-            governed = await family.authorize_frame(
-                member,
-                tool=tool,
-                arguments=canonical.arguments or {},
-                user_id=claims.user_id,
-                headers=headers,
-            )
+            try:
+                governed = await family.authorize_frame(
+                    member,
+                    tool=tool,
+                    arguments=canonical.arguments or {},
+                    user_id=claims.user_id,
+                    headers=headers,
+                )
+            except RelayRejection as e:
+                # The family's own line before this one says which check failed.
+                refused(
+                    logger, "relay.governed_call",
+                    "refused %s %s tool %r on grant %s for user %s: %s",
+                    getattr(family, "name", "?"), member, tool, _grant_label(grant),
+                    claims.user_id, e.code,
+                    key=(_grant_label(grant), tool),
+                )
+                raise
 
     # Pinned before the credential is read, so a destination the relay will
     # not dial costs no credential request (an organization's shared one is
@@ -540,9 +584,10 @@ async def _pin_destination(
         # privately. The reason (which names the vendor host and is a
         # DNS-resolution oracle) stays host-side; the sandbox gets only the
         # X-Relay-Error code.
-        logger.warning(
+        refused(
+            logger, "relay.destination",
             "[egress_relay] destination pin failed for grant %s: %s",
-            _grant_label(grant), e,
+            _grant_label(grant), e, key=_grant_label(grant),
         )
         raise RelayRejection(502, RelayError.DESTINATION_BLOCKED)
 
@@ -571,17 +616,32 @@ _GOVERNED_METHODS = _PLATFORM_METHODS | {"notifications/cancelled", None}
 
 
 def _check_frame(
-    canonical: CanonicalRequest, allowed: frozenset[str | None], where: str
+    canonical: CanonicalRequest,
+    allowed: frozenset[str | None],
+    where: str,
+    *,
+    grant: Mapping[str, Any] | None = None,
 ) -> None:
     """Refuse a method off ``allowed``, and a ``tools/call`` sent as a
     notification: a governed call is settled from its answer, and a platform
     one is answered 202 with no result, which settles free while the vendor
-    may still have run and billed the tool."""
+    may still have run and billed the tool. ``grant`` names the log line."""
+    label = _grant_label(grant) if grant is not None else "?"
     if canonical.method not in allowed:
+        refused(
+            logger, "relay.method_blocked",
+            "refused JSON-RPC method %r on grant %s: not offered on this %s",
+            canonical.method, label, where, key=(label, canonical.method),
+        )
         raise RelayRejection(
             403, RelayError.METHOD_BLOCKED, f"JSON-RPC method not offered on this {where}"
         )
     if canonical.method == "tools/call" and canonical.is_notification:
+        refused(
+            logger, "relay.method_blocked",
+            "refused tool %r on grant %s: tools/call sent as a notification, with no id",
+            canonical.tool_name, label, key=(label, "tools/call notification"),
+        )
         raise RelayRejection(400, RelayError.BAD_REQUEST, "tools/call needs an id")
 
 
@@ -752,10 +812,12 @@ async def open_upstream(
             # log — a vendor Location can carry signed query parameters or
             # userinfo, and the sandbox is never told any of it.
             await response.aclose()
-            logger.warning(
+            refused(
+                logger, "relay.vendor_redirect",
                 "[egress_relay] vendor redirected grant %s to host %s",
                 _grant_label(prepared.grant),
                 _redirect_host(response.headers.get("location")),
+                key=_grant_label(prepared.grant),
             )
             raise RelayRejection(502, RelayError.VENDOR_REDIRECT)
         return response
@@ -770,9 +832,10 @@ async def open_upstream(
             # which the route inflates in bounded steps. Anything else would
             # be expanded whole in memory, so it is not read.
             await response.aclose()
-            logger.warning(
-                "[egress_relay] vendor answered grant %s in a coding the relay does not read",
-                _grant_label(prepared.grant),
+            refused(
+                logger, "relay.reply_coding",
+                "[egress_relay] vendor answered grant %s in a coding the relay does not read (%s)",
+                _grant_label(prepared.grant), coding, key=_grant_label(prepared.grant),
             )
             # The vendor answered, so the call is written down as the route
             # writes an answer it relays; the raise below keeps it from
@@ -786,7 +849,19 @@ async def open_upstream(
     # rather than sent; the 401 retry below re-sends under the claim already
     # taken, since a vendor that refused the bearer did not run the call.
     if prepared.governed is not None:
-        await prepared.governed.claim()
+        try:
+            await prepared.governed.claim()
+        except RelayRejection as e:
+            # The family's own line before this one says why.
+            tool = prepared.canonical.tool_name
+            refused(
+                logger, "relay.governed_call",
+                "refused %s tool %r on grant %s for user %s at dispatch: %s",
+                connector_families.member_for_url(prepared.grant.get("destination_url")),
+                tool, _grant_label(prepared.grant), prepared.claims.user_id, e.code,
+                key=(_grant_label(prepared.grant), tool),
+            )
+            raise
     response = await _send(headers)
     if prepared.credential.token is None:
         # A static credential has no generation to race with, so the vendor's

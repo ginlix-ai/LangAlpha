@@ -151,6 +151,7 @@ from src.server.dependencies.principal import (
 from src.server.utils.api import CurrentUserId
 from src.server.utils.error_sanitization import sandbox_failure_http
 from src.server.services.shared_workspaces.access import computer_access
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -803,6 +804,16 @@ async def rename_computer(
     Only a person renames a computer: its name is what the app shows the
     user about which computer asks."""
     if not principal.unlimited:
+        refused(
+            logger,
+            "computers.rename",
+            "Refused a rename of computer %s for user %s: it came with a %s "
+            "token, and only a signed-in session renames a computer",
+            computer_id,
+            principal.user_id,
+            principal.auth,
+            key=principal.user_id,
+        )
         raise HTTPException(status_code=403, detail=_RENAME_IN_THE_APP)
     x_user_id = principal.user_id
     async with _computer_action_errors("rename", computer_id):

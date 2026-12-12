@@ -115,8 +115,9 @@ async def test_every_read_names_the_fetcher(site):
 
 
 @pytest.mark.asyncio
-async def test_a_sitemap_with_a_dtd_is_refused(site):
+async def test_a_sitemap_with_a_dtd_is_refused(site, monkeypatch, caplog):
     """A DTD is where entities are declared; with none allowed, none expands."""
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     pages, _ = site
     pages["https://site.example/robots.txt"] = b"Sitemap: https://site.example/s.xml\n"
     pages["https://site.example/s.xml"] = (
@@ -125,6 +126,8 @@ async def test_a_sitemap_with_a_dtd_is_refused(site):
     )
 
     assert await sitemap.fetch_sitemap_urls("site.example") == []
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:sitemap.refused]")]
+    assert "site.example" in line and "DTD" in line
 
 
 def test_billion_laughs_is_refused_before_any_expansion():

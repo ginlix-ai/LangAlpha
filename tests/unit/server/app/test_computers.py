@@ -2442,10 +2442,14 @@ async def test_only_the_app_moves_home_off_the_primary(pat_client, mock_computer
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("computer_token", [False, True], ids=["pat", "computer-token"])
-async def test_only_the_app_renames_a_computer(computer_token, computer):
+async def test_only_the_app_renames_a_computer(
+    computer_token, computer, caplog, monkeypatch
+):
     """A computer's name is what an approval shows of who asks and what it
     would act on, so a token cannot rename one, its own or another."""
     from src.server.app.computers import router
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     from src.server.dependencies.principal import Principal, get_principal
 
     # A computer's token authenticates as its own class, as get_principal reads it.
@@ -2469,6 +2473,12 @@ async def test_only_the_app_renames_a_computer(computer_token, computer):
 
     assert resp.status_code == 403
     rename.assert_not_awaited()
+    [line] = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("[guard:computers.rename]")
+    ]
+    assert COMPUTER_ID in line and "test-user-123" in line and f"a {auth} token" in line
 
 
 @pytest.mark.asyncio

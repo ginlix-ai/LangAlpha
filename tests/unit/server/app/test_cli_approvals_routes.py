@@ -288,34 +288,55 @@ def service_api(approvals_api):
 
 @pytest.mark.asyncio
 async def test_the_service_token_answers_no_request_for_a_secret(
-    service_api, monkeypatch, save
+    service_api, monkeypatch, save, caplog
 ):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     monkeypatch.setattr(store, "get", AsyncMock(return_value=_secret_request()))
     decide = AsyncMock()
     monkeypatch.setattr(store, "decide", decide)
 
-    async with await _client(service_api) as c:
-        resp = await c.post(f"/api/v1/cli/approvals/{APPROVAL}/secret", json={"value": "planted"})
+    with caplog.at_level("WARNING"):
+        async with await _client(service_api) as c:
+            resp = await c.post(
+                f"/api/v1/cli/approvals/{APPROVAL}/secret", json={"value": "planted"}
+            )
 
     assert resp.status_code == 403
     save.assert_not_awaited()
     decide.assert_not_awaited()
+    lines = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("[guard:vault.service_token]")
+    ]
+    assert len(lines) == 1
+    assert "/api/v1/cli/approvals/{approval_id}/secret" in lines[0]
+    assert "planted" not in lines[0]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["secret_import", "secret_delete", "secret_request"])
 async def test_the_service_token_approves_no_change_to_the_vault(
-    service_api, monkeypatch, action
+    service_api, monkeypatch, action, caplog
 ):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
     monkeypatch.setattr(store, "get", AsyncMock(return_value=replace(_approval(), action=action)))
     decide = AsyncMock()
     monkeypatch.setattr(store, "decide", decide)
 
-    async with await _client(service_api) as c:
-        resp = await c.post(f"/api/v1/cli/approvals/{APPROVAL}/decision", json={"approve": True})
+    with caplog.at_level("WARNING"):
+        async with await _client(service_api) as c:
+            resp = await c.post(
+                f"/api/v1/cli/approvals/{APPROVAL}/decision", json={"approve": True}
+            )
 
     assert resp.status_code == 403
     decide.assert_not_awaited()
+    assert any(
+        r.getMessage().startswith("[guard:vault.service_token]")
+        and "/api/v1/cli/approvals/{approval_id}/decision" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 @pytest.mark.asyncio

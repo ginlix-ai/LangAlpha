@@ -219,6 +219,33 @@ async def test_claim_legacy_user_not_found(user_mock_db, mock_cursor):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("found", "logged"),
+    [
+        ({"rows": 0, "claimable": 0}, None),
+        ({"rows": 1, "claimable": 0}, "made or used by a signed-in account"),
+        ({"rows": 3, "claimable": 2}, "2 rows made before signed sign-in"),
+    ],
+)
+async def test_claim_legacy_user_logs_rows_it_leaves(
+    user_mock_db, mock_cursor, caplog, monkeypatch, found, logged
+):
+    from src.server.database.user import claim_legacy_user
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    mock_cursor.fetchone.side_effect = [None, found]
+
+    assert await claim_legacy_user("someone@example.com", "new-uuid") is None
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:")]
+    if logged is None:
+        assert lines == []
+    else:
+        (line,) = lines
+        assert line.startswith("[guard:users.legacy_claim]")
+        assert logged in line and "new-uuid" in line and "someone@" not in line
+
+
+@pytest.mark.asyncio
 async def test_get_user_preferences(user_mock_db, mock_cursor):
     """get_user_preferences returns preferences dict."""
     from src.server.database.user import get_user_preferences

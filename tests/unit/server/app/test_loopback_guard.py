@@ -236,6 +236,11 @@ def _refusal_logs(caplog) -> list[str]:
     ]
 
 
+@pytest.fixture(autouse=True)
+def _fresh_refusals(monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
 @pytest.mark.asyncio
 async def test_each_refused_value_is_logged_once_with_its_remedy(caplog):
     caplog.set_level(logging.WARNING, logger="src.server.app.loopback_guard")
@@ -249,9 +254,19 @@ async def test_each_refused_value_is_logged_once_with_its_remedy(caplog):
     assert "Host 'nas.example.com:8000'" in logged[0] and "SERVER_ALLOWED_HOSTS" in logged[0]
     assert "Origin 'https://evil.example'" in logged[1] and "PUBLIC_APP_URL" in logged[1]
     assert "Host 'other.example.com'" in logged[2]
-    # Another process (a fresh guard) names it again.
+    assert logged[0].startswith("[guard:host.not_allowed]")
+    assert logged[1].startswith("[guard:origin.not_allowed]")
+    # Within the minute a fresh guard stays quiet on the same value too.
     await _ask(host="nas.example.com:8000")
-    assert len(_refusal_logs(caplog)) == 4
+    assert len(_refusal_logs(caplog)) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_logged_path_keeps_no_capability(caplog):
+    caplog.set_level(logging.WARNING, logger="src.server.app.loopback_guard")
+    await _ask(host="nas.example.com", path="/api/v1/wsfiles/g/s3cr3t-grant/x")
+    (line,) = _refusal_logs(caplog)
+    assert "s3cr3t-grant" not in line and "/api/v1/wsfiles/g/" in line
 
 
 @pytest.mark.asyncio
@@ -277,6 +292,7 @@ async def test_distinct_values_past_the_cap_are_suppressed_once(caplog, monkeypa
     logged = _refusal_logs(caplog)
     assert len(logged) == 4
     assert "further values are not logged" in logged[3]
+    assert all(line.startswith("[guard:host.not_allowed]") for line in logged)
     assert len(guard._logged) == 3
 
 
@@ -352,6 +368,64 @@ def test_a_multi_user_server_leaves_origins_to_cors(monkeypatch):
     own = client.get("/api/v1/thing", headers={"Origin": "http://localhost:5173"})
     assert own.headers["access-control-allow-origin"] == "http://localhost:5173"
     assert own.headers["access-control-allow-credentials"] == "true"
+
+
+def _cors_logs(caplog) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "src.server.app.setup" and r.getMessage().startswith("[guard:cors.origin]")
+    ]
+
+
+def test_cors_logs_a_page_origin_it_will_not_answer(monkeypatch, caplog):
+    caplog.set_level(logging.WARNING, logger="src.server.app.setup")
+    client = _served(monkeypatch, "platform", [])
+    for _ in range(2):
+        client.get(
+            "/api/v1/thing",
+            headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
+        )
+    (line,) = _cors_logs(caplog)
+    assert "'https://evil.example'" in line
+    assert "allowed_origins" in line and "PUBLIC_APP_URL" in line
+    # A preflight from another page is named too.
+    client.options(
+        "/api/v1/thing",
+        headers={"Origin": "https://other.example", "Access-Control-Request-Method": "POST"},
+    )
+    assert len(_cors_logs(caplog)) == 2
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        # Allowed, and the app's own origin.
+        {"Origin": "http://localhost:5173"},
+        # Same host behind a proxy that ends TLS or moves the port.
+        {"Host": "app.example.org", "Origin": "https://app.example.org"},
+        {"Host": "backend:8000", "X-Forwarded-Host": "app.example.org", "Origin": "https://app.example.org"},
+        {"Host": "backend:8000", "Forwarded": 'for=1.2.3.4;host="app.example.org";proto=https', "Origin": "https://app.example.org"},
+        # The browser says it is same-origin, whatever the proxy made of Host.
+        {"Host": "backend:8000", "Origin": "https://app.example.org", "Sec-Fetch-Site": "same-origin"},
+        # No Origin at all: no browser cross-origin request.
+        {},
+    ],
+)
+def test_cors_stays_quiet_on_the_app_s_own_requests(monkeypatch, caplog, headers):
+    caplog.set_level(logging.WARNING, logger="src.server.app.setup")
+    client = _served(monkeypatch, "platform", [])
+    client.get("/api/v1/thing", headers=headers)
+    assert _cors_logs(caplog) == []
+
+
+def test_cors_stays_quiet_on_url_credential_routes_and_any_origin(monkeypatch, caplog):
+    caplog.set_level(logging.WARNING, logger="src.server.app.setup")
+    client = _served(monkeypatch, "platform", [])
+    client.get("/api/v1/artifacts/g/code/x", headers={"Origin": "null", "Sec-Fetch-Site": "cross-site"})
+    open_client = _served(monkeypatch, "platform", ["*"])
+    open_client.get("/api/v1/thing", headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"})
+    assert _cors_logs(caplog) == []
 
 
 def test_any_origin_never_comes_with_credentials(monkeypatch):

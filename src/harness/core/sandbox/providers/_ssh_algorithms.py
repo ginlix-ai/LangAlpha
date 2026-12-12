@@ -203,3 +203,76 @@ def negotiated(
         ],
         post_quantum=kex in POST_QUANTUM_KEX,
     )
+
+
+# What each of a KEXINIT's name-lists settles, in their order (RFC 4253 7.1):
+# key exchanges, host key types, then a cipher, a MAC and a compression each
+# way, client to server first.
+_LISTS = (
+    "key exchange",
+    "host key type",
+    "cipher",
+    "cipher",
+    "MAC",
+    "MAC",
+    "compression",
+    "compression",
+)
+# A cipher that authenticates what it encrypts, so no MAC is agreed beside it.
+_AEAD = (
+    b"chacha20-poly1305@openssh.com",
+    b"aes128-gcm@openssh.com",
+    b"aes256-gcm@openssh.com",
+)
+# Not algorithms: the extensions a KEXINIT announces among its key exchanges.
+_MARKERS = (b"ext-info-", b"kex-strict-", b"kexguess2@")
+# The guard a refusal for want of each kind in common is logged under.
+GUARDS = {
+    "key exchange": "ssh.kex",
+    "host key type": "ssh.host_key_algorithm",
+    "cipher": "ssh.cipher",
+    "MAC": "ssh.mac",
+    "compression": "ssh.compression",
+}
+_LOGGED_NAMES = 24
+
+
+def logged_names(names: list[str]) -> str:
+    """A peer's algorithm names for a log line: printable, and only so many."""
+    shown = [
+        "".join(c if c.isprintable() else "?" for c in name[:64])
+        for name in names[:_LOGGED_NAMES]
+    ]
+    more = ", ..." if len(names) > _LOGGED_NAMES else ""
+    return ", ".join(shown) + more
+
+
+def _first_shared(asked: list[bytes], offered: list[bytes]) -> bytes | None:
+    return next((alg for alg in asked if alg in offered), None)
+
+
+def unshared(
+    conn: asyncssh.SSHClientConnection | asyncssh.SSHServerConnection,
+) -> tuple[str, list[bytes], list[bytes]] | None:
+    """The first kind of algorithm the two KEXINITs on ``conn`` share none of,
+    with the client's list of it and the server's; None when either KEXINIT is
+    missing or every kind has one in common."""
+    client = getattr(conn, "_client_kexinit", b"")
+    server = getattr(conn, "_server_kexinit", b"")
+    if not client or not server:
+        return None
+    chosen: dict[int, bytes | None] = {}
+    for index, kind in enumerate(_LISTS):
+        asked = namelist(client, index)
+        offered = namelist(server, index)
+        if index == 0:
+            asked = [a for a in asked if not a.startswith(_MARKERS)]
+            offered = [o for o in offered if not o.startswith(_MARKERS)]
+        if kind == "MAC" and chosen.get(index - 2) in _AEAD:
+            continue
+        if not asked or not offered:
+            return None
+        chosen[index] = _first_shared(asked, offered)
+        if chosen[index] is None:
+            return kind, asked, offered
+    return None
