@@ -52,22 +52,31 @@ def test_the_knowledge_bases_follow_the_shared_spaces_and_their_feature(features
 PERSONAL = "`.agents/drive/personal/`"
 
 
+ALL_ON = {"drive": True, "teams": True, "org_library": True}
+
+
 @pytest.mark.parametrize(
-    ("features", "knowledge"),
+    ("features", "holder", "knowledge"),
     [
-        ({"drive": True, "teams": True, "org_library": True}, True),
-        ({"drive": True, "teams": False, "org_library": True}, True),
-        ({"drive": True, "teams": True, "org_library": False}, False),
-        ({"drive": False, "teams": True, "org_library": True}, False),
+        (ALL_ON, ALL_ON, True),
+        (ALL_ON, {"drive": True, "teams": False, "org_library": True}, True),
+        (ALL_ON, {"drive": True, "teams": True, "org_library": False}, False),
+        (ALL_ON, {"drive": False, "teams": True, "org_library": True}, False),
+        # The holder's, as its organization grants them, not the sender's:
+        # a sender who turned their own Drive off still reaches them here.
+        ({"drive": False, "teams": True, "org_library": True}, ALL_ON, True),
+        # No account could be read for the holder.
+        (ALL_ON, None, False),
     ],
 )
 def test_a_shared_workspace_names_its_knowledge_bases_and_nothing_else_of_the_drive(
-    features, knowledge
+    features, holder, knowledge
 ):
     """Its holder reaches the organization's knowledge base and its team's,
     and has no Drive of its own, so the section holds the one line."""
     built = _build(
         features=features,
+        holder_features=holder,
         sandbox=MagicMock(),
         mcp_registry=MagicMock(),
         owner_id="holder-1",

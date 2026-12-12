@@ -644,6 +644,11 @@ class AgentConfig(BaseModel):
     # Per-user resolved feature flags, set by ``resolve_llm_config``. None
     # (entry points that skip resolution) falls back to system defaults.
     features: dict[str, bool] | None = Field(default=None, exclude=True)
+    # A shared workspace's holder's features, as its organization grants
+    # them, set by ``resolve_llm_config``: what its knowledge bases follow,
+    # which are the workspace's, not the sender's. None elsewhere, and while
+    # no account could be read.
+    holder_features: dict[str, bool] | None = Field(default=None, exclude=True)
     # Per-user skill tier, set by ``resolve_llm_config``: uploaded skill specs
     # (duck-typed name/description/command), the host dir materializing their
     # bodies, and builtin skill names the user disabled. Not to be confused

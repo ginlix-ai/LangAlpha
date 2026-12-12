@@ -509,6 +509,10 @@ class AgentBuilder:
         # id is what commands and transcripts are found by on its computer.
         workspace_id_for_memory = project.owner_id if project else None
         folder_workspace_id = project.workspace_id if project else None
+        # A shared workspace's knowledge bases are its holder's, open as its
+        # organization grants them, as the Drive reaches them for it: not as
+        # the sender set their own Drive.
+        kb_flags = self.config.features if own_data else self.config.holder_features
         gates = resolve_identity_gates(
             store=store,
             user_id=owner_id,
@@ -516,7 +520,7 @@ class AgentBuilder:
             workspace_id=workspace_id_for_memory,
             disable_subagents=disable_subagents,
             channels=channel_gateway_configured(),
-            drive=self.config.feature_enabled("drive"),
+            drive=self.config.feature_enabled("drive") if own_data else knows_kb(kb_flags),
         )
         # ``teams`` is on exactly when the user's account has an organization,
         # and with it the Drive's team and organization spaces.
@@ -527,7 +531,7 @@ class AgentBuilder:
         drive_view = DriveView(
             personal=gates.drive,
             shared=drive_shared,
-            knowledge=(drive_shared or gates.knowledge) and knows_kb(self.config.features),
+            knowledge=(drive_shared or gates.knowledge) and knows_kb(kb_flags),
         )
         if store is not None and not gates.memory:
             logger.warning(

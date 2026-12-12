@@ -156,3 +156,26 @@ async def test_the_count_of_workspaces_naming_a_team(patched_get_db_connection, 
     async with patched_get_db_connection() as conn, conn.cursor() as cur:
         await cur.execute("UPDATE workspaces SET status = 'deleted' WHERE workspace_id = %s", (first,))
     assert await db.count_naming_team(ORG, TEAM) == 1
+
+
+async def test_whoever_started_its_threads_is_read_latest_first(patched_get_db_connection, cleanup_tables):
+    """The people a holder's grants may be read through past its rows: each
+    once, the latest to start a thread first, as many as asked."""
+    from src.server.database import shared_workspaces as db
+
+    async with patched_get_db_connection() as conn, conn.cursor() as cur:
+        await _seed_users(cur)
+        ws = await _workspace(cur, listed=False, everyone=True, team=None)
+        for index, (who, ago) in enumerate(
+            [(CREATOR, "3 days"), (CALLER, "2 days"), (CREATOR, "1 day"), (None, "1 hour")]
+        ):
+            await cur.execute(
+                "INSERT INTO conversation_threads"
+                " (conversation_thread_id, workspace_id, current_status, thread_index, created_by,"
+                "  created_at)"
+                " VALUES (%s, %s, 'completed', %s, %s, NOW() - %s::interval)",
+                (uuid.uuid4(), ws, index, who, ago),
+            )
+
+    assert await db.thread_starters(ws, 5) == [CREATOR, CALLER]
+    assert await db.thread_starters(ws, 1) == [CREATOR]

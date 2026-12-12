@@ -50,9 +50,13 @@ class Audience:
             return False
         if needs.servers & self.servers_without:
             return False
+        # A declaration that does not read is withheld whatever the account
+        # holds, so an unread account changes nothing for it.
+        if not needs.readable:
+            return False
         if self.flags is None:
             return True
-        return needs.readable and all(self.flags.get(k, False) for k in needs.features)
+        return all(self.flags.get(k, False) for k in needs.features)
 
 
 def shipped_skill_needs() -> dict[str, SkillNeeds]:

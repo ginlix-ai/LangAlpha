@@ -17,7 +17,7 @@ import pytest
 
 from harness.config import plugins
 from harness.config.plugins import SkillNeeds
-from src.config.features import KB_FEATURES
+from src.config.features import KB_FEATURES, knows_kb
 from src.server.database.shared_workspaces import SharedRow
 from src.server.services import features
 from src.server.services.account_contract import Account, Org
@@ -107,6 +107,7 @@ def test_a_bundle_declares_only_for_the_skills_it_carries(bundles_dir):
         # and move the skills block, then put both back next turn.
         (SkillNeeds(features=frozenset({"org_library"})), Audience({}, flags=None), False),
         (SkillNeeds(readable=False), Audience({}, flags=BOTH), True),
+        (SkillNeeds(readable=False), Audience({}, flags=None), True),
         (SkillNeeds(own_data=True), Audience({}, holder=True, flags=BOTH), True),
         (SkillNeeds(own_data=True), Audience({}, flags=BOTH), False),
         (SkillNeeds(servers=frozenset({"x"})), Audience({}, servers_without=frozenset({"x"})), True),
@@ -180,6 +181,7 @@ def _holders_org(accounts):
             "src.server.database.shared_workspaces.list_members",
             AsyncMock(return_value=[{"user_id": u} for u in accounts]),
         ),
+        patch("src.server.database.shared_workspaces.thread_starters", AsyncMock(return_value=[])),
         patch(
             "src.server.services.account.account_for",
             AsyncMock(side_effect=lambda user_id: accounts.get(user_id)),
@@ -249,6 +251,9 @@ async def test_a_shared_turn_reads_its_holders_features_through_its_sender(needs
         )
         # The sender speaks for the organization, which has the knowledge base.
         assert "pdf" not in config.withheld_skills
+        # Its knowledge bases follow the holder's features, read once with
+        # its skills, not the sender's own, which have them off.
+        assert knows_kb(config.holder_features) and not knows_kb(config.features)
         assert (row.await_count, members.await_count) == (0, 0)
         assert [c.args for c in read.await_args_list] == [("s",)]
 

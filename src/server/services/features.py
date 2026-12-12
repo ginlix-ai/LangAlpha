@@ -204,9 +204,11 @@ def org_flags(account: Account) -> dict[str, bool]:
     return _resolve({}, account, None)
 
 
-#: The most of a shared workspace's people read to find one who speaks for
-#: its organization (``shared_org_flags``).
+#: How many of a shared workspace's people are read at once to find one who
+#: speaks for its organization (``shared_org_flags``).
 _HOLDER_VIEWS = 5
+#: The most of those who started its threads read after its listed people.
+_HOLDER_STARTERS = 20
 
 
 def _speaks_for(account: Account, shared: SharedRow) -> bool:
@@ -227,29 +229,41 @@ async def shared_org_flags(
     reads. Read through the account of one of the workspace's people active
     in that organization (``org_flags``): ``sender`` first, a turn's sender,
     whose account its request has already read, so a turn reads no member
-    list; then whoever made the workspace, then its members. Empty (every
-    feature off) with the teams door shut or none of them active there, which
-    is also what a suspended organization reads; None when no account could
-    be read."""
+    list; then whoever made the workspace, then its members, a few at a time
+    past those who left; then whoever started its latest threads, which
+    reaches the people of a workspace open to everyone or naming a team whom
+    no row lists. Empty (every feature off) with the teams door shut or none
+    of them active there, which is also what a suspended organization reads;
+    None when no account could be read."""
     if not membership.teams_door_open():
         return {}
     unknown = False
+    tried: set[str] = set()
     if sender is not None and not is_holder(sender):
         account = await accounts.account_for(sender)
         if account is not None and _speaks_for(account, shared):
             return org_flags(account)
         unknown = account is None
-    people = [shared.created_by] + [
-        r["user_id"]
-        for r in await shared_rows.list_members(shared.workspace_id)
-        if r["user_id"] != shared.created_by
-    ]
-    picked = [p for p in people if p != sender][:_HOLDER_VIEWS]
-    for account in await asyncio.gather(*map(accounts.account_for, picked)):
-        if account is None:
-            unknown = True
-        elif _speaks_for(account, shared):
-            return org_flags(account)
+        tried.add(sender)
+
+    async def listed() -> list[str]:
+        return [shared.created_by] + [
+            r["user_id"] for r in await shared_rows.list_members(shared.workspace_id)
+        ]
+
+    async def starters() -> list[str]:
+        return await shared_rows.thread_starters(shared.workspace_id, _HOLDER_STARTERS)
+
+    for source in (listed, starters):
+        people = [p for p in dict.fromkeys(await source()) if p not in tried]
+        tried.update(people)
+        for at in range(0, len(people), _HOLDER_VIEWS):
+            batch = people[at : at + _HOLDER_VIEWS]
+            for account in await asyncio.gather(*map(accounts.account_for, batch)):
+                if account is None:
+                    unknown = True
+                elif _speaks_for(account, shared):
+                    return org_flags(account)
     return None if unknown else {}
 
 

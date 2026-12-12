@@ -24,7 +24,8 @@ from src.llms.preferences import (
 )
 from fastapi import HTTPException
 
-from src.server.services.features import effective_flags_for_user
+from src.server.database.shared_workspaces import is_holder
+from src.server.services.features import effective_flags_for_user, owner_flags
 from src.server.services.policy import (
     MODELS_ALLOWED,
     Policy,
@@ -580,15 +581,20 @@ async def load_user_context(
     config.user_skills = list(bundle.skills)
     config.disabled_skills = bundle.disabled_builtins
     # The sender's flags are known here: the turn's policy read refuses an
-    # account that cannot be read.
+    # account that cannot be read. A holder's are read whatever its skills
+    # need, since its knowledge bases follow them (``holder_features``).
     owner = owner_id or user_id
+    holder = is_holder(owner)
+    owner_features = (
+        config.features
+        if owner == user_id
+        else await owner_flags(owner, shared=shared, sender=user_id)
+        if holder
+        else None
+    )
+    config.holder_features = owner_features if holder else None
     config.withheld_skills = computer_withheld_skills(
-        await skill_audience(
-            owner,
-            flags=config.features if owner == user_id else None,
-            shared=shared,
-            sender=user_id,
-        )
+        await skill_audience(owner, flags=owner_features, shared=shared, sender=user_id)
     )
     config.user_skill_dir = bundle.dir
     config.workspace_skill_dir = bundle.workspace_dir
