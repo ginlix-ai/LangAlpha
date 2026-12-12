@@ -21,6 +21,7 @@ from dataclasses import asdict, dataclass, field
 from typing import (
     Any,
     AsyncIterator,
+    Collection,
     Dict,
     Iterable,
     Iterator,
@@ -427,19 +428,22 @@ def suggested_root_dir(
     host: str,
     port: int,
     tunnel_id: Optional[str] = None,
+    held: Collection[str] = (),
 ) -> str:
     """The folder a new computer on a probed machine works in unless told otherwise.
 
     ``~/langalpha``, in the login's home rather than beside it: every account can
     make it without sudo, it reads as ours to whoever owns the machine, and it
     goes wherever their home does. A folder another of the caller's computers
-    already works in, above or below, would only be refused at create, so the
-    next numbered one is proposed instead.
+    already works in, above or below, or one in *held*, which another
+    computer's mark keeps on the machine (:func:`held_root_dirs`), would only
+    be refused at create, so the next numbered one is proposed instead.
     """
-    base = posixpath.join(home or "/", "langalpha")
     computers = list(computers)
-    candidate = base
-    for n in range(2, 100):
+    candidates = ssh_provider.default_root_dirs(home)
+    for candidate in candidates:
+        if candidate in held:
+            continue
         if (
             computer_sharing_folder(
                 computers,
@@ -451,9 +455,39 @@ def suggested_root_dir(
             )
             is None
         ):
-            break
-        candidate = f"{base}-{n}"
-    return candidate
+            return candidate
+    return candidates[-1]
+
+
+def held_root_dirs(found: ssh_provider.SSHProbe, reclaim: Collection[str]) -> List[str]:
+    """The default folders the probe found marked by a computer that would
+    refuse them, of another account or another server as much as the caller's.
+
+    Not one of *reclaim*, the caller's removed computers: the create's probe
+    clears its mark (``reclaim``) and takes the folder.
+    """
+    return [path for path, owner in found.root_marks.items() if owner not in reclaim]
+
+
+async def suggest_root_dir(
+    user_id: str,
+    found: ssh_provider.SSHProbe,
+    *,
+    host: str,
+    port: int,
+    tunnel_id: Optional[str] = None,
+) -> str:
+    """:func:`suggested_root_dir` for what a probe of the caller's found."""
+    computers = await get_computers_for_user(user_id, include_deleted=True)
+    return suggested_root_dir(
+        [c for c in computers if c.get("status") != "deleted"],
+        home=found.home,
+        host_key=found.host_key,
+        host=host,
+        port=port,
+        tunnel_id=tunnel_id,
+        held=held_root_dirs(found, _removed_ids(computers)),
+    )
 
 
 def _nested(a: str, b: str) -> bool:
@@ -634,6 +668,7 @@ async def plan_create(
                 host=spec.host,
                 port=spec.port,
                 tunnel_id=spec.tunnel_id,
+                held=held_root_dirs(found, reclaim),
             )
         await _unshared_root_dir(user_id, spec, root_dir)
         found = await dial(root_dir)
@@ -699,9 +734,13 @@ async def _removed_ssh_computers(user_id: str) -> List[str]:
     its folder, which would refuse that folder to every new computer; one of
     these ids there is the caller's own, so the probe clears it.
     """
+    return _removed_ids(await get_computers_for_user(user_id, include_deleted=True))
+
+
+def _removed_ids(computers: Iterable[Dict[str, Any]]) -> List[str]:
     return [
         str(computer["provider_ref"])
-        for computer in await get_computers_for_user(user_id, include_deleted=True)
+        for computer in computers
         if computer.get("status") == "deleted"
         and computer.get("kind") == SSH_KIND
         and computer.get("provider_ref")

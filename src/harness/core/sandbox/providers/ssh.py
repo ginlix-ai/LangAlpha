@@ -41,8 +41,11 @@ from harness.core.sandbox.providers._ssh_connect import (
     set_gateway_loader,
 )
 from harness.core.sandbox.providers._ssh_root import (
+    DEFAULT_ROOT_MARKS_SH,
     adopted_root,
     claim_root_script,
+    default_root_dirs,
+    default_root_marks,
     folder_marked_message,
     root_dir_error,
     root_dir_script,
@@ -90,6 +93,7 @@ __all__ = [
     "SSHProbe",
     "SSHProvider",
     "SSHRuntime",
+    "default_root_dirs",
     "generate_client_key",
     "is_public_address",
     "probe_ssh_target",
@@ -181,7 +185,7 @@ if [ "$(uname -s)" = Linux ] && is_musl; then echo libc=musl; fi
 [ -n "$(sysctl -n kern.bootsessionuuid 2>/dev/null)" ] && echo bootid=1
 d="$HOME/.langalpha"; [ -d "$d" ] || d="$HOME"
 echo "disk=$(df -Pk "$d" 2>/dev/null | awk 'NR==2 {print $4 * 1024}')"
-""" + claude_code_managed_sh() + r"""echo "claude_code_managed=${cm# }"
+""" + DEFAULT_ROOT_MARKS_SH + claude_code_managed_sh() + r"""echo "claude_code_managed=${cm# }"
 """).replace("DARWIN_TOOLS", " ".join(_REQUIRED_TOOLS_DARWIN)).replace(
     "TOOLS", " ".join(_REQUIRED_TOOLS)
 )
@@ -267,6 +271,9 @@ class SSHProbe:
     # same folder, and the computer must be kept under the spelling its
     # commands print. Empty when none was asked about.
     root_dir: str = ""
+    # The default folders (``default_root_dirs``) another computer's mark
+    # holds, each with that computer's id on the machine.
+    root_marks: dict[str, str] = field(default_factory=dict)
 
     def machine(self) -> dict[str, Any]:
         """The facts kept on the computer for its details, only those read."""
@@ -802,6 +809,7 @@ def _probe_result(
         cores=read.get("cores"),
         memory_bytes=read.get("memory_bytes"),
         claude_code_blocked=bool(parse_managed(facts.get("claude_code_managed", ""))),
+        root_marks=default_root_marks(home, facts),
     )
 
 

@@ -12,7 +12,7 @@ from typing import List, Optional, Sequence, Tuple
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers import ssh as ssh_provider
 from src.config.product import get_product
-from src.server.database.computer import get_computer, get_computers_for_user
+from src.server.database.computer import get_computer
 from src.server.database.ssh_tunnels import (
     MAX_TUNNELS_PER_USER,
     TooManyTunnels,
@@ -37,7 +37,7 @@ from src.server.services.ssh_computers import (
     client_key,
     is_public_key,
     probe_response,
-    suggested_root_dir,
+    suggest_root_dir,
 )
 from src.server.services.ssh_pairing import dial, state
 from src.server.services.ssh_pairing.dial import Candidate, Missed, Reached
@@ -299,10 +299,9 @@ async def _settle(
         )
     else:
         found = reached.found
-        root_dir = await _bound_root_dir(pairing) or suggested_root_dir(
-            await get_computers_for_user(pairing.user_id),
-            home=found.home,
-            host_key=found.host_key,
+        root_dir = await _bound_root_dir(pairing) or await suggest_root_dir(
+            pairing.user_id,
+            found,
             host=reached.host,
             port=reached.port,
             tunnel_id=reached.tunnel_id,
