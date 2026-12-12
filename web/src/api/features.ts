@@ -6,7 +6,7 @@
  * writes (or clears with null) a user override and returns the full refreshed
  * flag list.
  */
-import { api } from '@/api/client';
+import { api, ApiError } from '@/api/client';
 import type { FeatureState } from '@/types/api';
 
 /** The product's pages; null where it has none. */
@@ -34,6 +34,38 @@ export interface FeaturesResponse {
 export async function getFeatures(): Promise<FeaturesResponse> {
   const { data } = await api.get<FeaturesResponse>('/api/v1/features');
   return data;
+}
+
+/** The packs the server runs, from a read that needs no sign-in. */
+export interface PublicPacksResponse {
+  packs: string[];
+}
+
+/** How long the public read may take, the token lookup before it included, before it fails. */
+export const PUBLIC_PACKS_TIMEOUT_MS = 8_000;
+
+/**
+ * Absent (404) from a server older than the endpoint. Bounded as a whole, so
+ * a hung request fails and its caller's fallback applies.
+ */
+export async function getPublicPacks(): Promise<PublicPacksResponse> {
+  const ctrl = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      ctrl.abort();
+      reject(new ApiError(`timeout of ${PUBLIC_PACKS_TIMEOUT_MS}ms exceeded`, 'ECONNABORTED'));
+    }, PUBLIC_PACKS_TIMEOUT_MS);
+  });
+  try {
+    const { data } = await Promise.race([
+      api.get<PublicPacksResponse>('/api/v1/public/packs', { signal: ctrl.signal, timeout: PUBLIC_PACKS_TIMEOUT_MS }),
+      deadline,
+    ]);
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function setFeatureOverride(key: string, enabled: boolean | null): Promise<FeatureState[]> {

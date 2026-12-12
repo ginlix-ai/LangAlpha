@@ -24,6 +24,7 @@ src.packs.PackError: exception
 src.packs.ServerPart: dataclass frozen
 src.packs.ServerPart.argument_sources: field Callable[[], Mapping[str, ArgumentSource]] | None = None
 src.packs.ServerPart.audience_sources: field Callable[[], Mapping[str, AudienceSource]] | None = None
+src.packs.ServerPart.auth_providers: field tuple[str, ...] = ()
 src.packs.ServerPart.automation_text: field Callable[[str, Any], str | None] | None = None
 src.packs.ServerPart.automation_triggers: field tuple[str, ...] = ()
 src.packs.ServerPart.boot_checks: field tuple[Callable[[], None], ...] = ()
@@ -511,6 +512,10 @@ src.server.pack_api.user_data.reject_unknown_keys: def (row: dict[str, Any], all
 src.server.pack_api.user_data.render_payload: def (payload: dict[str, Any]) -> tuple[str, str]
 src.server.pack_api.user_data.require_nonempty_str: def (value: Any, *, file: str, path: str) -> str
 src.server.pack_api.user_data.stamp_version: def (payload: dict[str, Any]) -> dict[str, Any]
+src.server.pack_api.users: module
+src.server.pack_api.users.AccountRefused: exception
+src.server.pack_api.users.create_user_from_auth: async def (user_id: str, *, auth_provider: str, email: str | None = None, name: str | None = None, avatar_url: str | None = None, timezone: str | None = None, locale: str | None = None, conn=None) -> dict[str, Any]
+src.server.pack_api.users.fill_profile: async def (user_id: str, *, auth_provider: str, name: str | None, avatar_url: str | None, email: str | None = None, conn=None) -> bool
 src.server.pack_api.wakeup_firing: module
 src.server.pack_api.wakeup_firing.WakeNotice: dataclass frozen
 src.server.pack_api.wakeup_firing.WakeNotice.cron: required field #12 Optional[str]
@@ -1180,8 +1185,12 @@ web.slot.shell.loadingWall: optional field
 web.slot.shell.menuCommands: optional field
 web.slot.shell.nav: optional field
 web.slot.shell.opening: optional field
+web.slot.shell.publicPages: optional field
 web.slot.shell.routes: optional field
 web.slot.shell.useGates: optional field
+web.slot.signInMethods: SignInMethodsPart from slots/signInMethods.ts
+web.slot.signInMethods.Method: required field
+web.slot.signInMethods.Notice: optional field
 web.slot.wakeups: WakeupsPart from slots/wakeups.ts
 web.slot.wakeups.kinds: optional field
 web.slot.wakeups.legacyTarget: optional field

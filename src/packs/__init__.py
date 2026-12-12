@@ -124,7 +124,7 @@ class TurnIds:
 class ServerPart:
     """What a pack, or one of the server's own domains, adds to the server
     process. The fields below say a pack; one of the server's own parts may
-    set any of them but ``turn_inputs`` and ``tables``, and the server reads
+    set any of them but ``turn_inputs``, ``auth_providers`` and ``tables``, and the server reads
     its parts first, in ``src.server.builtin.BUILTIN`` order. Where no two
     packs may declare one name, a pack and one of the server's parts may not
     either.
@@ -318,6 +318,29 @@ class ServerPart:
     on disk is asked for the tables it accounts for, since its tables are in
     the schema whether or not it runs.
 
+    ``auth_providers`` names the sign-in provider the pack records on the
+    accounts it writes (``users.auth_provider``, through
+    ``src.server.pack_api.users``), as a pack that signs people in by a
+    route of its own does when that route, not the sign-in server, holds
+    the person's real address. Such an account keeps the email the pack
+    gave it: the sign-in sync, which otherwise gives an account the signed
+    token's address, leaves it alone, and only the pack changes it. The
+    pack writes only an address it has verified, since members are found by
+    it, and writes the account before it hands out a session, since a
+    sign-in that finds no row writes one under the token's provider instead.
+    Each name is the pack's own name, an underscore, and at least one more
+    lower-case letter, digit or underscore (``<pack>_<word>``), 50
+    characters at most, which keeps a pack out of every name that does not
+    start with its own, and with them out of accounts it did not write; the
+    server also refuses the name it records on a shared workspace's holder
+    rows. A pack named so that a name the sign-in server issues takes that
+    form is the operator's to avoid. Every pack on disk counts,
+    whether or not it runs, since the name is in its rows: an account keeps
+    its address while its pack is left out of ``packs``. Removing the pack
+    from disk hands its accounts back to their sign-in: from the next one,
+    each takes the token's address. No two packs on disk declare one name,
+    and the server's own parts declare none.
+
     ``tables`` names the tables the pack's own migration chain owns, in its
     folder's ``migrations/versions``, which ``python -m src.packs.migrate``
     applies after the base's (``src/packs/MIGRATIONS.md``). A pack with a
@@ -355,6 +378,7 @@ class ServerPart:
     profile_files: tuple[str, ...] = ()
     mcp_row_fields: Callable[[Any, str], Awaitable[Mapping[str, Any]]] | None = None
     home_fold: Callable[[], PackFold] | None = None
+    auth_providers: tuple[str, ...] = ()
     tables: tuple[str, ...] = ()
 
 
@@ -395,7 +419,34 @@ def _load_pack(name: str, folder: Path) -> Pack:
             f"{where} has no agent part to ship them"
         )
     _refuse_tables_without_chain(pack, folder, where)
+    _refuse_foreign_providers(pack, where)
     return pack
+
+
+#: The width of ``users.auth_provider``, where a provider name is stored.
+_PROVIDER_WIDTH = 50
+
+
+def _refuse_foreign_providers(pack: Pack, where: str) -> None:
+    """A provider a pack declares is ``<pack>_<word>``: it keeps or writes
+    the address of every account recorded under it, so a pack stays out of
+    every name that does not start with its own (the server refuses its
+    holder rows' name beside this, ``src.server.builtin.check_clashes``)."""
+    if pack.server is None:
+        return
+    names = pack.server.auth_providers
+    if not isinstance(names, tuple) or not all(isinstance(name, str) for name in names):
+        raise PackError(
+            f"{where} declares the sign-in providers {names!r}; ServerPart.auth_providers "
+            f"is a tuple of names"
+        )
+    own = f"{pack.name}_"
+    for name in names:
+        problem = stored_name_problem(name, _PROVIDER_WIDTH)
+        if problem is None and (not name.startswith(own) or name == own):
+            problem = f"which is not {own}<word>, a name of the pack's own"
+        if problem is not None:
+            raise PackError(f"{where} declares the sign-in provider {name!r}, {problem}")
 
 
 def _refuse_tables_without_chain(pack: Pack, folder: Path, where: str) -> None:
@@ -519,13 +570,15 @@ def load_packs() -> tuple[Pack, ...]:
 #: declares it, so two declaring it would fire each row twice. An artifact
 #: key is one part's stamp, so two declaring it would each read the other's
 #: stamps as their own. A chat context key would carry whichever part wrote
-#: it last. A table is created and changed by one chain alone. Packs that do
-#: not run count too, so turning one on never decides who owns a name.
+#: it last. A table is created and changed by one chain alone. An account's
+#: provider says which part keeps its address. Packs that do not run count
+#: too, so turning one on never decides who owns a name.
 _ONE_OWNER: tuple[tuple[str, str], ...] = (
     ("wakeup_kinds", "wakeup kind"),
     ("automation_triggers", "automation trigger type"),
     ("private_artifact_keys", "private artifact key"),
     ("chat_context_keys", "chat context key"),
+    ("auth_providers", "sign-in provider"),
     ("tables", "table"),
 )
 

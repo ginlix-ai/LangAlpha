@@ -8,7 +8,7 @@ from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import File, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from src.llms.preferences import (
     MOVED_MODEL_KEYS,
     PROFILE_FIELDS,
@@ -27,6 +27,7 @@ from src.server.database.pool import get_db_connection
 from src.server.dependencies.principal import CurrentPrincipal, ReadUserId
 from src.server.database.user import (
     PreferenceChanged,
+    refresh_sign_in as db_refresh_sign_in,
     claim_legacy_user,
     create_user as db_create_user,
     create_user_from_auth,
@@ -40,6 +41,7 @@ from src.server.database.user import (
     update_user as db_update_user,
     upsert_user_preferences,
 )
+from src.server.services.account_providers import kept_email_providers
 from src.server.services.llm.config import BACKGROUND_FOLLOWS
 from src.server.services.llm.custom_catalog import (
     refuse_custom_model_endpoints,
@@ -95,7 +97,9 @@ class AuthSyncRequest(BaseModel):
     email: Optional[str] = None
     name: Optional[str] = None
     avatar_url: Optional[str] = None
-    timezone: Optional[str] = None
+    # As ``UserProfileFields`` bounds it, the column's width: a longer one is
+    # refused here, before the sync writes anything.
+    timezone: Optional[str] = Field(None, max_length=100)
     locale: Optional[str] = None
 
 
@@ -154,6 +158,41 @@ async def get_cli_auth():
     )
 
 
+def _note_replaced_email(
+    user_id: str,
+    auth_provider: Optional[str],
+    existing: Dict[str, Any],
+    written: Optional[Dict[str, Any]],
+    kept: frozenset[str],
+) -> None:
+    """Say so when a sign-in replaced the address of an account recorded
+    under another provider than the sign-in's, one no pack on disk declares.
+    An operator sees it for an account whose pack was removed from disk,
+    which goes back to taking its sign-in's address, and for an account
+    whose recorded provider differs from its sign-in's for any other reason.
+    The write stands."""
+    provider = existing.get("auth_provider")
+    old = existing.get("email")
+    if (
+        written is None
+        or not provider
+        or provider == auth_provider
+        or provider in kept
+        or not (old and old.strip())
+        or written.get("email") == old
+    ):
+        return
+    refused(
+        logger,
+        "users.email_replaced",
+        "A sign-in replaced the address of account %s, recorded under another "
+        "sign-in provider, %r",
+        user_id,
+        provider,
+        key=user_id,
+    )
+
+
 @router.post("/auth/sync", response_model=UserWithPreferencesResponse)
 @handle_api_exceptions("sync user", logger)
 async def sync_user(
@@ -166,7 +205,9 @@ async def sync_user(
     Three cases: existing UUID match (backfill auth_provider/timezone, refresh
     email), a pre-sign-in row registered under the token's email (re-keyed to
     the UUID, ``claim_legacy_user``), or new user (create with auth_provider).
-    The email is always the signed token's, never the body's.
+    The email is the signed token's, never the body's; an account a pack
+    wrote under a provider it declares keeps the email the pack gave it
+    (``src.server.services.account_providers``).
     ``locale`` is never backfilled here — NULL means "no explicit preference".
     """
     user_id = auth_info.user_id
@@ -191,14 +232,28 @@ async def sync_user(
         # Lazy-backfill NULL fields. Deliberately skip `locale` — that column
         # encodes the user's explicit Settings preference. A NULL row means
         # "no preference; use browser locale via the frontend detector".
-        if auth_provider and not existing.get("auth_provider"):
-            updates["auth_provider"] = auth_provider
         if body.timezone and not existing.get("timezone"):
             updates["timezone"] = body.timezone
-        # The sign-in identity owns the address (no route edits it), so a
-        # change made there arrives here.
-        if email and email != existing.get("email"):
-            updates["email"] = email
+        # The sign-in server owns the address of an account it signed up, so
+        # a change made there arrives here; the provider is backfilled where
+        # the row has none. An account a pack wrote under a provider it
+        # declares got its address from the pack, and keeps it. The read
+        # above only skips a write that would change nothing: the write
+        # decides on the row as it stands, so a pack's write that lands
+        # in between is never overwritten.
+        kept = kept_email_providers()
+        if (auth_provider and not existing.get("auth_provider")) or (
+            email
+            and email != existing.get("email")
+            and existing.get("auth_provider") not in kept
+        ):
+            written = await db_refresh_sign_in(
+                user_id,
+                email=email or None,
+                auth_provider=auth_provider or None,
+                email_kept_for=kept,
+            )
+            _note_replaced_email(user_id, auth_provider, existing, written, kept)
 
         # Throttle last_login_at writes — only update if stale (>1 hour)
         last_login = existing.get("last_login_at")
@@ -240,6 +295,8 @@ async def sync_user(
         auth_provider=auth_provider,
         timezone=body.timezone,
         locale=None,
+        # A row a pack wrote since the read above keeps its address.
+        email_kept_for=kept_email_providers(),
     )
     user_resp = UserResponse.model_validate(user)
     return UserWithPreferencesResponse(user=user_resp, preferences=None)

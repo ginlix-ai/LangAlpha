@@ -813,7 +813,9 @@ container, under one Postgres lock, before it starts; the old pods keep
 serving, on a schema newer than their build, until it is ready. A migration
 that fails leaves the new pod in `Init` and the old ones serving (`kubectl
 logs <pod> -c migrate`). A web-only change rolls only the web pods; streams
-through them reconnect.
+through them reconnect. A pack that writes accounts under a sign-in provider
+of its own writes them only once every backend runs it, since an old pod
+replaces those addresses at the next sign-in (see [Rollback](#rollback)).
 
 ### Migrating as a step of your own
 
@@ -831,7 +833,9 @@ finds each chain ahead of its build, changes nothing, prints one line
 (`NOTHING MIGRATED for the 'base' chain: ...`) and exits 0, and its server
 makes the same judgement, warns and serves. Migrations are not reversed. A
 database another line of the product built is refused only by that line's
-pack (its lineage hook), never served by mistake through this rule.
+pack (its lineage hook), never served by mistake through this rule. An
+account a pack wrote under a sign-in provider of its own goes back to taking
+its sign-in's address on an image without that pack.
 
 **The images this kit needs.** The kit runs the image's
 `scripts/docker_entrypoint.sh` and expects the image to carry the base

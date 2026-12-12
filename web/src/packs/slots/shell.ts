@@ -24,6 +24,26 @@ export interface PackRoute {
   warm?: Anchor;
 }
 
+/**
+ * A page a pack serves at an address of its own, outside the sign-in gate:
+ * it renders for a signed-out visitor and a signed-in one alike, with none of
+ * the shell (no sidebar, no onboarding gate), the way a share or the
+ * email-link landing does.
+ */
+export interface PublicPage {
+  /**
+   * The path it is served at, matched as a router path. Its first segment is
+   * lower-case letters, digits and hyphens (the router matches any case and
+   * reads `?` as optional; later segments may be parameters), and none that
+   * `App.tsx` routes (`/app`, `/auth`, `/s`, `/a`, `/legal`, ...),
+   * no section of the app shell (base's, or a pack's `routes`), and no other
+   * pack's public page's: the router would rank one route first and hide the
+   * other, so the app refuses it when it loads (`packs/publicPaths`).
+   */
+  path: string;
+  load: RouteLoad;
+}
+
 export interface PackNavItem extends Omit<NavItem, 'requires' | 'gate'> {
   /** Next to a nav item's key (its route path). */
   place: Anchor;
@@ -56,9 +76,23 @@ export type FeedEventHandler = (
   context: FeedEventContext,
 ) => void | Promise<unknown>;
 
-/** What a pack adds to the app shell, from `src/packs/<name>/slots/shell.tsx`. */
+/**
+ * What a pack adds to the app shell, and the pages it serves beside it, from
+ * `src/packs/<name>/slots/shell.tsx`.
+ */
 export interface ShellPart {
   routes?: readonly PackRoute[];
+  /**
+   * Pages routed ahead of the shell and outside the sign-in gate
+   * (`pages/PackPublicPages`); a pack's pages behind sign-in are `routes`.
+   * They follow the packs the server runs, signed out too
+   * (`usePublicServerPacks`): until the server has said, each path is held
+   * on the loader; where it does not run the pack, the address falls through
+   * to the catch-all, the sign-in page or the shell's turn-away. Any failure
+   * of the server's public list offers the build's packs, so a page must
+   * still fail gracefully against a server that does not run its pack.
+   */
+  publicPages?: readonly PublicPage[];
   nav?: readonly PackNavItem[];
   menuCommands?: Partial<Record<DesktopMenuCommand, PackMenuCommand>>;
   /** The page the app opens on; at most one selected pack may name one, unless the product names the page (`VITE_OPENING`). */

@@ -1,5 +1,6 @@
 """
-Public Share Router — Unauthenticated endpoints for shared thread access.
+Public Router — Unauthenticated endpoints: shared thread access, and the
+packs this server runs, for pages a signed-out visitor sees.
 
 All endpoints use an opaque share_token instead of thread/workspace IDs.
 No auth required. workspace_id is resolved server-side and never exposed.
@@ -23,6 +24,7 @@ Endpoints:
 - GET /api/v1/public/shared/{share_token}/files/read     — Read file content (requires allow_files)
 - GET /api/v1/public/shared/{share_token}/files/serve/{path} — Serve file inline with sandboxed CSP (requires allow_files)
 - GET /api/v1/public/shared/{share_token}/files/download — Download raw file (requires allow_download)
+- GET /api/v1/public/packs                           — The packs this server runs
 """
 
 import json
@@ -31,8 +33,10 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from src.observability import observe_replay_stream
+from src.packs import load_packs
 
 from src.server.app.share_access import (
     LINK_NOT_FOUND,
@@ -77,6 +81,26 @@ router = APIRouter(prefix="/api/v1/public", tags=["Public Sharing"])
 # The file routes live next door and mount here, so the token prefix and the
 # tag stay in one place.
 router.include_router(share_files_router)
+
+# =============================================================================
+# PACKS
+# =============================================================================
+
+
+class PublicPacksResponse(BaseModel):
+    # The list ``/api/v1/features`` gives a signed-in app, for a page that
+    # renders signed out: it offers only what this server runs.
+    packs: list[str]
+
+
+@router.get("/packs", response_model=PublicPacksResponse)
+async def get_public_packs(response: Response) -> PublicPacksResponse:
+    """The packs this server runs, by name, in the order it runs them. Not
+    stored by any cache in front of the server, so a deploy that changes
+    them is seen at once."""
+    response.headers["Cache-Control"] = "no-store"
+    return PublicPacksResponse(packs=[pack.name for pack in load_packs()])
+
 
 # =============================================================================
 # METADATA

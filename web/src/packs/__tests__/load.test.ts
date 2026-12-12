@@ -55,6 +55,7 @@ describe('the selected packs', () => {
     await expect(
       Promise.all([
         import('@/lib/appRoutes'),
+        import('@/pages/PackPublicPages'),
         import('@/components/nav/navItems'),
         import('@/components/Main/Main'),
         import('@/lib/desktopMenuCommands/MenuCommandHandler'),
@@ -107,7 +108,7 @@ describe('the selected packs', () => {
         import('@/api/refusals/words'),
         import('@/components/jobProgress/progressKinds'),
       ]),
-    ).resolves.toHaveLength(52);
+    ).resolves.toHaveLength(53);
   }, 30_000);
 
   it('register a scene for every intro step', async () => {
