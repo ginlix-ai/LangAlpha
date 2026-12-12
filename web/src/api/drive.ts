@@ -55,22 +55,29 @@ export function isChangedRefusal(err: unknown): boolean {
 }
 
 /** A space as a server from before shared spaces may list it. */
-type ListedSpace = Omit<DriveSpace, 'folder' | 'manager' | 'usage'> & {
+type ListedSpace = Omit<DriveSpace, 'folder' | 'manager' | 'usage' | 'purpose' | 'can_publish' | 'team_id'> & {
   folder?: string;
   manager?: boolean;
+  purpose?: DriveSpace['purpose'];
+  can_publish?: boolean;
+  team_id?: string | null;
   usage: Omit<DriveUsage, 'pool_bytes'> & { pool_bytes?: number | null };
 };
 
 /**
- * The spaces, filled in where the server lists only personal ones: there a
- * space's folder is its kind, the caller manages it, and its bytes are its own.
+ * Every space, the knowledge bases included, filled in where the server
+ * lists only personal ones: there a space's folder is its kind, the caller
+ * manages it, its bytes are its own, and it holds files, not published entries.
  */
 export async function getSpaces(): Promise<DriveSpace[]> {
-  const { data } = await api.get<{ spaces: ListedSpace[] }>(`${BASE}/spaces`);
+  const { data } = await api.get<{ spaces: ListedSpace[] }>(`${BASE}/spaces`, { params: { purpose: 'all' } });
   return data.spaces.map((s) => ({
     ...s,
     folder: s.folder ?? s.kind,
     manager: s.manager ?? true,
+    purpose: s.purpose ?? 'files',
+    can_publish: s.can_publish ?? false,
+    team_id: s.team_id ?? null,
     usage: { ...s.usage, pool_bytes: s.usage.pool_bytes ?? null },
   }));
 }

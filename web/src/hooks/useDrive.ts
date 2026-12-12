@@ -56,11 +56,12 @@ export function refOfLink(link: string | null): string {
   return link ?? PERSONAL_SPACE;
 }
 
-export function useDriveSpaces() {
+export function useDriveSpaces(enabled = true) {
   return useQuery({
     queryKey: queryKeys.drive.spaces(),
     queryFn: getSpaces,
     staleTime: 30_000,
+    enabled,
   });
 }
 

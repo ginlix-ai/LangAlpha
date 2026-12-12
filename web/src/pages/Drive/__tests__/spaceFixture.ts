@@ -15,6 +15,9 @@ const personal: DriveSpace = {
   change_seq: 0,
   trash_days: 14,
   manager: true,
+  purpose: 'files',
+  can_publish: false,
+  team_id: null,
 };
 
 /** The person's own space in view, their only one, addressed as `ref`. */

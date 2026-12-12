@@ -111,6 +111,23 @@ export interface DriveSpace {
   trash_days: number;
   /** Whether the caller may delete for good here. */
   manager: boolean;
+  /**
+   * `knowledge` for a knowledge base: a published shelf, read through the
+   * Drive's routes, where every change is refused `read_only` and an entry
+   * changes only by publishing it again.
+   */
+  purpose: DriveSpacePurpose;
+  /** A knowledge base the caller may publish to. */
+  can_publish: boolean;
+  /** A team's space's team. */
+  team_id: string | null;
+}
+
+export type DriveSpacePurpose = 'files' | 'knowledge';
+
+/** A knowledge base among the Drive's spaces: the one place that reads it off `purpose`. */
+export function isKnowledgeBase(space: Pick<DriveSpace, 'purpose'>): boolean {
+  return space.purpose === 'knowledge';
 }
 
 export interface DriveVersionActor extends DriveModifiedBy {
@@ -300,6 +317,8 @@ export const DRIVE_ERROR_TYPES = [
   'over_quota',
   'too_many_entries',
   'forbidden',
+  // A change in a knowledge base, which changes only by publishing.
+  'read_only',
   'unavailable',
   // A file sent in parts.
   'too_many_uploads',

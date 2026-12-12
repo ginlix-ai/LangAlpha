@@ -9,7 +9,7 @@ import { findSpace, spaceInView, useLostSpace } from '../driveSpaces';
 
 const usage = { bytes: 0, entries: 0, max_bytes: null, pool_bytes: null, max_entries: 1, max_file_bytes: 1 };
 const space = (id: string, kind: DriveSpace['kind'], folder: string, name: string | null): DriveSpace => ({
-  id, kind, folder, name, created_at: '2026-11-01T00:00:00Z', usage, change_seq: 0, trash_days: 14, manager: true,
+  id, kind, folder, name, created_at: '2026-11-01T00:00:00Z', usage, change_seq: 0, trash_days: 14, manager: true, purpose: 'files', can_publish: false, team_id: null,
 });
 const personal = space('sp-p', 'personal', 'personal', null);
 const org = space('sp-o', 'org', 'org', 'Acme');
