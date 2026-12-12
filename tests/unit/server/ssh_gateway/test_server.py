@@ -576,7 +576,15 @@ class TestWhatALoginMayHold:
         assert conn.closed
 
     @pytest.mark.asyncio
-    async def test_a_cancelled_forward_ends_its_login(self, tunnels, machine):
+    async def test_a_cancelled_forward_ends_its_login(self, tunnels, machine, monkeypatch):
+        """As the machine's own clean close, known before its connection's
+        loss is reported."""
+        ended: list[dict] = []
+        monkeypatch.setattr(
+            endings,
+            "write_event",
+            lambda stream, event, **fields: ended.append({"event": event, **fields}),
+        )
         gateway = Gateway(object())  # type: ignore[arg-type]
         async with _serving(gateway):
             login, conn = await self._logged_in(gateway)
@@ -587,6 +595,9 @@ class TestWhatALoginMayHold:
             assert conn.closed
             await _settled(gateway)
             assert _liveness(tunnels) == [("up", TUNNEL), ("down", TUNNEL)]
+
+        (down,) = [e for e in ended if e["event"] == "disconnected"]
+        assert down["cause"] == Ending.MACHINE_CLOSED
 
 
 class _SilentConn(_Conn):
