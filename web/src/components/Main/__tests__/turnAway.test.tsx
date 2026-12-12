@@ -36,11 +36,11 @@ afterEach(() => {
 
 describe('a page that turns a person away', () => {
   it('sends them to the chat when the opening page is the gated page itself', async () => {
-    const { FeatureRoute } = await main('/knowledge');
+    const { FeatureRoute } = await main('/drive');
     render(
-      <MemoryRouter initialEntries={['/knowledge']}>
+      <MemoryRouter initialEntries={['/drive']}>
         <Routes>
-          <Route path="/knowledge" element={<FeatureRoute features={['org_library']}><div>knowledge</div></FeatureRoute>} />
+          <Route path="/drive" element={<FeatureRoute features={['drive']}><div>drive</div></FeatureRoute>} />
           <Route path="/chat" element={<LocationProbe />} />
         </Routes>
       </MemoryRouter>,
@@ -49,7 +49,7 @@ describe('a page that turns a person away', () => {
   });
 
   it('sends them to the chat when no route takes the opening page', async () => {
-    const { UnknownAddress } = await main('/knowledge/shelf');
+    const { UnknownAddress } = await main('/drive/shelf');
     render(
       <MemoryRouter initialEntries={['/nowhere']}>
         <Routes>
@@ -74,6 +74,7 @@ describe('a page that turns a person away', () => {
     expect(screen.getByTestId('probe')).toHaveTextContent(/^\/automations$/);
   });
 
+  // The knowledge base's former address, which forwards into the Drive only where both are on.
   it('opens a page that needs two features only where both are on', async () => {
     const { FeatureRoute } = await main('/chat');
     const page = () => render(

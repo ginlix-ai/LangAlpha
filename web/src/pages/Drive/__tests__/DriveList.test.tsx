@@ -113,4 +113,23 @@ describe('DriveList', () => {
     expect(rule('.drive-views')).not.toMatch(/min-width: 0;/);
     expect(rule('.drive-pane-actions')).toMatch(/margin-left: auto;/);
   });
+  it('held to an entry, names neither the space nor the folders above the entry', () => {
+    const ctx = {
+      here: knowledgeHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'panel' as const, fileCrumbs: false, ask: askStub(),
+      within: { path: 'pack', name: 'pack' },
+    } as DriveContextValue;
+    const list = (dir: string) => (
+      <DriveContext value={ctx}>
+        <DriveList dir={dir} entries={[file(`${dir}/a.md`)]} loading={false} error={null} openPath={null} compact upload={vi.fn()} onRetry={vi.fn()} />
+      </DriveContext>
+    );
+    const { rerender } = renderWithProviders(list('pack/sub'));
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    const crumbs = screen.getByRole('navigation');
+    expect([...crumbs.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['pack', 'sub']);
+    // At the entry itself there is no way further up to show.
+    rerender(list('pack'));
+    expect(screen.queryByRole('navigation')).toBeNull();
+  });
 });

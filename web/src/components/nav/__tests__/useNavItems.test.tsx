@@ -85,24 +85,18 @@ describe('the primary nav', () => {
     expect(keys()).toEqual(NAV_ITEMS.map((item) => item.key));
   });
 
-  it('shows the knowledge base only where it and the Drive it is kept in are on', () => {
-    expect(keys()).not.toContain('/knowledge');
+  it('shows the Drive only where its feature is on', () => {
+    expect(keys()).not.toContain('/drive');
     features = undefined;
-    expect(keys()).not.toContain('/knowledge');
-    features = [{ key: 'org_library', enabled: false }, { key: 'drive', enabled: true }];
-    expect(keys()).not.toContain('/knowledge');
-    // Every call the page makes would fail with the Drive off.
-    features = [{ key: 'org_library', enabled: true }];
-    expect(keys()).not.toContain('/knowledge');
-    features = [{ key: 'org_library', enabled: true }, { key: 'drive', enabled: true }];
-    expect(keys()).toContain('/knowledge');
-  });
-
-  it('shows the Drive only where its feature is on, apart from the knowledge base', () => {
+    expect(keys()).not.toContain('/drive');
     features = [{ key: 'org_library', enabled: true }];
     expect(keys()).not.toContain('/drive');
     features = [{ key: 'drive', enabled: true }];
     expect(keys()).toContain('/drive');
+  });
+
+  it('draws no item of its own for the knowledge bases, which the Drive holds', () => {
+    features = [{ key: 'org_library', enabled: true }, { key: 'drive', enabled: true }];
     expect(keys()).not.toContain('/knowledge');
   });
 

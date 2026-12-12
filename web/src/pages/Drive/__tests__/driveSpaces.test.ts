@@ -43,6 +43,11 @@ describe('spaceInView with a knowledge base listed', () => {
     expect(alone).toEqual({ change: true, trashView: true, clearRecord: false, switchSpace: false, keepsVersions: false });
   });
 
+  it('allows no change until the space is known', () => {
+    expect(spaceInView(i18n.t, undefined, null).allows.change).toBe(false);
+    expect(spaceInView(i18n.t, listed, 'sp-gone').allows.change).toBe(false);
+  });
+
   it('allows a knowledge base no change; its trash and the versions kept are for who manages it', () => {
     const managed = spaceInView(i18n.t, listed, 'sp-kb').allows;
     expect(managed).toEqual({ change: false, trashView: true, clearRecord: false, switchSpace: false, keepsVersions: true });
