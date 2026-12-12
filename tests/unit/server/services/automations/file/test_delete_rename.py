@@ -1,5 +1,5 @@
 """Deleting an automation, by ``"status": "deleted"`` or by removing its file,
-and renaming its file, which keeps the automation."""
+which is refused, and renaming its file, which keeps the automation."""
 
 from __future__ import annotations
 
@@ -17,58 +17,54 @@ from tests.unit.server.services.automations.file._support import (
     ROOT,
     _other_row,
     _row,
-    _write,
 )
 
-DELETED = 'Deleted "Morning brief" (morning-brief.json), with its run history'
+# ``la automations delete`` waits for the user's OK in the app, which no save
+# can wait for, so every delete through a file is refused and pointed there.
+REFUSED = f"nothing was deleted: deleting an automation waits for the user's OK in the app. Run `la automations delete {BRIEF}`, which asks them."
+
+
+def _refused_delete(exc: pytest.ExceptionInfo[UserDataValidationError]) -> None:
+    assert (exc.value.error_type, exc.value.hint) == ("forbidden", REFUSED)
 
 
 class TestDeleteByStatus:
     @pytest.mark.parametrize("status", ["active", "paused", "completed", "disabled", "executing"])
     @pytest.mark.asyncio
-    async def test_status_deleted_deletes_the_automation_from_any_status(self, db, backend, status):
+    async def test_status_deleted_is_refused_from_any_status(self, db, backend, status):
         db.add(_row(status=status), _other_row())
-
-        report = await _write(backend, {"status": "deleted"})
-
-        assert report == DELETED
-        assert [r["file_name"] for r in db.list()] == [OTHER_FILE_NAME]
-        assert [(w.op, w.automation_id, w.depth) for w in db.writes] == [("delete", BRIEF, 1)]
-
-    @pytest.mark.asyncio
-    async def test_a_delete_is_checked_against_the_row_as_locked(self, db, backend):
-        """An edit that lands after the Read must not be deleted unseen."""
-        db.add(_row())
         await backend.aread_range(PATH)
-        db.on_row_lock = lambda: db.rows[BRIEF].update(instruction="Changed on the Automations page.")
 
         with pytest.raises(UserDataValidationError) as exc:
             await backend.awrite_text(PATH, json.dumps({"status": "deleted"}))
 
-        assert exc.value.error_type == "version_conflict"
+        _refused_delete(exc)
         assert BRIEF in db.rows
+        assert db.writes == []
 
     @pytest.mark.asyncio
-    async def test_through_the_mount_the_file_is_gone_after(self, db, backend):
+    async def test_through_the_mount_it_is_refused(self, db, mount):
         db.add(_row())
-        _, version = await backend.aread_versioned(PATH)
+        _, version = await mount.aread_versioned(PATH)
 
-        stored = await backend.awrite_versioned(PATH, json.dumps({"status": "deleted"}), version)
+        with pytest.raises(UserDataValidationError) as exc:
+            await mount.awrite_versioned(PATH, json.dumps({"status": "deleted"}), version)
 
-        assert (stored.report, stored.content, stored.version) == (DELETED, None, None)
-        assert await backend.aread_versioned(PATH) is None
+        _refused_delete(exc)
+        assert BRIEF in db.rows
 
 
 class TestRemove:
     @pytest.mark.asyncio
-    async def test_removing_the_file_deletes_the_automation_and_reports_it(self, db, backend):
+    async def test_removing_the_file_is_refused_and_keeps_the_automation(self, db, mount):
         db.add(_row(), _other_row())
 
-        stored = await backend.adelete_versioned(PATH)
+        with pytest.raises(UserDataValidationError) as exc:
+            await mount.adelete_versioned(PATH)
 
-        assert stored.report == DELETED
-        assert [r["file_name"] for r in db.list()] == [OTHER_FILE_NAME]
-        assert [(w.op, w.automation_id, w.joined) for w in db.writes] == [("delete", BRIEF, True)]
+        _refused_delete(exc)
+        assert sorted(r["file_name"] for r in db.list()) == sorted([OTHER_FILE_NAME, "morning-brief.json"])
+        assert db.writes == []
 
     @pytest.mark.asyncio
     async def test_removing_a_missing_file_finds_nothing(self, db, backend):

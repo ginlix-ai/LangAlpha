@@ -296,10 +296,19 @@ def phase1(monkeypatch) -> SimpleNamespace:
             url=url, host=AUTH_HOST, ip="203.0.113.10", authority=AUTH_HOST
         )
 
+    # The record's secrets are sealed by Postgres. Passed through here, so the
+    # suite reads the record as the flow uses it; test_mcp_oauth_connect_state
+    # covers the sealing itself.
+    async def _through(values):
+        return list(values)
+
     monkeypatch.setattr(connect, "_discover", _discover)
     monkeypatch.setattr(connect, "_register_client", _register_client)
     monkeypatch.setattr(connect, "get_catalog_server", _get_catalog_server)
     monkeypatch.setattr(connect, "oauth_http_client", _fake_http_client)
+    monkeypatch.setattr(connect, "seal_texts", _through)
+    monkeypatch.setattr(connect, "open_texts", _through)
+    monkeypatch.setattr(connect, "encryption_configured", lambda: True)
     monkeypatch.setattr("src.utils.egress_guard.pin_public_url", _pin)
     return env
 
@@ -415,6 +424,9 @@ def phase2(monkeypatch) -> SimpleNamespace:
         connect, "get_running_workspace_ids_for_user", _running_workspaces
     )
     monkeypatch.setattr(connect, "schedule_proactive_apply", _schedule_proactive_apply)
+    # No connection before this one, so there is nothing to revoke at the
+    # vendor; test_mcp_oauth_revocation covers a reconnect that replaces one.
+    monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
     return env
 
 
@@ -574,7 +586,8 @@ class TestRegistrationReuse:
         return SimpleNamespace(
             client_info=client_info.model_dump(mode="json", exclude_none=True),
             client_secret="sec-1",
-            as_metadata={"issuer": str(_as_metadata().issuer)},
+            server_url=SERVER_URL,
+            as_metadata=_as_metadata().model_dump(mode="json", exclude_none=True),
         )
 
     def _metadata_for(
@@ -595,7 +608,7 @@ class TestRegistrationReuse:
     async def test_reuses_while_issuer_and_redirect_still_fit(self, monkeypatch):
         stored = _client_info()
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         send = AsyncMock(side_effect=AssertionError("re-registered"))
         monkeypatch.setattr(connect, "pinned_send", send)
@@ -604,6 +617,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(callback_uri()),
             auth_base_url=ISSUER,
@@ -620,7 +634,7 @@ class TestRegistrationReuse:
         request with no in-product path back."""
         stored = _client_info(redirect_uris=["https://old.example.test/oauth/cb"])
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         fresh = _client_info(client_id="client-fresh")
         monkeypatch.setattr(
@@ -637,6 +651,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(callback_uri()),
             auth_base_url=ISSUER,
@@ -664,7 +679,7 @@ class TestRegistrationReuse:
         named code is the one the RFC defines, and a bare 400 is the fallback
         for a server that refuses our optional members without saying so.
         """
-        monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
+        monkeypatch.setattr(connect, "get_refresh_bundle", AsyncMock(return_value=None))
         sent: list[dict] = []
 
         async def send(_client, request):
@@ -683,6 +698,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(callback_uri(), scope="a:read a:write"),
             auth_base_url=ISSUER,
@@ -718,7 +734,7 @@ class TestRegistrationReuse:
         """
         stored = _client_info(scope="notes.read")
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         fresh = _client_info(client_id="client-fresh", scope="notes.read offline_access")
         monkeypatch.setattr(
@@ -735,6 +751,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(
                 callback_uri(), scope="notes.read offline_access"
@@ -754,7 +771,7 @@ class TestRegistrationReuse:
         stored = _client_info()
         assert stored.scope is None
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         send = AsyncMock(side_effect=AssertionError("re-registered"))
         monkeypatch.setattr(connect, "pinned_send", send)
@@ -763,6 +780,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(
                 callback_uri(), scope="notes.read offline_access"
@@ -793,7 +811,7 @@ class TestRegistrationReuse:
         fixed by sending less metadata, and the real status is what the caller
         needs to see.
         """
-        monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
+        monkeypatch.setattr(connect, "get_refresh_bundle", AsyncMock(return_value=None))
         sent: list[dict] = []
 
         async def send(_client, request):
@@ -807,6 +825,7 @@ class TestRegistrationReuse:
                 object(),
                 user_id=USER_ID,
                 server_name=SERVER_NAME,
+                server_url=SERVER_URL,
                 as_metadata=_as_metadata(),
                 client_metadata=self._metadata_for(callback_uri()),
                 auth_base_url=ISSUER,
@@ -835,7 +854,7 @@ class TestRegistrationReuse:
         """
         stored = _client_info(scope="notes.read notes.write admin offline_access")
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         send = AsyncMock(side_effect=AssertionError("re-registered"))
         monkeypatch.setattr(connect, "pinned_send", send)
@@ -844,6 +863,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(
                 callback_uri(), scope="notes.read offline_access"
@@ -872,7 +892,7 @@ class TestRegistrationReuse:
         """
         stored = _client_info(scope="notes.read notes.write admin offline_access")
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         monkeypatch.setattr(
             connect, "pinned_send", AsyncMock(side_effect=AssertionError("re-registered"))
@@ -882,6 +902,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(
                 callback_uri(), scope="notes.read offline_access"
@@ -896,16 +917,18 @@ class TestRegistrationReuse:
                 mode="json", exclude_none=True, exclude={"client_secret"}
             ),
             client_secret="sec-1",
-            as_metadata={"issuer": str(_as_metadata().issuer)},
+            server_url=SERVER_URL,
+            as_metadata=_as_metadata().model_dump(mode="json", exclude_none=True),
         )
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=persisted)
+            connect, "get_refresh_bundle", AsyncMock(return_value=persisted)
         )
 
         again, authorize_scope = await connect._register_client(
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(
                 callback_uri(), scope="notes.read notes.write admin offline_access"
@@ -930,7 +953,7 @@ class TestRegistrationReuse:
         """
         stored = _client_info(client_id="https://app.example.test/client.json")
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         monkeypatch.setattr(
             connect, "create_client_registration_request", lambda *a: object()
@@ -947,6 +970,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(callback_uri()),
             auth_base_url=ISSUER,
@@ -962,7 +986,7 @@ class TestRegistrationReuse:
         attempt, and is told the same thing. The AS named what it rejected;
         that is the answer worth surfacing.
         """
-        monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
+        monkeypatch.setattr(connect, "get_refresh_bundle", AsyncMock(return_value=None))
         sent: list[dict] = []
 
         async def send(_client, request):
@@ -976,6 +1000,7 @@ class TestRegistrationReuse:
                 object(),
                 user_id=USER_ID,
                 server_name=SERVER_NAME,
+                server_url=SERVER_URL,
                 as_metadata=_as_metadata(),
                 client_metadata=self._metadata_for(callback_uri()),
                 auth_base_url=ISSUER,
@@ -1020,7 +1045,7 @@ class TestRegistrationRefusals:
     async def test_refused_with_the_status_and_never_the_body(
         self, monkeypatch, status, content_type, body, expected
     ):
-        monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
+        monkeypatch.setattr(connect, "get_refresh_bundle", AsyncMock(return_value=None))
         answer = httpx2.Response(
             status, headers={"content-type": content_type}, content=body
         )
@@ -1031,6 +1056,7 @@ class TestRegistrationRefusals:
                 object(),
                 user_id=USER_ID,
                 server_name=SERVER_NAME,
+                server_url=SERVER_URL,
                 as_metadata=_as_metadata(),
                 client_metadata=self._metadata_for(callback_uri()),
                 auth_base_url=ISSUER,
@@ -1054,7 +1080,7 @@ class TestRegistrationRefusals:
     async def test_a_registration_that_never_lands_is_refused_too(
         self, monkeypatch, failure
     ):
-        monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
+        monkeypatch.setattr(connect, "get_refresh_bundle", AsyncMock(return_value=None))
         monkeypatch.setattr(connect, "pinned_send", AsyncMock(side_effect=failure))
 
         with pytest.raises(McpOAuthError, match="sign-in could not be set up"):
@@ -1062,6 +1088,7 @@ class TestRegistrationRefusals:
                 object(),
                 user_id=USER_ID,
                 server_name=SERVER_NAME,
+                server_url=SERVER_URL,
                 as_metadata=_as_metadata(),
                 client_metadata=self._metadata_for(callback_uri()),
                 auth_base_url=ISSUER,
@@ -1558,8 +1585,9 @@ class TestExclusiveVendorScope:
         async def _get_connection(user_id, name, **kwargs):
             return env.connections.get(name)
 
-        async def _disconnect_server(user_id, name):
+        async def _disconnect_server(user_id, name, *, revoke_at_vendor=True):
             env.disconnected.append(name)
+            env.revoked_at_vendor = revoke_at_vendor
             return True
 
         monkeypatch.setattr(connect, "list_catalog_servers", _list_catalog_servers)

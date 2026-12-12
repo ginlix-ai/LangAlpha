@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from dataclasses import replace
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -721,7 +722,8 @@ async def test_a_save_runs_for_the_workspace_thread_and_clock_its_command_filed(
     await _save_automations(client)
 
     filed.assert_awaited_once_with(COMPUTER, CALL)
-    assert parse.await_args.args[:2] == (USER, context)
+    # The computer is the token's, whatever the command filed.
+    assert parse.await_args.args[:2] == (USER, replace(context, computer_id=COMPUTER))
 
 
 @pytest.mark.asyncio
@@ -740,7 +742,8 @@ async def test_a_save_and_its_report_run_for_one_read_of_what_its_command_filed(
     await _save_automations(client)
 
     filed.assert_awaited_once_with(COMPUTER, CALL)
-    assert parse.await_args.args[:2] == (USER, context)
+    # The computer is the token's, whatever the command filed.
+    assert parse.await_args.args[:2] == (USER, replace(context, computer_id=COMPUTER))
     late_key = redis.eval.await_args.args[4]
     assert late_key == f"{cache.tag(COMPUTER)}:late:{THREAD}"
 
@@ -755,7 +758,7 @@ async def test_a_save_no_command_filed_runs_and_reports_as_no_calls(
 
     await _save_automations(client)
 
-    assert parse.await_args.args[:2] == (USER, CallContext())
+    assert parse.await_args.args[:2] == (USER, CallContext(computer_id=COMPUTER))
     assert [call for call, _ in reported] == [None]
 
 

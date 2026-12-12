@@ -137,7 +137,7 @@ async def test_a_paper_order_is_relayed_without_asking_the_policy():
 
 @finance
 async def test_live_order_tools_are_not_bound_for_the_turn(monkeypatch):
-    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s")
+    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s" * 32)
     seen: dict = {}
 
     def _spy(by_server):
@@ -168,7 +168,7 @@ async def test_live_order_tools_are_not_bound_for_the_turn(monkeypatch):
 
 
 async def test_a_turn_without_live_order_tools_does_not_ask(monkeypatch):
-    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s")
+    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s" * 32)
     monkeypatch.setattr(
         direct_tools, "admit_within_budget", lambda b: ({n: [] for n in b}, [])
     )

@@ -15,6 +15,7 @@ sandbox links each directory in where the file tools show the same files.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import hashlib
 import json
 import logging
@@ -1097,8 +1098,10 @@ async def test_a_save_takes_its_defaults_from_the_commands_context(store, automa
     await _save(tree, ROWS_VERSION)
 
     # A program sends no copy of what it read (None), so the rows stand for it.
-    automations.parse.assert_awaited_once_with(USER, context or CallContext(), ANY, None)
-    assert automations.plan.call_args.args[0] == (context or CallContext())
+    # The computer a save comes from is the token's, never one a command filed.
+    expected = replace(context or CallContext(), computer_id=COMPUTER)
+    automations.parse.assert_awaited_once_with(USER, expected, ANY, None)
+    assert automations.plan.call_args.args[0] == expected
 
 
 def test_a_failure_line_names_the_error_without_quoting_the_row(caplog):

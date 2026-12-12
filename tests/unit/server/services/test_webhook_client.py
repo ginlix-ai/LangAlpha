@@ -7,6 +7,7 @@ acts on from ``failure_reason``.
 
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 
 from src.server.services.webhook_client import WebhookClient
@@ -64,6 +65,27 @@ async def test_no_method_sends_nothing():
 
 
 @pytest.mark.asyncio
+async def test_a_method_named_twice_is_sent_once():
+    # The two posts would carry the same body, and a receiver that refuses a
+    # replay takes only the first.
+    client = WebhookClient()
+    twice = {**_AUTOMATION, "delivery_config": {"methods": ["slack", "discord", "slack"]}}
+    with patch("src.config.settings.AUTOMATION_WEBHOOK_URL", "http://hook.example.com"), \
+         patch("src.config.settings.AUTOMATION_WEBHOOK_SECRET", ""), \
+         patch.object(client, "fire", AsyncMock(return_value=True)) as fire:
+        results = await client.fire_event("automation.completed", twice, "exec-1", None, None)
+
+    assert results == [
+        {"method": "slack", "success": True},
+        {"method": "discord", "success": True},
+    ]
+    assert [c.args[1]["config"] for c in fire.await_args_list] == [
+        {"channel": "slack"},
+        {"channel": "discord"},
+    ]
+
+
+@pytest.mark.asyncio
 async def test_a_post_that_raises_is_a_failed_method_not_an_error():
     # ``fire`` is the only guard between a delivery and the settle that sent it.
     with patch(
@@ -99,3 +121,47 @@ def test_an_unparsable_webhook_url_is_logged_without_raising():
     from src.server.services.webhook_client import _loggable
 
     assert _loggable("http://[hook.example.test:8443/a") == "an unparsable URL"
+
+
+@pytest.mark.asyncio
+async def test_a_signed_delivery_carries_the_legacy_and_the_timestamped_signature():
+    import hashlib
+    import hmac
+
+    sent = {}
+
+    class _Client:
+        def __init__(self, *a, **k): ...
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, url, content, headers):
+            sent.update(content=content, headers=headers)
+            return httpx.Response(200)
+
+    with patch("src.server.services.webhook_client.httpx.AsyncClient", _Client), \
+         patch("src.server.services.webhook_client.time.time", return_value=1_700_000_000.9):
+        assert await WebhookClient().fire("http://hook.example.com", {"event": "x"}, "s3cret")
+
+    body, headers = sent["content"], sent["headers"]
+    legacy = hmac.new(b"s3cret", body.encode(), hashlib.sha256).hexdigest()
+    assert headers["X-Webhook-Signature"] == f"sha256={legacy}"
+    assert headers["X-Webhook-Timestamp"] == "1700000000"
+    v2 = hmac.new(b"s3cret", f"1700000000.{body}".encode(), hashlib.sha256).hexdigest()
+    assert headers["X-Webhook-Signature-V2"] == f"v1={v2}"
+
+
+@pytest.mark.asyncio
+async def test_an_unsigned_delivery_carries_no_signature_headers():
+    sent = {}
+
+    class _Client:
+        def __init__(self, *a, **k): ...
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, url, content, headers):
+            sent.update(headers=headers)
+            return httpx.Response(200)
+
+    with patch("src.server.services.webhook_client.httpx.AsyncClient", _Client):
+        await WebhookClient().fire("http://hook.example.com", {"event": "x"}, None)
+    assert set(sent["headers"]) == {"Content-Type"}

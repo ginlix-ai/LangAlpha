@@ -47,7 +47,7 @@ from pathlib import PurePosixPath
 from typing import Any, Final
 
 from fastapi import HTTPException, Request
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from harness.core.sandbox.providers import MACHINE_KINDS
 from src.config.product import get_product
@@ -103,16 +103,7 @@ from src.server.services import vault_import
 from src.server.services.home_placement import home_turn_computer
 from src.server.services.runs.admission import run_named_by_key
 from src.server.services.runs.pending_input import can_retry
-from src.server.services.automations.lifecycle import (
-    TRIGGERABLE,
-    AutomationRefusal,
-    check_claude_code_hosted,
-    check_delivery,
-    check_model,
-    resume_refusal,
-    trigger_edit_refusal,
-    trigger_refusal,
-)
+from src.server.services.automations.held import automation_ask, automation_target
 from src.server.services.turn_runtime import ensure_home, named_workspace_id
 from src.tools.secretary.approvals import AUTO_APPROVE_WORKSPACE_CREATION, standing_approval
 
@@ -666,10 +657,10 @@ def _checked(checked: list[str], place: Place | None) -> None:
         checked.append(place.computer_id)
 
 
-def _elsewhere(principal: Principal, place: Place | None) -> bool:
-    """Whether a turn there runs on a computer other than the token's own;
-    a place the user does not have is the route's own 404."""
-    return place is not None and place.computer_id != principal.computer_id
+def _elsewhere(computer_id: str | None, place: Place | None) -> bool:
+    """Whether a turn there runs on a computer other than ``computer_id``,
+    the token's own; a place the user does not have is the route's own 404."""
+    return place is not None and place.computer_id != computer_id
 
 
 def _place_details(place: Place) -> dict[str, Any]:
@@ -730,7 +721,7 @@ async def admit_turn(
             return None  # The route's own 400.
         place = await _turn_place(principal.user_id, workspace_id=workspace_id)
         _checked(checked, place)
-        if not _elsewhere(principal, place):
+        if not _elsewhere(principal.computer_id, place):
             return None
         details = {"message_preview": _preview(body.message_text()), **_place_details(place)}
         if thread is not None:
@@ -786,7 +777,7 @@ async def admit_retry(
         workspace_id = named_workspace_id(body.workspace_id if body else None, thread)
         place = await _turn_place(principal.user_id, workspace_id=workspace_id)
         _checked(checked, place)
-        if not _elsewhere(principal, place):
+        if not _elsewhere(principal.computer_id, place):
             return None
         return _ask(
             "thread_send",
@@ -801,24 +792,6 @@ async def admit_retry(
     checked: list[str] = []
     await gate(request, principal, build)
     return checked[0] if checked else None
-
-
-#: What decides the work an automation's runs do, so a change to any of
-#: them while a request waits needs a new OK.
-_RUN_FIELDS: Final = (
-    "name",
-    "instruction",
-    "llm_model",
-    "additional_context",
-    "workspace_id",
-    "thread_strategy",
-    "conversation_thread_id",
-    "trigger_type",
-    "cron_expression",
-    "trigger_config",
-    "timezone",
-    "delivery_config",
-)
 
 
 async def automation_runs(
@@ -843,109 +816,13 @@ async def automation_runs(
         await refuse_loop(principal, computer_call(request.scope), body.conversation_thread_id)
 
     async def build(call: CliCall | None) -> Ask | None:
-        stored: dict[str, Any] = {}
-        if automation_id is not None:
-            stored = await get_automation(automation_id, principal.user_id) or {}
-            if not stored:
-                return None  # The route's own 404.
-        if isinstance(body, AutomationUpdate) and stored:
-            # The route reads an edit by the stored trigger's kind.
-            try:
-                AutomationUpdate.model_validate(
-                    body.model_dump(exclude_unset=True),
-                    context={"trigger_type": stored.get("trigger_type")},
-                )
-            except ValidationError:
-                return None  # The route's own 422.
-        # What the route saves: it drops a field the body sets to null.
-        fields = body.model_dump(exclude_none=True) if body is not None else {}
-
-        def after(name: str) -> Any:
-            return fields.get(name, stored.get(name))
-
-        moved = "workspace_id" in fields
-        workspace_id = after("workspace_id")
-        if not workspace_id:
-            # A create naming none is the route's refusal; an older row on
-            # none fails its runs, so none start.
+        target = await automation_target(principal.user_id, kind, automation_id, body)
+        if target is None:
             return None
-        # What the route itself refuses for this kind, before anyone is asked.
-        if kind == "trigger" and stored.get("status") not in TRIGGERABLE:
-            return None
-        if kind == "resume" and resume_refusal(stored) is not None:
-            return None
-        if isinstance(body, AutomationCreate) and trigger_refusal(body.trigger_type):
-            return None
-        if isinstance(body, AutomationUpdate) and trigger_edit_refusal(
-            stored.get("trigger_type"), fields
-        ):
-            return None
-        # A model the route would refuse, checked as it checks one: only a new name.
-        model = body.llm_model if body is not None else None
-        runs_on = after("llm_model")
-        try:
-            if model and model != stored.get("llm_model"):
-                await check_model(principal.user_id, model, None)
-            # A Claude Code model and a place are judged together, as the route does.
-            if not stored or runs_on != stored.get("llm_model") or moved:
-                await check_claude_code_hosted(principal.user_id, runs_on, str(workspace_id))
-        except AutomationRefusal:
-            return None  # The route's own refusal.
-        # A pin names a thread in the automation's workspace, or the route
-        # refuses the write.
-        pin = fields.get("conversation_thread_id")
-        if pin is not None:
-            pinned = await get_thread_auth_meta(str(pin))
-            if (
-                pinned is None
-                or pinned["user_id"] != principal.user_id
-                or str(pinned["workspace_id"]).lower() != str(workspace_id).lower()
-            ):
-                return None  # The route's own refusal.
-        # The thread its runs would start turns in once written: the one the
-        # write names, else none for a move to another workspace, which
-        # unpins, else the stored one. Checked again after the OK.
-        if pin is not None:
-            runs_into = pin
-        elif moved and uuid_or_none(str(workspace_id)) != uuid_or_none(
-            str(stored.get("workspace_id") or "")
-        ):
-            runs_into = None
-        else:
-            runs_into = stored.get("conversation_thread_id")
-        await refuse_loop(principal, call, runs_into)
-        # Its runs go to its workspace: the executor continues a pinned thread
-        # only while it lives there, and makes a missing one again there.
-        place = await _turn_place(principal.user_id, workspace_id=str(workspace_id))
+        await refuse_loop(principal, call, target.runs_into)
+        place = await _turn_place(principal.user_id, workspace_id=target.workspace_id)
         _checked(checked, place)
-        if not _elsewhere(principal, place):
-            return None
-        # A chat the route would refuse to deliver to, checked only before
-        # asking, since it asks the messaging service: a save that cannot
-        # succeed does not ask the user first.
-        delivery = fields.get("delivery_config") or {}
-        if delivery.get("methods"):
-            saved = (stored.get("delivery_config") or {}).get("methods") or []
-            try:
-                await check_delivery(principal.user_id, delivery["methods"], stored=saved)
-            except AutomationRefusal:
-                return None  # The route's own refusal.
-        name = after("name")
-        return _ask(
-            "automation_change",
-            kind=kind,
-            path={"automation_id": automation_id},
-            body=body,
-            target={"id": automation_id, "name": name},
-            details={
-                "kind": kind,
-                "automation_name": name,
-                "prompt_preview": _preview(after("instruction")),
-                **_place_details(place),
-            },
-            computer_id=place.computer_id,
-            acts_on={field: stored.get(field) for field in _RUN_FIELDS} if stored else None,
-        )
+        return await automation_ask(target, place, principal.computer_id)
 
     checked: list[str] = []
     await gate(request, principal, build)

@@ -670,6 +670,26 @@ class TestFileMount:
         assert conn.outcome == "committed"
 
     @pytest.mark.asyncio
+    async def test_a_change_its_file_refuses_outright_is_refused_before_any_lock(self, backend, file, conn):
+        """What the writer may not do at all (``admit``) is answered before
+        the save takes a lock or reads the rows under one."""
+        file.admit.side_effect = UserDataValidationError(
+            error_type="forbidden", file=FILE_NAME, field_path="", hint="ask the user first"
+        )
+
+        for save in (
+            lambda: backend.adelete_versioned(FILE_PATH),
+            lambda: backend.awrite_versioned(FILE_PATH, MOVED_CONTENT, "v1"),
+        ):
+            with pytest.raises(UserDataValidationError) as exc:
+                await save()
+            assert exc.value.error_type == "forbidden"
+
+        assert [c.args[2] for c in file.admit.await_args_list] == [None, DOCUMENT]
+        file.lock.assert_not_awaited()
+        file.commit.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_removing_a_missing_file_or_the_readme(self, backend, file):
         assert await backend.adelete_versioned(f"{PREFIX}other.json") is None
         assert await backend.adelete_versioned(f"{PREFIX}notes.txt") is None

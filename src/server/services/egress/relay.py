@@ -22,6 +22,12 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import httpx
+from mcp.shared.inbound import (
+    MCP_METHOD_HEADER,
+    MCP_NAME_HEADER,
+    NAME_BEARING_METHODS,
+    encode_header_value,
+)
 
 from harness.config.core import MCPConfig
 from src.config.env import EGRESS_RELAY_SECRET
@@ -47,6 +53,7 @@ from src.server.services.egress.jsonrpc import (
     CanonicalRequest,
     JsonRpcRejected,
     canonicalize_request,
+    colliding_keys,
     with_client,
 )
 from src.server.services.egress.builtin_parts import Caller
@@ -70,6 +77,7 @@ from src.utils.egress_guard import (
     PinnedTarget,
     pin_public_url,
 )
+from src.utils.host_pools import HostPoolTransport
 
 if TYPE_CHECKING:
     from src.server.services.connector_families import GovernedFrame
@@ -107,7 +115,8 @@ MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 # pool closes a connection that goes idle while it holds more than the
 # keep-alive cap, so a cap below the connection limit turned every call past
 # it into a fresh handshake. An idle connection costs one descriptor, and the
-# expiry and the close check clear dead ones.
+# expiry and the close check clear dead ones. The limits hold per vendor
+# hostname, each of which has a pool of its own (see get_relay_client).
 KEEPALIVE_EXPIRY_S = 300.0
 MAX_UPSTREAM_CONNECTIONS = 200
 MAX_KEEPALIVE_CONNECTIONS = MAX_UPSTREAM_CONNECTIONS
@@ -155,17 +164,28 @@ _client: httpx.AsyncClient | None = None
 
 
 def get_relay_client() -> httpx.AsyncClient:
-    """Lazy per-worker upstream client; httpx pools by origin internally."""
+    """Lazy per-worker upstream client, with one connection pool per vendor
+    hostname: a request is sent to the pinned IP, and a pool keyed by that IP
+    alone would carry one vendor's request inside another's TLS session."""
     global _client
     if _client is None or _client.is_closed:
         _client = httpx.AsyncClient(
-            # HTTP/1.1, because httpcore checks an idle HTTP/1.1 connection
-            # for a server-side close before reusing it and checks an HTTP/2
-            # one only against our own expiry. A vendor edge that drops idle
-            # connections sooner than KEEPALIVE_EXPIRY_S (IBKR's does at about
-            # two minutes) then failed the first call after a quiet spell with
-            # RemoteProtocolError in a millisecond, an order call included.
-            http2=False,
+            transport=HostPoolTransport(
+                # HTTP/1.1, because httpcore checks an idle HTTP/1.1
+                # connection for a server-side close before reusing it and
+                # checks an HTTP/2 one only against our own expiry. A vendor
+                # edge that drops idle connections sooner than
+                # KEEPALIVE_EXPIRY_S (IBKR's does at about two minutes) then
+                # failed the first call after a quiet spell with
+                # RemoteProtocolError in a millisecond, an order call included.
+                http2=False,
+                trust_env=False,
+                limits=httpx.Limits(
+                    max_connections=MAX_UPSTREAM_CONNECTIONS,
+                    max_keepalive_connections=MAX_KEEPALIVE_CONNECTIONS,
+                    keepalive_expiry=KEEPALIVE_EXPIRY_S,
+                ),
+            ),
             follow_redirects=False,
             trust_env=False,
             # Every user's calls share this client, so it has to be stateless:
@@ -179,11 +199,6 @@ def get_relay_client() -> httpx.AsyncClient:
                 write=WRITE_TIMEOUT_S,
                 read=READ_IDLE_TIMEOUT_S,
                 pool=CONNECT_TIMEOUT_S,
-            ),
-            limits=httpx.Limits(
-                max_connections=MAX_UPSTREAM_CONNECTIONS,
-                max_keepalive_connections=MAX_KEEPALIVE_CONNECTIONS,
-                keepalive_expiry=KEEPALIVE_EXPIRY_S,
             ),
         )
     return _client
@@ -374,11 +389,9 @@ async def prepare_relay(
     # The member of a running family the destination belongs to, judged on
     # the address the grant was issued for and never on the row's name: the
     # family whose rules are read below is the one about to be dialled.
-    member = (
-        connector_families.member_for_url(grant["destination_url"])
-        if canonical.method == "tools/call"
-        else None
-    )
+    member = connector_families.member_for_url(grant["destination_url"])
+    if member is not None:
+        _check_frame(canonical, _GOVERNED_METHODS, "connection")
     if canonical.method == "tools/call":
         denylist = grant.get("tool_denylist")
         # NULL means the denial was never computed, and for a family's member
@@ -397,9 +410,9 @@ async def prepare_relay(
                 "this connection's capability policy has not been computed",
             )
         # Membership, not absence from a permitted set. The policy names the
-        # curated tools whose capability group the user declined, so a tool it
-        # does not mention passes: one we never classified is not one they said
-        # no to. Compared case- and width-folded because the denial is exact
+        # curated tools whose capability group the user declined; a tool no
+        # capability group classifies is allowed and logged just below, as a
+        # gap of ours rather than a choice of theirs. Compared case- and width-folded because the denial is exact
         # strings while the vendor decides what it considers the same name, and
         # under an allowlist a variant spelling failed shut where here it would
         # sail through.
@@ -437,7 +450,7 @@ async def prepare_relay(
                 403, RelayError.TOOL_BLOCKED, "tool is not offered on this server"
             )
     if platform is not None:
-        _check_platform_frame(canonical)
+        _check_frame(canonical, _PLATFORM_METHODS, "server")
     if canonical.method == "tools/call":
         # Whatever bound the tool or approved the call, a frame that reaches
         # the vendor passes here.
@@ -470,6 +483,15 @@ async def prepare_relay(
         # refuses with the relay's own rejection.
         family = connector_families.governing_family(member, tool)
         if family is not None and member is not None:
+            # What the family approved is read off these arguments. Two
+            # spellings of one key are refused, so the value shown is the
+            # value sent.
+            if (pair := colliding_keys(canonical.arguments or {})) is not None:
+                raise RelayRejection(
+                    400,
+                    RelayError.BAD_REQUEST,
+                    f"arguments {pair[0]!r} and {pair[1]!r} name the same field",
+                )
             governed = await family.authorize_frame(
                 member,
                 tool=tool,
@@ -527,7 +549,7 @@ async def _pin_destination(
 # What a platform grant forwards: the handshake, the tool list and tool
 # calls. Any other method reaches the deployment's paid account with nothing
 # that meters it. ``server/discover`` is the sandbox client's first probe.
-_PLATFORM_METHODS = frozenset(
+_PLATFORM_METHODS: frozenset[str | None] = frozenset(
     {
         "initialize",
         "notifications/initialized",
@@ -539,13 +561,25 @@ _PLATFORM_METHODS = frozenset(
 )
 
 
-def _check_platform_frame(canonical: CanonicalRequest) -> None:
-    if canonical.method not in _PLATFORM_METHODS:
+#: What a connection to a family's member forwards: the handshake, the tool
+#: list, tool calls, a cancel, and a response (``None``), which runs nothing
+#: and only the host sends one (``prepare_relay``). Every other method reaches
+#: an account the family governs with nothing that governs it, so it is
+#: refused rather than judged.
+_GOVERNED_METHODS = _PLATFORM_METHODS | {"notifications/cancelled", None}
+
+
+def _check_frame(
+    canonical: CanonicalRequest, allowed: frozenset[str | None], where: str
+) -> None:
+    """Refuse a method off ``allowed``, and a ``tools/call`` sent as a
+    notification: a governed call is settled from its answer, and a platform
+    one is answered 202 with no result, which settles free while the vendor
+    may still have run and billed the tool."""
+    if canonical.method not in allowed:
         raise RelayRejection(
-            403, RelayError.METHOD_BLOCKED, "JSON-RPC method not offered on this server"
+            403, RelayError.METHOD_BLOCKED, f"JSON-RPC method not offered on this {where}"
         )
-    # A notification is answered 202 with no result, which settles free,
-    # while the vendor may still have run and billed the tool.
     if canonical.method == "tools/call" and canonical.is_notification:
         raise RelayRejection(400, RelayError.BAD_REQUEST, "tools/call needs an id")
 
@@ -578,15 +612,15 @@ def _vendor_headers(
     }
     headers.setdefault("accept", "application/json, text/event-stream")
     headers.setdefault("content-type", "application/json")
-    # The gate reads the body, so on a gated call the body has to be what the
-    # vendor routes on too. Both headers are agent-writable, and a vendor whose
-    # gateway dispatches on ``Mcp-Name`` would otherwise run a name the policy
-    # never saw. Re-emitted from the canonical frame rather than dropped, so a
-    # header-routing vendor keeps working; only tools/call, because that is the
-    # only method whose name this parser authoritatively knows.
-    if prepared.canonical.method == "tools/call":
-        headers["mcp-method"] = prepared.canonical.method
-        headers["mcp-name"] = prepared.canonical.tool_name or ""
+    # Every check here reads the body, so the body has to be what the vendor
+    # routes on too. Both headers are caller-writable, and a gateway that
+    # dispatches on ``Mcp-Method`` or ``Mcp-Name`` would otherwise run a method
+    # or a name no check saw. So the caller's are dropped on every frame and
+    # the relay writes them from the canonical frame, the way an SDK client
+    # does (``mcp.shared.inbound``), so a header-routing vendor keeps working.
+    headers.pop("mcp-method", None)
+    headers.pop("mcp-name", None)
+    headers.update(_routing_headers(prepared.canonical))
     # Last, and never merged with what came in: the credential is the one part
     # of this request the caller has no say in. A built-in's carries the
     # client and the caller's identity over everything else
@@ -594,6 +628,24 @@ def _vendor_headers(
     # allowlist above, so the computer can send no second copy.
     headers.update(prepared.credential.headers)
     return headers
+
+
+def _routing_headers(canonical: CanonicalRequest) -> dict[str, str]:
+    """``Mcp-Method`` and ``Mcp-Name`` as the frame itself gives them; none
+    for a response, which names no method."""
+    if canonical.method is None:
+        return {}
+    out = {MCP_METHOD_HEADER: encode_header_value(canonical.method)}
+    params = (canonical.frame or {}).get("params")
+    key = NAME_BEARING_METHODS.get(canonical.method)
+    name = (
+        canonical.tool_name
+        if canonical.method == "tools/call"
+        else params.get(key) if key is not None and isinstance(params, dict) else None
+    )
+    if isinstance(name, str):
+        out[MCP_NAME_HEADER] = encode_header_value(name)
+    return out
 
 
 def _is_vendor_redirect(status: int) -> bool:

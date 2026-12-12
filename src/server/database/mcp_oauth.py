@@ -19,6 +19,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Sequence
 
+from psycopg.errors import ExternalRoutineInvocationException
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
@@ -274,6 +275,48 @@ async def get_connection_by_id(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class Unreadable:
+    """A connection whose credentials do not decrypt under the current key
+    (written under an earlier one, or corrupt): only its summary, since they
+    can be neither spent nor revoked anywhere."""
+
+    summary: ConnectionSummary
+
+
+async def get_refresh_bundle(
+    user_id: str, server_name: str
+) -> RefreshBundle | Unreadable | None:
+    """One connection's full bundle, :class:`Unreadable`, or None for no row."""
+    return await _fetch_refresh_bundle(
+        "user_id = %s AND server_name = %s", (user_id, server_name)
+    )
+
+
+async def get_refresh_bundle_by_id(
+    connection_id: str, *, conn=None
+) -> RefreshBundle | Unreadable | None:
+    """:func:`get_refresh_bundle` by id, joining ``conn``'s transaction."""
+    return await _fetch_refresh_bundle("connection_id = %s", (connection_id,), conn=conn)
+
+
+async def _fetch_refresh_bundle(
+    where: str, params: tuple, *, conn=None
+) -> RefreshBundle | Unreadable | None:
+    """The decrypt runs in a savepoint of the caller's transaction (in one of
+    its own without one), so a failed one aborts only itself: a lock the
+    caller took before stays held, and its transaction goes on."""
+    async with get_db_connection(conn) as db:
+        try:
+            async with db.transaction():
+                return await _fetch_one(  # type: ignore[return-value]
+                    where, params, secrets=Secrets.FULL, conn=db
+                )
+        except ExternalRoutineInvocationException:  # pgcrypto: wrong key or corrupt data
+            summary = await _fetch_one(where, params, secrets=Secrets.NONE, conn=db)
+            return Unreadable(summary) if summary is not None else None
+
+
 # Decrypted columns per mode, in SELECT order, and the record each mode hands
 # back — the concrete class IS the mode, so a reader can only reach a secret it
 # actually paid to decrypt.
@@ -431,18 +474,36 @@ async def mark_status(
     disconnects would otherwise land its outcome on the surrendered row and put
     it back in the servable set. Writing ``revoked`` onto ``revoked`` still
     succeeds, so disconnect stays idempotent.
+
+    ``revoked`` also drops every credential the row holds: both tokens and the
+    client secret, and the registration that secret belongs to, which is no use
+    without it. A public client's registration is kept for the next connect to
+    reuse. Nothing reads a revoked row's tokens, so keeping them only kept them
+    exposed.
     """
     status = ConnectionStatus(status)  # rejects anything outside the vocabulary
+    revoking = status is ConnectionStatus.REVOKED
     async with get_db_connection(conn) as db:
         async with db.cursor() as cur:
             await cur.execute(
                 """
                 UPDATE user_mcp_oauth_connections
-                SET status = %s, updated_at = NOW()
+                SET status = %s, updated_at = NOW(),
+                    access_token = CASE WHEN %s THEN NULL ELSE access_token END,
+                    refresh_token = CASE WHEN %s THEN NULL ELSE refresh_token END,
+                    -- The right-hand sides read the row as it was, so this
+                    -- tests the secret being dropped beside it.
+                    client_info = CASE WHEN %s AND client_secret IS NOT NULL
+                        THEN NULL ELSE client_info END,
+                    client_secret = CASE WHEN %s THEN NULL ELSE client_secret END
                 WHERE connection_id = %s
                   AND (status <> 'revoked' OR %s::text = 'revoked')
                 """,
-                (status.value, connection_id, status.value),
+                (
+                    status.value,
+                    revoking, revoking, revoking, revoking,
+                    connection_id, status.value,
+                ),
             )
             if cur.rowcount == 1:
                 logger.info(
@@ -575,3 +636,38 @@ async def connection_urls(connection_ids: Sequence[str]) -> dict[str, str]:
                 (list(connection_ids),),
             )
             return {str(r["connection_id"]): r["server_url"] for r in await cur.fetchall()}
+
+
+async def seal_texts(values: Sequence[str]) -> list[str]:
+    """Each value encrypted with the at-rest key, ASCII-armored.
+
+    For a connect's secrets while they wait outside this table, in the Redis
+    record its callback claims: encrypted the way this table's are, so a reader
+    of Redis (or of its snapshots) holds nothing it can use.
+    """
+    if not values:
+        return []
+    key = _get_encryption_key()
+    columns = ", ".join(
+        f"armor(pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'))" for _ in values
+    )
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                f"SELECT {columns}", tuple(p for v in values for p in (v, key))
+            )
+            return list(await cur.fetchone())
+
+
+async def open_texts(values: Sequence[str]) -> list[str]:
+    """:func:`seal_texts` undone. Raises for a value it did not seal."""
+    if not values:
+        return []
+    key = _get_encryption_key()
+    columns = ", ".join("pgp_sym_decrypt(dearmor(%s), %s)" for _ in values)
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                f"SELECT {columns}", tuple(p for v in values for p in (v, key))
+            )
+            return list(await cur.fetchone())

@@ -16,6 +16,7 @@ from src.server.services.llm.subagents import run_effort
 from src.server.utils.api import (
     CurrentUserId,
     database_unavailable,
+    is_server_request,
     service_token_matches,
 )
 from src.server.models.chat import ChatRequest
@@ -242,6 +243,8 @@ async def _admit_new_thread(
     """A new thread's first turn; an external id + platform already known
     resolves to that thread."""
     thread_id = None
+    # Cleared before the lookup too: only a channel gateway names an external id.
+    request = _client_body(request, raw_request)
     if request.external_thread_id and request.platform:
         thread_id = await lookup_thread_by_external_id(
             request.platform, request.external_thread_id, principal.user_id
@@ -287,27 +290,15 @@ async def send_thread_message(
     return await _handle_send_message(turn.body, turn.auth, turn.thread_id, raw_request)
 
 
-def _is_service_request(raw_request: Request | None) -> bool:
-    """Whether the server sent ``raw_request`` itself: it carries the service
-    token, or oss mode has no token configured to check, which trusts the
-    self-dispatch, from anything the owner fallback would answer
-    (``owner_requests``)."""
-    from src.config.settings import HOST_MODE
-    from src.server.auth.owner_requests import is_owner
-
-    token = _get_service_token()
-    sent = raw_request.headers.get("X-Service-Token", "") if raw_request else ""
-    trusted = HOST_MODE == "oss" and not token and (raw_request is None or is_owner(raw_request.scope))
-    return service_token_matches(sent, token) or trusted
-
-
 # Fields only the server's own requests set. A user's copy would post a system
 # message, label their message as a report-back or a wakeup (whose turn may end
 # without a reply) or as file comments it does not carry, forge a report-back
 # watch's cleanup, or settle a parked steer as its own turn; ``surface_rules``
 # is a channel gateway's, whose text rides the operator role on providers with
 # a native channel. ``set_aside_card_of`` sets aside a card the user has not
-# answered, which only a report-back's turn decides.
+# answered, which only a report-back's turn decides. ``external_thread_id`` is
+# a channel gateway's too: a ``(platform, external_id)`` pair is unique across
+# every user, so only a channel gateway stamps it.
 _SERVER_ONLY_FIELDS = (
     "query_type",
     "set_aside_card_of",
@@ -322,6 +313,7 @@ _SERVER_ONLY_FIELDS = (
     "automation_earlier_runs",
     "disable_subagents",
     "surface_rules",
+    "external_thread_id",
     "steer_job_id",
     "artifact_comments",
     "checked_computer_id",
@@ -335,7 +327,7 @@ def _client_body(request: ChatRequest, raw_request: Request) -> ChatRequest:
     regenerate of a turn that never started takes the type the turn's row
     stored, a report-back's ``system``, which a strip after it would clear.
     """
-    if _is_service_request(raw_request):
+    if is_server_request(raw_request):
         return request
     cleared = {name: None for name in _SERVER_ONLY_FIELDS if getattr(request, name)}
     return request.model_copy(update=cleared) if cleared else request
@@ -543,7 +535,7 @@ async def _handle_send_message(
         # always the server's own, so ``is_dispatch`` alone says so below.
         _req_token = (raw_request.headers.get("X-Service-Token", "") if raw_request else "")
         _svc_token = _get_service_token()
-        is_internal = _is_service_request(raw_request)
+        is_internal = is_server_request(raw_request)
         is_dispatch = bool(
             raw_request and raw_request.headers.get("X-Dispatch") == "background"
         )

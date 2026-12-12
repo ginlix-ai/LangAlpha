@@ -49,14 +49,14 @@ def test_a_wakeup_request_is_a_notification_turn():
 def test_a_client_cannot_claim_a_wakeup_turn():
     assert "wakeup" in messaging._SERVER_ONLY_FIELDS
     request = ChatRequest(query_type="wakeup", wakeup=NOTICES)
-    with patch.object(messaging, "_is_service_request", return_value=False):
+    with patch.object(messaging, "is_server_request", return_value=False):
         cleared = messaging._client_body(request, object())
     assert (cleared.query_type, cleared.wakeup) == (None, None)
 
 
 def test_the_server_keeps_the_wakeup_it_posts():
     request = ChatRequest(query_type="wakeup", wakeup=NOTICES)
-    with patch.object(messaging, "_is_service_request", return_value=True):
+    with patch.object(messaging, "is_server_request", return_value=True):
         assert messaging._client_body(request, object()) is request
 
 

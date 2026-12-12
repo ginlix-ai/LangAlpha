@@ -140,6 +140,24 @@ def registered_client(
     )
 
 
+def token_request_auth(
+    client: OAuthClientInformationFull, form: dict[str, str]
+) -> tuple[dict[str, str], dict[str, str]]:
+    """``(data, headers)`` for a form POST that authenticates as ``client``
+    does at the token endpoint (RFC 6749 §2.3.1), via the SDK's
+    ``prepare_token_auth``."""
+    data, headers = build_context(
+        client_metadata=client, client_info=client
+    ).prepare_token_auth(form, {"Content-Type": "application/x-www-form-urlencoded"})
+    if client.client_secret and client.token_endpoint_auth_method is None:
+        # A registration that never stated a method. The SDK sends no
+        # credential at all in that case, which 401s a confidential client;
+        # RFC 6749 §2.3.1 leaves the default to the server and the body form is
+        # what such clients accept, so it stays the fallback here.
+        data["client_secret"] = client.client_secret
+    return data, headers
+
+
 async def exchange_token(
     token_endpoint: str,
     grant: dict[str, str],
@@ -153,17 +171,7 @@ async def exchange_token(
     rotating one may already have consumed the refresh token), we just could
     not read the answer — the same posture as a lost response.
     """
-    data, headers = build_context(
-        client_metadata=client_info, client_info=client_info
-    ).prepare_token_auth(
-        dict(grant), {"Content-Type": "application/x-www-form-urlencoded"}
-    )
-    if client_info.client_secret and client_info.token_endpoint_auth_method is None:
-        # A registration that never stated a method. The SDK sends no
-        # credential at all in that case, which 401s a confidential client;
-        # RFC 6749 §2.3.1 leaves the default to the server and the body form is
-        # what such clients accept, so it stays the fallback here.
-        data["client_secret"] = client_info.client_secret
+    data, headers = token_request_auth(client_info, dict(grant))
 
     try:
         async with oauth_http_client() as client:

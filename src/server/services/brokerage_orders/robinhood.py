@@ -114,6 +114,18 @@ _STATUS_CLASSES: dict[str, AssetClass] = {
 # accepts in the column every later read is built from.
 _ACCOUNT_KEYS = ("account_number", "rhs_account_number")
 _ORDER_ID_KEYS = ("order_id", "id")
+# The spellings a request may use for one field, each read by ``_first``.
+_QUANTITY_KEYS = ("quantity", "asset_quantity")
+_PRICE_KEYS = ("price", "limit_price")
+_AMOUNT_KEYS = ("dollar_amount", "quote_amount")
+_EQUITY_ID_KEYS = ("instrument_id", "instrument")
+_STRATEGY_KEYS = ("strategy", "opening_strategy", "closing_strategy")
+_CHAIN_KEYS = ("chain_symbol", "symbol", "underlying_symbol")
+_PAIR_KEYS = ("symbol", "currency_pair", "pair")
+_OPTION_ID_KEYS = ("option_id", "option", "instrument_id", "id")
+_EXPIRATION_KEYS = ("expiration_date", "expiration")
+_STRIKE_KEYS = ("strike_price", "strike")
+_RIGHT_KEYS = ("option_type", "right")
 
 ADVANCED_PLACE = "place_advanced_order"
 ADVANCED_CANCEL = "cancel_advanced_order"
@@ -283,7 +295,7 @@ def _notional(args: Mapping[str, Any]) -> Money | None:
     if isinstance(wrapped, Mapping):
         amount = as_decimal(wrapped.get("amount"))
     else:
-        amount = as_decimal(_first(args, ("dollar_amount", "quote_amount")))
+        amount = as_decimal(_first(args, _AMOUNT_KEYS))
     if amount is None:
         return None
     return Money(amount=amount, currency=_currency(args))
@@ -295,7 +307,7 @@ def _equity_instrument(
     symbol = as_text(args.get("symbol"))
     if symbol:
         return "equity", EquityRef(symbol=symbol)
-    opaque = as_text(_first(args, ("instrument_id", "instrument")))
+    opaque = as_text(_first(args, _EQUITY_ID_KEYS))
     return ("equity", OpaqueRef(raw_code=opaque)) if opaque else ("other", None)
 
 
@@ -308,14 +320,11 @@ def _leg_option(
     the expiration, the strike and the right, while the chain symbol they all
     belong to sits on the order above them and is passed back down.
     """
-    underlying = (
-        as_text(_first(leg, ("chain_symbol", "symbol", "underlying_symbol")))
-        or underlying
-    )
-    expiration = as_date(_first(leg, ("expiration_date", "expiration")))
-    strike = as_decimal(_first(leg, ("strike_price", "strike")))
-    right = _RIGHTS.get(str(_first(leg, ("option_type", "right")) or "").casefold())
-    option_id = as_text(_first(leg, ("option_id", "option", "instrument_id", "id")))
+    underlying = as_text(_first(leg, _CHAIN_KEYS)) or underlying
+    expiration = as_date(_first(leg, _EXPIRATION_KEYS))
+    strike = as_decimal(_first(leg, _STRIKE_KEYS))
+    right = _RIGHTS.get(str(_first(leg, _RIGHT_KEYS) or "").casefold())
+    option_id = as_text(_first(leg, _OPTION_ID_KEYS))
     if underlying and (expiration or strike or right):
         return OptionRef(
             underlying=underlying,
@@ -337,10 +346,8 @@ def _option_instrument(
     ``opening_strategy`` / ``closing_strategy``, so it rides along with the legs
     rather than standing in for them.
     """
-    strategy = as_text(
-        _first(args, ("strategy", "opening_strategy", "closing_strategy"))
-    )
-    chain = as_text(_first(args, ("chain_symbol", "symbol", "underlying_symbol")))
+    strategy = as_text(_first(args, _STRATEGY_KEYS))
+    chain = as_text(_first(args, _CHAIN_KEYS))
     legs = args.get("legs")
     carried = (
         tuple(dict(leg) for leg in legs if isinstance(leg, Mapping))
@@ -364,7 +371,7 @@ def _option_instrument(
 def _crypto_instrument(
     args: Mapping[str, Any],
 ) -> tuple[AssetClass, InstrumentRef | None]:
-    pair = as_text(_first(args, ("symbol", "currency_pair", "pair")))
+    pair = as_text(_first(args, _PAIR_KEYS))
     return ("crypto", CryptoRef(pair=pair)) if pair else ("other", None)
 
 
@@ -430,10 +437,10 @@ def _place(args: Mapping[str, Any], asset_class: AssetClass) -> BrokerOrder:
         asset_class=resolved,
         instrument=instrument,
         side=_side(args),
-        qty=as_decimal(_first(args, ("quantity", "asset_quantity"))),
+        qty=as_decimal(_first(args, _QUANTITY_KEYS)),
         notional=_notional(args),
         order_type=_order_type(args),
-        limit_price=as_decimal(_first(args, ("price", "limit_price"))),
+        limit_price=as_decimal(_first(args, _PRICE_KEYS)),
         stop_price=as_decimal(args.get("stop_price")),
         time_in_force=_TIF.get(str(args.get("time_in_force") or "").casefold()),
         session=_session(args),
@@ -1159,6 +1166,26 @@ class RobinhoodOrderAdapter(OrderAdapter):
     # "Replace order" in Robinhood's app places the new order about a second
     # before it cancels the old one; neither row names the other.
     edits_by_replace = True
+    # Every ``_first`` a request goes through, and the one-of choices the
+    # readers above make (a symbol before an instrument id, the legs before a
+    # leg at the top, ``market_hours`` before ``extended_hours``).
+    request_aliases = (
+        _ACCOUNT_KEYS,
+        _ORDER_ID_KEYS,
+        _QUANTITY_KEYS,
+        _PRICE_KEYS,
+        ("dollar_based_amount", *_AMOUNT_KEYS),
+        ("market_hours", "extended_hours"),
+        _STRATEGY_KEYS,
+        ("symbol", *_EQUITY_ID_KEYS),
+        _CHAIN_KEYS,
+        _PAIR_KEYS,
+        ("legs", "option_id", "option", "instrument_id"),
+        _OPTION_ID_KEYS,
+        _EXPIRATION_KEYS,
+        _STRIKE_KEYS,
+        _RIGHT_KEYS,
+    )
 
     def parse_request(self, tool: str, args: Mapping[str, Any]) -> BrokerOrder | None:
         entry = order_tool(VENDOR, tool)

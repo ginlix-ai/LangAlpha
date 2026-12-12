@@ -22,6 +22,7 @@ from src.utils.egress_guard import (
     pin_public_url,
     strip_reserved_headers,
 )
+from src.utils.host_pools import HostPoolTransport2
 
 # One ladder for every OAuth hop: these are interactive, user-facing calls.
 DEFAULT_TIMEOUT = httpx2.Timeout(15.0, connect=5.0)
@@ -51,8 +52,14 @@ class OAuthHopBlocked(Exception):
 
 
 def oauth_http_client() -> httpx2.AsyncClient:
-    """Client for OAuth hops: no redirects, no env proxies, short timeouts."""
+    """Client for OAuth hops: no redirects, no env proxies, short timeouts.
+
+    A connection is kept per hostname. A pinned request's URL names the IP,
+    so the pool keeps a connection per hostname, and reuses it only for the
+    name it was opened and verified for.
+    """
     return httpx2.AsyncClient(
+        transport=HostPoolTransport2(trust_env=False),
         follow_redirects=False,
         trust_env=False,
         timeout=DEFAULT_TIMEOUT,

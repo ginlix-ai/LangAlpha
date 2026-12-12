@@ -479,6 +479,15 @@ def _sent_input_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
     return _flat_root(schema.get("input_schema") or {"type": "object"})
 
 
+def _declared_parameters(schema: Mapping[str, Any]) -> list[str]:
+    """The top-level parameters a tool's input schema declares, a root
+    ``$ref`` (``{"$ref": "#/$defs/order"}``) followed to the object it names."""
+    sent = _sent_input_schema(schema)
+    root = _branch(sent, sent, {}, 0)
+    properties = root.get("properties") if isinstance(root, Mapping) else None
+    return sorted(properties) if isinstance(properties, Mapping) else []
+
+
 def _folded(
     root: Mapping[str, Any], node: Mapping[str, Any], folded: dict[str, Any], depth: int
 ) -> dict[str, Any]:
@@ -708,6 +717,14 @@ async def prepare_direct_mcp_tools(
                     # must not tell the model this one is call-only.
                     "sandboxed": direct.sandboxed,
                     "approval": direct.resolved.approval,
+                    # An order tool's declared parameters, which its ledger
+                    # holds a call to before the card shows it: a key the
+                    # schema does not name is one no card can show.
+                    **(
+                        {"parameters": _declared_parameters(schema)}
+                        if direct.resolved.order is not None
+                        else {}
+                    ),
                 },
                 # What its trace runs are filed under. A server the user added
                 # is named by the user, and the digest posts to a shared

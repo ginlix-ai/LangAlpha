@@ -1169,10 +1169,12 @@ class TestOutboundHeaders:
         assert "application/json" in sent["content-type"]
 
     @pytest.mark.asyncio
-    async def test_modern_negotiation_headers_pass_through(self, env, client):
+    async def test_modern_negotiation_headers_reach_the_vendor(self, env, client):
         # The 2026-07-28 stateless negotiation rides Mcp-Method / Mcp-Name;
         # without them a modern server can't discover through the relay and
-        # every connector silently pins to the legacy handshake.
+        # every connector silently pins to the legacy handshake. The relay
+        # writes them from the body: a method that names nothing carries no
+        # Mcp-Name, whatever the caller sent.
         await _post(
             client,
             token=_jwt(),
@@ -1182,7 +1184,30 @@ class TestOutboundHeaders:
 
         sent = env.vendor.last.headers
         assert sent["mcp-method"] == "server/discover"
-        assert sent["mcp-name"] == "probe_tool"
+        assert "mcp-name" not in sent
+
+    @pytest.mark.asyncio
+    async def test_a_forged_method_header_is_rewritten_on_every_method(
+        self, env, client
+    ):
+        await _post(
+            client,
+            token=_jwt(),
+            body=_rpc(method="tools/list"),
+            headers={"mcp-method": "tools/call", "mcp-name": "place_equity_order"},
+        )
+
+        sent = env.vendor.last.headers
+        assert sent["mcp-method"] == "tools/list"
+        assert "mcp-name" not in sent
+
+    @pytest.mark.asyncio
+    async def test_a_method_header_is_written_when_the_caller_sent_none(
+        self, env, client
+    ):
+        await _post(client, token=_jwt(), body=_rpc(method="tools/list"))
+
+        assert env.vendor.last.headers["mcp-method"] == "tools/list"
 
     @pytest.mark.asyncio
     async def test_a_call_reaches_the_vendor_under_the_name_the_gate_read(
@@ -2017,7 +2042,8 @@ class TestSsrfPosture:
 
         client = get_relay_client()
         try:
-            pool = client._transport._pool
+            vendor = httpx.Request("POST", "https://v.test")
+            pool = client._transport.transport_for(vendor)._pool
             assert pool._keepalive_expiry >= 10 * httpx.Limits().keepalive_expiry
         finally:
             await close_relay_client()
@@ -2033,7 +2059,8 @@ class TestSsrfPosture:
 
         client = get_relay_client()
         try:
-            pool = client._transport._pool
+            vendor = httpx.Request("POST", "https://v.test")
+            pool = client._transport.transport_for(vendor)._pool
             assert pool._http1 is True
             assert pool._http2 is False
             # One connection per call in flight, so a keep-alive cap below the

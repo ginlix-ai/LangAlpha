@@ -35,6 +35,7 @@ from src.server.models.computer import ComputerRemoveRequest
 from src.server.models.vault import CliEnvImport, SecretAsk
 from src.server.models.workflow import RetryRequest
 from src.server.models.workspace import WorkspaceCreate
+from src.server.services.automations import held
 from src.server.services.automations.lifecycle import AutomationRefusal
 from src.server.services import cli_approvals as store
 from src.server.services import vault_import
@@ -548,6 +549,8 @@ def rows(monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(cli_approval, "in_shared_workspace", in_shared)
     monkeypatch.setattr(cli_approval, "turn_place", place)
     monkeypatch.setattr(cli_approval, "get_automation", automation)
+    monkeypatch.setattr(held, "get_automation", automation)
+    monkeypatch.setattr(held, "get_thread_auth_meta", auth_meta)
     monkeypatch.setattr(cli_approval.runs_db, "get_latest_attempt", latest)
     monkeypatch.setattr(cli_approval, "run_named_by_key", keyed)
     monkeypatch.setattr(cli_approval, "get_workspace", workspace)
@@ -570,7 +573,7 @@ def rows(monkeypatch) -> SimpleNamespace:
     async def any_place(user_id, name, workspace_id, conn=None, pref=None):
         return None
 
-    monkeypatch.setattr(cli_approval, "check_claude_code_hosted", any_place)
+    monkeypatch.setattr(held, "check_claude_code_hosted", any_place)
     return world
 
 
@@ -1382,7 +1385,7 @@ async def test_a_claude_code_place_the_route_refuses_is_left_to_it(built, rows, 
     async def refuse(user_id, name, workspace_id, conn=None, pref=None):
         raise AutomationRefusal("Claude Code can't run there", field="llm_model")
 
-    monkeypatch.setattr(cli_approval, "check_claude_code_hosted", refuse)
+    monkeypatch.setattr(held, "check_claude_code_hosted", refuse)
 
     await cli_approval.automation_runs(
         _request(), TOKEN, "create", body=_automation(workspace_id=OTHER_WORKSPACE)
@@ -1396,7 +1399,7 @@ async def test_a_model_the_route_refuses_is_left_to_the_route(built, rows, monke
     async def refuse(user_id, name, pref):
         raise AutomationRefusal(f"unknown model {name!r}", field="llm_model")
 
-    monkeypatch.setattr(cli_approval, "check_model", refuse)
+    monkeypatch.setattr(held, "check_model", refuse)
 
     await cli_approval.automation_runs(
         _request(), TOKEN, "create",
@@ -1404,6 +1407,34 @@ async def test_a_model_the_route_refuses_is_left_to_the_route(built, rows, monke
     )
 
     assert built == [None]
+
+
+@pytest.mark.asyncio
+async def test_a_model_the_gate_refuses_does_not_skip_a_loop_through_the_stored_pin(
+    built, rows, monkeypatch
+):
+    # The route judges the model again later, maybe otherwise (a custom model
+    # added meanwhile), so the loop is refused whatever the model.
+    rows.automations[AUTOMATION] = {
+        "name": "Brief",
+        "instruction": "Summarize.",
+        "workspace_id": WORKSPACE,
+        "conversation_thread_id": THREAD,
+    }
+
+    async def refuse(user_id, name, pref):
+        raise AutomationRefusal(f"unknown model {name!r}", field="llm_model")
+
+    monkeypatch.setattr(held, "check_model", refuse)
+
+    message = await _forbidden(
+        cli_approval.automation_runs(
+            _request(), TOKEN, "edit", automation_id=AUTOMATION,
+            body=AutomationUpdate(llm_model="no-such-model"),
+        )
+    )
+
+    assert "conversation it runs in" in message
 
 
 @pytest.mark.asyncio
@@ -1581,7 +1612,7 @@ async def test_a_chat_the_route_would_refuse_to_deliver_to_asks_nothing(
         checked.append(list(methods))
         raise DeliveryRefused([("slack:T1/C1", "no messaging service")])
 
-    monkeypatch.setattr(cli_approval, "check_delivery", refuse)
+    monkeypatch.setattr(held, "check_delivery", refuse)
 
     await cli_approval.automation_runs(
         _request(), TOKEN, "create",

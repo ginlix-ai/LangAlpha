@@ -181,6 +181,8 @@ def _refusing(path: str) -> Iterator[None]:
             raise LivefsError(Refusal.UNAVAILABLE, exc.hint, path) from exc
         if exc.error_type == "exists":
             raise LivefsError(Refusal.EXISTS, exc.message, path) from exc
+        if exc.error_type == "forbidden":
+            raise LivefsError(Refusal.READ_ONLY, exc.message, path) from exc
         if exc.error_type == "deleted":
             raise LivefsError(
                 Refusal.NOT_FOUND,

@@ -17,7 +17,7 @@ import logging
 import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 
 from harness.agent.backends import CompositeFilesystemBackend
@@ -251,7 +251,8 @@ class LivefsTree:
     ) -> None:
         self._identity = identity
         self._store = store
-        self._context = context or CallContext()
+        # The token names the computer a save comes from (``CallContext``).
+        self._context = replace(context or CallContext(), computer_id=identity.computer_id)
         self._layout = SandboxLayout.for_root(identity.root_dir)
         self._built: dict[_Scope, CompositeFilesystemBackend | None] = {}
 

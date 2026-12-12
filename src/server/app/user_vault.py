@@ -12,13 +12,20 @@ Endpoints:
 - GET    /api/v1/mcp/vault/secrets/{name}/reveal
 - DELETE /api/v1/mcp/vault/secrets/{name}
 - POST   /api/v1/mcp/vault/import
+
+A person's surface: only a signed-in session reaches it. ``CurrentUserId``
+already refuses every token (personal, an outside app's, a computer's), and
+the server's own service token too: no service reads or writes a user's
+secrets through these routes. The
+secrets reach each computer by injection (``computer_manager``'s
+``push_user_vault``), not here.
 """
 
 from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from src.server.services import activity
 from src.server.services.activity import Action
@@ -37,11 +44,19 @@ from src.server.app.errors import SECRET_BODY
 from src.server.models.vault import AppEnvImport, CreateSecretRequest, UpdateSecretRequest
 from src.server.services import vault_import, vault_writes
 from src.server.services.vault_invalidation import after_secret_change
-from src.server.utils.api import CurrentUserId, handle_api_exceptions
+from src.server.utils.api import (
+    CurrentUserId,
+    handle_api_exceptions,
+    refuse_service_token,
+)
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/mcp", tags=["User Vault Secrets"])
+router = APIRouter(
+    prefix="/api/v1/mcp",
+    tags=["User Vault Secrets"],
+    dependencies=[Depends(refuse_service_token)],
+)
 
 
 def _collect_config_blueprints(withheld: frozenset[str]) -> dict[str, dict]:

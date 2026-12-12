@@ -9,7 +9,8 @@ through. No vendor token ever exists inside a sandbox in any form.
 Deliberately outside the /api namespace: a machine endpoint, with clean
 URLs on a dedicated API host (api.example.com/v1/egress/...).
 
-Ships in OSS as an ordinary route: with no EGRESS_RELAY_SECRET configured it
+Ships in OSS as an ordinary route: with no EGRESS_RELAY_SECRET configured, or
+one shorter than 32 bytes (which also stops the server at start-up), it
 answers 503 and is inert.
 """
 

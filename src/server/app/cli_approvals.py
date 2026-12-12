@@ -8,6 +8,9 @@ requests would defeat them. The request waiting on an answer is held by
 A request for a secret is answered with its value, which is saved to the
 vault before the request is approved, and never with a bare yes, which would
 tell the agent a secret was saved that was not.
+
+The server's own call answers none of the requests that write or delete a
+secret: as on the vault's own routes, no service changes a user's secrets.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, StrictBool
 
-from src.server.dependencies.principal import CurrentPrincipal, Principal
+from src.server.dependencies.principal import CurrentPrincipal, Principal, forbidden
 from src.server.app.errors import SECRET_BODY
 from src.server.database.user_vault_secrets import VaultRefusal
 from src.server.models.vault import SecretAnswer
@@ -30,6 +33,9 @@ from src.server.services import cli_approvals, vault_writes
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/cli/approvals", tags=["CLI approvals"])
+
+#: The requests whose answer writes or deletes a secret.
+_VAULT_ACTIONS = frozenset({cli_approvals.SECRET_REQUEST, "secret_import", "secret_delete"})
 
 
 class ApprovalDecision(BaseModel):
@@ -46,6 +52,11 @@ def _person(principal: Principal) -> str:
             },
         )
     return principal.user_id
+
+
+def _refuse_service(principal: Principal) -> None:
+    if principal.auth == "service":
+        raise forbidden("Vault secrets are reached only by the signed-in user")
 
 
 @router.get("")
@@ -92,6 +103,10 @@ async def decide_approval(
 ) -> dict[str, Any]:
     user_id = _person(principal)
     with _answering():
+        if principal.auth == "service":
+            approval = await cli_approvals.get(user_id, str(approval_id))
+            if approval is not None and approval.action in _VAULT_ACTIONS:
+                _refuse_service(principal)
         return await cli_approvals.decide(user_id, str(approval_id), approve=body.approve)
 
 
@@ -104,6 +119,7 @@ async def answer_with_secret(
     secret saved under the name since the dialog said "add" is refused
     (``secret_taken``), so the user sees the replacement before it happens."""
     user_id = _person(principal)
+    _refuse_service(principal)
     with _answering():
         approval = await cli_approvals.waiting(user_id, str(approval_id), with_value=True)
         name = approval.summary["target"]["name"]

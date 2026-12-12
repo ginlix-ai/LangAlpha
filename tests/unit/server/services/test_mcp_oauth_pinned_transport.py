@@ -8,6 +8,8 @@ the response body errors past the cap instead of buffering unbounded.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 import httpx2
@@ -16,6 +18,7 @@ from src.server.services.mcp_oauth.http import (
     DISCOVERY_MAX_BYTES,
     OAuthHopBlocked,
     PinnedSessionTransport,
+    oauth_http_client,
     pinned_discovery_client,
 )
 from src.utils.egress_guard import PinnedTarget
@@ -154,3 +157,52 @@ async def test_the_discovery_client_is_wired_to_the_pin():
         assert transport._max_bytes == DISCOVERY_MAX_BYTES
         assert client.follow_redirects is False
         assert client.headers["Authorization"] == "Bearer t"
+
+
+# A loopback listener, nothing beyond.
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_hops_to_two_hosts_on_one_address_get_their_own_connections():
+    """A pinned hop's URL names the IP, so a kept connection would be reused
+    for the next host on the same address, under the first host's SNI. Two
+    hops sent the way pinned_request sends them must not share one."""
+    peers: list[tuple[str, int]] = []
+
+    async def _serve(reader, writer):
+        while True:
+            head = await reader.readuntil(b"\r\n\r\n")
+            if not head:
+                break
+            peers.append(writer.get_extra_info("peername"))
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
+                b"Connection: keep-alive\r\n\r\n{}"
+            )
+            await writer.drain()
+
+    async def _serve_until_closed(reader, writer):
+        try:
+            await _serve(reader, writer)
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(_serve_until_closed, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        async with oauth_http_client() as client:
+            for host in ("mcp.example.test", "auth.example.test"):
+                response = await client.get(
+                    f"http://127.0.0.1:{port}/",
+                    headers={"Host": host},
+                    extensions={"sni_hostname": host},
+                )
+                assert response.status_code == 200
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    assert len(peers) == 2
+    assert peers[0] != peers[1]
