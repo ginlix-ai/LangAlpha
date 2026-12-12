@@ -42,6 +42,8 @@ export interface DriveContextValue {
     newFolder: (dir: string) => void;
     /** Marks a file as a memo, changes a memo's details, or takes the mark off. */
     memo: (entry: DriveEntry, kind: 'mark' | 'edit' | 'unmark') => void;
+    /** Publishes a file, folder or memo to a knowledge base, or an update of what it was published as. */
+    publish: (entry: DriveEntry) => void;
   };
 }
 

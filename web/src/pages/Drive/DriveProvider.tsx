@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { PublishToKnowledge } from '@/components/knowledge/LazyPublishToKnowledge';
+import type { DriveEntry } from '@/types/drive';
 import { NameDialog, PlaceDialog, type NameAsk, type PlaceAsk } from './components/DriveDialogs';
 import { MemoMarkDialog, type MemoAsk } from './components/MemoMarkDialog';
 import { DriveContext, type DriveContextValue } from './driveContext';
@@ -8,6 +10,7 @@ type Asked = { key: number; space: string | null } & (
   | { name: NameAsk }
   | { placing: PlaceAsk }
   | { memo: MemoAsk }
+  | { publish: DriveEntry }
 );
 
 /**
@@ -23,7 +26,7 @@ export function DriveProvider({ children, ...value }: Omit<DriveContextValue, 'a
   // With another space in view (Back, a link, a space lost) the question is
   // dropped: answered there, it would rename or move that space's file.
   if (asked && asked.space !== space) setAsked(null);
-  const ask = (next: { name: NameAsk } | { placing: PlaceAsk } | { memo: MemoAsk }) => {
+  const ask = (next: { name: NameAsk } | { placing: PlaceAsk } | { memo: MemoAsk } | { publish: DriveEntry }) => {
     setAskKey(askKey + 1);
     setAsked({ key: askKey + 1, space, ...next });
   };
@@ -33,6 +36,7 @@ export function DriveProvider({ children, ...value }: Omit<DriveContextValue, 'a
   const nameAsk = asked && 'name' in asked ? asked.name : null;
   const placing = asked && 'placing' in asked ? asked.placing : null;
   const memoAsk = asked && 'memo' in asked ? asked.memo : null;
+  const publishing = asked && 'publish' in asked ? asked.publish : null;
   const { actions } = value;
   const ctx: DriveContextValue = {
     ...value,
@@ -42,6 +46,7 @@ export function DriveProvider({ children, ...value }: Omit<DriveContextValue, 'a
       copy: (entry) => ask({ placing: { mode: 'copy', entry } }),
       newFolder: (dir) => ask({ name: { kind: 'folder', dir } }),
       memo: (entry, kind) => ask({ memo: { kind, entry } }),
+      publish: (entry) => ask({ publish: entry }),
     },
   };
   return (
@@ -62,8 +67,16 @@ export function DriveProvider({ children, ...value }: Omit<DriveContextValue, 'a
         onClose={close}
         onSubmit={async (entry, change) => (await actions.setMemo(entry, change)) !== null}
       />
+      {publishing && space && (
+        <PublishToKnowledge
+          key={`publish-${askKey}`}
+          target={{ kind: 'drive', space, path: publishing.path, entryId: publishing.id, name: publishing.name, entryKind: publishing.kind }}
+          onClose={close}
+        />
+      )}
       <PlaceDialog
         key={`place-${askKey}`}
+        here={value.here}
         ask={placing}
         onClose={close}
         onSubmit={actions.place}

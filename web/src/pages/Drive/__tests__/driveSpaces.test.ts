@@ -16,6 +16,41 @@ const org = space('sp-o', 'org', 'org', 'Acme');
 const team = space('sp-t', 'team', 'team-research', 'Research');
 const all = [personal, org, team];
 
+describe('spaceInView with a knowledge base listed', () => {
+  const kb: DriveSpace = { ...space('sp-kb', 'team', 'kb-team-research', 'Research'), purpose: 'knowledge' };
+  const listed = [personal, org, team, kb];
+
+  it('finds the knowledge base by its id or folder, but offers only files spaces', () => {
+    for (const named of ['sp-kb', 'kb-team-research']) {
+      const here = spaceInView(i18n.t, listed, named);
+      expect(here.space).toBe(kb);
+      expect(here.spaces).toEqual([personal, org, team]);
+      expect(here.title).toBe('Research knowledge base');
+    }
+  });
+
+  it('keeps the personal space as the default', () => {
+    const here = spaceInView(i18n.t, [kb, personal], null);
+    expect(here.space).toBe(personal);
+    expect(here.several).toBe(false);
+  });
+
+  it('allows every change in a files space, and the trash and a switch where it can', () => {
+    expect(spaceInView(i18n.t, listed, 'sp-t').allows).toEqual({
+      change: true, trashView: true, clearRecord: true, switchSpace: true, keepsVersions: false,
+    });
+    const alone = spaceInView(i18n.t, [{ ...personal, manager: false }], null).allows;
+    expect(alone).toEqual({ change: true, trashView: true, clearRecord: false, switchSpace: false, keepsVersions: false });
+  });
+
+  it('allows a knowledge base no change; its trash and the versions kept are for who manages it', () => {
+    const managed = spaceInView(i18n.t, listed, 'sp-kb').allows;
+    expect(managed).toEqual({ change: false, trashView: true, clearRecord: false, switchSpace: false, keepsVersions: true });
+    const member = spaceInView(i18n.t, [personal, { ...kb, manager: false }], 'sp-kb').allows;
+    expect(member).toEqual({ change: false, trashView: false, clearRecord: false, switchSpace: false, keepsVersions: true });
+  });
+});
+
 describe('findSpace', () => {
   it('takes no name as the personal space', () => {
     expect(findSpace(all, null)).toBe(personal);

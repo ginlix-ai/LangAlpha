@@ -22,7 +22,7 @@ const dragOf = (dataTransfer: ReturnType<typeof carried>) => (
 );
 const listIn = (space: string, moveInto = vi.fn().mockResolvedValue(undefined)) => ({
   moveInto,
-  drop: renderHook(() => useDriveDrop(space, '', [report], vi.fn(), moveInto)).result,
+  drop: renderHook(() => useDriveDrop(space, '', [report], vi.fn(), moveInto, true)).result,
 });
 
 describe('useDriveDrop', () => {

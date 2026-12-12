@@ -58,7 +58,7 @@ export function DriveFilePane({
   commentAsk?: DriveCommentAsk | null;
   onCommentAsked?: () => void;
 }) {
-  const { here: { ref: space }, actions, go, leaveEditor, ask, host } = useDriveContext();
+  const { here: { ref: space, allows }, actions, go, leaveEditor, ask, host } = useDriveContext();
   // The same read the page holds for this file, so a Word text can ask it again.
   const entryQuery = useDriveEntry(space, path);
   const { session } = editor;
@@ -95,7 +95,7 @@ export function DriveFilePane({
   /** Every move between views and versions, written as the address reads it. */
   const goTo = (next: { view?: MemoView; version?: number | null; against?: number | null }) => {
     const nextView = next.view ?? view;
-    const to = resolveFileView(entry, { tab: nextView === 'document' ? null : nextView, version: next.version ?? null, against: next.against ?? null }, false, kept);
+    const to = resolveFileView(entry, { tab: nextView === 'document' ? null : nextView, version: next.version ?? null, against: next.against ?? null }, false, kept, allows.keepsVersions);
     const move = () => go({ file: path, ...fileAddress(to) });
     if (session) leaveEditor(move);
     else move();
@@ -184,7 +184,7 @@ export function DriveFilePane({
     main = <MemoAuthors entry={entry} onPick={(seq) => goTo({ view: 'changes', version: seq })} />;
   }
 
-  const editable = view === 'document' && isText && docVersion === null && !head.isError;
+  const editable = allows.change && view === 'document' && isText && docVersion === null && !head.isError;
   return (
     <section
       className="drive-file"

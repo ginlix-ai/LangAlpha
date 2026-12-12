@@ -14,9 +14,8 @@ import { Input } from '@/components/ui/input';
 import { spaceRef } from '@/hooks/useDrive';
 import { isImeComposing } from '@/lib/ime';
 import type { DriveEntry, DriveSpace } from '@/types/drive';
-import { useDriveContext } from '../driveContext';
 import { isWithin, parentOf } from '../drivePaths';
-import { spaceName, spaceTitle } from '../driveSpaces';
+import { spaceName, spaceTitle, type SpaceInView } from '../driveSpaces';
 import type { NameResult } from '../useDriveActions';
 import { FolderPicker } from './FolderPicker';
 import { SpacePicker } from './SpaceSwitcher';
@@ -131,6 +130,8 @@ function accessLine(t: TFunction, to: DriveSpace): string {
 }
 
 interface PlaceDialogProps {
+  /** The space the entry is in, and the spaces it may land in. */
+  here: SpaceInView;
   ask: PlaceAsk | null;
   onClose: () => void;
   onSubmit: (mode: PlaceAsk['mode'], entry: DriveEntry, folder: string, to: DriveSpace) => Promise<NameResult>;
@@ -144,21 +145,21 @@ interface PlaceDialogProps {
  * a copy there lands beside it.
  */
 export function PlaceDialog(props: PlaceDialogProps) {
-  const { here } = useDriveContext();
   // Nothing to place in until the spaces are read; an entry to ask about is listed only once they are.
-  return here.space ? <PlaceIn {...props} own={here.space} /> : null;
+  return props.here.space ? <PlaceIn {...props} own={props.here.space} /> : null;
 }
 
-function PlaceIn({ ask, own, onClose, onSubmit }: PlaceDialogProps & { own: DriveSpace }) {
+function PlaceIn({ here, ask, own, onClose, onSubmit }: PlaceDialogProps & { own: DriveSpace }) {
   const { t } = useTranslation();
-  const { here } = useDriveContext();
   const entry = ask?.entry ?? null;
   // The folder picked, with the space it is in: a space that leaves the list
   // (its reach lost while this was open) takes its folder with it, so the
   // path is never read in another space.
   const [pick, setPick] = useState<{ space: string; folder: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const chosen = (pick ? here.spaces?.find((s) => s.id === pick.space) : undefined) ?? own;
+  // A copy out of a space nothing lands in (a knowledge base) starts in the person's own Drive.
+  const start = here.allows.change ? own : here.spaces?.find((s) => s.kind === 'personal') ?? here.spaces?.[0] ?? own;
+  const chosen = (pick ? here.spaces?.find((s) => s.id === pick.space) : undefined) ?? start;
   const inOwn = chosen.id === own.id;
   const current = entry ? parentOf(entry.path) : '';
   const picked = pick?.space === chosen.id ? pick.folder : null;

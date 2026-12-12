@@ -12,7 +12,7 @@ import {
 import { spaceLink } from '@/hooks/useDrive';
 import type { DriveSpace } from '@/types/drive';
 import { useDriveContext } from '../driveContext';
-import { spaceName } from '../driveSpaces';
+import { spaceLabel, spaceName } from '../driveSpaces';
 
 const SPACE_GLYPHS = { personal: User, org: Building2, team: Users } satisfies Record<DriveSpace['kind'], unknown>;
 
@@ -38,8 +38,8 @@ function SpaceItem({ space, label, hint, on }: { space: DriveSpace; label: strin
 /**
  * Every space the person reaches, as a menu's radio rows: their own first,
  * then under the organization's name its space, which everyone there
- * shares, and each of their teams. The space menu and the move and copy
- * dialog's space choice both list them so.
+ * shares, and each of their teams. The space menu, the move and copy
+ * dialog's space choice and the knowledge base page's menu all list them so.
  */
 function SpaceRadioItems({ spaces, value, orgName, onPick }: {
   spaces: readonly DriveSpace[];
@@ -50,6 +50,7 @@ function SpaceRadioItems({ spaces, value, orgName, onPick }: {
 }) {
   const { t } = useTranslation();
   const hasOrg = spaces.some((s) => s.kind === 'org');
+  const own = spaces.filter((s) => s.kind === 'personal');
   const shared = spaces.filter((s) => s.kind !== 'personal');
   const pick = (id: string) => {
     const to = spaces.find((s) => s.id === id);
@@ -57,12 +58,12 @@ function SpaceRadioItems({ spaces, value, orgName, onPick }: {
   };
   return (
     <DropdownMenuRadioGroup value={value} onValueChange={pick} aria-label={t('drive:spaces.label')}>
-      {spaces.filter((s) => s.kind === 'personal').map((s) => (
+      {own.map((s) => (
         <SpaceItem key={s.id} space={s} label={t('drive:spaces.personal')} on={s.id === value} />
       ))}
       {shared.length > 0 && (
         <>
-          <DropdownMenuSeparator />
+          {own.length > 0 && <DropdownMenuSeparator />}
           {hasOrg && (
             <DropdownMenuLabel className="truncate text-xs font-normal" style={{ color: 'var(--color-text-tertiary)' }}>
               {orgName}
@@ -72,7 +73,7 @@ function SpaceRadioItems({ spaces, value, orgName, onPick }: {
             <SpaceItem
               key={s.id}
               space={s}
-              label={s.kind === 'org' ? t('drive:spaces.organization') : spaceName(t, s)}
+              label={spaceLabel(t, s)}
               hint={s.kind === 'org' ? t('drive:spaces.everyoneAt', { org: orgName }) : undefined}
               on={s.id === value}
             />
@@ -84,19 +85,22 @@ function SpaceRadioItems({ spaces, value, orgName, onPick }: {
 }
 
 /**
- * The left pane's title: the space in view, and with more than the person's
- * own, a menu of every space they reach (`SpaceRadioItems`), as a drive
- * switcher reads in other file apps. Picking one opens it at its root. With
- * one space it is the Drive's title, as it always was.
+ * A page title's space, and with more than one space a menu of them
+ * (`SpaceRadioItems`), as a drive switcher reads in other file apps.
  */
-export function SpaceTitle() {
-  const { here, go } = useDriveContext();
-  const { space: current, spaces, title, orgName } = here;
-  if (!spaces || !current || !here.several) return <>{title}</>;
+export function SpaceMenu({ spaces, current, title, orgName, testid, onPick }: {
+  spaces: readonly DriveSpace[];
+  current: DriveSpace;
+  title: string;
+  orgName: string;
+  testid: string;
+  onPick: (space: DriveSpace) => void;
+}) {
+  if (spaces.length < 2) return <span className="drive-space-name">{title}</span>;
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <button type="button" className="drive-space-trigger tap-target" title={title} data-testid="drive-space-switcher">
+        <button type="button" className="drive-space-trigger tap-target" title={title} data-testid={testid}>
           <span className="drive-space-name">{title}</span>
           <ChevronDown className="drive-space-chevron" aria-hidden="true" />
         </button>
@@ -106,10 +110,31 @@ export function SpaceTitle() {
           spaces={spaces}
           value={current.id}
           orgName={orgName}
-          onPick={(to) => { if (to.id !== current.id) go({ space: spaceLink(to) }); }}
+          onPick={(to) => { if (to.id !== current.id) onPick(to); }}
         />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/**
+ * The left pane's title: the space in view, and where the person may switch,
+ * a menu of every files space they reach (`SpaceMenu`). Picking one opens it
+ * at its root. With one space it is the Drive's title, as it always was.
+ */
+export function SpaceTitle() {
+  const { here, go } = useDriveContext();
+  const { space: current, spaces, title, orgName } = here;
+  if (!spaces || !current || !here.allows.switchSpace) return <>{title}</>;
+  return (
+    <SpaceMenu
+      spaces={spaces}
+      current={current}
+      title={title}
+      orgName={orgName}
+      testid="drive-space-switcher"
+      onPick={(to) => go({ space: spaceLink(to) })}
+    />
   );
 }
 

@@ -87,9 +87,11 @@ function eventLine(t: TFunction, e: DriveRecordEvent, locale: string): { text: s
 /** Saying why a version was made, where the person who made it had not. */
 function AddWhy({ entry, seq }: { entry: DriveEntry; seq: number }) {
   const { t } = useTranslation();
-  const { actions } = useDriveContext();
+  const { actions, here } = useDriveContext();
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
+  // Where nothing changes (a knowledge base), a version says why in its publish's note.
+  if (!here.allows.change) return null;
   if (!open) {
     return <button type="button" className="drive-link-button drive-record-addwhy tap-target" onClick={() => setOpen(true)}>{t('drive:record.addWhy')}</button>;
   }
@@ -313,7 +315,7 @@ function RecordMenu({ entry }: { entry: DriveEntry }) {
   // and the clear is bound to them: a save or a status change landing since
   // is never part of what the person agreed to.
   const older = listing.data?.clearable ?? 0;
-  if (!confirming && (!here.manages || !listing.data || older === 0)) return null;
+  if (!confirming && (!here.allows.clearRecord || !listing.data || older === 0)) return null;
   const ask = () => {
     if (!listing.data) return;
     const head = listing.data.versions[0]?.seq ?? null;

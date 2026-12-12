@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { SlidersHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { DriveMemoMark } from '@/types/drive';
+import { useDriveContext } from '../driveContext';
 import { revisedSince, type MemoView } from '../memoMarks';
 import { MemoStatus, TickerChips } from './MemoBadges';
 
@@ -30,6 +31,8 @@ export function MemoHeader({ mark, head, isText, view, onView, onEdit, onViewFin
   busy: boolean;
 }) {
   const { t } = useTranslation();
+  // Where nothing changes (a knowledge base) a memo is read, never re-marked.
+  const { change } = useDriveContext().here.allows;
   return (
     <div className="drive-memo-band">
       <div className="drive-memo-line">
@@ -38,17 +41,21 @@ export function MemoHeader({ mark, head, isText, view, onView, onEdit, onViewFin
           {revisedSince(mark, head) !== null && (
             <>
               <button type="button" className="drive-link-button" onClick={onViewFinal}>{t('drive:memo.viewFinal')}</button>
-              <button type="button" className="drive-link-button" onClick={onMakeFinal} disabled={busy}>
-                {t('drive:memo.makeFinal', { seq: head })}
-              </button>
+              {change && (
+                <button type="button" className="drive-link-button" onClick={onMakeFinal} disabled={busy}>
+                  {t('drive:memo.makeFinal', { seq: head })}
+                </button>
+              )}
             </>
           )}
         </span>
         <TickerChips tickers={mark.tickers} />
-        <button type="button" className="drive-link-button drive-memo-edit" onClick={onEdit}>
-          <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
-          {t('drive:memo.editDetails')}
-        </button>
+        {change && (
+          <button type="button" className="drive-link-button drive-memo-edit" onClick={onEdit}>
+            <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
+            {t('drive:memo.editDetails')}
+          </button>
+        )}
       </div>
       <div className="drive-memo-tabs" role="tablist" aria-label={t('drive:memo.tabs.label')}>
         {TABS.map(({ view: tab, label }) => {

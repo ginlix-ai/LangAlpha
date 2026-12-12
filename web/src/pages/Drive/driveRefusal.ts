@@ -79,6 +79,8 @@ export function driveRefusal(err: unknown, t: TFunction, ctx: RefusalContext): R
       return { toast: { title: t('drive:upload.mismatch') } };
     case 'changed':
       return { toast: { title: ctx.failed, description: t('drive:errors.changed', { name }) } };
+    case 'read_only':
+      return { toast: { title: ctx.failed, description: t('drive:errors.readOnly') } };
     case 'not_memo':
       return { toast: { title: ctx.failed, description: t('drive:errors.notMemo', { name }) } };
     case 'invalid':

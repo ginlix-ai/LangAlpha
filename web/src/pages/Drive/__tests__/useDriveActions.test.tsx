@@ -43,7 +43,7 @@ describe('useDriveActions: Undo on the toast of a file moved to the trash', () =
 
 describe('useDriveActions: a move to another space, or a copy', () => {
   const usage = { bytes: 0, entries: 0, max_bytes: null, pool_bytes: null, max_entries: 1, max_file_bytes: 1 };
-  const base = { created_at: '2026-11-01T00:00:00Z', change_seq: 0, trash_days: 14, manager: true, usage };
+  const base = { created_at: '2026-11-01T00:00:00Z', change_seq: 0, trash_days: 14, manager: true, purpose: 'files' as const, can_publish: false, team_id: null, usage };
   const personal = { ...base, id: 'sp-personal', kind: 'personal', name: null, folder: 'personal' } as DriveSpace;
   const team = { ...base, id: 'sp-team', kind: 'team', name: 'Research', folder: 'team-research' } as DriveSpace;
   const entry = { id: 'e1', path: 'notes/a.md', name: 'a.md', kind: 'file', size: 1 } as DriveEntry;

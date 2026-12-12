@@ -116,7 +116,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   // Only a listing still fresh: the change feed marks one stale when a file in
   // it changes, and a stale seed would read and offer to edit an old version.
   const listed = file && !list.isStale ? list.data?.find((e) => drivePathKey(e.path) === drivePathKey(file)) : undefined;
-  const { entry, fileEntry, versions, shown, head, editor, fileView, settled } = useOpenDriveFile(space, file, loc, listed);
+  const { entry, fileEntry, versions, shown, head, editor, fileView, settled } = useOpenDriveFile(space, file, loc, listed, inView.allows.keepsVersions);
   // The editing session in view, by its sitting: one started while a request
   // was under way holds text that request never saw.
   const sitting = editor.session?.sitting ?? null;

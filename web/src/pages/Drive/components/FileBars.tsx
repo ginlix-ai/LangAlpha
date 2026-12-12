@@ -32,7 +32,7 @@ export function FileBars({ entry, view, viewed, editor, compare, onRestore, onBa
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
-  const { actions } = useDriveContext();
+  const { actions, here } = useDriveContext();
   const { session } = editor;
   const state = memoState(entry);
   const theirsBy = whoLabel(t, entry?.modified_by);
@@ -62,9 +62,11 @@ export function FileBars({ entry, view, viewed, editor, compare, onRestore, onBa
         <DriveBar
           actions={(
             <>
-              <HeaderButton icon={RotateCcw} onClick={onRestore} disabled={actions.pending.restoreVersion} title={t('drive:versions.restoreHint')}>
-                {t('drive:actions.restore')}
-              </HeaderButton>
+              {here.allows.change && (
+                <HeaderButton icon={RotateCcw} onClick={onRestore} disabled={actions.pending.restoreVersion} title={t('drive:versions.restoreHint')}>
+                  {t('drive:actions.restore')}
+                </HeaderButton>
+              )}
               <HeaderButton variant="ghost" onClick={onBackToDocument}>{t('drive:versions.backToCurrent')}</HeaderButton>
             </>
           )}
@@ -72,7 +74,7 @@ export function FileBars({ entry, view, viewed, editor, compare, onRestore, onBa
           {t('drive:versions.viewing', { seq: viewed.seq, when: relativeTime(viewed.created_at, locale, now), who: whoLabel(t, viewed.actor) })}
         </DriveBar>
       )}
-      {!session && entry && state.kind !== 'memo' && view === 'document' && <UndoSave entry={entry} />}
+      {!session && entry && state.kind !== 'memo' && view === 'document' && here.allows.change && <UndoSave entry={entry} />}
       {entry && state.kind === 'former' && view === 'record' && (
         <DriveBar role="status" actions={<HeaderButton variant="ghost" onClick={onBackToDocument}>{t('drive:record.backToFile')}</HeaderButton>}>
           {t('drive:record.wasMemo')}
