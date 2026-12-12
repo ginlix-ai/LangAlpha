@@ -79,6 +79,10 @@ async def _server_gateway(client: Any) -> str | None:
     a bridge's gateway address, which a port published on 127.0.0.1 does not
     answer. Only a private address that is a bridge gateway on this daemon
     counts: it sits on a Docker bridge, so other machines have no route to it.
+
+    Raises:
+        Exception: When the daemon does not list its networks, which says
+            nothing of whether there is such a gateway.
     """
     loop = asyncio.get_running_loop()
     try:
@@ -90,11 +94,7 @@ async def _server_gateway(client: Any) -> str | None:
     if not found:
         return None
     address = str(found[0][4][0])
-    try:
-        networks = await client.networks.list(filters={"driver": ["bridge"]})
-    except Exception as e:
-        logger.warning("Could not list Docker networks", error=str(e))
-        return None
+    networks = await client.networks.list(filters={"driver": ["bridge"]})
     gateways = {
         entry.get("Gateway")
         for network in networks or []

@@ -1060,7 +1060,20 @@ class DockerProvider(SandboxProvider):
         if self._server_route is None:
             gateway = None
             if _is_loopback(self._config.publish_address) and not multi_user():
-                gateway = await _server_gateway(client)
+                try:
+                    gateway = await _server_gateway(client)
+                except Exception as e:
+                    # Not kept: a daemon that did not answer has not said
+                    # there is no gateway, so the next call asks again.
+                    refused(
+                        logger,
+                        "sandbox.docker_gateway",
+                        "Could not list Docker networks, so this sandbox's previews "
+                        "are read without the server's own address: %s",
+                        str(e),
+                        key="networks",
+                    )
+                    return None
             self._server_route = (gateway,)
         return self._server_route[0]
 
