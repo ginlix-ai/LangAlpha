@@ -42,10 +42,11 @@ named.
   window, so a daily bar carries 00:00 of its trade date in the instrument's
   time zone (UTC for crypto and FX). `Series.to_wire()` is the wire form; it
   writes field aliases such as `schema`. Non-finite prices are rejected.
-- **Dated records** (`market_protocol.dated`): `CorporateActions`, a header
-  and a list of records dated by `YYYY-MM-DD` trade dates. Every model is an
-  immutable value, its mappings included. See
-  [Corporate actions](#corporate-actions).
+- **Dated records** (`market_protocol.dated`): `CorporateActions` and
+  `IndexMembership`, each a header and a list of records dated by
+  `YYYY-MM-DD` trade dates. Every model is an immutable value, its mappings
+  included. See [Corporate actions](#corporate-actions) and
+  [Index membership](#index-membership).
 - **Series builder** (`market_protocol.series`): `build_series` turns a
   provider's rows into a `Series` sorted by time with one bar per timestamp
   (the last row wins). Rows arrive in the venue's quote unit; pence on XLON
@@ -54,7 +55,7 @@ named.
   series' adjustment factors (below).
 - **Lineage enums** (`market_protocol.enums`): `AssetClass`, `MarketPhase`,
   `TradeStatus`, `PriceTreatment`, `Tier`, `FeedScope`, `CorporateActionKind`,
-  `DividendType` and the canonical interval schemas. Named phase groups sit
+  `DividendType`, `UnkeyedReason` and the canonical interval schemas. Named phase groups sit
   beside `MarketPhase`: `PRE_OPEN_PHASES` (overnight, pre), `EXTENDED_PHASES`
   and `TRADING_PHASES`.
 - **Interval helpers** (`market_protocol.intervals`): canonical bar schemas
@@ -138,6 +139,46 @@ one open at that end. A dividend's amount is never converted. A new kind
 never takes events out of an existing kind's coverage, or a reader that
 skips it would miss them.
 
+## Index membership
+
+`IndexMembership` holds one publisher's membership of one index over a range
+of trade dates. A record is a span, one unbroken stretch of one instrument's
+membership: `in_date` is its first session as a member and `out_date` the
+first session no longer one, null while it still is. An answer lists every
+instrument that was a member at any time in the range, the ones that left
+included, so a backtest is not limited to the survivors. A span is whole,
+not cut to the range, and one member's spans never overlap.
+
+A member the publisher cannot name by an instrument key is listed in
+`unkeyed` rather than dropped, which would make the answer's universe
+silently smaller. That is a code with no listing the publisher knows, one
+whose listings over time it cannot tell apart, or one with no key spelling.
+Each entry is `{code, in_date, out_date, reason}`: the publisher's own code,
+dates half-open as a span's, and a reason of `no_listing`, `ambiguous` or
+`no_spelling`. The records and the entries together are every member. A
+consumer can count the entries per date, warn with their codes, or refuse
+the answer when it needs every member keyed.
+
+The header names the first and last snapshot the publisher holds and every
+stretch between them that had no snapshot of its own (`carried`), over the
+index's whole history whatever range is asked. Nothing is known before the
+first snapshot, so an `in_date` on it means a member at least since then,
+and a null `out_date` means a member at the last snapshot and says nothing
+after it. A change inside a carried stretch shows first on the snapshot
+after it, so a date on the session after one may be late by up to the
+stretch's length.
+
+A reader takes an answer without `unkeyed` as having none. On read, an entry
+whose reason this pin does not know is kept and its reason read as null,
+since dropping it would hide a member. Built in code, an entry names its
+reason.
+
+The producer owes the order and the bounds, and the model refuses an answer
+that breaks them. `unkeyed` is always written, as `[]` when there are none,
+sorted by code, then `in_date`, and one code's entries never overlap. Every
+span and entry starts inside the snapshots, ends no later than the last one,
+and meets the answer's range.
+
 ## Trade status
 
 A bar can say whether its instrument could trade in the session
@@ -219,10 +260,12 @@ on what they mean.
   key carries no asset class: an unseeded fund reparses from its key as an
   equity. Send the asset class alongside the key when the reader needs it.
 - **Enums are closed.** A reader rejects a value it does not know, so every
-  reader's pin has to move before any producer emits a new value. The one
-  exception is `CorporateActionKind`, which a reader skips (see
-  [Corporate actions](#corporate-actions)), so a producer can add a kind
-  without waiting for readers. Only `model_validate` and
+  reader's pin has to move before any producer emits a new value. Two enums
+  are open on read, each under its own policy, so a producer can add a value
+  without waiting for readers: a corporate action of an unknown
+  `CorporateActionKind` is skipped (see [Corporate actions](#corporate-actions)),
+  and an unkeyed member with an unknown `UnkeyedReason` is kept with a null
+  reason (see [Index membership](#index-membership)). Only `model_validate` and
   `model_validate_json` on a dated model read that way. The constructor,
   `model_validate_strings`, a `TypeAdapter` and a model of your own that
   holds an answer as a field all build, and refuse an unknown value.

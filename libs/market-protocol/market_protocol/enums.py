@@ -89,6 +89,23 @@ class DividendType(StrEnum):
     SPECIAL = "special"
 
 
+class UnkeyedReason(StrEnum):
+    """Why an index member is listed in an :class:`~market_protocol.dated.IndexMembership` under the publisher's own
+    code rather than an instrument key.
+
+    Open on read, under a policy of its own: a reader that meets a reason this pin lacks keeps the entry and reads
+    the reason as null, since dropping it would hide a member (the rule and where it applies are in
+    :mod:`market_protocol.dated`).
+    """
+
+    # The publisher knows no listing under the code that is this member: none at all, or only another security.
+    NO_LISTING = "no_listing"
+    # The code named several listings over time, and which one was the member cannot be told.
+    AMBIGUOUS = "ambiguous"
+    # The publisher's code has no instrument key spelling.
+    NO_SPELLING = "no_spelling"
+
+
 class PriceTreatment(StrEnum):
     """Adjustment convention of a price series: declared, never mixed."""
 

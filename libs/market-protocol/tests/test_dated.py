@@ -1,4 +1,4 @@
-"""Dated records: corporate actions, their validation and wire shape."""
+"""Dated records: corporate actions and index membership, their validation and wire shape."""
 
 import copy
 import json
@@ -9,6 +9,7 @@ from collections.abc import Mapping
 import pytest
 from pydantic import ValidationError
 
+import market_protocol
 from market_protocol import (
     ActionCoverage,
     ActionGap,
@@ -16,7 +17,13 @@ from market_protocol import (
     CorporateActionKind,
     CorporateActions,
     CorporateActionsHeader,
+    DateRange,
     DividendType,
+    IndexMembership,
+    MembershipHeader,
+    MembershipSpan,
+    UnkeyedMember,
+    UnkeyedReason,
 )
 from market_protocol.models import SCHEMA_VERSION
 
@@ -400,6 +407,246 @@ class TestCorporateActions:
     def test_header_requires_its_lineage(self):
         required = {n for n, f in CorporateActionsHeader.model_fields.items() if f.is_required()}
         assert required == {"instrument_key", "publisher", "asof", "coverage"}
+
+
+def _membership_wire(records=(), **header):
+    base = {
+        "index": "HSI.INDEX",
+        "publisher": "test",
+        "asof": 1_750_000_000_000,
+        "start": "2020-01-02",
+        "end": "2020-12-31",
+        "first_snapshot": "2015-01-02",
+        "last_snapshot": "2026-12-09",
+        "carried": [{"start": "2018-03-05", "end": "2018-03-09"}],
+    }
+    base.update(header)
+    return {"header": base, "records": list(records)}
+
+
+def _membership(records=(), **header):
+    return IndexMembership.model_validate(_membership_wire(records, **header))
+
+
+def _span(member="0700.XHKG", in_date="2015-01-02", out_date=None, index="HSI.INDEX"):
+    return {"index": index, "member": member, "in_date": in_date, "out_date": out_date}
+
+
+class TestMembershipSpan:
+    def test_out_date_is_required_but_nullable(self):
+        assert MembershipSpan.model_validate(_span()).out_date is None
+        with pytest.raises(ValidationError):
+            MembershipSpan.model_validate({"index": "HSI.INDEX", "member": "0700.XHKG", "in_date": "2015-01-02"})
+
+    def test_a_null_out_date_is_written(self):
+        assert MembershipSpan.model_validate(_span()).model_dump(mode="json")["out_date"] is None
+
+    @pytest.mark.parametrize("out_date", ["2015-01-02", "2014-12-31"])
+    def test_out_date_is_after_in_date(self, out_date):
+        with pytest.raises(ValidationError, match="not after in_date"):
+            MembershipSpan.model_validate(_span(out_date=out_date))
+
+    @pytest.mark.parametrize("field", ["in_date", "out_date"])
+    @pytest.mark.parametrize("bad", BAD_DATES)
+    def test_dates_are_iso_calendar_dates(self, field, bad):
+        with pytest.raises(ValidationError, match="YYYY-MM-DD"):
+            MembershipSpan.model_validate({**_span(out_date="2020-06-01"), field: bad})
+
+
+class TestMembershipHeader:
+    @pytest.mark.parametrize("field", ["start", "end", "first_snapshot", "last_snapshot"])
+    @pytest.mark.parametrize("bad", BAD_DATES)
+    def test_dates_are_iso_calendar_dates(self, field, bad):
+        with pytest.raises(ValidationError, match="YYYY-MM-DD"):
+            MembershipHeader.model_validate({**_membership_wire()["header"], field: bad})
+
+    @pytest.mark.parametrize(("first", "last"), [("start", "end"), ("first_snapshot", "last_snapshot")])
+    def test_ranges_are_ordered(self, first, last):
+        header = _membership_wire()["header"]
+        with pytest.raises(ValidationError, match="is after"):
+            MembershipHeader.model_validate({**header, first: header[last], last: header[first]})
+
+    def test_a_range_is_ordered(self):
+        with pytest.raises(ValidationError, match="is after end"):
+            DateRange(start="2018-03-09", end="2018-03-05")
+
+    @pytest.mark.parametrize("stretch", [
+        {"start": "2015-01-02", "end": "2015-01-09"},  # starts on the first snapshot
+        {"start": "2026-12-01", "end": "2026-12-09"},  # ends on the last snapshot
+        {"start": "2010-01-04", "end": "2010-01-08"},  # before any snapshot
+    ])
+    def test_carried_lies_strictly_between_the_snapshots(self, stretch):
+        with pytest.raises(ValidationError, match="strictly between"):
+            _membership(carried=[stretch])
+
+    def test_carried_covers_the_whole_history_not_the_range(self):
+        # The range is 2020; stretches before and after it are still named.
+        stretches = [{"start": "2018-03-05", "end": "2018-03-09"}, {"start": "2023-07-03", "end": "2023-07-04"}]
+        assert _membership(carried=stretches).to_wire()["header"]["carried"] == stretches
+
+    def test_carried_is_required_and_may_be_empty(self):
+        assert _membership(carried=[]).header.carried == ()
+        header = _membership_wire()["header"]
+        del header["carried"]
+        with pytest.raises(ValidationError):
+            MembershipHeader.model_validate(header)
+
+
+def _unkeyed(code="00388", in_date="2019-03-04", out_date=None, reason="no_listing"):
+    return {"code": code, "in_date": in_date, "out_date": out_date, "reason": reason}
+
+
+class TestUnkeyedMember:
+    def test_the_list_is_always_written_and_an_older_answer_without_it_reads_as_none(self):
+        wire = _membership([_span()]).to_wire()
+        assert wire["unkeyed"] == []
+        assert IndexMembership.model_validate(wire).unkeyed == ()
+        del wire["unkeyed"]
+        assert IndexMembership.model_validate(wire).unkeyed == ()
+
+    def test_round_trip_through_the_wire(self):
+        entries = [_unkeyed(), _unkeyed("ZZZ", "2015-01-02", "2020-03-02", "ambiguous")]
+        answer = IndexMembership.model_validate({**_membership_wire([_span()]), "unkeyed": entries})
+        wire = answer.to_wire()
+        assert wire["unkeyed"] == entries
+        assert IndexMembership.model_validate_json(answer.model_dump_json()) == answer
+        assert answer.unkeyed[1].reason is UnkeyedReason.AMBIGUOUS
+
+    def test_a_reason_this_pin_lacks_reads_as_null_and_keeps_the_entry(self):
+        wire = {**_membership_wire(), "unkeyed": [_unkeyed(reason="delisted_feed")]}
+        assert IndexMembership.model_validate(wire).unkeyed[0].reason is None
+        with pytest.raises(ValidationError):
+            UnkeyedMember(code="00388", in_date="2019-03-04", out_date=None, reason="delisted_feed")
+        with pytest.raises(ValidationError, match="names its reason"):
+            UnkeyedMember(code="00388", in_date="2019-03-04", out_date=None, reason=None)
+
+    def test_out_date_is_required_nullable_and_after_in_date(self):
+        with pytest.raises(ValidationError):
+            UnkeyedMember.model_validate({"code": "00388", "in_date": "2019-03-04", "reason": "ambiguous"})
+        with pytest.raises(ValidationError, match="not after in_date"):
+            UnkeyedMember.model_validate(_unkeyed(out_date="2019-03-04"))
+        with pytest.raises(ValidationError):
+            UnkeyedMember.model_validate(_unkeyed(code=""))
+
+    @pytest.mark.parametrize(("entries", "match"), [
+        ([_unkeyed("B"), _unkeyed("A")], "sorted by code"),
+        ([_unkeyed(in_date="2019-03-04"), _unkeyed(in_date="2016-01-04", out_date="2017-01-03")], "sorted by code"),
+        ([_unkeyed(in_date="2016-01-04", out_date="2020-03-05"), _unkeyed(in_date="2020-03-04")], "overlaps"),
+        ([_unkeyed(in_date="2016-01-04"), _unkeyed(in_date="2019-03-04")], "overlaps"),
+        ([_unkeyed(in_date="2014-12-31")], "outside the snapshots"),
+        ([_unkeyed(in_date="2015-01-02", out_date="2026-12-10")], "after the last snapshot"),
+        ([_unkeyed(in_date="2021-01-04")], "does not overlap"),
+        ([_unkeyed(in_date="2015-01-02", out_date="2020-01-02")], "does not overlap"),
+    ])
+    def test_entries_are_held_to_the_rules_of_spans(self, entries, match):
+        with pytest.raises(ValidationError, match=match):
+            IndexMembership.model_validate({**_membership_wire(), "unkeyed": entries})
+
+    def test_entries_are_frozen(self):
+        entry = UnkeyedMember.model_validate(_unkeyed())
+        with pytest.raises(ValidationError):
+            entry.code = "00700"  # type: ignore[misc]
+
+
+class TestIndexMembership:
+    def test_round_trip_through_the_wire(self):
+        answer = _membership([_span(), _span("0005.XHKG", "2015-01-02", "2020-06-08")])
+        wire = answer.to_wire()
+        assert set(wire["header"]) == {
+            "index", "publisher", "asof", "start", "end", "first_snapshot",
+            "last_snapshot", "carried", "schema_version",
+        }
+        assert set(wire["records"][0]) == {"index", "member", "in_date", "out_date"}
+        again = IndexMembership.model_validate(wire)
+        assert again == answer and again.to_wire() == wire
+        assert IndexMembership.model_validate_json(answer.model_dump_json()) == answer
+
+    def test_a_member_that_left_inside_the_range_is_listed(self):
+        # Survivorship: membership over a range, not as of its last date.
+        answer = _membership([_span(), _span("0005.XHKG", "2015-01-02", "2020-06-08")])
+        assert {s.member for s in answer.records} == {"0700.XHKG", "0005.XHKG"}
+
+    @pytest.mark.parametrize("span", [
+        _span(in_date="2021-03-08"),  # joined after the range
+        _span(in_date="2015-01-02", out_date="2020-01-02"),  # left on its first date, exclusive end
+    ])
+    def test_a_span_outside_the_range_is_refused(self, span):
+        with pytest.raises(ValidationError, match="does not overlap"):
+            _membership([span])
+
+    def test_a_span_is_whole_not_cut_to_the_range(self):
+        span = _span(in_date="2016-09-05", out_date="2020-01-03")
+        assert _membership([span]).records[0].in_date == "2016-09-05"
+
+    def test_no_span_starts_before_the_first_snapshot(self):
+        with pytest.raises(ValidationError, match="outside the snapshots"):
+            _membership([_span(in_date="2014-12-31")])
+
+    def test_an_in_date_on_the_first_snapshot_is_the_snapshot_bound(self):
+        # The only in_date earlier than any the snapshots could see, so it reads "at least since".
+        answer = _membership([_span(in_date="2015-01-02"), _span("9988.XHKG", in_date="2019-12-23")])
+        bound = answer.header.first_snapshot
+        assert [s.in_date == bound for s in answer.records] == [True, False]
+
+    def test_no_out_date_after_the_last_snapshot(self):
+        with pytest.raises(ValidationError, match="after the last snapshot"):
+            _membership([_span(out_date="2026-12-10")])
+        assert _membership([_span(out_date="2026-12-09")]).records[0].out_date == "2026-12-09"
+
+    def test_a_range_past_the_last_snapshot_holds_the_members_at_it(self):
+        # The newest snapshot is a day or more old on most asks: the answer is who was in at it, claimed no later.
+        for start, end in (("2026-12-01", "2027-01-04"), ("2027-01-04", "2027-01-04")):
+            answer = _membership([_span()], start=start, end=end)
+            assert answer.records[0].out_date is None and answer.header.last_snapshot == "2026-12-09"
+        left = _span("9988.XHKG", in_date="2019-12-23", out_date="2026-12-04")
+        assert len(_membership([_span(), left], start="2026-12-01", end="2027-01-04").records) == 2
+        with pytest.raises(ValidationError, match="does not overlap"):
+            _membership([left], start="2027-01-04", end="2027-01-04")
+
+    def test_one_members_spans_never_overlap(self):
+        left_and_rejoined = [_span(out_date="2020-03-02"), _span(in_date="2020-06-08")]
+        assert len(_membership(left_and_rejoined).records) == 2
+        assert len(_membership([_span(out_date="2020-06-08"), _span(in_date="2020-06-08")]).records) == 2
+        for spans in (
+            [_span(out_date="2020-06-09"), _span(in_date="2020-06-08")],
+            [_span(), _span(in_date="2020-06-08")],
+            [_span(in_date="2020-06-08"), _span()],
+        ):
+            with pytest.raises(ValidationError, match="overlaps"):
+                _membership(spans)
+
+    def test_an_answer_is_an_immutable_value(self):
+        answer = _membership([_span(), _span("0005.XHKG", "2015-01-02", "2020-06-08")])
+        wire = answer.to_wire()
+        for target, name, value in [
+            (answer.records[1], "out_date", "2014-01-02"),  # before in_date
+            (answer.header, "first_snapshot", "2027-01-04"),  # after last_snapshot
+            (answer.header.carried[0], "start", "2019-01-02"),  # after end
+            (answer, "records", ()),
+        ]:
+            with pytest.raises(ValidationError, match="frozen"):
+                setattr(target, name, value)
+        with pytest.raises(AttributeError):
+            answer.records.append(_span(index="HSCE.INDEX"))
+        assert answer.to_wire() == wire
+
+    def test_a_span_of_another_index_is_refused(self):
+        with pytest.raises(ValidationError, match="in an answer for"):
+            _membership([_span(index="HSCE.INDEX")])
+
+    def test_unknown_keys_ignored_at_every_level(self):
+        wire = _membership([_span()]).to_wire()
+        newer = copy.deepcopy(wire)
+        newer["added_later"] = 1
+        newer["header"]["added_later"] = 1
+        newer["header"]["carried"][0]["added_later"] = 1
+        newer["records"][0]["added_later"] = 1
+        assert IndexMembership.model_validate(newer).to_wire() == wire
+
+
+def test_the_index_keys_in_these_examples_resolve():
+    assert market_protocol.from_instrument_key("HSI.INDEX").instrument_key == "HSI.INDEX"
+    assert market_protocol.from_instrument_key("0700.XHKG").instrument_key == "0700.XHKG"
 
 
 def test_the_kinds_are_pinned():

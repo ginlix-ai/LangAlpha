@@ -1,4 +1,4 @@
-"""Dated records: corporate actions.
+"""Dated records: corporate actions and index membership.
 
 Each answer is a header and a list of records, like :class:`~market_protocol.models.Series`,
 and ``to_wire()`` is its wire form. Dates are ISO ``YYYY-MM-DD`` trade dates
@@ -16,7 +16,10 @@ Building and reading differ. A reader tolerates an enum value from a newer
 publisher where this module says so, and every other enum is closed:
 
 - a record or coverage entry whose kind this pin does not know is skipped,
-  so a newer publisher's kind reads as not supplied.
+  so a newer publisher's kind reads as not supplied;
+- an unkeyed index member whose reason this pin does not know is kept and
+  its reason read as null, since skipping it would hide a member. Built in
+  code, an unkeyed member names its reason.
 
 Only ``model_validate`` and ``model_validate_json`` on a model of this module
 read. Every other way in builds: the constructor, ``model_validate_strings``,
@@ -27,8 +30,9 @@ such a value instead of dropping or blanking it.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from typing import Annotated, Any, Self, TypeVar
 
 from pydantic import (
@@ -42,7 +46,7 @@ from pydantic import (
     model_validator,
 )
 
-from .enums import CorporateActionKind, DividendType
+from .enums import CorporateActionKind, DividendType, UnkeyedReason
 from .models import SCHEMA_VERSION, IsoDate, _added_field
 from .symbology import MINOR_UNIT_PLACES
 
@@ -396,3 +400,198 @@ class CorporateActions(_Value):
         """The wire form: ``model_dump(by_alias=True, mode="json")``."""
         return self.model_dump(by_alias=True, mode="json")
 
+
+class DateRange(_Value):
+    """Trade dates from ``start`` through ``end``, both inclusive."""
+
+    start: IsoDate
+    end: IsoDate
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.start > self.end:
+            raise ValueError(f"start {self.start} is after end {self.end}")
+        return self
+
+
+def _half_open(in_date: str, out_date: str | None) -> None:
+    """A stint of membership is ``[in_date, out_date)``, so a set ``out_date`` is after ``in_date``."""
+    if out_date is not None and out_date <= in_date:
+        raise ValueError(f"out_date {out_date} is not after in_date {in_date}")
+
+
+def _disjoint(stints: Iterable[MembershipSpan] | Iterable[UnkeyedMember], key: str, noun: str) -> None:
+    """One *key*'s stints never overlap, in whatever order they come."""
+    by_key = sorted(stints, key=lambda s: (getattr(s, key), s.in_date))
+    for before, after in pairwise(by_key):
+        if getattr(before, key) == getattr(after, key) and (
+            before.out_date is None or before.out_date > after.in_date
+        ):
+            raise ValueError(f"{after._where()} overlaps an earlier {noun} of the same {key}")
+
+
+class MembershipSpan(_Value):
+    """One unbroken stretch of one instrument's membership in an index.
+
+    The span is ``[in_date, out_date)``: ``in_date`` is the first session as a
+    member and ``out_date`` the first session no longer one, null while still
+    a member. Required even when null, since the null is a statement. No
+    weights.
+    """
+
+    index: str
+    member: str
+    in_date: IsoDate
+    out_date: IsoDate | None
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        _half_open(self.in_date, self.out_date)
+        return self
+
+    def _where(self) -> str:
+        return f"{self.member} from {self.in_date}"
+
+
+class MembershipHeader(_Value):
+    """Lineage and snapshot coverage of an answer about one index's membership."""
+
+    index: str
+    publisher: str
+    asof: int
+    # The trade dates the answer is about, both inclusive.
+    start: IsoDate
+    end: IsoDate
+    # The first and last dates the publisher holds a membership snapshot for.
+    first_snapshot: IsoDate
+    last_snapshot: IsoDate
+    # Every stretch strictly between the two with no snapshot of their own,
+    # over which the publisher repeated the previous snapshot's membership.
+    # Like the two snapshots, the index's whole history whatever start and
+    # end ask, so a reader rebuilds its snapshot coverage from any answer.
+    carried: tuple[DateRange, ...]
+    schema_version: int = SCHEMA_VERSION
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.start > self.end:
+            raise ValueError(f"start {self.start} is after end {self.end}")
+        if self.first_snapshot > self.last_snapshot:
+            raise ValueError(f"first_snapshot {self.first_snapshot} is after last_snapshot {self.last_snapshot}")
+        for stretch in self.carried:
+            # Both ends are real snapshots, so nothing at them is carried.
+            if not self.first_snapshot < stretch.start <= stretch.end < self.last_snapshot:
+                raise ValueError(
+                    f"carried {stretch.start}..{stretch.end} is not strictly between "
+                    f"{self.first_snapshot} and {self.last_snapshot}"
+                )
+        return self
+
+    def _place(self, where: str, in_date: str, out_date: str | None) -> None:
+        """Hold one stint of the answer to the snapshots and the answer's dates."""
+        if not self.first_snapshot <= in_date <= self.last_snapshot:
+            raise ValueError(f"{where} starts outside the snapshots {self.first_snapshot}..{self.last_snapshot}")
+        if out_date is not None and out_date > self.last_snapshot:
+            raise ValueError(f"{where} ends after the last snapshot {self.last_snapshot}")
+        if in_date > self.end or (out_date is not None and out_date <= self.start):
+            raise ValueError(f"{where} does not overlap {self.start}..{self.end}")
+
+
+class UnkeyedMember(_Value):
+    """One unbroken stretch of a member the publisher could not give an instrument key, under the publisher's own
+    code as its source writes it.
+
+    Half-open like a :class:`MembershipSpan`: ``in_date`` the first session as a member, ``out_date`` the first
+    session no longer one, null while still a member. ``reason`` is one of :class:`UnkeyedReason`; null only when
+    read from a publisher whose reason this pin does not know.
+    """
+
+    code: str = Field(min_length=1)
+    in_date: IsoDate
+    out_date: IsoDate | None
+    reason: UnkeyedReason | None
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _unknown_reason(cls, value: object, info: ValidationInfo) -> object:
+        # Kept, not skipped: an entry dropped for its reason would hide a member.
+        read = _reading(info)
+        if read and isinstance(value, str) and value not in frozenset(UnkeyedReason):
+            return None
+        if value is None and not read:
+            raise ValueError("an unkeyed member built in code names its reason")
+        return value
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        _half_open(self.in_date, self.out_date)
+        return self
+
+    def _where(self) -> str:
+        return f"unkeyed {self.code} from {self.in_date}"
+
+
+class IndexMembership(_Value):
+    """One publisher's membership of one index over the header's dates.
+
+    Survivorship: an answer lists every instrument that was a member on any
+    date from ``header.start`` through ``header.end``, each with its spans,
+    never the membership as of one date, which would drop the members that
+    left and favour the survivors. A span is whole, not cut to the range, but
+    every span overlaps it, and one member's spans never overlap each other.
+    A member the publisher could not give an instrument key is listed in
+    ``unkeyed`` under the publisher's own code, its stretches held to the same
+    rules, so the records and those entries together are every member; a
+    consumer that needs every member keyed refuses an answer with any.
+
+    Snapshots bound every claim. The publisher knows nothing before
+    ``first_snapshot``, so a consumer trusts no membership before it and no
+    span starts earlier: an ``in_date`` equal to ``first_snapshot`` means a
+    member at least since then, not joined then, and only an ``in_date`` after
+    it is a join the snapshots saw. Likewise a null ``out_date`` means a member
+    at ``last_snapshot``, and nothing after it, and an ``out_date`` is never
+    after ``last_snapshot``.
+
+    A range may run past ``last_snapshot`` or lie wholly after it. Its dates
+    up to ``last_snapshot`` are answered as any others, a member that left
+    among them included. For its later dates the answer holds the members at
+    ``last_snapshot``, whose null ``out_date`` claims nothing for those dates.
+    A consumer that needs membership observed on a date compares the date
+    with ``last_snapshot``.
+
+    Between them, ``header.carried`` names the stretches filled from the
+    snapshot before. A change inside one shows first on the snapshot after it,
+    so an ``in_date`` or ``out_date`` on the session after a carried stretch
+    may be late by up to the stretch's length; a consumer that needs exact
+    dates treats each stretch as uncovered.
+    """
+
+    header: MembershipHeader
+    records: tuple[MembershipSpan, ...]
+    # Members the publisher saw and could not key, each stretch of one: the answer's members are its records and
+    # these. Always written, empty included, so a reader that ignores unknown fields cannot miss that it is there;
+    # an answer from an older publisher without it reads as none. Sorted by code, then in_date.
+    unkeyed: tuple[UnkeyedMember, ...] = ()
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        h = self.header
+        for span in self.records:
+            if span.index != h.index:
+                raise ValueError(f"{span._where()} is a span of {span.index} in an answer for {h.index}")
+            h._place(span._where(), span.in_date, span.out_date)
+        for before, after in pairwise(self.unkeyed):
+            # A wire rule: unkeyed is sorted, where records come in no order.
+            if (before.code, before.in_date) >= (after.code, after.in_date):
+                raise ValueError(
+                    f"{after._where()} is not after the entry before it; entries are sorted by code, then in_date"
+                )
+        for entry in self.unkeyed:
+            h._place(entry._where(), entry.in_date, entry.out_date)
+        _disjoint(self.records, "member", "span")
+        _disjoint(self.unkeyed, "code", "entry")
+        return self
+
+    def to_wire(self) -> dict[str, Any]:
+        """The wire form: ``model_dump(by_alias=True, mode="json")``."""
+        return self.model_dump(by_alias=True, mode="json")
