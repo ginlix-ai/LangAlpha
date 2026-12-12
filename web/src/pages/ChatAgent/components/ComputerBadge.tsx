@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { Computer } from '@/types/api';
 
+import { underRemoteControl } from '../utils/underRemoteControl';
 import { machineArtOf } from './machineArt/machine';
 import { providerLabel, providerManagesSpec } from './providerUi';
 import { knownEffectiveTier } from './specChangeUi';
@@ -53,7 +54,7 @@ export function computerIdentity(t: Translate, computer: BadgeComputer, isThisMa
     if (isThisMac) {
       return { kind: 'thisMac', label: t('computer.remoteControl.thisMacBadge', 'This Mac'), icon: Laptop, size: null };
     }
-    if (computer.ssh?.helper) {
+    if (underRemoteControl(computer.ssh)) {
       return { kind: 'mac', label: t('computer.badge.mac', 'Mac'), icon: Laptop, size: null };
     }
     return { kind: 'ssh', label: t('computer.badge.ssh', 'SSH'), icon: Terminal, size: null };

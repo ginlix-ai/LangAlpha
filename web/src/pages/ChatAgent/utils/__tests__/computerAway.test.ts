@@ -27,7 +27,7 @@ const ssh = (over: Record<string, unknown>) => ({
   host: 'h', port: 22, username: 'u', fingerprint: null, tunnel: true, tunnel_connected: false, helper: false, ...over,
 }) as Computer['ssh'];
 
-const remoteMac = awayMachineOf({ kind: 'ssh', name: 'work-mac', ssh: ssh({ helper: true }) });
+const remoteMac = awayMachineOf({ kind: 'ssh', name: 'work-mac', ssh: ssh({ helper: true, os: 'Darwin' }) });
 const sshMac = awayMachineOf({ kind: 'ssh', name: 'work-mac', ssh: ssh({ os: 'Darwin' }) });
 const linux = awayMachineOf({ kind: 'ssh', name: 'lab-box', ssh: ssh({ os: 'Linux' }) });
 

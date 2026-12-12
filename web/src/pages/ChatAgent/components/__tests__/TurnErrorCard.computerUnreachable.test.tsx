@@ -42,7 +42,7 @@ describe('TurnErrorCard: a computer that did not answer', () => {
   beforeEach(() => { computer = null; computers = null; });
 
   it('tells a Mac under Remote control it reconnects without the app', () => {
-    computer = { kind: 'ssh', name: 'work-mac', ssh: ssh({ helper: true }) as Computer['ssh'] };
+    computer = { kind: 'ssh', name: 'work-mac', ssh: ssh({ helper: true, os: 'Darwin' }) as Computer['ssh'] };
     renderCard();
     expect(screen.getByText("Couldn't reach your Mac")).toBeInTheDocument();
     expect(screen.getByText("Wake your Mac and check that it's online, then try again. It connects by itself, even with the app closed.")).toBeInTheDocument();
@@ -65,7 +65,7 @@ describe('TurnErrorCard: a computer that did not answer', () => {
   });
 
   it('blames the service, not the machine, when its own gateway is down', () => {
-    computer = { kind: 'ssh', name: 'work-mac', ssh: ssh({ helper: true }) as Computer['ssh'] };
+    computer = { kind: 'ssh', name: 'work-mac', ssh: ssh({ helper: true, os: 'Darwin' }) as Computer['ssh'] };
     renderCard('gateway_unreachable');
     expect(screen.getByText("Couldn't reach the computer")).toBeInTheDocument();
     expect(screen.queryByText(/your Mac/)).not.toBeInTheDocument();
@@ -75,7 +75,7 @@ describe('TurnErrorCard: a computer that did not answer', () => {
     // A Chief of Staff's page shows Home's computer; the turn failed on another.
     computers = {
       'comp-1': { kind: 'daytona', name: 'cloud' },
-      'comp-mac': { kind: 'ssh', name: 'work-mac', ssh: ssh({ helper: true }) as Computer['ssh'] },
+      'comp-mac': { kind: 'ssh', name: 'work-mac', ssh: ssh({ helper: true, os: 'Darwin' }) as Computer['ssh'] },
     };
     renderWithProviders(
       <WorkspaceProvider workspaceId="ws-1" downloadFile={null}>

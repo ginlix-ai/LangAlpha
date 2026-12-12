@@ -9,6 +9,7 @@ import type { useTranslation } from 'react-i18next';
 import { isPlatformMode } from '@/config/hostMode';
 import type { Computer, ComputerProviderOption, WorkspaceQuota } from '@/types/api';
 
+import { underRemoteControl } from '../utils/underRemoteControl';
 import type { RadioCardOption } from './radioCardGroup';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -107,7 +108,7 @@ export function computerSourceLabel(
   thisMac: boolean,
 ): string {
   if (thisMac) return t('computer.remoteControl.thisMacBadge', 'This Mac');
-  if (computer.ssh?.helper) return t('computer.remoteControl.provider', 'Remote control');
+  if (underRemoteControl(computer.ssh)) return t('computer.remoteControl.provider', 'Remote control');
   return providerLabel(computer.kind, t);
 }
 

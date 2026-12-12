@@ -16,6 +16,7 @@ import type { Computer, Workspace, WorkspaceBackupFailing } from '@/types/api';
 
 import { machineArtOf } from '../components/machineArt/machine';
 import type { ReadFrom } from './api/readFrom';
+import { underRemoteControl } from './underRemoteControl';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -70,7 +71,7 @@ export function awayMachineOf(computer: Pick<Computer, 'kind' | 'name' | 'ssh'> 
   if (!computer) return UNKNOWN_MACHINE;
   const art = machineArtOf(computer);
   const mac = art !== 'cloud' && art !== 'linux';
-  return { mac, remoteControl: mac && !!computer.ssh?.helper, name: computer.name?.trim() || null };
+  return { mac, remoteControl: mac && underRemoteControl(computer.ssh), name: computer.name?.trim() || null };
 }
 
 /** The suffix of the key worded for this code and machine: `Service` for the

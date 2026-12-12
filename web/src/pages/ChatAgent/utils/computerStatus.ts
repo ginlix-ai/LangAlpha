@@ -20,6 +20,7 @@ import type { useTranslation } from 'react-i18next';
 
 import type { Computer, ComputerSshHealth, ComputerStatus, HealthReason, HelperCheck } from '@/types/api';
 
+import { underRemoteControl } from './underRemoteControl';
 import { providerConnects, providerManagesSpec } from '../components/providerUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -377,7 +378,7 @@ export function ownConnection(computer: ConnectionSubject): OwnConnection | null
     // Mac's runs inside the app, under Remote control. The server reads it
     // the same way (`is_mac_under_remote_control`), and every pairing that
     // records `helper` records the system too.
-    way: ssh?.helper && ssh.os === 'Darwin' ? 'remoteControl' : ssh?.tunnel ? 'tunnel' : 'direct',
+    way: underRemoteControl(ssh) ? 'remoteControl' : ssh?.tunnel ? 'tunnel' : 'direct',
     elsewhere: !!ssh?.paired_elsewhere,
     away,
     since: phase === 'down' ? away?.since || computer.stopped_at || null : null,

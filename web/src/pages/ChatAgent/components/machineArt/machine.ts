@@ -21,7 +21,7 @@ export function machineArtOf(computer: Pick<Computer, 'kind' | 'ssh' | 'config'>
   if (computer.kind === 'local') return ownMachineArt(localMachine(computer));
   if (computer.kind !== 'ssh') return 'cloud';
   const ssh = computer.ssh;
-  return ownMachineArt({ model: ssh?.model, os: ssh?.os, helper: ssh?.helper });
+  return ownMachineArt({ model: ssh?.model, os: ssh?.os });
 }
 
 /** What the machine the server runs on said of itself as it last started. */
@@ -53,16 +53,16 @@ export function localMachine(computer: Pick<Computer, 'config'>): LocalMachineFa
 /**
  * A machine the user brings: a Mac by the model name System Information
  * gives, a Linux machine as a desk. A Mac whose model was never read (added
- * before the probe asked, or under remote control from an older helper) is
+ * before the probe asked) is
  * drawn as a MacBook, the Mac most people bring.
  */
-export function ownMachineArt({ model, os, helper }: { model?: string | null; os?: string | null; helper?: boolean }): MachineArtKind {
+export function ownMachineArt({ model, os }: { model?: string | null; os?: string | null }): MachineArtKind {
   const name = model ?? '';
   if (name.startsWith('MacBook')) return 'macbook';
   if (name.startsWith('Mac Studio') || name.startsWith('Mac Pro')) return 'macStudio';
   if (name.startsWith('Mac mini')) return 'macMini';
   if (name.startsWith('iMac')) return 'imac';
-  if (helper || os === 'Darwin' || name) return 'macbook';
+  if (os === 'Darwin' || name) return 'macbook';
   return 'linux';
 }
 
@@ -70,9 +70,9 @@ export function ownMachineArt({ model, os, helper }: { model?: string | null; os
  * What a machine the user brings is called by what its probe read: its model,
  * else "Mac" or "Linux", else null for the caller's own fallback.
  */
-export function ownMachineModel({ model, os, helper }: { model?: string | null; os?: string | null; helper?: boolean }): string | null {
+export function ownMachineModel({ model, os }: { model?: string | null; os?: string | null }): string | null {
   if (model) return model;
-  if (os === 'Darwin' || helper) return 'Mac';
+  if (os === 'Darwin') return 'Mac';
   return os === 'Linux' ? 'Linux' : null;
 }
 
@@ -81,7 +81,7 @@ export function machineModelOf(computer: Pick<Computer, 'kind' | 'ssh' | 'config
   if (computer.kind === 'local') return ownMachineModel(localMachine(computer));
   if (computer.kind !== 'ssh') return null;
   const ssh = computer.ssh;
-  return ownMachineModel({ model: ssh?.model, os: ssh?.os, helper: ssh?.helper });
+  return ownMachineModel({ model: ssh?.model, os: ssh?.os });
 }
 
 /** What the drawing shows: the machine's light follows its status line. */

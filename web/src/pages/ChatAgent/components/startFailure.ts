@@ -10,6 +10,7 @@ import type { Computer, ComputerReconnectTarget, ComputerStartFailure, StartFail
 import { apiErrorDetailMessage, apiErrorObject, apiErrorReason, apiErrorStatus } from '@/api/errors';
 import { folderMarkedOwner } from '../utils/sshLimit';
 import { connectionExplains, ownConnection, statusIsConnection } from '../utils/computerStatus';
+import { underRemoteControl } from '../utils/underRemoteControl';
 import { activeSpecChange } from './specChangeUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -103,7 +104,7 @@ export function suggestedNewFolder(root: string): string {
 export type ReconnectWay = 'ssh' | 'thisMac' | 'elsewhere' | 'otherMac';
 
 export function reconnectWay(computer: Pick<Computer, 'ssh'>, thisMacIs: string | null, remoteControl: boolean): ReconnectWay {
-  if (!computer.ssh?.helper) return 'ssh';
+  if (!underRemoteControl(computer.ssh)) return 'ssh';
   if (!remoteControl) return 'elsewhere';
   return thisMacIs ? 'otherMac' : 'thisMac';
 }

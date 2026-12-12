@@ -97,7 +97,7 @@ function sshRow(id: string, name: string, fingerprint: string, over: Partial<Com
   return row(id, name, {
     kind: 'ssh',
     root_dir: '/Users/alex/langalpha',
-    ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint, tunnel: true, tunnel_connected: true, helper: true },
+    ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint, tunnel: true, tunnel_connected: true, helper: true, os: 'Darwin' },
     ...over,
   });
 }
@@ -185,7 +185,7 @@ describe('the rows', () => {
   it('say this Mac is disconnected while its tunnel is down, offering no Start', async () => {
     const offline = sshRow('c-mac', 'alex-mac', MAC_KEY, {
       status: 'stopped',
-      ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false, helper: true },
+      ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Darwin' },
     });
     mockGetComputers.mockResolvedValue({ computers: [PRIMARY, offline, BOX], total: 3 });
     open();
@@ -203,7 +203,7 @@ describe('the rows', () => {
       status: 'stopped',
       ssh: {
         host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false,
-        paired_elsewhere: true, helper: true,
+        paired_elsewhere: true, helper: true, os: 'Darwin',
       },
     });
     mockGetComputers.mockResolvedValue({ computers: [PRIMARY, moved, BOX], total: 3 });
@@ -222,7 +222,7 @@ describe('the rows', () => {
       status: 'running',
       ssh: {
         host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false,
-        paired_elsewhere: true, helper: true,
+        paired_elsewhere: true, helper: true, os: 'Darwin',
       },
     });
     mockGetComputers.mockResolvedValue({ computers: [PRIMARY, moved, BOX], total: 3 });
@@ -239,7 +239,7 @@ describe('the rows', () => {
       status: 'stopped',
       ssh: {
         host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false,
-        paired_elsewhere: true, helper: true,
+        paired_elsewhere: true, helper: true, os: 'Darwin',
       },
       start_failure: {
         code: 'not_connected', message: 'alex-mac is not connected. Check that it is awake.', owner: null,
