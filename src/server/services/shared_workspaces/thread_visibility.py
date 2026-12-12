@@ -7,9 +7,8 @@ sent a turn in it, since their words would otherwise sit in a conversation
 they can no longer open. The decision and the flip are one transaction
 (``thread_reach.set_shared``); the organization's feed then tells the
 workspace's members, so a colleague who had it open leaves it. Private, it
-is taken out of every knowledge base it was published to: on every request
-that leaves it private, so one whose takedown failed after the flip
-committed is finished by asking again.
+is taken out of every knowledge base it was published to, by the takedown
+the flip owes on the hook outbox in its own transaction (``knowledge_takedown``).
 """
 
 from __future__ import annotations
@@ -19,8 +18,8 @@ from fastapi import HTTPException
 from src.server.database.conversation import thread_reach
 from src.server.services import activity
 from src.server.services.activity import Action
-from src.server.services.drive.knowledge_takedown import take_down_threads
 from src.server.services.shared_workspaces.access import thread_access
+from src.server.ports.outbox import nudge
 from src.server.ports.thread_lifecycle_feed import (
     EVENT_VERSION,
     VISIBILITY_EVENT,
@@ -61,6 +60,8 @@ async def set_shared(thread_id: str, caller: str, shared: bool) -> bool:
             "Someone else has written in this conversation, so it can't be made private.",
         )
     if outcome == "done":
+        if not shared:
+            nudge()  # The takedown the flip owes.
         await publish_user_event(
             None,
             {
@@ -79,8 +80,4 @@ async def set_shared(thread_id: str, caller: str, shared: bool) -> bool:
             thread_id=thread_id, workspace_id=access.shared.workspace_id,
             detail={k: v for k, v in link_off.items() if isinstance(v, bool)},
         )
-    if not shared:
-        # Nothing of a private thread stays published, however it got there;
-        # last, so a failure here leaves the rest done and a retry ends it.
-        await take_down_threads([thread_id], by=caller, reason="thread_private")
     return link_off is not None

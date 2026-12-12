@@ -7,12 +7,15 @@ page as one file."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 
 from src.server.database.thread_transcripts import ListedFile
 from src.server.services.drive import knowledge, thread_page
@@ -160,6 +163,44 @@ async def test_a_running_turn_saved_live_mid_turn_is_left_out(thread_reads):
 
 
 @pytest.mark.asyncio
+async def test_a_turn_begun_while_the_transcript_caught_up_is_left_out(thread_reads):
+    from src.server.database.thread_transcripts import LIVE_FINGERPRINT
+
+    thread_reads.behind = [SimpleNamespace(agents={""})]
+
+    async def caught_up_as_a_turn_began(*_):
+        thread_reads.behind = []
+        thread_reads.thread["current_status"] = "in_progress"
+        thread_reads.fingerprint = LIVE_FINGERPRINT
+
+    thread_reads.export.side_effect = caught_up_as_a_turn_began
+    _, markdown, _ = await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
+    assert "first" in markdown and "second" not in markdown
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_ends_while_its_files_are_read_refuses_the_page(
+    thread_reads, monkeypatch
+):
+    from src.server.database import thread_transcripts as stored_db
+    from src.server.database.thread_transcripts import LIVE_FINGERPRINT
+
+    thread_reads.thread["current_status"] = "in_progress"
+    thread_reads.fingerprint = LIVE_FINGERPRINT
+    read = stored_db.load_transcript_contents
+
+    async def ended_meanwhile(asked):
+        thread_reads.thread["current_status"] = "completed"
+        thread_reads.fingerprint = "fp"
+        return await read(asked)
+
+    monkeypatch.setattr(stored_db, "load_transcript_contents", ended_meanwhile)
+    with pytest.raises(DriveError) as refused:
+        await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
+    assert refused.value.code == "changed"
+
+
+@pytest.mark.asyncio
 async def test_a_thread_with_no_finished_turn_is_not_ready(thread_reads):
     thread_reads.files = {}
     with pytest.raises(DriveError) as refused:
@@ -233,6 +274,25 @@ async def test_a_source_edited_since_the_fork_shows_only_the_turns_it_still_hold
 
 
 @pytest.mark.asyncio
+async def test_a_source_changed_while_its_files_were_listed_refuses_the_page(
+    thread_reads, monkeypatch
+):
+    from src.server.services.forks import segments
+
+    _forked(thread_reads)
+    answers = iter([SegmentState("shown", 0), SegmentState("changed", None)])
+
+    async def states(ancestors, *, reader=None):
+        return {"t0": next(answers)}
+
+    monkeypatch.setattr(segments, "segment_states", states)
+    with pytest.raises(DriveError) as refused:
+        await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
+    assert refused.value.code == "changed"
+    assert "t0" not in thread_reads.read_content
+
+
+@pytest.mark.asyncio
 async def test_a_changed_source_whose_files_do_not_number_its_turns_is_left_out(thread_reads):
     # Three turns in two files: which file the kept turn ended in is unknown.
     thread_reads.ancestors = (_segment("t0", 0, 2, 2),)
@@ -279,6 +339,39 @@ async def test_a_transcript_heavier_than_the_page_publishes_when_its_page_fits(t
 
 
 @pytest.mark.asyncio
+async def test_the_weighed_transcript_is_held_in_the_workers_budget_while_it_is_read_and_rendered(
+    thread_reads, monkeypatch
+):
+    from src.server.database import thread_transcripts as stored_db
+    from src.server.services.drive import content_bytes
+
+    log: list = []
+
+    @asynccontextmanager
+    async def holding(size):
+        log.append(("hold", size))
+        yield
+        log.append(("release",))
+
+    read, render = stored_db.load_transcript_contents, thread_page.page.render_thread
+
+    async def reading(files):
+        log.append(("read",))
+        return await read(files)
+
+    def rendering(*args):
+        log.append(("render",))
+        return render(*args)
+
+    monkeypatch.setattr(content_bytes, "holding", holding)
+    monkeypatch.setattr(stored_db, "load_transcript_contents", reading)
+    monkeypatch.setattr(thread_page.page, "render_thread", rendering)
+    await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
+    weight = sum(len(data) for path, data in thread_reads.files["t1"] if path.startswith("turn-"))
+    assert log == [("hold", weight), ("read",), ("render",), ("release",)]
+
+
+@pytest.mark.asyncio
 async def test_a_page_past_the_cap_is_refused_once_rendered(thread_reads):
     thread_reads.files["t1"].append(
         _file("turn-0003.jsonl", _jsonl({"type": "user", "text": "y" * 300}))
@@ -322,7 +415,8 @@ def publishing(monkeypatch):
 
     async def publish_bytes(_tx, path, ref, actor, *, root_id=None):
         written.published.append((path, root_id))
-        return SimpleNamespace(root=SimpleNamespace(entry_id="kb-1"), produced={"kb-1": 1})
+        top = SimpleNamespace(entry_id="kb-1", path=path, kind="file", is_memo=False)
+        return SimpleNamespace(root=top, produced={"kb-1": 1})
 
     async def record(_tx, **row):
         written.recorded.append(row)
@@ -340,7 +434,11 @@ def publishing(monkeypatch):
     # The thread still stands under the publish's lock (``publications.hold_threads``).
     monkeypatch.setattr(
         knowledge.publications, "hold_threads",
-        AsyncMock(return_value={"t1": {"live": True, "reached": True, "kept_in": False}}),
+        AsyncMock(return_value={
+            "t1": {
+                "live": True, "reached": True, "kept_in": False, "rule": None, "shared_at": None,
+            },
+        }),
     )
     monkeypatch.setattr(
         knowledge.activity, "record", lambda *a, **k: written.activity.append(a[1])
@@ -364,6 +462,131 @@ async def test_publishing_a_thread_writes_its_markdown_as_title_md(thread_reads,
         "source_kind": "thread", "source_thread_id": "t1", "source_thread_ids": ["t1"],
     }
     assert publishing.activity == [knowledge.Action.KNOWLEDGE_PUBLISHED]
+
+
+@pytest.fixture
+def manager_rule(publishing, monkeypatch):
+    """A thread whose shared workspace lets only managers publish, ``m-1``
+    its listed manager, and the auth service's word on the publisher, which
+    turns to ``after`` while the page renders. Counts the commit's
+    transactions and the auth service's reads."""
+    from src.server.services.shared_workspaces import share_out
+
+    state = SimpleNamespace(
+        rule=share_out.MANAGERS, managers=["m-1"], runs=0, asked=0,
+        team_admin=False, inactive=frozenset(), after={},
+    )
+    held = knowledge.drive.changing
+
+    @asynccontextmanager
+    async def changing(*args, **kwargs):
+        state.runs += 1
+        async with held(*args, **kwargs) as tx:
+            yield tx
+
+    async def hold_threads(_tx, ids, publisher):
+        return {"t1": {
+            "live": True, "reached": True, "kept_in": False, "shared_at": None,
+            "rule": state.rule, "managers": state.managers,
+        }}
+
+    async def render(*_args, **_kwargs):
+        for name, value in state.after.items():
+            setattr(state, name, value)
+        return thread_page.ThreadPage("Memo", "# Memo\n", ["t1"])
+
+    async def reached(thread_id, caller):
+        state.asked += 1
+        return SimpleNamespace(shared=SimpleNamespace(team_admin=state.team_admin))
+
+    monkeypatch.setattr(knowledge.drive, "changing", changing)
+    monkeypatch.setattr(knowledge.publications, "hold_threads", hold_threads)
+    monkeypatch.setattr(thread_page, "thread_markdown", render)
+    monkeypatch.setattr(knowledge, "thread_access", reached)
+    async def inactive(shared, *, recheck=False):
+        # The commit's say is the auth service's word now, not the cache's.
+        assert recheck is True
+        return state.inactive
+
+    monkeypatch.setattr(knowledge, "team_now", AsyncMock(side_effect=lambda shared: shared))
+    monkeypatch.setattr(knowledge, "inactive_managers", inactive)
+    return state
+
+
+async def _publish_t1():
+    from tests.unit.server.services.drive.test_knowledge import ACTOR, KB_ALPHA
+
+    return await knowledge.publish(KB_ALPHA, ACTOR, knowledge.ThreadSource("t1", {}, {"t1": None}))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "before",
+    [
+        # A team admin demoted while the page renders.
+        {"team_admin": True},
+        # The only listed manager inactive, reactivated while it renders.
+        {"inactive": frozenset({"m-1"})},
+    ],
+)
+async def test_the_auth_services_word_a_publish_rests_on_is_read_after_its_render(
+    manager_rule, publishing, before
+):
+    for name, value in before.items():
+        setattr(manager_rule, name, value)
+    manager_rule.after = {"team_admin": False, "inactive": frozenset()}
+    with pytest.raises(HTTPException) as refused:
+        await _publish_t1()
+    assert refused.value.detail["type"] == "share_out_managers_only"
+    assert publishing.recorded == [] and publishing.published == []
+    assert (manager_rule.runs, manager_rule.asked) == (2, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "now",
+    [{"team_admin": True}, {"inactive": frozenset({"m-1"})}],
+)
+async def test_a_publish_the_auth_services_word_still_allows_commits_on_its_second_run(
+    manager_rule, publishing, now
+):
+    manager_rule.after = now
+    done = await _publish_t1()
+    assert done.created and len(publishing.recorded) == 1
+    assert (manager_rule.runs, manager_rule.asked) == (2, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("rule", "managers"),
+    [
+        ("managers", ["user-1"]),  # listed under the lock
+        ("managers", []),  # none listed: any member acts as one
+        ("members", ["m-1"]),
+        (None, ["m-1"]),
+    ],
+)
+async def test_a_publish_the_listed_managers_settle_never_asks_the_auth_service(
+    manager_rule, publishing, rule, managers
+):
+    manager_rule.rule, manager_rule.managers = rule, managers
+    done = await _publish_t1()
+    assert done.created and len(publishing.recorded) == 1
+    assert (manager_rule.runs, manager_rule.asked) == (1, 0)
+
+
+@pytest.mark.asyncio
+async def test_the_auth_services_word_on_a_thread_no_longer_reached_refuses_it(monkeypatch):
+    monkeypatch.setattr(
+        knowledge, "thread_access", AsyncMock(side_effect=HTTPException(status_code=404))
+    )
+    with pytest.raises(DriveError) as refused:
+        await knowledge.manager_say("t1", "user-1")
+    assert refused.value.code == "not_found"
+    monkeypatch.setattr(
+        knowledge, "thread_access", AsyncMock(return_value=SimpleNamespace(shared=None))
+    )
+    assert await knowledge.manager_say("t1", "user-1") == knowledge.ManagerSay()
 
 
 @pytest.mark.asyncio
@@ -403,3 +626,124 @@ async def test_a_turn_saved_again_since_it_was_weighed_is_not_read_in_its_new_si
     with pytest.raises(DriveError) as refused:
         await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
     assert refused.value.code == "unavailable"
+
+
+@pytest.mark.asyncio
+async def test_an_owner_with_no_name_is_not_shown_by_their_email(thread_reads, monkeypatch):
+    from src.server.database import user
+
+    monkeypatch.setattr(
+        user, "get_user", AsyncMock(return_value={"name": "", "email": "alice.wu@x.io"})
+    )
+    _, markdown, _ = await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
+    assert "alice.wu" not in markdown and "**User**" in markdown
+
+
+@pytest.mark.asyncio
+async def test_turn_files_past_9999_are_read_in_turn_order(thread_reads):
+    thread_reads.files = {
+        "t1": [
+            _file("turn-10000.jsonl", _jsonl({"type": "user", "text": "tenth"})),
+            _file("turn-9999.jsonl", _jsonl({"type": "user", "text": "ninth"})),
+        ]
+    }
+    _, markdown, _ = await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
+    assert markdown.index("ninth") < markdown.index("tenth")
+
+
+@pytest.mark.asyncio
+async def test_a_forks_borrowed_files_are_picked_by_number_across_9999(thread_reads):
+    # t9's span is files 9999 to 10000; as text "turn-10000" sorts before "turn-9999".
+    thread_reads.ancestors = (_segment("t0", 0, 0, 9998), _segment("t9", 1, 1, 10000))
+    thread_reads.states = {"t0": "shown", "t9": "shown"}
+    thread_reads.files = {
+        "t1": [_file("turn-10001.jsonl", _jsonl({"type": "user", "text": "after the fork"}))],
+        "t0": [_file("turn-0001.jsonl", _jsonl({"type": "user", "text": "zeroth"}))],
+        "t9": [
+            _file("turn-9998.jsonl", _jsonl({"type": "user", "text": "eighth"})),
+            _file("turn-9999.jsonl", _jsonl({"type": "user", "text": "ninth"})),
+            _file("turn-10000.jsonl", _jsonl({"type": "user", "text": "tenth"})),
+            _file("turn-10001.jsonl", _jsonl({"type": "user", "text": "beyond"})),
+        ],
+    }
+    _, markdown, _ = await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
+    assert "eighth" not in markdown and "beyond" not in markdown
+    assert markdown.index("ninth") < markdown.index("tenth") < markdown.index("after the fork")
+
+
+@pytest.fixture
+def hold_log(monkeypatch):
+    from src.server.services.drive import content_bytes
+
+    log: list = []
+
+    @asynccontextmanager
+    async def holding(size):
+        log.append(("hold", size))
+        try:
+            yield
+        finally:
+            log.append(("release",))
+
+    monkeypatch.setattr(content_bytes, "holding", holding)
+    return log
+
+
+@pytest.mark.asyncio
+async def test_the_hold_outlasts_sibling_fetches_when_one_fails(thread_reads, hold_log, monkeypatch):
+    from src.server.database import thread_transcripts as stored_db
+    from src.server.database import workspace_file_blobs
+
+    async def nothing_held(asked):
+        return {}
+
+    waiting = asyncio.Event()
+    calls = []
+
+    async def fetch_blob(user_id, sha256):
+        calls.append(1)
+        if len(calls) == 1:
+            raise workspace_file_blobs.BlobFetchError("gone")
+        try:
+            await waiting.wait()
+        finally:
+            hold_log.append(("sibling ended",))
+
+    monkeypatch.setattr(stored_db, "load_transcript_contents", nothing_held)
+    monkeypatch.setattr(workspace_file_blobs, "fetch_blob", fetch_blob)
+    with pytest.raises(DriveError) as refused:
+        await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
+    assert refused.value.code == "unavailable"
+    assert hold_log.index(("sibling ended",)) < hold_log.index(("release",))
+
+
+@pytest.mark.asyncio
+async def test_the_hold_outlasts_a_render_whose_caller_is_cancelled(
+    thread_reads, hold_log, monkeypatch
+):
+    started, go = threading.Event(), threading.Event()
+    render = thread_page.page.render_thread
+
+    def rendering(*args):
+        started.set()
+        go.wait(5)
+        hold_log.append(("render ended",))
+        return render(*args)
+
+    monkeypatch.setattr(thread_page.page, "render_thread", rendering)
+    task = asyncio.ensure_future(thread_page.thread_markdown("t1", "u1", max_bytes=CAP))
+    try:
+        for _ in range(200):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert started.is_set()
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert ("release",) not in hold_log
+        go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        go.set()
+    assert hold_log.index(("render ended",)) < hold_log.index(("release",))

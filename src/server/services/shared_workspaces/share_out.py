@@ -103,10 +103,14 @@ async def refuse_publish(access: Access) -> None:
     if rule == NONE:
         raise kept_in()
     if rule == MANAGERS and not manager:
-        raise _managers_only(
-            "Only a manager of this workspace can publish its work to the "
-            "knowledge base."
-        )
+        raise managers_only_publish()
+
+
+def managers_only_publish() -> HTTPException:
+    """The 403 to a member's publish where only a manager may publish."""
+    return _managers_only(
+        "Only a manager of this workspace can publish its work to the knowledge base."
+    )
 
 
 async def link_opens_for(holder_id: str, viewer_id: str) -> bool:

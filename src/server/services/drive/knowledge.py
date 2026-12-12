@@ -30,10 +30,14 @@ from __future__ import annotations
 
 import functools
 import uuid
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
+from fastapi import HTTPException
+
+from src.server.database.conversation import thread_reach
 from src.server.database.drive import publications, publishing, reads
 from src.server.database.drive import trash as trash_rows
 from src.server.database.drive.keys import normalize, path_key
@@ -49,6 +53,11 @@ from src.server.services.drive.access import knows
 from src.server.services.features import Member, org_member
 from src.server.services.policy import ORG_LIBRARY_PUBLISH
 from src.server.services.shared_workspaces import share_out
+from src.server.services.shared_workspaces.access import (
+    inactive_managers,
+    team_now,
+    thread_access,
+)
 from src.utils.storage import is_storage_enabled
 
 TITLE_MAX = publications.TITLE_MAX
@@ -161,18 +170,69 @@ async def to_change(space: Space, user_id: str, root: str, verb: str) -> list[di
 @dataclass(frozen=True)
 class DriveSource:
     """A Drive file, folder or memo: its space, as the caller reaches it,
-    and its path there."""
+    and its path there. ``entry_id``: the entry an update that names no
+    source was last published from, where ``path`` found it, read again by
+    its id under the source's lock (``stored_drive_source``)."""
 
     space: Space
     path: str
+    entry_id: str | None = None
+
+
+#: ``ThreadSource.shared_at`` not read by its caller.
+UNREAD = object()
+
+
+@dataclass(frozen=True)
+class ManagerSay:
+    """What the publisher's say as a manager of the thread's shared workspace
+    rests on besides its listed managers, which the commit reads under its
+    lock (``publications.hold_threads``): the auth service's word
+    (``manager_say``). ``team_admin``: an admin of the team the workspace
+    names; ``inactive``: the listed managers not active in its organization
+    (``access.inactive_managers``), since any member acts as a manager while
+    no listed manager is active (``acts_as_manager``)."""
+
+    team_admin: bool = False
+    inactive: frozenset[str] = frozenset()
+
+    def holds(self, publisher: str, managers: Collection[str]) -> bool:
+        """``acts_as_manager`` with ``managers`` the listed managers now; one
+        listed since the auth service was asked counts as active."""
+        return publisher in managers or self.team_admin or set(managers) <= self.inactive
+
+
+async def manager_say(thread_id: str, publisher: str) -> ManagerSay:
+    """The auth service's part of ``publisher``'s say as a manager of the
+    thread's shared workspace, read now. A publish asks it right before its
+    commit's transaction, and only when the listed managers leave its
+    authority resting on it: no call is made while row locks are held."""
+    try:
+        reached = await thread_access(thread_id, publisher)
+    except HTTPException as e:
+        if e.status_code == 404:
+            raise DriveError("not_found", "No such thread") from None
+        raise
+    if reached.shared is None:
+        return ManagerSay()
+    # The reach above may rest on the cached membership; the say is the auth
+    # service's word now.
+    now = await team_now(reached.shared)
+    return ManagerSay(now.team_admin, await inactive_managers(now, recheck=True))
 
 
 @dataclass(frozen=True)
 class ThreadSource:
-    """A thread the caller reaches, with its row (its title and lineage)."""
+    """A thread the caller reaches, with its row (its title and lineage),
+    and ``shared_at``: when it and each thread a fork's page may borrow from
+    were shared with their workspace (None while private), by id, as the
+    route read them before the caller reached the thread and before its
+    page was rendered, which the commit asks again (``_hold_threads``). Left
+    out, the publish reads them as it starts."""
 
     thread_id: str
     thread: dict[str, Any]
+    shared_at: Mapping[str, datetime | None] | object = UNREAD
 
 
 Source = DriveSource | ThreadSource
@@ -194,7 +254,22 @@ async def stored_drive_source(user_id: str, last: dict[str, Any]) -> DriveSource
         ) from None
     recorded = last["source_entry_id"]
     found = await reads.live_entry(space.space_id, entry_id=recorded) if recorded else None
-    return DriveSource(space, found.path if found is not None else last["source_path"])
+    if found is None:
+        return DriveSource(space, last["source_path"])
+    return DriveSource(space, found.path, found.entry_id)
+
+
+async def _source_path(src: Look, source: DriveSource, last: dict[str, Any] | None) -> str:
+    """Where ``source`` is under its space's lock: the recorded entry where it
+    is now, which may have moved again since ``path`` was read, or, gone, the
+    path the entry was last published from."""
+    if source.entry_id is not None:
+        found = await src(entry_id=source.entry_id)
+        if found is not None:
+            return found.path
+        if last is not None and last["source_path"]:
+            return normalize(last["source_path"])
+    return normalize(source.path)
 
 
 def _recorded_source(last: dict[str, Any] | None, source: Space, path: str) -> str | None:
@@ -346,11 +421,37 @@ async def check(
 
 @dataclass(frozen=True)
 class Outcome:
-    """A publish as it landed: the entry's top and its new row."""
+    """A publish as it landed: the entry's top and its new row, with the
+    entry as the publish committed it (``publications._ENTRY``'s columns),
+    which the caller is answered from (``knowledge_reads.published``)."""
 
     root_entry_id: str
     publication: dict[str, Any]
     created: bool
+
+
+def _as_left(row: dict[str, Any], top: Entry) -> dict[str, Any]:
+    """The new row with the entry's top as the publish left it."""
+    return {**row, "path": top.path, "kind": top.kind, "memo": top.is_memo}
+
+
+async def _as_read(tx: Tx, root: str, seq: int, *, update: bool) -> bool:
+    """Under the knowledge base's lock, refuse an update or an unpublish of
+    an entry published again (or unpublished) since its publishes were read
+    at ``seq``: the user's OK was for that publish, and an update keeps its
+    title and summary. An update of an entry owed a takedown is refused
+    ``not_found``, as once it is taken down: it is about to be removed.
+    Whether it is owed one."""
+    found = await publications.last_seq(tx, root)
+    if update and found is not None and found[1]:
+        raise not_found()
+    if found is None or found[0] != seq:
+        raise DriveError(
+            "changed",
+            "This entry was published again or unpublished meanwhile; nothing was done. "
+            "Read it again before you send this again.",
+        )
+    return found[1]
 
 
 def _titles(
@@ -380,7 +481,8 @@ async def publish(
     (the entry's publishes, as ``to_change`` read them), an update of that
     entry where it is, once the caller may change it. Every refusal
     ``check`` answers is checked again under the locks, where the entry is
-    read again."""
+    read again, and an update of an entry published again since ``update``
+    was read is refused ``changed`` (``_as_read``)."""
     rows = update or []
     if rows:
         _require_change(space, actor.user_id, rows, "changes")
@@ -416,18 +518,22 @@ async def _publish_drive(
     """A Drive source's publish: one transaction under both spaces' locks
     writes the versions and the record, and runs again while the store's
     bytes the knowledge base lacks are copied (``drive.landing``)."""
-    path = normalize(source.path)
     last = rows[-1] if rows else None
     root_id = rows[0]["root_entry_id"] if rows else None
-    dest = new_entry_path(to, path) if root_id is None else None
-    title_, summary_ = _titles(last, title, summary, path.rsplit("/", 1)[-1])
-    recorded = _recorded_source(last, source.space, path)
+    named = normalize(source.path)
+    dest = new_entry_path(to, named) if root_id is None else None
+    title_, summary_ = _titles(last, title, summary, named.rsplit("/", 1)[-1])
     row: dict[str, Any] = {}
 
     async def land(src, dst):
+        path = await _source_path(src.live, source, last)
+        recorded = _recorded_source(last, source.space, path)
         refusal = await _drive_check(dst.live, src.live, source.space, path, root_id, recorded, dest)
         if refusal is not None:
             raise refusal  # Rolled back with the rest of the transaction.
+        threads, workspaces = await _carried(src, dst, source.space, path, actor.user_id)
+        if last is not None:
+            await _as_read(dst, root_id, last["seq"], update=True)
         published = await publishing.publish(
             src, dst, path, dest or "", actor, owner=space.bytes_owner, root_id=root_id
         )
@@ -444,6 +550,8 @@ async def _publish_drive(
                     "source_space_id": source.space.space_id,
                     "source_entry_id": published.source_id,
                     "source_path": path,
+                    "source_thread_ids": threads,
+                    "source_workspace_ids": workspaces,
                 },
                 produced=published.produced,
             )
@@ -451,7 +559,34 @@ async def _publish_drive(
         return published
 
     published = await drive.landing(source.space, space, land, publishing=True)
-    return Outcome(published.root.entry_id, row, root_id is None)
+    return Outcome(published.root.entry_id, _as_left(row, published.root), root_id is None)
+
+
+async def _carried(
+    src: Tx, dst: Tx, source: Space, path: str, publisher: str
+) -> tuple[list[str], list[str]]:
+    """A source in another knowledge base: every thread its entry's
+    publishes showed, and the workspaces recorded with them
+    (``publications.carried``), which the copy carries so a takedown of any
+    of them takes it down too. Held as a
+    thread's publish holds its threads (``publications.hold_threads``): a
+    change that made one unshareable committed first and marked the source
+    entry owed, which refuses this, or waits for this to commit and then
+    names the copy. None for a source in a files space."""
+    if source.purpose != "knowledge":
+        return [], []
+    top = await src.live(path=path.split("/", 1)[0])
+    threads, workspaces = await publications.carried(src, top.entry_id) if top else ([], [])
+    if top is None or not (threads or workspaces):
+        return [], []
+    await publications.hold_threads(dst, threads, publisher)
+    if await publications.owed(src, top.entry_id):
+        raise DriveError(
+            "not_found",
+            f"{path} in {source.folder} is being taken down from its knowledge base and cannot "
+            "be published.",
+        )
+    return threads, workspaces
 
 
 async def _publish_thread(
@@ -465,8 +600,16 @@ async def _publish_thread(
 ) -> Outcome:
     """A thread's publish: its page (``thread_page``) as one file,
     ``<title>.md``, up to what one request carries (``max_request_bytes``),
-    its bytes held before the knowledge base's lock is taken."""
+    its bytes held before the knowledge base's lock is taken. Its commit
+    runs once more, after reading ``manager_say`` outside any transaction,
+    when the listed managers leave the publisher's authority resting on the
+    auth service (``_hold_threads``); nothing before it is redone."""
     bounds = await drive.limits(space)
+    shared_at = source.shared_at
+    if not isinstance(shared_at, Mapping):
+        shared_at = await thread_reach.shared_since(
+            [source.thread_id, *thread_page.borrowed_threads(source.thread)]
+        )
     page = await thread_page.thread_markdown(
         source.thread_id, actor.user_id, max_bytes=bounds.max_request_bytes
     )
@@ -485,39 +628,79 @@ async def _publish_thread(
     if owner is not None and not await _bytes.registered(owner, ref.sha256):
         await _bytes.upload(owner, ref.sha256, data)
     root_id = rows[0]["root_entry_id"] if rows else None
+    last = rows[-1] if rows else None
+    # The page's title names a new entry; an update keeps its own unless sent one.
     title_, summary_ = _titles(
-        rows[-1] if rows else None, title or page.title, summary, path.removesuffix(".md")
+        last, title or (page.title if last is None else None), summary, path.removesuffix(".md")
     )
-    async with drive.changing(space, bounds, publishing=True) as tx:
-        await _hold_threads(tx, source.thread_id, page.threads, actor.user_id)
-        refusal = await _thread_check(tx.live, root_id, path if root_id is None else None)
-        if refusal is not None:
-            raise refusal
-        await tx.retain(ref, data=None if stored else data, blob_user_id=owner)
-        published = await publishing.publish_bytes(tx, path, ref, actor, root_id=root_id)
-        row = await publications.record(
-            tx,
-            root_entry_id=published.root.entry_id,
-            title=title_,
-            summary=summary_,
-            publisher_id=actor.user_id,
-            note=drive.note_of(note),
-            source={
-                "source_kind": "thread",
-                "source_thread_id": source.thread_id,
-                "source_thread_ids": page.threads,
-            },
-            produced=published.produced,
-        )
-    return Outcome(published.root.entry_id, row, root_id is None)
+
+    async def commit(say: ManagerSay | None) -> Outcome:
+        async with drive.changing(space, bounds, publishing=True) as tx:
+            await _hold_threads(tx, source, page.threads, actor.user_id, shared_at, say)
+            refusal = await _thread_check(tx.live, root_id, path if root_id is None else None)
+            if refusal is not None:
+                raise refusal
+            if last is not None:
+                await _as_read(tx, root_id, last["seq"], update=True)
+            await tx.retain(ref, data=None if stored else data, blob_user_id=owner)
+            published = await publishing.publish_bytes(tx, path, ref, actor, root_id=root_id)
+            row = await publications.record(
+                tx,
+                root_entry_id=published.root.entry_id,
+                title=title_,
+                summary=summary_,
+                publisher_id=actor.user_id,
+                note=drive.note_of(note),
+                source={
+                    "source_kind": "thread",
+                    "source_thread_id": source.thread_id,
+                    "source_thread_ids": page.threads,
+                },
+                produced=published.produced,
+            )
+        return Outcome(published.root.entry_id, _as_left(row, published.root), root_id is None)
+
+    try:
+        return await commit(None)
+    except _AskManagerSay:
+        return await commit(await manager_say(source.thread_id, actor.user_id))
 
 
-async def _hold_threads(tx: Tx, thread_id: str, threads: list[str], publisher: str) -> None:
-    """The route checked the thread before its page was rendered, and its
-    takedowns (``knowledge_takedown``) look only for what was recorded: under
-    ``tx`` to its commit (``publications.hold_threads``), refuse the page once
-    a thread it shows was made private, deleted with its workspace or kept
-    inside it since, as the route would have."""
+def _borrowed_changed() -> DriveError:
+    return DriveError(
+        "changed",
+        "A conversation this page shows earlier turns from was made private or "
+        "deleted while it was being published: publish it again.",
+    )
+
+
+class _AskManagerSay(Exception):
+    """The commit needs the auth service's part of the publisher's say
+    (``manager_say``): raised before anything is written, so the
+    transaction rolls back and the publish asks outside it."""
+
+
+async def _hold_threads(
+    tx: Tx,
+    source: ThreadSource,
+    threads: list[str],
+    publisher: str,
+    shared_at: Mapping[str, datetime | None],
+    say: ManagerSay | None = None,
+) -> None:
+    """The route checked the thread before its page was rendered, and the
+    takedown a change owes names only what was recorded before it: under
+    ``tx`` to its commit (``publications.hold_threads``), refuse the page as
+    the route would now, once a thread it shows was made private, deleted
+    with its workspace or kept inside it since, or the thread's workspace
+    lets only managers publish and the publisher acts as none of its
+    managers now. Unless the managers listed under the lock settle it, their
+    say rests on the auth service's part, ``say``, read just before this
+    transaction (``_AskManagerSay`` without it). Its starter still reaches
+    a thread they made private since ``shared_at`` was read, the thread or
+    one a fork's page borrows from, so that is refused too: the change's
+    takedown could not name this."""
+    thread_id = source.thread_id
     found = await publications.hold_threads(tx, [thread_id, *threads], publisher)
     for shown in dict.fromkeys([thread_id, *threads]):
         state = found.get(shown)
@@ -526,11 +709,23 @@ async def _hold_threads(tx: Tx, thread_id: str, threads: list[str], publisher: s
         if state is None or not state["live"] or not state["reached"]:
             if shown == thread_id:
                 raise DriveError("not_found", "No such thread")
+            raise _borrowed_changed()
+    for shown in dict.fromkeys([thread_id, *threads]):
+        if shown in shared_at and found[shown]["shared_at"] != shared_at[shown]:
+            if shown != thread_id:
+                raise _borrowed_changed()
             raise DriveError(
                 "changed",
-                "A conversation this page shows earlier turns from was made private or "
-                "deleted while it was being published: publish it again.",
+                "This conversation was made private or shared again while it was being "
+                "published: publish it again.",
             )
+    own = found[thread_id]
+    if own["rule"] != share_out.MANAGERS or ManagerSay().holds(publisher, own["managers"]):
+        return  # Listed, or none is: the auth service's word adds nothing.
+    if say is None:
+        raise _AskManagerSay
+    if not say.holds(publisher, own["managers"]):
+        raise share_out.managers_only_publish()
 
 
 # --- unpublishing --------------------------------------------------------------------
@@ -542,41 +737,66 @@ async def unpublish(space: Space, rows: list[dict[str, Any]], actor: Actor) -> s
     file withdrawn from it, into the trash (purged after the trash's days),
     its row marked unpublished. The trash id it went through."""
     _require_change(space, actor.user_id, rows, "unpublishes")
-    return await _end(space, rows, actor, purge=False, detail={})
+    return await _end(space, rows, actor, seq=rows[-1]["seq"])
 
 
 async def take_down_entry(
-    space: Space, rows: list[dict[str, Any]], actor: Actor, detail: dict[str, Any]
-) -> str:
-    """``unpublish``, unchecked, for a takedown (``knowledge_takedown``): the
-    entry whose publishes are ``rows`` deleted for good in the same
-    transaction, so no one reads it from the trash. ``detail`` says whose
-    takedown it is in the activity log."""
-    detail = {"publisher_id": rows[0]["publisher_id"], **detail}
-    return await _end(space, rows, actor, purge=True, detail=detail)
+    space: Space, root: str, actor: Actor, detail: dict[str, Any]
+) -> str | None:
+    """A takedown (``knowledge_takedown``), unchecked, under the knowledge
+    base's lock: the entry ``root``'s live top, or the trash item it was
+    unpublished into meanwhile, deleted for good in the same transaction, so
+    no one reads it from the trash, and any takedown owed it cleared.
+    ``detail`` says whose takedown it is in the activity log. The trash id it
+    went through; None when nothing of it was left."""
+    async with drive.changing(space, publishing=True) as tx:
+        top = await tx.live(entry_id=root)
+        if top is not None:
+            trash_id: str | None = str(uuid.uuid4())
+            await publishing.unpublish(tx, top, actor, trash_id)
+        else:
+            trash_id = await publications.trash_item(tx, root)
+        if trash_id is not None:
+            await trash_rows.purge(tx, trash_id, None)
+        row = await publications.settle(tx, root)
+    if trash_id is None or row is None:
+        return None
+    _record_end(
+        space, actor, root, row["title"], {"publisher_id": row["first_publisher_id"], **detail}
+    )
+    return trash_id
 
 
-async def _end(
-    space: Space, rows: list[dict[str, Any]], actor: Actor, *, purge: bool, detail: dict[str, Any]
-) -> str:
+async def _end(space: Space, rows: list[dict[str, Any]], actor: Actor, *, seq: int) -> str:
+    """An unpublish read at the publish ``seq`` (``_as_read``). An entry owed
+    a takedown is purged whoever ends it, so none is left in the trash."""
     root = str(rows[0]["root_entry_id"])
     trash_id = str(uuid.uuid4())
     async with drive.changing(space, publishing=True) as tx:
         top = await tx.live(entry_id=root)
         if top is None:
             raise not_found()
+        purge = await _as_read(tx, root, seq, update=False)
         await publishing.unpublish(tx, top, actor, trash_id)
         if purge:
             await trash_rows.purge(tx, trash_id, None)
+            await publications.settle(tx, root)
+    _record_end(space, actor, root, rows[-1]["title"], {})
+    return trash_id
+
+
+async def take_down_owed(space: Space, root: str, actor: Actor, detail: dict[str, Any]) -> bool:
+    """The system's takedown of an entry owed one (``knowledge_takedown``):
+    ``take_down_entry``. Whether anything of it was left to take down."""
+    return await take_down_entry(space, root, actor, detail) is not None
+
+
+def _record_end(
+    space: Space, actor: Actor, root: str, title: str, detail: dict[str, Any]
+) -> None:
     activity.record(
         actor.user_id,
         Action.KNOWLEDGE_UNPUBLISHED,
         resource=("knowledge_entry", root),
-        detail={
-            "scope": space.kind,
-            "team_id": space.team_id,
-            "title": rows[-1]["title"][:256],
-            **detail,
-        },
+        detail={"scope": space.kind, "team_id": space.team_id, "title": title[:256], **detail},
     )
-    return trash_id

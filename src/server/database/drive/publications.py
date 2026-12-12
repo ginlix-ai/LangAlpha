@@ -13,12 +13,15 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from src.server.database.activity_events import decode_cursor, encode_cursor
 from src.server.database.conversation.thread_reach import visible_sql
 from src.server.database.drive.keys import path_key
 from src.server.database.drive.reads import fetch
+from src.server.database.runs.hook_jobs import HookJob
+from src.server.database.runs.outbox import enqueue_hooks
 
 if TYPE_CHECKING:
     from src.server.database.drive.writes import Tx
@@ -67,8 +70,17 @@ async def record(
     """The publish just written in ``tx`` as the entry's next row, the entry
     made at its first. ``source`` holds ``source_kind`` and the pointer
     columns it uses; a thread's ``source_thread_ids`` every thread whose
-    turns it shows (itself when left out). Under the knowledge base's lock,
-    so two publishes of one entry take two numbers."""
+    turns it shows (itself when left out), a Drive entry's in another
+    knowledge base those its entry carries, and ``source_workspace_ids`` the
+    workspaces that entry carries (``carried``); the workspaces of the
+    threads, held by the caller (``hold_threads``), are recorded with them,
+    so a workspace's takedown finds the entry once a thread is gone. The row
+    with the entry's ``first_publisher_id`` and ``first_published_at``.
+    Under the knowledge base's lock,
+    so two publishes of one entry take two numbers. Every publish moves the
+    entry's top in the space's change feed, one that wrote no bytes (a new
+    title or summary) too: what a client shows of the entry, its listing and
+    history, is read again on that feed."""
     thread = source.get("source_thread_id")
     threads = sorted({*(source.get("source_thread_ids") or ()), *([thread] if thread else [])})
     row = await tx.one(
@@ -78,16 +90,22 @@ async def record(
             VALUES (%(root)s, %(space)s, %(publisher)s)
             ON CONFLICT (root_entry_id) DO UPDATE
                SET last_seq = k.last_seq + 1, last_published_at = now()
-            RETURNING k.last_seq)
-        INSERT INTO kb_publications AS p (root_entry_id, seq, title, summary, publisher_id, note,
-                                          source_kind, source_space_id, source_entry_id,
-                                          source_path, source_thread_id, source_thread_ids,
-                                          produced)
-        SELECT %(root)s, k.last_seq, %(title)s, %(summary)s, %(publisher)s, %(note)s,
-               %(kind)s, %(source_space)s, %(source_entry)s, %(source_path)s,
-               %(source_thread)s, %(source_threads)s::uuid[], %(produced)s
-          FROM k
-        RETURNING {_COLUMNS}
+            RETURNING k.last_seq, k.first_publisher_id, k.first_published_at),
+        p AS (
+            INSERT INTO kb_publications (root_entry_id, seq, title, summary, publisher_id, note,
+                                         source_kind, source_space_id, source_entry_id,
+                                         source_path, source_thread_id, source_thread_ids,
+                                         source_workspace_ids, produced)
+            SELECT %(root)s, k.last_seq, %(title)s, %(summary)s, %(publisher)s, %(note)s,
+                   %(kind)s, %(source_space)s, %(source_entry)s, %(source_path)s,
+                   %(source_thread)s, %(source_threads)s::uuid[],
+                   ARRAY(SELECT t.workspace_id FROM conversation_threads t
+                          WHERE t.conversation_thread_id = ANY(%(source_threads)s::uuid[])
+                         UNION SELECT unnest(%(source_workspaces)s::uuid[]) ORDER BY 1),
+                   %(produced)s
+              FROM k
+            RETURNING *)
+        SELECT {_COLUMNS}, k.first_publisher_id, k.first_published_at FROM p, k
         """,
         {
             "space": tx.space_id,
@@ -102,11 +120,64 @@ async def record(
             "source_path": source.get("source_path"),
             "source_thread": thread,
             "source_threads": threads,
+            "source_workspaces": sorted(set(source.get("source_workspace_ids") or ())),
             "produced": Jsonb(produced),
         },
     )
     assert row is not None
+    await tx.cur.execute(
+        "UPDATE drive_entries SET changed_seq = %(seq)s WHERE entry_id = %(root)s",
+        {"seq": await tx.seq(), "root": root_entry_id},
+    )
     return row
+
+
+async def last_seq(tx: Tx, root_entry_id: str) -> tuple[int, bool] | None:
+    """A live entry of ``tx``'s knowledge base's count of publishes, and
+    whether a takedown is owed it (``_owe``), under its lock; None for none.
+    Its row held ``FOR SHARE`` to ``tx``'s end, so a mark not yet committed
+    is waited out and read, and one still to come waits for ``tx`` and
+    covers what it writes (lock order above ``_HOLD_WORKSPACES_SQL``)."""
+    row = await tx.one(
+        "SELECT last_seq, takedown_owed_at IS NOT NULL AS owed FROM kb_entries"
+        " WHERE root_entry_id = %(root)s AND space_id = %(space)s AND unpublished_at IS NULL"
+        " FOR SHARE",
+        {"space": tx.space_id, "root": root_entry_id},
+    )
+    return (row["last_seq"], row["owed"]) if row is not None else None
+
+
+async def carried(tx: Tx, root_entry_id: str) -> tuple[list[str], list[str]]:
+    """Every thread whose turns any publish of the entry ``root_entry_id`` of
+    ``tx``'s knowledge base showed, and every workspace recorded with them:
+    what a copy of it published elsewhere carries, so a takedown of any of
+    them reaches the copy too. Fixed while ``tx`` holds the space's lock,
+    which every publish of it takes."""
+    row = await tx.one(
+        "SELECT ARRAY(SELECT DISTINCT t::text FROM kb_publications p"
+        "             JOIN kb_entries k ON k.root_entry_id = p.root_entry_id,"
+        "                  unnest(p.source_thread_ids) AS t"
+        "              WHERE p.root_entry_id = %(root)s AND k.space_id = %(space)s"
+        "              ORDER BY 1) AS threads,"
+        "       ARRAY(SELECT DISTINCT w::text FROM kb_publications p"
+        "             JOIN kb_entries k ON k.root_entry_id = p.root_entry_id,"
+        "                  unnest(p.source_workspace_ids) AS w"
+        "              WHERE p.root_entry_id = %(root)s AND k.space_id = %(space)s"
+        "              ORDER BY 1) AS workspaces",
+        {"space": tx.space_id, "root": root_entry_id},
+    )
+    return (list(row["threads"]), list(row["workspaces"])) if row is not None else ([], [])
+
+
+async def owed(tx: Tx, root_entry_id: str) -> bool:
+    """Whether a takedown is owed the entry ``root_entry_id`` of ``tx``'s
+    knowledge base (``_owe``)."""
+    row = await tx.one(
+        "SELECT takedown_owed_at IS NOT NULL AS owed FROM kb_entries"
+        " WHERE root_entry_id = %(root)s AND space_id = %(space)s",
+        {"space": tx.space_id, "root": root_entry_id},
+    )
+    return bool(row and row["owed"])
 
 
 async def end(tx: Tx, root_entry_id: str, by: str) -> bool:
@@ -315,51 +386,185 @@ async def source_differs(
     return found.get(str(uuid.UUID(root_entry_id)))
 
 
-# --- taking down what a thread published ----------------------------------------------
+# --- taking down what a shared workspace's change no longer lets be shared -------------
+
+#: The hook outbox job a change owes the knowledge base
+#: (``knowledge_takedown.run_job``).
+TAKEDOWN_HOOK = "knowledge_takedown"
 
 
-def _live_roots_sql(threads: str) -> str:
-    """The live entries any of whose publishes showed turns of a thread of
-    ``threads`` (a uuid array, matched against ``source_thread_ids``, a
-    fork's sources with it): a thread that stops being shareable takes down
-    every entry it ever fed, not only those it fed last."""
+def _owed_roots_sql(fed: str, owed: str = "true") -> str:
+    """The entries, live or unpublished into the trash and still there, any
+    of whose publishes ``fed`` matches (a condition on ``p``: turns of a
+    thread in ``source_thread_ids``, a fork's sources with it, or a
+    workspace in ``source_workspace_ids``), while ``owed`` holds: a thread
+    or a workspace that stops being shareable takes down every entry it ever
+    fed, not only those it fed last, and leaves none in a trash its
+    knowledge base's managers read."""
     return f"""
         SELECT DISTINCT k.space_id::text AS space_id, k.root_entry_id::text AS root_entry_id
           FROM kb_publications p JOIN kb_entries k ON k.root_entry_id = p.root_entry_id
-         WHERE p.source_thread_ids && {threads} AND k.unpublished_at IS NULL
+         WHERE {fed} AND {owed}
+           AND (k.unpublished_at IS NULL
+                OR EXISTS (SELECT 1 FROM drive_entries d
+                            WHERE d.entry_id = k.root_entry_id AND d.ended = 'trash'))
+         ORDER BY 1, 2
     """
 
 
-async def live_roots_of_threads(thread_ids: list[str]) -> list[dict[str, Any]]:
-    """``{space_id, root_entry_id}`` of each live knowledge base entry any
-    publish of which showed turns of one of ``thread_ids``, published from
-    it or from a fork borrowing them. An id that is no uuid names no
-    thread."""
-    threads = sorted({str(t) for t in (_uuid(t) for t in thread_ids) if t is not None})
-    if not threads:
-        return []
-    return await fetch(_live_roots_sql("%(threads)s::uuid[]"), {"threads": threads})
+#: Whether the change left the workspace's work owed down: kept inside it
+#: (its rule in force "no one", ``share_out.in_force``), or the workspace
+#: deleted; a personal workspace's never.
+_OWED_SQL = {
+    "kept_in": "NOT s.everyone AND s.share_out = 'none'",
+    "workspace_deleted": "true",
+}
 
 
-async def live_roots_of_workspace(workspace_id: str) -> list[dict[str, Any]]:
-    """``live_roots_of_threads`` for every thread of the workspace."""
-    workspace = _uuid(workspace_id)
-    if workspace is None:
-        return []
+async def lock_takedown_anchor(conn: Any, workspace_id: str) -> str | None:
+    """The workspace's thread a takedown job is written against (the outbox
+    names a thread), held ``FOR KEY SHARE`` as its change's first lock, so
+    the change takes a thread before its shared row as a turn's START does
+    and never waits on one while holding the other. None for no thread."""
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            "SELECT conversation_thread_id::text AS id FROM conversation_threads"
+            " WHERE workspace_id = %s ORDER BY conversation_thread_id LIMIT 1 FOR KEY SHARE",
+            (workspace_id,),
+        )
+        row = await cur.fetchone()
+    return row["id"] if row else None
+
+
+async def owe_takedown_of_thread(conn: Any, thread_id: str, *, by: str) -> bool:
+    """On the transaction that made the thread private, under its row's
+    lock: a takedown owed every entry it fed (``_owe``)."""
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            _owed_roots_sql("p.source_thread_ids && ARRAY[%(thread)s::uuid]"), {"thread": thread_id}
+        )
+        roots = list(await cur.fetchall())
+    return await _owe(conn, thread_id, roots, by=by, reason="thread_private")
+
+
+async def owe_takedown_of_workspace(
+    conn: Any, workspace_id: str, *, by: str, reason: str, anchor: str | None = None
+) -> bool:
+    """On the transaction that kept the workspace's work inside it or
+    deleted it, under its shared row's or its row's lock: a takedown owed
+    every entry any of its threads fed, a thread deleted since included
+    (``source_workspace_ids``), while the change left that owed
+    (``_OWED_SQL``), written against ``anchor`` when the change took it first
+    (``lock_takedown_anchor``)."""
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            _owed_roots_sql(
+                "p.source_workspace_ids && ARRAY[%(workspace)s::uuid]",
+                "EXISTS (SELECT 1 FROM shared_workspaces s"
+                f" WHERE s.workspace_id = %(workspace)s AND {_OWED_SQL[reason]})",
+            ),
+            {"workspace": workspace_id},
+        )
+        roots = list(await cur.fetchall())
+    if roots and anchor is None:
+        anchor = await lock_takedown_anchor(conn, workspace_id)
+    return await _owe(conn, anchor, roots, by=by, reason=reason)
+
+
+async def _owe(
+    conn: Any, thread_id: str | None, roots: list[dict[str, Any]], *, by: str, reason: str
+) -> bool:
+    """Mark ``roots`` owed a takedown and write the job naming them, on the
+    cause's transaction; whether a job was written. The cause's lock
+    serializes it with every publish of these threads (``hold_threads``):
+    one that committed first is in ``roots``, one after it waits and is
+    refused. Fixed here, so the cause reversed before the job runs keeps it
+    owed, and a publish after that is not in it. The mark is the obligation:
+    the job, the prompt path, cascades away with its thread and may die, and
+    the sweep takes down what is owed still (``owed_to_sweep``). Cleared once
+    nothing of the entry is left (``settle``)."""
+    if not roots:
+        return False
+    async with conn.cursor() as cur:
+        await cur.execute(
+            "UPDATE kb_entries SET takedown_owed_at = now(), takedown_reason = %(reason)s,"
+            " takedown_by = %(by)s"
+            " WHERE root_entry_id = ANY(%(roots)s::uuid[]) AND takedown_owed_at IS NULL",
+            {"reason": reason, "by": by, "roots": [r["root_entry_id"] for r in roots]},
+        )
+    if thread_id is None:
+        return False
+    job = HookJob(
+        hook_type=TAKEDOWN_HOOK,
+        idempotency_key=f"{TAKEDOWN_HOOK}:{uuid.uuid4()}",
+        payload={"roots": roots, "by": by, "reason": reason},
+    )
+    await enqueue_hooks(conn, thread_id=thread_id, jobs=[job])
+    return True
+
+
+async def owed_to_sweep(grace_seconds: int, limit: int) -> list[dict[str, Any]]:
+    """Entries owed a takedown for over ``grace_seconds`` (the prompt job's
+    time to run first), at most ``limit``, each stamped tried now: each
+    one's ``space_id``, ``root_entry_id``, and the ``by`` and ``reason`` it
+    was owed for. Untried ones first, oldest owed first, then those tried
+    longest ago, so entries that keep failing go behind the rest and never
+    hold a pass's every place. One a change holds is left to the next."""
     return await fetch(
-        _live_roots_sql(
-            "ARRAY(SELECT t.conversation_thread_id FROM conversation_threads t"
-            " WHERE t.workspace_id = %(workspace)s)"
-        ),
-        {"workspace": str(workspace)},
+        "UPDATE kb_entries SET takedown_tried_at = now()"
+        " WHERE root_entry_id IN (SELECT root_entry_id FROM kb_entries"
+        "   WHERE takedown_owed_at IS NOT NULL"
+        "     AND takedown_owed_at < now() - make_interval(secs => %(grace)s)"
+        "   ORDER BY COALESCE(takedown_tried_at, takedown_owed_at), root_entry_id"
+        "   LIMIT %(limit)s FOR UPDATE SKIP LOCKED)"
+        " RETURNING space_id::text AS space_id, root_entry_id::text AS root_entry_id,"
+        " takedown_by AS by, takedown_reason AS reason",
+        {"grace": grace_seconds, "limit": limit},
     )
 
 
-#: The rows a takedown's cause changes under its own lock, in the order a
-#: workspace's delete takes them (its row, then its threads'): each thread's
+async def trash_item(tx: Tx, root_entry_id: str) -> str | None:
+    """The trash item an entry of ``tx``'s knowledge base was unpublished
+    into, while it is there."""
+    row = await tx.one(
+        "SELECT trash_id::text AS trash_id FROM drive_entries"
+        " WHERE entry_id = %(root)s AND space_id = %(space)s AND ended = 'trash'",
+        {"space": tx.space_id, "root": root_entry_id},
+    )
+    return row["trash_id"] if row is not None else None
+
+
+async def settle(tx: Tx, root_entry_id: str) -> dict[str, Any] | None:
+    """Clear the takedown owed an entry of ``tx``'s knowledge base, nothing
+    of it left; its first publisher and last title, for the activity log."""
+    return await tx.one(
+        "UPDATE kb_entries k SET takedown_owed_at = NULL, takedown_reason = NULL,"
+        " takedown_by = NULL, takedown_tried_at = NULL WHERE root_entry_id = %(root)s AND space_id = %(space)s"
+        " RETURNING k.first_publisher_id, (SELECT p.title FROM kb_publications p"
+        " WHERE p.root_entry_id = k.root_entry_id AND p.seq = k.last_seq) AS title",
+        {"space": tx.space_id, "root": root_entry_id},
+    )
+
+
+#: The rows a takedown's cause changes under its own lock: each thread's
 #: workspace, its shared row, then the threads, the last read with each
 #: thread's state. ``FOR KEY SHARE`` waits on every one of those changes (a
 #: ``FOR UPDATE`` each) and on no turn's plain update of a row.
+#:
+#: Lock order. A publish takes the knowledge base's space row
+#: (``writes.locked``; a Drive source's too, ``drive.landing``), then these,
+#: each kind sorted by id, with the listed managers' member rows between the
+#: shared rows and the threads, then its entry's ``kb_entries`` row
+#: (``last_seq``, ``record``). A thread's publish holds its threads, and a
+#: Drive source in a knowledge base the threads its entry carries
+#: (``carried``). A cause holds one of them ``FOR UPDATE`` (a thread,
+#: ``thread_reach.set_shared``; a shared row,
+#: ``shared_workspaces.update_settings`` and ``set_audience``, after its
+#: anchor thread; a workspace, ``workspace.delete_workspace``; member rows,
+#: by user, ``shared_workspaces.set_role`` and ``remove_member``), then
+#: updates ``kb_entries`` rows (``_owe``), and takes no space row; its job's
+#: takedowns run later on the space row, then ``kb_entries``. So each waits
+#: only on locks later in this order than any it holds, and none on another.
 _HOLD_WORKSPACES_SQL = """
     SELECT 1 FROM workspaces
      WHERE workspace_id IN (SELECT workspace_id FROM conversation_threads
@@ -374,10 +579,27 @@ _HOLD_SHARED_SQL = """
      ORDER BY workspace_id FOR KEY SHARE
 """
 
+#: The listed managers of each thread's shared workspace, held ``FOR SHARE``:
+#: a demotion is a plain update of ``role``, no key, which ``FOR KEY SHARE``
+#: would let through. One listed since commits after the publish, which read
+#: the list first.
+_HOLD_MANAGERS_SQL = """
+    SELECT 1 FROM shared_workspace_members
+     WHERE workspace_id IN (SELECT workspace_id FROM conversation_threads
+                             WHERE conversation_thread_id = ANY(%(ids)s::uuid[]))
+       AND role = 'manager'
+     ORDER BY workspace_id, user_id FOR SHARE
+"""
+
 _HELD_THREADS_SQL = f"""
-    SELECT t.conversation_thread_id::text AS thread_id, w.status IS DISTINCT FROM 'deleted' AS live,
+    SELECT t.conversation_thread_id::text AS thread_id, t.workspace_shared_at AS shared_at,
+           w.status IS DISTINCT FROM 'deleted' AS live,
            {visible_sql("t", "w.user_id", "%(reader)s")} AS reached,
-           COALESCE(NOT s.everyone AND s.share_out = 'none', false) AS kept_in
+           COALESCE(NOT s.everyone AND s.share_out = 'none', false) AS kept_in,
+           CASE WHEN NOT s.everyone THEN s.share_out END AS rule,
+           ARRAY(SELECT m.user_id FROM shared_workspace_members m
+                  WHERE m.workspace_id = t.workspace_id AND m.role = 'manager'
+                  ORDER BY m.user_id) AS managers
       FROM conversation_threads t
       JOIN workspaces w ON w.workspace_id = t.workspace_id
       LEFT JOIN shared_workspaces s ON s.workspace_id = t.workspace_id
@@ -388,20 +610,25 @@ _HELD_THREADS_SQL = f"""
 
 
 async def hold_threads(tx: Tx, thread_ids: list[str], reader: str) -> dict[str, dict[str, Any]]:
-    """Hold, until ``tx`` ends, what a takedown's cause changes for each of
-    ``thread_ids``: the thread made private, its workspace deleted, or its
-    work kept inside it. A change that committed first is read here; one
-    still to come waits for ``tx`` to commit, so its takedown finds what
-    ``tx`` recorded. Each thread found, by id: ``live`` (its workspace not
-    deleted), ``reached`` (``reader`` sees it, ``thread_reach.visible_sql``)
-    and ``kept_in`` (its workspace's rule in force is "no one",
-    ``share_out.in_force``), each by the id as ``thread_ids`` spells it."""
+    """Hold, until ``tx`` ends, what a publish of ``thread_ids`` turns on:
+    the thread made private, its workspace deleted, its rule changed, or a
+    manager of it demoted or removed. A
+    change that committed first is read here; one still to come waits for
+    ``tx`` to commit, so the takedown it owes names what ``tx`` recorded
+    (``owe_takedown_of_thread``). Each thread found, by id: ``live`` (its
+    workspace not deleted), ``reached`` (``reader`` sees it,
+    ``thread_reach.visible_sql``), ``kept_in`` (its workspace's rule in force
+    is "no one"), ``rule`` (the rule in force, ``share_out.in_force``),
+    ``managers`` (its workspace's listed managers, held as they stand) and
+    ``shared_at`` (when shared with its workspace, None while private), each
+    by the id as ``thread_ids`` spells it."""
     spelled = {str(u): t for t in thread_ids if (u := _uuid(t)) is not None}
     if not spelled:
         return {}
     params = {"ids": sorted(spelled), "reader": reader}
     await tx.all(_HOLD_WORKSPACES_SQL, params)
     await tx.all(_HOLD_SHARED_SQL, params)
+    await tx.all(_HOLD_MANAGERS_SQL, params)
     return {spelled[r["thread_id"]]: r for r in await tx.all(_HELD_THREADS_SQL, params)}
 
 

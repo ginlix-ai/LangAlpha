@@ -7,6 +7,7 @@ tries every entry. The database's side is in
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -224,15 +225,26 @@ def _holders_org(account, members=()):
     return (
         patch("src.server.services.membership.teams_door_open", lambda: True),
         patch("src.server.services.features.org_flags", lambda a: dict(a.features)),
-        patch(
-            "src.server.database.shared_workspaces.list_members",
-            AsyncMock(return_value=[{"user_id": u} for u in accounts]),
-        ),
+        _people(accounts),
         patch(
             "src.server.services.account.account_for",
             AsyncMock(side_effect=lambda user_id: accounts.get(user_id)),
         ),
     )
+
+
+@contextmanager
+def _people(accounts):
+    """The workspace's people: listed, every one, and no thread started by
+    anyone else."""
+    with (
+        patch(
+            "src.server.database.shared_workspaces.list_members",
+            AsyncMock(return_value=[{"user_id": u} for u in accounts]),
+        ),
+        patch("src.server.database.shared_workspaces.thread_starters", AsyncMock(return_value=[])),
+    ):
+        yield
 
 
 @pytest.mark.asyncio
@@ -330,6 +342,50 @@ def test_the_publisher_or_a_manager_changes_an_entry(caller, manager, may):
     assert knowledge.may_change(replace(KB_ALPHA, manager=manager), caller, USER) is may
 
 
+@pytest.mark.parametrize(
+    ("say", "managers", "holds"),
+    [
+        # Listed now; demoted, with another listed manager of unknown activity.
+        (knowledge.ManagerSay(), [USER], True),
+        (knowledge.ManagerSay(), ["m-1"], False),
+        # Demoted as the only manager: any member acts as one.
+        (knowledge.ManagerSay(), [], True),
+        (knowledge.ManagerSay(team_admin=True), ["m-1"], True),
+        # Acting while every listed manager was inactive; one listed since counts.
+        (knowledge.ManagerSay(inactive=frozenset({"m-1"})), ["m-1"], True),
+        (knowledge.ManagerSay(inactive=frozenset({"m-1"})), ["m-1", "m-2"], False),
+    ],
+)
+def test_a_publishers_say_as_a_manager_is_read_with_the_managers_listed_at_commit(
+    say, managers, holds
+):
+    assert say.holds(USER, managers) is holds
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("then", "now", "refused"),
+    [(NOW, NOW, False), (NOW, None, True), (None, None, False)],
+)
+async def test_a_thread_a_fork_borrows_from_is_held_as_shared_as_it_was_read(then, now, refused):
+    def held(shared_at):
+        return {
+            "live": True, "reached": True, "kept_in": False, "rule": None,
+            "managers": [], "shared_at": shared_at,
+        }
+
+    found = {"fork": held(None), "src": held(now)}
+    source = knowledge.ThreadSource("fork", {})
+    with patch.object(knowledge.publications, "hold_threads", AsyncMock(return_value=found)):
+        hold = knowledge._hold_threads(None, source, ["src"], USER, {"fork": None, "src": then})
+        if not refused:
+            await hold
+            return
+        with pytest.raises(DriveError) as e:
+            await hold
+    assert e.value.code == "changed" and "earlier turns" in e.value.message
+
+
 def _rows(publisher=USER, unpublished=False):
     """``publications.versions``, which finds no unpublished entry."""
     if unpublished:
@@ -397,7 +453,7 @@ async def test_an_unpublish_goes_to_the_trash(monkeypatch):
     assert await knowledge.unpublish(KB_ALPHA, rows, ACTOR) == "trash-1"
     assert end.await_args.args[1] == rows
     # Unpublished, not taken down: it stays in the trash for its days.
-    assert end.await_args.kwargs == {"purge": False, "detail": {}}
+    assert end.await_args.kwargs == {"seq": rows[-1]["seq"]}
 
 
 @pytest.mark.asyncio
@@ -426,33 +482,27 @@ async def test_a_takedown_tries_every_entry_and_raises_its_first_failure_after(m
     found = [
         {"space_id": KB_ALPHA.space_id, "root_entry_id": r} for r in ("r1", "r2", "r3", "r4")
     ]
-    monkeypatch.setattr(
-        knowledge_takedown.publications, "live_roots_of_threads", AsyncMock(return_value=found)
-    )
     monkeypatch.setattr(knowledge_takedown.space_rows, "get_space", AsyncMock(return_value=KB_ALPHA))
-    monkeypatch.setattr(
-        knowledge_takedown.publications, "versions",
-        AsyncMock(side_effect=lambda _s, root: [{"root_entry_id": root, "publisher_id": USER}]),
-    )
     tried = []
 
-    async def take_down(space, rows, actor, detail):
-        root = rows[0]["root_entry_id"]
+    async def take_down(space, root, actor, detail):
         tried.append(root)
         if root == "r1":
             raise RuntimeError("first")
         if root == "r2":
-            raise knowledge.not_found()  # unpublished meanwhile: no failure
+            return False  # nothing of it left: no failure
         if root == "r3":
             raise RuntimeError("second")
         assert (actor.kind, actor.user_id, detail) == (
             "system", "maya", {"by_system": True, "reason": "thread_private"}
         )
-        return "trash"
+        return True
 
-    monkeypatch.setattr(knowledge, "take_down_entry", take_down)
+    monkeypatch.setattr(knowledge, "take_down_owed", take_down)
     with pytest.raises(RuntimeError, match="first"):
-        await knowledge_takedown.take_down_threads(["t1"], by="maya", reason="thread_private")
+        await knowledge_takedown.run_job(
+            {"payload": {"roots": found, "by": "maya", "reason": "thread_private"}}
+        )
     assert tried == ["r1", "r2", "r3", "r4"]
 
 

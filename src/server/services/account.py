@@ -213,11 +213,16 @@ async def member_of(user_id: str) -> Org | None:
     return (await read_standing(user_id)).member_org
 
 
-async def active_in(user_id: str, org_id: str) -> bool | None:
+async def active_in(user_id: str, org_id: str, *, recheck: bool = False) -> bool | None:
     """Whether ``user_id`` is an active member of ``org_id``; None when their
-    account cannot be read, which each caller answers its own way."""
+    account cannot be read, which each caller answers its own way.
+    ``recheck`` takes only the auth service's answer now, past the cached
+    entry (``read_standing``), for a grant about to be acted on."""
     try:
-        org = await member_of(user_id)
+        if recheck:
+            org = (await read_standing(user_id, recheck=True, answered_only=True)).member_org
+        else:
+            org = await member_of(user_id)
     except AccountUnknown:
         return None
     return org is not None and org.id == org_id and not org.suspended

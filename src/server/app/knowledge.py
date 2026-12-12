@@ -18,7 +18,6 @@ down from the console, through the service route at the end.
 
 from __future__ import annotations
 
-import functools
 import logging
 from typing import Annotated, Any
 from uuid import UUID
@@ -26,6 +25,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from src.server.app.drive_http import Errors, actor
+from src.server.database.conversation import thread_reach
 from src.server.database.conversation.threads_read import get_thread_by_id
 from src.server.database.drive import publications
 from src.server.dependencies import cli_approval
@@ -42,7 +42,7 @@ from src.server.models.knowledge import (
     ThreadSourceIn,
     UnpublishedOut,
 )
-from src.server.services.drive import knowledge, knowledge_reads, knowledge_takedown
+from src.server.services.drive import knowledge, knowledge_reads, knowledge_takedown, thread_page
 from src.server.services.drive import service as drive
 from src.server.services.drive.access import canonical_id
 from src.server.services.drive.service import DriveError
@@ -58,12 +58,20 @@ ReadPrincipal = Annotated[Principal, Depends(require_scopes("drive:read"))]
 WritePrincipal = Annotated[Principal, Depends(require_scopes("drive:write"))]
 
 
-async def _thread(principal: Principal, thread_id: str) -> knowledge.ThreadSource:
+async def _thread(
+    principal: Principal, thread_id: str, *, publishing: bool = False
+) -> knowledge.ThreadSource:
     """A thread a request's body names, as a source: refused a computer's
     token in a shared workspace before anything of it is read, then a thread
     the caller does not reach, or one whose shared workspace keeps its work
-    inside."""
+    inside. ``publishing`` reads when each thread a fork's page may borrow
+    from was shared, which the publish's commit asks again. The caller's say
+    as the workspace's manager is read by the publish right before its
+    commit (``knowledge.manager_say``), not here, where the render would
+    leave it stale."""
     await cli_approval.refuse_shared(principal, thread_id=thread_id)
+    # Read before the reach it authorizes, so a flip after it is seen at commit.
+    shared_at = await thread_reach.shared_since([thread_id])
     try:
         reached = await thread_access(thread_id, principal.user_id)
     except HTTPException as e:
@@ -71,7 +79,12 @@ async def _thread(principal: Principal, thread_id: str) -> knowledge.ThreadSourc
             raise DriveError("not_found", "No such thread") from None
         raise
     await share_out.refuse_publish(reached)
-    return knowledge.ThreadSource(thread_id, await get_thread_by_id(thread_id) or {})
+    thread = await get_thread_by_id(thread_id) or {}
+    if not publishing:
+        return knowledge.ThreadSource(thread_id, thread)
+    # Read before the page is rendered from them.
+    borrowed = await thread_reach.shared_since(thread_page.borrowed_threads(thread))
+    return knowledge.ThreadSource(thread_id, thread, {**borrowed, **shared_at})
 
 
 async def _source(principal: Principal, body: PublishIn, last: dict[str, Any] | None) -> knowledge.Source:
@@ -81,7 +94,7 @@ async def _source(principal: Principal, body: PublishIn, last: dict[str, Any] | 
         body.source is None and last is not None and last["source_kind"] == "thread"
     ):
         thread_id = str(body.source.thread_id) if body.source else last["source_thread_id"]
-        return await _thread(principal, thread_id)
+        return await _thread(principal, thread_id, publishing=True)
     if body.source is not None:
         space = await drive.reach(principal.user_id, body.source.space)
         return knowledge.DriveSource(space, body.source.path)
@@ -181,32 +194,35 @@ async def publish(
     from: a new version of each file that changed, new files added, files
     the source no longer has withdrawn from the entry. ``exists`` (409)
     where a new entry's path is taken."""
-    with Errors("publish to the knowledge base"):
-        sp, member = await knowledge.open_space(principal.user_id, space)
+    uid = principal.user_id
+
+    async def checked() -> cli_approval.Checked[knowledge.Source]:
+        """What would refuse the publish, checked before the user is asked,
+        and again after their OK."""
+        sp, member = await knowledge.open_space(uid, space)
         knowledge.require_publish(sp, member)
-        uid = principal.user_id
-        # What would refuse the publish is checked before the user is asked.
-        reread = (
-            functools.partial(knowledge.to_change, sp, uid, body.entry, "changes")
-            if body.entry else None
-        )
-        rows = await reread() if reread else None
+        rows = await knowledge.to_change(sp, uid, body.entry, "changes") if body.entry else None
         last = rows[-1] if rows else None
         source = await _source(principal, body, last)
         await knowledge.check(sp, last, source, to=body.path, title=body.title)
-        await cli_approval.knowledge_publish(
-            request, principal, sp, body,
+        return cli_approval.Checked(
+            sp, rows, source,
             source_kind="thread" if isinstance(source, knowledge.ThreadSource) else "drive",
             source_label=_label(source),
-            update=rows,
-            reread=reread,
+            source_space_id=source.space.space_id if isinstance(source, knowledge.DriveSource) else None,
         )
+
+    with Errors("publish to the knowledge base"):
+        now = await cli_approval.knowledge_publish(
+            request, principal, body, await checked(), checked
+        )
+        assert now.source is not None
         done = await knowledge.publish(
-            sp, actor(principal, request), source,
+            now.space, actor(principal, request), now.source,
             to=body.path, title=body.title, summary=body.summary, note=body.note,
-            update=rows,
+            update=now.rows,
         )
-        view = await knowledge_reads.entry(sp, done.root_entry_id, uid)
+        view = await knowledge_reads.published(now.space, done, uid)
     return PublishOut(entry=KnowledgeEntryOut(**view), created=done.created)
 
 
@@ -218,14 +234,17 @@ async def unpublish(
     goes to the knowledge base's trash, which only its managers see, purged
     after the trash's days. From a computer's token it waits for the user's
     OK in the app."""
-    with Errors("unpublish a knowledge base entry"):
+
+    async def checked() -> cli_approval.Checked[None]:
         sp, _ = await knowledge.open_space(principal.user_id, space)
-        reread = functools.partial(
-            knowledge.to_change, sp, principal.user_id, root, "unpublishes"
+        return cli_approval.Checked(
+            sp, await knowledge.to_change(sp, principal.user_id, root, "unpublishes")
         )
-        rows = await reread()
-        await cli_approval.knowledge_unpublish(request, principal, sp, rows, reread)
-        trash_id = await knowledge.unpublish(sp, rows, actor(principal, request))
+
+    with Errors("unpublish a knowledge base entry"):
+        now = await cli_approval.knowledge_unpublish(request, principal, await checked(), checked)
+        assert now.rows is not None
+        trash_id = await knowledge.unpublish(now.space, now.rows, actor(principal, request))
     return UnpublishedOut(trash_id=trash_id)
 
 

@@ -226,7 +226,7 @@ class TestTheManagersChoice:
             patch.object(service, "publish_workspace_changed", told),
         ):
             await service.update_settings(self._shared(), sharing="none", member_context=False)
-        stored.assert_awaited_once_with("ws-1", share_out="none", member_context=False)
+        stored.assert_awaited_once_with("ws-1", share_out="none", member_context=False, by=ANA)
         record.assert_called_once()
         assert record.call_args.args[1] == "shared_workspace.sharing_changed"
         assert record.call_args.kwargs["detail"] == {

@@ -250,6 +250,36 @@ async def has_active_manager(
     return False
 
 
+async def inactive_managers(shared: SharedAccess, *, recheck: bool = False) -> frozenset[str]:
+    """The listed managers the auth service says are not active members of
+    the organization, for a check that reads the list again later under a
+    lock: :func:`acts_as_manager` holds while every listed manager is in it.
+    Read only where it decides that (not a manager by role or team), so a
+    manager listed since, or not read, counts as active. ``recheck`` asks
+    the auth service now (``account.active_in``), so one reactivated since
+    the cached answer is active; one it cannot answer for still is."""
+    if shared.may_manage:
+        return frozenset()
+    return frozenset(
+        [m for m in await db.manager_ids(shared.workspace_id)
+         if await account.active_in(m, shared.org_id, recheck=recheck) is False]
+    )
+
+
+async def team_now(shared: SharedAccess) -> SharedAccess:
+    """``shared`` with the caller's place in the team it names as the auth
+    service says it now, past the cached membership, for a grant about to
+    be acted on: in no team while it cannot answer, so an outage never
+    keeps an admin's say for someone demoted."""
+    found = (
+        await account.read_standing(shared.caller, recheck=True, answered_only=True)
+    ).account
+    team = None
+    if found is not None and found.org is not None and found.org.id == shared.org_id:
+        team = next((t for t in found.teams if t.id == shared.row.team_id), None)
+    return replace(shared, team=team)
+
+
 async def workspace_access(
     workspace: Optional[dict[str, Any]], caller: str, *, manage: bool = False
 ) -> Access:

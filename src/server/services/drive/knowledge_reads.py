@@ -106,6 +106,13 @@ async def entry(space: Space, root: str, user_id: str) -> dict[str, Any]:
     return (await _views(space, user_id, [row]))[0]
 
 
+async def published(space: Space, done: knowledge.Outcome, user_id: str) -> dict[str, Any]:
+    """The entry as the publish ``done`` committed it, as the caller sees
+    it: not read again, where an unpublish or another publish since would
+    answer instead."""
+    return (await _views(space, user_id, [done.publication]))[0]
+
+
 async def published_as(
     user_id: str, source: Space | None = None, entry_id: str | None = None,
     thread_id: str | None = None,

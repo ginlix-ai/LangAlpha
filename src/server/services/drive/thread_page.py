@@ -11,14 +11,15 @@ read, so a data-heavy thread is refused ``too_large`` without loading it.
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import logging
 import re
+from contextlib import AsyncExitStack
 from typing import Any, NamedTuple
 
 from src.server.database import thread_transcripts as stored_db
 from src.server.database.drive.publications import TITLE_MAX
 from src.server.database.drive.records import DriveError
+from src.server.services.drive import content_bytes
 from src.server.services.drive import thread_markdown as page
 from src.server.services.forks.model import BorrowedSegment, ForkLineage
 from src.server.services.forks.segments import SegmentState
@@ -30,8 +31,9 @@ logger = logging.getLogger(__name__)
 #: last finished turn (the turn end renders it in the background).
 _EXPORT_WAIT_S = 30.0
 _RUNNING = ("in_progress", "active")
-_TURN_FILE = re.compile(r"turn-\d+\.jsonl")
+_TURN_FILE = re.compile(r"turn-(\d+)\.jsonl")
 _BLOB_FETCHES = 8
+_NEUTRAL_PERSON = page.ThreadFacts.__dataclass_fields__["person"].default
 #: The most UTF-8 bytes a file name takes (one path segment on every file
 #: system), ``.md`` included.
 _NAME_MAX_BYTES = 255
@@ -69,6 +71,12 @@ def thread_file_name(title: str) -> str:
     return f"{cut.decode('utf-8', 'ignore').rstrip('. ') or 'Thread'}.md"
 
 
+def borrowed_threads(thread: dict[str, Any]) -> list[str]:
+    """The threads a fork's page may show earlier turns from, by its row
+    (``ThreadPage.threads`` holds those it does)."""
+    return [f.thread_id for f in ThreadStart.of(ForkLineage.of(thread.get("metadata"))).borrowed]
+
+
 async def finished_turn(thread_id: str, thread: dict[str, Any]) -> bool:
     """Whether the thread has a settled turn, or borrows a fork's earlier
     turns, which only the render can weigh."""
@@ -91,11 +99,22 @@ async def thread_markdown(thread_id: str, user_id: str, *, max_bytes: int) -> Th
     """A thread rendered for the knowledge base from its stored transcript,
     for a caller the route has checked reaches it. A transcript behind the
     thread's last finished turn is brought up to date first, as a computer's
-    bring-up does; a turn still running is left out, and the page says so. A
+    bring-up does; a turn still running is left out, and the page says so,
+    and one that ends or begins while the files are read refuses it. A
     fork's turns from before it come from its sources the caller still reads,
     by the fork's own rule (``forks.segments``). ``too_large`` when the page
     passes ``max_bytes``, or the transcript files to render pass
-    ``_TRANSCRIPT_PER_PAGE`` times that, weighed before any is read."""
+    ``_TRANSCRIPT_PER_PAGE`` times that, weighed before any is read. The
+    weighed bytes are held in this worker's budget (``content_bytes.holding``)
+    from before they are read until the page is rendered; ``DriveBusy`` when
+    the budget stays full."""
+    async with AsyncExitStack() as held:
+        return await _page(thread_id, user_id, max_bytes, held)
+
+
+async def _page(
+    thread_id: str, user_id: str, max_bytes: int, held: AsyncExitStack
+) -> ThreadPage:
     from src.server.database.conversation.threads_read import get_thread_by_id
     from src.server.database.user import get_user
     from src.server.database.workspace import get_workspace
@@ -104,12 +123,17 @@ async def thread_markdown(thread_id: str, user_id: str, *, max_bytes: int) -> Th
     if thread is None:
         raise DriveError("not_found", "No such thread")
     workspace_id = str(thread["workspace_id"]) if thread.get("workspace_id") else None
-    running = thread.get("current_status") in _RUNNING
-    live, behind = await _transcript_state(thread_id, workspace_id)
+    behind = await _transcript_state(thread_id, workspace_id)
     start = ThreadStart.of(ForkLineage.of(thread.get("metadata")))
+    # Read on both sides of its files: a turn that ended or began between
+    # would drop a finished turn or show half of one.
+    moment = await _moment(thread_id)
     segments, earlier_missing, sources = await _segments(
-        thread_id, start, user_id, max_bytes=max_bytes * _TRANSCRIPT_PER_PAGE, cap=max_bytes
+        thread_id, start, user_id, max_bytes=max_bytes * _TRANSCRIPT_PER_PAGE, cap=max_bytes, held=held
     )
+    if await _moment(thread_id) != moment:
+        raise DriveError("changed", "The conversation changed while it was read; publish it again.")
+    running, live = moment
     if running and live and segments:
         # Saved live mid-turn (a compaction): its last turn is the running one.
         segments.pop()
@@ -127,7 +151,7 @@ async def thread_markdown(thread_id: str, user_id: str, *, max_bytes: int) -> Th
         partial="running" if running else "behind" if behind else None,
         earlier_missing=earlier_missing,
     )
-    title, markdown = await asyncio.to_thread(page.render_thread, segments, facts)
+    title, markdown = await _off_loop(page.render_thread, segments, facts)
     if len(markdown.encode()) > max_bytes:
         raise _too_long(max_bytes)
     return ThreadPage(title, markdown, [*sources, thread_id])
@@ -149,32 +173,43 @@ async def _notices(thread_ids: list[str]) -> dict[str, str]:
 
 
 def _person(owner: dict[str, Any] | None) -> str:
-    """Who wrote a message no member is named on: the workspace's owner."""
+    """Who wrote a message no member is named on: the workspace's owner by
+    the name they set, else the page's neutral label. Never their email, or
+    part of it: the page is published."""
     if owner and (owner.get("name") or "").strip():
         return owner["name"].strip()
-    if owner and owner.get("email"):
-        return str(owner["email"]).split("@", 1)[0]
-    return "User"
+    return _NEUTRAL_PERSON
 
 
-async def _transcript_state(thread_id: str, workspace_id: str | None) -> tuple[bool, bool]:
+async def _moment(thread_id: str) -> tuple[bool, bool]:
+    """Whether a turn of the thread is running, and whether its own copy was
+    saved live mid-turn (a compaction), its last turn then the running one."""
+    from src.server.database.conversation.threads_read import get_thread_by_id
+
+    thread = await get_thread_by_id(thread_id)
+    own = (await stored_db.load_stored([thread_id], "")).get(thread_id, {}).get("")
+    return (
+        (thread or {}).get("current_status") in _RUNNING,
+        own is not None and own.fingerprint == stored_db.LIVE_FINGERPRINT,
+    )
+
+
+async def _transcript_state(thread_id: str, workspace_id: str | None) -> bool:
     """Bring the thread's own transcript up to its last finished turn when
-    it is behind, waiting a while for the render. ``(live, behind)``: its
-    copy was saved live mid-turn, and it is still behind after the wait."""
+    it is behind, waiting a while for the render. Whether it is still behind
+    after the wait."""
     from src.server.services import transcripts
 
-    async def state() -> tuple[bool, bool]:
+    async def state() -> bool:
         row = await stored_db.thread_checkpoint(thread_id)
-        own = (await stored_db.load_stored([thread_id], "")).get(thread_id, {}).get("")
-        live = own is not None and own.fingerprint == stored_db.LIVE_FINGERPRINT
         if row is None or row.checkpoint_id is None:
-            return live, False
+            return False
         behind = await transcripts.behind_in_store([(thread_id, row.checkpoint_id)])
-        return live, bool(behind) and "" in behind[0].agents
+        return bool(behind) and "" in behind[0].agents
 
-    live, behind = await state()
+    behind = await state()
     if not behind or workspace_id is None:
-        return live, behind
+        return behind
     try:
         await asyncio.wait_for(
             transcripts.export_thread(workspace_id, thread_id), _EXPORT_WAIT_S
@@ -185,14 +220,22 @@ async def _transcript_state(thread_id: str, workspace_id: str | None) -> tuple[b
 
 
 async def _segments(
-    thread_id: str, start: ThreadStart, reader: str, *, max_bytes: int, cap: int
+    thread_id: str,
+    start: ThreadStart,
+    reader: str,
+    *,
+    max_bytes: int,
+    cap: int,
+    held: AsyncExitStack,
 ) -> tuple[list[list[dict[str, Any]]], bool, list[str]]:
     """The thread's turns, oldest first, each its events: a fork's turns
     before its own from the transcripts holding them, each source only while
     ``reader`` still reads it, and only through the turns it still shows as
-    the fork saw them (``segments.segment_states``).
+    the fork saw them (``segments.segment_states``, read again after the
+    listing: a change between refuses the page ``changed``).
     Whether some of those were left out, and the sources read. ``too_large``
-    (naming the page's ``cap``) when the files pass ``max_bytes``."""
+    (naming the page's ``cap``) when the files pass ``max_bytes``. Their
+    weight is taken into ``held`` before any is read."""
     from src.server.services.forks.segments import segment_states
 
     borrowed = start.borrowed
@@ -208,23 +251,37 @@ async def _segments(
             missing = True
             continue
         missing |= last < files.last
-        # The manifest's names of the first and last file the page reads.
-        span = dataclasses.replace(files, last=last).as_manifest("")
         theirs = [
             f
-            for f in await stored_db.own_agent_files(files.thread_id)
-            if _TURN_FILE.fullmatch(f.path)
-            and span["files_from"] <= f.path <= span["files_through"]
+            for f in _by_turn(await stored_db.own_agent_files(files.thread_id))
+            if files.first <= _turn_number(f) <= last
         ]
         missing |= not theirs
         picked.append((files.thread_id, theirs))
+    if borrowed and await segment_states(start.ancestors, reader=reader) != states:
+        raise DriveError(
+            "changed",
+            "A conversation this page shows earlier turns from changed while it was read; publish it again.",
+        )
     own = await stored_db.own_agent_files(thread_id)
-    picked.append((thread_id, [f for f in own if _TURN_FILE.fullmatch(f.path)]))
-    if sum(f.byte_len for _, found in picked for f in found) > max_bytes:
+    picked.append((thread_id, _by_turn(own)))
+    weight = sum(f.byte_len for _, found in picked for f in found)
+    if weight > max_bytes:
         raise _too_long(cap)
+    await held.enter_async_context(content_bytes.holding(weight))
     read = await _turn_files([f for _, found in picked for f in found])
-    segments = await asyncio.to_thread(lambda: [page.parse_segment(data) for data in read])
+    segments = await _off_loop(lambda: [page.parse_segment(data) for data in read])
     return segments, missing, [source for source, _ in picked[:-1]]
+
+
+def _turn_number(f: stored_db.ListedFile) -> int:
+    return int(_TURN_FILE.fullmatch(f.path).group(1))  # type: ignore[union-attr]
+
+
+def _by_turn(files: list[stored_db.ListedFile]) -> list[stored_db.ListedFile]:
+    """The turn files among ``files``, in turn order: by number, as the names
+    are zero-padded to four digits and a longer number sorts wrong as text."""
+    return sorted((f for f in files if _TURN_FILE.fullmatch(f.path)), key=_turn_number)
 
 
 def _last_file_shown(
@@ -267,4 +324,28 @@ async def _turn_files(files: list[stored_db.ListedFile]) -> list[bytes]:
                     "unavailable", "The conversation changed while it was read; publish it again."
                 ) from None
 
-    return list(await asyncio.gather(*map(data, files)))
+    tasks = [asyncio.ensure_future(data(f)) for f in files]
+    try:
+        return list(await asyncio.gather(*tasks))
+    except BaseException:
+        # The weighed bytes stay held until every fetch has ended.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
+
+async def _off_loop(fn, /, *args):
+    """``fn`` run in a worker thread, awaited to its end even when the
+    caller is cancelled meanwhile: a thread runs on regardless, and what it
+    reads is held (``content_bytes.holding``) until it is done."""
+    work = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    cancelled = False
+    while not work.done():
+        try:
+            await asyncio.wait([work])
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+    return work.result()

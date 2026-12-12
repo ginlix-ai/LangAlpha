@@ -66,7 +66,7 @@ def client(monkeypatch):
         return spaces[ref]
 
     monkeypatch.setattr("src.server.services.drive.service.reach", reach)
-    done = knowledge.Outcome(ROOT, {}, True)
+    done = knowledge.Outcome(ROOT, ROW, True)
     calls = SimpleNamespace(
         publish=AsyncMock(return_value=done),
         unpublish=AsyncMock(return_value="trash-1"),
@@ -108,6 +108,10 @@ def client(monkeypatch):
         AsyncMock(side_effect=lambda *_a, **_k: calls.turns),
     )
     monkeypatch.setattr("src.server.app.knowledge.thread_access", calls.reached)
+    monkeypatch.setattr(
+        "src.server.app.knowledge.thread_reach.shared_since",
+        AsyncMock(side_effect=lambda ids: {t: None for t in ids}),
+    )
     monkeypatch.setattr("src.server.app.knowledge.share_out.refuse_publish", AsyncMock())
     monkeypatch.setattr(
         "src.server.app.knowledge.get_thread_by_id", AsyncMock(return_value=THREAD)
@@ -168,6 +172,23 @@ async def test_a_persons_publish_is_never_held(client):
 
 
 @pytest.mark.asyncio
+async def test_a_publish_answers_with_the_entry_it_committed_not_a_later_read(client):
+    """Unpublished, or published again, between the commit and the answer:
+    the answer is still the publish this request made."""
+
+    async def publish(*_args, **_kwargs):
+        client.row = None  # Unpublished as soon as it committed.
+        return knowledge.Outcome(ROOT, ROW, True)
+
+    client.publish.side_effect = publish
+    async with client.make(SESSION) as c:
+        resp = await c.post(f"{URL}/publish", json=PUBLISH)
+    assert resp.status_code == 200
+    entry = resp.json()["entry"]
+    assert (entry["root_entry_id"], entry["seq"], entry["path"]) == (ROOT, 3, "playbook.md")
+
+
+@pytest.mark.asyncio
 async def test_an_update_reads_the_entry_once_and_again_only_after_an_ok(client):
     async with client.make(SESSION) as c:
         resp = await c.post(f"{URL}/publish", json=PUBLISH | {"entry": ROOT})
@@ -186,7 +207,10 @@ async def test_an_update_asks_with_the_entry_it_changes_named_by_id_or_path(clie
         await c.post(f"{URL}/publish", json=PUBLISH | {"entry": entry})
     (ask,) = client.asks
     assert ask.details["update_of"] == ROOT
-    assert ask.details["update_title"] == "Playbook" and ask.intent["acts_on"] == {"seq": 3}
+    assert ask.details["update_title"] == "Playbook"
+    assert ask.intent["acts_on"] == {
+        "root": ROOT, "seq": 3, "source_space": SOURCE.space_id
+    }
     async with client.make(SESSION) as c:
         resp = await c.post(f"{URL}/publish", json=PUBLISH | {"entry": entry})
     assert resp.status_code == 200
@@ -294,7 +318,8 @@ async def test_an_update_with_no_source_follows_its_drive_source_to_where_it_is_
         resp = await c.post(f"{URL}/publish", json={"entry": "playbook.md"})
     assert resp.status_code == 200
     (_space, _actor, source), kwargs = client.publish.await_args
-    assert source == knowledge.DriveSource(SOURCE, "moved/playbook.md")
+    # The recorded entry, which the publish finds again by its id under the lock.
+    assert source == knowledge.DriveSource(SOURCE, "moved/playbook.md", "src-1")
     assert kwargs["update"] == [ROW]
 
 
@@ -332,10 +357,36 @@ async def test_an_update_with_no_source_republishes_its_thread(client):
         resp = await c.post(f"{URL}/publish", json={"entry": ROOT})
     assert resp.status_code == 200
     (_space, _actor, source), kwargs = client.publish.await_args
-    assert source == knowledge.ThreadSource(THREAD_ID, THREAD)
+    assert source == knowledge.ThreadSource(THREAD_ID, THREAD, {THREAD_ID: None})
     assert kwargs["update"] == [client.row]
     # The thread is reached again as the caller, as a named one is.
     assert client.reached.await_args.args == (THREAD_ID, USER)
+
+
+@pytest.mark.asyncio
+async def test_a_thread_publish_carries_what_its_commit_asks_again(client, monkeypatch):
+    # When the fork and each thread it borrows from were shared, read before
+    # its page is. The auth service's part of the caller's say as a manager
+    # is not read here: the publish reads it right before its commit.
+    from src.server.services.drive import thread_page
+
+    at = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    monkeypatch.setattr(thread_page, "borrowed_threads", lambda thread: ["b-1"])
+    monkeypatch.setattr(
+        "src.server.app.knowledge.thread_reach.shared_since",
+        AsyncMock(side_effect=lambda ids: {t: at for t in ids}),
+    )
+    asked = AsyncMock(side_effect=AssertionError("asked before the render"))
+    monkeypatch.setattr(knowledge, "inactive_managers", asked)
+    monkeypatch.setattr(knowledge, "manager_say", asked)
+    async with client.make(SESSION) as c:
+        resp = await c.post(
+            f"{URL}/publish", json={"source": {"kind": "thread", "thread_id": THREAD_ID}}
+        )
+    assert resp.status_code == 200
+    (_space, _actor, source), _kwargs = client.publish.await_args
+    assert source.shared_at == {THREAD_ID: at, "b-1": at}
+    asked.assert_not_awaited()
 
 
 # --- unpublishing --------------------------------------------------------------------
@@ -402,6 +453,139 @@ async def test_the_check_after_the_ok_reads_the_entry_again(client, monkeypatch)
         await c.post(f"{URL}/entries/{ROOT}/unpublish")
     assert [a.intent["acts_on"] for a in built] == [{"seq": 3}, {"seq": 4}]
     assert built[0].digest != built[1].digest
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replaced", [False, True])
+async def test_an_update_by_path_holds_its_ok_only_while_the_path_names_its_entry(
+    client, monkeypatch, replaced
+):
+    # While held, the entry is unpublished and another published at its path,
+    # its count the same: the OK given for the first does not carry over.
+    other = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    later = ROW | {"root_entry_id": other} if replaced else ROW
+    client.entries[(KB_ALPHA.space_id, other)] = _at(other, "playbook.md")
+    monkeypatch.setattr(
+        knowledge.publications, "versions", AsyncMock(side_effect=[[ROW], [later]])
+    )
+    built = []
+
+    async def gate(request, principal, build):
+        built.extend([await build(None), await build(None)])
+
+    monkeypatch.setattr(cli_approval.core, "gate", gate)
+    async with client.make(COMPUTER) as c:
+        await c.post(f"{URL}/publish", json=PUBLISH | {"entry": "playbook.md"})
+    assert (built[0].digest != built[1].digest) is replaced
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("moved", [False, True])
+async def test_a_drive_publish_holds_its_ok_only_while_its_source_names_the_same_space(
+    client, monkeypatch, moved
+):
+    # While held, a team's folder name comes to name another team's space: the
+    # OK given for the first does not carry over to publishing from the second.
+    other = replace(SOURCE, space_id="ffffffff-ffff-4fff-8fff-ffffffffffff")
+    client.entries[(other.space_id, "notes/playbook.md")] = _at("src-2", "notes/playbook.md")
+    named = [SOURCE]
+
+    async def reach(user_id, ref):
+        return KB_ALPHA if ref == "kb-team-alpha" else named[0]
+
+    monkeypatch.setattr("src.server.services.drive.service.reach", reach)
+    built = []
+
+    async def gate(request, principal, build):
+        built.append(await build(None))
+        named[0] = other if moved else SOURCE
+        built.append(await build(None))
+
+    monkeypatch.setattr(cli_approval.core, "gate", gate)
+    async with client.make(COMPUTER) as c:
+        await c.post(f"{URL}/publish", json=PUBLISH)
+    assert built[0].intent["acts_on"] == {"source_space": SOURCE.space_id}
+    assert (built[0].digest != built[1].digest) is moved
+
+
+def _approved_after(monkeypatch, meanwhile) -> None:
+    """A gate the user approves, ``meanwhile`` run while the request waits."""
+
+    async def gate(request, principal, build):
+        await build(None)
+        meanwhile()
+        await build(None)
+
+    monkeypatch.setattr(cli_approval.core, "gate", gate)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "send",
+    [
+        lambda c: c.post(f"{URL}/publish", json=PUBLISH),
+        lambda c: c.post(f"{URL}/publish", json=PUBLISH | {"entry": ROOT}),
+        lambda c: c.post(f"{URL}/entries/{ROOT}/unpublish"),
+    ],
+)
+async def test_a_caller_who_left_the_team_while_held_changes_nothing(client, monkeypatch, send):
+    async def reach(user_id, ref):
+        if ref in ("personal", SOURCE.space_id):
+            return SOURCE
+        raise DriveError("not_found", "No such space")
+
+    _approved_after(
+        monkeypatch,
+        lambda: monkeypatch.setattr("src.server.services.drive.service.reach", reach),
+    )
+    async with client.make(COMPUTER) as c:
+        resp = await send(c)
+    assert resp.status_code == 404
+    client.publish.assert_not_awaited()
+    client.unpublish.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_manager_who_lost_their_say_while_held_unpublishes_nothing(client, monkeypatch):
+    client.row = ROW | {"publisher_id": "someone-else"}
+    managed = replace(KB_ALPHA, manager=True)
+
+    async def reach(user_id, ref):
+        return managed
+
+    monkeypatch.setattr("src.server.services.drive.service.reach", reach)
+
+    async def demoted(user_id, ref):
+        return KB_ALPHA
+
+    _approved_after(
+        monkeypatch,
+        lambda: monkeypatch.setattr("src.server.services.drive.service.reach", demoted),
+    )
+    async with client.make(COMPUTER) as c:
+        resp = await c.post(f"{URL}/entries/{ROOT}/unpublish")
+    assert resp.status_code == 403 and resp.json()["detail"]["type"] == "forbidden"
+    client.unpublish.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_approved_publish_acts_on_what_the_check_after_the_ok_read(client, monkeypatch):
+    renamed = replace(KB_ALPHA, name="Alpha team")
+    later = ROW | {"title": "Playbook v2"}
+
+    def meanwhile():
+        async def reach(user_id, ref):
+            return renamed if ref in ("kb-team-alpha", KB_ALPHA.space_id) else SOURCE
+
+        monkeypatch.setattr("src.server.services.drive.service.reach", reach)
+        client.row = later
+
+    _approved_after(monkeypatch, meanwhile)
+    async with client.make(COMPUTER) as c:
+        resp = await c.post(f"{URL}/publish", json=PUBLISH | {"entry": ROOT})
+    assert resp.status_code == 200
+    (space, _actor, _source), kwargs = client.publish.await_args
+    assert space == renamed and kwargs["update"] == [later]
 
 
 # --- reading -------------------------------------------------------------------------

@@ -57,6 +57,7 @@ from src.server.dependencies.cli_approval.irreversible import (
     workspace_delete,
 )
 from src.server.dependencies.cli_approval.knowledge import (
+    Checked,
     knowledge_publish,
     knowledge_unpublish,
 )
@@ -77,6 +78,7 @@ __all__ = [
     "PREVIEW_CHARS",
     "Ask",
     "Builder",
+    "Checked",
     "admit_retry",
     "admit_turn",
     "automation_delete",
