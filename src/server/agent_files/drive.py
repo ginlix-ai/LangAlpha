@@ -16,7 +16,7 @@ import re
 import shlex
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import structlog
 
@@ -36,7 +36,16 @@ from harness.core.sandbox.files import FileOverCap
 from harness.core.sandbox.livefs_mount import CallContext
 from harness.core.sandbox.path_locks import path_write_lock
 from src.server.database.drive.policy import checkout_refusal, la_drive, shared
-from src.server.database.drive.records import Actor, Content, DriveError, Entry, Space
+from src.server.database.drive.records import (
+    Actor,
+    Content,
+    DriveError,
+    Entry,
+    Space,
+    kb_read_only,
+    read_only,
+)
+from src.server.database.shared_workspaces import is_holder
 
 logger = structlog.get_logger(__name__)
 
@@ -48,7 +57,7 @@ class DriveService(Protocol):
 
     async def reach_folder(self, user_id: str, folder: str) -> Space: ...
 
-    async def spaces(self, user_id: str) -> list[Space]: ...
+    async def spaces(self, user_id: str, listing: Literal["files", "knowledge", "all"] = "files") -> list[Space]: ...
 
     async def stat(self, space: Space, path: str | None = None) -> Entry: ...
 
@@ -106,6 +115,13 @@ _GREP_CHUNK_BYTES = 16 * 1024 * 1024
 # to the new text, as often as this.
 _EDIT_ATTEMPTS = 3
 
+# What a save outside the knowledge bases is told where they are all the
+# Drive a build reaches: a shared workspace's holder's.
+KNOWLEDGE_ONLY = (
+    "the Drive here holds only the knowledge bases, which are read-only. "
+    "Keep the file in the workspace."
+)
+
 UNSEARCHED = (
     "[The Drive could not be searched just now, so nothing in it is listed "
     "here. Search it again shortly.]"
@@ -126,12 +142,18 @@ class DriveRefused(RouteRefused):
 
 
 def refusal(
-    error: DriveError, shown: str, ctx: CallContext | None = None, *, folder: str = DRIVE_PERSONAL
+    error: DriveError,
+    shown: str,
+    ctx: CallContext | None = None,
+    *,
+    folder: str = DRIVE_PERSONAL,
+    holder: bool = False,
 ) -> str:
     """What the agent is told of a save or read the Drive refused, ``shown``
     being the path as the agent spelled it, in the space shown as ``folder``;
     ``ctx`` is the call's, for the zone a date in it is in and whether the
-    caller can run ``la``."""
+    caller can run ``la``, and ``holder`` whether it is a shared workspace's
+    holder's, whose ``la`` publishes nothing."""
     ctx = ctx or CallContext()
     code = error.code
     if code == "checkout_required":
@@ -143,6 +165,8 @@ def refusal(
             folder=folder,
             bash=ctx.can_run_la,
         )
+    if code == "read_only":
+        return _read_only_refusal(error, shown, folder, ctx.can_run_la, holder)
     if code == "changed":
         return (
             f"{shown} changed in the Drive since you last read it, so it was "
@@ -194,6 +218,21 @@ def refusal(
     return f"The Drive did not answer for {shown}; try again shortly."
 
 
+def _read_only_refusal(error: DriveError, shown: str, folder: str, bash: bool, holder: bool) -> str:
+    """The server's refusal, which says how an entry is changed with ``la``,
+    where the caller can run ``la`` and publish with it; else what it can do
+    in its place."""
+    if bash and not holder:
+        return f"{shown} was not saved: {error.message}"
+    said = f"{shown} was not saved: {kb_read_only(folder)}"
+    if not bash:
+        return (
+            f"{said} Keep your version in the workspace and report its path to the agent that "
+            "gave you the task."
+        )
+    return f"{said} Keep your version in the workspace; the user can publish it from their own Drive."
+
+
 def _this_call(call: CallContext) -> tuple[CallContext, tuple[str | None, str]]:
     """``call`` as the file call being made runs it (its run and agent, as
     Bash and code read them for the mount), and which run of which agent it
@@ -232,7 +271,8 @@ class DriveRoute:
 
     One per agent build, shared by the main agent and its subagents: who a
     save is recorded as made by is read from the run each call is made in,
-    never fixed here.
+    never fixed here. A shared workspace's holder reaches the knowledge
+    bases alone, as the service answers it.
     """
 
     takes_walk = True
@@ -253,6 +293,9 @@ class DriveRoute:
             root_prefix += "/"
         self._drive = service
         self._user_id = user_id
+        # A shared workspace's: it has no Drive of its own to save in or
+        # publish from.
+        self._holder = is_holder(user_id)
         self._sandbox = sandbox_backend
         self._root_prefix = root_prefix
         self._call = call or CallContext()
@@ -333,6 +376,8 @@ class DriveRoute:
         folder, inner = self._split(path)
         if folder is not None and inner and (space := await self._space(folder)) is not None:
             return _Target(space, folder, inner, path)
+        if self._holder:
+            raise DriveRefused(f"{self._shown(path)} was not saved: {KNOWLEDGE_ONLY}")
         try:
             names = [s.folder for s in await self._drive.spaces(self._user_id)]
         except DriveError:
@@ -584,7 +629,14 @@ class DriveRoute:
         except DriveError as e:
             logger.info("Drive save refused", code=e.code)
             raise DriveRefused(
-                refusal(e, self._shown(target.path), ctx, folder=target.folder), e.code
+                refusal(
+                    e,
+                    self._shown(target.path),
+                    ctx,
+                    folder=target.folder,
+                    holder=self._holder,
+                ),
+                e.code,
             ) from None
 
     async def awrite_text(self, file_path: str, content: str) -> WriteTextResult:
@@ -620,6 +672,14 @@ class DriveRoute:
         try:
             target = await self._file_target(file_path)
             ctx, run = _this_call(self._call)
+            if not target.space.writable:
+                # Refused before the read: the save would be, and a file too
+                # large to edit whole would be refused with advice for a
+                # space that changes.
+                raise DriveRefused(
+                    refusal(read_only(target.space), shown, ctx, folder=target.folder, holder=self._holder),
+                    "read_only",
+                )
             async with self._locked(target):
                 for _ in range(_EDIT_ATTEMPTS):
                     found = await self._text(target, None)
@@ -673,15 +733,15 @@ class DriveRoute:
     async def _entries(self, path: str) -> list[tuple[Space, str | None, Entry]]:
         """The files at or under ``path``, as (space, the folder they were
         listed under, entry): a file alone, under no folder; a folder's
-        subtree; or every space for the Drive's own folder, under its top
-        (``''``). Never more of the tree than that.
+        subtree; or every space for the Drive's own folder, knowledge bases
+        included, under its top (``''``). Never more of the tree than that.
 
         The Drive's own folder lists the spaces the account shows now, which
         that one read has reached; a space's folder reaches its space alone,
         so a listing in ``personal/`` reads no account."""
         folder, inner = self._split(path.rstrip("/") + "/")
         if folder is None:
-            spaces = await self._drive.spaces(self._user_id)
+            spaces = await self._drive.spaces(self._user_id, "all")
         else:
             spaces = [space] if (space := await self._space(folder)) is not None else []
 

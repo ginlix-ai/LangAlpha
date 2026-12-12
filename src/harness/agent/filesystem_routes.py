@@ -67,6 +67,10 @@ class IdentityGates:
     channels: bool = False
     # The user's Drive, when they have the feature on.
     drive: bool = False
+    # The Drive's knowledge bases alone, to read: what a shared workspace's
+    # holder reaches where the Drive is on. A build with ``drive`` has them
+    # within it.
+    knowledge: bool = False
 
     @property
     def memory(self) -> bool:
@@ -100,6 +104,7 @@ def resolve_identity_gates(
         # which has no person behind it. Only the workspace's own memory is
         # there; nothing of any one member's (their memory, profile
         # and automation files, workflows, chat-app settings, Drive) is.
+        # The knowledge bases its holder reaches are no one's own.
         return IdentityGates(
             user_memory=False,
             workspace_memory=identified and bool(workspace_id),
@@ -108,6 +113,7 @@ def resolve_identity_gates(
             workflow_fs=False,
             workflow_tool=False,
             channels=False,
+            knowledge=drive and bool(user_id),
         )
     return IdentityGates(
         user_memory=identified,
