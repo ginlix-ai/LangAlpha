@@ -2,11 +2,11 @@
 
 The library is on for an active member of an organization granted
 ``org_library``; for anyone else every route answers as an off route (404),
-and while the account cannot be read, 503. Publishing follows the
-``org_library.publish`` rule the auth service sends per account, and keeps
-the link as its owner set it, so a link that is off is refused. A member's
-own skill is never replaced by an install. The console's routes take a
-service caller and act only on the organization they name.
+and while the account cannot be read, 503. It holds skills: publishing one
+follows the ``org_library.publish`` rule the auth service sends per account,
+and a thread or file, which the knowledge base publishes now, is ``gone``
+(410). A member's own skill is never replaced by an install. The console's
+routes take a service caller and act only on the organization they name.
 
 The rows are the database's business (``tests/integration/test_org_library_db.py``);
 here the module is stood in for.
@@ -14,6 +14,7 @@ here the module is stood in for.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -34,6 +35,7 @@ USER = "member-1"
 ORG = "org-a"
 TOKEN = "service-secret"
 THREAD = "11111111-2222-4333-8444-555555555555"
+GONE = {"type": "gone", "message": "Threads and files are now published to the knowledge base."}
 ITEM = "99999999-2222-4333-8444-555555555555"
 _AT = datetime(2026, 11, 1, tzinfo=timezone.utc)
 
@@ -42,23 +44,17 @@ def _row(**overrides) -> dict:
     row = {
         "item_id": ITEM,
         "org_id": ORG,
-        "kind": "thread",
-        "title": "Q3 notes",
+        "kind": "skill",
+        "title": "DCF",
         "summary": "",
         "publisher_id": USER,
         "publisher_name": "Mia",
-        "thread_id": THREAD,
-        "artifact_id": None,
         "published_at": _AT,
         "updated_at": _AT,
-        "share_token": "tok123",
-        "code": None,
-        "path": None,
-        "skill_name": None,
-        "content_hash": None,
+        "skill_name": "dcf",
+        "content_hash": "sha256:1",
+        "archive_key": None,
         "installed_hash": None,
-        "audience": "organization",
-        "listed": True,
     }
     row.update(overrides)
     return row
@@ -72,21 +68,16 @@ def state(monkeypatch):
         account=Account(org=Org(ORG, "Acme")),
         flag=True,
         publish=True,
-        public_links=True,
     )
 
     async def read_standing(user_id, **_):
         if s.account is None:
             return Standing(None, None)
-        org = PolicyLayer(
-            org_library=OrgLibraryPolicy(publish=s.publish), public_links=s.public_links
-        )
+        org = PolicyLayer(org_library=OrgLibraryPolicy(publish=s.publish))
         account = replace(s.account, policy=org)
         return Standing(account, account)
 
     async def feature(user_id, key, account):
-        if key == "shared_workspaces":
-            return False
         assert key == "org_library"
         return s.flag
 
@@ -94,7 +85,6 @@ def state(monkeypatch):
     monkeypatch.setattr("src.server.services.account.read_standing", read_standing)
     monkeypatch.setattr("src.server.services.account.deployment_policy", lambda: None)
     monkeypatch.setattr("src.server.services.features.feature_enabled_for_account", feature)
-    monkeypatch.setattr(route, "feature_enabled_for_account", feature)
     monkeypatch.setattr(library.activity, "record", MagicMock())
     return s
 
@@ -105,8 +95,8 @@ def db(monkeypatch):
     mock.PAGE_SIZE = 50
     mock.list_items = AsyncMock(return_value=([_row()], None))
     mock.get_item = AsyncMock(return_value=_row())
-    mock.publish = AsyncMock(return_value=(ITEM, True))
-    mock.remove = AsyncMock(return_value=_row(archive_key=None))
+    mock.find_skill_item = AsyncMock(return_value=None)
+    mock.remove = AsyncMock(return_value=_row())
     mock.own_skill_origin = AsyncMock(return_value=(False, None))
     monkeypatch.setattr(route, "library_db", mock)
     monkeypatch.setattr(library, "library_db", mock)
@@ -120,21 +110,6 @@ def client():
     app.dependency_overrides[get_current_user_id] = lambda: USER
     with patch("src.server.utils.api._SERVICE_TOKEN", TOKEN):
         yield TestClient(app)
-
-
-@pytest.fixture
-def owns_thread(monkeypatch):
-    from src.server.services.shared_workspaces.access import Access
-
-    monkeypatch.setattr(
-        "src.server.app.org_library.thread_access",
-        AsyncMock(return_value=Access(USER)),
-    )
-
-    async def thread(thread_id):
-        return {"conversation_thread_id": thread_id, "is_shared": True, "workspace_id": "ws-1"}
-
-    monkeypatch.setattr(library, "get_thread_by_id", AsyncMock(side_effect=thread))
 
 
 # --- who reaches it ------------------------------------------------------------
@@ -158,18 +133,17 @@ def test_the_library_is_on_for_an_active_member_granted_it(client, state, db, ac
     if status == 200:
         body = response.json()
         assert body["can_publish"] is True
-        assert [i["url"] for i in body["items"]] == ["/s/tok123"]
+        assert [i["skill_name"] for i in body["items"]] == ["dcf"]
         db.list_items.assert_awaited_once()
         assert db.list_items.await_args.args == (ORG,)
     else:
         db.list_items.assert_not_awaited()
 
 
-@pytest.mark.parametrize("allowed", [True, False])
-def test_the_list_leaves_out_public_links_the_organization_stopped(client, state, db, allowed):
-    state.public_links = allowed
-    assert client.get("/api/v1/org-library").status_code == 200
-    assert db.list_items.await_args.kwargs["public_links"] is allowed
+@pytest.mark.parametrize("kind", ["thread", "file"])
+def test_a_retired_kind_is_refused(client, state, db, kind):
+    assert client.get(f"/api/v1/org-library?kind={kind}").status_code == 422
+    db.list_items.assert_not_awaited()
 
 
 def test_a_bad_cursor_is_400(client, state, db):
@@ -180,110 +154,66 @@ def test_a_bad_cursor_is_400(client, state, db):
 # --- publishing ------------------------------------------------------------------
 
 
-def test_a_member_publishes_their_shared_thread(client, state, db, owns_thread):
-    response = client.post("/api/v1/org-library", json={"kind": "thread", "target_id": THREAD})
+@pytest.fixture
+def publishes(monkeypatch):
+    mock = AsyncMock(return_value=_row())
+    monkeypatch.setattr(library, "publish_skill", mock)
+    return mock
+
+
+def test_a_member_publishes_their_skill(client, state, db, publishes):
+    response = client.post("/api/v1/org-library", json={"kind": "skill", "skill_name": "dcf"})
     assert response.status_code == 200
-    assert db.publish.await_args.kwargs["org_id"] == ORG
-    library.activity.record.assert_called_once()
+    assert response.json()["skill_name"] == "dcf"
+    assert publishes.await_args.args == (ORG, USER, "dcf", None, None)
 
 
-def test_publishing_is_refused_where_the_rule_says_no(client, state, db, owns_thread):
+def test_publishing_is_refused_where_the_rule_says_no(client, state, db, publishes):
     state.publish = False
-    response = client.post("/api/v1/org-library", json={"kind": "thread", "target_id": THREAD})
+    response = client.post("/api/v1/org-library", json={"kind": "skill", "skill_name": "dcf"})
     assert response.status_code == 403
     assert response.json()["detail"]["set_by"] == "organization"
-    db.publish.assert_not_awaited()
+    # The rule gates the knowledge base too; this refusal names the skill.
+    assert response.json()["detail"]["message"].startswith(
+        "Publishing a skill to the organization is not allowed"
+    )
+    publishes.assert_not_awaited()
     assert client.get("/api/v1/org-library").json()["can_publish"] is False
 
 
-def test_a_thread_whose_link_is_off_is_refused_and_its_link_left_alone(client, state, db, owns_thread, monkeypatch):
-    monkeypatch.setattr(
-        library, "get_thread_by_id",
-        AsyncMock(return_value={"conversation_thread_id": THREAD, "is_shared": False}),
-    )
-    response = client.post("/api/v1/org-library", json={"kind": "thread", "target_id": THREAD})
-    assert response.status_code == 409
-    assert response.json()["detail"]["type"] == "link_off"
-    db.publish.assert_not_awaited()
-
-
-def _in_shared(monkeypatch, value: str, role: str = "member") -> str:
-    from src.server.database.shared_workspaces import SharedRow
-    from src.server.services.shared_workspaces.access import Access, SharedAccess
-
-    holder = "shared-00000000-0000-4000-8000-0000000000aa"
-    shared = SharedRow("ws-1", holder, ORG, everyone=False, created_by=USER, share_out=value)
-    monkeypatch.setattr(
-        "src.server.app.org_library.thread_access",
-        AsyncMock(return_value=Access(holder, SharedAccess(shared, USER, role))),
-    )
-    monkeypatch.setattr(
-        "src.server.services.shared_workspaces.access.has_active_manager", AsyncMock(return_value=True)
-    )
-    return holder
-
-
-@pytest.mark.parametrize(
-    ("value", "role", "status", "kind"),
-    [
-        ("managers", "member", 403, "share_out_managers_only"),
-        ("none", "manager", 403, "share_out_none"),
-        ("managers", "manager", 200, None),
-        ("members", "member", 200, None),
-    ],
-)
-def test_a_shared_workspaces_managers_say_who_publishes_from_it(
-    client, state, db, owns_thread, monkeypatch, value, role, status, kind
-):
-    holder = _in_shared(monkeypatch, value, role)
-    response = client.post("/api/v1/org-library", json={"kind": "thread", "target_id": THREAD})
-    assert response.status_code == status
-    if kind:
-        assert response.json()["detail"]["type"] == kind
-        db.publish.assert_not_awaited()
-    else:
-        # The thread is in the holder's workspace, not the publisher's.
-        assert db.publish.await_args.kwargs["owner_id"] == holder
-        assert db.publish.await_args.kwargs["publisher_id"] == USER
-
-
-def test_the_organizations_rule_is_asked_before_the_workspaces(client, state, db, owns_thread, monkeypatch):
-    _in_shared(monkeypatch, "none", "manager")
-    state.publish = False
-    response = client.post("/api/v1/org-library", json={"kind": "thread", "target_id": THREAD})
-    assert response.json()["detail"]["set_by"] == "organization"
-
-
-def test_the_lookup_names_the_workspaces_rule_only_when_it_is_why(client, state, db, owns_thread, monkeypatch):
-    db.find_item = AsyncMock(return_value=None)
-    personal = client.get(f"/api/v1/org-library/published?thread_id={THREAD}").json()
-    assert personal == {"item": None, "can_publish": True}
-    _in_shared(monkeypatch, "managers", "member")
-    held = client.get(f"/api/v1/org-library/published?thread_id={THREAD}").json()
-    assert held == {"item": None, "can_publish": False, "workspace_rule": "managers"}
-
-
-def test_another_members_thread_is_refused_by_the_owner_check(client, state, db, monkeypatch):
-    from fastapi import HTTPException
-
-    monkeypatch.setattr(
-        "src.server.app.org_library.thread_access",
-        AsyncMock(side_effect=HTTPException(status_code=403, detail="Not your thread")),
-    )
-    response = client.post("/api/v1/org-library", json={"kind": "thread", "target_id": THREAD})
-    assert response.status_code == 403
-    db.publish.assert_not_awaited()
-
-
+@pytest.mark.parametrize("allowed", [True, False])
 @pytest.mark.parametrize(
     "body",
-    [
-        {"kind": "thread"},
-        {"kind": "skill", "target_id": THREAD},
-        {"kind": "thread", "target_id": THREAD, "skill_name": "dcf"},
-    ],
+    [{"kind": "thread", "target_id": THREAD}, {"kind": "file", "target_id": THREAD}],
+    ids=["thread", "file"],
 )
-def test_a_request_names_the_target_its_kind_takes(client, state, db, body):
+def test_a_thread_or_file_is_gone_whatever_the_rule_says(client, state, db, publishes, body, allowed):
+    state.publish = allowed
+    response = client.post("/api/v1/org-library", json=body)
+    assert response.status_code == 410
+    assert response.json()["detail"] == GONE
+    publishes.assert_not_awaited()
+
+
+@pytest.mark.parametrize("query", [f"thread_id={THREAD}", f"artifact_id={THREAD}"])
+def test_looking_up_a_thread_or_file_is_refused_for_want_of_a_skill_name(client, state, db, query):
+    assert client.get(f"/api/v1/org-library/published?{query}").status_code == 422
+    db.find_skill_item.assert_not_awaited()
+
+
+def test_the_lookup_finds_the_callers_skill(client, state, db):
+    assert client.get("/api/v1/org-library/published?skill_name=dcf").json() == {
+        "item": None, "can_publish": True,
+    }
+    db.find_skill_item.return_value = _row()
+    found = client.get("/api/v1/org-library/published?skill_name=dcf").json()
+    assert found["item"]["item_id"] == ITEM
+    assert db.find_skill_item.await_args.args == (ORG, USER, "dcf")
+    assert client.get("/api/v1/org-library/published").status_code == 422
+
+
+@pytest.mark.parametrize("body", [{"kind": "skill"}, {"kind": "memo", "skill_name": "dcf"}])
+def test_a_request_names_a_skill(client, state, db, body):
     assert client.post("/api/v1/org-library", json=body).status_code == 422
 
 
@@ -297,9 +227,7 @@ def test_a_member_removes_only_their_own_item(client, state, db):
 
 
 def test_installing_never_replaces_a_skill_of_the_members_own(client, state, db):
-    db.get_item.return_value = _row(
-        kind="skill", thread_id=None, share_token=None, skill_name="dcf", content_hash="sha256:2"
-    )
+    db.get_item.return_value = _row(content_hash="sha256:2")
     db.own_skill_origin.return_value = (True, None)
     response = client.post(f"/api/v1/org-library/{ITEM}/install")
     assert response.status_code == 409
@@ -311,7 +239,7 @@ def test_installing_never_replaces_a_skill_of_the_members_own(client, state, db)
 
 
 def test_an_item_of_another_organization_is_not_installed(client, state, db):
-    db.get_item.return_value = _row(org_id="org-b", kind="skill", skill_name="dcf", content_hash="h")
+    db.get_item.return_value = _row(org_id="org-b")
     assert client.post(f"/api/v1/org-library/{ITEM}/install").status_code == 404
 
 
@@ -337,6 +265,28 @@ def test_only_a_service_caller_reaches_the_console_routes(headers, db):
     db.remove.assert_not_awaited()
 
 
+def test_a_console_item_is_what_the_platform_console_parses(state, db):
+    """The console (the auth service's ``org_library.parse_page``) refuses a
+    page whose item lacks any of these, so the shape is a contract."""
+    app = FastAPI()
+    app.include_router(route.router)
+    with patch("src.server.utils.api._SERVICE_TOKEN", TOKEN):
+        page = TestClient(app).get(
+            f"/api/v1/org-library/service?org_id={ORG}", headers={"X-Service-Token": TOKEN}
+        ).json()
+    assert set(page) == {"items", "next_cursor"}
+    (item,) = page["items"]
+    assert str(uuid.UUID(item["item_id"])) == item["item_id"]
+    assert isinstance(item["kind"], str) and 0 < len(item["kind"]) <= 32
+    assert item["listed"] is True
+    for key in ("title", "publisher_id"):
+        assert isinstance(item[key], str)
+    for key in ("summary", "publisher_name", "skill_name", "audience"):
+        assert item[key] is None or isinstance(item[key], str)
+    for key in ("published_at", "updated_at"):
+        datetime.fromisoformat(item[key])
+
+
 def test_the_console_removes_within_the_organization_it_names_as_its_actor(state, db):
     app = FastAPI()
     app.include_router(route.router)
@@ -346,14 +296,20 @@ def test_the_console_removes_within_the_organization_it_names_as_its_actor(state
         listed = client.get(f"/api/v1/org-library/service?org_id={ORG}", headers=service)
         assert listed.status_code == 200
         assert listed.json()["items"][0]["publisher_id"] == USER
-        assert db.list_items.await_args.kwargs["listed_only"] is False
+        assert db.list_items.await_args.kwargs["viewer"] is None
+        db.list_items.reset_mock()
+        retired = client.get(f"/api/v1/org-library/service?org_id={ORG}&kind=thread", headers=service)
+        assert retired.status_code == 200
+        assert retired.json() == {"items": [], "next_cursor": None}
+        db.list_items.assert_not_awaited()
 
         db.remove.return_value = None
         gone = client.delete(f"/api/v1/org-library/service/{ITEM}?org_id=org-b&actor_id=admin-1", headers=service)
         assert gone.status_code == 404
         assert db.remove.await_args.kwargs == {"publisher_id": None, "org_id": "org-b"}
 
-        db.remove.return_value = _row(archive_key=None)
+        # A thread item left from before the knowledge base is removed too.
+        db.remove.return_value = _row(kind="thread")
         done = client.delete(f"/api/v1/org-library/service/{ITEM}?org_id={ORG}&actor_id=admin-1", headers=service)
         assert done.status_code == 204
     actor, action = library.activity.record.call_args.args

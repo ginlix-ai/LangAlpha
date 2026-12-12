@@ -61,7 +61,8 @@ class Action(StrEnum):
     #: Who a file's link opens to changed: anyone, or members of the organization.
     FILE_AUDIENCE_CHANGED = "sharing.file_audience_changed"
 
-    #: A thread, file or skill was published to the organization library.
+    #: A skill was published to the organization library (rows written before
+    #: the knowledge base also name threads and files).
     LIBRARY_PUBLISHED = "library.item_published"
     #: A library item's title or summary changed, or a skill was published anew.
     LIBRARY_UPDATED = "library.item_updated"
