@@ -13,11 +13,13 @@ shadows and disables shape its effective set and its link view, never that
 directory.
 """
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from src.server.database.account_disables import AccountDisables
 from src.server.services.plugins import bundled
-from src.server.services.user_skills import materialize
+from src.server.services.user_skills import audience, materialize
 
 
 def _row(
@@ -73,6 +75,10 @@ def db(monkeypatch):
         "bundle_owns": {},
         "disabled_bundles": set(),
     }
+
+    # The owner's features as no account read answers them: no skill is
+    # withheld for a feature here.
+    monkeypatch.setattr(audience, "owner_flags", AsyncMock(return_value=None))
 
     async def _rows(user_id, workspace_id=None):
         return state["rows"]
@@ -291,6 +297,9 @@ class TestTheListingAgreesWithDelivery:
         from src.server.app import skills as skills_app
 
         state = {"platform": ["alpha", "beta"], "disabled_bundles": set()}
+        # The owner's features as no account read answers them: no skill is
+        # withheld for a feature here.
+        monkeypatch.setattr(audience, "owner_flags", AsyncMock(return_value=None))
 
         async def _none(user_id):
             return set()

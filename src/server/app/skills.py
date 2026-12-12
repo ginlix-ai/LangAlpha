@@ -61,17 +61,18 @@ from src.server.models.skill import (
     SkillsResponse,
 )
 from src.server.services import skill_archive_storage
-from src.server.services.mcp_audience import withheld_skills
 from src.server.services.features import (
     get_disabled_builtin_skills,
     get_skill_command_overrides,
     set_builtin_skill_disabled,
 )
 from src.server.services.user_skills import (
+    computer_withheld_skills,
     configured_skill_dirs,
     drop_archive_if_unused,
     fetch_skill_archive,
     reserved_skill_names,
+    skill_audience,
     valid_command,
 )
 from src.server.services.user_skills.browse import (
@@ -236,11 +237,11 @@ async def _require_owned_workspace(workspace_id: str, user_id: str) -> None:
 
 
 async def _offered_platform_skills(user_id: str | None) -> list[dict]:
-    """The platform skills listed to ``user_id``: less those shipped beside a
-    built-in server they go without, which teach its use
-    (``mcp_audience.withheld_skills``; with no user, every audience-limited
-    server's)."""
-    withheld = await withheld_skills(user_id)
+    """The platform skills listed to ``user_id``: less those their computer
+    is not given (``computer_withheld_skills``: those shipped beside a
+    built-in server they go without, and those needing a feature they lack;
+    with no user, every skill an audience or a feature limits)."""
+    withheld = computer_withheld_skills(await skill_audience(user_id))
     return [entry for entry in list_skills() if entry["name"] not in withheld]
 
 
@@ -722,7 +723,7 @@ async def _skill_folder(
     # One withheld from the reader answers as a name that is no skill.
     registry = build_effective_skill_registry(
         disabled_skills=await get_disabled_builtin_skills(user_id)
-        | await withheld_skills(user_id)
+        | computer_withheld_skills(await skill_audience(user_id))
     )
     skill = registry.get(name)
     # The configured drop-in root, not the field default: an operator who

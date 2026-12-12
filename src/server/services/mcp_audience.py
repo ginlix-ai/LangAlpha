@@ -14,7 +14,7 @@ source cannot give withholds. Its name stays reserved, so routes that take
 any server name (a workspace's own switch, discovery) still know it.
 
 Skills go with a server per bundle: those a bundle ships are withheld from
-whoever goes without any server in it.
+whoever goes without any server in it (``user_skills.audience``).
 """
 
 from __future__ import annotations
@@ -218,7 +218,7 @@ async def withheld_builtins(servers: Iterable[MCPServerConfig], user_id: str) ->
     return Withheld(frozenset(names), unknown)
 
 
-def _builtins() -> list[MCPServerConfig]:
+def declared_builtins() -> list[MCPServerConfig]:
     """Every built-in the config declares, switched off or not: one that is
     off still names its bundle, its skills and its blueprints."""
     from src.server import runtime
@@ -230,39 +230,11 @@ def _builtins() -> list[MCPServerConfig]:
 async def withheld_for(user_id: str, *, only: str | None = None) -> Withheld:
     """The deployment's built-ins that ``user_id`` goes without, or of them
     only the one named ``only``, so no other's source is asked."""
-    servers = [s for s in _builtins() if only is None or s.name == only]
+    servers = [s for s in declared_builtins() if only is None or s.name == only]
     return await withheld_builtins(servers, user_id)
 
 
 def audience_limited() -> frozenset[str]:
     """The built-ins with an audience: what a view built without asking who
     the user is leaves out, since it cannot say who is admitted."""
-    return frozenset(s.name for s in _builtins() if s.audience is not None)
-
-
-def bundle_skills(servers: Iterable[str]) -> frozenset[str]:
-    """The skills shipped in the same bundle as any of ``servers``: they
-    teach those servers' use, so whoever goes without one goes without
-    them."""
-    from src.server.services.plugins.bundled import enforcement_owners
-
-    owners = enforcement_owners()
-    bundles = {owners.servers[name] for name in servers if name in owners.servers}
-    return frozenset(name for name, bundle in owners.skills.items() if bundle in bundles)
-
-
-async def withheld_skills(user_id: str | None) -> frozenset[str]:
-    """The skills ``user_id`` goes without (``bundle_skills`` of the
-    built-ins they go without). Only a server whose bundle ships skills is
-    asked about. With no user (an anonymous reader), every audience-limited
-    server's are, since no audience admits one."""
-    from src.server.services.plugins.bundled import enforcement_owners
-
-    if not user_id:
-        return bundle_skills(audience_limited())
-    owners = enforcement_owners()
-    teaching = set(owners.skills.values())
-    servers = [s for s in _builtins() if owners.servers.get(s.name) in teaching]
-    if not servers:
-        return frozenset()
-    return bundle_skills((await withheld_builtins(servers, user_id)).names)
+    return frozenset(s.name for s in declared_builtins() if s.audience is not None)

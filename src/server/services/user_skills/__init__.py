@@ -11,8 +11,12 @@ from src.server.services.user_skills.materialize import (
     fetch_skill_archive,
     load_user_skill_bundle,
     sandbox_skill_sync_params,
-    computer_withheld_skills,
     skills_delivery_signature,
+)
+from src.server.services.user_skills.audience import (
+    Audience,
+    computer_withheld_skills,
+    skill_audience,
 )
 from src.server.services.user_skills.validate import (
     SkillNamesUnavailable,
@@ -24,6 +28,7 @@ from src.server.services.user_skills.validate import (
 )
 
 __all__ = [
+    "Audience",
     "EMPTY_USER_SKILL_BUNDLE",
     "SkillNamesUnavailable",
     "SkillValidationError",
@@ -34,6 +39,7 @@ __all__ = [
     "reserved_skill_names",
     "sandbox_skill_sync_params",
     "computer_withheld_skills",
+    "skill_audience",
     "skills_delivery_signature",
     "valid_command",
     "validate_skill_archive",

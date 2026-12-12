@@ -270,10 +270,11 @@ async def _skill_names(user_id: str) -> frozenset[str]:
 
     A platform skill behind a feature the user hasn't turned on is left out,
     as is one no subagent gets, as the turn's subagent registry leaves both
-    out, and one shipped beside a built-in the user goes without
-    (``mcp_audience``), as their computer is never given it. Workspace
-    skills are left out too: a subagent's settings are user-wide, so a name
-    only one workspace has would be missing everywhere else.
+    out, and one their computer is never given (``computer_withheld_skills``:
+    shipped beside a built-in they go without, or needing a feature they
+    lack). Workspace skills are left out too: a subagent's settings are
+    user-wide, so a name only one workspace has would be missing everywhere
+    else.
     """
     from harness.agent.middleware.skills import (
         get_skill_registry,
@@ -282,11 +283,12 @@ async def _skill_names(user_id: str) -> frozenset[str]:
     from src.config.features import default_feature_enabled
     from src.server.database.user_skills import list_user_skills
     from src.server.services.features import effective_flags_for_user
-    from src.server.services.mcp_audience import withheld_skills
+    from src.server.services.user_skills import computer_withheld_skills, skill_audience
 
-    flags, rows, withheld = await asyncio.gather(
-        effective_flags_for_user(user_id), list_user_skills(user_id), withheld_skills(user_id)
+    flags, rows = await asyncio.gather(
+        effective_flags_for_user(user_id), list_user_skills(user_id)
     )
+    withheld = computer_withheld_skills(await skill_audience(user_id, flags=flags))
 
     def feature_enabled(key: str) -> bool:
         return flags[key] if key in flags else default_feature_enabled(key)

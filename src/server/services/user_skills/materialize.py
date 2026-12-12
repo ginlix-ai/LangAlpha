@@ -38,10 +38,8 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from harness.config.plugins import skills_needing_own_data
 from src.server.database.account_disables import list_account_disables
 from src.server.database.home_workspace import acting_for
-from src.server.database.shared_workspaces import is_holder
 from src.server.database.user_skills import (
     archive_key_unused_guard,
     get_user_skill_archive_blob,
@@ -54,6 +52,7 @@ from src.server.services.features import (
     get_disabled_builtin_skills,
     get_skill_command_overrides,
 )
+from src.server.services.user_skills.audience import computer_withheld_skills, skill_audience
 from src.server.services.user_skills.commands import effective_trigger
 from src.server.services.user_skills.validate import safe_extract_archive
 
@@ -417,23 +416,6 @@ async def load_user_skill_bundle(
     )
 
 
-async def computer_withheld_skills(owner_id: str | None) -> frozenset[str]:
-    """Skills a computer is not given: on a shared workspace's, those whose
-    work is the sender's own data (``skills_needing_own_data``), which no
-    turn there may use; on anyone's, those shipped beside a built-in server
-    its owner goes without (``mcp_audience.withheld_skills``). The one place
-    the rule is decided: a turn reads it off its config (``withheld_skills``),
-    the computer's sync from its owner here."""
-    if not owner_id:
-        return frozenset()
-    from src.server.services.mcp_audience import withheld_skills
-
-    taught = await withheld_skills(owner_id)
-    if not is_holder(owner_id):
-        return taught
-    return skills_needing_own_data() | taught
-
-
 def skills_delivery_signature(
     user_skill_dir: str | None, disabled_skills: frozenset[str] | set[str]
 ) -> str:
@@ -464,7 +446,9 @@ async def sandbox_skill_sync_params(
     # Account-level disables only. A workspace's own disables are applied to
     # its link view by the reconciler; pruning them from the shared directory
     # would take the skill from every sibling workspace on the computer.
-    disabled = bundle.account_disabled_builtins | await computer_withheld_skills(user_id)
+    disabled = bundle.account_disabled_builtins | computer_withheld_skills(
+        await skill_audience(user_id)
+    )
     if disabled:
         params["disabled_skills"] = disabled
     if bundle.dir:

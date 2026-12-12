@@ -253,6 +253,28 @@ async def shared_org_flags(
     return None if unknown else {}
 
 
+async def owner_flags(
+    owner_id: str, *, shared: SharedRow | None = None, sender: str | None = None
+) -> dict[str, bool] | None:
+    """Every feature of the computer owner ``owner_id``, resolved as the
+    server resolves the account's; for a shared workspace's holder, as its
+    organization grants them (``shared_org_flags``, through ``sender`` first,
+    and from ``shared``, the holder's row, when the caller holds it). None
+    while that cannot be told because no account could be read, where
+    ``effective_flags_for_user`` would read every feature off."""
+    if is_holder(owner_id):
+        if shared is None:
+            shared = await shared_rows.shared_of_holder(owner_id)
+            if shared is None:
+                return {}
+        return await shared_org_flags(shared, sender=sender)
+    overrides, (account, access_tier) = await asyncio.gather(
+        _get_overrides(owner_id), _platform_context(owner_id)
+    )
+    if account is None:
+        return None
+    return _resolve(overrides, account, access_tier)
+
 
 @dataclass(frozen=True)
 class Member:

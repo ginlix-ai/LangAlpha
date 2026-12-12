@@ -357,15 +357,17 @@ def build_effective_skill_registry(
     """Assemble the per-build registry every agent surface consumes.
 
     Feature gating, minus the user's builtin disables (as
-    ``resolve_disabled_skills`` reads them), plus the user's uploaded
-    skills, minus what the turn's computer does not carry (``withheld``,
-    the config's ``withheld_skills``, which no ``requires`` keeps). The one
-    assembly path shared by the agent build, the subagent compiler and the
-    server's per-turn checks, so a gate applied in one can't be missed in
-    another.
+    ``resolve_disabled_skills`` reads them) and the built-ins the turn's
+    computer does not carry (``withheld``, the config's ``withheld_skills``,
+    which no ``requires`` keeps), plus the user's uploaded skills. Both are
+    taken from the built-ins before the user's skills merge, so a user's own
+    skill of the same name stays, as it shadows the built-in where nothing is
+    withheld. The one assembly path shared by the agent build, the subagent
+    compiler and the server's per-turn checks, so a gate applied in one can't
+    be missed in another.
     """
     registry = get_skill_registry(feature_resolver=feature_resolver)
-    for name in resolve_disabled_skills(disabled_skills):
+    for name in resolve_disabled_skills(disabled_skills) | set(withheld):
         registry.pop(name, None)
     registry.update(
         build_user_skill_definitions(
@@ -374,8 +376,6 @@ def build_effective_skill_registry(
             workspace_source_dir=workspace_skill_dir,
         )
     )
-    for name in withheld:
-        registry.pop(name, None)
     return registry
 
 

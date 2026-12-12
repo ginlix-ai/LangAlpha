@@ -306,6 +306,39 @@ def _compute_user_mcp_config_hash(sandbox: "Sandbox") -> str:
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
+def _kept_skill_dirs(
+    roots: list[str], disabled: frozenset[str], managed_root: str | None
+) -> list[tuple[Path, bool]]:
+    """The skill folders the sandbox keeps, in walk order, each with whether
+    it came from ``managed_root``.
+
+    A name appears once per root that holds it: a later root overriding an
+    earlier one is the caller's to collapse. ``disabled`` (already resolved)
+    takes a built-in, never a user's own skill in ``managed_root``. One
+    filter for the manifest, the prune set and the upload, so they cannot
+    disagree about what the sandbox keeps.
+    """
+    from harness.agent.middleware.skills import skills_outside_sandbox
+
+    outside_sandbox = skills_outside_sandbox()
+    kept: list[tuple[Path, bool]] = []
+    for root_str in roots:
+        root = Path(root_str).expanduser()
+        if not root.exists():
+            continue
+        managed = managed_root is not None and root_str == managed_root
+        for skill_dir in root.iterdir():
+            if not skill_dir.is_dir() or not (skill_dir / "SKILL.md").exists():
+                continue
+            name = skill_dir.name
+            if name in ("", ".", ".."):
+                continue
+            if (name in disabled and not managed) or name in outside_sandbox:
+                continue
+            kept.append((skill_dir, managed))
+    return kept
+
+
 async def _compute_skills_module(
     sandbox: "Sandbox",
     skill_roots: list[str],
@@ -321,91 +354,75 @@ async def _compute_skills_module(
     ``managed_root`` marks which root holds the server-managed user tier —
     its skills get ``owner:"user"`` / ``sourceType:MANAGED_SOURCE_TYPE``
     lock entries so the sync may replace/prune them while the agent's own
-    installs stay protected. ``disabled`` names are excluded entirely, so
-    a disabled builtin leaves the local set (and hence the sandbox).
+    installs stay protected. ``disabled`` names a built-in that leaves the
+    local set (and hence the sandbox); a user's own skill of that name in
+    ``managed_root`` stays, as the effective registry keeps it.
     """
     disabled = _resolve_disabled_skills(disabled)
 
     skills_base = SandboxLayout(sandbox._work_dir).skills
 
     def build() -> dict[str, Any]:
-        from harness.agent.middleware.skills import skills_outside_sandbox
         from harness.agent.middleware.skills.discovery import (
             parse_skill_metadata,
         )
-
-        outside_sandbox = skills_outside_sandbox()
 
         files: dict[str, str] = {}  # rel_path → sha256
         skills_metadata: dict[str, dict[str, Any]] = {}
         seen_skill_names: set[str] = set()
 
-        for root_str in skill_roots:
-            root = Path(root_str).expanduser()
-            if not root.exists():
+        for skill_dir, is_managed_root in _kept_skill_dirs(
+            skill_roots, disabled, managed_root
+        ):
+            skill_name = skill_dir.name
+
+            # Later sources override earlier ones
+            if skill_name in seen_skill_names:
+                prefix = f"{skill_name}/"
+                files = {k: v for k, v in files.items() if not k.startswith(prefix)}
+            seen_skill_names.add(skill_name)
+
+            for fp in skill_dir.rglob("*"):
+                if not fp.is_file():
+                    continue
+                if "__pycache__" in fp.parts or fp.name == "LICENSE.txt":
+                    continue
+                rel = f"{skill_name}/{fp.relative_to(skill_dir)}"
+                files[rel] = _sha256_file(fp)
+
+            # Parse SKILL.md frontmatter
+            try:
+                content = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
                 continue
-            is_managed_root = managed_root is not None and root_str == managed_root
+            sandbox_path = f"{skills_base}/{skill_name}/SKILL.md"
+            meta = parse_skill_metadata(content, sandbox_path, skill_name)
+            skills_metadata[skill_name] = dict(meta)
 
-            for skill_dir in root.iterdir():
-                if not skill_dir.is_dir():
-                    continue
-                if not (skill_dir / "SKILL.md").exists():
-                    continue
+            # Build lock entry: platform, or server-managed user tier
+            from harness.agent.middleware.skills.lock import (
+                MANAGED_SOURCE_TYPE,
+                build_lock_entry,
+            )
 
-                skill_name = skill_dir.name
-                if skill_name in disabled:
-                    continue
-                # Skip registry skills the sandbox does not get
-                if skill_name in outside_sandbox:
-                    continue
-
-                # Later sources override earlier ones
-                if skill_name in seen_skill_names:
-                    prefix = f"{skill_name}/"
-                    files = {k: v for k, v in files.items() if not k.startswith(prefix)}
-                seen_skill_names.add(skill_name)
-
-                for fp in skill_dir.rglob("*"):
-                    if not fp.is_file():
-                        continue
-                    if "__pycache__" in fp.parts or fp.name == "LICENSE.txt":
-                        continue
-                    rel = f"{skill_name}/{fp.relative_to(skill_dir)}"
-                    files[rel] = _sha256_file(fp)
-
-                # Parse SKILL.md frontmatter
-                try:
-                    content = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
-                except (OSError, UnicodeDecodeError):
-                    continue
-                sandbox_path = f"{skills_base}/{skill_name}/SKILL.md"
-                meta = parse_skill_metadata(content, sandbox_path, skill_name)
-                skills_metadata[skill_name] = dict(meta)
-
-                # Build lock entry: platform, or server-managed user tier
-                from harness.agent.middleware.skills.lock import (
-                    MANAGED_SOURCE_TYPE,
-                    build_lock_entry,
+            content_hash = f"sha256:{_sha256_file(skill_dir / 'SKILL.md')}"
+            if is_managed_root:
+                lock_entry = build_lock_entry(
+                    meta,
+                    owner="user",
+                    source=f"user:{skill_name}",
+                    source_type=MANAGED_SOURCE_TYPE,
+                    content_hash=content_hash,
                 )
-
-                content_hash = f"sha256:{_sha256_file(skill_dir / 'SKILL.md')}"
-                if is_managed_root:
-                    lock_entry = build_lock_entry(
-                        meta,
-                        owner="user",
-                        source=f"user:{skill_name}",
-                        source_type=MANAGED_SOURCE_TYPE,
-                        content_hash=content_hash,
-                    )
-                else:
-                    lock_entry = build_lock_entry(
-                        meta,
-                        owner="platform",
-                        source="platform",
-                        source_type="platform",
-                        content_hash=content_hash,
-                    )
-                skills_metadata[skill_name]["lock_entry"] = dict(lock_entry)
+            else:
+                lock_entry = build_lock_entry(
+                    meta,
+                    owner="platform",
+                    source="platform",
+                    source_type="platform",
+                    content_hash=content_hash,
+                )
+            skills_metadata[skill_name]["lock_entry"] = dict(lock_entry)
 
         version = _hash_dict(files)
 
@@ -990,6 +1007,7 @@ async def sync_sandbox_assets(
             local_skill_names = await _collect_local_skill_names(
                 list(skill_dirs or []),
                 disabled=disabled_skills,
+                managed_root=managed_root,
             )
 
             # Download existing lock file once (shared by prune + upload)
@@ -1005,6 +1023,7 @@ async def sync_sandbox_assets(
                     manifest=skills_mod,  # type: ignore[arg-type]
                     existing_lock=existing_lock,
                     disabled=disabled_skills,
+                    managed_root=managed_root,
                 )
                 skill_collisions.update(collisions)
                 # Build complete skills cache from merged lock data
@@ -1208,31 +1227,18 @@ async def _collect_local_skill_names(
     local_skill_roots: list[str],
     *,
     disabled: frozenset[str] = frozenset(),
+    managed_root: str | None = None,
 ) -> set[str]:
+    """The skill names the sandbox keeps, as ``_compute_skills_module``
+    reads them: ``disabled`` takes a built-in, never a user's own skill in
+    ``managed_root``."""
     disabled = _resolve_disabled_skills(disabled)
 
     def build() -> set[str]:
-        from harness.agent.middleware.skills import skills_outside_sandbox
-
-        outside_sandbox = skills_outside_sandbox()
-
-        names: set[str] = set()
-        for root_str in local_skill_roots:
-            root = Path(root_str).expanduser()
-            if not root.exists():
-                continue
-            for skill_dir in root.iterdir():
-                if not skill_dir.is_dir():
-                    continue
-                if not (skill_dir / "SKILL.md").exists():
-                    continue
-                skill_name = skill_dir.name
-                # Skip disabled skills and registry skills the sandbox does
-                # not get, so they get pruned from it
-                if skill_name in disabled or skill_name in outside_sandbox:
-                    continue
-                names.add(skill_name)
-        return names
+        return {
+            skill_dir.name
+            for skill_dir, _ in _kept_skill_dirs(local_skill_roots, disabled, managed_root)
+        }
 
     return await asyncio.to_thread(build)
 
@@ -1417,6 +1423,7 @@ async def _upload_skills(
     manifest: dict[str, Any] | None = None,
     existing_lock: dict[str, Any] | None = None,
     disabled: frozenset[str] = frozenset(),
+    managed_root: str | None = None,
 ) -> tuple[dict[str, Any] | None, set[str]]:
     """Upload skill files from local filesystem to sandbox.
 
@@ -1431,6 +1438,8 @@ async def _upload_skills(
             lands in the sandbox's skills folder.
         manifest: Pre-computed skills manifest. If None, computed from local_skills_dirs.
         existing_lock: Previously downloaded lock entries, or None for fresh sandbox.
+        disabled: Built-ins left out; a user's own skill of that name in
+            ``managed_root`` is uploaded.
 
     Returns:
         ``(merged_lock_or_None, collisions)`` — the merged lock file dict if
@@ -1438,22 +1447,18 @@ async def _upload_skills(
         agent-installed or two-way-synced content occupies them (the caller
         folds these into the module version so the skipped upload retries).
     """
-    from harness.agent.middleware.skills import skills_outside_sandbox
-
     disabled = _resolve_disabled_skills(disabled)
 
     assert sandbox.runtime is not None
 
     if manifest is None:
         manifest = await sandbox._compute_skills_module(
-            list(local_skills_dirs), disabled=disabled
+            list(local_skills_dirs), managed_root=managed_root, disabled=disabled
         )
 
     if not manifest.get("files"):
         logger.debug("No skills found; skipping upload")
         return None, set()
-
-    outside_sandbox = skills_outside_sandbox()
 
     # ── Pass 1: Planning (local I/O only) ──
     # For each skill, collect files from the *last* source that provides it.
@@ -1465,16 +1470,6 @@ async def _upload_skills(
 
     final_skills: dict[str, _SkillPlan] = {}
 
-    def _list_skill_dirs(local_root: Path) -> list[Path]:
-        dirs: list[Path] = []
-        for entry in local_root.iterdir():
-            if not entry.is_dir():
-                continue
-            if not (entry / "SKILL.md").exists():
-                continue
-            dirs.append(entry)
-        return dirs
-
     def _list_skill_files(skill_dir: Path) -> list[Path]:
         return [
             p
@@ -1483,28 +1478,17 @@ async def _upload_skills(
         ]
 
     def _plan_all() -> None:
-        for local_dir in local_skills_dirs:
-            local_path = Path(local_dir).expanduser()
-            if not local_path.exists():
-                continue
+        for skill_dir, _ in _kept_skill_dirs(local_skills_dirs, disabled, managed_root):
+            plan = _SkillPlan()
 
-            for skill_dir in _list_skill_dirs(local_path):
-                skill_name = skill_dir.name
-                if skill_name in ("", ".", ".."):
-                    continue
-                if skill_name in disabled or skill_name in outside_sandbox:
-                    continue
+            for fp in _list_skill_files(skill_dir):
+                rel = fp.relative_to(skill_dir)
+                plan.files.append((fp, rel.as_posix()))
+                if len(rel.parts) > 1:
+                    plan.subdirs.add(rel.parent.as_posix())
 
-                plan = _SkillPlan()
-
-                for fp in _list_skill_files(skill_dir):
-                    rel = fp.relative_to(skill_dir)
-                    plan.files.append((fp, rel.as_posix()))
-                    if len(rel.parts) > 1:
-                        plan.subdirs.add(rel.parent.as_posix())
-
-                # Later source overwrites earlier for same skill_name
-                final_skills[skill_name] = plan
+            # Later source overwrites earlier for same skill_name
+            final_skills[skill_dir.name] = plan
 
     await asyncio.to_thread(_plan_all)
     # Every source lands in the one shared folder; planning above already
