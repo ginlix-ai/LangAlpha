@@ -86,6 +86,34 @@ impl Power {
     pub fn awake(&self) -> bool {
         matches!(self, Self::Awake { .. })
     }
+
+    /// Why this closes a login made in wake `woke`, if it does.
+    pub fn closes(self, woke: u64) -> Option<Why> {
+        match self {
+            Self::Awake { woke: now, .. } => (now != woke).then_some(Why::Woke),
+            Self::Sleeping => Some(Why::Sleeping),
+            Self::Stopping(cause) => Some(Why::Stopping(cause)),
+        }
+    }
+}
+
+/// Why a login was closed on purpose.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Why {
+    Sleeping,
+    Stopping(StopCause),
+    /// The machine woke since the login was made, so it may be stale.
+    Woke,
+}
+
+impl Why {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Sleeping => "sleeping",
+            Self::Stopping(_) => "stopping",
+            Self::Woke => "woke",
+        }
+    }
 }
 
 /// The machine's power, which every tunnel watches and the service and the

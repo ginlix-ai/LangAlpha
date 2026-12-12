@@ -27,6 +27,7 @@ mod process;
 mod report;
 mod server;
 mod service;
+mod socket;
 mod status;
 #[cfg(test)]
 mod tests;

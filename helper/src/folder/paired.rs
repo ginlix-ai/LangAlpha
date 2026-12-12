@@ -39,6 +39,15 @@ pub struct Paired {
     pub removed: Option<SystemTime>,
 }
 
+/// Where the gateway is and the key it shows: what a login dials and doctor
+/// checks.
+#[derive(Clone)]
+pub struct Target {
+    pub host: String,
+    pub port: u16,
+    pub pin: PublicKey,
+}
+
 impl Paired {
     /// From the deployment's answer to `/tunnel`, whose words the record keeps,
     /// and the key line it logs in with.
@@ -126,6 +135,14 @@ impl Paired {
             self.gateway_pin,
             self.authorized_key,
         )
+    }
+
+    pub fn target(&self) -> Result<Target> {
+        Ok(Target {
+            host: self.gateway_host.clone(),
+            port: self.gateway_port,
+            pin: self.gateway_key()?,
+        })
     }
 
     pub fn gateway_key(&self) -> Result<PublicKey> {

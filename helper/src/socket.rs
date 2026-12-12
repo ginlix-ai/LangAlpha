@@ -1,4 +1,4 @@
-//! The socket under the tunnel: bounds on how long the gateway may take
+//! The socket under the tunnel, and under doctor's check of the gateway: bounds on how long the gateway may take
 //! nothing sent before the connection counts as dead.
 
 use std::future::Future;
@@ -52,7 +52,7 @@ pub fn give_up_unacked(socket: &TcpStream, after: Duration) -> io::Result<()> {
 /// failing the write is what ends the session. It times the waiting write,
 /// not the quiet since anything arrived: reads go unpolled during any long
 /// flush, so on a slow but live link they would look stalled too.
-pub(crate) struct WriteWatch<S> {
+pub struct WriteWatch<S> {
     inner: S,
     limit: Duration,
     // Started at the first write the socket did not take, cleared by any
@@ -61,7 +61,7 @@ pub(crate) struct WriteWatch<S> {
 }
 
 impl<S> WriteWatch<S> {
-    pub(crate) fn new(inner: S, limit: Duration) -> Self {
+    pub fn new(inner: S, limit: Duration) -> Self {
         Self {
             inner,
             limit,

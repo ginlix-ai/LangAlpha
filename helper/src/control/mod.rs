@@ -7,6 +7,7 @@
 //! example in `contract/control-from-helper` and
 //! `contract/control-from-gateway`.
 
+mod context;
 mod converse;
 mod lines;
 mod settings;
@@ -14,11 +15,12 @@ mod wire;
 
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context as _, Result, bail};
 use russh::client::{self, Handle};
 use russh::{Channel, ChannelMsg};
 
-pub use converse::converse;
+pub use context::Context;
+pub use converse::{Parted, Standing, converse};
 pub use settings::Settings;
 pub use wire::SettingsPatch;
 

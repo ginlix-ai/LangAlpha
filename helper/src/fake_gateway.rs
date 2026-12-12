@@ -15,8 +15,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use crate::control::SUBSYSTEM;
-use crate::doctor::Target;
-use crate::folder::Paired;
+use crate::folder::{Paired, Target};
 
 pub const TUNNEL: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 

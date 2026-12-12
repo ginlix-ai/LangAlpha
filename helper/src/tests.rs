@@ -550,7 +550,7 @@ async fn a_write_the_gateway_never_takes_ends_the_session() -> Result<()> {
         keepalive_max: 3,
         ..Default::default()
     });
-    let stream = crate::tunnel::WriteWatch::new(ours, Duration::from_secs(1));
+    let stream = crate::socket::WriteWatch::new(ours, Duration::from_secs(1));
     let mut handle = client::connect_stream(config, stream, Trusting).await?;
     let key = PrivateKeyWithHashAlg::new(rig.key.clone(), None);
     let user = &rig.machine.account.name;

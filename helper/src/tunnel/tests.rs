@@ -4,6 +4,7 @@ use super::*;
 use crate::fake_gateway::{FakeGateway, Listening, Seen};
 use crate::folder::Connection;
 use crate::marker::RunFacts;
+use crate::power::StopCause;
 
 fn key() -> PrivateKey {
     PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap()
@@ -354,7 +355,7 @@ async fn a_login_made_before_a_wake_is_dropped_once_up() -> Result<()> {
         slept: None,
     });
     let ended = gateway.hold_once(&machine, &link, 0).await?;
-    assert!(matches!(ended, Ended::Closed(Why::Woke)));
+    assert!(matches!(ended, Ended::Parted(Parted::Closed(Why::Woke))));
     assert!(matches!(fake.next().await, Seen::Login));
     // Closed before or as the control channel opens, never spoken on.
     let said = async {

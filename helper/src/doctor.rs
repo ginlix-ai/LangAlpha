@@ -17,9 +17,10 @@ use russh::keys::PublicKey;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 
-use crate::folder::{Connection, Paired, State};
+use crate::folder::{Connection, Paired, State, Target};
 use crate::http::{self, Redirects};
-use crate::tunnel::{Pinned, WriteWatch};
+use crate::keys::Pinned;
+use crate::socket::WriteWatch;
 use crate::{clock, server};
 
 // Each network check's limit.
@@ -62,24 +63,6 @@ impl Check {
 
     pub fn passed(&self) -> bool {
         self.ok
-    }
-}
-
-/// Where the gateway is and the key it shows, from the folder's pairing.
-#[derive(Clone)]
-pub struct Target {
-    pub host: String,
-    pub port: u16,
-    pub pin: PublicKey,
-}
-
-impl Target {
-    pub fn of(paired: &Paired) -> Result<Self> {
-        Ok(Self {
-            host: paired.gateway_host.clone(),
-            port: paired.gateway_port,
-            pin: paired.gateway_key()?,
-        })
     }
 }
 
@@ -373,7 +356,7 @@ pub fn http_failure(e: &ureq::Error) -> String {
 /// whether all passed.
 pub async fn print(dir: &Path) -> Result<bool> {
     let paired = Paired::load(dir)?;
-    let target = paired.as_ref().map(Target::of).transpose()?;
+    let target = paired.as_ref().map(Paired::target).transpose()?;
     match &paired {
         None => println!("This folder is not paired; only this machine's checks run.\n"),
         Some(paired) if paired.api.is_none() => println!(

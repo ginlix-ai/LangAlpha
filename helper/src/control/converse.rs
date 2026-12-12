@@ -1,6 +1,6 @@
 //! One conversation over the control channel, for as long as its login holds.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context as _, Result, bail};
 use russh::client;
 use russh::{Channel, ChannelStream};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
@@ -9,13 +9,13 @@ use tokio::task::JoinSet;
 use tokio::time::Duration;
 use tracing::{info, warn};
 
-use super::LINE_MAX;
 use super::lines::{self, Lines};
 use super::wire::{FromGateway, FromHelper};
+use super::{Context, LINE_MAX};
 use crate::doctor::{self, Serving};
+use crate::folder::Target;
 use crate::log;
-use crate::power::SLEEP_CAUSE;
-use crate::tunnel::{Ended, Gateway, Link, Why};
+use crate::power::{PowerHub, SLEEP_CAUSE, Why};
 
 // How long a farewell may take, said and heard: well inside the 3 seconds a
 // Mac's sleep waits for the tunnel to close.
@@ -33,6 +33,30 @@ const ASKS_MAX: usize = 16;
 const TRANSPORT: &str = "2022";
 
 type Stream = ChannelStream<client::Msg>;
+
+/// How a conversation ended, the login it rides to be closed after.
+pub enum Parted {
+    Closed(Why),
+    /// The deployment removed this machine.
+    Removed,
+}
+
+impl Parted {
+    /// The reason the login's close gives.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Self::Closed(why) => why.word(),
+            Self::Removed => "removed",
+        }
+    }
+}
+
+/// How the tunnel stands, as `state` says it.
+pub trait Standing {
+    /// Logins tried since the tunnel was last up, the one up now included.
+    fn attempts(&self) -> u32;
+    fn last_error(&self) -> Option<&str>;
+}
 
 /// The two directions of an open channel.
 struct Talk {
@@ -103,29 +127,31 @@ impl Talk {
 /// until the gateway removes the machine, or the machine sleeps, stops or
 /// wakes again after wake `woke`, the one the login was made in. A channel
 /// the gateway closes leaves the tunnel up, watched as with none.
-pub async fn converse(
+pub async fn converse<L: Standing>(
     channel: Option<Channel<client::Msg>>,
-    gateway: &Gateway,
+    context: &Context,
+    power: &PowerHub,
+    target: &Target,
     woke: u64,
-    mut link: watch::Receiver<Link>,
-) -> Ended {
-    let mut power = gateway.power().power.subscribe();
+    mut link: watch::Receiver<L>,
+) -> Parted {
+    let mut power = power.power.subscribe();
     let at_start = *power.borrow_and_update();
     let mut talk = channel.map(Talk::new);
-    if let Some(why) = Why::of(at_start, woke) {
+    if let Some(why) = at_start.closes(woke) {
         if let Some(talk) = talk.as_mut() {
             talk.farewell(why).await;
         }
-        return Ended::Closed(why);
+        return Parted::Closed(why);
     }
-    let state = |link: &Link| FromHelper::State {
-        attempts: link.attempts,
-        last_error: link.last_error.clone(),
+    let state = |link: &L| FromHelper::State {
+        attempts: link.attempts(),
+        last_error: link.last_error().map(String::from),
         transport: TRANSPORT.into(),
     };
     let mut said = None;
     if let Some(open) = talk.as_mut() {
-        let hello = FromHelper::hello(gateway.facts(), gateway.slept_to_say(at_start));
+        let hello = context.hello(at_start);
         let greeted = async {
             open.send(&hello).await?;
             let now = state(&link.borrow_and_update());
@@ -159,13 +185,13 @@ pub async fn converse(
                 match serde_json::from_str(&line) {
                     Ok(FromGateway::Removed) => {
                         warn!("The deployment removed this machine");
-                        return Ended::Removed;
+                        return Parted::Removed;
                     }
                     Ok(FromGateway::Collect { id, logs }) => {
                         info!(logs, "The gateway asked for diagnostics");
                         if collecting.is_empty() {
-                            let target = gateway.target().clone();
-                            let api = gateway.settings().borrow().api.clone();
+                            let target = target.clone();
+                            let api = context.api();
                             collecting.spawn(async move {
                                 doctor::run(Some(&target), api.as_deref(), Serving::Here).await
                             });
@@ -176,7 +202,7 @@ pub async fn converse(
                         }
                         asks.push((id, logs));
                     }
-                    Ok(FromGateway::Settings(patch)) => gateway.hear(patch),
+                    Ok(FromGateway::Settings(patch)) => context.hear(patch),
                     Ok(FromGateway::Ack { .. } | FromGateway::Other) => {}
                     Err(_) => warn!("The gateway sent an unreadable control line"),
                 }
@@ -218,11 +244,11 @@ pub async fn converse(
                     std::future::pending::<()>().await;
                 }
                 let now = *power.borrow_and_update();
-                if let Some(why) = Why::of(now, woke) {
+                if let Some(why) = now.closes(woke) {
                     if let Some(open) = talk.as_mut() {
                         open.farewell(why).await;
                     }
-                    return Ended::Closed(why);
+                    return Parted::Closed(why);
                 }
             }
         }
