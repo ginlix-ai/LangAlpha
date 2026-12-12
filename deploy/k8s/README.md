@@ -581,7 +581,9 @@ The gateway runs the backend image, so every release that changes that image
 restarts it: tunnels drop, and machines reconnect by themselves within
 seconds. Nothing in the code promises that a gateway older than the backend
 works with it, so the kit does not pin it apart. A change to the backend's
-settings does not restart it. A pod cannot set its own open-file limit; the
+settings does not restart it, unless it is to `SERVER_BASE_URL` or
+`SERVER_SANDBOX_URL`: the gateway tells each machine's helper where to send a
+failing tunnel's report, and the component copies those two into its pod. A pod cannot set its own open-file limit; the
 gateway's ceiling is the container runtime's, and it logs a warning at start
 when that is below what it is sized for.
 

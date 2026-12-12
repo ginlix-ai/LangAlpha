@@ -30,8 +30,31 @@ configMapGenerator:
 # because an overlay's merge cannot override a value a component sets. Unset,
 # machines would be told the in-cluster address above.
 #
-# The gateway itself reads none of langalpha-settings, only its own
-# environment and, from the Secret, the DB_* keys and BYOK_ENCRYPTION_KEY
-# (ssh-gateway.yaml), so a change to the backend's settings never restarts it
-# and drops the tunnels, and the internet-facing pod holds none of the other
-# secrets.
+# The gateway itself reads only its own environment: from the Secret, the
+# DB_* keys and BYOK_ENCRYPTION_KEY (ssh-gateway.yaml), so the
+# internet-facing pod holds none of the other secrets, and from
+# langalpha-settings the two addresses below, copied into its pod spec as
+# values rather than referenced, so a change to the backend's other settings
+# never restarts it and drops the tunnels.
+replacements:
+  - source:
+      kind: ConfigMap
+      name: langalpha-settings
+      fieldPath: data.SERVER_BASE_URL
+    targets:
+      - select:
+          kind: Deployment
+          name: ssh-gateway
+        fieldPaths:
+          - spec.template.spec.containers.[name=ssh-gateway].env.[name=SERVER_BASE_URL].value
+  # Set in the base, blank (unset) unless an overlay merges one.
+  - source:
+      kind: ConfigMap
+      name: langalpha-settings
+      fieldPath: data.SERVER_SANDBOX_URL
+    targets:
+      - select:
+          kind: Deployment
+          name: ssh-gateway
+        fieldPaths:
+          - spec.template.spec.containers.[name=ssh-gateway].env.[name=SERVER_SANDBOX_URL].value
