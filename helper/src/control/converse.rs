@@ -15,11 +15,12 @@ use super::lines::Lines;
 use super::wire::{FromGateway, FromHelper};
 use super::{Context, LINE_MAX};
 use crate::folder::Target;
-use crate::power::{Power, PowerHub, Why};
+use crate::power::{Power, PowerHub, SLEEP_WAIT, Why};
 
-// How long a farewell may take, said and heard: well inside the 3 seconds a
-// Mac's sleep waits for the tunnel to close.
+// How long a farewell may take, said and heard: inside the time a Mac's sleep
+// waits for the tunnel, with room for the close sent after it.
 const ACK_WAIT: Duration = Duration::from_secs(2);
+const _: () = assert!(ACK_WAIT.as_millis() < SLEEP_WAIT.as_millis());
 // How long a line may take to go out. A channel that takes none counts as
 // lost, or a write the gateway stopped reading would hold up the sleeps,
 // wakes and stops this conversation watches for.

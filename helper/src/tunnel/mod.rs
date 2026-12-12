@@ -217,8 +217,9 @@ impl Gateway {
         .context("the gateway refused the forward")?;
         info!("Tunnel up");
         update(link, Link::up);
-        // Until this login has closed, which a sleep and a stop wait for.
-        let _up = self.power.up();
+        // Held until this login's close is sent, which a sleep and a stop
+        // wait for.
+        let latch = self.power.up();
         let up = Instant::now();
         let conversation = control::converse(
             control::open(&handle),
@@ -247,6 +248,10 @@ impl Gateway {
         let _ = handle
             .disconnect(russh::Disconnect::ByApplication, why, "")
             .await;
+        // Let go before the wait for the gateway to end the session: the
+        // close is on its way, and a Mac's sleep waits only so long, which
+        // the farewell has used most of.
+        drop(latch);
         let _ = tokio::time::timeout(CLOSE_WAIT, &mut handle).await;
         info!(
             why,

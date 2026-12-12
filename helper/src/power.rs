@@ -27,6 +27,10 @@ use tracing::info;
 
 /// What `sleeping` says.
 pub const SLEEP_CAUSE: &str = "system sleep";
+/// How long a Mac's sleep waits for the tunnel to say `sleeping` and close.
+/// The kernel waits up to 30 seconds on the reply; the network stays up until
+/// it has it, so the tunnel says so while it still can.
+pub const SLEEP_WAIT: Duration = Duration::from_secs(3);
 // A jump of the wall clock past the monotonic one this large is a sleep; a
 // smaller one may be the clock being set.
 #[cfg(any(not(target_os = "macos"), test))]
@@ -278,11 +282,10 @@ mod mac {
     use std::ffi::{c_char, c_void};
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Mutex, OnceLock};
-    use std::time::Duration;
 
     use anyhow::{Result, bail};
 
-    use super::{Gate, Notice};
+    use super::{Gate, Notice, SLEEP_WAIT};
 
     type MachPort = u32;
     type IoObject = MachPort;
@@ -333,10 +336,6 @@ mod mac {
     // IOPMLib.h.
     const ASSERTION_LEVEL_ON: u32 = 255;
     const UTF8: u32 = 0x0800_0100;
-    // How long a sleep waits for the tunnel to say `sleeping` and close. The
-    // kernel waits up to 30 seconds on the reply; the network stays up until
-    // it has it, so the tunnel says so while it still can.
-    const SLEEP_WAIT: Duration = Duration::from_secs(3);
 
     static ROOT_PORT: AtomicU32 = AtomicU32::new(0);
     static GATE: OnceLock<Arc<Gate>> = OnceLock::new();

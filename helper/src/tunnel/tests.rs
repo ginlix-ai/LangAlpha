@@ -4,7 +4,7 @@ use super::*;
 use crate::fake_gateway::{FakeGateway, Listening, Seen};
 use crate::folder::Connection;
 use crate::marker::RunFacts;
-use crate::power::{StopCause, Why};
+use crate::power::{SLEEP_WAIT, StopCause, Why};
 
 fn key() -> PrivateKey {
     PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap()
@@ -307,6 +307,28 @@ async fn a_gateway_that_refuses_control_leaves_the_tunnel_up() -> Result<()> {
         fake.seen.try_recv().is_err(),
         "it said or made something more"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sleep_the_gateway_never_acknowledges_is_let_go_inside_a_macs_wait() -> Result<()> {
+    let key = key();
+    let mut fake = FakeGateway::new(key.public_key().clone()).listen().await?;
+    let (gateway, _link, _task) = holding(&fake, key)?;
+
+    let _to_helper = fake.login().await;
+    fake.line("hello").await;
+    fake.line("state").await;
+    gateway.power().power.send_replace(Power::Sleeping);
+    let sleeping = gateway.clone();
+    let waited = tokio::task::spawn_blocking(move || {
+        let started = Instant::now();
+        sleeping.power().until_down(Duration::from_secs(10));
+        started.elapsed()
+    });
+    assert_eq!(fake.line("sleeping").await["cause"], "system sleep");
+    let waited = waited.await?;
+    assert!(waited < SLEEP_WAIT, "the sleep waited {waited:?}");
     Ok(())
 }
 
