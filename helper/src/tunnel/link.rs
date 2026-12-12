@@ -6,8 +6,7 @@ use std::time::{Instant, SystemTime};
 
 use tokio::sync::watch;
 
-use crate::folder::Connection;
-use crate::report::ReportOutcome;
+use crate::folder::{Connection, LinkRecord, Wait};
 
 /// A moment on both clocks: the monotonic one to time it, which stops while
 /// the machine sleeps, and the wall one to show it.
@@ -32,34 +31,6 @@ impl Since {
             at: Instant::now().checked_sub(ago).unwrap_or_else(Instant::now),
             wall,
         }
-    }
-}
-
-/// Why the holder is not trying to connect, while it waits on purpose.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Wait {
-    Asleep,
-    Stopping,
-    /// The gateway refused the login, as it does once the tunnel was removed.
-    Refused,
-    /// The deployment said it removed this machine.
-    Removed,
-}
-
-impl Wait {
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Asleep => "asleep",
-            Self::Stopping => "stopping",
-            Self::Refused => "refused",
-            Self::Removed => "removed",
-        }
-    }
-
-    pub fn parse(word: &str) -> Option<Self> {
-        [Self::Asleep, Self::Stopping, Self::Refused, Self::Removed]
-            .into_iter()
-            .find(|wait| wait.word() == word)
     }
 }
 
@@ -96,18 +67,6 @@ impl Phase {
             login: since.at,
         }
     }
-
-    /// The phase a record shows, entered when it says.
-    pub fn shown(connection: Connection, waiting: Option<Wait>, since: Since) -> Self {
-        match (waiting, connection) {
-            (Some(why), _) => Self::Waiting { why, since },
-            (None, Connection::Connected) => Self::Up { since },
-            (None, _) => Self::Trying {
-                since,
-                login: since.at,
-            },
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -116,8 +75,6 @@ pub struct Link {
     /// Logins tried since the tunnel was last up, the one up now included.
     pub attempts: u32,
     pub last_error: Option<String>,
-    /// How the latest failure report went, if one was sent.
-    pub report: Option<ReportOutcome>,
 }
 
 impl Default for Link {
@@ -126,7 +83,6 @@ impl Default for Link {
             phase: Phase::trying(),
             attempts: 0,
             last_error: None,
-            report: None,
         }
     }
 }
@@ -214,6 +170,17 @@ impl Link {
         if matches!(self.phase, Phase::Up { .. }) {
             self.attempts = 0;
             self.last_error = None;
+        }
+    }
+}
+
+impl From<&Link> for LinkRecord {
+    fn from(link: &Link) -> Self {
+        Self {
+            attempts: link.attempts,
+            last_error: link.last_error.clone(),
+            waiting: link.waiting(),
+            report: None,
         }
     }
 }

@@ -10,8 +10,6 @@ use anyhow::Result;
 use super::{STATE, field, one_line, put};
 use crate::clock;
 use crate::marker::LastRun;
-use crate::report::ReportOutcome;
-use crate::tunnel::{Link, Phase, Since, Wait};
 
 /// How the tunnel stands, as `state=` names it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +47,71 @@ impl Connection {
     }
 }
 
+/// Why the holder is not trying to connect, while it waits on purpose.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wait {
+    Asleep,
+    Stopping,
+    /// The gateway refused the login, as it does once the tunnel was removed.
+    Refused,
+    /// The deployment said it removed this machine.
+    Removed,
+}
+
+impl Wait {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Asleep => "asleep",
+            Self::Stopping => "stopping",
+            Self::Refused => "refused",
+            Self::Removed => "removed",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Self> {
+        [Self::Asleep, Self::Stopping, Self::Refused, Self::Removed]
+            .into_iter()
+            .find(|wait| wait.word() == word)
+    }
+}
+
+/// How the latest failure report went.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReportOutcome {
+    Sent(SystemTime),
+    Failed(SystemTime, String),
+}
+
+impl ReportOutcome {
+    pub fn render(&self) -> String {
+        match self {
+            Self::Sent(at) => format!("sent {}", clock::iso(*at)),
+            Self::Failed(at, e) => format!("failed {}: {e}", clock::iso(*at)),
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        if let Some(at) = text.strip_prefix("sent ") {
+            return Some(Self::Sent(clock::parse_iso(at)?));
+        }
+        let (at, e) = text.strip_prefix("failed ")?.split_once(": ")?;
+        Some(Self::Failed(clock::parse_iso(at)?, e.into()))
+    }
+}
+
+/// How the tunnel held stands, as `state` records it: the tunnel's own
+/// account of itself, which lives with the tunnel, less its clocks. All
+/// empty with none held.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinkRecord {
+    /// Logins tried since the tunnel was last up, the one up now included.
+    pub attempts: u32,
+    pub last_error: Option<String>,
+    pub waiting: Option<Wait>,
+    /// How the latest failure report went, if one was sent.
+    pub report: Option<ReportOutcome>,
+}
+
 /// How the last pairing asked for went.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
@@ -70,8 +133,7 @@ pub struct State {
     pub pairing: Option<Outcome>,
     pub tunnel_id: String,
     pub fingerprint: String,
-    /// How the tunnel held stands; None with none held.
-    pub link: Option<Link>,
+    pub link: LinkRecord,
     /// How the run before this one ended.
     pub last_run: LastRun,
     /// Where the log goes; None when it goes to a terminal.
@@ -84,6 +146,17 @@ pub struct Written {
     pub state: State,
     pub pid: u32,
     pub version: String,
+}
+
+impl Written {
+    /// The pid of the helper that wrote this, if it still runs and serves.
+    pub fn running(&self) -> Option<u32> {
+        let pid = self.pid;
+        let stopped = self.state.connection == Connection::Stopped;
+        // Signal 0 asks only whether the process is there.
+        let alive = pid > 1 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+        (alive && !stopped).then_some(pid)
+    }
 }
 
 impl State {
@@ -110,10 +183,8 @@ impl State {
             Some(Outcome::Done) => ("done", ""),
             Some(Outcome::Failed(detail)) => ("failed", detail.as_str()),
         };
-        let link = self.link.as_ref();
-        let last_error = link.and_then(|link| link.last_error.as_deref());
-        let waiting = link.and_then(Link::waiting).map_or("", Wait::word);
-        let report = link.and_then(|link| link.report.as_ref());
+        let link = &self.link;
+        let waiting = link.waiting.map_or("", Wait::word);
         let log = self.log.as_ref().map(|log| log.display().to_string());
         // `supersedes` tells the app a pairing asked of a paired folder keeps
         // the old pairing until the new one lands and then tells the gateway
@@ -129,11 +200,17 @@ impl State {
             self.tunnel_id,
             self.fingerprint,
             clock::iso(self.since),
-            link.map_or(0, |link| link.attempts),
-            one_line(last_error.unwrap_or_default()),
+            link.attempts,
+            one_line(link.last_error.as_deref().unwrap_or_default()),
             self.last_run.word(),
             one_line(self.last_run.detail().unwrap_or_default()),
-            one_line(&report.map(ReportOutcome::render).unwrap_or_default()),
+            one_line(
+                &link
+                    .report
+                    .as_ref()
+                    .map(ReportOutcome::render)
+                    .unwrap_or_default()
+            ),
             one_line(&log.unwrap_or_default()),
         )
     }
@@ -160,26 +237,18 @@ impl State {
             None => None,
             Some(text) => Some(ReportOutcome::parse(text)?),
         };
-        let attempts = get("attempts").map_or(Some(0), |n| n.parse().ok())?;
-        let last_error = get("last_error").map(String::from);
-        let tunnel_id = get("tunnel_id").unwrap_or_default();
-        let held = !tunnel_id.is_empty()
-            || attempts > 0
-            || last_error.is_some()
-            || waiting.is_some()
-            || report.is_some();
-        let link = held.then(|| Link {
-            phase: Phase::shown(connection, waiting, Since::at_wall(since)),
-            attempts,
-            last_error,
+        let link = LinkRecord {
+            attempts: get("attempts").map_or(Some(0), |n| n.parse().ok())?,
+            last_error: get("last_error").map(String::from),
+            waiting,
             report,
-        });
+        };
         let state = Self {
             connection,
             since,
             pairing_id: get("pairing_id").unwrap_or_default().into(),
             pairing,
-            tunnel_id: tunnel_id.into(),
+            tunnel_id: get("tunnel_id").unwrap_or_default().into(),
             fingerprint: get("fingerprint").unwrap_or_default().into(),
             link,
             last_run: LastRun::parse(get("last_run")?, get("last_run_detail"))?,
@@ -215,14 +284,11 @@ mod tests {
             pairing: Some(Outcome::Done),
             tunnel_id: "7c9e6679-7425-40de-944b-e07fc1f90ae7".into(),
             fingerprint: FINGERPRINT.into(),
-            link: Some(Link {
-                phase: Phase::Up {
-                    since: Since::at_wall(since()),
-                },
+            link: LinkRecord {
                 attempts: 3,
                 last_error: Some("connect to tunnel.example.com:2022 timed out".into()),
-                report: None,
-            }),
+                ..LinkRecord::default()
+            },
             last_run: LastRun::Clean,
             log: Some("/Users/a/Library/Logs/LangAlpha/helper.log".into()),
         };
@@ -240,10 +306,10 @@ mod tests {
             )),
             tunnel_id: String::new(),
             fingerprint: FINGERPRINT.into(),
-            link: Some(Link {
+            link: LinkRecord {
                 report: ReportOutcome::parse("sent 2026-12-08T13:52:03Z"),
-                ..Link::default()
-            }),
+                ..LinkRecord::default()
+            },
             last_run: LastRun::Unclean(Some("panicked at src/tunnel.rs:212:\n no forward".into())),
             log: Some("/Users/a/Library/Logs/LangAlpha/helper.log".into()),
         };
@@ -258,14 +324,23 @@ mod tests {
             assert_eq!(written.state.render_as(4242, "0.2.0"), example);
         }
         let waiting = State::parse(&STATE_EXAMPLE.replace("waiting=", "waiting=asleep")).unwrap();
-        assert_eq!(
-            waiting.state.link.and_then(|link| link.waiting()),
-            Some(Wait::Asleep)
-        );
+        assert_eq!(waiting.state.link.waiting, Some(Wait::Asleep));
         assert_eq!(
             State::parse("state=gone\nsince=2026-12-08T13:50:02Z\n"),
             None
         );
+    }
+
+    #[test]
+    fn says_how_a_report_went_as_state_shows_it() {
+        for line in [
+            "sent 2026-12-08T13:52:03Z",
+            "failed 2026-12-08T13:52:03Z: timed_out: timeout",
+        ] {
+            let outcome = ReportOutcome::parse(line).unwrap();
+            assert_eq!(outcome.render(), line);
+        }
+        assert_eq!(ReportOutcome::parse("lost 2026-12-08T13:52:03Z"), None);
     }
 
     #[test]

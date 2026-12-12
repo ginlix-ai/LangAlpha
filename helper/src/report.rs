@@ -21,38 +21,15 @@ use tracing::{info, warn};
 
 use crate::clock;
 use crate::doctor::{self, Check, Serving};
+use crate::folder::ReportOutcome;
 use crate::http::{self, Redirects};
-use crate::tunnel::{Gateway, Link, update};
+use crate::tunnel::{Gateway, Link};
 
 const FIRST: Duration = Duration::from_secs(120);
 const EVERY: Duration = Duration::from_secs(600);
 // The last error as the report carries it, well inside the server's 16 KiB.
 const ERROR_LIMIT: usize = 500;
 const WITHIN: Duration = Duration::from_secs(15);
-
-/// How the latest report went, as `state` shows it.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ReportOutcome {
-    Sent(SystemTime),
-    Failed(SystemTime, String),
-}
-
-impl ReportOutcome {
-    pub fn render(&self) -> String {
-        match self {
-            Self::Sent(at) => format!("sent {}", clock::iso(*at)),
-            Self::Failed(at, e) => format!("failed {}: {e}", clock::iso(*at)),
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Self> {
-        if let Some(at) = text.strip_prefix("sent ") {
-            return Some(Self::Sent(clock::parse_iso(at)?));
-        }
-        let (at, e) = text.strip_prefix("failed ")?.split_once(": ")?;
-        Some(Self::Failed(clock::parse_iso(at)?, e.into()))
-    }
-}
 
 /// The report's body.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -117,13 +94,16 @@ fn sign(key: &PrivateKey, tunnel_id: &str, timestamp: u64, body: &[u8]) -> Resul
 }
 
 /// Reports the tunnel `gateway` holds, as `link` says it stands, for as long
-/// as it is held, to the API its settings name at the time, and notes how
-/// each report went in `link`. Only a tunnel down while its holder means to
+/// as it is held, to the API its settings name at the time, and says how
+/// each report went through `outcome`. Only a tunnel down while its holder means to
 /// bring it up is reported: not one asleep, stopping, refused or removed,
 /// which the deployment already knows of or which are no failure. Nothing is
 /// sent while no API is kept.
-pub async fn watch(gateway: Arc<Gateway>, link: watch::Sender<Link>) {
-    let mut seen = link.subscribe();
+pub async fn watch(
+    gateway: Arc<Gateway>,
+    mut seen: watch::Receiver<Link>,
+    outcome: watch::Sender<Option<ReportOutcome>>,
+) {
     let mut settings = gateway.settings();
     let mut sent: Option<Instant> = None;
     loop {
@@ -148,7 +128,7 @@ pub async fn watch(gateway: Arc<Gateway>, link: watch::Sender<Link>) {
         tokio::select! {
             api = report => {
                 sent = Some(Instant::now());
-                let outcome = match send(&gateway, &api, &now).await {
+                let went = match send(&gateway, &api, &now).await {
                     Ok(()) => {
                         info!("Reported the failing tunnel to the deployment");
                         ReportOutcome::Sent(SystemTime::now())
@@ -158,7 +138,7 @@ pub async fn watch(gateway: Arc<Gateway>, link: watch::Sender<Link>) {
                         ReportOutcome::Failed(SystemTime::now(), format!("{e:#}"))
                     }
                 };
-                update(&link, |link| link.report = Some(outcome));
+                outcome.send_replace(Some(went));
             }
             changed = seen.changed() => {
                 if changed.is_err() {
@@ -345,17 +325,5 @@ mod tests {
         let typed: Report = serde_json::from_value(example.clone())?;
         assert_eq!(serde_json::to_value(&typed)?, example);
         Ok(())
-    }
-
-    #[test]
-    fn says_how_a_report_went_as_state_shows_it() {
-        for line in [
-            "sent 2026-12-08T13:52:03Z",
-            "failed 2026-12-08T13:52:03Z: timed_out: timeout",
-        ] {
-            let outcome = ReportOutcome::parse(line).unwrap();
-            assert_eq!(outcome.render(), line);
-        }
-        assert_eq!(ReportOutcome::parse("lost 2026-12-08T13:52:03Z"), None);
     }
 }

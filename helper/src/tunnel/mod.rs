@@ -20,11 +20,11 @@ use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tracing::{info, warn};
 
-pub use link::{Link, Phase, Since, Wait, update};
+pub use link::{Link, Phase, Since, update};
 
 use crate::clock;
 use crate::control::{self, Parted, Settings, Standing};
-use crate::folder::{Paired, Target};
+use crate::folder::{Paired, Target, Wait};
 use crate::keys::Pinned;
 use crate::marker::RunFacts;
 use crate::power::{Power, PowerHub, Why};

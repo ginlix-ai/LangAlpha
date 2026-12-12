@@ -19,14 +19,16 @@ use tracing::{info, warn};
 
 use crate::account::Account;
 use crate::control::Settings;
-use crate::folder::{self, Connection, Identity, Outcome, Paired, Request, State};
+use crate::folder::{
+    self, Connection, Identity, LinkRecord, Outcome, Paired, ReportOutcome, Request, State, Wait,
+};
 use crate::log;
 use crate::marker::{self, LastRun, RunFacts};
 use crate::pair::{self, LOCAL_FAILURE, PairError};
 use crate::power::{self, Power, PowerHub, StopCause};
 use crate::report;
 use crate::server::Machine;
-use crate::tunnel::{self, Gateway, Link, Phase, Since, Wait};
+use crate::tunnel::{self, Gateway, Link, Phase, Since};
 use crate::update::{self, Busy, Executable, Hold};
 use crate::watchdog;
 
@@ -144,6 +146,8 @@ struct Held {
     identity: Arc<Identity>,
     gateway: Arc<Gateway>,
     link: watch::Receiver<Link>,
+    // How the latest failure report went.
+    report: watch::Receiver<Option<ReportOutcome>>,
     settings: watch::Receiver<Settings>,
     // None for a pairing whose machine the deployment removed.
     task: Option<JoinHandle<()>>,
@@ -175,23 +179,22 @@ impl Held {
             }
             None => watch::channel(Link::default()),
         };
-        let task = paired.removed.is_none().then(|| {
-            tokio::spawn(tunnel::hold(
-                gateway.clone(),
-                Arc::new(machine),
-                publish.clone(),
-            ))
-        });
+        let (outcome, report) = watch::channel(None);
         let reports = paired
             .removed
             .is_none()
-            .then(|| tokio::spawn(report::watch(gateway.clone(), publish)));
+            .then(|| tokio::spawn(report::watch(gateway.clone(), link.clone(), outcome)));
+        let task = paired
+            .removed
+            .is_none()
+            .then(|| tokio::spawn(tunnel::hold(gateway.clone(), Arc::new(machine), publish)));
         Ok(Self {
             paired,
             identity,
             settings: gateway.settings(),
             gateway,
             link,
+            report,
             task,
             reports,
         })
@@ -266,7 +269,7 @@ impl Service {
             pairing: None,
             tunnel_id: String::new(),
             fingerprint: String::new(),
-            link: None,
+            link: LinkRecord::default(),
             last_run: run.facts.last_run.clone(),
             log: log::path().map(Path::to_path_buf),
         };
@@ -461,11 +464,16 @@ impl Service {
             self.state.since = SystemTime::now();
         }
         self.state.connection = connection;
-        self.state.link = self.held.as_ref().map(|held| held.link.borrow().clone());
-        if let Some(link) = &self.state.link
-            && connection == link.connection()
-        {
-            self.state.since = link.phase.since().wall;
+        self.state.link = LinkRecord::default();
+        if let Some(held) = &self.held {
+            let link = held.link.borrow();
+            self.state.link = LinkRecord {
+                report: held.report.borrow().clone(),
+                ..LinkRecord::from(&*link)
+            };
+            if connection == link.connection() {
+                self.state.since = link.phase.since().wall;
+            }
         }
         self.state.tunnel_id = self
             .held
@@ -558,16 +566,16 @@ async fn finished(pairing: &mut Option<Pairing>) -> Attempt {
 /// Until the tunnel held says it stands otherwise, or its gateway told
 /// something; never, with none.
 async fn changed(held: &mut Option<Held>) {
-    if let Some(held) = held {
-        let changed = tokio::select! {
-            changed = held.link.changed() => changed,
-            changed = held.settings.changed() => changed,
-        };
-        if changed.is_ok() {
-            return;
-        }
+    let Some(held) = held else {
+        return std::future::pending().await;
+    };
+    // A side whose sender went, as a removed tunnel's does, is left out.
+    tokio::select! {
+        Ok(()) = held.link.changed() => {}
+        Ok(()) = held.report.changed() => {}
+        Ok(()) = held.settings.changed() => {}
+        else => std::future::pending().await,
     }
-    std::future::pending().await
 }
 
 #[cfg(test)]
@@ -658,10 +666,7 @@ mod tests {
         service.publish(service.connection());
         let state = State::read(dir.path()).unwrap().state;
         assert_eq!(state.connection, Connection::Refused);
-        assert_eq!(
-            state.link.and_then(|link| link.waiting()),
-            Some(Wait::Removed)
-        );
+        assert_eq!(state.link.waiting, Some(Wait::Removed));
         let quiet = tokio::time::timeout(Duration::from_millis(500), fake.seen.recv()).await;
         assert!(quiet.is_err(), "it logged in again");
         Ok(())

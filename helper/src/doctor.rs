@@ -17,7 +17,7 @@ use russh::keys::PublicKey;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 
-use crate::folder::{Connection, Paired, State, Target};
+use crate::folder::{Paired, State, Target};
 use crate::http::{self, Redirects};
 use crate::keys::Pinned;
 use crate::socket::WriteWatch;
@@ -291,7 +291,7 @@ fn service(serving: Serving) -> Check {
             "missing",
             "started by hand; nothing restarts it if it stops",
         ),
-        Serving::Folder(dir) => match running(dir) {
+        Serving::Folder(dir) => match State::read(dir).and_then(|written| written.running()) {
             Some(pid) => Check::ok(
                 "service",
                 format!("a helper (pid {pid}) serves this folder"),
@@ -309,16 +309,6 @@ fn supervised() -> bool {
     let launchd = unsafe { libc::getppid() } == 1
         && std::env::var("XPC_SERVICE_NAME").is_ok_and(|label| !label.is_empty() && label != "0");
     launchd || std::env::var_os("INVOCATION_ID").is_some()
-}
-
-/// The pid of the helper serving `dir`, read from its `state`, if it runs.
-pub fn running(dir: &Path) -> Option<u32> {
-    let written = State::read(dir)?;
-    let pid = written.pid;
-    let stopped = written.state.connection == Connection::Stopped;
-    // Signal 0 asks only whether the process is there.
-    let alive = pid > 1 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
-    (alive && !stopped).then_some(pid)
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {

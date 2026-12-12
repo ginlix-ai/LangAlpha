@@ -4,18 +4,16 @@
 use std::path::Path;
 use std::time::SystemTime;
 
-use crate::folder::{Connection, State, Written};
+use crate::clock;
+use crate::folder::{Connection, ReportOutcome, State, Wait, Written};
 use crate::marker::LastRun;
-use crate::report::ReportOutcome;
-use crate::tunnel::{Link, Wait};
-use crate::{clock, doctor};
 
 pub fn print(dir: &Path) {
     let Some(written) = State::read(dir) else {
         println!("No helper has run for {} yet.", dir.display());
         return;
     };
-    for (label, value) in lines(&written, doctor::running(dir), SystemTime::now()) {
+    for (label, value) in lines(&written, written.running(), SystemTime::now()) {
         println!("{label:10} {value}");
     }
 }
@@ -34,18 +32,16 @@ fn lines(written: &Written, running: Option<u32>, now: SystemTime) -> Vec<(&'sta
         Some(pid) => format!("{} running, pid {pid}", written.version),
         None => format!("not running (last pid {})", written.pid),
     };
-    let link = state.link.as_ref();
-    let tunnel = match (state.connection, link.and_then(Link::waiting)) {
+    let link = &state.link;
+    let tunnel = match (state.connection, link.waiting) {
         (Connection::Connected, _) => format!("connected{since}"),
         (Connection::Connecting, None) => {
             let mut text = format!("failing{since}");
-            if let Some(link) = link {
-                if link.attempts > 0 {
-                    text += &format!(", attempt {}", link.attempts);
-                }
-                if let Some(e) = &link.last_error {
-                    text += &format!(", last: {e}");
-                }
+            if link.attempts > 0 {
+                text += &format!(", attempt {}", link.attempts);
+            }
+            if let Some(e) = &link.last_error {
+                text += &format!(", last: {e}");
             }
             text
         }
@@ -77,7 +73,7 @@ fn lines(written: &Written, running: Option<u32>, now: SystemTime) -> Vec<(&'sta
         ("Tunnel", tunnel),
         ("Prior run", last_run),
     ];
-    if let Some(report) = link.and_then(|link| link.report.as_ref()) {
+    if let Some(report) = &link.report {
         lines.push(("Report", ReportOutcome::render(report)));
     }
     lines.push(("Log", log));
@@ -87,9 +83,9 @@ fn lines(written: &Written, running: Option<u32>, now: SystemTime) -> Vec<(&'sta
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tunnel::{Phase, Since};
+    use crate::folder::LinkRecord;
 
-    fn written(connection: Connection, link: Option<Link>) -> Written {
+    fn written(connection: Connection, link: LinkRecord) -> Written {
         Written {
             state: State {
                 connection,
@@ -109,19 +105,18 @@ mod tests {
 
     #[test]
     fn says_how_a_failing_tunnel_stands() {
-        let link = Link {
+        let link = LinkRecord {
             attempts: 31,
             last_error: Some("connect to tunnel.example.com:2022 timed out".into()),
-            report: ReportOutcome::parse("failed 2026-12-08T13:52:03Z: timed_out: timeout"),
-            ..Link::default()
+            waiting: None,
+            report: Some(ReportOutcome::Failed(
+                clock::parse_iso("2026-12-08T13:52:03Z").unwrap(),
+                "timed_out: timeout".into(),
+            )),
         };
         let now = clock::parse_iso("2026-12-08T14:02:05Z").unwrap();
         assert_eq!(
-            lines(
-                &written(Connection::Connecting, Some(link)),
-                Some(4242),
-                now
-            ),
+            lines(&written(Connection::Connecting, link), Some(4242), now),
             vec![
                 ("Helper", "0.2.0 running, pid 4242".into()),
                 (
@@ -145,15 +140,12 @@ mod tests {
 
     #[test]
     fn says_a_helper_waits_on_purpose() {
-        let link = Link {
-            phase: Phase::Waiting {
-                why: Wait::Asleep,
-                since: Since::now(),
-            },
-            ..Link::default()
+        let link = LinkRecord {
+            waiting: Some(Wait::Asleep),
+            ..LinkRecord::default()
         };
         let now = clock::parse_iso("2026-12-08T13:51:02Z").unwrap();
-        let tunnel = &lines(&written(Connection::Connecting, Some(link)), None, now)[1].1;
+        let tunnel = &lines(&written(Connection::Connecting, link), None, now)[1].1;
         assert_eq!(
             tunnel,
             "not connecting while asleep since 2026-12-08T13:50:02Z (1m00s ago)"
