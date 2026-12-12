@@ -17,6 +17,7 @@ use russh::keys::PublicKey;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 
+use crate::failure::Failure;
 use crate::folder::{Paired, State, Target};
 use crate::http::{self, Redirects};
 use crate::keys::Pinned;
@@ -30,39 +31,81 @@ const WITHIN: Duration = Duration::from_secs(10);
 // header's whole seconds and the time in flight.
 const SKEW_LIMIT: Duration = Duration::from_secs(60);
 
-/// One check, as `diagnostics` and the failure report carry it.
+/// One check, as `diagnostics` and the failure report carry it: its name,
+/// whether it passed, and if not, the kind of failure.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(into = "Sent", try_from = "Sent")]
 pub struct Check {
-    pub name: Cow<'static, str>,
-    pub ok: bool,
-    /// The failure's kind; None when the check passed.
-    pub failure: Option<String>,
+    name: Cow<'static, str>,
+    /// None when the check passed.
+    failure: Option<Failure>,
     /// For a person: what was found or tried. Never sent.
-    #[serde(skip)]
-    pub note: String,
+    note: String,
 }
 
 impl Check {
     fn ok(name: &'static str, note: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            ok: true,
             failure: None,
             note: note.into(),
         }
     }
 
-    fn failed(name: &'static str, failure: impl Into<String>, note: impl Into<String>) -> Self {
+    fn failed(name: &'static str, failure: Failure, note: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            ok: false,
-            failure: Some(failure.into()),
+            failure: Some(failure),
             note: note.into(),
         }
     }
 
+    #[cfg(test)]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    #[cfg(test)]
+    pub fn failure(&self) -> Option<Failure> {
+        self.failure
+    }
+
     pub fn passed(&self) -> bool {
-        self.ok
+        self.failure.is_none()
+    }
+}
+
+/// A check as it is sent, `ok` said beside the failure for readers that
+/// look at that alone.
+#[derive(Serialize, Deserialize)]
+struct Sent {
+    name: Cow<'static, str>,
+    ok: bool,
+    failure: Option<Failure>,
+}
+
+impl From<Check> for Sent {
+    fn from(check: Check) -> Self {
+        Self {
+            ok: check.passed(),
+            name: check.name,
+            failure: check.failure,
+        }
+    }
+}
+
+impl TryFrom<Sent> for Check {
+    type Error = &'static str;
+
+    fn try_from(sent: Sent) -> Result<Self, Self::Error> {
+        if sent.ok != sent.failure.is_none() {
+            return Err("a check is ok exactly when it names no failure");
+        }
+        Ok(Self {
+            name: sent.name,
+            failure: sent.failure,
+            note: String::new(),
+        })
     }
 }
 
@@ -93,7 +136,7 @@ pub async fn run(target: Option<&Target>, api: Option<&str>, serving: Serving<'_
         Some(path) => Check::ok("sftp", path.display().to_string()),
         None => Check::failed(
             "sftp",
-            "missing",
+            Failure::Missing,
             "no sftp-server; install the openssh-server or openssh-sftp-server package",
         ),
     });
@@ -102,7 +145,7 @@ pub async fn run(target: Option<&Target>, api: Option<&str>, serving: Serving<'_
             Some(path) => Check::ok("xvfb", format!("{}: the agent's browser runs headed", path.display())),
             None => Check::failed(
                 "xvfb",
-                "missing",
+                Failure::Missing,
                 "no Xvfb: the agent's browser runs headless, where Google sign-in fails; install the xvfb package",
             ),
         });
@@ -118,12 +161,12 @@ async fn gateway(target: &Target) -> (Check, Option<Check>, Option<Check>) {
             Ok(Ok(addrs)) => Ok(addrs.collect::<Vec<_>>()),
             Ok(Err(e)) => Err(Check::failed(
                 "dns_gateway",
-                "dns",
+                Failure::Dns,
                 format!("{}: {e}", target.host),
             )),
             Err(_) => Err(Check::failed(
                 "dns_gateway",
-                "timed_out",
+                Failure::TimedOut,
                 format!("{}: no answer in {}s", target.host, WITHIN.as_secs()),
             )),
         },
@@ -131,7 +174,11 @@ async fn gateway(target: &Target) -> (Check, Option<Check>, Option<Check>) {
     let addrs = match addrs {
         Ok(addrs) if !addrs.is_empty() => addrs,
         Ok(_) => {
-            let none = Check::failed("dns_gateway", "dns", format!("{}: no address", target.host));
+            let none = Check::failed(
+                "dns_gateway",
+                Failure::Dns,
+                format!("{}: no address", target.host),
+            );
             return (none, None, None);
         }
         Err(failed) => return (failed, None, None),
@@ -147,10 +194,10 @@ async fn gateway(target: &Target) -> (Check, Option<Check>, Option<Check>) {
             "tcp_gateway",
             format!("{name}: connected in {} ms", started.elapsed().as_millis()),
         ),
-        Ok(Err(e)) => Check::failed("tcp_gateway", io_failure(&e), format!("{name}: {e}")),
+        Ok(Err(e)) => Check::failed("tcp_gateway", Failure::of_io(&e), format!("{name}: {e}")),
         Err(_) => Check::failed(
             "tcp_gateway",
-            "timed_out",
+            Failure::TimedOut,
             format!("{name}: timed out after {}s", WITHIN.as_secs()),
         ),
     };
@@ -183,19 +230,19 @@ async fn host_key(addrs: &[SocketAddr], pin: &PublicKey) -> Check {
         // Past the key exchange, so the key was the pinned one.
         Ok(Ok(_)) => return Check::ok(NAME, "the gateway's key matches the pairing"),
         Ok(Err(e)) => e,
-        Err(_) => return Check::failed(NAME, "timed_out", "no key shown in time"),
+        Err(_) => return Check::failed(NAME, Failure::TimedOut, "no key shown in time"),
     };
     if matches!(e.downcast_ref(), Some(russh::Error::UnknownKey)) {
         return Check::failed(
             NAME,
-            "mismatch",
+            Failure::Mismatch,
             "the gateway showed another key than the pairing pinned; something on the network may intercept it",
         );
     }
     let failure = e
         .chain()
         .find_map(|cause| cause.downcast_ref::<io::Error>())
-        .map_or("reset", io_failure);
+        .map_or(Failure::Reset, Failure::of_io);
     Check::failed(NAME, failure, format!("the connection broke off: {e:#}"))
 }
 
@@ -232,11 +279,11 @@ async fn api(api: Option<&str>) -> (Option<Check>, Option<Check>) {
     let (status, degraded, date, here) = match answered {
         Ok(Ok(answer)) => answer,
         Ok(Err(e)) => {
-            let check = Check::failed("https_api", http_failure(&e), format!("{host}: {e}"));
+            let check = Check::failed("https_api", Failure::of_http(&e), format!("{host}: {e}"));
             return (Some(check), None);
         }
         Err(e) => {
-            let check = Check::failed("https_api", "reset", format!("{host}: {e}"));
+            let check = Check::failed("https_api", Failure::Reset, format!("{host}: {e}"));
             return (Some(check), None);
         }
     };
@@ -252,7 +299,7 @@ async fn api(api: Option<&str>) -> (Option<Check>, Option<Check>) {
     } else {
         Check::failed(
             "https_api",
-            format!("http_{status}"),
+            Failure::Http(status),
             format!("{host}: {status}"),
         )
     };
@@ -275,7 +322,7 @@ fn clock_check(there: SystemTime, here: SystemTime) -> Check {
     if skew > SKEW_LIMIT {
         Check::failed(
             "clock",
-            "skew",
+            Failure::Skew,
             format!("{note}; set the time automatically"),
         )
     } else {
@@ -288,7 +335,7 @@ fn service(serving: Serving) -> Check {
         Serving::Here if supervised() => Check::ok("service", "started by the service manager"),
         Serving::Here => Check::failed(
             "service",
-            "missing",
+            Failure::Missing,
             "started by hand; nothing restarts it if it stops",
         ),
         Serving::Folder(dir) => match State::read(dir).and_then(|written| written.running()) {
@@ -296,7 +343,11 @@ fn service(serving: Serving) -> Check {
                 "service",
                 format!("a helper (pid {pid}) serves this folder"),
             ),
-            None => Check::failed("service", "missing", "no helper is running for this folder"),
+            None => Check::failed(
+                "service",
+                Failure::Missing,
+                "no helper is running for this folder",
+            ),
         },
     }
 }
@@ -319,29 +370,6 @@ fn on_path(name: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// The kind of a failure to connect, from the OS's word for it.
-pub fn io_failure(e: &io::Error) -> &'static str {
-    use io::ErrorKind::*;
-    match e.kind() {
-        TimedOut | WouldBlock => "timed_out",
-        ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof => "reset",
-        // Refused, unreachable, or anything else the network said no with.
-        _ => "refused",
-    }
-}
-
-pub fn http_failure(e: &ureq::Error) -> String {
-    match e {
-        ureq::Error::StatusCode(status) => format!("http_{status}"),
-        ureq::Error::Timeout(_) => "timed_out".into(),
-        ureq::Error::HostNotFound => "dns".into(),
-        ureq::Error::Tls(_) | ureq::Error::Rustls(_) | ureq::Error::Pem(_) => "tls".into(),
-        ureq::Error::Io(e) => io_failure(e).into(),
-        ureq::Error::Protocol(_) | ureq::Error::BodyStalled => "reset".into(),
-        _ => "refused".into(),
-    }
-}
-
 /// `langalpha-helper doctor`: every check, for a person. The exit status says
 /// whether all passed.
 pub async fn print(dir: &Path) -> Result<bool> {
@@ -360,7 +388,7 @@ pub async fn print(dir: &Path) -> Result<bool> {
     let checks = run(target.as_ref(), api, Serving::Folder(dir)).await;
     let width = checks.iter().map(|c| c.name.len()).max().unwrap_or(0);
     for check in &checks {
-        match &check.failure {
+        match check.failure {
             None => println!("✓ {:width$}  {}", check.name, check.note),
             Some(kind) => println!("✗ {:width$}  {kind}: {}", check.name, check.note),
         }
@@ -378,15 +406,16 @@ mod tests {
     use crate::fake_gateway::FakeGateway;
 
     #[test]
-    fn names_each_failure_by_its_kind() {
-        let kind = |kind| io_failure(&io::Error::from(kind));
-        assert_eq!(kind(io::ErrorKind::ConnectionRefused), "refused");
-        assert_eq!(kind(io::ErrorKind::ConnectionReset), "reset");
-        assert_eq!(kind(io::ErrorKind::TimedOut), "timed_out");
-        assert_eq!(kind(io::ErrorKind::HostUnreachable), "refused");
-        assert_eq!(http_failure(&ureq::Error::HostNotFound), "dns");
-        assert_eq!(http_failure(&ureq::Error::StatusCode(502)), "http_502");
-        assert_eq!(http_failure(&ureq::Error::Tls("bad certificate")), "tls");
+    fn sends_ok_beside_the_failure_and_takes_none_that_disagree() {
+        let failed = Check::failed("sftp", Failure::Missing, "a note never sent");
+        assert_eq!(
+            serde_json::to_string(&failed).unwrap(),
+            r#"{"name":"sftp","ok":false,"failure":"missing"}"#
+        );
+        let read = |json| serde_json::from_str::<Check>(json);
+        assert!(read(r#"{"name":"x","ok":true,"failure":"dns"}"#).is_err());
+        assert!(read(r#"{"name":"x","ok":false,"failure":null}"#).is_err());
+        assert!(read(r#"{"name":"x","ok":true,"failure":null}"#).is_ok_and(|c| c.passed()));
     }
 
     #[test]
@@ -401,9 +430,9 @@ mod tests {
         let there = SystemTime::now();
         assert!(clock_check(there, there + Duration::from_secs(30)).passed());
         let ahead = clock_check(there, there + Duration::from_secs(400));
-        assert_eq!(ahead.failure.as_deref(), Some("skew"));
+        assert_eq!(ahead.failure(), Some(Failure::Skew));
         let behind = clock_check(there + Duration::from_secs(400), there);
-        assert_eq!(behind.failure.as_deref(), Some("skew"));
+        assert_eq!(behind.failure(), Some(Failure::Skew));
     }
 
     /// A gateway on loopback showing `key`, and a target pinning `pin`.
@@ -421,7 +450,7 @@ mod tests {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let target = gateway(key.clone(), key.public_key().clone()).await?;
         let checks = run(Some(&target), None, Serving::Here).await;
-        let named = |name| checks.iter().find(|c| c.name == name).cloned();
+        let named = |name| checks.iter().find(|c| c.name() == name).cloned();
         assert!(named("dns_gateway").is_some_and(|c| c.passed()));
         assert!(named("tcp_gateway").is_some_and(|c| c.passed()));
         assert!(named("gateway_host_key").is_some_and(|c| c.passed()));
@@ -436,11 +465,8 @@ mod tests {
         let other = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let target = gateway(key, other.public_key().clone()).await?;
         let checks = run(Some(&target), None, Serving::Here).await;
-        let host_key = checks.iter().find(|c| c.name == "gateway_host_key");
-        assert_eq!(
-            host_key.and_then(|c| c.failure.as_deref()),
-            Some("mismatch")
-        );
+        let host_key = checks.iter().find(|c| c.name() == "gateway_host_key");
+        assert_eq!(host_key.and_then(Check::failure), Some(Failure::Mismatch));
         Ok(())
     }
 
@@ -456,9 +482,9 @@ mod tests {
             pin: key.public_key().clone(),
         };
         let checks = run(Some(&target), None, Serving::Here).await;
-        let names: Vec<&str> = checks.iter().map(|c| c.name.as_ref()).collect();
+        let names: Vec<&str> = checks.iter().map(Check::name).collect();
         assert_eq!(&names[..2], ["dns_gateway", "tcp_gateway"]);
-        assert_eq!(checks[1].failure.as_deref(), Some("refused"));
+        assert_eq!(checks[1].failure(), Some(Failure::Refused));
         assert!(!names.contains(&"gateway_host_key"));
         Ok(())
     }

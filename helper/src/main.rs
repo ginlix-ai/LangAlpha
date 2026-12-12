@@ -13,6 +13,7 @@ mod clock;
 mod control;
 mod desktop;
 mod doctor;
+mod failure;
 #[cfg(test)]
 mod fake_gateway;
 mod folder;

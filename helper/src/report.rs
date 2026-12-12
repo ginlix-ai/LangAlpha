@@ -21,6 +21,7 @@ use tracing::{info, warn};
 
 use crate::clock;
 use crate::doctor::{self, Check, Serving};
+use crate::failure::Failure;
 use crate::folder::ReportOutcome;
 use crate::http::{self, Redirects};
 use crate::tunnel::{Gateway, Link};
@@ -72,12 +73,12 @@ async fn send(gateway: &Gateway, api: &str, link: &Link) -> Result<()> {
             .header("X-Helper-Timestamp", timestamp.to_string())
             .header("X-Helper-Signature", signature)
             .send(body.as_bytes())
-            .map_err(|e| anyhow::anyhow!("{}: {e}", doctor::http_failure(&e)))?;
+            .map_err(|e| anyhow::anyhow!("{}: {e}", Failure::of_http(&e)))?;
         anyhow::Ok(response.status().as_u16())
     })
     .await??;
     if !(200..300).contains(&status) {
-        bail!("http_{status}");
+        bail!("{}", Failure::Http(status));
     }
     Ok(())
 }
