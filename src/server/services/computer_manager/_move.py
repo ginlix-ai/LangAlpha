@@ -263,7 +263,7 @@ class WorkspaceMoveMixin:
                 which could hold neither Home nor new workspaces, or
                 ``superseded`` for an intent another choice ended.
         """
-        from src.server.services.ssh_computers import computer_unreachable
+        from src.server.services.ssh_tunnel_reach import computer_unreachable
 
         if await computer_unreachable(await get_computer(computer_id)):
             raise MoveRefused("target_unreachable")

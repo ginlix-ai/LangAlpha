@@ -355,7 +355,7 @@ class DataTokenSweeper:
         from harness.core.paths import SandboxLayout
         from src.server.database import computer_data_tokens as db
         from src.server.services import data_tokens
-        from src.server.services.ssh_computers import computer_unreachable
+        from src.server.services.ssh_tunnel_reach import computer_unreachable
 
         sandbox_id = str(row["provider_ref"])
         # Read again under the lock: a turn's start or a sibling's pass since

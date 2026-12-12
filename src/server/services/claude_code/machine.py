@@ -43,7 +43,9 @@ from src.server.database.claude_code_plan import computer_credential, plan_crede
 from src.server.database.computer import get_computer, get_computer_roster, set_computer_setting
 from src.server.models.claude_code import ClaudeCodeComputer, ClaudeCodeComputers, ComputerState, Source, State
 from src.server.models.computer import ComputerStatus as Lifecycle
-from src.server.services.ssh_computers import is_own_computer, ssh_info, tunnel_of, tunnels_for
+from src.server.services.ssh_computers import is_own_computer
+from src.server.services.ssh_tunnel_reach import tunnel_of
+from src.server.services.ssh_computer_info import ssh_info, tunnels_for
 from src.utils.cache.redis_cache import get_cache_client
 
 from .checks import CHECK_CLEANUP_S, CHECK_S, CHECKED, SHORT_TTL_S, Held, check_would_bill, in_background, run_check, ttl

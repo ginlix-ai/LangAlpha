@@ -346,7 +346,7 @@ def manager(monkeypatch) -> SimpleNamespace:
     """The computer's acquire, as a turn's, and its reach, in reach."""
     stub = SimpleNamespace(get_session_for_workspace=AsyncMock())
     monkeypatch.setattr("src.server.services.workspace_manager.WorkspaceManager.get_instance", lambda: stub)
-    monkeypatch.setattr("src.server.services.ssh_computers.computer_unreachable", AsyncMock(return_value=False))
+    monkeypatch.setattr("src.server.services.ssh_tunnel_reach.computer_unreachable", AsyncMock(return_value=False))
     return stub
 
 
@@ -406,7 +406,7 @@ async def test_a_summary_on_a_computer_it_cannot_use_is_skipped(
     manager, monkeypatch, computer, start_computer, unreachable, reason
 ):
     monkeypatch.setattr(
-        "src.server.services.ssh_computers.computer_unreachable", AsyncMock(return_value=unreachable)
+        "src.server.services.ssh_tunnel_reach.computer_unreachable", AsyncMock(return_value=unreachable)
     )
     settings = CompactionConfig(idle_compact=IdleCompactConfig(start_computer=start_computer))
     with pytest.raises(_Skip) as skip:

@@ -95,7 +95,7 @@ def _route_reads():
             new=AsyncMock(side_effect=_ROWS.get),
         ),
         patch(
-            "src.server.services.ssh_computers.computer_away",
+            "src.server.services.ssh_tunnel_reach.computer_away",
             new=AsyncMock(return_value=None),
         ),
     ):

@@ -544,7 +544,7 @@ async def park_while_computer_away(
     (``notification_parking.release_for_reachable_computers``).
     """
     from src.server.database.runs import notification_parking as parking_db
-    from src.server.services.ssh_computers import computer_away
+    from src.server.services.ssh_tunnel_reach import computer_away
 
     if not workspace_id:
         from src.server.database import conversation as conv_db

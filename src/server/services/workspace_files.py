@@ -30,7 +30,8 @@ from src.server.models.computer_cause import StartCause
 from src.server.models.workspace import served_from_mirror
 from src.server.services.shared_workspaces.access import Access, workspace_access
 from src.server.services.own_machine_status import away_error
-from src.server.services.ssh_computers import is_own_computer, refuse_if_tunnel_down
+from src.server.services.ssh_computers import is_own_computer
+from src.server.services.ssh_tunnel_reach import refuse_if_tunnel_down
 from src.server.services.workspace_file_containment import (
     contained_absolute_path,
     contained_sandbox_path,

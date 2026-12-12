@@ -542,7 +542,7 @@ async def test_a_stopped_computer_on_an_own_machine_is_read_from_the_machine(
             return_value=manager,
         ),
         patch(
-            "src.server.services.ssh_computers.computer_unreachable",
+            "src.server.services.ssh_tunnel_reach.computer_unreachable",
             new=AsyncMock(return_value=False),
         ),
     ):
@@ -562,7 +562,7 @@ async def test_an_own_machine_that_is_away_is_never_dialed(status):
             return_value=manager,
         ),
         patch(
-            "src.server.services.ssh_computers.computer_unreachable",
+            "src.server.services.ssh_tunnel_reach.computer_unreachable",
             new=AsyncMock(return_value=True),
         ),
         pytest.raises(control.ComputerAway),

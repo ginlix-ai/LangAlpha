@@ -235,7 +235,7 @@ async def _hold_computer(row: dict[str, Any], thread: _Thread, settings: Compact
     idle timeout, past any summary's budget, and stops it after by its own
     rules, which see every other use of it. Any other is used only while it
     runs."""
-    from src.server.services.ssh_computers import computer_unreachable
+    from src.server.services.ssh_tunnel_reach import computer_unreachable
     from src.server.services.workspace_manager import WorkspaceManager
 
     computer = thread.computer

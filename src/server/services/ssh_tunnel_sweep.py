@@ -29,7 +29,8 @@ from harness.core.sandbox.providers import ssh as ssh_provider
 from harness.core.sandbox.providers._ssh_transport import Link
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.database import ssh_tunnels as db
-from src.server.services.ssh_computers import SSH_KIND, load_client_key, tunnel_of
+from src.server.services.ssh_computers import SSH_KIND, load_client_key
+from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.ssh_tunnels import (
     TUNNEL_PARENT,
     UNINSTALL_SCRIPT,

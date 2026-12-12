@@ -47,7 +47,7 @@ from src.server.models.computer_ssh import (
     ComputerSSHDiagnosticsRequest,
     ComputerSSHKeepAwakeRequest,
 )
-from src.server.services.ssh_computers import not_connected_for, tunnel_of
+from src.server.services.ssh_tunnel_reach import not_connected_for, tunnel_of
 from src.server.utils.api import CurrentUserId
 from src.utils.cache.throttle import throttle
 

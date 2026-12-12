@@ -333,7 +333,7 @@ def test_a_listing_fingerprints_a_key_as_the_provider_does():
     """The listing works it out without the provider's key parser, so the two
     must not drift: the dialog compares one with the other."""
     from harness.core.sandbox.providers import ssh
-    from src.server.services.ssh_computers import host_key_fingerprint
+    from src.server.services.ssh_computer_info import host_key_fingerprint
 
     minted = ssh.generate_client_key("langalpha").public_key
     for line in (_KEY, f"{_KEY} root@box", minted):
@@ -344,7 +344,7 @@ def test_a_listing_fingerprints_a_key_as_the_provider_does():
 @pytest.mark.parametrize(("stored", "helper"), [(True, True), (None, False)])
 def test_a_listing_says_whether_the_helper_answers_for_the_machine(stored, helper):
     """A computer added before the helper existed has no such key."""
-    from src.server.services.ssh_computers import ssh_info
+    from src.server.services.ssh_computer_info import ssh_info
 
     computer = _ssh("/home/ubuntu/langalpha")
     if stored is not None:
@@ -365,7 +365,7 @@ def test_a_listing_says_whether_the_helper_answers_for_the_machine(stored, helpe
     ],
 )
 def test_a_listing_says_when_the_machine_paired_elsewhere(state, connected, elsewhere):
-    from src.server.services.ssh_computers import ssh_info
+    from src.server.services.ssh_computer_info import ssh_info
 
     tunnel_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
     computer = _ssh("/Users/alex/langalpha", host="mac")
@@ -393,7 +393,7 @@ def _asleep_row(tunnel_id: str, since, **fields) -> dict:
 def test_a_listing_says_why_the_machine_is_away_as_its_helper_said():
     from datetime import datetime, timedelta, timezone
 
-    from src.server.services.ssh_computers import ssh_info
+    from src.server.services.ssh_computer_info import ssh_info
 
     tunnel_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
     computer = _ssh("/Users/alex/langalpha", host="mac")
@@ -421,7 +421,7 @@ def test_a_helper_connected_a_while_without_a_hello_is_outdated(helper):
     never says hello."""
     from datetime import datetime, timedelta, timezone
 
-    from src.server.services.ssh_computers import ssh_info
+    from src.server.services.ssh_computer_info import ssh_info
 
     tunnel_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
     computer = _ssh("/Users/alex/langalpha", host="mac")
@@ -452,7 +452,7 @@ async def test_a_tunnel_down_says_why_from_one_read_of_its_row(monkeypatch, row,
     the down check reads, and names the helper only where one runs."""
     from datetime import datetime, timedelta, timezone
 
-    import src.server.services.ssh_computers as module
+    import src.server.services.ssh_tunnel_reach as module
 
     tunnel_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
     lost = datetime.now(timezone.utc) - timedelta(hours=1)
@@ -479,7 +479,7 @@ async def test_a_tunnel_down_says_why_from_one_read_of_its_row(monkeypatch, row,
 
 @pytest.mark.asyncio
 async def test_a_tunnel_that_is_not_down_is_dialed(monkeypatch):
-    import src.server.services.ssh_computers as module
+    import src.server.services.ssh_tunnel_reach as module
 
     async def computer_tunnel(computer_id, tunnel):
         return False, None
@@ -498,7 +498,7 @@ async def test_a_tunnel_no_longer_there_is_down_only_once_the_gateway_settled(
     machines back has not found any of them gone."""
     from unittest.mock import AsyncMock
 
-    import src.server.services.ssh_computers as module
+    import src.server.services.ssh_computer_info as module
 
     tunnel_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
     computer = _ssh("/Users/alex/langalpha", host="mac")
@@ -538,7 +538,7 @@ async def test_a_macs_model_builds_a_provider_and_reaches_the_listing(
     from harness.config.core import SSHConfig
     from harness.core.sandbox.providers.ssh import SSHProbe
     from src.server.models.computer import ComputerSSHSpec
-    from src.server.services import ssh_computers
+    from src.server.services import ssh_computer_info, ssh_computers
     from src.server.services.computer_manager._providers import ProviderMixin
 
     found = SSHProbe(
@@ -591,7 +591,7 @@ async def test_a_macs_model_builds_a_provider_and_reaches_the_listing(
         "provider_config": kwargs["provider_config"],
         "config": kwargs["config"],
     }
-    assert ssh_computers.ssh_info(row).model == (model or None)
+    assert ssh_computer_info.ssh_info(row).model == (model or None)
 
 
 @pytest.mark.asyncio
@@ -609,7 +609,7 @@ async def test_what_a_start_says_of_the_key_line_reaches_the_computer(
 
     from types import SimpleNamespace
 
-    from src.server.services import ssh_computers
+    from src.server.services import ssh_computer_info, ssh_computers
 
     monkeypatch.setattr(ssh_computers, "record_key_line_note", record)
     target = SimpleNamespace(
@@ -629,7 +629,7 @@ async def test_what_a_start_says_of_the_key_line_reaches_the_computer(
         "provider_config": {"host": "box", "port": 22, "username": "dev"},
         "config": {"key_line_note": note},
     }
-    assert ssh_computers.ssh_info(row).key_line_note == note
+    assert ssh_computer_info.ssh_info(row).key_line_note == note
 
 
 # -- Taking over a folder another computer marked ---------------------------
@@ -858,7 +858,7 @@ _TUNNEL = "00000000-0000-0000-0000-0000000000aa"
 async def test_only_a_tunneled_machine_whose_tunnel_is_down_is_unreachable(
     monkeypatch, computer, tunnels, unreachable
 ):
-    import src.server.services.ssh_computers as module
+    import src.server.services.ssh_tunnel_reach as module
 
     async def computer_tunnel_down(computer_id, *, conn=None):
         assert computer_id == "c1"
@@ -872,7 +872,7 @@ async def test_only_a_tunneled_machine_whose_tunnel_is_down_is_unreachable(
 
 @pytest.mark.asyncio
 async def test_a_workspace_is_away_only_while_its_computer_cannot_be_reached(monkeypatch):
-    import src.server.services.ssh_computers as module
+    import src.server.services.ssh_tunnel_reach as module
 
     computer = {"computer_id": "c1", "kind": "ssh", "provider_config": {"tunnel": _TUNNEL}}
     live = {"value": False}

@@ -10,14 +10,10 @@ handed to clients.
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
-import binascii
-import hashlib
 import logging
 import posixpath
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
 from typing import (
     Any,
     AsyncIterator,
@@ -26,45 +22,33 @@ from typing import (
     Iterable,
     Iterator,
     List,
-    Literal,
     Mapping,
     Optional,
 )
 
-from pydantic import ValidationError
-
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers import ssh as ssh_provider
-from harness.core.sandbox.providers._ssh_connect import not_connected_error
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
 from src.server.database.computer import (
     count_live_computers_of_kind,
-    get_computer_for_workspace,
     get_computers_for_user,
 )
 from src.config.encryption import encryption_configured
-from src.server.database.ssh_key_line import KEY_LINE_NOTE, record_key_line_note
+from src.server.database.ssh_key_line import record_key_line_note
 from src.server.database.ssh_keys import (
     get_user_ssh_private_key,
     get_user_ssh_public_key,
     insert_user_ssh_key,
 )
 from src.server.database.ssh_tunnels import (
-    computer_tunnel,
-    computer_tunnel_down,
-    gateway_settled,
-    get_tunnels,
     get_user_tunnel,
     renew_tunnel,
 )
 from src.server.models.computer import (
-    ComputerSSHInfo,
     ComputerSSHProbeResponse,
     ComputerSSHSpec,
     ROOT_DIR_MAX,
 )
-from src.server.models.computer_ssh import ComputerSSHHealth
-from src.server.contracts import tunnel_health
 from src.server.services.ssh_dial_budget import spend_dials
 from src.server.services.ssh_key_install import key_line_refused
 from src.server.services.ssh_tunnels import tunnels_enabled
@@ -820,231 +804,3 @@ def is_mac_under_remote_control(computer: Optional[Mapping[str, Any]]) -> bool:
         return False
     machine = computer.get("provider_config") or {}
     return machine.get("helper") is True and machine.get("os") == "Darwin"
-
-
-def tunnel_of(computer: Dict[str, Any]) -> str:
-    """The id of the tunnel an ssh computer's machine connects out through, or ""."""
-    if computer.get("kind") != SSH_KIND:
-        return ""
-    return (computer.get("provider_config") or {}).get("tunnel") or ""
-
-
-async def _tunnel_down(
-    computer_id: Any, kind: Any, provider_config: Any, *, conn=None
-) -> bool:
-    if not computer_id or kind != SSH_KIND or not (provider_config or {}).get("tunnel"):
-        return False
-    return await computer_tunnel_down(str(computer_id), conn=conn)
-
-
-async def computer_unreachable(computer: Optional[Mapping[str, Any]], *, conn=None) -> bool:
-    """Whether *computer* is a machine the user brings that connects out
-    through a tunnel, and that tunnel is not up.
-
-    A machine the server dials directly has no tunnel record and is never
-    judged unreachable here, nor is a cloud computer. A tunnel row that is
-    gone is one the machine cannot connect through. Judged in Postgres by the
-    predicate every worker's statements use (``computer_tunnel_down``), where
-    the gateway records each tunnel's liveness, so every worker agrees; a
-    computer that predicate could never find down costs no query.
-    """
-    if not computer or computer.get("status") == "deleted":
-        return False
-    return await _tunnel_down(
-        computer.get("computer_id"),
-        computer.get("kind"),
-        computer.get("provider_config"),
-        conn=conn,
-    )
-
-
-def not_connected_for(
-    row: Optional[Mapping[str, Any]],
-    *,
-    name: Optional[str] = None,
-    computer_id: Optional[str] = None,
-) -> SSHConnectError:
-    """What a dial gets for a machine whose tunnel, *row* as ``ssh_tunnels``
-    selects it (None when gone), is not up: worded for why where its helper
-    said, or it has been silent a while. ``name`` as ``not_connected_error``
-    takes it."""
-    away = tunnel_health.away(row, datetime.now(timezone.utc))
-    return not_connected_error(name, computer_id=computer_id, away=away)
-
-
-async def tunnel_not_connected(
-    computer_id: str, tunnel_id: str, *, name: Optional[str] = None
-) -> Optional[SSHConnectError]:
-    """What a dial to the computer *computer_id* on the tunnel *tunnel_id*
-    gets while that tunnel is down (``computer_tunnel_down``), known without
-    the dial; None when it is not down. One read of the tunnel's row."""
-    down, row = await computer_tunnel(str(computer_id), tunnel_id)
-    if not down:
-        return None
-    return not_connected_for(row, name=name, computer_id=str(computer_id))
-
-
-async def refuse_if_tunnel_down(
-    computer_id: Optional[str], kind: Optional[str], provider_config: Any
-) -> None:
-    """Raise what a dial through the gateway would for a machine whose tunnel
-    is down, known without the dial, naming the computer for its
-    ``computer_unreachable`` frame. One Postgres read, and none for a
-    computer without a tunnel.
-    """
-    tunnel_id = (provider_config or {}).get("tunnel")
-    if not computer_id or kind != SSH_KIND or not tunnel_id:
-        return
-    error = await tunnel_not_connected(str(computer_id), tunnel_id)
-    if error is not None:
-        raise error
-
-
-async def computer_away(workspace_id: str, *, conn=None) -> Optional[Dict[str, Any]]:
-    """The computer *workspace_id* runs on, while it cannot be reached; None
-    when a turn there could reach it now.
-
-    For work nobody is watching (an automation's firing, a wake, a
-    report-back), which waits for the machine rather than fail at its
-    connect. Home's work waits only where its turn would not run in the
-    stand-in instead (``home_placement.home_turn_computer``). A read:
-    nothing is started or placed.
-    """
-    from src.server.database.home_workspace import is_home_id
-
-    computer = await get_computer_for_workspace(workspace_id, conn=conn)
-    if not await computer_unreachable(computer, conn=conn):
-        return None
-    user_id = str(computer.get("user_id") or "")
-    if is_home_id(user_id, workspace_id):
-        from src.server.services.home_placement import home_turn_computer
-
-        _, stand_in = await home_turn_computer(user_id, conn=conn)
-        if stand_in:
-            return None
-    return dict(computer)
-
-
-#: A tunnel row's ``state``, as ``ssh_tunnels`` selects it: not judged while
-#: the gateway is not settled, since its dials then fail as its own outage.
-TunnelState = Literal["live", "paired_elsewhere", "unsettled", "down"]
-
-
-async def tunnels_for(
-    user_id: str, computers: Iterable[Dict[str, Any]], *, conn=None
-) -> Optional[Dict[str, Dict[str, Any]]]:
-    """The tunnels *computers* name, by id, for :func:`ssh_info` to tell which are up.
-
-    A tunnel no longer there is one the machine cannot connect through, and
-    stands in as a row whose ``state`` is down, or unsettled while the
-    gateway is. None when none of *computers* has a tunnel, so a listing
-    without one costs no query, and when they cannot be read: whether a
-    tunnel is up is not worth failing a listing over. Read on ``conn`` where
-    a caller holding locks on it passes one, inside a savepoint, so a read
-    that fails leaves the caller's transaction as it was.
-    """
-    tunnel_ids = {tunnel_of(computer) for computer in computers} - {""}
-    if not tunnel_ids:
-        return None
-    try:
-        if conn is None:
-            return await _tunnels_with_gone(tunnel_ids)
-        async with conn.transaction():
-            return await _tunnels_with_gone(tunnel_ids, conn=conn)
-    except Exception:  # noqa: BLE001 - shown as not known instead
-        logger.warning("Could not read the tunnels of user %s", user_id, exc_info=True)
-        return None
-
-
-async def _tunnels_with_gone(
-    tunnel_ids: set[str], *, conn=None
-) -> Dict[str, Dict[str, Any]]:
-    tunnels = await get_tunnels(tunnel_ids, conn=conn)
-    gone = tunnel_ids - tunnels.keys()
-    if gone:
-        settled = await gateway_settled(conn=conn)
-        state: TunnelState = "down" if settled else "unsettled"
-        tunnels.update({tunnel_id: {"state": state} for tunnel_id in gone})
-    return tunnels
-
-
-def host_key_fingerprint(host_key: str) -> Optional[str]:
-    """The SHA256 fingerprint OpenSSH shows for a key line; None if it does not decode.
-
-    Worked out here rather than by the provider's key parser: a listing
-    fingerprints every pinned key, each parsed when it was pinned.
-    """
-    parts = host_key.split()
-    try:
-        blob = base64.b64decode(parts[1], validate=True)
-    except (IndexError, binascii.Error):
-        return None
-    digest = base64.b64encode(hashlib.sha256(blob).digest()).decode()
-    return f"SHA256:{digest.rstrip('=')}"
-
-
-def ssh_info(
-    computer: Dict[str, Any], tunnels: Optional[Dict[str, Dict[str, Any]]] = None
-) -> Optional[ComputerSSHInfo]:
-    """The part of an ssh computer's target its owner may read back.
-
-    Never the rest of ``provider_config``: the key owner, and whatever a later
-    field holds, stay on the server. ``tunnels`` is :func:`tunnels_for`'s
-    answer; without it, whether the machine's tunnel is up is not known.
-    """
-    if computer.get("kind") != SSH_KIND:
-        return None
-    config = computer.get("provider_config") or {}
-    host_key = config.get("host_key") or ""
-    fingerprint = host_key_fingerprint(host_key) if host_key else None
-    if host_key and fingerprint is None:
-        # A listing never fails on one bad pin.
-        logger.warning(
-            "Could not fingerprint the host key of computer %s",
-            computer.get("computer_id"),
-        )
-    shown = computer.get("config") or {}
-    machine = shown.get("machine") if isinstance(shown.get("machine"), dict) else {}
-    tunnel_id = tunnel_of(computer)
-    connected = None
-    paired_elsewhere = False
-    health = None
-    keep_awake = None
-    helper_outdated = False
-    if tunnel_id and tunnels is not None:
-        row = tunnels.get(tunnel_id) or {}
-        now = datetime.now(timezone.utc)
-        reading = tunnel_health.read(row, now)
-        helper_outdated = bool(config.get("helper")) and tunnel_health.outdated(row, now)
-        if reading is not None:
-            try:
-                health = ComputerSSHHealth.model_validate(reading, from_attributes=True)
-            except ValidationError as e:
-                # Only what a helper wrote can fail here; the list stays whole.
-                logger.warning("Unreadable health on tunnel %s: %s", tunnel_id, e)
-        keep_awake = row.get("keep_awake")
-        state: TunnelState = row.get("state", "down")
-        # A machine last seen connected shows so; one not seen is not known
-        # while the gateway is not settled, as it is not down then.
-        if state == "live" or row.get("live"):
-            connected = True
-        elif state != "unsettled":
-            connected = False
-        paired_elsewhere = state == "paired_elsewhere"
-    return ComputerSSHInfo(
-        host=config.get("host") or "",
-        port=int(config.get("port") or 22),
-        username=config.get("username") or "",
-        fingerprint=fingerprint,
-        tunnel=bool(tunnel_id),
-        tunnel_connected=connected,
-        paired_elsewhere=paired_elsewhere,
-        health=health,
-        keep_awake=keep_awake,
-        helper_outdated=helper_outdated,
-        helper=bool(config.get("helper")),
-        os=config.get("os") or None,
-        model=shown.get("model") or None,
-        key_line_note=shown.get(KEY_LINE_NOTE) or None,
-        **{k: machine.get(k) for k in ("distro", "arch", "cpu", "cores", "memory_bytes")},
-    )

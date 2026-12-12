@@ -466,7 +466,7 @@ class TurnComputers:
                 f'Computer "{name}" failed and cannot start until the user repairs '
                 "or rebuilds it in Computers."
             )
-        from src.server.services.ssh_computers import computer_unreachable
+        from src.server.services.ssh_tunnel_reach import computer_unreachable
 
         if await computer_unreachable(row):
             # Its tunnel is down, which Postgres already says: dialing it

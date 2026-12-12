@@ -35,7 +35,7 @@ from src.server.database.home_workspace import (
 )
 from src.server.database.sql_fences import advisory_key
 from src.server.services.commands.mirror import mirror_computer
-from src.server.services.ssh_computers import computer_unreachable
+from src.server.services.ssh_tunnel_reach import computer_unreachable
 
 logger = logging.getLogger(__name__)
 

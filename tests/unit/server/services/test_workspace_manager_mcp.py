@@ -329,7 +329,7 @@ class TestWarmSessionOnAMachineThatIsAway:
         with (
             patch("src.server.services.mcp_config.resolve_mcp_config", new_callable=AsyncMock),
             cm_patch("db_get_workspace_identity", identity),
-            patch("src.server.services.ssh_computers.computer_tunnel", tunnel_down),
+            patch("src.server.services.ssh_tunnel_reach.computer_tunnel", tunnel_down),
         ):
             return session, await wm.get_session_for_workspace(
                 binding.workspace_id, user_id="user-1"

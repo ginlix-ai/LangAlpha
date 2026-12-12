@@ -122,10 +122,9 @@ from src.server.services.ssh_computers import (
     SSHCreatePlan,
     SSHUnavailable,
     plan_create,
-    ssh_info,
-    tunnel_of,
-    tunnels_for,
 )
+from src.server.services.ssh_tunnel_reach import tunnel_of
+from src.server.services.ssh_computer_info import ssh_info, tunnels_for
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
 from src.server.services.ssh_tunnel_sweep import release_tunnel
 from src.server.services.ssh_tunnels import tunnels_enabled

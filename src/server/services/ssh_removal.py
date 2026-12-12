@@ -54,11 +54,8 @@ from src.server.models.computer import (
     ComputerTokenRemoval,
     KeyRemovalOutcome,
 )
-from src.server.services.ssh_computers import (
-    computer_sharing_login,
-    key_line_logins,
-    tunnel_of,
-)
+from src.server.services.ssh_computers import computer_sharing_login, key_line_logins
+from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.ssh_tunnel_sweep import Ahead, release_tunnel
 
 logger = logging.getLogger(__name__)

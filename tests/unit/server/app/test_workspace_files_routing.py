@@ -432,7 +432,7 @@ async def test_a_running_workspace_whose_machine_is_away_lists_its_backup(
     tunnel_down = _tunnel_down()
     manager = _away_machine_manager()
     with (
-        patch("src.server.services.ssh_computers.computer_tunnel", tunnel_down),
+        patch("src.server.services.ssh_tunnel_reach.computer_tunnel", tunnel_down),
         patch(_DATA_FILES, new=AsyncMock(return_value=[])),
         patch(
             "src.server.app.workspace_files.crud.db_get_workspace",
@@ -519,7 +519,7 @@ async def test_a_stopped_own_machine_is_away_not_stopped(
     manager = _away_machine_manager()
     with (
         patch(
-            "src.server.services.ssh_computers.computer_tunnel",
+            "src.server.services.ssh_tunnel_reach.computer_tunnel",
             AsyncMock(return_value=(True, None)),
         ),
         patch(
@@ -602,7 +602,7 @@ async def test_a_stopped_own_machine_not_judged_away_reads_as_stopped(backup_ok,
     manager = _away_machine_manager()
     with (
         patch(
-            "src.server.services.ssh_computers.computer_tunnel",
+            "src.server.services.ssh_tunnel_reach.computer_tunnel",
             AsyncMock(return_value=(False, None)),
         ),
         patch(
@@ -655,7 +655,7 @@ async def test_a_client_that_has_not_said_it_shows_a_backup_gets_the_away_machin
     row = _mac_row("ws-away", tunnel=tunnel)
     backup_read = AsyncMock()
     with (
-        patch("src.server.services.ssh_computers.computer_tunnel", _tunnel_down()),
+        patch("src.server.services.ssh_tunnel_reach.computer_tunnel", _tunnel_down()),
         patch(
             "src.server.services.workspace_files.db_get_workspace",
             AsyncMock(return_value=row),
@@ -709,7 +709,7 @@ async def test_bytes_from_the_backup_say_by_header_that_the_machine_is_away(away
 
     row = _mac_row("ws-away") if away else _workspace("ws-away", "user-1", status="stopped")
     with (
-        patch("src.server.services.ssh_computers.computer_tunnel", _tunnel_down()),
+        patch("src.server.services.ssh_tunnel_reach.computer_tunnel", _tunnel_down()),
         patch(
             "src.server.app.workspace_files.crud.reached_workspace_on_computer",
             _reached(row),
@@ -753,7 +753,7 @@ async def test_a_download_link_from_the_backup_says_the_machine_is_away(link):
     from src.server.app.workspace_files.crud import workspace_file_download_url
 
     with (
-        patch("src.server.services.ssh_computers.computer_tunnel", _tunnel_down()),
+        patch("src.server.services.ssh_tunnel_reach.computer_tunnel", _tunnel_down()),
         patch(
             "src.server.app.workspace_files.crud.reached_workspace_on_computer",
             _reached(_mac_row("ws-away")),
@@ -792,7 +792,7 @@ async def test_a_file_the_backup_lacks_answers_as_the_away_machine_not_as_missin
 
     row = _mac_row("ws-away")
     with (
-        patch("src.server.services.ssh_computers.computer_tunnel", _tunnel_down()),
+        patch("src.server.services.ssh_tunnel_reach.computer_tunnel", _tunnel_down()),
         patch(
             "src.server.services.workspace_files.db_get_workspace",
             AsyncMock(return_value=row),

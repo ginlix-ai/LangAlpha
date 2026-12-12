@@ -45,12 +45,8 @@ from src.server.services.computer_start_failure import (
     describe_start_failure,
 )
 from src.server.services.computer_usage.causes import computer_cause
-from src.server.services.ssh_computers import (
-    SSH_KIND,
-    is_own_computer,
-    tunnel_not_connected,
-    tunnel_of,
-)
+from src.server.services.ssh_computers import SSH_KIND, is_own_computer
+from src.server.services.ssh_tunnel_reach import tunnel_not_connected, tunnel_of
 
 # The owner may not use the machine (a suspended account, or own machines
 # the policy forbids), found while it was connected and stopped.
