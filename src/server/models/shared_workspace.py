@@ -37,7 +37,7 @@ class SharedBlock(BaseModel):
     #: ``none``. Kept, and not applied, while it is open to everyone.
     sharing: ShareOut = "managers"
     #: The caller may share its work with the organization and publish it
-    #: to the library.
+    #: to the knowledge base.
     can_share_out: bool = True
     #: The caller may turn a thread's or file's link on or off.
     can_change_links: bool = True
