@@ -6,19 +6,28 @@ milliseconds UTC; a bar is anchored at the OPEN of its aggregate window, so a
 daily bar is stamped 00:00 of its trade date in ``InstrumentRef.tz`` (UTC for
 crypto and FX), not at the session's open. Evolution is additive (``schema_version``): a reader ignores a field it does
 not know, but enums are closed, so a reader's pin must move before a producer
-emits a new enum value. The wire form is ``Series.to_wire()``, or
+emits a new enum value (``CorporateActionKind`` excepted: see ``dated``).
+The wire form is ``Series.to_wire()``, or
 ``model_dump(by_alias=True, mode="json")`` for a model without one; a bare
 ``model_dump_json()`` writes the header's ``schema`` as ``schema_id``.
 """
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from functools import partial
 from operator import is_
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, computed_field, field_validator
+from pydantic import (
+    AfterValidator,
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_validator,
+)
 
 from .enums import AssetClass, FeedScope, PriceTreatment, Tier, TradeStatus
 from .intervals import to_schema
@@ -36,6 +45,33 @@ def _added_field(**constraints: Any) -> Any:
     # the bytes it did before they existed, and a reader takes a missing one
     # as null.
     return Field(default=None, exclude_if=_is_none, **constraints)
+
+
+def _iso_date(value: str) -> str:
+    # fromisoformat alone also reads 20240105 and 2024-W01-5; the round
+    # trip keeps the one spelling a reader can compare as a string.
+    try:
+        ok = date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ValueError(f"{value!r} is not YYYY-MM-DD")
+    return value
+
+
+def _trade_date(value: str | date) -> date:
+    """A ``date``, or its YYYY-MM-DD spelling, as a ``date``; anything else
+    (a ``datetime`` included) raises ``ValueError``."""
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        return date.fromisoformat(_iso_date(value))
+    raise ValueError(f"{value!r} is not a date or YYYY-MM-DD")
+
+
+# A calendar date on the wire. Dates are compared and ordered as strings,
+# which only this one spelling makes safe.
+IsoDate = Annotated[str, AfterValidator(_iso_date)]
 
 
 def _factor() -> Any:
@@ -160,8 +196,21 @@ class SeriesHeader(BaseModel):
     # may two that both carry a null one and were fetched on different days:
     # a reader that stored the older one rescales or reloads it instead of
     # merging, and a null basis never shows that two histories can be merged.
-    price_basis_date: str | None = _added_field()
+    price_basis_date: IsoDate | None = _added_field()
     basis_factor: float | None = _factor()
+    # The key's first trade date whose bars carry trade_status as the venue's
+    # own flag: from it on, Series' promise about trade_status holds, and bars
+    # before it carry none. A reader places a bar by its trade date on the
+    # instrument's calendar (calendars' trade_date_of), not its local date: an
+    # overnight session's bars belong to the next trade date. The date is
+    # about the key's whole history, not the dates served, yet the promise is
+    # per answer: a producer that cannot keep it in one answer leaves both the
+    # statuses and the date off that answer. So a reader merging answers of
+    # one key takes the date from an answer that carries it, and the bars of
+    # an answer without it as carrying no status, never as promised by
+    # another answer's date. Null otherwise: the bars carry trade_status on
+    # every bar or on none.
+    trade_status_from: IsoDate | None = _added_field()
 
     @field_validator("schema_id", mode="before")
     @classmethod
@@ -170,32 +219,21 @@ class SeriesHeader(BaseModel):
         # the wire carries the canonical id (1min is ohlcv-1m) or fails.
         return to_schema(value) if isinstance(value, str) else value
 
-    @field_validator("price_basis_date")
-    @classmethod
-    def _iso_date(cls, value: str | None) -> str | None:
-        # fromisoformat alone also reads 20240105 and 2024-W01-5; the round
-        # trip keeps the one spelling a reader can compare as a string.
-        if value is not None:
-            try:
-                ok = date.fromisoformat(value).isoformat() == value
-            except ValueError:
-                ok = False
-            if not ok:
-                raise ValueError(f"price_basis_date {value!r} is not YYYY-MM-DD")
-        return value
-
 
 class Series(BaseModel):
     """The one container for record streams.
 
     A series whose bars carry ``trade_status`` carries it on every bar and,
-    when daily, has a bar for every session the instrument's exchange held in
-    the range it serves, including sessions in which the instrument was
-    suspended. A suspended session's bar carries the last traded price in
-    open, high, low and close, zero volume and a null vwap. A series without
-    ``trade_status`` makes no statement about a session without a bar: the
-    instrument may have been suspended, or the source may omit sessions
-    without trades.
+    when daily, has a bar for every session the instrument's exchange held,
+    including sessions in which the instrument was suspended. The promise
+    runs from the first bar served, or from ``header.trade_status_from``
+    where that is set and later (no bar before it carries a status), through
+    the last bar served; a session inside a gap ``header.coverage.gaps`` lists is
+    stated missing, not promised. A suspended session's bar carries the last
+    traded price in open, high, low and close, zero volume and a null vwap. A
+    series without ``trade_status`` makes no statement about a session
+    without a bar: the instrument may have been suspended, or the source may
+    omit sessions without trades.
 
     The complete history is the producer's promise. Nothing here checks a
     series against a calendar: a calendar's table can count a day the exchange

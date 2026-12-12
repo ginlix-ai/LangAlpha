@@ -1,11 +1,15 @@
 """build_series: the served unit, row hygiene, ordering, the header currency and adjustment factors."""
 
+import json
 import math
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from market_protocol import (
     PriceTreatment,
+    Series,
     Tier,
     TradeStatus,
     adjusted_price,
@@ -314,6 +318,129 @@ class TestTradeStatus:
     def test_a_revision_keeps_the_later_rows_status(self):
         series = _series([_row(trade_status="suspended"), _row(trade_status="trading")])
         assert [b.trade_status for b in series.records] == [TradeStatus.TRADING]
+
+
+def _day(iso, tz="America/New_York"):
+    # A bar's stamp in XYZ's zone by default: 00:00 of a daily bar's trade date.
+    return int(datetime.fromisoformat(iso).replace(tzinfo=ZoneInfo(tz)).timestamp() * 1000)
+
+
+class TestTradeStatusFrom:
+    def _rows(self, *statuses):
+        days = ["2013-11-05", "2013-11-06", "2013-11-07", "2013-11-08"]
+        return [_row(ts=_day(d), trade_status=s) for d, s in zip(days, statuses, strict=False)]
+
+    def _statuses(self, series):
+        return [b.trade_status and b.trade_status.value for b in series.records]
+
+    def test_the_rule_runs_from_the_date_on(self):
+        series = _series(self._rows(None, None, "trading", "suspended"), trade_status_from="2013-11-07")
+        assert self._statuses(series) == [None, None, "trading", "suspended"]
+        assert series.header.trade_status_from == "2013-11-07"
+        assert series.to_wire()["header"]["trade_status_from"] == "2013-11-07"
+
+    def test_a_status_before_the_date_is_left_off_its_bar(self):
+        series = _series(self._rows("trading", None, "trading", "trading"), trade_status_from="2013-11-07")
+        assert self._statuses(series) == [None, None, "trading", "trading"]
+        assert len(series.records) == 4
+
+    def test_a_bar_from_the_date_without_a_status_clears_it_and_the_header_date(self):
+        series = _series(self._rows(None, None, "trading", None), trade_status_from="2013-11-07")
+        assert self._statuses(series) == [None] * 4
+        assert series.header.trade_status_from is None
+        assert "trade_status_from" not in series.to_wire()["header"]
+
+    def test_a_row_dropped_before_the_date_clears_nothing(self):
+        rows = [_row(ts=_day("2013-11-04"), close=None), *self._rows(None, None, "trading", "trading")]
+        series = _series(rows, trade_status_from="2013-11-07")
+        assert self._statuses(series) == [None, None, "trading", "trading"]
+
+    @pytest.mark.parametrize("dropped", [_row(ts=_day("2013-11-11"), close=None), _row(ts="x")])
+    def test_a_row_dropped_from_the_date_or_of_no_known_date_clears_the_series(self, dropped):
+        rows = [*self._rows(None, None, "trading", "trading"), dropped]
+        series = _series(rows, trade_status_from="2013-11-07")
+        assert self._statuses(series) == [None] * len(series.records)
+        assert series.header.trade_status_from is None
+
+    def test_bars_all_before_the_date_keep_it_on_the_header(self):
+        series = _series(self._rows("trading", "trading"), trade_status_from="2013-11-07")
+        assert self._statuses(series) == [None, None]
+        assert series.header.trade_status_from == "2013-11-07"
+
+    def test_without_the_date_the_rule_covers_every_bar(self):
+        series = _series(self._rows(None, None, "trading", "trading"))
+        assert self._statuses(series) == [None] * 4
+        assert series.header.trade_status_from is None
+
+    def test_the_date_starts_at_its_overnight_open(self):
+        # The evening of 12-08 from 21:00 New York is trade date 12-09's overnight session.
+        rows = [_row(ts=_day("2026-12-08T15:00"), trade_status="trading"),
+                _row(ts=_day("2026-12-08T21:00"), trade_status="trading"),
+                _row(ts=_day("2026-12-09T10:00"), trade_status="trading")]
+        series = _series(rows, schema="ohlcv-1h", trade_status_from="2026-12-09")
+        assert self._statuses(series) == [None, "trading", "trading"]
+
+    def test_the_date_is_an_iso_calendar_date(self):
+        with pytest.raises(ValueError, match="YYYY-MM-DD"):
+            _series(self._rows("trading"), trade_status_from="20131107")
+
+    def test_a_date_object_works_and_any_other_type_is_a_value_error(self):
+        series = _series(self._rows(None, None, "trading"), trade_status_from=date(2013, 11, 7))
+        assert self._statuses(series) == [None, None, "trading"]
+        assert series.to_wire()["header"]["trade_status_from"] == "2013-11-07"
+        for bad in (20131107, datetime(2013, 11, 7)):
+            with pytest.raises(ValueError, match="YYYY-MM-DD"):
+                _series(self._rows("trading"), trade_status_from=bad)
+
+    def test_a_date_before_the_first_bar_covers_every_bar(self):
+        series = _series(self._rows("trading", "suspended"), trade_status_from="1990-01-02")
+        assert self._statuses(series) == ["trading", "suspended"]
+        assert series.header.trade_status_from == "1990-01-02"
+
+    def test_a_date_that_is_no_session_starts_at_the_next_bar(self):
+        # 2013-11-09 is a Saturday: the Friday bar is before it, Monday's after.
+        rows = [_row(ts=_day("2013-11-08"), trade_status="trading"), _row(ts=_day("2013-11-11"), trade_status="trading")]
+        series = _series(rows, trade_status_from="2013-11-09")
+        assert self._statuses(series) == [None, "trading"]
+
+    @pytest.mark.parametrize("symbol", ["BTC-USD", "EURUSD=X"])
+    def test_a_utc_series_starts_at_midnight_utc(self, symbol):
+        ref = to_canonical(symbol)
+        rows = [_row(ts=_day("2013-11-06T00:00", "UTC"), trade_status="trading"),
+                _row(ts=_day("2013-11-07T00:00", "UTC"), trade_status="trading")]
+        series = _series(rows, ref=ref, trade_status_from="2013-11-07")
+        assert self._statuses(series) == [None, "trading"]
+
+    def test_the_date_round_trips_through_the_wire(self):
+        series = _series(self._rows(None, None, "trading", "halted"), trade_status_from="2013-11-07")
+        wire = series.to_wire()
+        again = Series.model_validate(wire)
+        assert again.header.trade_status_from == "2013-11-07" and again.to_wire() == wire
+        assert Series.model_validate_json(json.dumps(wire)) == again
+
+
+# build_series' bytes for a series without trade_status_from, as they were
+# before the field existed.
+BUILT_WITHOUT_THE_DATE = (
+    '{"header":{"instrument_key":"XYZ.XNYS","schema":"ohlcv-1d","price_treatment":"raw","publisher":"t",'
+    '"tier":"eod","feed_scope":"composite","price_currency":"USD","display_decimals":2,"display_unit":null,'
+    '"ts_unit":"ms","latest_trading_date":null,"revision":0,"asof":1,"coverage":{"requested_start":null,'
+    '"requested_end":null,"returned_start":null,"returned_end":null,"truncated":false,"is_complete":false,'
+    '"gaps":[]},"fetched_at":1,"watermark":1750086400000,"schema_version":1},"records":['
+    '{"ts_event":1750000000000,"open":1.0,"high":2.0,"low":0.5,"close":1.5,"volume":10.0,"vwap":null,'
+    '"trades":null,"is_final":false,"adj_factor":2.0,"trade_status":"trading","time":1750000000000},'
+    '{"ts_event":1750086400000,"open":1.0,"high":2.0,"low":0.5,"close":1.5,"volume":10.0,"vwap":null,'
+    '"trades":null,"is_final":false,"adj_factor":2.0,"trade_status":"trading","time":1750086400000}]}'
+)
+
+
+def test_build_series_without_the_date_writes_the_bytes_it_did_before():
+    rows = [_row(ts=T0 + i * 86_400_000, open=1.0, high=2.0, low=0.5, close=1.5, volume=10.0,
+                 trade_status="trading", adj_factor=2.0) for i in range(2)]
+    series = build_series(rows, ref=to_canonical("XYZ"), schema="ohlcv-1d", publisher="t",
+                          price_treatment=PriceTreatment.RAW, tier=Tier.EOD)
+    series.header.asof = series.header.fetched_at = 1
+    assert json.dumps(series.to_wire(), separators=(",", ":")) == BUILT_WITHOUT_THE_DATE
 
 
 # The worked example: the last session before a 4-for-1 split closes at 499.23

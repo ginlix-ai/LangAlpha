@@ -4,12 +4,21 @@ One vocabulary for market-data identity, time, price and freshness, shared by
 every producer and consumer of bars, quotes and series.
 """
 
+from .dated import (
+    ActionCoverage,
+    ActionGap,
+    CorporateAction,
+    CorporateActions,
+    CorporateActionsHeader,
+)
 from .enums import (
     EXTENDED_PHASES,
     OHLCV_SCHEMAS,
     PRE_OPEN_PHASES,
     TRADING_PHASES,
     AssetClass,
+    CorporateActionKind,
+    DividendType,
     FeedScope,
     MarketPhase,
     PriceTreatment,
@@ -63,8 +72,15 @@ __all__ = [
     "OHLCV_SCHEMAS",
     "PRE_OPEN_PHASES",
     "TRADING_PHASES",
+    "ActionCoverage",
+    "ActionGap",
     "AssetClass",
+    "CorporateAction",
+    "CorporateActionKind",
+    "CorporateActions",
+    "CorporateActionsHeader",
     "Coverage",
+    "DividendType",
     "FeedScope",
     "Gap",
     "InstrumentRef",

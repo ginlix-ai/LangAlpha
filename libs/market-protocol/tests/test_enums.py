@@ -7,6 +7,7 @@ from market_protocol import (
     PRE_OPEN_PHASES,
     TRADING_PHASES,
     AssetClass,
+    DividendType,
     FeedScope,
     MarketPhase,
     PriceTreatment,
@@ -22,6 +23,7 @@ VOCABULARIES = {
     Tier: ["realtime", "delayed_15m", "eod"],
     FeedScope: ["composite", "venue"],
     TradeStatus: ["trading", "halted", "suspended"],
+    DividendType: ["regular", "special"],
     Surface: ["intraday", "daily", "snapshot", "fundamentals", "directory", "status", "news"],
 }
 

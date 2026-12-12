@@ -192,6 +192,11 @@ class TestSeriesHeader:
         with pytest.raises(ValidationError, match="YYYY-MM-DD"):
             _header(price_basis_date=spelling)
 
+    def test_the_first_status_date_is_an_iso_calendar_date(self):
+        assert _header(trade_status_from="2013-11-07").trade_status_from == "2013-11-07"
+        with pytest.raises(ValidationError, match="YYYY-MM-DD"):
+            _header(trade_status_from="2013-11-7")
+
     @pytest.mark.parametrize("bad", [0, -1.0, *NON_FINITE])
     def test_basis_factor_must_be_finite_and_positive(self, bad):
         with pytest.raises(ValidationError):
@@ -254,7 +259,9 @@ class TestOptionalFieldWire:
         assert series.model_dump_json() == LEGACY_WIRE.replace('"schema":', '"schema_id":', 1)
         assert "adj_factor" not in series.records[0].model_dump()
         assert "amount" not in series.records[0].model_dump()
-        assert "basis_factor" not in series.header.model_dump(exclude={"coverage"})
+        assert not {"basis_factor", "trade_status_from"} & set(
+            series.header.model_dump(exclude={"coverage"})
+        )
         assert "trade_status" not in series.records[0].model_dump()
 
     def test_only_the_new_fields_are_omitted_when_null(self):
@@ -263,7 +270,10 @@ class TestOptionalFieldWire:
         assert wire["records"][0]["vwap"] is None
 
     def test_supplied_fields_are_written_and_round_trip(self):
-        series = _legacy_series(price_basis_date="2024-06-10", basis_factor=224.0)
+        series = _legacy_series(
+            price_basis_date="2024-06-10", basis_factor=224.0,
+            trade_status_from="2013-11-07",
+        )
         series.records[0].adj_factor = 70.937
         series.records[0].amount = 0.0
         series.records[0].split_factor = 56.0
@@ -273,6 +283,7 @@ class TestOptionalFieldWire:
         assert wire["records"][0]["amount"] == 0.0
         assert (wire["records"][0]["adj_factor"], wire["records"][0]["split_factor"]) == (70.937, 56.0)
         assert wire["records"][0]["trade_status"] == "suspended"
+        assert wire["header"]["trade_status_from"] == "2013-11-07"
         again = Series.model_validate(wire)
         assert again == series
         assert again.to_wire() == wire
@@ -286,7 +297,8 @@ class TestOptionalFieldWire:
 
     def test_an_explicit_null_reads_as_absent(self):
         wire = _legacy_series().to_wire()
-        wire["header"]["price_basis_date"] = None
+        for name in ("price_basis_date", "trade_status_from"):
+            wire["header"][name] = None
         wire["records"][0]["amount"] = None
         wire["records"][0]["adj_factor"] = None
         wire["records"][0]["trade_status"] = None
