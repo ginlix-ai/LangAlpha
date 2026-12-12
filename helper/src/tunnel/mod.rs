@@ -157,11 +157,7 @@ impl Gateway {
     /// Whether a newer pairing superseded the tunnel, which is then no
     /// longer held.
     fn superseded(&self) -> bool {
-        let superseded = self.superseded.load(Ordering::Relaxed);
-        if superseded {
-            info!("No longer holding the tunnel: a newer pairing superseded it");
-        }
-        superseded
+        self.superseded.load(Ordering::Relaxed)
     }
 
     /// A login as the tunnel; None when the gateway refused it.
@@ -209,7 +205,7 @@ impl Gateway {
         let Some(mut handle) = self.log_in(config, client).await? else {
             return Ok(Ended::Refused);
         };
-        if self.superseded.load(Ordering::Relaxed) {
+        if self.superseded() {
             return Ok(Ended::Dropped);
         }
         tokio::time::timeout(
@@ -312,7 +308,7 @@ pub async fn hold(gateway: Arc<Gateway>, machine: Arc<Machine>, link: watch::Sen
     let mut power = gateway.power.power.subscribe();
     loop {
         if gateway.superseded() {
-            return;
+            break;
         }
         // Nothing is made while the machine sleeps or stops: a login in a
         // dark wake would only drop again, or fail.
@@ -346,7 +342,7 @@ pub async fn hold(gateway: Arc<Gateway>, machine: Arc<Machine>, link: watch::Sen
                 Ended::Dropped
             });
         if gateway.superseded() {
-            return;
+            break;
         }
         if started.elapsed() >= HELD {
             backoff.reset();
@@ -378,6 +374,7 @@ pub async fn hold(gateway: Arc<Gateway>, machine: Arc<Machine>, link: watch::Sen
             Ok(()) = power.changed() => {}
         }
     }
+    info!("No longer holding the tunnel: a newer pairing superseded it");
 }
 
 struct Client {

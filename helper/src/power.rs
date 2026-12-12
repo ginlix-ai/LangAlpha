@@ -43,8 +43,8 @@ pub enum StopCause {
     /// An update replaced the helper.
     Update,
     /// The helper is being uninstalled. Nothing sends it yet: the helper has
-    /// no uninstall of its own, and the app's stops it as `stopped`.
-    #[allow(dead_code)]
+    /// no uninstall of its own, and the app's stops it as `stopped`. Kept
+    /// because the contract and the gateway already take the word.
     Uninstall,
 }
 
@@ -256,16 +256,19 @@ fn slept_between(from: (Instant, SystemTime), to: (Instant, SystemTime)) -> Opti
     (gap >= JUMP).then_some(gap.as_secs())
 }
 
-/// Holds the machine awake, or lets it sleep again.
-pub fn keep_awake(on: bool) -> anyhow::Result<()> {
+/// Holds the machine awake, or lets it sleep again. Whether that changed
+/// what was asked before.
+pub fn keep_awake(on: bool) -> anyhow::Result<bool> {
     #[cfg(target_os = "macos")]
     return mac::keep_awake(on);
     #[cfg(not(target_os = "macos"))]
     {
-        if on {
+        static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let changed = ASKED.swap(on, std::sync::atomic::Ordering::Relaxed) != on;
+        if changed && on {
             info!("Keeping this machine awake is not done on this OS yet");
         }
-        Ok(())
+        Ok(changed)
     }
 }
 
@@ -413,8 +416,9 @@ mod mac {
     /// marks the type deprecated, yet `caffeinate -s` still takes it and
     /// `pmset -g assertions` counts it. A closed lid still sleeps the Mac
     /// unless a display is attached.
-    pub fn keep_awake(on: bool) -> Result<()> {
+    pub fn keep_awake(on: bool) -> Result<bool> {
         let mut held = ASSERTION.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = on != held.is_some();
         match (on, *held) {
             (true, None) => unsafe {
                 let kind = CFStringCreateWithCString(
@@ -442,7 +446,7 @@ mod mac {
             }
             _ => {}
         }
-        Ok(())
+        Ok(changed)
     }
 }
 

@@ -6,6 +6,7 @@
 //! a pairing and reads `state` to learn how that went and whether the tunnel
 //! is up, so either side may restart at any time without the other noticing.
 
+use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -83,7 +84,7 @@ pub async fn run(dir: &Path) -> Result<()> {
     let mut service = Service::start(dir, account, run);
     let update = update::restart_due(executable, &busy, UPDATE_CHECK, IDLE_POLL, IDLE_PATIENCE);
     let cause = tokio::select! {
-        () = service.serve() => StopCause::Stopped,
+        never = service.serve() => match never {},
         _ = terminate.recv() => stop_cause().await,
         _ = interrupt.recv() => StopCause::Stopped,
         () = update => {
@@ -149,8 +150,6 @@ struct Service {
     // written.
     state: State,
     written: Option<String>,
-    // Whether this machine is kept awake, as last asked of the OS.
-    awake: bool,
 }
 
 impl Service {
@@ -188,13 +187,12 @@ impl Service {
             staged: None,
             state,
             written: None,
-            awake: false,
         };
         service.keep_told();
         service
     }
 
-    async fn serve(&mut self) {
+    async fn serve(&mut self) -> Infallible {
         let mut pairing: Option<Pairing> = None;
         let mut beat = tokio::time::interval(BEAT);
         loop {
@@ -279,21 +277,16 @@ impl Service {
     /// and lets it sleep otherwise, a new pairing's included. A tunnel the
     /// gateway refuses or removed serves no computer, so it keeps nothing
     /// awake until it is up again.
-    fn keep_awake(&mut self) {
+    fn keep_awake(&self) {
         let wanted = self.held.as_ref().is_some_and(|held| {
             held.live.as_ref().is_some_and(|live| {
                 held.link.borrow().connection() != Connection::Refused
                     && live.settings.borrow().keep_awake.unwrap_or(false)
             })
         });
-        if wanted == self.awake {
-            return;
-        }
         match power::keep_awake(wanted) {
-            Ok(()) => {
-                info!(keep_awake = wanted, "Settings applied");
-                self.awake = wanted;
-            }
+            Ok(true) => info!(keep_awake = wanted, "Settings applied"),
+            Ok(false) => {}
             Err(e) => warn!("Could not keep this machine awake: {e:#}"),
         }
     }
@@ -460,7 +453,7 @@ mod tests {
             }
         };
         tokio::select! {
-            () = service.serve() => unreachable!(),
+            never = service.serve() => match never {},
             told = tokio::time::timeout(Duration::from_secs(10), told) => told??,
         }
         let held = service.held.as_ref().unwrap();
@@ -493,7 +486,7 @@ mod tests {
             anyhow::Ok(())
         };
         tokio::select! {
-            () = service.serve() => unreachable!(),
+            never = service.serve() => match never {},
             removed = tokio::time::timeout(Duration::from_secs(10), removed) => removed??,
         }
         let held = service.held.as_ref().unwrap();
