@@ -7,6 +7,11 @@ A variant bringing itself onto a newer base runs `python scripts/variant/contrac
 Each version from 2 on has a `## <version>` section with at least one line in it: what changed in the contract, and what a pack does about it.
 One sentence per line.
 
+## 3
+
+The outbox hook types `agent_message` and `automation_stopped` are now the base's: one carries a message an agent sent to another conversation, the other tells a thread that an automation saved from it stopped.
+A pack whose alerts or report kinds used either name renames its own before it runs on this base, since the base's entry for the name is the one installed.
+
 ## 2
 
 `AgentPart.job_outbox` and `ServerPart.command_outbox` now return a mapping from each kind of outbox record to its taker, where each used to be the one taker of every line.

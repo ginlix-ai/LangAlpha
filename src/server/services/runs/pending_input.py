@@ -26,7 +26,13 @@ from pydantic import TypeAdapter, ValidationError
 
 from src.server.contracts.status import is_user_stop
 from src.server.contracts.turn_kinds import KNOWN_QUERY_TYPES, WAKE_QUERY_TYPE
-from src.server.models.chat import ChatMessage, ChatRequest, ReportSource, ShownSend
+from src.server.models.chat import (
+    ChatMessage,
+    ChatRequest,
+    ReportSource,
+    ShownSend,
+    ThreadOrigin,
+)
 from src.server.models.workflow import RetryRequest
 
 if TYPE_CHECKING:
@@ -252,21 +258,38 @@ def _stored_turn_fields(query: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-async def retried_wake_fields(thread_id: str, turn_index: int) -> dict[str, Any]:
-    """A wake turn's type and notices, for a retry that replays its checkpoint.
+def stored_origin(query: Mapping[str, Any]) -> Optional[ThreadOrigin]:
+    """Who sent the turn, as its query row keeps it (``provenance_metadata``),
+    for a retry that runs it again: an automation's or another agent's turn
+    keeps its reach and is not read as the user writing. None for a person's
+    turn, and for a record this server cannot read."""
+    stored = (query.get("metadata") or {}).get("origin")
+    if not isinstance(stored, dict):
+        return None
+    try:
+        return ThreadOrigin.model_validate(stored)
+    except ValidationError:
+        return None
+
+
+async def retried_replay_fields(thread_id: str, turn_index: int) -> dict[str, Any]:
+    """What a retry that replays a turn's checkpoint takes from its query row:
+    its origin, and a wake turn's type and notices.
 
     The checkpoint holds the wake block with its quiet hint, so the retry must
     still be a wake turn, or quiet would be refused against the very message
-    it replays and the live row would lose what fired. Other turns replay as
-    they always have.
+    it replays and the live row would lose what fired.
     """
     from src.server.database.conversation.queries import get_query_at_turn
 
     query = await get_query_at_turn(thread_id, turn_index)
-    if query is None or query.get("type") != WAKE_QUERY_TYPE:
+    if query is None:
         return {}
-    fields = _stored_turn_fields(query)
-    return {"query_type": fields["query_type"], "wakeup": fields["wakeup"]}
+    fields: dict[str, Any] = {"origin": stored_origin(query)}
+    if query.get("type") == WAKE_QUERY_TYPE:
+        stored = _stored_turn_fields(query)
+        fields.update(query_type=stored["query_type"], wakeup=stored["wakeup"])
+    return fields
 
 
 async def unstarted_regenerate_request(
@@ -338,6 +361,7 @@ async def input_rerun_request(
         workspace_id=workspace_id,
         messages=[{"role": "user", "content": query["content"]}],
         **_stored_turn_fields(query),
+        origin=stored_origin(query),
         checkpoint_id=pending.checkpoint_id,
         additional_context=body.additional_context if body else None,
         chart_views=body.chart_views if body else None,

@@ -4,11 +4,34 @@ Each is stored in rows, sent on the stream or matched outside Python, so it is
 declared once, as a value, and never derived from a name in code.
 """
 
+from dataclasses import dataclass
 from typing import Literal, Optional, get_args
 
 #: The layout the web app was in when the user sent a turn: ``phone`` below a
 #: 768 px viewport width, ``desktop`` at or above.
 Device = Literal["phone", "desktop"]
+
+
+@dataclass(frozen=True, slots=True)
+class TurnOrigin:
+    """Who started a turn, as its run line names them (``run_line.py``).
+
+    ``kind`` is ``agent``, ``automation`` or a system origin; a person's turn
+    has no origin at all. ``agent`` and ``thread_id`` name the agent and the
+    thread it sent the turn from, for an ``agent`` origin; ``name`` and
+    ``saved_from`` the automation and the thread it was saved from, for an
+    ``automation``. ``reports_back`` is the clause the run line adds when the
+    thread that handed the turn off is told when it ends: the caller words
+    it, and supplies it only where that holds.
+    """
+
+    kind: str
+    agent: str | None = None
+    thread_id: str | None = None
+    name: str | None = None
+    saved_from: str | None = None
+    reports_back: str | None = None
+
 
 #: What the agent's guidance for a send of comments says beyond how to answer
 #: any, which ``harness/agent/middleware/comment_guidance.py`` words.

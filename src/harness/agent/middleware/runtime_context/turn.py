@@ -67,7 +67,8 @@ from harness.agent.middleware.runtime_context.surface import (
 )
 from harness.agent.middleware.runtime_context.templates import render_template
 from harness.agent.middleware.runtime_context.turn_context import ForkNotice, HomeAway
-from harness.agent.wire import Device
+from harness.agent.middleware.runtime_context.run_line import reports_back, started_by
+from harness.agent.wire import Device, TurnOrigin
 
 logger = logging.getLogger(__name__)
 
@@ -302,8 +303,8 @@ class TurnContextMiddleware(AgentMiddleware):
         platform: Surface this turn arrived on (web, slack, market_view, ...).
         device: The layout the web app was in when the user sent the turn
             (``phone`` or ``desktop``); None from every other client.
-        origin: Who started the thread (agent, automation, system).
-        origin_agent: Which agent, for an ``agent`` origin.
+        origin: Who started the turn (agent, automation, system), and from
+            which thread; None for a person's.
         surface_rules: Delivery rules the posting client wrote for its own
             surface. They stand in for langalpha's built-in line, because the
             client that renders the reply is the authority on what it accepts.
@@ -333,8 +334,7 @@ class TurnContextMiddleware(AgentMiddleware):
         last_turn_at: datetime | None = None,
         platform: str | None = None,
         device: Device | None = None,
-        origin: str | None = None,
-        origin_agent: str | None = None,
+        origin: TurnOrigin | None = None,
         surface_rules: str | None = None,
         inherits_rules: bool = False,
         disk_free_mb: int | None = None,
@@ -352,7 +352,7 @@ class TurnContextMiddleware(AgentMiddleware):
         self._platform = platform
         self._device = device
         self._origin = origin
-        self._origin_agent = origin_agent
+        self._origin_kind = origin.kind if origin else None
         self._surface_rules = surface_rules
         self._inherits_rules = inherits_rules
         self._disk_free_mb = disk_free_mb
@@ -377,7 +377,7 @@ class TurnContextMiddleware(AgentMiddleware):
             market = self._market(state)
             zone = self._zone(state)
             key = rules_key(
-                surface, self._origin, self._is_subagent, self._surface_rules
+                surface, self._origin_kind, self._is_subagent, self._surface_rules
             )
             last = _last_rules_key(state)
             if resumed or self._inherits_rules:
@@ -399,7 +399,7 @@ class TurnContextMiddleware(AgentMiddleware):
             # origin changes the key and restates the surface, without the line.
             handoff = (
                 _is_automation_key(last)
-                and self._origin is None
+                and self._origin_kind is None
                 and not self._is_subagent
             )
             # A turn with no rules of its own (the mobile app sends no
@@ -433,7 +433,7 @@ class TurnContextMiddleware(AgentMiddleware):
                 if key is None or key == last
                 else render_surface_rules(
                     surface,
-                    self._origin,
+                    self._origin_kind,
                     self._is_subagent,
                     self._surface_rules,
                     handoff=handoff,
@@ -445,7 +445,7 @@ class TurnContextMiddleware(AgentMiddleware):
                 "source": "harness",
                 "surface": surface.name,
                 "symbol": surface.symbol,
-                "origin": self._origin,
+                "origin": self._origin_kind,
                 # The market and zone this row's session line is about, so the
                 # next row can tell a market or clock change from a session
                 # that did not move.
@@ -646,7 +646,8 @@ class TurnContextMiddleware(AgentMiddleware):
             "market": market,
             "surface": surface.name,
             "symbol": surface.symbol,
-            "started_by": started_by(self._origin, self._origin_agent),
+            "started_by": started_by(self._origin),
+            "reports_back": reports_back(self._origin),
             "is_subagent": self._is_subagent,
             "surface_rules": surface_rules,
             "disk_free_mb": self._disk_free_mb,
@@ -726,21 +727,6 @@ def _withdrawn(state: Any, stamp: str, now: datetime) -> dict[str, Any] | None:
         created_at=now,
     )
     return {"messages": [build_update_message(row)]}
-
-
-# -- the run line -----------------------------------------------------------
-
-#: Agents that start a turn for the user, as the run line names them.
-_FOR_THE_USER = {"chief_of_staff": "the Chief of Staff"}
-
-
-def started_by(origin: str | None, agent: str | None) -> str | None:
-    """Who the run line says started the thread: an agent that acts for the
-    user is named as doing so, since the analyst otherwise reads its hand-off
-    as the user's own words."""
-    if origin == "agent" and agent in _FOR_THE_USER:
-        return f"{_FOR_THE_USER[agent]}, on the user's behalf"
-    return origin
 
 
 # -- the delivery rules -----------------------------------------------------

@@ -69,7 +69,7 @@ def default_engine(config_data: Mapping[str, Any], *, autodetect: bool = True) -
 
 def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
     """What the user sees of the agent's work, and the main agent's own reach
-    to the user and its thread. A preview and a widget are shown whoever
+    to the user, its thread and the user's other conversations. A preview and a widget are shown whoever
     makes them, so subagents share them; the rest is the main agent's alone:
     a subagent reports to its parent, never to a person, and has no thread
     of its own to come back to or report to."""
@@ -158,6 +158,25 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
                 place=AFTER_PLAN,
             )
         )
+        # Its own words to another of the user's conversations, whichever
+        # role it plays, which picks the reach it is told of. Not in a shared
+        # workspace, where other members write what steers this agent, and
+        # whose threads no message reaches.
+        from src.server.services.turn_origin import message_agent_bound
+
+        if message_agent_bound(own_data=build.own_data):
+            from src.tools.agent_messages.tool import build_message_agent_tool
+
+            message = build_message_agent_tool(build.role)
+            sets.append(
+                ToolSet(
+                    name="agent_messages",
+                    tools=(message,),
+                    free_of_computer=(message.name,),
+                    main_only=True,
+                    place=AFTER_PLAN,
+                )
+            )
     # The Chief of Staff's hand-off to a workspace's analyst: new analysis
     # goes to a workspace, never to a subagent of its own.
     if build.role == "chief_of_staff":

@@ -15,6 +15,7 @@ import src.packs as packs
 from harness.agent.middleware.direct_mcp import METADATA_KEY
 from harness.agent.middleware.wakeups import TOOL_NAME as WAKEUP_TOOL_NAME
 from src.server.contracts.turn_kinds import is_notification_type
+from src.tools.agent_messages.tool import TOOL_NAME as MESSAGE_TOOL_NAME
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
 from src.utils.nested import without_keys
 
@@ -76,7 +77,15 @@ _EARLIER_SECRETARY_TOOL_NAMES = frozenset(
 # Chief of Staff manages the same rows through it now. No tool can be named
 # this, so the kind never meets a real call's name.
 _LA_RUN = "\x00la"
-_SECRETARY_TOOL_NAMES = _EARLIER_SECRETARY_TOOL_NAMES | {HANDOFF_TOOL_NAME, _LA_RUN}
+# A message to another of the owner's conversations names that thread and is
+# written for its agent, not the thread's readers: it goes as a hand-off does,
+# and its answer's slip keeps no id, title or workspace name of the other thread.
+_MESSAGE_SLIP_PRIVATE_KEYS = frozenset({"thread_id", "title", "workspace_name"})
+_SECRETARY_TOOL_NAMES = _EARLIER_SECRETARY_TOOL_NAMES | {
+    HANDOFF_TOOL_NAME,
+    MESSAGE_TOOL_NAME,
+    _LA_RUN,
+}
 # The retired user data tools answered with raw rows until they dropped the
 # owner's user_id, and threads stored before then still spell it out in the
 # answer text, as a repr or JSON pair no key strip reaches. The tools are gone
@@ -408,6 +417,8 @@ class ShareRedaction:
         # An answer no call can be named for may be a wakeup's too.
         if call_name in (None, WAKEUP_TOOL_NAME) and isinstance(data.get("artifact"), dict):
             data["artifact"] = without_keys(data["artifact"], _WAKEUP_ORDER_KEYS)
+        if call_name in (None, MESSAGE_TOOL_NAME) and isinstance(data.get("artifact"), dict):
+            data["artifact"] = without_keys(data["artifact"], _MESSAGE_SLIP_PRIVATE_KEYS)
         content = data.get("content")
         if rule == "blank":
             data["content"] = ""

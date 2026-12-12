@@ -25,6 +25,11 @@ from typing import Any
 
 import src.packs as packs
 from src.packs import PackError, stored_name_problem
+from src.server.database.agent_messages import (
+    AGENT_MESSAGE_HOOK,
+    AUTOMATION_STOPPED_HOOK,
+    RECEIVER_OWED_SQL,
+)
 from src.server.database.runs.command_runs import COMMAND_OWED_SQL
 from src.server.database.runs.command_runs import HOOK_TYPE as COMMAND_REPORT_HOOK
 from src.server.database.runs.command_runs import NOTICE_HOOK_TYPE as COMMAND_NOTICE_HOOK
@@ -33,8 +38,25 @@ from src.server.database.runs.hook_jobs import RESTART_RESUME_HOOK
 from src.server.database.wakeups.contract import WAKEUP_OWED_SQL, owed_sql
 from src.server.database.wakeups.contract import ordering_key as wakeup_key
 
-#: The report-backs that are not alerts: a task's, an analyst's, a command's.
-REPORT_HOOK_TYPES = ("task_report_back", "report_back", COMMAND_REPORT_HOOK)
+#: The report-backs that are not alerts: a task's, an analyst's, a command's,
+#: another agent's message and an automation's stop notice.
+REPORT_HOOK_TYPES = (
+    "task_report_back",
+    "report_back",
+    COMMAND_REPORT_HOOK,
+    AGENT_MESSAGE_HOOK,
+    AUTOMATION_STOPPED_HOOK,
+)
+#: The report-backs on their thread's own chain, keyed by that thread rather
+#: than the thread they report on (an analyst's ``report_back``), and what
+#: each one is a report of, as ``owed_report_kinds`` names it.
+THREAD_CHAIN_REPORT_KINDS = {
+    "task_report_back": "task",
+    COMMAND_REPORT_HOOK: "command",
+    AGENT_MESSAGE_HOOK: "message",
+    AUTOMATION_STOPPED_HOOK: "message",
+}
+THREAD_CHAIN_REPORT_TYPES = tuple(THREAD_CHAIN_REPORT_KINDS)
 
 
 @dataclass(frozen=True)
@@ -109,9 +131,9 @@ class AlertTable:
     #: Whether the alert ``o`` is still owed, by its type.
     owed_sql: str = field(init=False)
     #: The dead jobs ``revive_dead_alerts`` makes due again while owed: the
-    #: running alerts that wake a thread, and a command's report, which a
-    #: build that predates commands knows no executor for, each with its
-    #: owed predicate.
+    #: running alerts that wake a thread, and a command's report, a message
+    #: and a stop notice, which a build that predates them knows no executor
+    #: for, each with its owed predicate.
     revived_owed: Mapping[str, str] = field(init=False)
     revived_types_sql: str = field(init=False)
     revived_owed_sql: str = field(init=False)
@@ -134,7 +156,11 @@ class AlertTable:
         running = tuple(t for t in types if t in self.running)
         revived = {
             t: a.owed_sql for t, a in self.alerts.items() if a.wakes and t in self.running
-        } | {COMMAND_REPORT_HOOK: COMMAND_OWED_SQL}
+        } | {
+            COMMAND_REPORT_HOOK: COMMAND_OWED_SQL,
+            AGENT_MESSAGE_HOOK: RECEIVER_OWED_SQL,
+            AUTOMATION_STOPPED_HOOK: RECEIVER_OWED_SQL,
+        }
         report_types = "hook_type IN " + sql_list((*REPORT_HOOK_TYPES, *types))
         put("types", types)
         put("running_types", running)

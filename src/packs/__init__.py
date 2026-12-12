@@ -56,7 +56,7 @@ if TYPE_CHECKING:
 
 #: The version of what a pack may rely on (``src/packs/CONTRACT.txt``), raised
 #: by a change that removes or alters a line of that catalog.
-CONTRACT_VERSION = 2
+CONTRACT_VERSION = 3
 
 
 class PackError(RuntimeError):

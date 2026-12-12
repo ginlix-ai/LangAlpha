@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 from datetime import datetime
 
-from harness.agent.wire import Device
+from harness.agent.wire import Device, TurnOrigin
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,10 +86,8 @@ class TurnContext:
     # The layout the web app was in when the user sent the turn (phone or
     # desktop); None from every other client.
     device: Device | None = None
-    origin: str | None = None
-    # The agent that sent an agent-origin turn (``chief_of_staff``),
-    # which the turn row names as acting for the user.
-    origin_agent: str | None = None
+    # Who started the turn, which the run line names; None for a person's.
+    origin: TurnOrigin | None = None
     surface_rules: str | None = None
     # A turn nobody sent (the harness reporting finished background work) runs
     # under the last rules stated, the way a resumed interrupt does, rather

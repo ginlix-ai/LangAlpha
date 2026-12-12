@@ -16,12 +16,13 @@ from src.server.database.runs._outbox_sql import (
     _THREAD_REPORT_TYPES_SQL,
     _hook_types,
     _park_uncounted,
-    _steer_due_at_sql,
+    due_payload_sql,
+    due_retry_sql,
+    parked_sql,
 )
-from src.server.database.runs.alerts import REPORT_HOOK_TYPES
+from src.server.database.runs.alerts import REPORT_HOOK_TYPES, THREAD_CHAIN_REPORT_TYPES
 from src.server.database.runs.alerts import sql_list as _sql_list
 from src.server.database.runs.alerts import table as alert_table
-from src.server.database.runs.command_runs import HOOK_TYPE as COMMAND_REPORT_HOOK
 from src.server.database.runs.hook_jobs import RESTART_RESUME_HOOK
 from src.server.database.runs.outbox import (
     AWAITS_COMPUTER,
@@ -116,7 +117,8 @@ async def release_deferred_notifications(conn, thread_id: str) -> int:
     """Flip the deferred (``next_retry_at='infinity'``) report-backs and
     alerts owed to a thread due.
 
-    A task report-back and an alert are the thread's own rows; an analyst's
+    A report on the thread's own chain (``THREAD_CHAIN_REPORT_TYPES``) and an
+    alert are the thread's own rows; an analyst's
     report-back (``report_back``) belongs to the analyst's thread and is keyed
     on the thread it reports to, so each is matched by its own column. Runs on the
     caller's connection so the release commits atomically with the finalize
@@ -131,7 +133,8 @@ async def release_deferred_notifications(conn, thread_id: str) -> int:
     only a hold the ending turn left on it is dropped, so the turn after
     takes it in. A restart's resume parked behind a turn is released too,
     to find that turn ended. So is held, never due, an alert nothing here
-    delivers (``alerts``).
+    delivers (``alerts``). A type due by its payload is released there
+    (``due_payload_sql``), and one already due or backing off is left alone.
     """
     alerts = alert_table()
     async with conn.cursor() as cur:
@@ -139,12 +142,13 @@ async def release_deferred_notifications(conn, thread_id: str) -> int:
             f"""
             UPDATE hook_outbox o
             SET next_retry_at = CASE WHEN o.hook_type IN {alerts.silent_types_sql}
-                                     THEN o.next_retry_at ELSE NOW() END,
-                payload = o.payload - 'steered_run_id'
+                                     THEN o.next_retry_at
+                                     ELSE {due_retry_sql("NOW()", "o")} END,
+                payload = {due_payload_sql("o.payload - 'steered_run_id'", "NOW()", "o")}
             WHERE o.status = 'pending'
-              AND o.next_retry_at = 'infinity'::timestamptz
+              AND {parked_sql("o")}
               AND (
-                (o.hook_type IN {_sql_list(("task_report_back", COMMAND_REPORT_HOOK, RESTART_RESUME_HOOK, *alerts.types))}
+                (o.hook_type IN {_sql_list((*THREAD_CHAIN_REPORT_TYPES, RESTART_RESUME_HOOK, *alerts.types))}
                  AND o.conversation_thread_id = %s)
                 OR (o.hook_type = 'report_back' AND o.ordering_key = %s)
               )
@@ -297,19 +301,17 @@ async def release_for_reachable_computers() -> List[Dict[str, Any]]:
     executors decide what is owed now. So does a restart's resume past its
     TTL, whose executor declines it now rather than when the computer is
     back, so its stop settles and says why. One a live turn holds is left
-    to that turn's confirm or ending. A steer is due by its ``due_at``, as
-    every pending steer is (``_STEER_DUE_SQL``).
+    to that turn's confirm or ending. A type due by its payload is released
+    there (``due_payload_sql``).
     """
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""
                 UPDATE hook_outbox o
-                SET next_retry_at = CASE WHEN o.hook_type = 'steer'
-                                         THEN o.next_retry_at ELSE NOW() END,
-                    payload = CASE WHEN o.hook_type = 'steer'
-                                   THEN {_steer_due_at_sql("o.payload", "NOW()")}
-                                   ELSE o.payload END - '{AWAITS_COMPUTER}'
+                SET next_retry_at = {due_retry_sql("NOW()", "o")},
+                    payload = {due_payload_sql("o.payload", "NOW()", "o")}
+                        - '{AWAITS_COMPUTER}'
                 WHERE o.status = 'pending'
                   AND o.next_retry_at = 'infinity'::timestamptz
                   AND o.payload ? '{AWAITS_COMPUTER}'
@@ -395,7 +397,7 @@ PARKED_REPORT_TTL_DAYS = 7
 #: it was written, which a report delayed on the way (a suspension) outlives.
 PARKED_AT = "parked_at"
 
-_PARKED_SQL = "o.next_retry_at IS NOT DISTINCT FROM 'infinity'::timestamptz"
+_PARKED_SQL = parked_sql("o")
 _UNHELD_SQL = f"""o.status = 'pending'
       AND NOT (o.payload ? 'steered_run_id')
       AND NOT (o.payload ? '{AWAITS_COMPUTER}')"""
@@ -543,8 +545,9 @@ async def release_reports_behind_idle_cards() -> List[Dict[str, Any]]:
                           IS DISTINCT FROM r.conversation_response_id::text
                 )
                 UPDATE hook_outbox o
-                SET next_retry_at = NOW(),
-                    payload = o.payload || jsonb_build_object('{CARD_RELEASED_FOR}', i.card_run)
+                SET next_retry_at = {due_retry_sql("NOW()", "o")},
+                    payload = {due_payload_sql("o.payload", "NOW()", "o")}
+                        || jsonb_build_object('{CARD_RELEASED_FOR}', i.card_run)
                 FROM idle i
                 WHERE o.hook_outbox_id = i.hook_outbox_id AND {_PARKED_REPORT_SQL}
                 RETURNING o.hook_outbox_id, o.hook_type, o.conversation_thread_id
@@ -586,9 +589,9 @@ async def list_open_notification_jobs(
     The read-model behind a watcher thread's ``pending_report_back`` when the
     outbox rows ARE the pending-registry: a job stays open from enqueue
     through the executor's terminal wait, so the reader decides from each
-    job's dispatched run whether it is still owed. Deferred rows
-    (``next_retry_at='infinity'``) are invisible: their work is parked, not
-    in progress.
+    job's dispatched run whether it is still owed. Parked rows
+    (``next_retry_at='infinity'`` with no ``due_at``) are invisible: their
+    work is parked, not in progress.
     """
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -600,7 +603,8 @@ async def list_open_notification_jobs(
                   AND hook_type = ANY(%s::varchar[])
                   AND status IN ('pending', 'claimed')
                   AND (next_retry_at IS NULL
-                       OR next_retry_at != 'infinity'::timestamptz)
+                       OR next_retry_at != 'infinity'::timestamptz
+                       OR payload ? 'due_at')
                 ORDER BY created_at, hook_outbox_id
                 LIMIT %s
                 """,

@@ -39,6 +39,7 @@ from src.server.database.runs._outbox_sql import (
     _IS_PLATFORM_SQL,
     _IS_USER_SQL,
     _LIVE_STEER_SQL,
+    _PAYLOAD_DUE_TYPES_SQL,
     _close_task_steers,
     _end_thread_steers,
     _repark_thread_steers,
@@ -97,9 +98,10 @@ async def enqueue_hooks(
 AWAITS_COMPUTER = "awaits_computer"
 
 
-# Due by its own clock: released by its run's ending, or backing off a nack.
-_STEER_DUE_SQL = """(
-    o.hook_type = 'steer'
+# Due by its own clock (``PAYLOAD_DUE_TYPES``): written, released by a run's
+# ending, or backing off a nack.
+_PAYLOAD_DUE_SQL = f"""(
+    o.hook_type IN {_PAYLOAD_DUE_TYPES_SQL}
     AND o.next_retry_at = 'infinity'::timestamptz
     AND o.payload ? 'due_at'
     AND (o.payload->>'due_at')::timestamptz <= NOW()
@@ -227,8 +229,9 @@ async def claim_outbox_jobs(
     in-flight quotas) without disturbing chain discipline: an excluded head
     still blocks its ordering key's later jobs, it just isn't leased.
 
-    A pending steer is due by its payload's ``due_at``, never by
-    ``next_retry_at`` (``_STEER_DUE_SQL``). A parked one is also due once its
+    A pending steer, agent message or stop notice is due by its payload's
+    ``due_at``, never by ``next_retry_at`` (``_PAYLOAD_DUE_SQL``), so a build
+    that predates its type never claims it. A parked steer is also due once its
     owner is over and nothing will take it in (``_STEER_SAFETY_NET_SQL``), so
     its release does not hang on any one finalize path running to the end.
 
@@ -256,7 +259,7 @@ async def claim_outbox_jobs(
                         (o.status = 'pending'
                          AND (o.next_retry_at IS NULL
                               OR o.next_retry_at <= NOW()
-                              OR {_STEER_DUE_SQL}
+                              OR {_PAYLOAD_DUE_SQL}
                               OR {_STEER_SAFETY_NET_SQL}))
                         OR (o.status = 'claimed'
                             AND o.lease_expires_at <= NOW()
@@ -308,7 +311,7 @@ async def claim_outbox_jobs(
                             (o.status = 'pending'
                              AND (o.next_retry_at IS NULL
                                   OR o.next_retry_at <= NOW()
-                                  OR {_STEER_DUE_SQL}
+                                  OR {_PAYLOAD_DUE_SQL}
                                   OR {_STEER_SAFETY_NET_SQL}))
                             OR (o.status = 'claimed'
                                 AND o.lease_expires_at <= NOW()
@@ -350,9 +353,10 @@ async def claim_outbox_jobs(
                         -- of its runway already burned.
                         lease_expires_at =
                             clock_timestamp() + make_interval(secs => %s),
-                        -- A claimed steer is due by its lease; psycopg
-                        -- cannot load 'infinity'. Every way back to pending
-                        -- writes 'infinity' and its due_at again.
+                        -- A claimed job due by its payload is due by its
+                        -- lease; psycopg cannot load 'infinity'. Every way
+                        -- back to pending writes 'infinity' and its due_at
+                        -- again.
                         next_retry_at = CASE
                             WHEN h.next_retry_at = 'infinity'::timestamptz
                                 THEN NULL
@@ -362,7 +366,7 @@ async def claim_outbox_jobs(
                         -- (``park_for_computer``): a park of another kind
                         -- must not be released when that computer connects.
                         payload = CASE
-                            WHEN h.hook_type = 'steer'
+                            WHEN h.hook_type IN {_PAYLOAD_DUE_TYPES_SQL}
                                 THEN h.payload - 'due_at'
                             ELSE h.payload
                         END - '{AWAITS_COMPUTER}'
@@ -702,16 +706,18 @@ async def nack_outbox_job(
                                 WHEN {_spent_sql()} >= %s THEN 'dead'
                                 ELSE 'pending'
                             END,
-                            -- A steer backs off in its payload (see
-                            -- _STEER_DUE_SQL), so a build that cannot run it
-                            -- never claims it.
+                            -- A job due by its payload backs off in it (see
+                            -- _PAYLOAD_DUE_SQL), so a build that cannot run
+                            -- it never claims it.
                             next_retry_at = CASE
-                                WHEN hook_type = 'steer' AND {_spent_sql()} < %s
+                                WHEN hook_type IN {_PAYLOAD_DUE_TYPES_SQL}
+                                     AND {_spent_sql()} < %s
                                     THEN 'infinity'::timestamptz
                                 ELSE {_NACK_BACKOFF_SQL}
                             END,
                             payload = CASE
-                                WHEN hook_type = 'steer' AND {_spent_sql()} < %s
+                                WHEN hook_type IN {_PAYLOAD_DUE_TYPES_SQL}
+                                     AND {_spent_sql()} < %s
                                     THEN {_steer_due_at_sql("payload", _NACK_BACKOFF_SQL)}
                                 ELSE payload
                             END,

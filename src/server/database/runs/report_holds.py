@@ -24,7 +24,8 @@ async def list_steerable_report_jobs(
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""
-                SELECT hook_outbox_id, hook_type, run_id, payload, created_at
+                SELECT hook_outbox_id, hook_type, run_id, conversation_thread_id,
+                       payload, created_at
                 FROM hook_outbox
                 WHERE ((ordering_key = %s
                         AND hook_type IN {_THREAD_REPORT_TYPES_SQL})
@@ -148,7 +149,8 @@ async def hold_steered_report_jobs(job_ids: List[str], *, run_id: str) -> List[s
                 )
                 UPDATE hook_outbox
                 SET next_retry_at = 'infinity'::timestamptz,
-                    payload = COALESCE(payload, '{{}}'::jsonb)
+                    -- Parked: a due_at left on would let the claim take it.
+                    payload = (COALESCE(payload, '{{}}'::jsonb) - 'due_at')
                         || jsonb_build_object('steered_run_id', %s::text)
                 WHERE hook_outbox_id = ANY(%s::uuid[])
                   AND {alert_table().steerable_report_sql}

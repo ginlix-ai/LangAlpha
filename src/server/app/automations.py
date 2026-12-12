@@ -31,6 +31,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from src.server.contracts.automation_keys import SAVED_FROM_THREAD_KEY
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
 from src.server.database.home_workspace import is_home_row
@@ -73,6 +74,13 @@ router = APIRouter(prefix="/api/v1", tags=["Automations"])
 # =============================================================================
 
 
+def _caller_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """A caller's metadata without the conversation an automation was saved
+    from, which only the save that made it states (``automations/file.py``):
+    its runs may message that conversation, and its stop tells it."""
+    return {k: v for k, v in metadata.items() if k != SAVED_FROM_THREAD_KEY}
+
+
 @router.post("/automations", response_model=AutomationResponse, status_code=201)
 @handle_api_exceptions("create automation", logger, conflict_on_value_error=True)
 async def create_automation(
@@ -82,6 +90,8 @@ async def create_automation(
 ):
     """Create a new scheduled automation."""
     await cli_approval.automation_runs(http_request, principal, "create", body=request)
+    if request.metadata:
+        request = request.model_copy(update={"metadata": _caller_metadata(request.metadata)})
     try:
         automation = await handler.create_automation(user_id=principal.user_id, data=request)
     except handler.DeliveryRefused as e:
@@ -94,13 +104,18 @@ async def create_automation(
 async def list_automations(
     principal: ReadPrincipal,
     status: str | None = Query(None, description="Filter by status"),
+    saved_from_thread_id: UUID | None = Query(
+        None, description="Only automations saved from this thread"
+    ),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
     """List automations for the current user, each with its newest execution."""
+    saved_from = str(saved_from_thread_id) if saved_from_thread_id else None
     automations, total = await auto_db.list_automations(
         principal.user_id,
         status=status,
+        saved_from_thread_id=saved_from,
         limit=limit,
         offset=offset,
     )
@@ -244,10 +259,13 @@ async def update_automation(
         http_request, principal, "edit", automation_id=str(automation_id), body=request
     )
     try:
+        fields = request.model_dump(exclude_none=True)
+        if fields.get("metadata"):
+            fields["metadata"] = _caller_metadata(fields["metadata"])
         automation = await handler.update_automation(
             automation_id=str(automation_id),
             user_id=user_id,
-            fields=request.model_dump(exclude_none=True),
+            fields=fields,
         )
     except handler.DeliveryRefused as e:
         return _delivery_refused(e)

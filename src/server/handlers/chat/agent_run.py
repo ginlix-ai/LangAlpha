@@ -36,6 +36,7 @@ from src.server.services.forks.start import ThreadStart
 from src.server.database.workspace import update_workspace_activity
 from src.server.services.commands.mirror import mirror_computer
 from src.server.services.computer_disk import TURN_MEASURE_MIN_INTERVAL_SECONDS
+from src.server.services import agent_messages
 from src.server.services.drive import former_memos
 from src.server.services.computer_usage.causes import computer_cause, turn_cause
 from src.server.services.history.window import runs_held
@@ -125,6 +126,7 @@ from src.server.services.runs.admission import (
     dedup_retransmit_or_raise,
 )
 from src.server.services.artifacts.comments import CommentSendScope, stamp_send
+from src.server.services.turn_origin import read_saved_from_thread
 from src.server.services.turn_runtime import TurnRoute
 
 from .admission_gate import agent_steer_of, steer_allowed, wait_or_steer
@@ -411,6 +413,13 @@ async def astream_agent_workflow(
                 yield _turn_held({"status": "held", "reason": held_by})
                 ready, steering_event = await admit()
                 yield _turn_held({"status": "released"})
+            # Admitted as a turn or a steer: the user writing starts the
+            # thread's agent-message counts again. Off the turn's path, since
+            # a missed reset only refuses a message sooner.
+            if agent_messages.written_by_user(request):
+                _fire_and_forget(
+                    agent_messages.note_user_wrote(thread_id), name="agent_messages.user_wrote"
+                )
             if not ready:
                 # Steered: the running turn, or the turn it becomes, has it.
                 # A hand-off naming a model steers only a turn running on
@@ -458,6 +467,7 @@ async def astream_agent_workflow(
                 user_id, route, retry=bool(request.retry_of_run_id)
             )
             fork_start = ForkTurnStart.read(prior_thread.fork, request, prior_thread.title)
+            saved_from = await read_saved_from_thread(request, user_id)
             turn_context = build_turn_context(
                 request,
                 prior_thread,
@@ -469,6 +479,8 @@ async def astream_agent_workflow(
                 carried_unwatched=carry.carried_unwatched(request, prior),
                 home_away=home.away,
                 home_back=home.back,
+                saved_from_thread_id=saved_from,
+                own_data=not identity.shared,
             )
 
             query_type, fork = _resolve_fork(request=request, thread_id=thread_id)
@@ -1069,6 +1081,7 @@ async def astream_agent_workflow(
             base_checkpoint_id=base_checkpoint_id,
             from_server=from_server,
             job_env=pack_added.job_env,
+            turn_origin=turn_context.origin,
         )
         # Propagate run_id to LangGraph via the top-level config key; it
         # lands on ExecutionInfo.run_id and CheckpointMetadata.run_id so

@@ -34,6 +34,7 @@ create or delete one, summarize it and get a yes. Pin down:
   tickers, which metrics, what format.
 - the thread: a fresh one each run, one ongoing thread, or this conversation.
 - delivery: in-app only, or also a chat app such as Slack, or one chat there.
+- reporting: whether a run should tell a conversation, and what should make it send.
 
 Change only what the user asked for; suggest any other edit instead of making
 it. These files are the record of the user's automations: Read them when you
@@ -67,6 +68,22 @@ Code sees these files at the same paths when the sandbox has the file mount,
 and the command's result lists each change or why a save was refused. Write a
 file in place: `sed -i` and write-then-rename helpers save a temporary file
 first, which is refused or becomes an automation of its own.
+
+## Reporting to a conversation
+
+A run's result stays in its own thread. For a run to tell a conversation, say in
+`instruction` what should make it send: "If the guidance is cut, message the
+conversation that saved this with the new figures and what changed; otherwise end
+without sending." A run's turn names the thread it was saved from. To report to
+another, put that thread's id in `instruction`; it must be one the run can reach:
+a Chief of Staff conversation, or, for an automation in a workspace, a
+conversation on that workspace's computer. The run sends with `message_agent`; a
+run that sends nothing interrupts no one.
+
+A run in a fresh thread has no record of earlier runs, so use
+`"thread": "persistent"` for one that must not report the same thing twice.
+
+If failures stop the automation, the conversation that saved it is told.
 
 ## Example
 
@@ -122,7 +139,7 @@ A new one needs only what has no default, e.g. `aapl-below-200.json`:
 | trigger_config | price | See Price alerts. |
 | timezone       | no  | IANA region name, e.g. `America/New_York` (not `EST`, which ignores daylight saving). Defaults to the user's timezone. Changing it keeps a one-time automation's moment, since `next_run_at` carries its offset. |
 | instruction    | yes | The prompt each run executes. |
-| workspace_id   | no  | Where each run happens. Defaults to this workspace. `home`: the Chief of Staff runs it from the user's Home rather than in one workspace; best for price alerts and quick lookups. Another workspace's id runs it there. |
+| workspace_id   | no  | Where each run happens. Defaults to this workspace. `home`: the Chief of Staff runs it from the user's Home rather than in one workspace. Another workspace's id runs it there. |
 | thread         | no  | `new` (default): a fresh thread each run. `persistent`: one thread that every run continues, created by the first run (`state.last_run.thread_id` names it). `current`: continue in this conversation. A thread id: continue in that thread. |
 | llm_model      | no  | A model the user can run; `null` uses their default. An unknown name is refused with the list. |
 | delivery       | no  | Where results also go besides the app: a chat app, e.g. `["slack"]`, or one chat there by address, e.g. `["slack:T1/C0123"]` from `.agents/user/channels/available.json`, which lists every chat on each connected app; `[]` for none. A chat is checked when you save, and so is an app, which is refused while the user hasn't linked it. An app alone posts to the chat set for the automations of the workspace it runs in (Home has none), else the app's preferred chat, else the user's direct messages; to always post to the direct messages, name them, e.g. `["discord:@me"]` (`slack:<team>` on Slack). Leave sending out of `instruction`: each run sends its result there itself, a chat it missed gets the final answer, and a failed or stopped run posts a short notice. |
