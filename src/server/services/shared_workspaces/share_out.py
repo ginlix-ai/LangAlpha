@@ -83,19 +83,25 @@ async def refuse_link_change(access: Access) -> None:
         )
 
 
+def kept_in() -> HTTPException:
+    """The 403 to a publish from a workspace whose managers keep its work
+    inside it."""
+    return HTTPException(
+        status_code=403,
+        detail={
+            "type": KEPT_IN,
+            "message": "Nothing in this workspace can be published to the "
+            "knowledge base. A manager of the workspace can change that.",
+        },
+    )
+
+
 async def refuse_publish(access: Access) -> None:
     """403 to a publish to the knowledge base from a workspace whose managers
     keep its work inside it, or by a member where only a manager may publish."""
     rule, manager = await rule_for(access.shared)
     if rule == NONE:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "type": KEPT_IN,
-                "message": "Nothing in this workspace can be published to the "
-                "knowledge base. A manager of the workspace can change that.",
-            },
-        )
+        raise kept_in()
     if rule == MANAGERS and not manager:
         raise _managers_only(
             "Only a manager of this workspace can publish its work to the "

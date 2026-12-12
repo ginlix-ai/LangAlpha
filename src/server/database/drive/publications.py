@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from psycopg.types.json import Jsonb
 
 from src.server.database.activity_events import decode_cursor, encode_cursor
+from src.server.database.conversation.thread_reach import visible_sql
 from src.server.database.drive.keys import path_key
 from src.server.database.drive.reads import fetch
 
@@ -352,6 +353,56 @@ async def live_roots_of_workspace(workspace_id: str) -> list[dict[str, Any]]:
         ),
         {"workspace": str(workspace)},
     )
+
+
+#: The rows a takedown's cause changes under its own lock, in the order a
+#: workspace's delete takes them (its row, then its threads'): each thread's
+#: workspace, its shared row, then the threads, the last read with each
+#: thread's state. ``FOR KEY SHARE`` waits on every one of those changes (a
+#: ``FOR UPDATE`` each) and on no turn's plain update of a row.
+_HOLD_WORKSPACES_SQL = """
+    SELECT 1 FROM workspaces
+     WHERE workspace_id IN (SELECT workspace_id FROM conversation_threads
+                             WHERE conversation_thread_id = ANY(%(ids)s::uuid[]))
+     ORDER BY workspace_id FOR KEY SHARE
+"""
+
+_HOLD_SHARED_SQL = """
+    SELECT 1 FROM shared_workspaces
+     WHERE workspace_id IN (SELECT workspace_id FROM conversation_threads
+                             WHERE conversation_thread_id = ANY(%(ids)s::uuid[]))
+     ORDER BY workspace_id FOR KEY SHARE
+"""
+
+_HELD_THREADS_SQL = f"""
+    SELECT t.conversation_thread_id::text AS thread_id, w.status IS DISTINCT FROM 'deleted' AS live,
+           {visible_sql("t", "w.user_id", "%(reader)s")} AS reached,
+           COALESCE(NOT s.everyone AND s.share_out = 'none', false) AS kept_in
+      FROM conversation_threads t
+      JOIN workspaces w ON w.workspace_id = t.workspace_id
+      LEFT JOIN shared_workspaces s ON s.workspace_id = t.workspace_id
+     WHERE t.conversation_thread_id = ANY(%(ids)s::uuid[])
+     ORDER BY t.conversation_thread_id
+       FOR KEY SHARE OF t
+"""
+
+
+async def hold_threads(tx: Tx, thread_ids: list[str], reader: str) -> dict[str, dict[str, Any]]:
+    """Hold, until ``tx`` ends, what a takedown's cause changes for each of
+    ``thread_ids``: the thread made private, its workspace deleted, or its
+    work kept inside it. A change that committed first is read here; one
+    still to come waits for ``tx`` to commit, so its takedown finds what
+    ``tx`` recorded. Each thread found, by id: ``live`` (its workspace not
+    deleted), ``reached`` (``reader`` sees it, ``thread_reach.visible_sql``)
+    and ``kept_in`` (its workspace's rule in force is "no one",
+    ``share_out.in_force``), each by the id as ``thread_ids`` spells it."""
+    spelled = {str(u): t for t in thread_ids if (u := _uuid(t)) is not None}
+    if not spelled:
+        return {}
+    params = {"ids": sorted(spelled), "reader": reader}
+    await tx.all(_HOLD_WORKSPACES_SQL, params)
+    await tx.all(_HOLD_SHARED_SQL, params)
+    return {spelled[r["thread_id"]]: r for r in await tx.all(_HELD_THREADS_SQL, params)}
 
 
 def _uuid(value: Any) -> uuid.UUID | None:

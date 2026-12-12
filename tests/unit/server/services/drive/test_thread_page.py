@@ -337,6 +337,11 @@ def publishing(monkeypatch):
     monkeypatch.setattr(content_bytes, "upload", AsyncMock(side_effect=AssertionError("stored")))
     monkeypatch.setattr(knowledge.publishing, "publish_bytes", publish_bytes)
     monkeypatch.setattr(knowledge.publications, "record", record)
+    # The thread still stands under the publish's lock (``publications.hold_threads``).
+    monkeypatch.setattr(
+        knowledge.publications, "hold_threads",
+        AsyncMock(return_value={"t1": {"live": True, "reached": True, "kept_in": False}}),
+    )
     monkeypatch.setattr(
         knowledge.activity, "record", lambda *a, **k: written.activity.append(a[1])
     )

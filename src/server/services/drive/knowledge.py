@@ -38,7 +38,7 @@ from src.server.database.drive import publications, publishing, reads
 from src.server.database.drive import trash as trash_rows
 from src.server.database.drive.keys import normalize, path_key
 from src.server.database.drive.records import Actor, DriveError, Entry, Space
-from src.server.database.drive.writes import ContentRef
+from src.server.database.drive.writes import ContentRef, Tx
 from src.server.database.shared_workspaces import is_holder
 from src.server.services import activity
 from src.server.services.activity import Action
@@ -48,6 +48,7 @@ from src.server.services.drive import thread_page
 from src.server.services.drive.access import knows
 from src.server.services.features import Member, org_member
 from src.server.services.policy import ORG_LIBRARY_PUBLISH
+from src.server.services.shared_workspaces import share_out
 from src.utils.storage import is_storage_enabled
 
 TITLE_MAX = publications.TITLE_MAX
@@ -488,6 +489,7 @@ async def _publish_thread(
         rows[-1] if rows else None, title or page.title, summary, path.removesuffix(".md")
     )
     async with drive.changing(space, bounds, publishing=True) as tx:
+        await _hold_threads(tx, source.thread_id, page.threads, actor.user_id)
         refusal = await _thread_check(tx.live, root_id, path if root_id is None else None)
         if refusal is not None:
             raise refusal
@@ -508,6 +510,27 @@ async def _publish_thread(
             produced=published.produced,
         )
     return Outcome(published.root.entry_id, row, root_id is None)
+
+
+async def _hold_threads(tx: Tx, thread_id: str, threads: list[str], publisher: str) -> None:
+    """The route checked the thread before its page was rendered, and its
+    takedowns (``knowledge_takedown``) look only for what was recorded: under
+    ``tx`` to its commit (``publications.hold_threads``), refuse the page once
+    a thread it shows was made private, deleted with its workspace or kept
+    inside it since, as the route would have."""
+    found = await publications.hold_threads(tx, [thread_id, *threads], publisher)
+    for shown in dict.fromkeys([thread_id, *threads]):
+        state = found.get(shown)
+        if state is not None and state["kept_in"]:
+            raise share_out.kept_in()
+        if state is None or not state["live"] or not state["reached"]:
+            if shown == thread_id:
+                raise DriveError("not_found", "No such thread")
+            raise DriveError(
+                "changed",
+                "A conversation this page shows earlier turns from was made private or "
+                "deleted while it was being published: publish it again.",
+            )
 
 
 # --- unpublishing --------------------------------------------------------------------
