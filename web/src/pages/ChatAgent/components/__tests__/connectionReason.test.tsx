@@ -1,8 +1,8 @@
 /**
  * A disconnected own machine whose helper said why: the badge names the
  * reason, the connection line leads with it and says what brings it back, and
- * neither says Disconnected beside it. A helper that keeps restarting gets a
- * note of its own, only while connected.
+ * neither says Disconnected beside it. A helper that keeps restarting, or is
+ * out of date, gets a note of its own beside the line.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
@@ -12,7 +12,7 @@ import { renderWithProviders } from '@/test/utils';
 import type { Computer, ComputerSshHealth } from '@/types/api';
 
 import { ComputerStatusIndicator } from '../computerStatusUi';
-import { ConnectionNote, HelperCrashNote, HelperOutdatedNote } from '../connectionNote';
+import { ConnectionNotes } from '../connectionNote';
 
 function health(reason: string, over: Partial<ComputerSshHealth> = {}): ComputerSshHealth {
   return { reason, since: '2026-12-08T09:00:00Z', detail: {}, helper_version: '0.2.0', crashes_24h: 0, reported_at: null, ...over };
@@ -41,7 +41,7 @@ describe('a reason from the helper', () => {
   });
 
   it('leads the connection line, with what brings it back', () => {
-    renderWithProviders(<ConnectionNote computer={machine('stopped', health('blocked'))} />);
+    renderWithProviders(<ConnectionNotes computer={machine('stopped', health('blocked'))} />);
     const line = screen.getByTestId('computer-connection');
     expect(line).toHaveAttribute('data-reason', 'blocked');
     expect(shownLine()).toBe(
@@ -51,25 +51,25 @@ describe('a reason from the helper', () => {
   });
 
   it('names the helper command on Linux, where the person paired it by hand', () => {
-    renderWithProviders(<ConnectionNote computer={machine('stopped', health('blocked'), 'Linux')} />);
+    renderWithProviders(<ConnectionNotes computer={machine('stopped', health('blocked'), 'Linux')} />);
     expect(shownLine()).toBe(
       "Blocked. It can't reach the connection server, which the network may block. Run langalpha-helper doctor there.",
     );
   });
 
   it('says since when, from what the helper said', () => {
-    renderWithProviders(<ConnectionNote computer={machine('stopped', health('asleep'))} />);
+    renderWithProviders(<ConnectionNotes computer={machine('stopped', health('asleep'))} />);
     expect(shownLine()).toMatch(/^Asleep since .+\. It reconnects when it wakes\.$/);
   });
 
   it('keeps the plain line where the helper said nothing more', () => {
-    renderWithProviders(<ConnectionNote computer={machine('stopped', health('connected'))} />);
+    renderWithProviders(<ConnectionNotes computer={machine('stopped', health('connected'))} />);
     expect(screen.getByTestId('computer-connection')).not.toHaveAttribute('data-reason');
     expect(shownLine()).toMatch(/^Disconnected since /);
   });
 
   it('sizes the line by every wording it can take, read by none', () => {
-    renderWithProviders(<ConnectionNote computer={machine('running', health('connected'))} />);
+    renderWithProviders(<ConnectionNotes computer={machine('running', health('connected'))} />);
     const line = screen.getByTestId('computer-connection');
     const copies = [...line.querySelectorAll('.invisible')];
     expect(copies.some((c) => c.textContent?.startsWith('Blocked.'))).toBe(true);
@@ -86,22 +86,22 @@ describe('an asleep Mac', () => {
 
   it('offers the setting that keeps it awake', async () => {
     const onKeepAwake = vi.fn();
-    renderWithProviders(<ConnectionNote computer={asleep()} onKeepAwake={onKeepAwake} />);
+    renderWithProviders(<ConnectionNotes computer={asleep()} onKeepAwake={onKeepAwake} />);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Keep it awake' }));
     expect(onKeepAwake).toHaveBeenCalledOnce();
   });
 
   it('offers nothing once it is kept awake, or with nowhere to go', () => {
-    const { rerender } = renderWithProviders(<ConnectionNote computer={asleep(true)} onKeepAwake={vi.fn()} />);
+    const { rerender } = renderWithProviders(<ConnectionNotes computer={asleep(true)} onKeepAwake={vi.fn()} />);
     expect(screen.queryByRole('button', { name: 'Keep it awake' })).toBeNull();
-    rerender(<ConnectionNote computer={asleep()} />);
+    rerender(<ConnectionNotes computer={asleep()} />);
     expect(screen.queryByRole('button', { name: 'Keep it awake' })).toBeNull();
   });
 });
 
 describe('a helper that keeps restarting', () => {
   it('says so while connected', () => {
-    renderWithProviders(<HelperCrashNote computer={machine('running', health('connected', { crashes_24h: 5 }))} />);
+    renderWithProviders(<ConnectionNotes computer={machine('running', health('connected', { crashes_24h: 5 }))} />);
     expect(screen.getByTestId('computer-helper-crashes')).toHaveTextContent(
       'Its helper stopped unexpectedly 5 times in the last day and restarted.',
     );
@@ -109,7 +109,7 @@ describe('a helper that keeps restarting', () => {
 
   // The server counts no further than ten, so ten may be more.
   it('says ten as ten or more', () => {
-    renderWithProviders(<HelperCrashNote computer={machine('running', health('connected', { crashes_24h: 10 }))} />);
+    renderWithProviders(<ConnectionNotes computer={machine('running', health('connected', { crashes_24h: 10 }))} />);
     expect(screen.getByTestId('computer-helper-crashes')).toHaveTextContent(
       'Its helper stopped unexpectedly 10 or more times in the last day and restarted.',
     );
@@ -117,10 +117,10 @@ describe('a helper that keeps restarting', () => {
 
   it('says nothing once disconnected, or below the bar', () => {
     const { rerender } = renderWithProviders(
-      <HelperCrashNote computer={machine('stopped', health('connected', { crashes_24h: 5 }))} />,
+      <ConnectionNotes computer={machine('stopped', health('connected', { crashes_24h: 5 }))} />,
     );
     expect(screen.queryByTestId('computer-helper-crashes')).toBeNull();
-    rerender(<HelperCrashNote computer={machine('running', health('connected', { crashes_24h: 2 }))} />);
+    rerender(<ConnectionNotes computer={machine('running', health('connected', { crashes_24h: 2 }))} />);
     expect(screen.queryByTestId('computer-helper-crashes')).toBeNull();
   });
 });
@@ -132,16 +132,16 @@ describe('a helper too old to speak to the server', () => {
   };
 
   it('asks a Mac to update the app, and another machine its helper', () => {
-    const { rerender } = renderWithProviders(<HelperOutdatedNote computer={outdated('Darwin')} />);
+    const { rerender } = renderWithProviders(<ConnectionNotes computer={outdated('Darwin')} />);
     expect(screen.getByTestId('computer-helper-outdated')).toHaveTextContent(
       "This Mac's LangAlpha app is out of date, so it can't say why it disconnects, stay awake or run diagnostics. Update LangAlpha on this Mac.",
     );
-    rerender(<HelperOutdatedNote computer={outdated('Linux')} />);
+    rerender(<ConnectionNotes computer={outdated('Linux')} />);
     expect(screen.getByTestId('computer-helper-outdated')).toHaveTextContent('Update the helper on that machine.');
   });
 
   it('says nothing of a helper that is current', () => {
-    renderWithProviders(<HelperOutdatedNote computer={outdated('Darwin', false)} />);
+    renderWithProviders(<ConnectionNotes computer={outdated('Darwin', false)} />);
     expect(screen.queryByTestId('computer-helper-outdated')).toBeNull();
   });
 });

@@ -9,7 +9,7 @@ import type { Computer, ComputerReconnectTarget, ComputerStartFailure, StartFail
 
 import { apiErrorDetailMessage, apiErrorObject, apiErrorReason, apiErrorStatus } from '@/api/errors';
 import { folderMarkedOwner } from '../utils/sshLimit';
-import { connectionExplains, statusIsConnection } from '../utils/computerStatus';
+import { connectionExplains, ownConnection, statusIsConnection } from '../utils/computerStatus';
 import { activeSpecChange } from './specChangeUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -70,7 +70,7 @@ export function startFailureView(computer: Computer): StartFailureView | null {
 
 /** Whether the machine paired again with another account, which only Reconnect undoes. */
 export function pairedElsewhere(computer: Computer): boolean {
-  return statusIsConnection(computer) && !!computer.ssh?.paired_elsewhere;
+  return ownConnection(computer)?.elsewhere ?? false;
 }
 
 /**

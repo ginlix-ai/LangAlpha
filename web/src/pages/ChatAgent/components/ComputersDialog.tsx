@@ -75,8 +75,7 @@ import { apiErrorObject, apiErrorReason, apiErrorStatus } from '../utils/api';
 import { denialMessage } from '../utils/denialMessage';
 import { folderMarkedOwner } from '../utils/sshLimit';
 import { computerNameTakenMessage } from '../utils/computerName';
-import { liveComputers, ownMachineOffline } from '../utils/computerStatus';
-import { keepAwakeChoice, offersKeepAwake } from './keepAwake';
+import { liveComputers, ownConnection, ownMachineOffline } from '../utils/computerStatus';
 import { withCopy } from '@/i18n';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -340,7 +339,7 @@ function ComputersPanel({
     create.mutate(body, {
       onSuccess: (row) => {
         // This Mac, just paired: asked once whether it stays awake.
-        const asks = asksKeepAwake(row);
+        const asks = ownConnection(row)?.keepAwake === 'unasked';
         if (asks) setKeepAwakeId(row.computer_id);
         // The place it returns to shows the new machine, preparing, as its
         // own row; a question still to ask keeps the panel until it is answered.
@@ -641,11 +640,6 @@ function ComputersPanel({
       </AnimatePresence>
     </>
   );
-}
-
-/** A Mac under remote control, never asked whether it stays awake. */
-function asksKeepAwake(row: Computer): boolean {
-  return offersKeepAwake(row) && keepAwakeChoice(row) === null;
 }
 
 /** The way back's name, for the place the panel closes onto. */

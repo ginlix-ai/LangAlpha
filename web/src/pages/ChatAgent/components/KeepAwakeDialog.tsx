@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { ModalShell } from '@/components/ui/ModalShell';
 
 import { useSetKeepAwake } from '../hooks/useKeepAwake';
-import { KeepAwakeAnswers } from './keepAwakeUi';
+import { KeepAwakeAnswers, keepAwakeAsking } from './keepAwakeUi';
 
 function KeepAwakeDialog({ computerId, onClose }: { computerId: string; onClose: () => void }) {
   const { t } = useTranslation();
@@ -21,10 +21,11 @@ function KeepAwakeDialog({ computerId, onClose }: { computerId: string; onClose:
     onClose();
   };
   const footer = <KeepAwakeAnswers answer={answer} className="items-center justify-end" />;
+  const words = keepAwakeAsking(t, true);
   return (
     <ModalShell
       labelId={titleId}
-      title={t('computer.keepAwake.question', "Keep this Mac awake while it's plugged in, so the agent can reach it?")}
+      title={words.question}
       onClose={onClose}
       width="narrow"
       density="form"
@@ -32,7 +33,7 @@ function KeepAwakeDialog({ computerId, onClose }: { computerId: string; onClose:
       footer={footer}
     >
       <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }} data-testid="keep-awake-dialog">
-        {t('computer.keepAwake.questionHint')} {t('computer.keepAwake.changeLater')}
+        {words.hint}
       </p>
     </ModalShell>
   );

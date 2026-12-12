@@ -9,28 +9,13 @@ import { useTranslation } from 'react-i18next';
 import { apiErrorReason } from '@/api/errors';
 import { toast } from '@/components/ui/use-toast';
 import { queryKeys } from '@/lib/queryKeys';
-import type { ComputersResponse } from '@/types/api';
 
 import { setComputerKeepAwake } from '../utils/api';
+import { cachedComputer, patchComputerRow } from './useComputers';
 
 /** Null is "never asked", which the details show as the question again. */
 function setKeepAwake(queryClient: QueryClient, computerId: string, value: boolean | null) {
-  queryClient.setQueriesData<ComputersResponse | undefined>(
-    { queryKey: queryKeys.computers.lists() },
-    (prev) => !prev?.computers ? prev : {
-      ...prev,
-      computers: prev.computers.map((c) =>
-        c.computer_id === computerId && c.ssh ? { ...c, ssh: { ...c.ssh, keep_awake: value } } : c,
-      ),
-    },
-  );
-}
-
-function keepAwakeOf(queryClient: QueryClient, computerId: string): boolean | null {
-  return queryClient
-    .getQueriesData<ComputersResponse | undefined>({ queryKey: queryKeys.computers.lists() })
-    .flatMap(([, data]) => data?.computers ?? [])
-    .find((c) => c.computer_id === computerId)?.ssh?.keep_awake ?? null;
+  patchComputerRow(queryClient, computerId, (row) => ({ ssh: row.ssh && { ...row.ssh, keep_awake: value } }), (row) => !!row.ssh);
 }
 
 export function useSetKeepAwake() {
@@ -40,7 +25,7 @@ export function useSetKeepAwake() {
     mutationFn: ({ computerId, keepAwake }: { computerId: string; keepAwake: boolean }) =>
       setComputerKeepAwake(computerId, keepAwake),
     onMutate: ({ computerId, keepAwake }) => {
-      const before = keepAwakeOf(queryClient, computerId);
+      const before = cachedComputer(queryClient, computerId)?.ssh?.keep_awake ?? null;
       setKeepAwake(queryClient, computerId, keepAwake);
       return { before };
     },

@@ -2,14 +2,14 @@
  * The Connection section of a tunneled machine's details: its helper's
  * version and transport, the keep-awake choice on a Mac, and diagnostics on
  * request. Whether it is connected, and since when, is the connection line's
- * above it (`ConnectionNote`), so it is not said again here.
+ * above it (`ConnectionNotes`), so it is not said again here.
  *
  * Checks travel with every failure report on their own, so a machine whose
  * tunnel can't come up shows them without asking. Log lines go only when the
  * person asks for them here, since they name the machine's user, host and
  * folders.
  */
-import { useId, useState, type Ref } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, X } from 'lucide-react';
 
@@ -23,10 +23,9 @@ import { relativeTime } from '@/lib/format';
 import type { Computer, HelperCheck, HelperDiagnostics } from '@/types/api';
 
 import { useHelperDiagnostics } from '../hooks/useHelperDiagnostics';
-import { checkLabel, failureWords, reportedChecks } from '../utils/computerHealth';
+import { checkLabel, failureWords } from '../utils/connectionLine';
 import { ownConnection } from '../utils/computerStatus';
 import { DiagnosticsTimeout } from '../utils/helperDiagnostics';
-import { offersKeepAwake } from './keepAwake';
 import { KeepAwakeSetting } from './keepAwakeUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -40,32 +39,26 @@ const TRANSPORTS: Record<string, string> = {
 };
 
 /** The transport a connected helper said it uses, in words; anything else shows as sent. */
-function transportText(t: Translate, transport: unknown): string | null {
-  if (typeof transport !== 'string' || !transport) return null;
+function transportText(t: Translate, transport: string | null): string | null {
+  if (!transport) return null;
   const key = TRANSPORTS[transport];
   return key ? t(key) : transport;
 }
 
-export function ComputerConnection({ computer, keepAwakeRef }: {
-  computer: Computer;
-  /** Where the details land on the keep-awake choice. */
-  keepAwakeRef?: Ref<HTMLDivElement>;
-}) {
+export function ComputerConnection({ computer }: { computer: Computer }) {
   const { t } = useTranslation();
   const connection = ownConnection(computer);
-  if (!connection || !computer.ssh?.tunnel) return null;
-  const health = computer.ssh.health ?? null;
-  // What a hello said, while that hello's tunnel is the one up.
-  const live = connection.hello;
-  const transport = live ? transportText(t, health?.detail?.transport) : null;
+  const helper = connection?.helper;
+  if (!connection || !helper) return null;
+  const transport = transportText(t, helper.transport);
   // A failure report's checks, which the helper sent while it couldn't connect.
-  const reported = connection.tunnelUp ? null : reportedChecks(health);
-  const rows = !!health?.helper_version || !!transport;
+  const reported = helper.reportedChecks;
+  const rows = !!helper.version || !!transport;
   const checks = !!reported && reported.length > 0;
-  const keepAwake = offersKeepAwake(computer);
+  const keepAwake = connection.keepAwake !== 'unoffered';
   // Only a helper that has said hello, which names its version, answers an
   // ask; an older one, or a tunnel script, never would.
-  const diagnostics = !!health?.helper_version;
+  const diagnostics = !!helper.version;
   // A tunnel whose helper never said anything has nothing to show here, and
   // a heading alone would read as a section that failed to load.
   if (!rows && !checks && !keepAwake && !diagnostics) return null;
@@ -75,10 +68,10 @@ export function ComputerConnection({ computer, keepAwakeRef }: {
       <h3 className="computer-details-title">{t('computer.connectionDetails.title', 'Connection')}</h3>
       {rows && (
         <dl className="computer-card-spec mt-0">
-          {health?.helper_version && (
+          {helper.version && (
             <div>
               <dt>{t('computer.connectionDetails.helper', 'Helper')}</dt>
-              <dd><span className="truncate font-mono">{health.helper_version}</span></dd>
+              <dd><span className="truncate font-mono">{helper.version}</span></dd>
             </div>
           )}
           {transport && (
@@ -89,9 +82,9 @@ export function ComputerConnection({ computer, keepAwakeRef }: {
           )}
         </dl>
       )}
-      {checks && <CheckRows checks={reported} at={health?.reported_at ?? null} />}
-      <KeepAwakeSetting computer={computer} ref={keepAwakeRef} />
-      {diagnostics && <Diagnostics computer={computer} live={live} />}
+      {checks && <CheckRows checks={reported} at={helper.reportedAt} />}
+      <KeepAwakeSetting computer={computer} />
+      {diagnostics && <Diagnostics computer={computer} live={connection.hello} />}
     </section>
   );
 }

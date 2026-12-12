@@ -5,7 +5,7 @@
  * dialog rather than on a page of its own, so managing a machine never takes
  * the reader away from their workspaces, and back is one step.
  */
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft, Pencil } from 'lucide-react';
 
@@ -74,8 +74,9 @@ interface ComputerDetailsProps {
   focus?: 'keepAwake';
 }
 
-/** Brings a setting into view and focus; false where it is not drawn. */
-function reveal(target: HTMLElement | null): boolean {
+/** Brings a setting drawn under `root` into view and focus; false where it is not drawn. */
+function reveal(root: HTMLElement | null, setting: 'keepAwake'): boolean {
+  const target = root?.querySelector<HTMLElement>(`[data-setting="${setting}"]`);
   if (!target) return false;
   target.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   target.focus({ preventScroll: true });
@@ -108,19 +109,19 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
   const primaryHintId = useId();
   const hasSettings = (managesSpec && computer.is_always_on) || !managesSpec;
 
-  // Where an asleep Mac's connection line lands.
-  const keepAwakeRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   // The view replaced the button that opened it, so focus starts on the way
-  // back, unless it was opened onto a setting that is drawn.
-  const opensOn = useRef(focus);
-  useEffect(() => {
-    if (opensOn.current === 'keepAwake' && reveal(keepAwakeRef.current)) return;
+  // back, unless it was opened onto a setting that is drawn. Read as it
+  // opens: the panel holds `focus` for this opening only.
+  const land = useEffectEvent(() => {
+    if (focus && reveal(rootRef.current, focus)) return;
     backRef.current?.focus();
-  }, []);
+  });
+  useEffect(() => land(), []);
 
   return (
-    <div className="computer-details" style={height ? ({ '--computer-view-h': `${height}px` } as CSSProperties) : undefined}>
+    <div ref={rootRef} className="computer-details" style={height ? ({ '--computer-view-h': `${height}px` } as CSSProperties) : undefined}>
       <div className="computer-details-head">
         <button ref={backRef} type="button" className="computer-details-back" onClick={onBack}>
           <ChevronLeft className="h-3.5 w-3.5" />
@@ -201,7 +202,7 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
               thisMac={thisMac}
               variant="details"
               prepareHintId={prepareHintId}
-              onKeepAwake={() => reveal(keepAwakeRef.current)}
+              onKeepAwake={() => reveal(rootRef.current, 'keepAwake')}
             />
             <ComputerSpecRows computer={computer} spec={false}>
               {/* Where its workspaces are, on a machine the user brings. */}
@@ -216,7 +217,7 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
             </ComputerSpecRows>
           </section>
 
-          <ComputerConnection computer={computer} keepAwakeRef={keepAwakeRef} />
+          <ComputerConnection computer={computer} />
 
           <ComputerClaudeCode computerId={computer.computer_id} actions={actions} />
 

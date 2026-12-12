@@ -209,12 +209,13 @@ export function removeComputerRow(queryClient: QueryClient, computerId: string) 
 
 /**
  * Merge `patch` into one machine's row in every cached computer list, where
- * `when` (if given) accepts the row as it stands.
+ * `when` (if given) accepts the row as it stands. A function patch is read
+ * from the row, for a field nested in it.
  */
 export function patchComputerRow(
   queryClient: QueryClient,
   computerId: string,
-  patch: Partial<Computer>,
+  patch: Partial<Computer> | ((row: Computer) => Partial<Computer>),
   when?: (row: Computer) => boolean,
 ) {
   queryClient.setQueriesData<ComputersResponse | undefined>(
@@ -222,7 +223,9 @@ export function patchComputerRow(
     (prev) => !prev?.computers ? prev : {
       ...prev,
       computers: prev.computers.map((c) =>
-        c.computer_id === computerId && (!when || when(c)) ? { ...c, ...patch } : c),
+        c.computer_id === computerId && (!when || when(c))
+          ? { ...c, ...(typeof patch === 'function' ? patch(c) : patch) }
+          : c),
     },
   );
 }

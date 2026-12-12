@@ -19,6 +19,7 @@ import {
   isComputerInMotion,
   isComputerPreparing,
   isComputerStatusTransitional,
+  ownConnection,
   prepareStepLabel,
   statusIsConnection,
 } from '../utils/computerStatus';
@@ -241,9 +242,14 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKee
       </p>,
     );
   }
-  // A helper that keeps restarting, while connected: the card's slot holds it
-  // only when nothing more pressing is said there.
-  if (!details) return <>{notes[0] ?? <HelperCrashNote computer={computer} className="computer-card-note" />}</>;
+  if (!details) {
+    // The card's slot says the connection by its badge alone, so of the
+    // connection's notes it holds only a helper that keeps restarting, and
+    // that only when nothing more pressing is said there. An outdated helper
+    // waits for the details.
+    const crashes = ownConnection(computer)?.helper?.crashes;
+    return <>{notes[0] ?? (crashes && <HelperCrashNote crashes={crashes} className="computer-card-note" />)}</>;
+  }
   return (
     <>
       {notes}

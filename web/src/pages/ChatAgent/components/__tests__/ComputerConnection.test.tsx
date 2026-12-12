@@ -62,8 +62,9 @@ describe('the Connection section', () => {
     expect(within(section()).getByText('quic')).toBeInTheDocument();
   });
 
+  // The server says connected only while the tunnel is up, and keeps the last hello's detail after.
   it('drops the transport once disconnected, and holds diagnostics until it connects', () => {
-    renderWithProviders(<ComputerConnection computer={mac('stopped', health('connected', { detail: { transport: '443' } }))} />);
+    renderWithProviders(<ComputerConnection computer={mac('stopped', health('silent', { detail: { transport: '443' } }))} />);
     expect(within(section()).queryByText('HTTPS (port 443)')).toBeNull();
     expect(within(section()).getByRole('button', { name: 'Get diagnostics' })).toBeDisabled();
     expect(within(section()).getByText('Diagnostics need alex-mac connected.')).toBeInTheDocument();
