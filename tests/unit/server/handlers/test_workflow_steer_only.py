@@ -332,3 +332,88 @@ async def test_a_409_from_admission_still_surfaces_after_the_held_frame():
     ]
     assert order == ["turn_held", "wait_or_steer"]
     assert errors == [refusal]
+
+
+# ---------------------------------------------------------------------------
+# The user's message starts agent-message counts again once admitted
+# ---------------------------------------------------------------------------
+
+_STEERED = "event: steering_accepted\ndata: {}\n\n"
+
+
+async def _admit_as(outcome, *, origin=None) -> AsyncMock:
+    """Drive the workflow through admission, ``outcome`` being what
+    ``wait_or_steer`` returns or raises; the turn then stops at its thread
+    row. Returns the ``note_user_wrote`` mock."""
+    from fastapi import HTTPException
+
+    from src.server.handlers.chat.agent_run import astream_agent_workflow
+
+    request = _make_request(steer_only=False)
+    request.query_type = None
+    request.steer_job_id = None
+    request.origin = origin
+    wm = MagicMock()
+    wm.has_ready_session = MagicMock(return_value=True)
+
+    async def _error_path(exc, **kwargs):
+        return
+        yield  # pragma: no cover
+
+    wait = (
+        AsyncMock(side_effect=outcome)
+        if isinstance(outcome, HTTPException)
+        else AsyncMock(return_value=outcome)
+    )
+    with (
+        patch(f"{AGENT_RUN}.runtime") as mock_setup,
+        patch(f"{AGENT_RUN}.LocalRunExecutor") as mock_btm_cls,
+        patch(f"{AGENT_RUN}.WorkspaceManager") as mock_wm_cls,
+        patch(RELEASE, new_callable=AsyncMock),
+        patch(f"{AGENT_RUN}.wait_or_steer", new=wait),
+        patch(f"{AGENT_RUN}.ensure_thread", new=AsyncMock(side_effect=RuntimeError("stop"))),
+        patch(f"{AGENT_RUN}.handle_workflow_error", _error_path),
+        patch(f"{AGENT_RUN}.agent_messages.note_user_wrote", new=AsyncMock()) as noted,
+    ):
+        mock_setup.agent_config = MagicMock()
+        mock_btm_cls.get_instance.return_value = _make_manager()
+        mock_wm_cls.get_instance.return_value = wm
+        await _drain(
+            astream_agent_workflow(
+                request=request,
+                thread_id="t-1",
+                run_id="r-1",
+                user_input="hi",
+                user_id="u-1",
+                route=TurnRoute("ws-1", "analyst", "u-1"),
+                identity=TurnIdentity("u-1", "u-1", "u-1"),
+            )
+        )
+        await asyncio.sleep(0)
+    return noted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", [(True, None), (False, _STEERED)], ids=["turn", "steer"])
+async def test_the_users_admitted_message_starts_the_threads_counts_again(outcome):
+    noted = await _admit_as(outcome)
+
+    noted.assert_called_once_with("t-1")
+
+
+@pytest.mark.asyncio
+async def test_a_message_admission_refuses_leaves_the_counts_as_they_are():
+    from fastapi import HTTPException
+
+    noted = await _admit_as(HTTPException(status_code=409, detail="not_running"))
+
+    noted.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_an_automations_admitted_turn_is_not_the_user_writing():
+    from src.server.models.chat import ThreadOrigin
+
+    noted = await _admit_as((True, None), origin=ThreadOrigin(type="automation", id="a-1"))
+
+    noted.assert_not_called()

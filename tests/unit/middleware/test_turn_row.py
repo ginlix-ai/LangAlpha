@@ -28,6 +28,7 @@ from harness.agent.middleware.runtime_context import (
     runtime_update_from_message,
 )
 from harness.agent.middleware.runtime_context.state import STATE_BASELINE
+from harness.agent.wire import TurnOrigin
 from src.packs.finance.market_clock import MARKET_CLOCK
 from tests.unit.packs.deployment import runs
 
@@ -57,7 +58,12 @@ def _on_calendar(*lines: str) -> list[str]:
     return list(lines) if runs("finance") else []
 
 
-async def _row(*, now: datetime = NOW, state: dict | None = None, **kwargs):
+async def _row(
+    *, now: datetime = NOW, state: dict | None = None, origin=None, origin_agent=None, **kwargs
+):
+    if isinstance(origin, str):
+        origin = TurnOrigin(origin, agent=origin_agent)
+    kwargs["origin"] = origin
     written = await TurnContextMiddleware(now=now, **kwargs).abefore_agent(state or {})
     assert written is not None
     messages = written["messages"]
@@ -1316,3 +1322,53 @@ class TestTheRulesKey:
         assert RulesKey.parse("automation") == RulesKey(automation=True)
         assert RulesKey.parse("attended") == RulesKey(alone="attended")
 
+
+
+class TestRunLineOrigin:
+    """The run line names who started the turn and the thread it came from;
+    the report-back sentence is the caller's, shown only beside that thread."""
+
+    TOLD = "That thread is told when this turn ends, unless your last step is a message_agent to it."
+
+    @pytest.mark.asyncio
+    async def test_a_hand_off_names_its_thread_and_the_callers_sentence(self):
+        origin = TurnOrigin("agent", "chief_of_staff", thread_id="t-1", reports_back=self.TOLD)
+        text = (await _row(origin=origin)).content
+
+        assert (
+            "Started by the Chief of Staff, on the user's behalf, from thread t-1. "
+            + self.TOLD
+        ) in text
+
+    @pytest.mark.asyncio
+    async def test_no_sentence_when_the_caller_supplies_none(self):
+        origin = TurnOrigin("agent", "chief_of_staff", thread_id="t-1")
+        text = (await _row(origin=origin)).content
+
+        assert "from thread t-1" in text
+        assert "told when this turn ends" not in text
+
+    @pytest.mark.asyncio
+    async def test_the_sentence_needs_the_thread_it_speaks_of(self):
+        origin = TurnOrigin("agent", "chief_of_staff", reports_back=self.TOLD)
+        text = (await _row(origin=origin)).content
+
+        assert "told when this turn ends" not in text
+
+    @pytest.mark.asyncio
+    async def test_only_a_hand_off_for_the_user_carries_it(self):
+        origin = TurnOrigin("agent", "cli", thread_id="t-9", reports_back=self.TOLD)
+        text = (await _row(origin=origin)).content
+
+        assert "started by the agent in thread t-9" in text.lower()
+        assert "told when this turn ends" not in text
+
+    @pytest.mark.asyncio
+    async def test_an_automation_names_itself_and_the_thread_it_was_saved_from(self):
+        origin = TurnOrigin("automation", name="Morning\nbrief", saved_from="t-7")
+        text = (await _row(origin=origin)).content
+
+        assert (
+            'Started by the automation "Morning brief", saved from thread t-7'
+            in text
+        )

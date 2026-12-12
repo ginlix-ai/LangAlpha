@@ -497,6 +497,61 @@ async def test_retry_route_reruns_a_pending_input_and_replays_otherwise(
         assert request.checkpoint_id == "cp-tip"
 
 
+_AUTOMATION_ORIGIN = {"type": "automation", "id": "a-1", "name": "Nightly"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pending", [{"checkpoint_id": None}, None], ids=["rerun", "replay"])
+@pytest.mark.parametrize(
+    "stored, origin",
+    [
+        (_AUTOMATION_ORIGIN, _AUTOMATION_ORIGIN),
+        ({"type": "agent", "agent": "cli", "id": "t-0"}, {"type": "agent", "agent": "cli", "id": "t-0"}),
+        (None, None),
+        ({"type": "nobody-knows"}, None),
+    ],
+    ids=["automation", "agent", "person", "unreadable"],
+)
+async def test_a_retry_runs_as_whoever_sent_the_turn(pending, stored, origin):
+    """An automation's or another agent's turn retried keeps its origin, so it
+    keeps its reach and does not read as the user writing; a person's stays
+    theirs. A replay of the checkpoint brings no new words, so it never reads
+    as the user writing, whatever turn it replays."""
+    from src.server.app.threads import messaging
+    from src.server.dependencies.principal import Principal
+    from src.server.services import agent_messages
+
+    metadata = {"pending_input": pending} if pending else {}
+    failed = {**_failed_run(**metadata), "status": "error"}
+    query = {"content": "run the nightly", "metadata": {"origin": stored} if stored else {}}
+    send = AsyncMock(return_value="stream")
+    auth = SimpleNamespace(user_id="u-1", burst_slot_id=None)
+
+    with as_owner("src.server.app.threads.messaging"), \
+         patch.object(messaging, "_assert_stream_transport_ready", new=AsyncMock()), \
+         patch.object(messaging, "_handle_send_message", new=send), \
+         patch(
+             "src.server.database.runs.lifecycle.get_latest_attempt",
+             new=AsyncMock(return_value=failed),
+         ), \
+         patch(
+             "src.server.handlers.checkpoint_handler.get_retry_checkpoint",
+             new=AsyncMock(return_value="cp-tip"),
+         ), \
+         patch(GET_QUERY, new=AsyncMock(return_value=query)):
+        await messaging.retry_thread(
+            "t-1",
+            Principal("u-1", "session"),
+            AsyncMock(return_value=auth),
+            RetryRequest(workspace_id="ws-1", run_id="run-1"),
+        )
+
+    request = send.await_args.args[0]
+    shown = request.origin.model_dump(exclude_none=True) if request.origin else None
+    assert shown == origin
+    assert agent_messages.written_by_user(request) is (origin is None and pending is not None)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "metadata, runs_again",

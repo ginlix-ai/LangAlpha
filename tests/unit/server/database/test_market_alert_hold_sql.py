@@ -15,6 +15,7 @@ import pytest
 from src.server.database.runs import outbox
 from src.server.database.runs import notification_parking
 from src.server.database.runs import outbox_alerts
+from src.server.database.runs._outbox_sql import due_retry_sql
 from src.server.database.runs.alerts import table as alert_table
 from src.server.database.wakeups.contract import owed_sql
 
@@ -125,11 +126,12 @@ async def test_the_revive_sweep_makes_an_owed_dead_alert_due_a_bounded_number_of
 
     sql = _statements(mock_cursor)[-1]
     head, where = sql.split(" WHERE ", 1)
-    assert "next_retry_at = NOW()" in head
+    # Due now, by its payload for a type a build before it cannot run.
+    assert f"next_retry_at = {due_retry_sql('NOW()', 'o')}" in head
     assert "lease_expires_at = NULL" in head
     assert "completed_at = NULL" in head
     # Neither held nor marked spent: ``exhausted`` survives only if set.
-    assert "infinity" not in head
+    assert head.count("infinity") == due_retry_sql("NOW()", "o").count("infinity")
     assert "'exhausted'" not in head
     assert f"jsonb_build_object('revived', {_flat(outbox_alerts._ALERT_REVIVALS_SQL)} + 1)" in head
     # The fence token survives revival.
@@ -154,7 +156,7 @@ async def test_the_revive_sweep_makes_an_owed_dead_alert_due_a_bounded_number_of
 def test_the_revive_sweep_revives_a_market_target_where_finance_runs():
     """Its executor runs here, so a dead one still owed is worth a wake;
     where finance does not run nothing could deliver it."""
-    assert alert_table().revived_types_sql == "('market_target', 'wakeup', 'command_report_back')"
+    assert alert_table().revived_types_sql == "('market_target', 'wakeup', 'command_report_back', 'agent_message', 'automation_stopped')"
 
 
 @pytest.mark.asyncio

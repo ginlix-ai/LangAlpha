@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
+from harness.agent.wire import TurnOrigin
 from langchain_anthropic.chat_models import ChatAnthropic
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
@@ -97,6 +98,8 @@ def _tail_middleware() -> RowCarrierMiddleware:
 
 async def _turn_rows(**kwargs) -> list:
     """The turn's anchor row, exactly as the turn middleware writes it."""
+    if isinstance(kwargs.get("origin"), str):
+        kwargs["origin"] = TurnOrigin(kwargs["origin"])
     written = await TurnContextMiddleware(
         now=NOW, timezone="US/Eastern", **kwargs
     ).abefore_agent({})

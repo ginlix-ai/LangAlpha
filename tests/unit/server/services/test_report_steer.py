@@ -10,6 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.server.services.report_back.handoff.executor import OwedAnalystReport
+
 from harness.agent.middleware.steering import SteeredReport
 from src.server.services.report_back import steer
 from src.server.services.report_back.notify_turn import NotOwed
@@ -24,6 +26,15 @@ _WAKE = "src.server.services.report_back.subagent.publish_cleared_wake"
 def _no_admitted_turn():
     with patch(_BY_KEY, new=AsyncMock(return_value=None)) as by_key:
         yield by_key
+
+
+@pytest.fixture(autouse=True)
+def _no_message_to_the_dispatcher():
+    with patch(
+        "src.server.services.report_back.handoff.executor._messages_to_dispatcher",
+        new=AsyncMock(return_value=((), False, False)),
+    ) as sent:
+        yield sent
 
 
 @pytest.fixture(autouse=True)
@@ -234,6 +245,56 @@ async def test_a_held_report_whose_thread_cannot_be_read_again_is_given_back():
 
     release.assert_awaited_once_with(["job-1"], run_id="run-A")
     assert reports == []
+
+
+_CLOSE_RESUMED_STOPS = "src.server.database.agent_messages.close_resumed_held_stops"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read_fails", [False, True])
+async def test_a_stop_notice_whose_automation_resumed_after_the_read_is_not_shown(
+    read_fails,
+):
+    """The verdict read the automation as stopped before the hold; one resumed
+    in between is closed, not steered into the turn. A failed re-read shows
+    it, as it read."""
+    jobs = [_job(1, "automation_stopped"), _job(2, "automation_stopped")]
+    recheck = AsyncMock(
+        side_effect=RuntimeError("db") if read_fails else None,
+        return_value=["job-1"],
+    )
+    with (
+        patch.object(steer, "_pipeline_offer", new=AsyncMock(side_effect=[_report(1), _report(2)])),
+        patch(_CLOSE_RESUMED_STOPS, new=recheck),
+    ):
+        reports, *_ = await _take(jobs, [], held=["job-1", "job-2"])
+
+    recheck.assert_awaited_once_with(["job-1", "job-2"], "run-A")
+    assert reports == ([_report(1), _report(2)] if read_fails else [_report(2)])
+
+
+@pytest.mark.asyncio
+async def test_a_take_that_closes_only_stop_notices_still_clears_the_wake():
+    """The notices it closed were the thread's pending wake; leaving the wake
+    up would open a turn with nothing to read."""
+    jobs = [_job(1, "automation_stopped")]
+    with (
+        patch.object(steer, "_pipeline_offer", new=AsyncMock(return_value=_report(1))),
+        patch(_CLOSE_RESUMED_STOPS, new=AsyncMock(return_value=["job-1"])),
+    ):
+        reports, _, _, wake = await _take(jobs, [], held=["job-1"])
+
+    assert reports == []
+    wake.assert_awaited_once_with("t-1")
+
+
+@pytest.mark.asyncio
+async def test_a_take_holding_no_stop_notice_reads_no_automation():
+    recheck = AsyncMock(return_value=[])
+    with patch(_CLOSE_RESUMED_STOPS, new=recheck):
+        await _take([_job(1)], [_report(1)], held=["job-1"])
+
+    recheck.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -450,6 +511,44 @@ async def test_analyst_offer_leaves_automation_reports_to_the_executor():
 async def test_analyst_offer_leaves_what_is_not_owed_here(origin, member):
     with patch(_CACHE, return_value=_analyst_cache(origin, member=member)):
         assert await steer._analyst_offer(_analyst_job(), "t-1") is None
+
+
+_REPORT_MESSAGE = "src.server.services.report_back.handoff.executor.report_message"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("going", [True, False])
+async def test_analyst_offer_waits_out_a_message_still_on_its_way(going):
+    """A pending message to this thread may be the one that closes the report;
+    the executor drains after it on the same key, so a steer must not take
+    the report ahead of it."""
+    source = MagicMock()
+    source.model_dump.return_value = {"kind": "analyst"}
+    report = AsyncMock(return_value=("body", source))
+    with (
+        patch(_CACHE, return_value=_analyst_cache(_origin())),
+        patch(
+            "src.server.services.report_back.handoff.executor.analyst_report_verdict",
+            new=AsyncMock(
+                return_value=OwedAnalystReport(
+                    origin=_origin(),
+                    dispatcher_thread_id="t-1",
+                    analyst_thread_id="ptc-1",
+                    final_status="completed",
+                    message_going=going,
+                )
+            ),
+        ),
+        patch(_REPORT_MESSAGE, new=report),
+    ):
+        offer = await steer._analyst_offer(_analyst_job(), "t-1")
+
+    if going:
+        assert offer is None
+        report.assert_not_awaited()
+    else:
+        assert offer.job_id == "job-1"
+        report.assert_awaited_once()
 
 
 @pytest.mark.asyncio
