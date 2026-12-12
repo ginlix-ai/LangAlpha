@@ -1,0 +1,39 @@
+# OpenSSL configuration for the backend images (deploy/Dockerfile.backend and
+# deploy/Dockerfile.dev), which set OPENSSL_CONF to it. It is the one place
+# that chooses the TLS key-exchange groups for every client and server in the
+# image that uses OpenSSL 3: CPython's ssl module (httpx, redis, the model
+# SDKs, boto3), libpq (psycopg-binary bundles its own OpenSSL 3.5 and reads
+# this file too), psql and the openssl tool. curl_cffi and grpcio carry
+# BoringSSL and do not read it.
+#
+# Self-contained on purpose, rather than including the distribution's
+# /etc/ssl/openssl.cnf: that file sets config_diagnostics = 1, which turns
+# any line a library cannot parse into a failed connection, and an OpenSSL
+# older than this file expects (a bundled copy in a wheel) would then fail
+# every TLS connection instead of falling back to its own defaults. The
+# distribution file adds nothing else a client here needs.
+
+openssl_conf = openssl_init
+
+[openssl_init]
+ssl_conf = ssl_sect
+
+[ssl_sect]
+system_default = tls_defaults
+
+[tls_defaults]
+MinProtocol = TLSv1.2
+# Post-quantum hybrid key exchange first (RFC 10024; ML-KEM is FIPS 203),
+# with a key share sent for X25519MLKEM768 and for secp384r1 (P-384, the
+# preferred classical curve). The other two hybrids are offered without a key
+# share. secp521r1, X25519 and secp256r1 stay last so that a server with
+# neither a hybrid nor P-384 still connects (after one HelloRetryRequest).
+# No finite-field (ffdhe) groups.
+#   *  send a key share for this group      ?  skip it if this OpenSSL lacks it
+# Both prefixes need OpenSSL 3.3 or later; the images check for 3.5.
+Groups = ?*X25519MLKEM768:*secp384r1:?SecP384r1MLKEM1024:?SecP256r1MLKEM768:secp521r1:X25519:secp256r1
+# TLS 1.2 without finite-field Diffie-Hellman key exchange (kDHE) or static
+# RSA key exchange (kRSA, no forward secrecy); ECDHE with an RSA or ECDSA
+# certificate stays (aRSA is not excluded). A client that sets its own
+# cipher list (CPython's ssl does) keeps its list for TLS 1.2.
+CipherString = DEFAULT:!kDHE:!kRSA

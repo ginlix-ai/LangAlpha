@@ -20,6 +20,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from src.config.encryption import get_encryption_key
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 from src.server.database.sql_fences import FENCE_NOT_DELETED, advisory_key
 
@@ -780,9 +781,9 @@ async def ensure_gateway_key(
             if row is None:
                 public_key, private_key = generate()
                 await cur.execute(
-                    """
+                    f"""
                     INSERT INTO ssh_gateway_keys (name, public_key, private_key)
-                    VALUES (%s, %s, pgp_sym_encrypt(%s, %s))
+                    VALUES (%s, %s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'))
                     ON CONFLICT (name) DO NOTHING
                     """,
                     (name, public_key, private_key, enc_key),

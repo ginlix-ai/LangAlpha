@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 from psycopg.rows import dict_row
 
 from src.config.encryption import get_encryption_key
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 
 
@@ -38,10 +39,10 @@ async def insert_user_ssh_key(
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 INSERT INTO user_ssh_keys
                     (user_id, public_key, fingerprint, private_key)
-                VALUES (%s, %s, %s, pgp_sym_encrypt(%s, %s))
+                VALUES (%s, %s, %s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'))
                 ON CONFLICT (user_id) DO NOTHING
                 """,
                 (user_id, public_key, fingerprint, private_key, enc_key),

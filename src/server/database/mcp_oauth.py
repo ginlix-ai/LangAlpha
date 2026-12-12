@@ -23,6 +23,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
 from src.config.encryption import get_encryption_key as _get_encryption_key
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
@@ -157,7 +158,7 @@ async def upsert_connection(
     async with get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 INSERT INTO user_mcp_oauth_connections
                     (user_id, server_name, server_url,
                      access_token, refresh_token, token_type, scope, expires_at,
@@ -165,11 +166,13 @@ async def upsert_connection(
                      as_metadata, resource_metadata, granted_capabilities,
                      status, created_at, updated_at)
                 VALUES (%s, %s, %s,
-                        pgp_sym_encrypt(%s, %s),
-                        CASE WHEN %s::text IS NULL THEN NULL ELSE pgp_sym_encrypt(%s, %s) END,
+                        pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'),
+                        CASE WHEN %s::text IS NULL THEN NULL
+                             ELSE pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}') END,
                         %s, %s, %s,
                         0, %s,
-                        CASE WHEN %s::text IS NULL THEN NULL ELSE pgp_sym_encrypt(%s, %s) END,
+                        CASE WHEN %s::text IS NULL THEN NULL
+                             ELSE pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}') END,
                         %s, %s, %s, %s, NOW(), NOW())
                 ON CONFLICT (user_id, server_name) DO UPDATE SET
                     server_url = EXCLUDED.server_url,
@@ -384,12 +387,12 @@ async def commit_refresh(
     async with get_db_connection(conn) as db:
         async with db.cursor() as cur:
             await cur.execute(
-                """
+                f"""
                 UPDATE user_mcp_oauth_connections SET
-                    access_token = pgp_sym_encrypt(%s, %s),
+                    access_token = pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'),
                     refresh_token = CASE WHEN %s::text IS NULL
                         THEN refresh_token
-                        ELSE pgp_sym_encrypt(%s, %s) END,
+                        ELSE pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}') END,
                     expires_at = %s,
                     scope = COALESCE(%s, scope),
                     token_generation = token_generation + 1,

@@ -20,7 +20,7 @@ version is bumped after the file is written, so a turn that resolves in
 between can only pair the new roles with the old version, which the next
 turn resolves again. It connects with the database settings the server
 reads (``DB_HOST``, ``DB_PORT``, ``DB_NAME``, ``DB_USER``, ``DB_PASSWORD``,
-``DB_SSLMODE``).
+``DB_SSLMODE``, ``DB_SSLROOTCERT``), through the URL the pack API gives.
 
 ``_roles`` imports ``reader_store`` where it runs, as a source's functions
 import their readers: the pack's declaration is read where the pack does not
@@ -30,7 +30,6 @@ run too.
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -59,19 +58,11 @@ async def connect() -> AsyncIterator[Any]:
     """One connection set as the server's pool sets its own: autocommit, no
     prepared statements."""
     import psycopg
-    from psycopg.conninfo import make_conninfo
 
-    conninfo = make_conninfo(
-        host=os.getenv("DB_HOST", "localhost"),
-        port=os.getenv("DB_PORT", "5432"),
-        dbname=os.getenv("DB_NAME", "postgres"),
-        user=os.getenv("DB_USER", "postgres"),
-        password=os.getenv("DB_PASSWORD", "postgres"),
-        sslmode=os.getenv("DB_SSLMODE", "prefer"),
-        connect_timeout=10,
-    )
+    from src.server.pack_api.db import get_db_connection_string
+
     conn = await psycopg.AsyncConnection.connect(
-        conninfo, autocommit=True, prepare_threshold=None
+        get_db_connection_string(), autocommit=True, prepare_threshold=None, connect_timeout=10
     )
     try:
         yield conn

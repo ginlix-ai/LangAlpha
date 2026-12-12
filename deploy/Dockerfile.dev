@@ -26,8 +26,9 @@ FROM chart-render AS widget-render
 COPY web/widget-render.html web/vite.widget-render.config.js ./
 RUN WIDGET_RENDER_OUT_DIR=/widget-render pnpm run build:widget-render
 
-# Tracks Dockerfile.backend — see the note there on why 3.13 is a floor.
-FROM python:3.13-slim
+# Tracks Dockerfile.backend — see the note there on why 3.13 is a floor, and
+# on trixie, whose OpenSSL 3.5 deploy/openssl.cnf needs.
+FROM python:3.13-slim-trixie
 
 ENV PYTHONUNBUFFERED=1
 
@@ -92,6 +93,12 @@ COPY migrations/ migrations/
 COPY mcp_servers/ mcp_servers/
 COPY plugins/ plugins/
 COPY workflows/ workflows/
+
+# TLS key exchange, as in Dockerfile.backend (deploy/openssl.cnf).
+COPY deploy/openssl.cnf /etc/langalpha/openssl.cnf
+ENV OPENSSL_CONF=/etc/langalpha/openssl.cnf
+RUN --mount=type=bind,source=deploy/check_openssl,target=/tmp/check_openssl \
+    sh /tmp/check_openssl
 
 # DB init + server start entrypoint
 COPY scripts/docker_entrypoint.sh /docker_entrypoint.sh

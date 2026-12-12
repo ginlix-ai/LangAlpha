@@ -1375,3 +1375,57 @@ class TestTheHeldBytesAreCapped:
         worker.connection_made(channel)  # type: ignore[arg-type]
         assert channel.data == b"SSH-2.0"
         assert channel.closed
+
+
+class TestEncryptionKeyAtStart:
+    """The gateway decrypts the backend's columns, so it takes the backend's
+    check of the key: the public fallback is refused on a multi-user server
+    and warned about on a single-user one, whatever address it binds."""
+
+    @pytest.fixture
+    def started(self, monkeypatch):
+        from src.config.encryption import KNOWN_FALLBACK_KEY
+
+        monkeypatch.setenv("BYOK_ENCRYPTION_KEY", KNOWN_FALLBACK_KEY)
+        monkeypatch.setenv("SSH_GATEWAY_LISTEN", "0.0.0.0:2022")
+        monkeypatch.delenv("SSH_GATEWAY_DIAL_LISTEN", raising=False)
+        monkeypatch.setattr(server, "configure_logging", lambda: None)
+        monkeypatch.setattr(server, "_raise_open_file_limit", lambda: None)
+        ran = []
+
+        async def run(*_: object) -> int:
+            ran.append(True)
+            return 0
+
+        monkeypatch.setattr(server, "_run", run)
+        return ran
+
+    def test_the_fallback_key_on_a_multi_user_server_exits_before_serving(
+        self, started, monkeypatch, caplog
+    ):
+        from src.config import settings
+
+        monkeypatch.setattr(settings, "HOST_MODE", "platform")
+
+        with caplog.at_level(logging.ERROR, logger=server.__name__):
+            with pytest.raises(SystemExit) as exited:
+                server.main()
+
+        assert exited.value.code == 1
+        assert started == []
+        assert "public default" in caplog.text
+
+    def test_the_fallback_key_on_a_single_user_server_is_only_warned_about(
+        self, started, monkeypatch, caplog
+    ):
+        from src.config import settings
+
+        monkeypatch.setattr(settings, "HOST_MODE", "oss")
+
+        with caplog.at_level(logging.WARNING, logger=server.__name__):
+            with pytest.raises(SystemExit) as exited:
+                server.main()
+
+        assert exited.value.code == 0
+        assert started == [True]
+        assert "publicly known" in caplog.text

@@ -26,7 +26,7 @@ from src.config.logging_config import configure_logging
 from src.config.settings import get_conversation_pool_max
 from src.observability.event_log import write_event
 from src.server.database import ssh_tunnels as tunnels_db
-from src.config.encryption import encryption_configured
+from src.config.encryption import check_key_at_boot, encryption_configured
 from src.server.database.pool import get_db_connection, get_or_create_pool
 from src.server.ssh_gateway import admission
 from src.server.ssh_gateway.admission import Admission
@@ -948,6 +948,14 @@ def main() -> None:
     if not encryption_configured():
         # The gateway's keys are kept encrypted, as the workers read them.
         logger.error("BYOK_ENCRYPTION_KEY is not set; the tunnel gateway needs it")
+        sys.exit(1)
+    try:
+        # It decrypts what the backend does, so it takes the backend's check
+        # of the key.
+        if key_warning := check_key_at_boot():
+            logger.warning(key_warning)
+    except (RuntimeError, ValueError) as e:
+        logger.error("%s", e)
         sys.exit(1)
     _raise_open_file_limit()
     sys.exit(asyncio.run(_run()))

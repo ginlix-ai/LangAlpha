@@ -358,12 +358,18 @@ async def _lifespan(
             "All endpoints are accessible without a token. "
             "Set HOST_MODE=platform for production use."
         )
-    if os.getenv("BYOK_ENCRYPTION_KEY") == "langalpha-local-dev-encryption-key":
-        logger.warning(
-            "BYOK_ENCRYPTION_KEY is set to the default value from the repository. "
-            "User API keys are encrypted with a publicly known key. "
-            "Set a unique BYOK_ENCRYPTION_KEY (openssl rand -hex 32)."
-        )
+    from src.config.encryption import check_key_at_boot
+
+    if key_warning := check_key_at_boot():
+        logger.warning(key_warning)
+
+    # A multi-user server whose Postgres or Redis connection does not verify
+    # the other end's certificate, warned once here rather than per connection.
+    from src.config import connection_tls
+    from src.utils.cache.redis_cache import get_cache_client
+
+    redis_cache = get_cache_client()
+    connection_tls.check_at_boot(redis_cache.url if redis_cache.enabled else None)
 
     # What a part will not start with fails the boot here, before the pools
     # open.

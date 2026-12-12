@@ -102,7 +102,7 @@ async def _access_tier(user_id: str) -> int | None:
     Skipped entirely unless a plan-gated feature exists and we're in platform
     mode — ``effective_flags`` bypasses plan gates outside platform mode.
     """
-    if not has_plan_gated_features() or settings.HOST_MODE != "platform":
+    if not has_plan_gated_features() or not settings.multi_user():
         return None
     if is_holder(user_id):
         # No plan: a plan-gated feature reads off for a holder.

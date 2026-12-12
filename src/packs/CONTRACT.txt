@@ -330,6 +330,7 @@ src.server.pack_api.db.UpdateQueryBuilder.build: method def (self, table: str, w
 src.server.pack_api.db.UpdateQueryBuilder.has_updates: method def (self) -> bool
 src.server.pack_api.db.encoded_jsonb: def (value: Any) -> Jsonb
 src.server.pack_api.db.get_db_connection: async context manager def (conn=None)
+src.server.pack_api.db.get_db_connection_string: def () -> str
 src.server.pack_api.db.lock_user_profile: async def (cur, user_id: str) -> None
 src.server.pack_api.db.lock_user_writes: async def (cur, user_id: str) -> None
 src.server.pack_api.db.strip_pg_nul_str: def (value: str | None) -> str | None

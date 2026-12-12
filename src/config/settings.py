@@ -41,6 +41,14 @@ from src.config.env import (  # noqa: F401
 logger = logging.getLogger(__name__)
 
 
+def multi_user() -> bool:
+    """Whether this server holds more than one user's data: every deployment
+    but one explicitly self-hosted (``HOST_MODE=oss``). What guards one user
+    from another, or the server's network from a user, asks this, so a mode it
+    does not know is guarded."""
+    return HOST_MODE != "oss"
+
+
 def background_dispatch_requires_token() -> bool:
     """True when auth is enabled but no INTERNAL_SERVICE_TOKEN is configured.
 

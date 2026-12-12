@@ -85,8 +85,35 @@ def _url(name: str, fallback: str = "", fallback_source: str = "default") -> str
     URL_SOURCES[name] = UrlSource(source, value)
     return value
 
-# Deployment mode: "oss" (self-hosted, no auth) or "platform" (Supabase auth + quota service)
-HOST_MODE: str = os.getenv("HOST_MODE", "oss")
+#: The deployment modes: "oss" (self-hosted, one owner, no sign-in) and
+#: "platform" (Supabase sign-in, quota service, many users).
+HOST_MODES: frozenset[str] = frozenset({"oss", "platform"})
+
+
+class HostModeError(RuntimeError):
+    """HOST_MODE names no known mode: a boot error, never caught as optional config."""
+
+
+def _host_mode() -> str:
+    """HOST_MODE, read once: unset is "oss", case and surrounding whitespace do
+    not count, and any other value fails the boot rather than leave each reader
+    to decide what it means. Written back normalised, so a reader of the raw
+    environment, and any process this one starts, sees the same mode."""
+    raw = os.getenv("HOST_MODE")
+    mode = "oss" if raw is None else raw.strip().lower()
+    if mode not in HOST_MODES:
+        raise HostModeError(
+            f"HOST_MODE={raw!r} is not a mode this server runs: set it to oss or "
+            "platform, or remove the line for oss."
+        )
+    if raw is not None:
+        os.environ["HOST_MODE"] = mode
+    return mode
+
+
+# Deployment mode, one of HOST_MODES. Security decisions ask
+# src.config.settings.multi_user(), never compare this themselves.
+HOST_MODE: str = _host_mode()
 # The config overlay this process layers on its YAML (APP_ENV=production reads
 # agent_config.production.yaml). With HOST_MODE=platform, production also makes
 # a deployment managed: it refuses to start on a URL setting it cannot run on.
@@ -114,14 +141,15 @@ OAUTH_RESOURCE_AUDIENCES: tuple[str, ...] = tuple(
 # redirect). Unset, `la login` takes a personal access token instead.
 OAUTH_CLI_CLIENT_ID: str = os.getenv("OAUTH_CLI_CLIENT_ID", "").strip()
 
-# TLS mode for the app-data and checkpointer pools. "prefer" negotiates TLS when the
-# server offers it and falls back to plaintext when it doesn't — the only value that
-# works across the range of Postgres a self-hosted user may bring. The pools log once
-# when a session ends up plaintext, so the fallback is visible rather than silent.
-# Deployments that must guarantee encryption set DB_SSLMODE=require.
-# Read from the environment directly outside src/ (migrations, ops scripts), which
-# must run without the application stack importable.
-DB_SSLMODE: str = os.getenv("DB_SSLMODE", "prefer")
+# TLS for every Postgres connection, both pools included: DB_SSLMODE (libpq's
+# sslmode) and DB_SSLROOTCERT (libpq's sslrootcert: a PEM bundle of the CAs the
+# server's certificate must chain to, or "system" for the OS store). Unset, the
+# mode is "prefer", which works with any Postgres a self-hosted user may bring but
+# falls back to plaintext and never checks the certificate; with a root cert set
+# it is "verify-full". Not read here: src/utils/postgres_conninfo.py reads both
+# where each connection is built, because the migrations and the ops scripts build
+# theirs without importing this package. A multi-user server warns at start-up
+# on any mode short of verify-full (src/config/connection_tls.py).
 
 # Minimum platform access tier required to customize the web-search provider.
 # Only enforced in platform mode; OSS deployments are ungated.

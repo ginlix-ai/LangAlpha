@@ -12,9 +12,8 @@ database.
 from __future__ import annotations
 
 import importlib.util
-import os
 from pathlib import Path
-from urllib.parse import quote
+from types import ModuleType
 
 from dotenv import load_dotenv
 
@@ -37,18 +36,21 @@ def load_environment() -> None:
     spec.loader.exec_module(importlib.util.module_from_spec(spec))
 
 
+def _conninfo() -> ModuleType:
+    """``src/utils/postgres_conninfo.py``, which builds every connection the
+    server makes, loaded by its path as ``env.py`` is above."""
+    path = Path(__file__).resolve().parent.parent / "src" / "utils" / "postgres_conninfo.py"
+    spec = importlib.util.spec_from_file_location("migrations_postgres_conninfo", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def database_url() -> str:
-    """The SQLAlchemy URL the ``DB_*`` variables name."""
-    db_host = os.getenv("DB_HOST", "localhost")
-    db_port = os.getenv("DB_PORT", "5432")
-    db_name = os.getenv("DB_NAME", "postgres")
-    db_user = os.getenv("DB_USER", "postgres")
-    db_password = os.getenv("DB_PASSWORD", "postgres")
-    sslmode = os.getenv("DB_SSLMODE", "prefer")
-    return (
-        f"postgresql+psycopg://{quote(db_user, safe="")}:{quote(db_password, safe="")}"
-        f"@{db_host}:{db_port}/{db_name}?sslmode={sslmode}"
-    )
+    """The SQLAlchemy URL the ``DB_*`` variables name, TLS settings
+    (``DB_SSLMODE``, ``DB_SSLROOTCERT``) included."""
+    conninfo = _conninfo()
+    return conninfo.connection_url(conninfo.postgres_target("DB_"), scheme="postgresql+psycopg")
 
 
 def for_config(url: str) -> str:

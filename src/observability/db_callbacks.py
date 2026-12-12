@@ -7,7 +7,6 @@ failures swallow to debug-log so a transient blip doesn't break export.
 from __future__ import annotations
 
 import logging
-import os
 import threading
 from typing import Iterable
 
@@ -28,15 +27,9 @@ def _connect():
     """
     import psycopg
 
-    return psycopg.connect(
-        host=os.environ.get("DB_HOST", "localhost"),
-        port=os.environ.get("DB_PORT", "5432"),
-        dbname=os.environ.get("DB_NAME", "postgres"),
-        user=os.environ.get("DB_USER", "postgres"),
-        password=os.environ.get("DB_PASSWORD") or None,
-        sslmode=os.environ.get("DB_SSLMODE", "prefer"),
-        autocommit=True,
-    )
+    from src.utils.postgres_conninfo import connection_kwargs, postgres_target
+
+    return psycopg.connect(**connection_kwargs(postgres_target("DB_")), autocommit=True)
 
 
 def _get_conn():

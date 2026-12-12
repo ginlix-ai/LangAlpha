@@ -7,7 +7,6 @@ This module is standalone and does not depend on deep_research.
 
 import asyncio
 import logging
-import os
 from typing import Any, Optional
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -15,8 +14,9 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.postgres import AsyncPostgresStore
 from psycopg_pool import AsyncConnectionPool
 
-from src.config.env import DB_SSLMODE
 from src.config.settings import get_checkpointer_pool_max
+from src.server.database.pool import warn_if_plaintext
+from src.utils.postgres_conninfo import connection_url, postgres_target
 
 logger = logging.getLogger(__name__)
 
@@ -31,22 +31,6 @@ _postgres_pool_cache: dict[str, AsyncConnectionPool] = {}
 
 # Module-level store instance (shares pool with checkpointer)
 _postgres_store: Optional[AsyncPostgresStore] = None
-
-# Warn once per process, not once per connection (see database/pool.py).
-_warned_plaintext = False
-
-
-def _warn_if_plaintext(conn) -> None:
-    """Surface an unencrypted session so `prefer` can't downgrade silently."""
-    global _warned_plaintext
-    if _warned_plaintext or DB_SSLMODE != "prefer" or conn.pgconn.ssl_in_use:
-        return
-    _warned_plaintext = True
-    logger.warning(
-        "Checkpoint Postgres session is unencrypted — the server did not offer TLS "
-        "(DB_SSLMODE=prefer). Set DB_SSLMODE=require to fail closed instead."
-    )
-
 
 def _on_reconnect_failed(pool):
     """Callback when pool fails to reconnect after reconnect_timeout."""
@@ -65,7 +49,7 @@ async def _configure_postgres_connection(conn) -> None:
     adds a column does not invalidate them the way it does a ``SELECT *``.
     """
     conn.prepare_threshold = 0
-    _warn_if_plaintext(conn)
+    warn_if_plaintext(conn, "Checkpoint Postgres")
     logger.debug("Configured checkpoint connection with prepare_threshold=0")
 
 
@@ -94,17 +78,16 @@ def get_checkpointer(memory_type: str = "memory", **kwargs) -> Optional[Any]:
 
     elif memory_type == "postgres":
         # Get database connection info from kwargs or environment variables
-        db_host = kwargs.get("db_host") or os.getenv("MEMORY_DB_HOST", "localhost")
-        db_port = kwargs.get("db_port") or os.getenv("MEMORY_DB_PORT", "5432")
-        db_name = kwargs.get("db_name") or os.getenv("MEMORY_DB_NAME", "postgres")
-        db_user = kwargs.get("db_user") or os.getenv("MEMORY_DB_USER", "postgres")
-        db_password = kwargs.get("db_password") or os.getenv(
-            "MEMORY_DB_PASSWORD", "postgres"
+        target = postgres_target(
+            "MEMORY_DB_",
+            host=kwargs.get("db_host"),
+            port=kwargs.get("db_port"),
+            dbname=kwargs.get("db_name"),
+            user=kwargs.get("db_user"),
+            password=kwargs.get("db_password"),
         )
-
-        from urllib.parse import quote_plus
-
-        db_uri = f"postgresql://{quote_plus(db_user)}:{quote_plus(db_password)}@{db_host}:{db_port}/{db_name}?sslmode={DB_SSLMODE}"
+        db_host, db_port, db_name = target.host, target.port, target.dbname
+        db_uri = connection_url(target)
 
         # Cache connection pools by URI to avoid creating new pools on every graph instantiation
         if db_uri not in _postgres_pool_cache:

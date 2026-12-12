@@ -13,8 +13,12 @@ import psycopg
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from src.config.env import DB_SSLMODE
 from src.config.settings import get_conversation_pool_max
+from src.utils.postgres_conninfo import (
+    connection_url,
+    postgres_target,
+    tls_fell_back_to_plaintext,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,20 +40,21 @@ _CONNECTION_KWARGS = {
     "keepalives_count": 5,
 }
 
-# Warn once per process, not once per connection — plaintext is the norm for a
-# local Postgres and a per-connection warning would drown the log.
-_warned_plaintext = False
+# Warn once per pool and process, not once per connection — plaintext is the
+# norm for a local Postgres and a per-connection warning would drown the log.
+_warned_plaintext: set[str] = set()
 
 
-def _warn_if_plaintext(conn) -> None:
-    """Surface an unencrypted session so `prefer` can't downgrade silently."""
-    global _warned_plaintext
-    if _warned_plaintext or DB_SSLMODE != "prefer" or conn.pgconn.ssl_in_use:
+def warn_if_plaintext(conn, session: str = "Postgres") -> None:
+    """Surface an unencrypted session so `prefer` can't downgrade silently.
+    ``session`` names the pool's sessions in the warning (the app data's, or
+    the checkpointer's), each warned of once."""
+    if session in _warned_plaintext or not tls_fell_back_to_plaintext(conn):
         return
-    _warned_plaintext = True
+    _warned_plaintext.add(session)
     logger.warning(
-        "Postgres session is unencrypted — the server did not offer TLS "
-        "(DB_SSLMODE=prefer). Set DB_SSLMODE=require to fail closed instead."
+        f"{session} session is unencrypted — the server did not offer TLS "
+        "(DB_SSLMODE=prefer). Set DB_SSLMODE=verify-full to fail closed instead."
     )
 
 
@@ -66,19 +71,9 @@ def get_db_connection_string() -> str:
         DB_NAME: Database name (default: postgres)
         DB_USER: Database user (default: postgres)
         DB_PASSWORD: Database password (default: postgres)
-        DB_SSLMODE: TLS mode (default: prefer)
+        DB_SSLMODE, DB_SSLROOTCERT: TLS (see src/utils/postgres_conninfo.py)
     """
-    import os
-
-    from urllib.parse import quote_plus
-
-    db_host = os.getenv("DB_HOST", "localhost")
-    db_port = os.getenv("DB_PORT", "5432")
-    db_name = os.getenv("DB_NAME", "postgres")
-    db_user = os.getenv("DB_USER", "postgres")
-    db_password = os.getenv("DB_PASSWORD", "postgres")
-
-    return f"postgresql://{quote_plus(db_user)}:{quote_plus(db_password)}@{db_host}:{db_port}/{db_name}?sslmode={DB_SSLMODE}"
+    return connection_url(postgres_target("DB_"))
 
 
 def _on_reconnect_failed(pool):
@@ -104,7 +99,7 @@ async def _configure_postgres_connection(conn):
     # request.
     conn.prepare_threshold = None
     await conn.set_autocommit(True)  # Set autocommit at creation
-    _warn_if_plaintext(conn)
+    warn_if_plaintext(conn)
     logger.debug(
         "Configured conversation DB connection with prepare_threshold=None, autocommit=True"
     )

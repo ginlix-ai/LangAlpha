@@ -647,7 +647,7 @@ def effective_flags(
     with it, so a forced parent still carries its children.
     """
     if platform_mode is None:
-        platform_mode = settings.HOST_MODE == "platform"
+        platform_mode = settings.multi_user()
 
     catalog = feature_catalog()
     resolved: dict[str, bool] = {}

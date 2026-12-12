@@ -21,7 +21,7 @@ deploy/k8s/
     ssh-gateway/              tunnel gateway for users' machines behind NAT
     try-it-data/              one Postgres and one Redis, NOT FOR PRODUCTION
   examples/production/        a minimal overlay to copy
-deploy/Dockerfile.backend     backend image
+deploy/Dockerfile.backend     backend image, deploy/openssl.cnf (its TLS groups)
 deploy/Dockerfile.web         web image (target serve), deploy/web/Caddyfile
 ```
 
@@ -283,7 +283,8 @@ docker save "$REG/web:$TAG" | sudo k3s ctr images import -
 In `secret.env`, set `DB_HOST=postgres`, a `DB_USER`, `DB_PASSWORD` and
 `DB_NAME` of your choosing, `REDIS_PASSWORD`, and
 `REDIS_URL=redis://:<REDIS_PASSWORD>@redis:6379/0`, and leave `DB_SSLMODE`
-out. Apply, then open the app through a port-forward only:
+and `DB_SSLROOTCERT` out (the trial's Postgres has no TLS). Apply, then open
+the app through a port-forward only:
 
 ```bash
 kubectl -n langalpha port-forward service/web 8080:8080   # http://localhost:8080
@@ -371,6 +372,62 @@ set `hostnames`. Do not use `namePrefix` or `nameSuffix` with `gateway-api` or
 with Caddy's default backend address: kustomize renames Services, not the
 references in an HTTPRoute or in `LANGALPHA_BACKEND`.
 
+## TLS at the edge
+
+The kit terminates no TLS: the edge in front of it (your Ingress controller,
+Gateway or load balancer) holds the certificates for the app's, the sandbox
+and the preview hosts. Configure it for:
+
+- **TLS 1.3**, with 1.2 only if a client you serve still needs it.
+- **Hybrid post-quantum key exchange, enabled and preferred**:
+  `X25519MLKEM768` (RFC 10024; ML-KEM is FIPS 203) first, classical groups
+  after it for clients without it.
+- **Certificates with ECDSA P-384 or RSA keys of 3072 bits or more.** No
+  public CA issues post-quantum (ML-DSA) certificates yet.
+
+For the controllers this README names:
+
+- **Traefik** built with Go 1.24 or later (Traefik 3.4.2 on; k3s's bundled
+  Traefik 3.7 is) enables `X25519MLKEM768` by default. Leave
+  `curvePreferences` out of your `TLSOption`: a list there replaces Go's
+  defaults, and one without the hybrid turns it off. `minVersion:
+  VersionTLS13` in the same `TLSOption`.
+- **Envoy Gateway**: a `ClientTrafficPolicy` with `tls.minVersion: "1.3"` and
+  `tls.ecdhCurves: [X25519MLKEM768, X25519, P-256]`. Set the curves
+  explicitly: Envoy Gateway's API documents X25519 and P-256 as its default.
+- **AWS ALB** (AWS Load Balancer Controller): the annotation
+  `alb.ingress.kubernetes.io/ssl-policy:
+  ELBSecurityPolicy-TLS13-1-3-PQ-2025-09` (TLS 1.3 only), or
+  `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09` to keep TLS 1.2 clients. The
+  controller's default, `ELBSecurityPolicy-2016-08`, has no hybrid. An NLB TLS
+  listener takes the same policy names
+  (`service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy`).
+- **CloudFront** and **Cloudflare** in front negotiate `X25519MLKEM768` over
+  TLS 1.3 with clients that offer it, with no setting; Cloudflare also uses
+  it towards an origin that supports it.
+
+Gateway API itself has no field for TLS versions or groups; they are set in
+the implementation's own resource, as above. To check an edge, from any
+OpenSSL 3.5 client (the backend image is one):
+
+```bash
+openssl s_client -brief -connect langalpha.example.com:443 </dev/null
+# Negotiated TLS1.3 group: X25519MLKEM768
+```
+
+The backend image applies the same policy to its own connections out (model
+and data providers, object storage, Postgres): `deploy/openssl.cnf`, named by
+`OPENSSL_CONF`, offers the hybrids first with a P-384 key share beside
+`X25519MLKEM768`, keeps X25519, P-256 and P-521 for servers without them, and
+drops finite-field Diffie-Hellman. It covers every client that uses the
+image's OpenSSL 3.5 and psycopg's own bundled OpenSSL; `curl_cffi` and
+`grpcio` carry BoringSSL and keep their own groups.
+
+**Inside the cluster** these hops are plaintext HTTP: the edge to Caddy (the
+`web` pod, port 8080), Caddy to uvicorn and the edge to the backend (port
+8000), and, with `try-it-data`, the backend to its Postgres and Redis. Where the pod network is shared or untrusted, run a service
+mesh with mutual TLS between the pods (Istio, Linkerd, Cilium).
+
 ## Postgres connections
 
 Each backend worker process opens up to 25 checkpointer connections, 50 for
@@ -392,6 +449,59 @@ pooler's keepalives toward its clients under a minute (PgBouncer's
 `tcp_keepalive`, `tcp_keepidle`, `tcp_keepintvl`, `tcp_keepcnt`), since a pod
 that vanishes with its node keeps its locks, and its turns unrecovered, until
 the pooler gives its sessions up.
+
+## Database and Redis transport
+
+The connection to Postgres carries `BYOK_ENCRYPTION_KEY` (a bind parameter
+of every query that encrypts or decrypts) and the decrypted secrets, so it
+should be TLS that checks the server's
+certificate and name. `DB_SSLMODE` defaults to `prefer`, which falls back to
+plaintext without a word, and `require` encrypts without checking who
+answers. In the Secret:
+
+- `DB_SSLMODE=verify-full`, with `DB_HOST` the name on the server's
+  certificate;
+- `DB_SSLROOTCERT`, the path of a PEM bundle holding the CA that signed it,
+  mounted into the pod. `examples/production` mounts the ConfigMap
+  `langalpha-db-ca` at `/etc/langalpha/db-ca` in both backend containers
+  (`patches/db-ca.yaml`): create it with `kubectl -n langalpha create configmap
+  langalpha-db-ca --from-file=ca.pem=<bundle.pem>`, and patch
+  `deployment/ssh-gateway` the same way if you run it. `DB_SSLROOTCERT=system`
+  trusts the operating system's CA bundle instead, or certifi's when the
+  image has none (and requires `verify-full`). Set
+  with `DB_SSLMODE` unset, the mode is `verify-full`.
+- `REDIS_URL=rediss://...`, which verifies the server's certificate against
+  the image's public CAs; for a private CA, add
+  `?ssl_ca_certs=/etc/langalpha/db-ca/ca.pem` with that CA in the bundle.
+
+Both settings apply to every Postgres connection the backend, its migrations,
+the SSH gateway and the operator scripts open. A backend that is not
+`HOST_MODE=oss` logs a `config.tls |` warning at start when `DB_SSLMODE` is
+weaker than `verify-full`, and when `REDIS_URL` reaches a Redis that is not
+local over plain `redis://` or with certificate checks turned off.
+
+Root bundles of managed services:
+
+- **Amazon RDS**: `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`,
+  or the region's `https://truststore.pki.rds.amazonaws.com/<region>/<region>-bundle.pem`.
+  RDS Proxy presents certificates from public CAs: `DB_SSLROOTCERT=system`.
+- **Supabase**: the CA certificate from the project's Database settings
+  (SSL Configuration).
+
+On the server, where you can set them (a parameter group on RDS):
+
+- `ssl_min_protocol_version = 'TLSv1.3'`;
+- on PostgreSQL 18 and later, `ssl_groups` (named `ssl_ecdh_curve` before,
+  default `X25519:prime256v1`) with a hybrid first when the server's OpenSSL
+  is 3.5 or later: `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'`. The
+  backend image offers `X25519MLKEM768` first;
+- `log_parameter_max_length = 0` and `log_parameter_max_length_on_error = 0`
+  for the app's role, so that a logged statement never carries its bind
+  parameters, among them the encryption key (`ALTER ROLE langalpha SET
+  log_parameter_max_length = 0;` and the same for the other, as a
+  superuser).
+
+`try-it-data` runs both without TLS, inside the cluster.
 
 ## Two or more backend replicas
 
@@ -625,3 +735,5 @@ gateway holds this database" and exits 1.
 | Static server | `deploy/web/Caddyfile` and the `serve` stage of `deploy/Dockerfile.web` |
 | Data inside or outside the cluster | `components/try-it-data` |
 | Docker sandboxes off | `LANGALPHA_DOCKER_COMPUTERS` in `base/settings.env` |
+| TLS key-exchange groups of every OpenSSL client in the backend image | `deploy/openssl.cnf` ([TLS at the edge](#tls-at-the-edge)) |
+| Database and Redis TLS | `DB_SSLMODE`, `DB_SSLROOTCERT`, `REDIS_URL` in the Secret ([Database and Redis transport](#database-and-redis-transport)) |
