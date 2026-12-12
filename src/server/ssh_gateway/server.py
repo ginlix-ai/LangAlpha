@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import resource
 import signal
 import sys
 import weakref
@@ -23,12 +22,12 @@ from harness.core.sandbox.providers._ssh_connect import (
 )
 from src.config.logging_config import configure_logging
 from src.config.settings import get_conversation_pool_max
-from src.observability.event_log import write_event
 from src.server.database import ssh_tunnels as tunnels_db
 from src.config.encryption import check_key_at_boot, encryption_configured
 from src.server.database.pool import get_db_connection, get_or_create_pool
 from src.server.ssh_gateway import admission, algorithms
 from src.server.ssh_gateway.admission import Admission
+from src.server.ssh_gateway.endings import Ending, loss_cause, tunnel_event
 from src.server.ssh_gateway.relay import AbandonedOpens, open_relay
 from src.server.ssh_gateway.tally import Tally
 from src.server.services.ssh_tunnels import (
@@ -133,18 +132,11 @@ class _Forward(asyncssh.SSHListener):
     cancel-tcpip-forward, which is how the gateway learns a forward is gone.
     """
 
-    def __init__(
-        self,
-        gateway: Gateway,
-        conn: asyncssh.SSHServerConnection,
-        tunnel_id: str,
-        listen_host: str,
-        listen_port: int,
-    ) -> None:
+    def __init__(self, login: _Login, listen_host: str, listen_port: int) -> None:
         super().__init__()
-        self.gateway = gateway
-        self.conn = conn
-        self.tunnel_id = tunnel_id
+        self.login = login
+        self.conn = login.conn
+        self.tunnel_id = login.tunnel_id
         self.listen_host = listen_host
         self.listen_port = listen_port
         # Dials use a forward only once the database has its tunnel connected.
@@ -153,7 +145,10 @@ class _Forward(asyncssh.SSHListener):
     def close(self) -> None:
         # A machine logs in for this forward alone, so a cancelled one ends
         # the login rather than leave it open with nothing to carry.
-        self.gateway.close_login(self.tunnel_id, self.conn)
+        self.login.close(None)
+
+    def close_login(self, cause: Ending) -> None:
+        self.login.close(cause)
 
     async def wait_closed(self) -> None:
         return None
@@ -166,9 +161,9 @@ class Gateway:
         self.dialer_key = dialer_key
         # Per tunnel id, oldest first.
         self._forwards: dict[str, list[_Forward]] = {}
-        self._logins: dict[str, list[asyncssh.SSHServerConnection]] = {}
+        self._logins: dict[str, list[_Login]] = {}
         self._connections: set[asyncssh.SSHServerConnection] = set()
-        self._abandoned = AbandonedOpens(self.close_login)
+        self._abandoned = AbandonedOpens()
         # Connections on the machines' address not logged in yet.
         self._admission = Admission()
         self._refused_logins = Tally(logger, logging.INFO, "Refused %d logins")
@@ -220,39 +215,43 @@ class Gateway:
 
     # -- Machines' logins -------------------------------------------------------
 
-    def login_completed(
-        self, tunnel_id: str, conn: asyncssh.SSHServerConnection
-    ) -> None:
+    def login_completed(self, login: _Login) -> None:
         """Count a machine's login; past the cap, close its tunnel's oldest.
 
         Counted at login rather than at the forward: a login that never asks
         for one holds a file all the same.
         """
-        logins = self._logins.setdefault(tunnel_id, [])
-        logins.append(conn)
+        logins = self._logins.setdefault(login.tunnel_id, [])
+        logins.append(login)
         if len(logins) > MAX_CONNECTIONS_PER_TUNNEL:
             logger.info(
                 "Tunnel %s has more than %d connections; closing the oldest",
-                tunnel_id,
+                login.tunnel_id,
                 MAX_CONNECTIONS_PER_TUNNEL,
             )
-            self.close_login(tunnel_id, logins[0])
+            self.close_login(logins[0], Ending.EVICTED)
 
-    def login_lost(self, tunnel_id: str, conn: asyncssh.SSHServerConnection) -> None:
-        logins = self._logins.get(tunnel_id)
-        if not logins or conn not in logins:
+    def login_lost(self, login: _Login) -> None:
+        logins = self._logins.get(login.tunnel_id)
+        if not logins or login not in logins:
             return
-        logins.remove(conn)
+        logins.remove(login)
         if not logins:
-            del self._logins[tunnel_id]
+            del self._logins[login.tunnel_id]
 
-    def close_login(self, tunnel_id: str, conn: asyncssh.SSHServerConnection) -> None:
+    def close_login(self, login: _Login, cause: Ending | None) -> None:
         """Close one of a tunnel's logins, uncounted and its forward unlisted
-        now: asyncssh reports the close a loop turn later."""
-        self.login_lost(tunnel_id, conn)
-        for fwd in [f for f in self._forwards.get(tunnel_id, ()) if f.conn is conn]:
-            self.forward_closed(fwd)
-        conn.close()
+        now: asyncssh reports the close a loop turn later.
+
+        ``cause`` when the gateway chose the close; None when asyncssh closes
+        the forward as the connection ends, which the login's loss explains.
+        """
+        if cause is not None and login.closed_for is None:
+            login.closed_for = cause
+        self.login_lost(login)
+        if login.forward is not None:
+            self.forward_closed(login.forward)
+        login.conn.close()
 
     # -- Forwards ---------------------------------------------------------------
 
@@ -291,7 +290,7 @@ class Gateway:
                 exists = None
             if exists:
                 self._marked_up.add(tunnel_id)
-                _tunnel_event("connected", tunnel_id)
+                tunnel_event("connected", tunnel_id)
         if fwd not in self._forwards.get(tunnel_id, ()):
             return False  # its connection closed while the write was out
         if not exists:
@@ -325,9 +324,14 @@ class Gateway:
         if fwd.ready:
             logger.info("Tunnel %s down (%d connected)", tunnel_id, len(forwards))
         if not forwards:
-            self._spawn(self._write_disconnected(tunnel_id))
+            self._spawn(self._write_disconnected(tunnel_id, fwd.login))
 
-    async def _write_disconnected(self, tunnel_id: str) -> None:
+    async def _write_disconnected(self, tunnel_id: str, login: _Login) -> None:
+        """Mark the tunnel down, with why its last connection ended.
+
+        The cause is read once the write is done: a forward asyncssh closed
+        spawns this before the login's loss, which says why, is reported.
+        """
         async with self._lock(tunnel_id):
             if tunnel_id in self._forwards:
                 return  # the machine came back meanwhile
@@ -336,7 +340,8 @@ class Gateway:
             self._marked_up.discard(tunnel_id)
             try:
                 await tunnels_db.mark_disconnected(tunnel_id)
-                _tunnel_event("disconnected", tunnel_id)
+                cause, error = login.ending()
+                tunnel_event("disconnected", tunnel_id, cause=cause, error=error)
             except Exception as e:
                 # The row stops being refreshed, so it lapses on its own.
                 logger.warning("Could not record tunnel %s as down: %s", tunnel_id, e)
@@ -346,14 +351,19 @@ class Gateway:
         self._writes.add(task)
         task.add_done_callback(self._writes.discard)
 
-    def _drop(self, tunnel_id: str, why: str) -> None:
+    def _drop(self, tunnel_id: str, why: str, cause: Ending) -> None:
         logins = list(self._logins.get(tunnel_id, ()))
         if logins:
             logger.info("Closing tunnel %s: %s", tunnel_id, why)
-        for conn in logins:
-            self.close_login(tunnel_id, conn)
+        for login in logins:
+            self.close_login(login, cause)
 
     # -- Dials ------------------------------------------------------------------
+
+    def _ready_forward(self, tunnel_id: str) -> _Forward | None:
+        """The forward dials to the tunnel go to: its newest that is up."""
+        forwards = self._forwards.get(tunnel_id, ())
+        return next((f for f in reversed(forwards) if f.ready), None)
 
     def dial(
         self,
@@ -373,8 +383,7 @@ class Gateway:
         A tunnel with no connection open fails it too, with why (see
         ``_unanswered``).
         """
-        forwards = self._forwards.get(tunnel_id, ())
-        fwd = next((f for f in reversed(forwards) if f.ready), None)
+        fwd = self._ready_forward(tunnel_id)
         if fwd is None:
             return self._unanswered(tunnel_id)
         return open_relay(fwd, dialer_conn, orig_host, orig_port, self._abandoned)
@@ -422,7 +431,9 @@ class Gateway:
             logger.warning("Could not record tunnel %s as superseded: %r", tunnel_id, e)
             return False
         logger.info("Tunnel %s superseded: its machine paired again", tunnel_id)
-        _tunnel_event("superseded", tunnel_id)
+        for login in self._logins.get(tunnel_id, ()):
+            login.superseded = True
+        tunnel_event("superseded", tunnel_id)
         return True
 
     # -- Heartbeat --------------------------------------------------------------
@@ -461,7 +472,7 @@ class Gateway:
                 continue
             for tunnel_id in tunnel_ids:
                 if tunnel_id not in existing:
-                    self._drop(tunnel_id, "it was removed")
+                    self._drop(tunnel_id, "it was removed", Ending.REMOVED)
 
     # -- Serving ----------------------------------------------------------------
 
@@ -560,7 +571,7 @@ class Gateway:
         heartbeat: asyncio.Task[None] | None = None
         try:
             closed = await tunnels_db.gateway_started()
-            _tunnel_event("gateway_start")
+            tunnel_event("gateway_start")
             if closed:
                 logger.info("Marked %d tunnels down from the previous run", closed)
             self._swept.set()
@@ -578,8 +589,15 @@ class Gateway:
     async def _shutdown(self) -> None:
         conns = list(self._connections)
         logger.info("Tunnel gateway stopping; closing %d connections", len(conns))
+        for logins in self._logins.values():
+            for login in logins:
+                login.closed_for = login.closed_for or Ending.GATEWAY_STOPPING
         for conn in conns:
             conn.close()
+        # Liveness is written for every tunnel at once below; each machine's
+        # session still ends here, with why.
+        for tunnel_id in sorted(self._marked_up):
+            tunnel_event("disconnected", tunnel_id, cause=Ending.GATEWAY_STOPPING)
         pending = [conn.wait_closed() for conn in conns]
         pending += list(self._writes)
         if pending:
@@ -592,21 +610,9 @@ class Gateway:
             return
         try:
             await tunnels_db.gateway_stopped()
-            _tunnel_event("gateway_stop")
+            tunnel_event("gateway_stop")
         except Exception as e:
             logger.warning("Could not mark the tunnels down at shutdown: %s", e)
-
-
-def _tunnel_event(change: str, tunnel_id: str | None = None) -> None:
-    """How long each machine stays reachable, kept in the ``tunnel-events``
-    file (``observability/event_log.py``) rather than beside the tunnel's own
-    row, which holds only its latest state.
-
-    A machine is reachable from ``connected`` until ``disconnected`` (written
-    once its last connection closes) or ``superseded``; a gateway's start or
-    stop ends every connection the gateway held.
-    """
-    write_event("tunnel-events", change, tunnel_id=tunnel_id)
 
 
 def _bound(addr: tuple) -> str:
@@ -677,6 +683,38 @@ class _Login(asyncssh.SSHServer):
         self._superseding = False
         self._forward_due: asyncio.TimerHandle | None = None
         self._peer: tuple | None = None
+        # Why the gateway closed it, and whether its machine paired again
+        # since: what its end is told by (``ending``), kept with the login.
+        self.closed_for: Ending | None = None
+        self.superseded = False
+        self._ended: tuple[str, str | None] | None = None
+
+    @property
+    def conn(self) -> asyncssh.SSHServerConnection:
+        assert self._conn is not None
+        return self._conn
+
+    @property
+    def tunnel_id(self) -> str:
+        """The machine's tunnel; only a machine's login, once checked, has one."""
+        assert self._tunnel_id is not None
+        return self._tunnel_id
+
+    @property
+    def forward(self) -> _Forward | None:
+        return self._forward
+
+    def close(self, cause: Ending | None) -> None:
+        self._gateway.close_login(self, cause)
+
+    def ending(self) -> tuple[str | None, str | None]:
+        """Why the login ended, and a dropped one's error: the gateway's reason
+        when it chose the close, else its machine's newer pairing, else how
+        asyncssh reported the loss. None before then,
+        for a close the gateway did not choose."""
+        if self.closed_for is not None:
+            return self.closed_for, None
+        return self._ended or (None, None)
 
     def connection_made(self, conn: asyncssh.SSHServerConnection) -> None:
         self._conn = conn
@@ -695,7 +733,9 @@ class _Login(asyncssh.SSHServer):
         if self._conn is not None:
             self._gateway.connection_lost(self._conn)
             if self._tunnel_id is not None:
-                self._gateway.login_lost(self._tunnel_id, self._conn)
+                if self._forward is not None:
+                    self._end(exc)
+                self._gateway.login_lost(self)
         if self._forward is not None:
             # Also covers a forward still waiting on its connect write, which
             # asyncssh has not taken as a listener yet.
@@ -706,6 +746,20 @@ class _Login(asyncssh.SSHServer):
             if self._lookup_error is not None:
                 example += f" ({self._lookup_error})"
             self._gateway.login_refused(self._refusal, example)
+
+    def _end(self, exc: Exception | None) -> None:
+        """Say why a machine's login that held a forward ended."""
+        if self.superseded:
+            self._ended = Ending.SUPERSEDED, None
+        else:
+            self._ended = loss_cause(exc)
+        cause, error = self.ending()
+        logger.info(
+            "Login of tunnel %s ended: %s%s",
+            self._tunnel_id,
+            cause,
+            f" ({error})" if error else "",
+        )
 
     # -- Authentication ---------------------------------------------------------
 
@@ -792,7 +846,7 @@ class _Login(asyncssh.SSHServer):
         )
         if self._tunnel_id is None:
             return  # the workers' login
-        self._gateway.login_completed(self._tunnel_id, self._conn)
+        self._gateway.login_completed(self)
         self._forward_due = asyncio.get_running_loop().call_later(
             FORWARD_TIMEOUT_S, self._forward_overdue
         )
@@ -807,7 +861,7 @@ class _Login(asyncssh.SSHServer):
             self._tunnel_id,
             FORWARD_TIMEOUT_S,
         )
-        self._gateway.close_login(self._tunnel_id, self._conn)
+        self._gateway.close_login(self, Ending.NO_FORWARD)
 
     # -- What each login may do ---------------------------------------------------
 
@@ -849,9 +903,7 @@ class _Login(asyncssh.SSHServer):
 
     async def _open_forward(self, listen_host: str, listen_port: int):
         assert self._conn is not None and self._tunnel_id is not None
-        fwd = _Forward(
-            self._gateway, self._conn, self._tunnel_id, listen_host, listen_port
-        )
+        fwd = _Forward(self, listen_host, listen_port)
         # Kept even when refused: each ask costs a write, so a login gets one,
         # and the deadline set at login then ends it.
         self._forward = fwd
@@ -895,42 +947,6 @@ async def _run(kex_algs: list[str]) -> int:
     return 0
 
 
-def _raise_open_file_limit() -> None:
-    """Lift the soft limit on open files to the hard one.
-
-    Every connection holds a file. The soft limit is often 1024 for select()'s
-    sake while the hard one is far higher, and the gateway's loop does not use
-    select(). At the limit asyncio's accept loop spins, logging a traceback per
-    refused accept, and the gateway serves almost nothing else.
-    """
-    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    # An unlimited hard limit means macOS, which caps files per process with a
-    # sysctl instead; a native run there keeps the soft limit it was started
-    # with (raise it with ulimit -n). The container's hard limit is a number.
-    if hard != resource.RLIM_INFINITY and soft < hard:
-        try:
-            resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
-        except (ValueError, OSError):
-            pass  # a hard limit above what the kernel allows one process
-        else:
-            logger.info("Raised the open file limit from %d to %d", soft, hard)
-            soft = hard
-    # Below this the cap on logins waiting at once shrinks with the limit
-    # (admission.unchecked_slots), and the tunnels up share what is left. A
-    # container runtime sets the hard limit, so only its configuration raises it.
-    wanted = 4 * admission.MAX_UNCHECKED_CONNECTIONS
-    if soft != resource.RLIM_INFINITY and soft < wanted:
-        logger.warning(
-            "The open file limit is %d, under the %d the gateway is sized for: it "
-            "takes %d logins waiting at once instead of %d, and the tunnels up "
-            "share the rest; raise the nofile limit its container starts with",
-            soft,
-            wanted,
-            admission.unchecked_slots(),
-            admission.MAX_UNCHECKED_CONNECTIONS,
-        )
-
-
 def main() -> None:
     configure_logging()
     if not encryption_configured():
@@ -946,5 +962,5 @@ def main() -> None:
     except (RuntimeError, ValueError) as e:
         logger.error("%s", e)
         sys.exit(1)
-    _raise_open_file_limit()
+    admission.raise_open_file_limit()
     sys.exit(asyncio.run(_run(kex_algs)))

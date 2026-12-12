@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
 from typing import Protocol
 
 import asyncssh
@@ -21,6 +20,7 @@ from harness.core.sandbox.providers._ssh_connect import (
     GATEWAY_NO_ANSWER,
     GATEWAY_NOT_CONNECTED,
 )
+from src.server.ssh_gateway.endings import Ending
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,9 @@ class Forward(Protocol):
     tunnel_id: str
     listen_host: str
     listen_port: int
+
+    def close_login(self, cause: Ending) -> None:
+        """Close the machine's login this forward rides on, for *cause*."""
 
 
 class _MachineSide(asyncssh.SSHForwarder):
@@ -141,10 +144,7 @@ class AbandonedOpens:
     """Per machine connection, the channel opens a worker gave up on that are
     still unanswered."""
 
-    def __init__(
-        self, close_login: Callable[[str, asyncssh.SSHServerConnection], None]
-    ) -> None:
-        self._close_login = close_login
+    def __init__(self) -> None:
         self._pending: dict[asyncssh.SSHServerConnection, set[asyncio.Future]] = {}
 
     def pending_for(self, conn: asyncssh.SSHServerConnection) -> int:
@@ -182,7 +182,7 @@ class AbandonedOpens:
                 fwd.tunnel_id,
                 len(pending),
             )
-            self._close_login(fwd.tunnel_id, conn)
+            fwd.close_login(Ending.UNANSWERED_OPENS)
 
     def _overdue(self, fwd: Forward, opening: asyncio.Future) -> None:
         if opening.done():
@@ -192,7 +192,7 @@ class AbandonedOpens:
             fwd.tunnel_id,
             _ABANDONED_OPEN_LIMIT_S,
         )
-        self._close_login(fwd.tunnel_id, fwd.conn)
+        fwd.close_login(Ending.UNANSWERED_OPENS)
 
 
 async def open_relay(

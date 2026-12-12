@@ -149,6 +149,7 @@ ALLOWED_ASYNCSSH_IMPORTS = {
     "src/server/ssh_gateway/admission.py",
     "src/server/ssh_gateway/algorithms.py",
     "src/server/ssh_gateway/relay.py",
+    "src/server/ssh_gateway/endings.py",
 }
 
 

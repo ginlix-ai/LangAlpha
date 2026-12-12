@@ -243,3 +243,40 @@ class Admission:
         # Doubled while many sources stay busy, so a flood from more of them
         # than this does not scan them all on every new one.
         self._forget_at = max(_TRACKED_SOURCES, 2 * len(self._buckets))
+
+
+def raise_open_file_limit() -> None:
+    """Lift the soft limit on open files to the hard one.
+
+    Every connection holds a file. The soft limit is often 1024 for select()'s
+    sake while the hard one is far higher, and the gateway's loop does not use
+    select(). At the limit asyncio's accept loop spins, logging a traceback per
+    refused accept, and the gateway serves almost nothing else.
+    """
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    # An unlimited hard limit means macOS, which caps files per process with a
+    # sysctl instead; a native run there keeps the soft limit it was started
+    # with (raise it with ulimit -n). The container's hard limit is a number.
+    if hard != resource.RLIM_INFINITY and soft < hard:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+        except (ValueError, OSError):
+            pass  # a hard limit above what the kernel allows one process
+        else:
+            logger.info("Raised the open file limit from %d to %d", soft, hard)
+            soft = hard
+    # Below this the cap on logins waiting at once shrinks with the limit
+    # (unchecked_slots), and the tunnels up share what is left. A
+    # container runtime sets the hard limit, so only its configuration raises it.
+    wanted = 4 * MAX_UNCHECKED_CONNECTIONS
+    if soft != resource.RLIM_INFINITY and soft < wanted:
+        logger.warning(
+            "The open file limit is %d, under the %d the gateway is sized for: it "
+            "takes %d logins waiting at once instead of %d, and the tunnels up "
+            "share the rest; raise the nofile limit its container starts with",
+            soft,
+            wanted,
+            unchecked_slots(),
+            MAX_UNCHECKED_CONNECTIONS,
+        )
+

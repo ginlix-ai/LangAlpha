@@ -19,8 +19,9 @@ import pytest
 
 from harness.core.sandbox.providers.ssh import generate_client_key
 from src.server.services.ssh_tunnels import GatewayAddress
-from src.server.ssh_gateway import admission, relay, server
-from src.server.ssh_gateway.server import Gateway, _Forward
+from src.server.ssh_gateway import admission, endings, relay, server
+from src.server.ssh_gateway.endings import Ending
+from src.server.ssh_gateway.server import Gateway
 from tests.unit.server.ssh_gateway.gateway_fakes import (
     TUNNEL,
     KEX,
@@ -35,6 +36,8 @@ from tests.unit.server.ssh_gateway.gateway_fakes import (
     _stranger,
     _liveness,
     _Channel,
+    _Session,
+    _until,
 )
 
 
@@ -497,10 +500,10 @@ class TestWhatALoginMayHold:
             set_to.append(value)
             current[:] = value
 
-        monkeypatch.setattr(server.resource, "getrlimit", lambda _: tuple(current))
-        monkeypatch.setattr(server.resource, "setrlimit", setrlimit)
-        with caplog.at_level(logging.INFO, logger=server.__name__):
-            server._raise_open_file_limit()
+        monkeypatch.setattr(admission.resource, "getrlimit", lambda _: tuple(current))
+        monkeypatch.setattr(admission.resource, "setrlimit", setrlimit)
+        with caplog.at_level(logging.INFO, logger=admission.__name__):
+            admission.raise_open_file_limit()
 
         assert set_to == ([raised] if raised else [])
         assert ("under the 4096 the gateway is sized for" in caplog.text) == warned
@@ -627,7 +630,7 @@ class TestDials:
         monkeypatch.setattr(relay, "GATEWAY_CHANNEL_OPEN_TIMEOUT_S", 0.01)
         gateway = Gateway(object())  # type: ignore[arg-type]
         conn = _LateConn()
-        fwd = _Forward(gateway, conn, TUNNEL, "langalpha", 22)  # type: ignore[arg-type]
+        fwd = _forward(gateway, conn)
         async with _serving(gateway):
             assert await gateway.add_forward(fwd)
 
@@ -656,7 +659,7 @@ class TestDials:
     ):
         gateway = Gateway(object())  # type: ignore[arg-type]
         conn = _LateConn()
-        fwd = _Forward(gateway, conn, TUNNEL, "langalpha", 22)  # type: ignore[arg-type]
+        fwd = _forward(gateway, conn)
         async with _serving(gateway):
             assert await gateway.add_forward(fwd)
             dialing = asyncio.ensure_future(
@@ -682,7 +685,7 @@ class TestDials:
         monkeypatch.setattr(relay, "GATEWAY_CHANNEL_OPEN_TIMEOUT_S", 0.01)
         monkeypatch.setattr(relay, "_ABANDONED_OPEN_LIMIT_S", 0.05)
         gateway = Gateway(object())  # type: ignore[arg-type]
-        fwd = _Forward(gateway, _SilentConn(), TUNNEL, "langalpha", 22)  # type: ignore[arg-type]
+        fwd = _forward(gateway, _SilentConn())
         async with _serving(gateway):
             assert await gateway.add_forward(fwd)
 
@@ -692,6 +695,9 @@ class TestDials:
 
             await asyncio.sleep(0.1)
             assert fwd.conn.closed
+            # The gateway's own close, which asyncssh would report as the
+            # machine's clean disconnect.
+            assert fwd.login.ending() == (Ending.UNANSWERED_OPENS, None)
             assert TUNNEL not in gateway._forwards
             with pytest.raises(asyncssh.ChannelOpenError) as raised:
                 await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
@@ -704,7 +710,7 @@ class TestDials:
         monkeypatch.setattr(relay, "GATEWAY_CHANNEL_OPEN_TIMEOUT_S", 0.001)
         monkeypatch.setattr(relay, "_MAX_ABANDONED_OPENS", 2)
         gateway = Gateway(object())  # type: ignore[arg-type]
-        fwd = _Forward(gateway, _SilentConn(), TUNNEL, "langalpha", 22)  # type: ignore[arg-type]
+        fwd = _forward(gateway, _SilentConn())
         async with _serving(gateway):
             assert await gateway.add_forward(fwd)
             for _ in range(2):
@@ -715,6 +721,7 @@ class TestDials:
             with pytest.raises(asyncssh.ChannelOpenError):
                 await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
             assert fwd.conn.closed
+            assert fwd.login.ending() == (Ending.UNANSWERED_OPENS, None)
 
 
 class TestTheHeldBytesAreCapped:
@@ -744,7 +751,7 @@ class TestEncryptionKeyAtStart:
         monkeypatch.setenv("SSH_GATEWAY_LISTEN", "0.0.0.0:2022")
         monkeypatch.delenv("SSH_GATEWAY_DIAL_LISTEN", raising=False)
         monkeypatch.setattr(server, "configure_logging", lambda: None)
-        monkeypatch.setattr(server, "_raise_open_file_limit", lambda: None)
+        monkeypatch.setattr(admission, "raise_open_file_limit", lambda: None)
         ran = []
 
         async def run(*_: object) -> int:
@@ -937,3 +944,182 @@ class TestSupersede:
                 await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
 
             assert raised.value.reason == server.GATEWAY_NOT_CONNECTED
+
+
+class TestWhyALoginEnded:
+    """Each machine login that held a forward ends with a cause, and its
+    tunnel's ``disconnected`` event carries the last one's. The gateway's own
+    closes say why they were made, though asyncssh reports them the same way
+    as a machine's clean disconnect."""
+
+    @pytest.fixture
+    def machine(self, tunnels: _Tunnels) -> asyncssh.SSHKey:
+        key = generate_client_key("machine")
+        tunnels.tunnel_rows = {
+            TUNNEL: {"tunnel_id": TUNNEL, "public_key": key.public_key}
+        }
+        return asyncssh.import_private_key(key.private_key)
+
+    @pytest.fixture
+    def events(self, monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+        seen: list[dict] = []
+
+        def write_event(stream: str, event: str, **fields: object) -> None:
+            assert stream == "tunnel-events"
+            seen.append(
+                {"event": event, **{k: v for k, v in fields.items() if v is not None}}
+            )
+
+        monkeypatch.setattr(endings, "write_event", write_event)
+        return seen
+
+    @asynccontextmanager
+    async def _gateway(self):
+        gateway = Gateway(object())  # type: ignore[arg-type]
+        async with _serving(gateway):
+            acceptor = await gateway._listen(
+                asyncssh.generate_private_key("ssh-ed25519"),
+                GatewayAddress("127.0.0.1", 0),
+                KEX,
+                dialer=False,
+            )
+            try:
+                yield gateway, acceptor.get_port()
+            finally:
+                acceptor.close()
+
+    @staticmethod
+    async def _login(port: int, key: asyncssh.SSHKey) -> asyncssh.SSHClientConnection:
+        return await asyncssh.connect(
+            "127.0.0.1",
+            port,
+            username=TUNNEL,
+            known_hosts=None,
+            client_keys=[key],
+            agent_path=None,
+            config=None,
+            connect_timeout=5,
+        )
+
+    async def _forwarding(
+        self, gateway: Gateway, port: int, key: asyncssh.SSHKey
+    ) -> asyncssh.SSHClientConnection:
+        conn = await self._login(port, key)
+        await conn.create_server(lambda *_: _Session(), "langalpha", 22)
+        await asyncio.wait_for(
+            _until(lambda: any(f.ready for f in gateway._forwards.get(TUNNEL, ()))), 2
+        )
+        return conn
+
+    @staticmethod
+    def _disconnects(events: list[dict]) -> list[dict]:
+        return [e for e in events if e["event"] == "disconnected"]
+
+    async def _until_disconnected(self, events: list[dict]) -> dict:
+        await asyncio.wait_for(_until(lambda: self._disconnects(events)), 3)
+        return self._disconnects(events)[0]
+
+    @pytest.mark.enable_socket
+    @pytest.mark.asyncio
+    async def test_a_clean_disconnect_is_the_machines_close(
+        self, tunnels, machine, events
+    ):
+        async with self._gateway() as (gateway, port):
+            conn = await self._forwarding(gateway, port, machine)
+            conn.close()
+
+            assert await self._until_disconnected(events) == {
+                "event": "disconnected",
+                "tunnel_id": TUNNEL,
+                "cause": Ending.MACHINE_CLOSED,
+            }
+
+    @pytest.mark.enable_socket
+    @pytest.mark.asyncio
+    async def test_a_connection_cut_without_a_disconnect_is_dropped(
+        self, tunnels, machine, events
+    ):
+        async with self._gateway() as (gateway, port):
+            conn = await self._forwarding(gateway, port, machine)
+            conn._transport.abort()
+
+            ended = await self._until_disconnected(events)
+            assert ended["cause"] == Ending.DROPPED
+            assert ended["error"]
+
+    @pytest.mark.enable_socket
+    @pytest.mark.asyncio
+    async def test_a_silent_machine_is_a_silence_timeout(
+        self, tunnels, machine, events, monkeypatch
+    ):
+        monkeypatch.setattr(server, "KEEPALIVE_INTERVAL_S", 0.05)
+        async with self._gateway() as (gateway, port):
+            conn = await self._forwarding(gateway, port, machine)
+            conn._transport.pause_reading()
+
+            ended = await self._until_disconnected(events)
+            assert ended["cause"] == Ending.SILENCE
+            conn._transport.resume_reading()
+
+    @pytest.mark.enable_socket
+    @pytest.mark.asyncio
+    async def test_the_oldest_login_closed_past_the_cap_is_evicted(
+        self, tunnels, machine, events, monkeypatch
+    ):
+        monkeypatch.setattr(server, "MAX_CONNECTIONS_PER_TUNNEL", 1)
+        async with self._gateway() as (gateway, port):
+            await self._forwarding(gateway, port, machine)
+            async with await self._login(port, machine):
+                ended = await self._until_disconnected(events)
+
+        assert ended["cause"] == Ending.EVICTED
+
+    @pytest.mark.enable_socket
+    @pytest.mark.asyncio
+    async def test_a_tunnel_closed_after_its_machine_paired_again_was_superseded(
+        self, tunnels, machine, events
+    ):
+        async with self._gateway() as (gateway, port):
+            conn = await self._forwarding(gateway, port, machine)
+            async with await self._login(port, machine) as other:
+                assert (await other.run("supersede")).exit_status == 0
+            conn.close()
+
+            assert (await self._until_disconnected(events))["cause"] == (
+                Ending.SUPERSEDED
+            )
+
+    @pytest.mark.enable_socket
+    @pytest.mark.asyncio
+    async def test_a_tunnel_whose_row_was_deleted_is_removed(
+        self, tunnels, machine, events, monkeypatch
+    ):
+        tunnels.HEARTBEAT = timedelta(milliseconds=20)
+
+        async def gateway_beat(tunnel_ids) -> set[str]:
+            return set()
+
+        monkeypatch.setattr(tunnels, "gateway_beat", gateway_beat)
+        async with self._gateway() as (gateway, port):
+            await self._forwarding(gateway, port, machine)
+
+            assert (await self._until_disconnected(events))["cause"] == (
+                Ending.REMOVED
+            )
+
+    @pytest.mark.enable_socket
+    @pytest.mark.asyncio
+    async def test_a_gateway_that_stops_ends_each_tunnel_with_its_cause(
+        self, tunnels, machine, events
+    ):
+        async with self._gateway() as (gateway, port):
+            await self._forwarding(gateway, port, machine)
+
+        assert self._disconnects(events) == [
+            {
+                "event": "disconnected",
+                "tunnel_id": TUNNEL,
+                "cause": Ending.GATEWAY_STOPPING,
+            }
+        ]
+        assert events[-1]["event"] == "gateway_stop"

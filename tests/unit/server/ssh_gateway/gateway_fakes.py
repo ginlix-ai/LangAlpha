@@ -8,7 +8,7 @@ from datetime import timedelta
 
 import asyncssh
 
-from src.server.ssh_gateway import algorithms
+from src.server.ssh_gateway import algorithms, server
 from src.server.services.ssh_tunnels import GatewayAddress
 from src.server.ssh_gateway.server import Gateway, _Forward
 
@@ -102,8 +102,13 @@ class _Acceptor:
         pass
 
 
-def _forward(gateway: Gateway) -> _Forward:
-    return _Forward(gateway, _Conn(), TUNNEL, "langalpha", 22)  # type: ignore[arg-type]
+def _forward(gateway: Gateway, conn: object = None) -> _Forward:
+    """A forward on a machine's login of its own, as ``_open_forward`` makes it."""
+    login = server._Login(gateway, dialer=False, machines=True)
+    login._conn = conn or _Conn()  # type: ignore[assignment]
+    login._tunnel_id = TUNNEL
+    login._forward = _Forward(login, "langalpha", 22)
+    return login._forward
 
 
 async def _settled(gateway: Gateway) -> None:
