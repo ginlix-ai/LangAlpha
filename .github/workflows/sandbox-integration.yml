@@ -127,16 +127,20 @@ jobs:
   # -----------------------------------------------------------------------
   # Daytona: the production provider (~5 min)
   # Same-repo PRs, pushes to main and nightly; fork PRs run it through
-  # fork-integration.yml, which can read the key. Postgres and Redis are for
-  # the message hot path. A Daytona outage that outlasts the re-runs is
-  # reported as skipped with a warning, not failed (tests/integration/conftest.py).
+  # fork-integration.yml, which can read the key. A Dependabot PR is skipped:
+  # GitHub gives its runs no secrets, so the job could only fail on the empty
+  # key, and an action bump that reaches this job is first run by the push to
+  # main. Postgres and Redis are for the message hot path. A Daytona outage
+  # that outlasts the re-runs is reported as skipped with a warning, not
+  # failed (tests/integration/conftest.py).
   # -----------------------------------------------------------------------
   sandbox-daytona:
     runs-on: ubuntu-latest
     if: >-
       github.event_name == 'push' || github.event_name == 'schedule' ||
       (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.actor != 'dependabot[bot]')
     timeout-minutes: 45
     environment: integration
     services:
