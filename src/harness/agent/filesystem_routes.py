@@ -48,6 +48,35 @@ from harness.core.sandbox.livefs_mount import CallContext
 
 
 @dataclass(frozen=True)
+class DriveView:
+    """What of the Drive a build, and its subagents, point the agent at.
+
+    One value computed once per build, so the prompt and each subagent's
+    section cannot disagree about which spaces exist.
+    """
+
+    # The user's own Drive (``IdentityGates.drive``).
+    personal: bool = False
+    # Its team and organization spaces; only with the personal Drive.
+    shared: bool = False
+    # The knowledge bases: with the Drive, or alone for a shared workspace's holder.
+    knowledge: bool = False
+
+    @property
+    def any(self) -> bool:
+        """Whether there is a Drive section to render at all."""
+        return self.personal or self.knowledge
+
+    def prompt_vars(self) -> dict[str, bool]:
+        """The prompt templates' variables for it."""
+        return {
+            "drive_enabled": self.personal,
+            "drive_shared": self.shared,
+            "drive_knowledge": self.knowledge,
+        }
+
+
+@dataclass(frozen=True)
 class IdentityGates:
     """Which identity-derived surfaces a build gets.
 

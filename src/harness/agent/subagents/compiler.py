@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import structlog
 
+from harness.agent.filesystem_routes import DriveView
 from harness.agent.middleware.runtime_context.profile import turn_keys
 from harness.agent.middleware.skills.content import load_skill_content
 from harness.agent.middleware.skills.registry import SkillDefinition
@@ -211,20 +212,16 @@ class SubagentCompiler:
         sandbox_tools: SandboxTools | None = None,
         context: SubagentContext | None = None,
         prompt_vars: Mapping[str, bool] | None = None,
-        drive: bool = False,
-        drive_shared: bool = False,
+        drive: DriveView | None = None,
     ) -> None:
         self._sandbox = sandbox
         # What the prompts may point at of the person's own
         # (``IdentityGates.prompt_vars``); a bare build leaves the templates'
         # defaults, which point at all of it.
         self._prompt_vars = dict(prompt_vars or {})
-        # Whether the build has the Drive route, which a subagent's prompt
-        # names only to one with the file tools.
-        self._drive = drive
-        # Whether that section names the team and organization spaces, as
-        # the main agent's does.
-        self._drive_shared = drive and drive_shared
+        # What of the Drive the main agent's prompt names; a subagent's names
+        # the same, and only to one with the file tools.
+        self._drive = drive or DriveView()
         # What each subagent's runtime-context baseline is built from. Without
         # it (bare and test construction) a subagent gets no baseline, and its
         # prompt says nothing that would point at one.
@@ -330,7 +327,7 @@ class SubagentCompiler:
             security_policy=runs_code,
             # The section tells it to use the file tools; the Drive is not on
             # the file mount that lets code and shell stand in for memory.
-            drive_system=self._drive and "filesystem" in bound,
+            drive_system=self._drive.any and "filesystem" in bound,
         )
         result: dict[str, Any] = {
             "name": definition.name,
@@ -384,7 +381,10 @@ class SubagentCompiler:
             ),
             skills=frozenset(self._skill_registry or ()),
         )
-        template_kwargs.update(self._prompt_vars, drive_shared=self._drive_shared)
+        template_kwargs.update(
+            self._prompt_vars,
+            **self._drive.prompt_vars(),
+        )
         # Resolve the turn's own folder so workspace_paths renders it
         if self._sandbox is not None and hasattr(self._sandbox, "config"):
             template_kwargs.update(

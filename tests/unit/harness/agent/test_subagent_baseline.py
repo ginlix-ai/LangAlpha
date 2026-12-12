@@ -11,6 +11,7 @@ import pytest
 
 from harness.agent.context_stack import SubagentContext
 from harness.agent.middleware.runtime_context import BaselineSources, MemoryTierSource
+from harness.agent.filesystem_routes import DriveView
 from harness.agent.subagents.compiler import SubagentCompiler
 from harness.agent.subagents.definition import SubagentDefinition
 from tests.unit.harness.agent._subagent_baseline import baseline_of, baseline_text
@@ -68,8 +69,7 @@ def _compile(
         tool_sets=tool_sets,
         user_profile=profile,
         context=context,
-        drive=drive,
-        drive_shared=drive_shared,
+        drive=DriveView(personal=drive, shared=drive and drive_shared),
     ).compile(defn)
 
 

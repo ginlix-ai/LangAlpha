@@ -33,7 +33,7 @@
 {% include 'components/scratchpad.md.j2' %}
 </thread_scratchpad>
 {% endif %}
-{% if drive_enabled | default(false) %}
+{% if drive_enabled | default(false) or drive_knowledge | default(false) %}
 
 <drive_system>
 {% include 'components/drive.md.j2' %}
