@@ -15,8 +15,8 @@ from typing import Protocol
 
 import asyncssh
 
-from harness.core.sandbox.providers._ssh_connect import (
-    GATEWAY_CHANNEL_OPEN_TIMEOUT_S,
+from harness.core.sandbox.providers._ssh_connect import GATEWAY_CHANNEL_OPEN_TIMEOUT_S
+from harness.core.sandbox.providers.ssh_errors import (
     GATEWAY_NO_ANSWER,
     GATEWAY_NOT_CONNECTED,
 )
@@ -38,6 +38,13 @@ _MAX_HELD_BYTES = 64 * 1024
 _JOIN_TIMEOUT_S = 10
 
 
+class MachineLogin(Protocol):
+    """The machine's login a forward rides on, as a relay ends it."""
+
+    def close(self, cause: Ending | None) -> None:
+        """Close the login, for *cause*."""
+
+
 class Forward(Protocol):
     """A machine's ``-R`` forward, as a relay reaches the machine through it."""
 
@@ -46,8 +53,8 @@ class Forward(Protocol):
     listen_host: str
     listen_port: int
 
-    def close_login(self, cause: Ending) -> None:
-        """Close the machine's login this forward rides on, for *cause*."""
+    @property
+    def login(self) -> MachineLogin: ...
 
 
 class _MachineSide(asyncssh.SSHForwarder):
@@ -182,7 +189,7 @@ class AbandonedOpens:
                 fwd.tunnel_id,
                 len(pending),
             )
-            fwd.close_login(Ending.UNANSWERED_OPENS)
+            fwd.login.close(Ending.UNANSWERED_OPENS)
 
     def _overdue(self, fwd: Forward, opening: asyncio.Future) -> None:
         if opening.done():
@@ -192,7 +199,7 @@ class AbandonedOpens:
             fwd.tunnel_id,
             _ABANDONED_OPEN_LIMIT_S,
         )
-        fwd.close_login(Ending.UNANSWERED_OPENS)
+        fwd.login.close(Ending.UNANSWERED_OPENS)
 
 
 async def open_relay(

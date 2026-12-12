@@ -21,6 +21,7 @@ import time
 
 import asyncssh
 
+from src.config.settings import get_conversation_pool_max
 from src.server.ssh_gateway.tally import Tally
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,26 @@ def unchecked_slots() -> int:
     if soft == resource.RLIM_INFINITY:
         return MAX_UNCHECKED_CONNECTIONS
     return max(1, min(MAX_UNCHECKED_CONNECTIONS, soft // 4))
+
+
+def login_lookup_slots() -> int:
+    """How many logins may wait on the database at once.
+
+    Anyone may attempt a login, so their lookups get a third of the pool
+    besides the lock's connection: a flood of them waits on itself, and the
+    liveness writes that keep every tunnel up still find a connection.
+    """
+    return max(1, (get_conversation_pool_max() - 1) // 3)
+
+
+def dial_lookup_slots() -> int:
+    """How many failed dials may ask the database why at once.
+
+    Apart from the logins' share, which a worker dialing a machine that is
+    away every second would otherwise queue against, and smaller, since an
+    answer that cannot be had in time is only "not connected".
+    """
+    return max(1, (get_conversation_pool_max() - 1) // 6)
 
 
 def require_hooks() -> None:

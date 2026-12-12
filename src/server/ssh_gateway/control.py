@@ -27,7 +27,7 @@ from src.server.database.ssh_tunnel_health import KICK_COLLECT, KICK_SETTINGS
 from src.server.services.ssh_tunnels import helper_api
 
 if TYPE_CHECKING:
-    from src.server.ssh_gateway.server import _Forward, _Login
+    from src.server.ssh_gateway.login import Login
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +39,6 @@ HEALTH_MESSAGES = frozenset({"hello", "state", "sleeping", "stopping"})
 # What a helper says just before it closes the tunnel on purpose, which the
 # gateway acknowledges so the helper closes knowing it was heard.
 FAREWELLS = frozenset({"sleeping", "stopping"})
-# Every type a helper sends that the gateway acts on.
-HANDLED = HEALTH_MESSAGES | {"diagnostics"}
 # Of diagnostics, what is kept: the helper's checks and its log lines.
 _CHECKS_MAX = 32
 _LOG_LINES_MAX = 200
@@ -116,8 +114,8 @@ class Controls:
 
     Built with what it shares with the gateway: the per-tunnel lock its
     liveness writes take, its task set, the machines' share of the pool, and
-    the forward dials go to, whose login's channel is the one a tunnel is
-    told things on.
+    which channel a tunnel is told things on (``session_of``): that of the
+    login its dials go to.
     """
 
     def __init__(
@@ -126,25 +124,18 @@ class Controls:
         lock: Callable[[str], asyncio.Lock],
         spawn: Callable[[Coroutine[Any, Any, None]], None],
         lookups: asyncio.Semaphore,
-        ready_forward: Callable[[str], Optional[_Forward]],
-        close: Callable[[_Login], None],
+        session_of: Callable[[str], Optional[ControlSession]],
     ) -> None:
         self._lock = lock
         self._spawn = spawn
         self._lookups = lookups
-        self._ready_forward = ready_forward
-        self._close = close
+        self.session_of = session_of
         # What each tunnel's helper said that is not written yet, with when it
         # came; a tunnel is listed while its write is under way, which takes
         # it all in one.
         self._said: dict[str, list[tuple[float, dict]]] = {}
         # Tunnels with diagnostics being written; another meanwhile is dropped.
         self._diagnosing: set[str] = set()
-
-    def session_of(self, tunnel_id: str) -> Optional[ControlSession]:
-        """The control channel of the login dials go to: the newest forward's."""
-        fwd = self._ready_forward(tunnel_id)
-        return fwd.login.control if fwd is not None else None
 
     # -- What a helper says ------------------------------------------------------
 
@@ -182,14 +173,15 @@ class Controls:
     def hello(self, session: ControlSession) -> None:
         """Send a machine that said hello its settings, and its owner's ask
         for diagnostics if one waits: a kick that found no channel is lost."""
-        self._spawn(self._send_settings(session.tunnel_id, session))
-        self._spawn(self._send_collect(session.tunnel_id, session))
+        self._spawn(self._send_settings(session))
+        self._spawn(self._send_collect(session))
 
-    def leaving(self, session: ControlSession, login: _Login) -> None:
+    def leaving(self, session: ControlSession) -> None:
         """A machine was told its farewell was heard, and closes its tunnel
         now; one whose close never comes, its link gone first, is closed for
-        it, so dials stop going to a machine that is asleep."""
-        self._spawn(session.close_when_gone(lambda: self._close(login)))
+        it, so dials stop going to a machine that is asleep. What it
+        announced is the close's cause."""
+        self._spawn(session.close_when_gone(lambda: session.login.close(None)))
 
     def diagnostics_received(self, tunnel_id: str, message: dict) -> None:
         ask_id = message.get("id")
@@ -232,21 +224,13 @@ class Controls:
             settings["keep_awake"] = keep_awake
         return settings if len(settings) > 1 else None
 
-    async def _send_settings(
-        self, tunnel_id: str, session: Optional[ControlSession] = None
-    ) -> None:
-        settings = await self._settings(tunnel_id)
-        session = session or self.session_of(tunnel_id)
-        if settings is not None and session is not None:
+    async def _send_settings(self, session: ControlSession) -> None:
+        settings = await self._settings(session.tunnel_id)
+        if settings is not None:
             session.send(settings)
 
-    async def _send_collect(
-        self, tunnel_id: str, session: Optional[ControlSession] = None
-    ) -> None:
-        session = session or self.session_of(tunnel_id)
-        if session is None:
-            logger.info("Tunnel %s was asked for diagnostics with no control channel", tunnel_id)
-            return
+    async def _send_collect(self, session: ControlSession) -> None:
+        tunnel_id = session.tunnel_id
         try:
             async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
                 ask = await health_db.diagnostics_ask(tunnel_id)
@@ -258,19 +242,28 @@ class Controls:
 
     def kicked(self, payload: str) -> None:
         """A worker's kick, as its NOTIFY carried it: send the tunnel's
-        machine its settings, or its owner's ask for diagnostics."""
+        machine its settings, or its owner's ask for diagnostics.
+
+        Sent on the channel of the login dials go to now. A login that comes
+        up while the row is read is sent both at its own hello, so the kick
+        need not follow it there.
+        """
         try:
             kick = json.loads(payload)
             tunnel_id, send = str(kick["tunnel_id"]), kick["send"]
         except (ValueError, KeyError, TypeError):
             logger.warning("Ignored an unreadable control request")
             return
-        if send == KICK_SETTINGS:
-            self._spawn(self._send_settings(tunnel_id))
-        elif send == KICK_COLLECT:
-            self._spawn(self._send_collect(tunnel_id))
-        else:
+        if send not in (KICK_SETTINGS, KICK_COLLECT):
             logger.warning("Ignored a control request to send %r", send)
+            return
+        session = self.session_of(tunnel_id)
+        if session is None:
+            logger.info("Tunnel %s was kicked with no control channel", tunnel_id)
+        elif send == KICK_SETTINGS:
+            self._spawn(self._send_settings(session))
+        else:
+            self._spawn(self._send_collect(session))
 
     async def listen(self) -> None:
         """Take the workers' kicks: they NOTIFY, and this process, which
@@ -296,9 +289,9 @@ class ControlSession(asyncssh.SSHServerSession):
     that cause; what the gateway sends reaches the helper through :meth:`send`.
     """
 
-    def __init__(self, controls: Controls, login: _Login) -> None:
+    def __init__(self, controls: Controls, login: Login) -> None:
         self._controls = controls
-        self._login = login
+        self.login = login
         self.tunnel_id = login.tunnel_id
         self._chan: asyncssh.SSHServerChannel | None = None
         self._buffer = b""
@@ -332,23 +325,27 @@ class ControlSession(asyncssh.SSHServerSession):
         self._open = True
 
     def data_received(self, data: bytes, datatype: Any) -> None:
+        if not self._open:
+            # Hung up on: what the machine had in flight is not acted on.
+            return
         self._buffer += data
         *lines, self._buffer = self._buffer.split(b"\n")
         if len(self._buffer) > LINE_MAX or any(len(line) > LINE_MAX for line in lines):
-            logger.info("Closing the control channel of tunnel %s: a line too long", self.tunnel_id)
-            assert self._chan is not None
-            self._open = False
-            self._chan.close()
+            self._hang_up("a line too long")
             return
         lines = [line for line in lines if line.strip()]
         if lines and not self._within_rate(len(lines)):
-            logger.info("Closing the control channel of tunnel %s: too many lines", self.tunnel_id)
-            assert self._chan is not None
-            self._open = False
-            self._chan.close()
+            self._hang_up("too many lines")
             return
         for line in lines:
             self._receive(line)
+
+    def _hang_up(self, why: str) -> None:
+        logger.info("Closing the control channel of tunnel %s: %s", self.tunnel_id, why)
+        assert self._chan is not None
+        self._open = False
+        self._buffer = b""
+        self._chan.close()
 
     def _within_rate(self, count: int) -> bool:
         now = asyncio.get_running_loop().time()
@@ -372,9 +369,9 @@ class ControlSession(asyncssh.SSHServerSession):
         if kind == "hello":
             self._controls.hello(self)
         elif kind in FAREWELLS:
-            self._login.announced = tunnel_health.announced(message) or self._login.announced
+            self.login.ending.announce(tunnel_health.announced(message))
             if self.send({"type": "ack", "of": kind}):
-                self._controls.leaving(self, self._login)
+                self._controls.leaving(self)
         elif kind == "diagnostics":
             self._controls.diagnostics_received(self.tunnel_id, message)
 

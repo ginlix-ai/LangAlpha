@@ -10,6 +10,7 @@ ends with what it announced (``tunnel_health.announced``).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import StrEnum
 
 import asyncssh
@@ -41,6 +42,53 @@ def loss_cause(exc: Exception | None) -> tuple[Ending, str | None]:
     if isinstance(exc, asyncssh.ConnectionLost) and "keepalive" in str(exc):
         return Ending.SILENCE, None
     return Ending.DROPPED, (str(exc) or type(exc).__name__)[:_ERROR_MAX]
+
+
+@dataclass
+class LoginEnding:
+    """Why one machine's login ended, kept with the login.
+
+    Each cause is recorded as it becomes known and :meth:`cause` weighs them
+    once: the gateway's reason when it chose the close, else what the machine
+    announced, else its newer pairing, else how asyncssh reported the loss.
+    """
+
+    # Why the gateway closed it; the first reason given stands.
+    closed_for: Ending | None = None
+    # Why its machine said it was going (``tunnel_health.announced``).
+    announced: str | None = None
+    # Its machine paired again since it came up.
+    superseded: bool = False
+    # How the connection ended, as asyncssh reported it (``loss_cause``).
+    lost: tuple[Ending, str | None] | None = None
+
+    def close_for(self, cause: Ending) -> None:
+        if self.closed_for is None:
+            self.closed_for = cause
+
+    def announce(self, reason: str | None) -> None:
+        """Keep why the machine said it is going; a farewell this server
+        does not know (None) leaves an earlier one standing."""
+        if reason is not None:
+            self.announced = reason
+
+    def lose(self, exc: Exception | None) -> None:
+        """Keep asyncssh's report of how the connection ended; a later
+        report replaces an earlier one, being the final word on it."""
+        self.lost = loss_cause(exc)
+
+    def cause(self) -> tuple[str | None, str | None]:
+        """Why the login ended, and a dropped one's error; None while the
+        gateway has not closed it and its loss is not reported."""
+        if self.closed_for is not None:
+            return self.closed_for, None
+        if self.lost is None:
+            return None, None
+        if self.announced is not None:
+            return self.announced, None
+        if self.superseded:
+            return Ending.SUPERSEDED, None
+        return self.lost
 
 
 def tunnel_event(change: str, tunnel_id: str | None = None, **fields: str | None) -> None:

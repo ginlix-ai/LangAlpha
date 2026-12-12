@@ -37,6 +37,10 @@ from harness.core.sandbox.providers._ssh_connect_errors import (
     server_version,
 )
 from harness.core.sandbox.providers.ssh_errors import (
+    GATEWAY_NO_ANSWER,
+    GATEWAY_NOT_CONNECTED,
+    GATEWAY_PAIRED_ELSEWHERE,
+    GATEWAY_STARTING,
     SSHConnectError,
     SSHMachineBusy,
     TunnelAway,
@@ -296,18 +300,6 @@ async def dial_addresses(
 # The login the server's workers use at the gateway, which may only open
 # connections to machines; a machine logs in as its tunnel's id.
 GATEWAY_DIALER = "dial"
-# The reason the gateway gives for a machine with no tunnel open to it, and
-# the start of it when it also says why (``not_connected_reason``).
-GATEWAY_NOT_CONNECTED = "not connected"
-# The reason it gives instead when a newer pairing of the machine, perhaps for
-# another account, superseded the tunnel.
-GATEWAY_PAIRED_ELSEWHERE = "paired elsewhere"
-# And for one connected that did not answer the dial in time.
-GATEWAY_NO_ANSWER = "no answer"
-# And for one with no tunnel open while the gateway is too new to tell a
-# machine that is away from one still connecting back to it: the gateway's
-# own restart, not the machine's absence.
-GATEWAY_STARTING = "starting"
 # How long the gateway waits for a machine to answer a channel open before it
 # answers GATEWAY_NO_ANSWER.
 GATEWAY_CHANNEL_OPEN_TIMEOUT_S = 15
@@ -508,16 +500,6 @@ def _away_sentence(name: str, away: TunnelAway) -> str | None:
             else "If it is on, check that it has internet; it reconnects by itself."
         ),
     }.get(away.reason)
-
-
-def not_connected_reason(away: TunnelAway | None) -> str:
-    """The gateway's refusal of a dial to a tunnel that is down, saying why
-    when it knows: ``GATEWAY_NOT_CONNECTED``, then the reason and when it
-    began in Unix seconds, or ``-``."""
-    if away is None:
-        return GATEWAY_NOT_CONNECTED
-    since = str(int(away.since.timestamp())) if away.since else "-"
-    return f"{GATEWAY_NOT_CONNECTED} {away.reason} {since}"
 
 
 def _away_of(reason: str) -> TunnelAway | None:

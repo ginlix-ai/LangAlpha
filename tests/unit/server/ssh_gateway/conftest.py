@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import pytest
 
-from src.server.ssh_gateway import server
+from src.server.ssh_gateway import login, server
 
-from tests.unit.server.ssh_gateway.gateway_fakes import _Tunnels
+from tests.unit.server.ssh_gateway.gateway_fakes import _TunnelsDb
 
 
 @pytest.fixture
-def tunnels(monkeypatch: pytest.MonkeyPatch) -> _Tunnels:
-    fake = _Tunnels()
+def tunnels(monkeypatch: pytest.MonkeyPatch) -> _TunnelsDb:
+    fake = _TunnelsDb()
     monkeypatch.setattr(server, "tunnels_db", fake)
+    monkeypatch.setattr(login, "tunnels_db", fake)
     return fake

@@ -18,14 +18,15 @@ import pytest
 
 from harness.core.sandbox.providers.ssh import generate_client_key
 from src.server.services.ssh_tunnels import GatewayAddress
-from src.server.ssh_gateway import control, endings, server
+from src.server.ssh_gateway import control, endings
 from src.server.ssh_gateway.endings import Ending
+from src.server.ssh_gateway.login import Login
 from src.server.ssh_gateway.server import Gateway
 from tests.unit.server.ssh_gateway.gateway_fakes import (
     KEX,
     TUNNEL,
     _Session,
-    _Tunnels,
+    _TunnelsDb,
     _serving,
     _until,
 )
@@ -52,12 +53,11 @@ def _shape(message: dict) -> tuple:
     )
 
 
-class _Heard(_Tunnels):
-    """The database as the gateway's control side uses it: the tunnel's row
-    holds the owner's choices and asks, and what came back."""
+class _HealthDb:
+    """``database.ssh_tunnel_health`` as the control side uses it: the
+    tunnel's row holds the owner's choices and asks, and what came back."""
 
     def __init__(self) -> None:
-        super().__init__()
         self.said: list[list[dict]] = []
         self.keep_awake: bool | None = None
         self.ask: dict | None = None
@@ -86,17 +86,16 @@ class _Heard(_Tunnels):
         return True
 
 
-@pytest.fixture
-def tunnels(monkeypatch: pytest.MonkeyPatch) -> _Heard:
-    fake = _Heard()
-    monkeypatch.setattr(server, "tunnels_db", fake)
+@pytest.fixture(autouse=True)
+def health(monkeypatch: pytest.MonkeyPatch) -> _HealthDb:
+    fake = _HealthDb()
     monkeypatch.setattr(control, "health_db", fake)
     monkeypatch.setattr(control, "helper_api", lambda: None)
     return fake
 
 
 @pytest.fixture
-def machine(tunnels: _Heard) -> asyncssh.SSHKey:
+def machine(tunnels: _TunnelsDb) -> asyncssh.SSHKey:
     key = generate_client_key("machine")
     tunnels.tunnel_rows = {TUNNEL: {"tunnel_id": TUNNEL, "public_key": key.public_key}}
     return asyncssh.import_private_key(key.private_key)
@@ -196,7 +195,7 @@ def test_every_helper_message_in_the_contract_parses_and_is_acted_on():
     and what the gateway acts on has an example there."""
     for message in FROM_HELPER:
         assert control.parse(json.dumps(message).encode()) == message
-    assert {m["type"] for m in FROM_HELPER} == control.HANDLED
+    assert {m["type"] for m in FROM_HELPER} == control.HEALTH_MESSAGES | {"diagnostics"}
 
 
 def test_what_is_not_a_message_is_none():
@@ -207,14 +206,14 @@ def test_what_is_not_a_message_is_none():
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
-    tunnels, machine, monkeypatch
+    tunnels, health, machine, monkeypatch
 ):
     """Both ways: each message the gateway sends has the shape of one of
     ``control-from-gateway``'s lines, and each of those lines is one it sends."""
     of = lambda kind: [m for m in FROM_HELPER if m["type"] == kind]  # noqa: E731
     farewells = [m for m in FROM_HELPER if m["type"] in control.FAREWELLS]
     # One hello a channel: the second example is the next connect's.
-    health = [
+    of_health = [
         m
         for m in FROM_HELPER
         if m["type"] in control.HEALTH_MESSAGES and m is not of("hello")[1]
@@ -228,7 +227,7 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
         box.say(of("hello")[0])
         sent += await box.heard()
         monkeypatch.setattr(control, "helper_api", lambda: None)
-        tunnels.keep_awake = True
+        health.keep_awake = True
         _kick(gateway, "settings")
         sent += await box.heard()
         monkeypatch.setattr(control, "helper_api", lambda: API)
@@ -239,14 +238,14 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
         sent += await box.heard(len(farewells))  # an ack each
 
         for asked in [m for m in FROM_GATEWAY if m["type"] == "collect"]:
-            tunnels.ask = {"id": asked["id"], "logs": asked["logs"]}
+            health.ask = {"id": asked["id"], "logs": asked["logs"]}
             _kick(gateway, "collect")
             heard = await box.heard()
             sent += heard
             box.say({**of("diagnostics")[0], "id": heard[0]["id"]})
-            await asyncio.wait_for(_until(lambda: tunnels.ask is None), 2)
+            await asyncio.wait_for(_until(lambda: health.ask is None), 2)
         await asyncio.wait_for(
-            _until(lambda: sum(map(len, tunnels.said)) == len(health)), 2
+            _until(lambda: sum(map(len, health.said)) == len(of_health)), 2
         )
 
         gateway._drop(TUNNEL, "it was removed", Ending.REMOVED)
@@ -256,8 +255,8 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
     assert all(_shape(m) in shapes for m in sent), sent
     assert {_shape(m) for m in sent} == shapes
     assert [m["of"] for m in sent if m["type"] == "ack"] == [m["type"] for m in farewells]
-    assert [m for batch in tunnels.said for m in batch] == health
-    with_logs, without = tunnels.diagnostics
+    assert [m for batch in health.said for m in batch] == of_health
+    with_logs, without = health.diagnostics
     assert with_logs["log_tail"] == of("diagnostics")[0]["log_tail"]
     assert with_logs["checks"] == of("diagnostics")[0]["checks"]
     assert without["log_tail"] is None
@@ -265,29 +264,29 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
 
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
-async def test_a_hello_and_its_state_are_written_together(tunnels, machine):
+async def test_a_hello_and_its_state_are_written_together(tunnels, health, machine):
     hello, state = FROM_HELPER[0], FROM_HELPER[2]
     async with _machine(machine) as (gateway, box):
         box.say(hello, state)
-        await asyncio.wait_for(_until(lambda: tunnels.said), 2)
+        await asyncio.wait_for(_until(lambda: health.said), 2)
         await asyncio.sleep(0.05)
 
-    assert tunnels.said == [[hello, state]]
+    assert health.said == [[hello, state]]
 
 
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
-async def test_a_channel_takes_one_hello_and_the_next_connect_its_own(tunnels, machine):
+async def test_a_channel_takes_one_hello_and_the_next_connect_its_own(tunnels, health, machine):
     first, second = [m for m in FROM_HELPER if m["type"] == "hello"]
     async with _machine(machine) as (gateway, box):
         box.say(first, second)
-        await asyncio.wait_for(_until(lambda: tunnels.said), 2)
+        await asyncio.wait_for(_until(lambda: health.said), 2)
         await asyncio.sleep(0.05)
     async with _machine(machine) as (gateway, box):
         box.say(second)
-        await asyncio.wait_for(_until(lambda: len(tunnels.said) == 2), 2)
+        await asyncio.wait_for(_until(lambda: len(health.said) == 2), 2)
 
-    assert tunnels.said == [[first], [second]]
+    assert health.said == [[first], [second]]
 
 
 @pytest.mark.enable_socket
@@ -306,14 +305,14 @@ async def test_a_machine_that_said_farewell_and_stayed_is_closed_for_it(
 
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
-async def test_a_channel_past_its_rate_is_closed(tunnels, machine, monkeypatch):
+async def test_a_channel_past_its_rate_is_closed(tunnels, health, machine, monkeypatch):
     monkeypatch.setattr(control, "_LINES_BURST", 3)
     state = next(m for m in FROM_HELPER if m["type"] == "state")
     async with _machine(machine) as (gateway, box):
         box.say(*[state] * 4)
         await asyncio.wait_for(_until(lambda: gateway.controls.session_of(TUNNEL) is None or not gateway.controls.session_of(TUNNEL)._open), 2)
 
-    assert tunnels.said == []
+    assert health.said == []
 
 
 @pytest.mark.enable_socket
@@ -331,11 +330,11 @@ async def test_a_hello_is_told_the_api_before_the_owner_chose(
 
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
-async def test_no_settings_are_sent_with_nothing_to_tell(tunnels, machine):
+async def test_no_settings_are_sent_with_nothing_to_tell(tunnels, health, machine):
     sleeping = {"type": "sleeping", "cause": "system sleep"}
     async with _machine(machine) as (gateway, box):
         box.say(FROM_HELPER[0])
-        await asyncio.wait_for(_until(lambda: tunnels.said), 2)
+        await asyncio.wait_for(_until(lambda: health.said), 2)
         _kick(gateway, "settings")
         await asyncio.sleep(0.05)
         box.say(sleeping)
@@ -345,15 +344,15 @@ async def test_no_settings_are_sent_with_nothing_to_tell(tunnels, machine):
 
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
-async def test_diagnostics_nobody_asked_for_are_not_kept(tunnels, machine):
+async def test_diagnostics_nobody_asked_for_are_not_kept(tunnels, health, machine):
     diagnostics = FROM_HELPER[-1]
     async with _machine(machine) as (gateway, box):
         box.say(diagnostics)
-        tunnels.ask = {"id": "another", "logs": True}
+        health.ask = {"id": "another", "logs": True}
         box.say(diagnostics)
         await asyncio.sleep(0.1)
 
-    assert tunnels.diagnostics == []
+    assert health.diagnostics == []
 
 
 @pytest.mark.enable_socket
@@ -459,3 +458,36 @@ async def test_a_machine_whose_tunnel_was_removed_is_told_before_it_is_closed(
 
 def test_a_tunnel_with_no_channel_open_has_none_to_tell():
     assert Gateway(object()).controls.session_of(TUNNEL) is None  # type: ignore[arg-type]
+
+
+class _Chan:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def set_encoding(self, encoding: object) -> None:
+        pass
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.asyncio
+async def test_what_arrives_after_a_hang_up_is_not_acted_on():
+    """asyncssh may hand over a chunk it already read after the channel was
+    closed: a machine cut off for a line too long must not get the next one
+    written."""
+    heard: list[dict] = []
+    controls = Gateway(object()).controls  # type: ignore[arg-type]
+    controls.said = lambda tunnel_id, message: heard.append(message)  # type: ignore[method-assign]
+    login = Login.for_tunnel(Gateway(object()), object(), TUNNEL)  # type: ignore[arg-type]
+    session = control.ControlSession(controls, login)
+    chan = _Chan()
+    session.connection_made(chan)  # type: ignore[arg-type]
+    session.session_started()
+    state = next(m for m in FROM_HELPER if m["type"] == "state")
+
+    session.data_received(b"x" * (control.LINE_MAX + 1) + b"\n", None)
+    assert chan.closed
+    session.data_received(control.encode(state), None)
+
+    assert heard == []

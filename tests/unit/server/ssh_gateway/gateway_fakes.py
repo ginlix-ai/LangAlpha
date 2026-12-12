@@ -8,17 +8,19 @@ from datetime import timedelta
 
 import asyncssh
 
-from src.server.ssh_gateway import algorithms, server
+from src.server.ssh_gateway import algorithms
 from src.server.services.ssh_tunnels import GatewayAddress
-from src.server.ssh_gateway.server import Gateway, _Forward
+from src.server.ssh_gateway.login import Forward, Login
+from src.server.ssh_gateway.server import Gateway
 
 
 TUNNEL = "0f8fad5b-d9cb-469f-a165-70867728950e"
 KEX = algorithms.kex_algs()
 
 
-class _Tunnels:
-    """The database module as the gateway uses it, recording each write."""
+class _TunnelsDb:
+    """``database.ssh_tunnels`` as the gateway and its logins use it,
+    recording each write."""
 
     HEARTBEAT = timedelta(minutes=1)
 
@@ -106,12 +108,10 @@ class _Acceptor:
         pass
 
 
-def _forward(gateway: Gateway, conn: object = None) -> _Forward:
+def _forward(gateway: Gateway, conn: object = None) -> Forward:
     """A forward on a machine's login of its own, as ``_open_forward`` makes it."""
-    login = server._Login(gateway, dialer=False, machines=True)
-    login._conn = conn or _Conn()  # type: ignore[assignment]
-    login._tunnel_id = TUNNEL
-    login._forward = _Forward(login, "langalpha", 22)
+    login = Login.for_tunnel(gateway, conn or _Conn(), TUNNEL)  # type: ignore[arg-type]
+    login._forward = Forward(login, "langalpha", 22)
     return login._forward
 
 
@@ -167,7 +167,7 @@ async def _stranger(port: int, **options: object) -> None:
     conn.close()
 
 
-def _liveness(tunnels: _Tunnels) -> list[tuple[str, ...]]:
+def _liveness(tunnels: _TunnelsDb) -> list[tuple[str, ...]]:
     return [w for w in tunnels.writes if w[0] != "all down"]
 
 

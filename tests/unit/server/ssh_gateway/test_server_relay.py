@@ -17,7 +17,7 @@ from src.server.ssh_gateway.server import Gateway
 from tests.unit.server.ssh_gateway.gateway_fakes import (
     TUNNEL,
     KEX,
-    _Tunnels,
+    _TunnelsDb,
     _Conn,
     _serving,
     _Session,
@@ -116,7 +116,7 @@ class TestARelayEndToEnd:
     order, so an upgrade that changes it fails here rather than in a login."""
 
     @pytest.fixture
-    def keys(self, tunnels: _Tunnels):
+    def keys(self, tunnels: _TunnelsDb):
         dialer, machine = (generate_client_key(c) for c in ("dialer", "machine"))
         tunnels.tunnel_rows = {
             TUNNEL: {"tunnel_id": TUNNEL, "public_key": machine.public_key}
@@ -280,7 +280,7 @@ class TestMachinesOverSSH:
     """The same over a real machine login, as the helper makes it."""
 
     @pytest.fixture
-    def machine_key(self, tunnels: _Tunnels) -> asyncssh.SSHKey:
+    def machine_key(self, tunnels: _TunnelsDb) -> asyncssh.SSHKey:
         key = generate_client_key("machine")
         tunnels.tunnel_rows = {
             TUNNEL: {"tunnel_id": TUNNEL, "public_key": key.public_key}

@@ -11,15 +11,17 @@ import asyncssh
 import pytest
 
 from harness.core.sandbox.providers._ssh_connect import (
-    GATEWAY_NOT_CONNECTED,
-    GATEWAY_PAIRED_ELSEWHERE,
-    GATEWAY_STARTING,
     SSHTarget,
     _tunnel_error,
     not_connected_error,
+)
+from harness.core.sandbox.providers.ssh_errors import (
+    GATEWAY_NOT_CONNECTED,
+    GATEWAY_PAIRED_ELSEWHERE,
+    GATEWAY_STARTING,
+    TunnelAway,
     not_connected_reason,
 )
-from harness.core.sandbox.providers.ssh_errors import TunnelAway
 
 _TARGET = SSHTarget(host="mac", port=22, username="alex", host_key=None, key_owner="u1")
 
