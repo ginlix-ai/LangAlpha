@@ -279,7 +279,10 @@ async def test_a_members_grant_opens_the_thread_and_the_token_alone_does_not(doo
 
 async def test_a_grant_for_another_viewer_or_a_forged_one_opens_nothing(door, public_links):
     outsider = await _grant(OTHER_ORG)
-    forged = (await _grant())[:-2] + "AA"
+    real = await _grant()
+    # One character changed where every bit of it is signature, so the forged
+    # grant never happens to equal the real one.
+    forged = real[:-2] + ("A" if real[-2] != "A" else "B") + real[-1]
     with patch(_ACCESS_THREAD, AsyncMock(return_value=_thread())):
         for grant in (outsider, forged):
             with pytest.raises(HTTPException) as e:
