@@ -5,6 +5,8 @@ validate answer; the numbers here are made up."""
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import httpx
 import pytest
 
@@ -201,7 +203,7 @@ async def test_a_listing_reads_the_organizations_bytes_once(monkeypatch):
         read.append(org_id)
         return await org_bytes(org_id)
 
-    async def spaces(user_id):
+    async def spaces(user_id, listing="files"):
         return [OWN, TEAM, beta]
 
     asked = []
@@ -220,6 +222,7 @@ async def test_a_listing_reads_the_organizations_bytes_once(monkeypatch):
     monkeypatch.setattr(drive.space_rows, "org_bytes", counted)
     monkeypatch.setattr(drive.membership, "drive_allowance", _given_none)
     monkeypatch.setattr(drive, "spaces", spaces)
+    monkeypatch.setattr(drive, "require", AsyncMock())
     monkeypatch.setattr(drive.reads, "usages_and_cursors", usages_and_cursors)
     monkeypatch.setattr(drive.reads, "usage", one_at_a_time)
     monkeypatch.setattr(drive.reads, "cursor", one_at_a_time)
@@ -242,7 +245,7 @@ async def test_a_listing_answers_what_a_space_read_alone_answers(monkeypatch):
     monkeypatch.setattr(drive.membership, "drive_allowance", _given_none)
     rows = {OWN.space_id: (MIB, 2, 3, 7), TEAM.space_id: (10 * MIB, 4, 5, 8)}
 
-    async def spaces(user_id):
+    async def spaces(user_id, listing="files"):
         return [OWN, TEAM]
 
     async def usages_and_cursors(space_ids):
@@ -255,6 +258,7 @@ async def test_a_listing_answers_what_a_space_read_alone_answers(monkeypatch):
         return rows[space_id][3]
 
     monkeypatch.setattr(drive, "spaces", spaces)
+    monkeypatch.setattr(drive, "require", AsyncMock())
     monkeypatch.setattr(drive.reads, "usages_and_cursors", usages_and_cursors)
     monkeypatch.setattr(drive.reads, "usage", usage)
     monkeypatch.setattr(drive.reads, "cursor", cursor)

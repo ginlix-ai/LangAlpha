@@ -1015,6 +1015,7 @@ src.config.features.feature_catalog
 src.config.features.get_feature_specs
 src.config.features.has_plan_gated_features
 src.config.features.is_feature_enabled_system
+src.config.features.knows_kb
 src.config.features.org_value
 src.config.features.system_flag
 src.packs: module

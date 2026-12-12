@@ -21,7 +21,9 @@ from src.server.database.drive.keys import (
     split_path,
 )
 from src.server.database.drive.records import (
+    COUNTED_SQL,
     EXPIRED_SQL,
+    GONE_SQL,
     TOMBSTONE_HOURS,
     Actor,
     DriveError,
@@ -36,16 +38,20 @@ if TYPE_CHECKING:
 TRASH_BURST_SECONDS = 60
 
 
-async def end(tx: Tx, entry: Entry, actor: Actor, trash_id: str | None) -> None:
+async def end(
+    tx: Tx, entry: Entry, actor: Actor, trash_id: str | None, *, withdrawn: bool = False
+) -> None:
     """Delete ``entry`` and everything under it: into the trash item
     ``trash_id``, or with none as a tombstone, kept only as the notice
-    of its end."""
+    of its end. ``withdrawn``: the files withdrawn from under it go too
+    (a knowledge base entry unpublished)."""
+    rows = COUNTED_SQL if withdrawn else "e.deleted_at IS NULL"
     await tx.cur.execute(
-        "UPDATE drive_entries SET deleted_at = now(), ended = %(ended)s,"
+        "UPDATE drive_entries e SET deleted_at = now(), ended = %(ended)s,"
         " trash_id = %(trash)s, deleted_by = %(by)s, trash_sitting = %(sitting)s,"
         " changed_seq = %(seq)s"
-        " WHERE space_id = %(space)s AND deleted_at IS NULL"
-        " AND (entry_id = %(id)s OR starts_with(path, %(path)s || '/'))",
+        f" WHERE e.space_id = %(space)s AND {rows}"
+        " AND (e.entry_id = %(id)s OR starts_with(e.path, %(path)s || '/'))",
         {
             "ended": "tombstone" if trash_id is None else "trash",
             "trash": trash_id,
@@ -149,7 +155,8 @@ async def purge(
     params: dict[str, Any] = {"space": tx.space_id}
     where = "e.space_id = %(space)s AND "
     if entry_id is not None and trash_id is None:
-        where += "e.entry_id = %(entry)s::uuid AND e.deleted_at IS NOT NULL"
+        # Never a withdrawn file: it is a live entry's history.
+        where += f"e.entry_id = %(entry)s::uuid AND {GONE_SQL}"
         params["entry"] = entry_id
     elif older_than_days is not None:
         where += EXPIRED_SQL
@@ -256,11 +263,13 @@ def _roots(rows: list[dict[str, Any]]) -> list[tuple[dict[str, Any], list[dict[s
 #: down, which purging one whose bytes a live file shares would not. A memo
 #: or former memo comes after every other file: its record is in no other
 #: place, so the bound takes it only when nothing else is left to take. So
-#: does everything deleted with one, since a purge takes the whole item.
-_HOLDING_SQL = """
+#: does everything deleted with one, since a purge takes the whole item. A
+#: file withdrawn from a knowledge base entry is no delete: the entry keeps
+#: it and its versions, whose bytes count as live, so the bound never takes it.
+_HOLDING_SQL = f"""
     SELECT e.entry_id::text AS entry_id, e.trash_id::text AS trash_id
       FROM drive_entries e
-     WHERE e.space_id = %(space)s AND e.deleted_at IS NOT NULL
+     WHERE e.space_id = %(space)s AND {GONE_SQL}
        AND EXISTS (
            SELECT 1 FROM drive_versions v JOIN drive_contents c
                ON c.space_id = v.space_id AND c.sha256 = v.sha256

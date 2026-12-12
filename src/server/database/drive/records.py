@@ -36,6 +36,9 @@ ErrorCode = Literal[
     "not_memo",
     "not_text",
     "invalid",
+    "read_only",
+    "not_ready",
+    "source_moved",
 ]
 
 #: How long the source of a rename over a file is kept as a delete notice.
@@ -51,7 +54,8 @@ EXPIRED_SQL = (
 
 
 #: A space's bytes by what keeps them. ``live``: content any live entry's
-#: versions reference, which the allowance counts. ``trash``: content only
+#: versions reference, or a file withdrawn from a knowledge base entry
+#: (``COUNTED_SQL``), which the allowance counts. ``trash``: content only
 #: trashed entries reference, which it does not. Content both reference is
 #: counted once, as live. ``released``: replaced copies no version keeps,
 #: waiting to be freed (``released_at``; a row is released exactly while no
@@ -64,11 +68,41 @@ EXPIRED_SQL = (
 #: file's version holds, ``trash`` bytes only deleted entries hold,
 #: ``released`` copies awaiting their free, and every entry row.
 LIVE_SQL = "held_bytes - released_bytes - gone_bytes"
+#: Whether the entry ``e`` counts its versions' bytes as live (migration
+#: 167's counters): live, or withdrawn from a knowledge base entry, whose
+#: history it is. Its trash, tombstones and purged rows count as gone.
+COUNTED_SQL = "(e.deleted_at IS NULL OR e.ended = 'withdrawn')"
+#: The entries whose versions' bytes count as gone: in the trash, a
+#: tombstone. Never a withdrawn file, which a purge must not take.
+GONE_SQL = f"NOT {COUNTED_SQL}"
 COUNTS_SQL = f"""
     SELECT {LIVE_SQL} AS live, gone_bytes AS trash,
            released_bytes AS released, entry_count AS entries
       FROM drive_spaces WHERE space_id = %(space)s
 """
+
+
+def kb_read_only(folder: str) -> str:
+    """Why a change to the knowledge base ``folder`` was refused."""
+    return f"{folder} is a knowledge base, which changes only by publishing to it."
+
+
+def kb_publish_how_to(folder: str) -> str:
+    """How an agent changes an entry of the knowledge base ``folder``, which
+    every client that refuses such a change says as it is."""
+    return (
+        "Change it only when the user asks: copy it into `personal/`, change it there, "
+        f"then `la knowledge publish <drive path> --to {folder}`, with `--update <entry>` for "
+        f"an entry `la knowledge ls {folder}` already lists."
+    )
+
+
+def read_only(space: Space) -> DriveError:
+    """A change to a knowledge base other than a publish, with how one is
+    made."""
+    return DriveError(
+        "read_only", f"{kb_read_only(space.folder)} {kb_publish_how_to(space.folder)}"
+    )
 
 
 def over_quota() -> DriveError:
@@ -154,10 +188,20 @@ class DriveBusy(DriveError):
 
 
 SpaceKind = Literal["personal", "team", "org"]
+#: ``files``: the Drive every member edits. ``knowledge``: an organization's
+#: or team's knowledge base, which changes only by publishing (migration 167).
+SpacePurpose = Literal["files", "knowledge"]
+
+#: ``drive_spaces.kind IN`` the knowledge bases' stored kinds (migration
+#: 167), as SQL; ``spaces`` maps a stored kind to a ``Space``'s.
+KB_KINDS_SQL = "('kb_org', 'kb_team')"
 
 #: The folder of an organization's space, and the start of every team's.
 ORG_FOLDER = "org"
 TEAM_FOLDER_PREFIX = "team-"
+#: The same for their knowledge bases.
+KB_ORG_FOLDER = "kb-org"
+KB_TEAM_FOLDER_PREFIX = "kb-team-"
 
 #: The ``bytes_owner`` of a team's or organization's space is this and its id.
 SHARED_BYTES_PREFIX = "drive-space-"
@@ -184,6 +228,13 @@ class Space:
     #: Whether the caller it was reached for may delete here for good:
     #: false on a row read for no caller (the sweep, ``get_space``).
     manager: bool = False
+    purpose: SpacePurpose = "files"
+
+    @property
+    def writable(self) -> bool:
+        """Whether a change may be made here: anywhere but a knowledge base,
+        which only a publish opens (``drive.changing(..., publishing=True)``)."""
+        return self.purpose == "files"
 
     @property
     def bytes_owner(self) -> str:

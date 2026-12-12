@@ -10,6 +10,7 @@ from src.config.features import (
     effective_flags,
     feature_catalog,
     is_feature_enabled_system,
+    knows_kb,
     system_flag,
 )
 from src.config.models import FeatureFlagOverride, InfrastructureConfig
@@ -304,3 +305,20 @@ def test_a_parent_must_be_declared_before_its_child():
     with pytest.raises(AssertionError):
         _check_requires({"a": spec})
     _check_requires({"b": FeatureSpec(key="b", label="b", description=""), "a": spec})
+
+
+def test_the_knowledge_base_needs_teams_alone_so_org_skills_survive_a_dark_drive(monkeypatch):
+    """Organization skills share ``org_library``; only the knowledge base is kept
+    in the Drive, and ``knows_kb`` checks that."""
+    assert feature_catalog()["org_library"].requires == ("teams",)
+    _stub_config(
+        monkeypatch, teams={"enabled": True}, org_library={"enabled": True},
+        drive={"enabled": False},
+    )
+    flags = effective_flags(
+        None, org_features={"org_library": True}, forced={"teams": True}
+    )
+    assert flags["drive"] is False
+    assert flags["org_library"] is True
+    assert not knows_kb(flags)
+    assert knows_kb({**flags, "drive": True})

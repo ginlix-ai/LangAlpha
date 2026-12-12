@@ -447,19 +447,39 @@ class Tx:
             # The copy it replaced is no version now: released, not dropped,
             # so a reader holding its digest can finish.
             await retention.release(self, [found.sha256])
-        else:
-            version = (found.head_seq or 0) + 1
-            await self.record_version(
-                found.entry_id, version, content, actor, note, restored_from, change_id
-            )
+            # A save folded into the head is still the file's last save.
+            return await self._headed(found.entry_id, version)
+        return await self.append(
+            found, content, actor, note=note, restored_from=restored_from, change_id=change_id
+        )
+
+    async def append(
+        self,
+        found: Entry,
+        content: ContentRef,
+        actor: Actor,
+        *,
+        note: str | None = None,
+        restored_from: int | None = None,
+        change_id: str | None = None,
+    ) -> Entry:
+        """``content``, which the space holds, as ``found``'s next version,
+        never folded into its head; what the file keeps of its earlier
+        versions follows the history rule (``retention.keep``)."""
+        version = (found.head_seq or 0) + 1
+        await self.record_version(
+            found.entry_id, version, content, actor, note, restored_from, change_id
+        )
+        return await self._headed(found.entry_id, version)
+
+    async def _headed(self, entry_id: str, version: int) -> Entry:
         await self.cur.execute(
             "UPDATE drive_entries SET head_seq = %s, modified_at = now(), changed_seq = %s"
             " WHERE entry_id = %s",
-            (version, seq, found.entry_id),
+            (version, await self.seq(), entry_id),
         )
-        # A save folded into the head is still the file's last save.
-        await retention.keep(self, [found.entry_id], saved=True)
-        return await self.wrote(found.entry_id)
+        await retention.keep(self, [entry_id], saved=True)
+        return await self.wrote(entry_id)
 
     async def wrote(self, entry_id: str) -> Entry:
         """The file as it now stands, noted in ``written``."""

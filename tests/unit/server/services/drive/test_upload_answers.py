@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from dataclasses import replace
 from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
@@ -135,7 +136,7 @@ def test_the_mounts_feed_sends_usage_whenever_the_cursor_moved(mount, monkeypatc
         max_file_bytes=1, max_upload_bytes=1,
     )
     monkeypatch.setattr(drive_mount.drive_notices, "mark_seen", AsyncMock())
-    monkeypatch.setattr(drive, "open", AsyncMock(return_value=SimpleNamespace(space_id="s", folder="personal")))
+    monkeypatch.setattr(drive, "open", AsyncMock(return_value=SimpleNamespace(space_id="s", folder="personal", writable=True)))
     monkeypatch.setattr(
         drive, "changes", AsyncMock(return_value=drive.Changes(entries=[], cursor=cursor, resync=False))
     )
@@ -407,7 +408,7 @@ def test_a_save_of_held_bytes_is_filed_with_what_its_upload_would_have_said(moun
         entry_id="e", path="memo.md", name="memo.md", head_seq=2, sha256="ab" * 32, size=3,
         changed_seq=5,
     )
-    monkeypatch.setattr(drive, "open", AsyncMock(return_value=SimpleNamespace(space_id="s", folder="personal")))
+    monkeypatch.setattr(drive, "open", AsyncMock(return_value=SimpleNamespace(space_id="s", folder="personal", writable=True)))
     monkeypatch.setattr(drive, "cursor", AsyncMock(return_value=5))
     monkeypatch.setattr(drive_mount, "_reaches_store", AsyncMock(return_value=False))
     monkeypatch.setattr(drive_mount.outcomes, "call_context", AsyncMock(return_value=None))
@@ -461,7 +462,7 @@ async def test_held_bytes_are_reused_only_under_a_name_that_keeps_their_kind(
     monkeypatch.setattr(drive, "room_for", AsyncMock())
 
     req = UploadIn(path=name, size=size, sha256="ab" * 32)
-    out = await uploads.begin(SimpleNamespace(space_id="s", user_id="u"), SimpleNamespace(user_id="u"), req, direct=True)
+    out = await uploads.begin(SimpleNamespace(space_id="s", user_id="u", writable=True), SimpleNamespace(user_id="u"), req, direct=True)
 
     assert (out["mode"] == "held") is reused
     assert saved.await_count == (1 if reused else 0)
@@ -484,7 +485,7 @@ async def test_a_clear_wakes_the_feed_only_when_it_dropped_a_version(monkeypatch
     monkeypatch.setattr(drive.writes, "upkeep", upkeep)
     monkeypatch.setattr(drive.retention, "clear", AsyncMock(return_value=(dropped, 0)))
     monkeypatch.setattr(feed, "announce", announced)
-    space = SimpleNamespace(space_id="s", manager=True)
+    space = SimpleNamespace(space_id="s", manager=True, writable=True)
     person = drive.Actor(kind="person", user_id="u", via="app")
     assert await drive.clear_history(space, str(uuid.UUID(int=1)), actor=person) == (dropped, 0)
     assert announced.await_count == (1 if woken else 0)
@@ -517,7 +518,7 @@ async def test_a_clear_is_bound_to_the_pinned_final_its_caller_was_shown(
     monkeypatch.setattr(drive.writes, "upkeep", upkeep)
     monkeypatch.setattr(drive.retention, "clear", cleared)
     monkeypatch.setattr(feed, "announce", AsyncMock())
-    space = SimpleNamespace(space_id="s", manager=True)
+    space = SimpleNamespace(space_id="s", manager=True, writable=True)
     person = drive.Actor(kind="person", user_id="u", via="app")
     call = drive.clear_history(space, str(uuid.UUID(int=1)), before=7, pinned=shown, actor=person)
     if refused:
@@ -540,12 +541,16 @@ def test_the_mount_lists_every_space_by_its_id_shown_as_its_folder(mount, monkey
     daemon names the space by; the folder is what it shows."""
     mine = personal("u", "p1")
     monkeypatch.setattr(drive, "enabled", AsyncMock(return_value=True))
-    monkeypatch.setattr(drive, "spaces", AsyncMock(return_value=[mine, _team_space()]))
+    kb = replace(_team_space(), space_id="kb1", folder="kb-team-alpha", purpose="knowledge")
+    listed = AsyncMock(return_value=[mine, _team_space(), kb])
+    monkeypatch.setattr(drive, "spaces", listed)
     answer = mount.get("/api/v1/livefs/drive/spaces")
     assert answer.json() == {"spaces": [
-        {"ref": "p1", "name": "personal"},
-        {"ref": TEAM_ID, "name": "team-alpha"},
+        {"ref": "p1", "name": "personal", "read_only": False},
+        {"ref": TEAM_ID, "name": "team-alpha", "read_only": False},
+        {"ref": "kb1", "name": "kb-team-alpha", "read_only": True},
     ]}
+    listed.assert_awaited_once_with("u", "all")
 
 
 def _filed(monkeypatch) -> AsyncMock:

@@ -40,7 +40,8 @@ from src.server.database.user import (
     invalidate_user_prefs_cache,
     upsert_user_preferences,
 )
-from src.server.database.shared_workspaces import is_holder
+from src.server.database import shared_workspaces as shared_rows
+from src.server.database.shared_workspaces import SharedRow, is_holder
 
 logger = logging.getLogger(__name__)
 
@@ -182,13 +183,75 @@ async def user_feature_enabled_or(user_id: str, key: str, *, on_error: bool) -> 
         return on_error
 
 
+async def flags_for_account(user_id: str, account: Account | None) -> dict[str, bool]:
+    """:func:`effective_flags_for_user` for an account the caller has already
+    read through ``account_for``, so the membership is not read twice."""
+    overrides = await _get_overrides(user_id)
+    return _resolve(overrides, account, await _access_tier(user_id))
+
+
 async def feature_enabled_for_account(
     user_id: str, key: str, account: Account | None
 ) -> bool:
-    """:func:`user_feature_enabled` for an account the caller has already
-    read through ``account_for``, so the membership is not read twice."""
-    overrides = await _get_overrides(user_id)
-    return _resolve(overrides, account, await _access_tier(user_id)).get(key, False)
+    """:func:`flags_for_account` for one feature."""
+    return (await flags_for_account(user_id, account)).get(key, False)
+
+
+def org_flags(account: Account) -> dict[str, bool]:
+    """Every feature as ``account``'s organization grants it, none of the
+    person's own settings and no plan: what a shared workspace's holder,
+    which has neither, reads through one of the organization's members."""
+    return _resolve({}, account, None)
+
+
+#: The most of a shared workspace's people read to find one who speaks for
+#: its organization (``shared_org_flags``).
+_HOLDER_VIEWS = 5
+
+
+def _speaks_for(account: Account, shared: SharedRow) -> bool:
+    org = account.org
+    return (
+        org is not None
+        and org.id == shared.org_id
+        and not org.suspended
+        and not account.suspended
+    )
+
+
+async def shared_org_flags(
+    shared: SharedRow, *, sender: str | None = None
+) -> dict[str, bool] | None:
+    """Every feature as the organization of the shared workspace ``shared``
+    grants it: what its holder, which has no account the auth service knows,
+    reads. Read through the account of one of the workspace's people active
+    in that organization (``org_flags``): ``sender`` first, a turn's sender,
+    whose account its request has already read, so a turn reads no member
+    list; then whoever made the workspace, then its members. Empty (every
+    feature off) with the teams door shut or none of them active there, which
+    is also what a suspended organization reads; None when no account could
+    be read."""
+    if not membership.teams_door_open():
+        return {}
+    unknown = False
+    if sender is not None and not is_holder(sender):
+        account = await accounts.account_for(sender)
+        if account is not None and _speaks_for(account, shared):
+            return org_flags(account)
+        unknown = account is None
+    people = [shared.created_by] + [
+        r["user_id"]
+        for r in await shared_rows.list_members(shared.workspace_id)
+        if r["user_id"] != shared.created_by
+    ]
+    picked = [p for p in people if p != sender][:_HOLDER_VIEWS]
+    for account in await asyncio.gather(*map(accounts.account_for, picked)):
+        if account is None:
+            unknown = True
+        elif _speaks_for(account, shared):
+            return org_flags(account)
+    return None if unknown else {}
+
 
 
 @dataclass(frozen=True)
