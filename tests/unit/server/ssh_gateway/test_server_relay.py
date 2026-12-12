@@ -33,6 +33,53 @@ from tests.unit.server.ssh_gateway.gateway_fakes import (
 _HANG_S = 10
 
 
+class _KeepaliveClock:
+    """A connection's keepalive timer on a clock the test moves, every other
+    timer left on the event loop's: an interval passes only when the test
+    says so, never because a loaded machine stalled the loop.
+
+    asyncssh arms the timer through its connection's loop (``call_later``),
+    restarts it on every byte received and cancels it on close, so this
+    stands in for that loop and hands everything else to the real one."""
+
+    class _Timer:
+        def __init__(self, when: float, callback) -> None:
+            self.when = when
+            self.callback = callback
+            self.cancelled = False
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    def __init__(self, conn: asyncssh.SSHServerConnection, monkeypatch) -> None:
+        self._conn = conn
+        self._loop = conn._loop
+        self._timers: list[_KeepaliveClock._Timer] = []
+        self.now = 0.0
+        self.fired = 0
+        monkeypatch.setattr(conn, "_loop", self)
+        conn._reset_keepalive_timer()  # off the loop's clock, onto this one
+
+    def __getattr__(self, name: str):
+        return getattr(self._loop, name)
+
+    def call_later(self, delay, callback, *args, context=None):
+        if callback != self._conn._keepalive_timer_callback:
+            return self._loop.call_later(delay, callback, *args, context=context)
+        self._timers.append(self._Timer(self.now + delay, callback))
+        return self._timers[-1]
+
+    def advance(self, seconds: float) -> None:
+        """Move the clock on, firing each keepalive timer that falls due."""
+        self.now += seconds
+        while due := [t for t in self._timers if t.when <= self.now]:
+            timer = min(due, key=lambda t: t.when)
+            self._timers.remove(timer)
+            if not timer.cancelled:
+                self.fired += 1
+                timer.callback()
+
+
 @pytest.mark.needs_host("loopback")
 class TestTheMachineSpeaksFirst:
     """The banner reaches the worker however the open and the join interleave."""
@@ -49,7 +96,11 @@ class TestTheMachineSpeaksFirst:
             asyncssh.import_private_key(key.private_key), lambda h, p: _Speaker()
         ) as (gateway, _conn):
             worker_end = await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
-            await asyncio.sleep(0.2)  # the banner lands with nobody joined yet
+            # The banner lands with nobody joined yet, held by the machine's end.
+            await asyncio.wait_for(
+                _until(lambda: worker_end._machine._held == b"SSH-2.0-machine\r\n"),
+                _HANG_S,
+            )
             channel = _Channel()
             worker_end.connection_made(channel)  # type: ignore[arg-type]
             await asyncio.wait_for(
@@ -114,15 +165,24 @@ class TestARelayEndToEnd:
                 acceptor.close()
 
     def _join_late(self, monkeypatch, sshds: list[_Sshd]) -> None:
-        """Hand asyncssh the worker's side only once the machine has spoken
-        and its bytes have had time to land: they reach the machine's side
-        with nobody joined to it yet."""
+        """Hand asyncssh the worker's side only once what the machine sent
+        has landed on the machine's side, with nobody joined to it yet: its
+        banner, then its end of file, or its close when it sent one (a close
+        right behind an end of file reaches the machine's side alone)."""
         opened = server.open_relay
 
         async def open_late(*args):
             worker_side = await opened(*args)
-            await sshds[-1].spoke.wait()
-            await asyncio.sleep(0.2)
+            sshd, machine_side = sshds[-1], worker_side._machine
+
+            def landed() -> bool:
+                if machine_side._held != b"SSH-2.0-machine\r\n":
+                    return False
+                if sshd.then_close:
+                    return machine_side._released
+                return machine_side._held_eof == sshd.then_eof
+
+            await asyncio.wait_for(_until(landed), _HANG_S)
             return worker_side
 
         monkeypatch.setattr(server, "open_relay", open_late)
@@ -248,10 +308,14 @@ class TestMachinesOverSSH:
                 )
                 async with conn:
                     await conn.create_server(session_factory, "langalpha", 22)
-                    for _ in range(100):
-                        if any(f.ready for f in gateway._forwards.get(TUNNEL, ())):
-                            break
-                        await asyncio.sleep(0.01)
+                    await asyncio.wait_for(
+                        _until(
+                            lambda: any(
+                                f.ready for f in gateway._forwards.get(TUNNEL, ())
+                            )
+                        ),
+                        _HANG_S,
+                    )
                     yield gateway, conn
             finally:
                 acceptor.close()
@@ -305,18 +369,39 @@ class TestMachinesOverSSH:
         self, tunnels, machine_key, monkeypatch
     ):
         """Its keepalive replies queue behind its data, and the data is
-        proof enough that it is there."""
-        monkeypatch.setattr(server, "KEEPALIVE_INTERVAL_S", 0.05)
+        proof enough that it is there.
+
+        On a clock the test moves, at the gateway's own interval and count:
+        one interval of silence sends a keepalive the machine never answers,
+        then the machine sends a little under an interval apart, each send
+        landed before the clock moves on, for three times the interval x
+        (count + 1) a silent machine is given."""
+        interval = server.KEEPALIVE_INTERVAL_S
 
         async def accept(orig_host: str, orig_port: int) -> _Session:
             return _Session()
 
         async with self._tunnel(machine_key, accept) as (gateway, conn):
+            machine_end = gateway._forwards[TUNNEL][-1].conn
+            clock = _KeepaliveClock(machine_end, monkeypatch)
             conn._process_keepalive_at_openssh_dot_com_global_request = lambda packet: (
                 None
             )
-            for _ in range(40):  # 0.4s, past interval x (count + 1)
+            landed = asyncio.Event()
+            monkeypatch.setattr(
+                machine_end._owner,
+                "debug_msg_received",
+                lambda msg, lang, always_display: landed.set(),
+            )
+
+            clock.advance(interval)
+            assert clock.fired == 1  # a keepalive out, never to be answered
+
+            for _ in range(3 * (server.KEEPALIVE_COUNT_MAX + 1)):
+                landed.clear()
                 conn.send_debug("busy")
-                await asyncio.sleep(0.01)
+                await asyncio.wait_for(landed.wait(), _HANG_S)
+                clock.advance(interval * 0.9)
+                assert clock.fired == 1  # what it sent restarted the interval
             assert TUNNEL in gateway._forwards
-            assert not conn.is_closed()
+            assert not machine_end.is_closed() and not conn.is_closed()
