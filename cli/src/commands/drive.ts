@@ -361,17 +361,18 @@ export const drive: Command[] = [
   }),
   command({
     words: ["drive", "spaces"],
-    summary: "list the Drive spaces you reach; pass a folder to --space (files sit under .agents/drive/<folder>/)",
+    summary: "list the Drive spaces you reach, knowledge bases (read-only) included; pass a folder to --space (files sit under .agents/drive/<folder>/)",
     async run(ctx) {
       const spaces = await spacesOf(ctx.api);
       const rows = spaces.map((s) => ({
         folder: s.folder,
         name: s.name,
         kind: s.kind,
+        access: s.read_only ? "read-only (knowledge base)" : "",
         used: bytesOf(s.usage.bytes),
         left: bytesOf(roomLeft(s.usage)),
       }));
-      print(ctx.json, spaces, () => table(rows, ["folder", "name", "kind", "used", "left"]));
+      print(ctx.json, spaces, () => table(rows, spaces.some((s) => s.read_only) ? ["folder", "name", "kind", "access", "used", "left"] : ["folder", "name", "kind", "used", "left"]));
     },
   }),
   driveCommand({

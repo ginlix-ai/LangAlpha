@@ -887,3 +887,24 @@ describe("fromMount spaces", () => {
     }
   });
 });
+
+describe("drive spaces and knowledge bases", () => {
+  it("asks for every purpose and marks a read-only space", async () => {
+    let query = "";
+    serve({
+      "GET /spaces": (u) => {
+        query = u.search;
+        return json(200, {
+          spaces: [
+            { id: "s1", kind: "personal", folder: "personal", usage: { bytes: 0, max_bytes: null } },
+            { id: "s2", kind: "org", folder: "kb-org", name: "Acme", purpose: "knowledge", read_only: true, usage: { bytes: 0, max_bytes: null } },
+          ],
+        });
+      },
+    });
+    await run(["drive", "spaces"]);
+    expect(query).toBe("?purpose=all");
+    expect(out.join("")).toMatch(/kb-org\s+Acme\s+org\s+read-only/);
+    expect((await findSpace(new Api(credential), "kb-org")).id).toBe("s2");
+  });
+});
