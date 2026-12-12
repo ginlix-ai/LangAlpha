@@ -342,6 +342,7 @@ async def _reset_langalpha_data_singleton():
 
 # Tables in dependency (FK) order -- children first so TRUNCATE CASCADE is safe
 _ALL_TABLES = [
+    "hook_executor_presence",
     "drive_versions",
     "drive_contents",
     "drive_entries",
