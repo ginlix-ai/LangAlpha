@@ -17,7 +17,7 @@ use russh::client::{self, ChannelOpenHandle, Handle};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{Channel, ChannelMsg};
 use tokio::net::TcpStream;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tracing::{info, warn};
 
 pub use link::{Link, Phase, Since, update};
@@ -27,7 +27,7 @@ use crate::control::{self, Parted, Settings, Standing};
 use crate::folder::{Paired, Target, Wait};
 use crate::keys::Pinned;
 use crate::marker::RunFacts;
-use crate::power::{Power, PowerHub, Why};
+use crate::power::{Power, PowerHub};
 use crate::server::{self, Machine};
 use crate::socket::{WriteWatch, give_up_unacked};
 
@@ -200,9 +200,11 @@ impl Gateway {
             preferred: server::preferred(),
             ..Default::default()
         };
+        let (session, session_ended) = oneshot::channel::<()>();
         let client = Client {
             pin: Pinned::new(self.target.pin.clone()),
             machine: machine.clone(),
+            _session: session,
         };
         let Some(mut handle) = self.log_in(config, client).await? else {
             return Ok(Ended::Refused);
@@ -222,46 +224,28 @@ impl Gateway {
         // Until this login has closed, which a sleep and a stop wait for.
         let _up = self.power.up();
         let up = Instant::now();
-        // The open may take seconds, and a sleep or stop that comes meanwhile
-        // waits on this login: it closes at once, unannounced, since there is
-        // no channel yet to say it on.
-        let opened = tokio::select! {
-            opened = control::open(&handle) => Ok(opened),
-            why = self.going(woke) => Err(why),
+        let conversation = control::converse(
+            control::open(&handle),
+            &self.control,
+            &self.power,
+            &self.target,
+            woke,
+            link.subscribe(),
+        );
+        let parted = tokio::select! {
+            _ = session_ended => None,
+            parted = conversation => Some(parted),
         };
-        let parted = match opened {
-            Err(why) => Parted::Closed(why),
-            Ok(opened) => {
-                let channel = match opened {
-                    Ok(channel) => {
-                        info!("Control channel open");
-                        Some(channel)
-                    }
-                    Err(e) => {
-                        info!("No control channel: {e:#}");
-                        None
-                    }
-                };
-                tokio::select! {
-                    ended = &mut handle => {
-                        // An end without an error is the gateway's own close,
-                        // as when it restarts; logged too, or the tunnel would
-                        // go down without a word.
-                        let held = clock::human(up.elapsed());
-                        ended.with_context(|| format!("the tunnel dropped after {held} up"))?;
-                        info!("The gateway ended the tunnel after {held} up");
-                        return Ok(Ended::Dropped);
-                    }
-                    parted = control::converse(
-                        channel,
-                        &self.control,
-                        &self.power,
-                        &self.target,
-                        woke,
-                        link.subscribe(),
-                    ) => parted,
-                }
-            }
+        let Some(parted) = parted else {
+            // An end without an error is the gateway's own close, as when it
+            // restarts; logged too, or the tunnel would go down without a
+            // word.
+            let held = clock::human(up.elapsed());
+            (&mut handle)
+                .await
+                .with_context(|| format!("the tunnel dropped after {held} up"))?;
+            info!("The gateway ended the tunnel after {held} up");
+            return Ok(Ended::Dropped);
         };
         let why = parted.word();
         let _ = handle
@@ -274,19 +258,6 @@ impl Gateway {
             clock::human(up.elapsed())
         );
         Ok(Ended::Parted(parted))
-    }
-
-    /// Until the machine's power closes a login made in wake `woke`.
-    async fn going(&self, woke: u64) -> Why {
-        let mut power = self.power.power.subscribe();
-        loop {
-            if let Some(why) = power.borrow_and_update().closes(woke) {
-                return why;
-            }
-            if power.changed().await.is_err() {
-                return std::future::pending().await;
-            }
-        }
     }
 
     /// Tells the gateway a newer pairing superseded this tunnel, on a login of
@@ -412,6 +383,9 @@ pub async fn hold(gateway: Arc<Gateway>, machine: Arc<Machine>, link: watch::Sen
 struct Client {
     pin: Pinned,
     machine: Arc<Machine>,
+    // Dropped with the session once it ends: a wait on that while the
+    // control channel's open still borrows the session's handle.
+    _session: oneshot::Sender<()>,
 }
 
 impl client::Handler for Client {

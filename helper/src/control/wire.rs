@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::doctor::Check;
 use crate::marker::RunFacts;
-use crate::power::StopCause;
+use crate::power::{SLEEP_CAUSE, StopCause, Why};
 
 /// What the gateway says, as far as this helper understands it.
 #[derive(Debug, PartialEq, Deserialize)]
@@ -85,6 +85,18 @@ impl FromHelper {
             last_run_detail: facts.last_run.detail().map(String::from),
             uptime_s: facts.started.elapsed().map_or(0, |up| up.as_secs()),
             slept_s,
+        }
+    }
+
+    /// What says the machine is going, for a close `why` gives; none for a
+    /// login a wake left stale, where the machine is going nowhere.
+    pub fn going(why: Why) -> Option<Self> {
+        match why {
+            Why::Sleeping => Some(Self::Sleeping {
+                cause: SLEEP_CAUSE.into(),
+            }),
+            Why::Stopping(cause) => Some(Self::Stopping { cause }),
+            Why::Woke => None,
         }
     }
 }

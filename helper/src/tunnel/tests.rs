@@ -4,7 +4,7 @@ use super::*;
 use crate::fake_gateway::{FakeGateway, Listening, Seen};
 use crate::folder::Connection;
 use crate::marker::RunFacts;
-use crate::power::StopCause;
+use crate::power::{StopCause, Why};
 
 fn key() -> PrivateKey {
     PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap()
@@ -368,6 +368,28 @@ async fn a_login_made_before_a_wake_is_dropped_once_up() -> Result<()> {
     };
     let quiet = tokio::time::timeout(Duration::from_millis(300), said).await;
     assert!(quiet.is_err(), "it said hello on a stale login");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_login_the_gateway_ends_while_the_control_channel_opens_is_dropped() -> Result<()> {
+    let key = key();
+    let fake = FakeGateway {
+        ends_on_control: true,
+        ..FakeGateway::new(key.public_key().clone())
+    };
+    let fake = fake.listen().await?;
+    let paired = fake.paired()?;
+    let gateway = gateway(&paired, key)?;
+    let (link, _watched) = watch::channel(Link::default());
+
+    let ended = tokio::time::timeout(
+        Duration::from_secs(5),
+        gateway.hold_once(&machine(&paired)?, &link, 0),
+    )
+    .await
+    .context("the end went unseen")?;
+    assert!(matches!(ended, Ok(Ended::Dropped)));
     Ok(())
 }
 

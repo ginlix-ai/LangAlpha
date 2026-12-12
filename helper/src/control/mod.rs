@@ -9,6 +9,7 @@
 
 mod context;
 mod converse;
+mod diagnostics;
 mod lines;
 mod settings;
 mod wire;

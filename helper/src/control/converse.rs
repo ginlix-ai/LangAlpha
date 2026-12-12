@@ -1,21 +1,21 @@
 //! One conversation over the control channel, for as long as its login holds.
 
+use std::future::Future;
+
 use anyhow::{Context as _, Result, bail};
 use russh::client;
 use russh::{Channel, ChannelStream};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::watch;
-use tokio::task::JoinSet;
 use tokio::time::Duration;
 use tracing::{info, warn};
 
-use super::lines::{self, Lines};
+use super::diagnostics::Diagnostics;
+use super::lines::Lines;
 use super::wire::{FromGateway, FromHelper};
 use super::{Context, LINE_MAX};
-use crate::doctor::{self, Serving};
 use crate::folder::Target;
-use crate::log;
-use crate::power::{PowerHub, SLEEP_CAUSE, Why};
+use crate::power::{Power, PowerHub, Why};
 
 // How long a farewell may take, said and heard: well inside the 3 seconds a
 // Mac's sleep waits for the tunnel to close.
@@ -24,11 +24,6 @@ const ACK_WAIT: Duration = Duration::from_secs(2);
 // lost, or a write the gateway stopped reading would hold up the sleeps,
 // wakes and stops this conversation watches for.
 const SEND_WAIT: Duration = Duration::from_secs(5);
-// How many asks for diagnostics wait on the run under way. The checks run one
-// at a time, every ask that comes meanwhile answered with that run's, so a
-// gateway that floods `collect` gets one run's work; past this many, the
-// oldest ask is dropped.
-const ASKS_MAX: usize = 16;
 // Only one transport so far: SSH to the gateway's own port.
 const TRANSPORT: &str = "2022";
 
@@ -89,19 +84,12 @@ impl Talk {
         Ok(())
     }
 
-    /// Says the machine is going and waits briefly for the gateway to say it
-    /// heard, so the close that follows reads as announced.
-    async fn farewell(&mut self, why: Why) {
-        let message = match why {
-            Why::Sleeping => FromHelper::Sleeping {
-                cause: SLEEP_CAUSE.into(),
-            },
-            Why::Stopping(cause) => FromHelper::Stopping { cause },
-            Why::Woke => return,
-        };
-        let word = why.word();
+    /// Says `going`, which the gateway acknowledges as `word`, and waits
+    /// briefly for it to say it heard, so the close that follows reads as
+    /// announced.
+    async fn farewell(&mut self, going: FromHelper, word: &str) {
         let heard = tokio::time::timeout(ACK_WAIT, async {
-            if let Err(e) = self.send(&message).await {
+            if let Err(e) = self.send(&going).await {
                 warn!("Could not say {word}: {e:#}");
                 return None;
             }
@@ -123,52 +111,81 @@ impl Talk {
     }
 }
 
-/// Talks over `channel` (or, with none, only watches the machine's power)
-/// until the gateway removes the machine, or the machine sleeps, stops or
-/// wakes again after wake `woke`, the one the login was made in. A channel
-/// the gateway closes leaves the tunnel up, watched as with none.
+/// Opens the control channel with `opening` and talks over it until the
+/// gateway removes the machine, or the machine sleeps, stops or wakes again
+/// after wake `woke`, the one the login was made in. Without a channel, as
+/// when the gateway refuses or later closes it, it only watches the
+/// machine's power, the tunnel kept up.
 pub async fn converse<L: Standing>(
-    channel: Option<Channel<client::Msg>>,
+    opening: impl Future<Output = Result<Channel<client::Msg>>>,
     context: &Context,
     power: &PowerHub,
     target: &Target,
     woke: u64,
     mut link: watch::Receiver<L>,
 ) -> Parted {
+    // Watched here rather than beside the conversation, so a farewell is
+    // never cut off part way through a line.
     let mut power = power.power.subscribe();
-    let at_start = *power.borrow_and_update();
-    let mut talk = channel.map(Talk::new);
-    if let Some(why) = at_start.closes(woke) {
-        if let Some(talk) = talk.as_mut() {
-            talk.farewell(why).await;
-        }
+    // A login already stale is closed before anything is said on it.
+    if let Some(why) = power.borrow_and_update().closes(woke) {
         return Parted::Closed(why);
     }
+    let mut opening = std::pin::pin!(opening);
+    let mut tried = false;
+    let mut talk: Option<Talk> = None;
+    let mut said = None;
+    let mut diagnostics = Diagnostics::default();
     let state = |link: &L| FromHelper::State {
         attempts: link.attempts(),
         last_error: link.last_error().map(String::from),
         transport: TRANSPORT.into(),
     };
-    let mut said = None;
-    if let Some(open) = talk.as_mut() {
-        let hello = context.hello(at_start);
-        let greeted = async {
-            open.send(&hello).await?;
-            let now = state(&link.borrow_and_update());
-            open.send(&now).await?;
-            anyhow::Ok(now)
-        };
-        match greeted.await {
-            Ok(now) => said = Some(now),
-            Err(e) => hang_up(&mut talk, format_args!("on hello: {e:#}")),
-        }
-    }
-    // Diagnostics are gathered beside the conversation and sent from it, and
-    // dropped with it.
-    let mut collecting = JoinSet::new();
-    let mut asks: Vec<(String, bool)> = Vec::new();
     loop {
         tokio::select! {
+            // Power first: a sleep or a stop that comes while the channel
+            // opens, which may take seconds, closes the login at once and
+            // unannounced, since there is no channel yet to say it on.
+            biased;
+            // The hub holds the sender and outlives this borrow of it.
+            Ok(()) = power.changed() => {
+                let now: Power = *power.borrow_and_update();
+                if let Some(why) = now.closes(woke) {
+                    if let (Some(talk), Some(going)) = (talk.as_mut(), FromHelper::going(why)) {
+                        talk.farewell(going, why.word()).await;
+                    }
+                    return Parted::Closed(why);
+                }
+            }
+            opened = &mut opening, if !tried => {
+                tried = true;
+                let channel = match opened {
+                    Ok(channel) => channel,
+                    Err(e) => {
+                        info!("No control channel: {e:#}");
+                        continue;
+                    }
+                };
+                info!("Control channel open");
+                let now: Power = *power.borrow_and_update();
+                if let Some(why) = now.closes(woke) {
+                    return Parted::Closed(why);
+                }
+                let mut open = Talk::new(channel);
+                let greeted = async {
+                    open.send(&context.hello(now)).await?;
+                    let now = state(&link.borrow_and_update());
+                    open.send(&now).await?;
+                    anyhow::Ok(now)
+                };
+                match greeted.await {
+                    Ok(now) => {
+                        said = Some(now);
+                        talk = Some(open);
+                    }
+                    Err(e) => warn!("Closing the control channel: on hello: {e:#}"),
+                }
+            }
             line = next(&mut talk) => {
                 let line = match line {
                     Ok(Some(line)) => line,
@@ -189,40 +206,17 @@ pub async fn converse<L: Standing>(
                     }
                     Ok(FromGateway::Collect { id, logs }) => {
                         info!(logs, "The gateway asked for diagnostics");
-                        if collecting.is_empty() {
-                            let target = target.clone();
-                            let api = context.api();
-                            collecting.spawn(async move {
-                                doctor::run(Some(&target), api.as_deref(), Serving::Here).await
-                            });
-                        }
-                        if asks.len() == ASKS_MAX {
-                            let (dropped, _) = asks.remove(0);
-                            warn!(id = dropped, "Too many asks for diagnostics at once; dropped the oldest");
-                        }
-                        asks.push((id, logs));
+                        diagnostics.ask(id, logs, target, context.api());
                     }
                     Ok(FromGateway::Settings(patch)) => context.hear(patch),
                     Ok(FromGateway::Ack { .. } | FromGateway::Other) => {}
                     Err(_) => warn!("The gateway sent an unreadable control line"),
                 }
             }
-            Some(ran) = collecting.join_next() => {
-                let asked = std::mem::take(&mut asks);
-                let Ok(checks) = ran else {
-                    warn!("The diagnostics failed to run");
-                    continue;
-                };
-                let logs = asked.iter().any(|(_, logs)| *logs);
-                let log_tail = if logs { log_tail().await } else { Vec::new() };
-                for (id, logs) in asked {
+            ran = diagnostics.finished() => {
+                for answer in diagnostics.answers(ran).await {
                     let Some(open) = talk.as_mut() else { break };
-                    let diagnostics = FromHelper::Diagnostics {
-                        id,
-                        checks: checks.clone(),
-                        log_tail: logs.then(|| log_tail.clone()),
-                    };
-                    if let Err(e) = open.send(&diagnostics).await {
+                    if let Err(e) = open.send(&answer).await {
                         hang_up(&mut talk, format_args!("{e:#}"));
                     }
                 }
@@ -236,19 +230,6 @@ pub async fn converse<L: Standing>(
                         hang_up(&mut talk, format_args!("{e:#}"));
                     }
                     said = Some(now);
-                }
-            }
-            changed = power.changed() => {
-                if changed.is_err() {
-                    // Nobody left to say the machine sleeps; keep the tunnel.
-                    std::future::pending::<()>().await;
-                }
-                let now = *power.borrow_and_update();
-                if let Some(why) = now.closes(woke) {
-                    if let Some(open) = talk.as_mut() {
-                        open.farewell(why).await;
-                    }
-                    return Parted::Closed(why);
                 }
             }
         }
@@ -269,16 +250,4 @@ async fn next(talk: &mut Option<Talk>) -> Result<Option<String>> {
         Some(talk) => talk.lines.next().await,
         None => std::future::pending().await,
     }
-}
-
-/// The log's last lines, for an ask that wants them; none when the log goes
-/// to a terminal.
-async fn log_tail() -> Vec<String> {
-    let Some(path) = log::path() else {
-        return Vec::new();
-    };
-    lines::tail(path).await.unwrap_or_else(|e| {
-        warn!("Could not read the log for diagnostics: {e:#}");
-        Vec::new()
-    })
 }

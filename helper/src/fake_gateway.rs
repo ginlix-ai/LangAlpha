@@ -38,6 +38,9 @@ pub struct FakeGateway {
     /// Never answers the control channel's request, as a gateway gone
     /// unresponsive would not.
     pub stalls_control: bool,
+    /// Ends the login when asked for the control channel, as a gateway that
+    /// restarts while the channel opens would.
+    pub ends_on_control: bool,
     /// The exit status of what a login runs.
     pub answer: u32,
     /// What it negotiates.
@@ -60,6 +63,7 @@ impl FakeGateway {
             tunnel_key,
             refuses_control: false,
             stalls_control: false,
+            ends_on_control: false,
             answer: 0,
             preferred: russh::Preferred::default(),
         }
@@ -77,10 +81,11 @@ impl FakeGateway {
         let port = listener.local_addr()?.port();
         let (seen, events) = mpsc::unbounded_channel();
         let (closed, closes) = mpsc::unbounded_channel();
-        let (tunnel_key, refuses_control, stalls_control, answer) = (
+        let (tunnel_key, refuses_control, stalls_control, ends_on_control, answer) = (
             self.tunnel_key,
             self.refuses_control,
             self.stalls_control,
+            self.ends_on_control,
             self.answer,
         );
         tokio::spawn(async move {
@@ -89,6 +94,7 @@ impl FakeGateway {
                     tunnel_key: tunnel_key.clone(),
                     refuses_control,
                     stalls_control,
+                    ends_on_control,
                     answer,
                     seen: seen.clone(),
                     closed: closed.clone(),
@@ -163,6 +169,7 @@ struct Handler {
     tunnel_key: PublicKey,
     refuses_control: bool,
     stalls_control: bool,
+    ends_on_control: bool,
     answer: u32,
     seen: mpsc::UnboundedSender<Seen>,
     closed: mpsc::UnboundedSender<()>,
@@ -226,6 +233,10 @@ impl server::Handler for Handler {
         session: &mut Session,
     ) -> Result<()> {
         if self.stalls_control {
+            return Ok(());
+        }
+        if self.ends_on_control {
+            session.disconnect(russh::Disconnect::ByApplication, "restarting", "")?;
             return Ok(());
         }
         let channel = self.sessions.remove(&id);
