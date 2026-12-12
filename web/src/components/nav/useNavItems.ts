@@ -43,7 +43,7 @@ export function useNavItems(): NavItem[] {
         if (item.pack !== undefined && gates[item.pack] === undefined) return false;
         if (item.gate) return gates[item.gate.pack]?.[item.gate.name] === true;
         if (!item.requires) return true;
-        return isFeatureEnabled(features, item.requires);
+        return item.requires.every((feature) => isFeatureEnabled(features, feature));
       }),
     [gates, features],
   );

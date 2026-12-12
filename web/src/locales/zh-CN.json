@@ -150,7 +150,6 @@
     "resize": "调整侧边栏宽度",
     "plugins": "插件",
     "menu": "菜单",
-    "library": "资料库",
     "drive": "Drive"
   },
   "account": {
@@ -3308,43 +3307,20 @@
     },
     "twoSentences": "{{first}}{{next}}",
     "library": {
-      "title": "资料库",
-      "description": "{{organization}} 成员发布给彼此的对话、文件和技能。",
-      "descriptionUnnamed": "组织成员发布给彼此的对话、文件和技能。",
-      "filterLabel": "显示",
-      "filterAll": "全部",
-      "filterThreads": "对话",
-      "filterFiles": "文件",
-      "kindThread": "对话",
-      "kindFile": "文件",
-      "empty": "还没有人发布内容。可以在对话或文件的分享面板里发布，也可以在技能页面发布技能。",
-      "emptyFiltered": "这一类还没有发布的内容。",
-      "loadFailed": "无法加载资料库。",
       "loadMore": "加载更多",
       "loading": "加载中…",
       "byYou": "由你发布 · {{date}}",
       "byName": "由 {{name}} 发布 · {{date}}",
       "byUnnamed": "发布于 {{date}}",
-      "membersOnly": "仅限成员",
-      "open": "打开",
-      "actions": "{{title}} 的操作",
-      "remove": "从资料库移除",
       "removeShort": "移除",
-      "removeConfirm": "从资料库移除「{{title}}」？它的链接保持不变。",
-      "removed": "已从资料库移除",
       "removeFailed": "移除失败，请重试。",
       "sectionLabel": "资料库",
       "publish": "发布到资料库",
       "publishing": "发布中…",
       "publishFailed": "发布失败，请重试。",
       "inLibrary": "已在 {{organization}} 资料库中",
-      "inLibraryUnnamed": "已在组织资料库中",
-      "publishThreadHint": "成员可以在资料库里找到它，并通过这个链接打开。",
-      "publishFileHint": "成员可以在资料库里找到它，并通过这个链接打开。",
       "publishNotAllowed": "{{who}}不允许你发布到资料库。",
-      "view": "查看资料库",
-      "filterSkills": "技能",
-      "kindSkill": "技能",
+      "view": "在发现中查看",
       "install": "安装",
       "installing": "安装中…",
       "update": "更新",
@@ -3353,7 +3329,7 @@
       "updatedToast": "已更新 {{name}}",
       "installFailed": "安装失败，请重试。",
       "nameTaken": "你已经有一个名为 {{name}} 的技能。重命名或移除你的技能后才能安装这个。",
-      "publishSkillHint": "成员可以在资料库里找到它并安装自己的副本。修改后再发布一次即可更新。"
+      "publishSkillHint": "成员可以在插件的「发现」中找到它并安装自己的副本。修改后再发布一次即可更新。"
     }
   },
   "sharedWorkspace": {
@@ -3484,9 +3460,7 @@
       "noneBody": "链接只对这个工作区里的人开放。",
       "managersLink": "只有这个工作区的管理者可以把它分享给 {{organization}}。",
       "noneLink_other": "只有这个工作区里的 {{count}} 个人可以打开这个链接。",
-      "noneLinkUncounted": "只有这个工作区里的人可以打开这个链接。",
-      "libraryManagers": "只有这个工作区的管理者可以把它发布到资料库。",
-      "libraryNone": "这个工作区里的内容不能发布到资料库。管理者可以在“成员”里更改。"
+      "noneLinkUncounted": "只有这个工作区里的人可以打开这个链接。"
     },
     "privacy": {
       "onlyYou": "仅自己可见",
@@ -3551,6 +3525,10 @@
       "secretDelete": "删除密钥“{{name}}”？",
       "secretImport_other": "从“{{file}}”导入 {{count}} 个密钥？",
       "secretImportUnnamed_other": "导入 {{count}} 个密钥？",
+      "knowledgePublish": "发布“{{title}}”到“{{base}}”？",
+      "knowledgePublishUnnamed": "发布到“{{base}}”？",
+      "knowledgePublishUpdate": "发布“{{title}}”的更新到“{{base}}”？",
+      "knowledgeUnpublish": "从“{{base}}”取消发布“{{name}}”？",
       "unknown": "允许“{{name}}”？",
       "unknownUnnamed": "允许这项操作？"
     },
@@ -3583,6 +3561,9 @@
       "secretReplace": "替换这个密钥的值",
       "secretDelete": "删除这个密钥",
       "secretImport": "导入这些密钥",
+      "knowledgePublish": "把这个发布到知识库“{{base}}”",
+      "knowledgePublishUpdate": "把“{{title}}”的更新发布到知识库“{{base}}”",
+      "knowledgeUnpublish": "从知识库“{{base}}”取消发布这个条目",
       "unknown": "执行一项当前版本的应用无法显示的操作。刷新页面即可查看具体内容"
     },
     "where": {
@@ -3611,6 +3592,11 @@
       "secretReplaces": "保存后会替换当前存储的值。",
       "secretReadable": "你任何一台电脑上运行的代码都能读到这个值。如果你没有预料到这个请求，请不要保存。",
       "secretsFromFile": "这些值来自这台电脑上的一个文件，Agent 可以改写这个文件。你任何一台电脑上运行的代码都能读到它们。",
+      "readers": {
+        "org": "组织成员都能读到它。",
+        "team": "团队成员都能读到它。"
+      },
+      "unpublished": "成员将不再看到它。",
       "cannotUndo": "此操作无法撤销。"
     },
     "expiresIn": "{{time}} 后失效",
@@ -3626,6 +3612,8 @@
     "alwaysApproveHint": "这次及以后创建工作区都不再询问，可在设置中关闭。",
     "allow": "允许",
     "import": "导入",
+    "publish": "发布",
+    "unpublish": "取消发布",
     "secretPlaceholder": "粘贴或输入值",
     "secretFailed": "未能保存密钥，请重试。",
     "secretNotWaiting": "这个请求已经结束，密钥没有保存。",

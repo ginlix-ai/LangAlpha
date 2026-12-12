@@ -15,7 +15,7 @@ import { useAccount } from '@/hooks/useAccount';
 import { useLinkStanding } from '@/hooks/useLinkStanding';
 import { LinkRuleNote } from '@/components/organization/LinkRuleNote';
 import { AudiencePicker } from '@/components/organization/AudiencePicker';
-import { LibraryPublishRow } from '@/components/organization/LibraryPublishRow';
+import { KnowledgePublishRow } from '@/components/knowledge/KnowledgePublishRow';
 import type { ShareAudience } from '@/types/api';
 
 function sharedLinkName(link: ShareLink): string {
@@ -329,15 +329,12 @@ export function ThreadSharePanel({
           </p>
           )}
           <LinkRuleNote note={standing.note} />
-          <LibraryPublishRow
-            target={{ kind: 'thread', threadId }}
-            linkOn={isShared}
-            hint={t('organization.library.publishThreadHint')}
-          />
           </>
           )}
         </>
       )}
+      {/* A copy for a knowledge base needs no link: it is offered whether or not one is on. */}
+      <KnowledgePublishRow target={{ kind: 'thread', threadId }} workspaceId={workspaceId} />
       {workspaceId && <SharedInWorkspace workspaceId={workspaceId} />}
     </div>
   );

@@ -12,6 +12,8 @@ import {
   FileKey,
   FolderPlus,
   FolderX,
+  Library,
+  LibraryBig,
   KeyRound,
   MessageSquarePlus,
   MessageSquareX,
@@ -50,6 +52,10 @@ export type ApprovalVariant =
   | 'secretDelete'
   /** Keys from a `.env` file on the computer, some of which may replace saved ones. */
   | 'secretImport'
+  /** A publish to a knowledge base, as a new entry or an update of one, and taking an entry out. */
+  | 'knowledgePublish'
+  | 'knowledgePublishUpdate'
+  | 'knowledgeUnpublish'
   /**
    * An action a newer server asks about that this build has no words for: put
    * as a plain question, so it can still be answered rather than breaking the
@@ -84,6 +90,9 @@ export const VARIANT: Record<ApprovalVariant, VariantConfig> = {
   secretReplace: { icon: KeyRound, approveKey: 'common.save', destructive: false },
   secretDelete: { icon: KeyRound, approveKey: 'common.delete', destructive: true },
   secretImport: { icon: FileKey, approveKey: 'cliApproval.import', destructive: false },
+  knowledgePublish: { icon: LibraryBig, approveKey: 'cliApproval.publish', destructive: false },
+  knowledgePublishUpdate: { icon: LibraryBig, approveKey: 'cliApproval.publish', destructive: false },
+  knowledgeUnpublish: { icon: Library, approveKey: 'cliApproval.unpublish', destructive: false },
   unknown: { icon: ShieldQuestion, approveKey: 'cliApproval.allow', destructive: false, mayBeUntitled: true },
 };
 
@@ -119,6 +128,10 @@ export function variant(a: CliApproval): ApprovalVariant {
       return 'secretDelete';
     case 'secret_import':
       return 'secretImport';
+    case 'knowledge_publish':
+      return a.details.update_of ? 'knowledgePublishUpdate' : 'knowledgePublish';
+    case 'knowledge_unpublish':
+      return 'knowledgeUnpublish';
     default:
       return 'unknown';
   }
@@ -137,6 +150,15 @@ export function approvalTitle(t: TFunction, a: CliApproval): string {
     const count = a.target.secrets.length;
     const file = fileName(a.details.source);
     return file ? t('cliApproval.title.secretImport', { count, file }) : t('cliApproval.title.secretImportUnnamed', { count });
+  }
+  if (a.action === 'knowledge_publish') {
+    // The target is the base; what is published is the title, else where it comes from.
+    const base = clean(a.target.name);
+    const title = a.details.update_of ? clean(a.details.update_title) : clean(a.details.title) || clean(a.details.source);
+    return title ? t(`cliApproval.title.${variant(a)}`, { title, base }) : t('cliApproval.title.knowledgePublishUnnamed', { base });
+  }
+  if (a.action === 'knowledge_unpublish') {
+    return t('cliApproval.title.knowledgeUnpublish', { name: clean(a.target.name), base: clean(a.details.name) });
   }
   const v = variant(a);
   const name = clean(a.target.name);
@@ -173,6 +195,10 @@ function approvalAsk(t: TFunction, a: CliApproval): string {
       const computer = clean(a.details.computer_name);
       return computer ? t(`${key}On`, { computer }) : t(key);
     }
+    case 'knowledge_publish':
+      return t(key, { base: clean(a.target.name), title: clean(a.details.update_title) });
+    case 'knowledge_unpublish':
+      return t(key, { base: clean(a.details.name) });
     case 'automation_change': {
       const where = automationWhere(t, a.details);
       return where ? t(`${key}Where`, { where }) : t(key);
@@ -236,6 +262,8 @@ export function approvalNotes(t: TFunction, a: CliApproval): string[] {
     notes.push(t('cliApproval.note.secretReadable'));
   }
   if (a.action === 'secret_import') notes.push(t('cliApproval.note.secretsFromFile'));
+  if (a.action === 'knowledge_publish') notes.push(t(`cliApproval.note.readers.${a.details.scope === 'team' ? 'team' : 'org'}`));
+  if (a.action === 'knowledge_unpublish') notes.push(t('cliApproval.note.unpublished'));
   if (VARIANT[variant(a)].destructive) notes.push(t('cliApproval.note.cannotUndo'));
   return notes;
 }

@@ -238,6 +238,7 @@
     "personal": "Personal",
     "organization": "Organization",
     "everyoneAt": "Everyone at {{org}}",
+    "knowledgeBases": "Knowledge bases",
     "trashOf": "{{space}} trash",
     "lost": "You no longer have access to {{space}}.",
     "unavailable": "That Drive space is not available to you."

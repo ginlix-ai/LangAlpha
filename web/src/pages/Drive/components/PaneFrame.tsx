@@ -47,9 +47,12 @@ export function BackButton({ label, onClick }: { label: string; onClick: () => v
  */
 export function ClosePane({ label }: { label: string }) {
   const { back } = useDriveContext();
-  // The button goes with its pane: focus moves to the list's view switch first, so a keyboard keeps its place.
+  // The button goes with its pane: focus moves to the list's view switch first, or its first row in a
+  // view held to one entry, which has no views, so a keyboard keeps its place.
   const close = (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.currentTarget.closest('.drive-shell')?.querySelector<HTMLElement>('.drive-views [aria-current="page"]')?.focus({ preventScroll: true });
+    e.currentTarget.closest('.drive-shell')
+      ?.querySelector<HTMLElement>('.drive-views [aria-current="page"], .drive-list .drive-row-main')
+      ?.focus({ preventScroll: true });
     back();
   };
   return (
@@ -104,12 +107,15 @@ export function PaneFrame({
   return (
     <div className={cn('drive-pane', className)} {...rest}>
       <div className="drive-pane-head">
-        <div className="drive-pane-title-row">
-          {host === 'page' && <SidebarReveal />}
-          {back && <BackButton {...back} />}
-          <h1 className="drive-title">{title}</h1>
-          {!actsUnder && acts}
-        </div>
+        {/* A pane with no title (one held to a place in the space) has no title row unless something stands in it. */}
+        {(title || host === 'page' || back || (acts && !actsUnder)) && (
+          <div className="drive-pane-title-row">
+            {host === 'page' && <SidebarReveal />}
+            {back && <BackButton {...back} />}
+            {title && <h1 className="drive-title">{title}</h1>}
+            {!actsUnder && acts}
+          </div>
+        )}
         {views && (
           <div className="drive-pane-views-row">
             {views}

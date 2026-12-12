@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Building2, Check, ChevronDown, User, Users } from 'lucide-react';
+import { Building2, Check, ChevronDown, LibraryBig, User, Users } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { spaceLink } from '@/hooks/useDrive';
-import type { DriveSpace } from '@/types/drive';
+import { isKnowledgeBase, type DriveSpace } from '@/types/drive';
 import { useDriveContext } from '../driveContext';
 import { spaceLabel, spaceName } from '../driveSpaces';
 
@@ -22,9 +22,14 @@ function Mark({ on }: { on: boolean }) {
 }
 
 function SpaceItem({ space, label, hint, on }: { space: DriveSpace; label: string; hint?: string; on: boolean }) {
-  const Glyph = SPACE_GLYPHS[space.kind];
+  const knowledge = isKnowledgeBase(space);
+  const Glyph = knowledge ? LibraryBig : SPACE_GLYPHS[space.kind];
   return (
-    <DropdownMenuRadioItem value={space.id} className={hint ? 'items-start' : undefined} data-testid={`drive-space-${space.kind}`}>
+    <DropdownMenuRadioItem
+      value={space.id}
+      className={hint ? 'items-start' : undefined}
+      data-testid={knowledge ? `drive-space-knowledge-${space.kind}` : `drive-space-${space.kind}`}
+    >
       <Glyph className={hint ? 'mt-0.5 h-3.5 w-3.5 shrink-0' : 'h-3.5 w-3.5 shrink-0'} aria-hidden="true" />
       <span className="min-w-0 flex-1">
         <span className="block truncate">{label}</span>
@@ -38,11 +43,14 @@ function SpaceItem({ space, label, hint, on }: { space: DriveSpace; label: strin
 /**
  * Every space the person reaches, as a menu's radio rows: their own first,
  * then under the organization's name its space, which everyone there
- * shares, and each of their teams. The space menu, the move and copy
- * dialog's space choice and the knowledge base page's menu all list them so.
+ * shares, and each of their teams, and where `bases` are given, the
+ * knowledge bases they read. The space menu and the move and copy dialog's
+ * space choice both list them so; only the Drive page's menu has the bases,
+ * since nothing is moved into one and the chat's panel keeps to files.
  */
-function SpaceRadioItems({ spaces, value, orgName, onPick }: {
+function SpaceRadioItems({ spaces, bases = [], value, orgName, onPick }: {
   spaces: readonly DriveSpace[];
+  bases?: readonly DriveSpace[];
   /** The chosen space's id. */
   value: string;
   orgName: string;
@@ -53,7 +61,7 @@ function SpaceRadioItems({ spaces, value, orgName, onPick }: {
   const own = spaces.filter((s) => s.kind === 'personal');
   const shared = spaces.filter((s) => s.kind !== 'personal');
   const pick = (id: string) => {
-    const to = spaces.find((s) => s.id === id);
+    const to = spaces.find((s) => s.id === id) ?? bases.find((s) => s.id === id);
     if (to) onPick(to);
   };
   return (
@@ -80,23 +88,36 @@ function SpaceRadioItems({ spaces, value, orgName, onPick }: {
           ))}
         </>
       )}
+      {bases.length > 0 && (
+        <>
+          {spaces.length > 0 && <DropdownMenuSeparator />}
+          <DropdownMenuLabel className="truncate text-xs font-normal" style={{ color: 'var(--color-text-tertiary)' }}>
+            {t('drive:spaces.knowledgeBases')}
+          </DropdownMenuLabel>
+          {bases.map((s) => (
+            <SpaceItem key={s.id} space={s} label={spaceLabel(t, s)} on={s.id === value} />
+          ))}
+        </>
+      )}
     </DropdownMenuRadioGroup>
   );
 }
 
 /**
- * A page title's space, and with more than one space a menu of them
+ * A page title's space, and with more than one space to pick a menu of them
  * (`SpaceRadioItems`), as a drive switcher reads in other file apps.
  */
-export function SpaceMenu({ spaces, current, title, orgName, testid, onPick }: {
+export function SpaceMenu({ spaces, bases = [], current, title, orgName, testid, onPick }: {
   spaces: readonly DriveSpace[];
+  /** The knowledge bases, listed after the files spaces where the host offers them. */
+  bases?: readonly DriveSpace[];
   current: DriveSpace;
   title: string;
   orgName: string;
   testid: string;
   onPick: (space: DriveSpace) => void;
 }) {
-  if (spaces.length < 2) return <span className="drive-space-name">{title}</span>;
+  if (spaces.length + bases.length < 2) return <span className="drive-space-name">{title}</span>;
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
@@ -108,6 +129,7 @@ export function SpaceMenu({ spaces, current, title, orgName, testid, onPick }: {
       <DropdownMenuContent align="start" className="min-w-52 max-w-72">
         <SpaceRadioItems
           spaces={spaces}
+          bases={bases}
           value={current.id}
           orgName={orgName}
           onPick={(to) => { if (to.id !== current.id) onPick(to); }}
@@ -119,16 +141,19 @@ export function SpaceMenu({ spaces, current, title, orgName, testid, onPick }: {
 
 /**
  * The left pane's title: the space in view, and where the person may switch,
- * a menu of every files space they reach (`SpaceMenu`). Picking one opens it
- * at its root. With one space it is the Drive's title, as it always was.
+ * a menu of every files space they reach (`SpaceMenu`), and on the Drive page
+ * the knowledge bases too. Picking one opens it at its root. With nothing to
+ * switch to it is the Drive's title, as it always was.
  */
 export function SpaceTitle() {
-  const { here, go } = useDriveContext();
+  const { here, go, host } = useDriveContext();
   const { space: current, spaces, title, orgName } = here;
-  if (!spaces || !current || !here.allows.switchSpace) return <>{title}</>;
+  const bases = host === 'page' && current && !isKnowledgeBase(current) ? here.bases ?? [] : [];
+  if (!spaces || !current || (!here.allows.switchSpace && bases.length === 0)) return <>{title}</>;
   return (
     <SpaceMenu
       spaces={spaces}
+      bases={bases}
       current={current}
       title={title}
       orgName={orgName}

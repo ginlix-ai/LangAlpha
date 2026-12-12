@@ -230,6 +230,7 @@
     "personal": "个人",
     "organization": "组织",
     "everyoneAt": "{{org}} 的所有成员",
+    "knowledgeBases": "知识库",
     "trashOf": "回收站 · {{space}}",
     "lost": "你已无权访问 {{space}}。",
     "unavailable": "你无法访问这个 Drive 空间。"

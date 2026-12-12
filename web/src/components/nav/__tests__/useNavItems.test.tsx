@@ -85,22 +85,25 @@ describe('the primary nav', () => {
     expect(keys()).toEqual(NAV_ITEMS.map((item) => item.key));
   });
 
-  it('shows the Library only where the organization library is on for the account', () => {
-    expect(keys()).not.toContain('/library');
+  it('shows the knowledge base only where it and the Drive it is kept in are on', () => {
+    expect(keys()).not.toContain('/knowledge');
     features = undefined;
-    expect(keys()).not.toContain('/library');
-    features = [{ key: 'org_library', enabled: false }];
-    expect(keys()).not.toContain('/library');
+    expect(keys()).not.toContain('/knowledge');
+    features = [{ key: 'org_library', enabled: false }, { key: 'drive', enabled: true }];
+    expect(keys()).not.toContain('/knowledge');
+    // Every call the page makes would fail with the Drive off.
     features = [{ key: 'org_library', enabled: true }];
-    expect(keys()).toContain('/library');
+    expect(keys()).not.toContain('/knowledge');
+    features = [{ key: 'org_library', enabled: true }, { key: 'drive', enabled: true }];
+    expect(keys()).toContain('/knowledge');
   });
 
-  it('shows the Drive only where its feature is on, apart from the library', () => {
+  it('shows the Drive only where its feature is on, apart from the knowledge base', () => {
     features = [{ key: 'org_library', enabled: true }];
     expect(keys()).not.toContain('/drive');
     features = [{ key: 'drive', enabled: true }];
     expect(keys()).toContain('/drive');
-    expect(keys()).not.toContain('/library');
+    expect(keys()).not.toContain('/knowledge');
   });
 
   it('hides Orders while the answer is still in flight', () => {

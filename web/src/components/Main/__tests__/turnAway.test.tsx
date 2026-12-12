@@ -9,10 +9,12 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
  * redirect without end.
  */
 
+const flags: { on: { key: string; enabled: boolean }[] } = { on: [] };
+
 vi.mock('@/hooks/useFeatures', async (original) => ({
   ...(await original<typeof import('@/hooks/useFeatures')>()),
-  // Every feature off.
-  useFeatures: () => ({ data: [], isPending: false }),
+  // Every feature off, unless a test turns some on.
+  useFeatures: () => ({ data: flags.on, isPending: false }),
 }));
 
 function LocationProbe() {
@@ -27,17 +29,18 @@ async function main(opening: string) {
 }
 
 afterEach(() => {
+  flags.on = [];
   vi.unstubAllEnvs();
   vi.resetModules();
 });
 
 describe('a page that turns a person away', () => {
   it('sends them to the chat when the opening page is the gated page itself', async () => {
-    const { FeatureRoute } = await main('/library');
+    const { FeatureRoute } = await main('/knowledge');
     render(
-      <MemoryRouter initialEntries={['/library']}>
+      <MemoryRouter initialEntries={['/knowledge']}>
         <Routes>
-          <Route path="/library" element={<FeatureRoute feature="org_library"><div>library</div></FeatureRoute>} />
+          <Route path="/knowledge" element={<FeatureRoute features={['org_library']}><div>knowledge</div></FeatureRoute>} />
           <Route path="/chat" element={<LocationProbe />} />
         </Routes>
       </MemoryRouter>,
@@ -46,7 +49,7 @@ describe('a page that turns a person away', () => {
   });
 
   it('sends them to the chat when no route takes the opening page', async () => {
-    const { UnknownAddress } = await main('/library/shelf');
+    const { UnknownAddress } = await main('/knowledge/shelf');
     render(
       <MemoryRouter initialEntries={['/nowhere']}>
         <Routes>
@@ -69,5 +72,24 @@ describe('a page that turns a person away', () => {
       </MemoryRouter>,
     );
     expect(screen.getByTestId('probe')).toHaveTextContent(/^\/automations$/);
+  });
+
+  it('opens a page that needs two features only where both are on', async () => {
+    const { FeatureRoute } = await main('/chat');
+    const page = () => render(
+      <MemoryRouter initialEntries={['/knowledge']}>
+        <Routes>
+          <Route path="/knowledge" element={<FeatureRoute features={['org_library', 'drive']}><div>knowledge</div></FeatureRoute>} />
+          <Route path="/chat" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    flags.on = [{ key: 'org_library', enabled: true }];
+    const first = page();
+    expect(screen.getByTestId('probe')).toHaveTextContent(/^\/chat$/);
+    first.unmount();
+    flags.on = [{ key: 'org_library', enabled: true }, { key: 'drive', enabled: true }];
+    page();
+    expect(screen.getByText('knowledge')).toBeInTheDocument();
   });
 });

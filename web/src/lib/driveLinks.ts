@@ -55,7 +55,7 @@ export function driveHref(loc: DriveLocation = {}): string {
   return query ? `${DRIVE_ROUTE}?${query}` : DRIVE_ROUTE;
 }
 
-/** A Drive location's query parameters, as `driveHref` writes them; the knowledge page writes a place in an entry so too. */
+/** A Drive location's query parameters, as `driveHref` writes them; a knowledge base's entry writes a place in it so too. */
 export function driveParams(loc: DriveLocation): URLSearchParams {
   const params = new URLSearchParams();
   if (loc.space) params.set('space', loc.space);

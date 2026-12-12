@@ -98,7 +98,7 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, upl
   foot?: React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const { ask, go, actions, here } = useDriveContext();
+  const { ask, go, actions, here, within } = useDriveContext();
   const [sort, setSort] = useState<SortKey>('name');
   const drop = useDriveDrop(here.space?.id ?? null, dir, entries, upload, actions.moveInto, here.allows.change);
   const pickers = useFilePickers(dir, upload);
@@ -156,8 +156,8 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, upl
 
   return (
     <PaneFrame
-      title={<SpaceTitle />}
-      views={<DriveViews current="files" />}
+      title={!within && <SpaceTitle />}
+      views={!within && <DriveViews current="files" />}
       compact={compact}
       className={cn('drive-list', compact && 'is-compact', drop.filesOver && 'is-files-over')}
       {...drop.listProps}

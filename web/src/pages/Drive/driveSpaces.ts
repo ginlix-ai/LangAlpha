@@ -60,7 +60,8 @@ function allowsIn(space: DriveSpace | undefined, several: boolean): SpaceAllows 
   const knowledge = !!space && isKnowledgeBase(space);
   const manages = !!space?.manager;
   return {
-    change: !knowledge,
+    // Nothing changes until the space is known to be a files space.
+    change: !!space && !knowledge,
     trashView: !knowledge || manages,
     clearRecord: !knowledge && manages,
     switchSpace: !knowledge && several,
@@ -80,6 +81,8 @@ export interface SpaceInView {
    * found by its address but never offered here: it changes only by publishing.
    */
   spaces: readonly DriveSpace[] | undefined;
+  /** The knowledge bases the person reads, which only the Drive page's space menu offers. */
+  bases: readonly DriveSpace[] | undefined;
   /** More than the person's own, so the page names the one in view. */
   several: boolean;
   /** Its name; with no other space to tell it from, the person's own is just the Drive. */
@@ -104,6 +107,7 @@ export function spaceInView(t: TFunction, listed: readonly DriveSpace[] | undefi
     ref: space ? spaceRef(space) : null,
     space,
     spaces,
+    bases: listed?.filter(isKnowledgeBase),
     several,
     title: space ? spaceTitle(t, space, several) : t('drive:title'),
     orgName: spaces?.find((s) => s.kind === 'org')?.name?.trim() || t('drive:spaces.organization'),
