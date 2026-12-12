@@ -60,6 +60,17 @@ logger = logging.getLogger(__name__)
 _KEY_PREFIX = "ssh:pairing-v2:"
 # The error code of a pairing whose script stopped on the machine.
 SCRIPT_FAILED = "script_failed"
+# Why a pairing failed, as its log line says (:func:`stop`): its script's own
+# failure, or the server's refusal of the script's report.
+PairingFailure = Literal[
+    "script_failed",
+    "not_repairable",
+    "bad_report",
+    "no_tunnel",
+    "taking_off",
+    "tunnel_taken",
+    "dial_budget",
+]
 
 
 def expired() -> str:
@@ -389,7 +400,9 @@ async def settle(
     return written
 
 
-async def stop(state: PairingState, message: str, reason: str = SCRIPT_FAILED) -> bool:
+async def stop(
+    state: PairingState, message: str, reason: PairingFailure = SCRIPT_FAILED
+) -> bool:
     """Fail the pairing with *message*, as its script stopping does. *reason*
     is the log's word for why, which the owner's message does not carry as a
     code: the script's own failure, or the server's refusal of its report."""

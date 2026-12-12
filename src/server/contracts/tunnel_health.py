@@ -282,7 +282,9 @@ def outdated(row: Optional[Mapping[str, Any]], now: datetime) -> bool:
     """Whether the tunnel *row* is up with no hello from its helper on this
     connection for ``HELLO_WITHIN``: a helper too old to say why it goes
     away, keep its machine awake or run diagnostics. Only a helper's tunnel
-    reads this way; a pairing script's never says hello."""
+    reads this way; a pairing script's never says hello. Said on this
+    connection is ``since >= connected_at``, as the SQL of the same question
+    has it (``ssh_tunnels._said_on_this_connection``)."""
     if not row or not row.get("live"):
         return False
     connected = _aware(row.get("connected_at"))

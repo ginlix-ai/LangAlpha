@@ -40,7 +40,7 @@ async def _save(
     """Save *update* on the user's computer and put it on its machine if that
     is running: the row as saved, and whether the machine has it."""
     async with computers._computer_action_errors("set the browser for", computer_id):
-        computer = await computers._owned_computer(computer_id, user_id)
+        computer = await computers.owned_computer(computer_id, user_id)
         if "window" in update.model_fields_set and not is_mac_under_remote_control(computer):
             raise HTTPException(
                 status_code=409,
@@ -88,7 +88,7 @@ async def list_browser_signin_sources(computer_id: str, x_user_id: CurrentUserId
     """The everyday browsers on the computer's machine whose sign-ins can be
     brought in, each profile on its own. Only for its owner; a computer not
     running is not started to ask."""
-    computer = await computers._owned_computer(computer_id, x_user_id)
+    computer = await computers.owned_computer(computer_id, x_user_id)
     return await browser_everyday.sources(computer)
 
 
@@ -103,7 +103,7 @@ async def bring_browser_signins(
     On a Mac the person is asked there to let the browser's key be read, so this
     waits on them. ``keychain`` is their no, or a login with no desktop to ask on.
     """
-    computer = await computers._owned_computer(computer_id, x_user_id)
+    computer = await computers.owned_computer(computer_id, x_user_id)
     result = await browser_everyday.bring(computer, body.browser, body.profile)
     if result.done:
         logger.info(

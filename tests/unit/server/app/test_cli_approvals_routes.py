@@ -626,7 +626,7 @@ def gated_app(monkeypatch):
     )
     monkeypatch.setattr(
         computers,
-        "_owned_computer",
+        "owned_computer",
         AsyncMock(return_value={"computer_id": OTHER_COMPUTER, "user_id": USER}),
     )
     monkeypatch.setattr(

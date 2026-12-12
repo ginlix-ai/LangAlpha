@@ -138,7 +138,7 @@ async def report_tunnel_failure(tunnel_id: str, request: Request) -> Response:
 async def _owned_tunnel(computer_id: str, user_id: str, *, does: str) -> str:
     """The tunnel of the user's computer; 409 for one reached directly, which
     *does* says cannot be done."""
-    tunnel_id = tunnel_of(await computers._owned_computer(computer_id, user_id))
+    tunnel_id = tunnel_of(await computers.owned_computer(computer_id, user_id))
     if not tunnel_id:
         raise HTTPException(
             status_code=409,

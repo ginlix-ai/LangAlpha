@@ -44,6 +44,7 @@ from src.server.services.ssh_pairing.dial import Candidate, Missed, Reached
 from src.server.services.ssh_pairing.script import KEY_CUE, TUNNEL_CUE
 from src.server.services.ssh_pairing.state import (
     SCRIPT_FAILED,
+    PairingFailure,
     PairingNotFound,
     PairingResult,
     PairingState,
@@ -298,7 +299,7 @@ async def _unpinned(pairing: PairingState, machine: ReportedMachine) -> Tuple[in
 
 
 async def _refuse(
-    pairing: PairingState, status: int, message: str, reason: str
+    pairing: PairingState, status: int, message: str, reason: PairingFailure
 ) -> Tuple[int, str]:
     """Answer a report the server will not dial for, and fail its pairing.
 

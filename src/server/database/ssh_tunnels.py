@@ -62,20 +62,21 @@ _WITHIN_LIVE = f"make_interval(secs => {LIVE_WITHIN.total_seconds()})"
 # notification parked for it, and a command left running there.
 AWAY_GIVE_UP_DAYS = 7
 
-_LIVE = (
+# Whether the tunnel is up: connected since its last disconnect, and seen by
+# the gateway within ``LIVE_WITHIN``. Every judgment of a tunnel here builds
+# on it, and so do the health writes, which keep a report off a live tunnel.
+LIVE_SQL = (
     "(connected_at IS NOT NULL "
     " AND (disconnected_at IS NULL OR connected_at > disconnected_at) "
     f" AND seen_at > NOW() - {_WITHIN_LIVE})"
 )
-# ``_LIVE`` for the health writes, which keep a report off a live tunnel.
-TUNNEL_LIVE = _LIVE
 # Down since a newer pairing of its machine superseded it (migration 124). A
 # connect after that stamp, as from a folder restored with the old keys, is
 # the machine back on this tunnel, so its next drop reads as any other.
 _PAIRED_ELSEWHERE = (
     "(superseded_at IS NOT NULL"
     " AND (connected_at IS NULL OR superseded_at > connected_at)"
-    f" AND NOT {_LIVE})"
+    f" AND NOT {LIVE_SQL})"
 )
 # The gateway has beaten within ``LIVE_WITHIN`` and has run that long, the
 # time its machines' keepalives take to give up on a connection the previous
@@ -102,10 +103,10 @@ _COLUMNS = (
     "username, host_key, port, created_at, paired_at, "
     "helper_version, helper_os, health, health_detail, health_since, unclean_runs, "
     "reported_at, keep_awake, "
-    f"connected_at, disconnected_at, seen_at, {_LIVE} AS live, "
+    f"connected_at, disconnected_at, seen_at, {LIVE_SQL} AS live, "
     f"CASE WHEN {_PAIRED_ELSEWHERE} THEN 'paired_elsewhere' "
     f"WHEN NOT {_GATEWAY_SETTLED} THEN 'unsettled' "
-    f"WHEN {_LIVE} THEN 'live' ELSE 'down' END AS state"
+    f"WHEN {LIVE_SQL} THEN 'live' ELSE 'down' END AS state"
 )
 
 # No computer that is not deleted names the tunnel ``t``, whoever owns it: a
@@ -172,7 +173,7 @@ def _tunnel_judged_sql(computer_id: str, tunnel_ok: str) -> str:
 # Not down: live, or superseded by a newer pairing of its machine, which is
 # not a machine that will answer later but one its owner must reconnect, so
 # a dial says that rather than work waiting for it.
-_NOT_DOWN = f"({_LIVE} OR {_PAIRED_ELSEWHERE})"
+_NOT_DOWN = f"({LIVE_SQL} OR {_PAIRED_ELSEWHERE})"
 
 
 def computer_tunnel_down_sql(computer_id: str) -> str:
@@ -191,7 +192,7 @@ def computer_tunnel_not_live_sql(computer_id: str) -> str:
     would only fail until the machine connects again, by itself or once its
     owner reconnects it. Judged only while the gateway is settled, as
     :func:`computer_tunnel_down_sql` is."""
-    return _tunnel_judged_sql(computer_id, _LIVE)
+    return _tunnel_judged_sql(computer_id, LIVE_SQL)
 
 
 # How long a tunnel may be down before its computer reads as stopped: a
@@ -204,7 +205,8 @@ def _said_on_this_connection(reasons) -> str:
     """The machine said one of *reasons* since its latest connect. A connect
     clears what was said before it (:func:`mark_connected`); the time is
     checked too, for a row an older gateway connected, which clears nothing.
-    One never said is NULL, no word."""
+    One never said is NULL, no word. ``tunnel_health.outdated`` asks the
+    same of a hello in Python: said at or after ``connected_at``."""
     listed = ", ".join(f"'{reason}'" for reason in sorted(reasons))
     return (
         f"COALESCE(health = ANY(ARRAY[{listed}]) AND health_since >= connected_at, FALSE)"
@@ -223,7 +225,7 @@ _WITHIN_GRACE = (
 # Live, or stopped being live within ``STATUS_GRACE``: dropped since, or its
 # beats lapsed since, with no word from the machine that it was going.
 _LIVE_LATELY = (
-    f"({_LIVE} OR (connected_at IS NOT NULL AND NOT {_SAID_GONE} AND ("
+    f"({LIVE_SQL} OR (connected_at IS NOT NULL AND NOT {_SAID_GONE} AND ("
     f"(disconnected_at >= connected_at AND disconnected_at > NOW() - {_WITHIN_GRACE})"
     " OR ((disconnected_at IS NULL OR connected_at > disconnected_at)"
     f" AND seen_at > NOW() - {_WITHIN_LIVE} - {_WITHIN_GRACE}))))"
@@ -246,7 +248,7 @@ def tunnel_starts(returns_with: Iterable[str]) -> sql.Composable:
     the next, or for work, rather than start on every pass. Any other
     failure holds it stopped until work starts it."""
     since = (
-        f"{_LIVE} AND (c.start_failure IS NULL OR ssh_tunnels.connected_at"
+        f"{LIVE_SQL} AND (c.start_failure IS NULL OR ssh_tunnels.connected_at"
         " > (c.start_failure->>'at')::timestamptz)"
     )
     tunnel_live = _tunneled_sql("c.computer_id::text", f"NOT ({_no_tunnel_row_sql(since)})")
@@ -556,7 +558,7 @@ async def claim_unused_tunnels(
                            OR t.swept_at < NOW() - %(retry_after)s)
                       AND {_UNNAMED}
                       AND (t.username = '' OR t.host_key = ''
-                           OR {_LIVE}
+                           OR {LIVE_SQL}
                            OR COALESCE(t.seen_at, t.paired_at)
                               < NOW() - %(give_up_after)s)
                     ORDER BY t.swept_at ASC NULLS FIRST, t.paired_at

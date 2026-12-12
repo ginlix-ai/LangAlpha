@@ -15,7 +15,7 @@ from psycopg.types.json import Json
 
 from src.server.contracts import tunnel_health
 from src.server.database.pool import get_db_connection, get_db_connection_string
-from src.server.database.ssh_tunnels import TUNNEL_LIVE
+from src.server.database.ssh_tunnels import LIVE_SQL
 
 # Where any worker asks the gateway to send a machine something: a NOTIFY on
 # this channel naming the tunnel and what to send (``KICKS``), which the
@@ -78,7 +78,7 @@ async def _rewrite_health(
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                f"SELECT {_HEALTH_COLUMNS}, {TUNNEL_LIVE} AS live, NOW() AS now "
+                f"SELECT {_HEALTH_COLUMNS}, {LIVE_SQL} AS live, NOW() AS now "
                 "FROM ssh_tunnels WHERE tunnel_id = %s::uuid FOR UPDATE",
                 (tunnel_id,),
             )
