@@ -90,7 +90,12 @@ RULES: dict[str, Rule] = {
                 "this account's policy cannot be read. Tell the user.",
             ),
         ),
-        Rule(ORG_LIBRARY_PUBLISH, "it", act="Publishing to the library", reported=False),
+        Rule(
+            ORG_LIBRARY_PUBLISH,
+            "it",
+            act="Publishing to the organization's knowledge base",
+            reported=False,
+        ),
         Rule(
             SHARED_WORKSPACES_CREATE, "it", act="Creating a shared workspace", reported=False
         ),

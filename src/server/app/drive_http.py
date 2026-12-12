@@ -1,17 +1,31 @@
-"""The Drive over HTTP, for both its surfaces (the REST API and the mount's
-actions): entity tags, byte ranges, and receiving a save's body."""
+"""The Drive over HTTP, for its surfaces (the REST API, the knowledge base's
+routes and the mount's actions): entity tags, byte ranges, receiving a save's
+body, a route's errors and who a change is recorded as made by."""
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 
+from src.server.database.pool import DATABASE_UNAVAILABLE
+from src.server.dependencies.principal import Principal, computer_call
 from src.server.services.drive import service as drive
-from src.server.services.drive.service import DriveError, Limits
+from src.server.services.drive.errors import http_status
+from src.server.services.drive.service import Actor, DriveError, Limits
+from src.server.utils.api import database_unavailable
 from src.server.utils.uploads import read_body
+
+logger = logging.getLogger(__name__)
+
+#: Names one stretch of work (``Actor.sitting``): a client's saves to one
+#: file under it are one version.
+SITTING_HEADER = "X-Drive-Sitting"
+_SITTING_MAX = 200
 
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 
@@ -59,3 +73,48 @@ async def receive(request: Request, bounds: Limits) -> AsyncIterator[bytes]:
         data = await read_body(request, cap)
         bounds.too_large(len(data), cap)
         yield data
+
+
+def http_error(e: DriveError, headers: dict[str, str] | None = None) -> HTTPException:
+    """``e`` as the API answers it."""
+    if e.code == "unavailable":
+        wait = e.retry_after or 2
+        headers = {"Retry-After": str(wait), **(headers or {})}
+    detail: dict[str, Any] = {"type": e.code, "message": e.message, **e.details}
+    return HTTPException(status_code=http_status(e.code), detail=detail, headers=headers)
+
+
+class Errors:
+    """Answers a route's Drive and database failures as the API's errors."""
+
+    def __init__(self, action: str) -> None:
+        self.action = action
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, kind: Any, error: BaseException | None, tb: Any) -> bool:
+        if isinstance(error, DriveError):
+            raise http_error(error) from None
+        if isinstance(error, DATABASE_UNAVAILABLE):
+            raise database_unavailable(self.action, logger, error) from None
+        return False
+
+
+def actor(principal: Principal, request: Request) -> Actor:
+    """Who a request's change is recorded as made by: a computer's token is
+    its agent, for the thread the call reports, anything else the person;
+    either under the sitting the request names."""
+    sitting = (request.headers.get(SITTING_HEADER) or "").strip()[:_SITTING_MAX] or None
+    if principal.computer_id is not None:
+        call = computer_call(request.scope)
+        return Actor(
+            kind="agent",
+            user_id=principal.user_id,
+            via="cli",
+            thread_id=call.thread_id if call is not None else None,
+            computer_id=principal.computer_id,
+            sitting=sitting,
+        )
+    via = {"session": "app", "service": "api"}.get(principal.auth, "cli")
+    return Actor(kind="person", user_id=principal.user_id, via=via, sitting=sitting)

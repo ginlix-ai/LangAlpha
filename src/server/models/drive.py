@@ -120,8 +120,19 @@ class UsageOut(_Read):
 class SpaceOut(_Read):
     id: str
     kind: Literal["personal", "team", "org"]
+    #: ``knowledge`` for an organization's or team's knowledge base, which
+    #: changes only by publishing (``/api/v1/knowledge``).
+    purpose: Literal["files", "knowledge"] = "files"
+    #: Every change here is refused ``read_only``: a knowledge base.
+    read_only: bool = False
+    #: Whether the caller may publish here (``/api/v1/knowledge/{space}/publish``):
+    #: a knowledge base of a team they are in, or the organization's where its
+    #: rules let them; false for a files space.
+    can_publish: bool = False
     #: The team's or organization's name; null for a personal space.
     name: str | None
+    #: The team of a team's space.
+    team_id: str | None = None
     #: The path segment the space appears as on a computer, and a name that
     #: opens it in place of ``id``: ``personal``, ``org`` or ``team-<slug>``.
     folder: str

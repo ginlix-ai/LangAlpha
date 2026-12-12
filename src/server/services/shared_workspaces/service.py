@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from typing import Any, Optional
 
 from fastapi import HTTPException
@@ -53,7 +54,8 @@ from src.server.services.shared_workspaces.feed import (
     publish_members_changed,
     publish_workspace_changed,
 )
-from src.server.database.shared_workspaces import is_holder, new_holder_id
+from src.server.database.shared_workspaces import SharedRow, is_holder, new_holder_id
+from src.server.services.drive.knowledge_takedown import take_down_workspace
 from src.server.services.shared_workspaces.turns import (
     end_access,
     end_access_of_unreached,
@@ -418,21 +420,38 @@ async def set_audience(
         )
     except LookupError:
         raise HTTPException(status_code=404, detail="Workspace not found") from None
-    if before == after:
-        return
-    detail: dict[str, Any] = {}
-    if before.everyone != after.everyone:
-        detail["everyone"] = after.everyone
-    if before.team_id != after.team_id:
-        detail |= {"team_id": after.team_id, "was_team_id": before.team_id}
-    activity.record(
-        shared.caller, Action.SHARED_WORKSPACE_ROLE_CHANGED,
-        resource=("workspace", workspace_id), workspace_id=workspace_id,
-        detail=detail,
+    if before != after:
+        detail: dict[str, Any] = {}
+        if before.everyone != after.everyone:
+            detail["everyone"] = after.everyone
+        if before.team_id != after.team_id:
+            detail |= {"team_id": after.team_id, "was_team_id": before.team_id}
+        activity.record(
+            shared.caller, Action.SHARED_WORKSPACE_ROLE_CHANGED,
+            resource=("workspace", workspace_id), workspace_id=workspace_id,
+            detail=detail,
+        )
+        await publish_members_changed(shared.org_id, workspace_id)
+        if not after.everyone and (before.everyone or before.team_id not in (None, after.team_id)):
+            await _end_unreached(workspace_id)
+    await _keep_in(
+        shared.caller,
+        replace(
+            shared.row, everyone=after.everyone, team_id=after.team_id, share_out=after.share_out
+        ),
     )
-    await publish_members_changed(shared.org_id, workspace_id)
-    if not after.everyone and (before.everyone or before.team_id not in (None, after.team_id)):
-        await _end_unreached(workspace_id)
+
+
+async def _keep_in(caller: str, row: Optional[SharedRow]) -> None:
+    """While the workspace's managers keep its work inside it (its rule in
+    force is "no one"), nothing of it stays published: each of its threads'
+    knowledge base entries is taken down, as a publish from it is refused
+    (``share_out.refuse_publish``). ``row`` is the workspace as the change
+    left it, on every change of the rule or the audience, not only the one
+    that flips it: a takedown that failed after its change committed is
+    finished by the next save. Called last, so its failure skips nothing."""
+    if share_out.in_force(row) == share_out.NONE:
+        await take_down_workspace(row.workspace_id, by=caller, reason="kept_in")
 
 
 async def _end_unreached(workspace_id: str) -> None:
@@ -467,14 +486,16 @@ async def update_settings(
         detail |= {"sharing": sharing, "was": before.share_out}
     if member_context is not None and member_context != before.member_context:
         detail |= {"member_context": member_context, "was_member_context": before.member_context}
-    if not detail:
-        return
-    activity.record(
-        shared.caller, Action.SHARED_WORKSPACE_SHARING_CHANGED,
-        resource=("workspace", workspace_id), workspace_id=workspace_id,
-        detail=detail,
-    )
-    await publish_workspace_changed(shared.org_id, workspace_id, "updated")
+    if detail:
+        activity.record(
+            shared.caller, Action.SHARED_WORKSPACE_SHARING_CHANGED,
+            resource=("workspace", workspace_id), workspace_id=workspace_id,
+            detail=detail,
+        )
+        await publish_workspace_changed(shared.org_id, workspace_id, "updated")
+    if sharing is not None:
+        # The row as the update left it: ``before`` was read under its lock.
+        await _keep_in(shared.caller, replace(before, share_out=sharing))
 
 
 async def delete(workspace_id: str, caller: str, *, from_console: bool = False) -> None:
@@ -507,6 +528,12 @@ async def delete(workspace_id: str, caller: str, *, from_console: bool = False) 
     )
     if shared is not None:
         await publish_workspace_changed(shared.org_id, workspace_id, "deleted")
+        # A deleted workspace leaves nothing of it published. Its delete
+        # stands whatever this answers, so a failure is logged, not raised.
+        try:
+            await take_down_workspace(workspace_id, by=caller, reason="workspace_deleted")
+        except Exception:
+            logger.exception("[shared] knowledge base takedown failed workspace=%s", workspace_id)
 
 
 async def _delete_refusal(workspace_id: str, removal: str) -> str:

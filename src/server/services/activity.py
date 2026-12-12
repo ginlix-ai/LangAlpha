@@ -67,6 +67,12 @@ class Action(StrEnum):
     LIBRARY_UPDATED = "library.item_updated"
     #: A library item was removed, by its publisher or from the console.
     LIBRARY_REMOVED = "library.item_removed"
+    #: A file, folder, memo or thread was published to a knowledge base as a new entry.
+    KNOWLEDGE_PUBLISHED = "knowledge.entry_published"
+    #: A knowledge base entry was published again from its source.
+    KNOWLEDGE_UPDATED = "knowledge.entry_updated"
+    #: A knowledge base entry was unpublished, by its publisher, a manager or from the console.
+    KNOWLEDGE_UNPUBLISHED = "knowledge.entry_unpublished"
 
     #: One of the member's own MCP servers was added.
     CONNECTOR_ADDED = "connector.added"

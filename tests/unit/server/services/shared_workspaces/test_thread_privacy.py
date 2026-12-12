@@ -36,6 +36,15 @@ async def test_the_rule_is_theirs_shared_or_started_by_them():
 # --- sharing and making private -------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def taken_down(monkeypatch):
+    """A flip to private takes the thread's knowledge base entries down,
+    answered here (the database's side is in the privacy integration test)."""
+    found = AsyncMock()
+    monkeypatch.setattr(thread_visibility, "take_down_threads", found)
+    return found
+
+
 def _access(shared: bool = True):
     return SimpleNamespace(
         is_shared=shared,
@@ -488,3 +497,32 @@ async def test_a_bound_thread_out_of_reach_is_left_out_of_the_artifact():
         # The record's owner reading their own: nothing asked.
         assert (await records._response(artifact, "alice", "alice")).bound_thread_id == T
         hidden.assert_not_called()
+
+
+@pytest.mark.parametrize(("outcome", "to", "takes_down"), [
+    ("done", False, True), ("unchanged", False, True), ("done", True, False),
+    ("unchanged", True, False), ("others_sent", False, False),
+])
+async def test_a_thread_left_private_takes_its_entries_down(outcome, to, takes_down, taken_down):
+    # Asked again of a thread already private: a takedown that failed after
+    # the flip committed is finished.
+    await _set(outcome, to=to)
+    if takes_down:
+        taken_down.assert_awaited_once_with([T], by=MAYA, reason="thread_private")
+    else:
+        taken_down.assert_not_awaited()
+
+
+async def test_a_failed_takedown_comes_after_the_link_off_record(taken_down):
+    taken_down.side_effect = RuntimeError("db down")
+    link_off = {"public": True, "org": False, "note": "x"}
+    with patch.object(thread_visibility, "thread_access", AsyncMock(return_value=_access())), \
+         patch.object(thread_reach, "set_shared", AsyncMock(return_value=("done", None, link_off))), \
+         patch.object(thread_visibility, "publish_user_event", AsyncMock()) as told, \
+         patch.object(thread_visibility.activity, "record") as record:
+        with pytest.raises(RuntimeError):
+            await thread_visibility.set_shared(T, MAYA, False)
+    told.assert_awaited_once()
+    record.assert_called_once()
+    assert record.call_args.kwargs["detail"] == {"public": True, "org": False}
+

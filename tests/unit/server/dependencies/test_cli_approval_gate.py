@@ -23,7 +23,7 @@ from fastapi import HTTPException
 from src.server.database.turn_targets import Place
 from src.server.database.workspace_names import WorkspaceNameTaken
 from src.server.dependencies import cli_approval
-from src.server.dependencies.cli_approval import core, irreversible, turns, vault
+from src.server.dependencies.cli_approval import core, irreversible, knowledge, turns, vault
 from src.server.dependencies.principal import (
     _CLI_CALL,
     SHARED_WORKSPACE_REFUSAL,
@@ -73,7 +73,7 @@ PAT = Principal(USER, "pat", scopes=("agent:run", "workspace:write"))
 
 
 #: The package's modules, each looking up the names it imports in itself.
-_MODULES = (core, irreversible, turns, vault)
+_MODULES = (core, irreversible, knowledge, turns, vault)
 
 
 def _patch(monkeypatch, name: str, value: Any) -> None:

@@ -16,7 +16,7 @@ organization itself, and its feature, are the caller's to check first.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections.abc import Awaitable, Callable, Collection
 from typing import Any, Literal, Optional
 
@@ -358,6 +358,9 @@ async def remove_member(
 class Audience:
     everyone: bool
     team_id: Optional[str]
+    #: Who may share its work out, as the change read it under the row's
+    #: lock (``set_audience``); not part of who it reaches.
+    share_out: Optional[ShareOut] = field(default=None, compare=False)
 
 
 #: Whether it is open to everyone once changed: as asked, else as it was.
@@ -398,14 +401,14 @@ async def set_audience(
                    team_id = {_TEAM}
               FROM old
              WHERE s.workspace_id = old.workspace_id
-            RETURNING old.everyone, old.team_id, s.everyone, s.team_id
+            RETURNING old.everyone, old.team_id, s.everyone, s.team_id, s.share_out
             """,
             {"ws": workspace_id, "everyone": everyone, "names": names_team, "team": team_id},
         )
         row = await cur.fetchone()
     if row is None:
         raise LookupError(workspace_id)
-    return Audience(bool(row[0]), row[1]), Audience(bool(row[2]), row[3])
+    return Audience(bool(row[0]), row[1], row[4]), Audience(bool(row[2]), row[3], row[4])
 
 
 async def count_naming_team(org_id: str, team_id: str) -> int:

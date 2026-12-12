@@ -158,6 +158,82 @@ async def test_a_change_is_recorded_and_told_to_the_workspace():
     told.assert_awaited_once_with("org-n", "ws-1", "updated")
 
 
+async def test_kept_in_takes_down_on_every_sharing_save_that_leaves_it_so():
+    # A takedown that failed after the change committed is finished by the
+    # next save of the rule, though nothing changes then.
+    from src.server.services.shared_workspaces import service
+
+    kept_in = _access("manager", "none").shared
+    stored = AsyncMock(return_value=kept_in.row)
+    down = AsyncMock()
+    with (
+        patch("src.server.database.shared_workspaces.update_settings", stored),
+        patch("src.server.services.activity.record") as record,
+        patch.object(service, "publish_workspace_changed", AsyncMock()),
+        patch.object(service, "take_down_workspace", down),
+    ):
+        await service.update_settings(kept_in, sharing="none")
+        await service.update_settings(kept_in, sharing="none")
+        await service.update_settings(kept_in, member_context=True)
+    record.assert_not_called()
+    assert down.await_count == 2
+    down.assert_awaited_with("ws-1", by="lee", reason="kept_in")
+
+
+@pytest.mark.parametrize(("everyone", "takes_down"), [(False, True), (True, False)])
+async def test_an_audience_save_takes_down_by_the_rule_it_leaves(everyone, takes_down):
+    from src.server.database.shared_workspaces import Audience
+    from src.server.services.shared_workspaces import service
+
+    shared = _access("manager", "none").shared
+    before = Audience(everyone=True, team_id=None, share_out="none")
+    after = Audience(everyone=everyone, team_id=None, share_out="none")
+    down = AsyncMock()
+    with (
+        patch(
+            "src.server.database.shared_workspaces.set_audience",
+            AsyncMock(return_value=(before, after)),
+        ),
+        patch(
+            "src.server.database.shared_workspaces.get_shared_workspace",
+            AsyncMock(return_value=shared.row),
+        ),
+        patch("src.server.services.activity.record"),
+        patch.object(service, "publish_members_changed", AsyncMock()),
+        patch.object(service, "end_access_of_unreached", AsyncMock()) as ended,
+        patch.object(service, "take_down_workspace", down),
+    ):
+        await service.set_audience(shared, everyone=everyone, team_id=None, names_team=False)
+    assert down.await_count == int(takes_down)
+    assert ended.await_count == int(not everyone)
+
+
+async def test_a_failed_takedown_skips_no_one_losing_access():
+    from src.server.database.shared_workspaces import Audience
+    from src.server.services.shared_workspaces import service
+
+    shared = _access("manager", "none").shared
+    before = Audience(everyone=True, team_id=None, share_out="none")
+    after = Audience(everyone=False, team_id=None, share_out="none")
+    with (
+        patch(
+            "src.server.database.shared_workspaces.set_audience",
+            AsyncMock(return_value=(before, after)),
+        ),
+        patch(
+            "src.server.database.shared_workspaces.get_shared_workspace",
+            AsyncMock(return_value=shared.row),
+        ),
+        patch("src.server.services.activity.record"),
+        patch.object(service, "publish_members_changed", AsyncMock()),
+        patch.object(service, "end_access_of_unreached", AsyncMock()) as ended,
+        patch.object(service, "take_down_workspace", AsyncMock(side_effect=RuntimeError("db down"))),
+        pytest.raises(RuntimeError),
+    ):
+        await service.set_audience(shared, everyone=False, team_id=None, names_team=False)
+    ended.assert_awaited_once()
+
+
 @pytest.mark.parametrize(
     ("role", "active", "manages"),
     [("member", True, False), ("member", False, True), ("manager", True, True)],

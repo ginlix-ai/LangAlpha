@@ -602,7 +602,7 @@
  "library_publish|both": [
   403,
   {
-   "message": "Publishing to the library is not allowed: your organization does not allow it.",
+   "message": "Publishing to the organization's knowledge base is not allowed: your organization does not allow it.",
    "rule": "org_library.publish",
    "set_by": "organization",
    "type": "policy_denied"
@@ -612,7 +612,7 @@
  "library_publish|deployment": [
   403,
   {
-   "message": "Publishing to the library is not allowed: this deployment does not allow it.",
+   "message": "Publishing to the organization's knowledge base is not allowed: this deployment does not allow it.",
    "rule": "org_library.publish",
    "set_by": "deployment",
    "type": "policy_denied"
@@ -622,7 +622,7 @@
  "library_publish|organization": [
   403,
   {
-   "message": "Publishing to the library is not allowed: your organization does not allow it.",
+   "message": "Publishing to the organization's knowledge base is not allowed: your organization does not allow it.",
    "rule": "org_library.publish",
    "set_by": "organization",
    "type": "policy_denied"
