@@ -17,6 +17,7 @@ import pytest
 
 from harness.config import plugins
 from harness.config.plugins import SkillNeeds
+from src.config.features import KB_FEATURES
 from src.server.database.shared_workspaces import SharedRow
 from src.server.services import features
 from src.server.services.account_contract import Account, Org
@@ -373,3 +374,22 @@ async def test_the_skills_page_lists_what_the_computer_is_given(needs):
     with _flags(BOTH):
         assert "pdf" in {s["name"] for s in await skills._offered_platform_skills(USER)}
     assert "pdf" not in {s["name"] for s in await skills._offered_platform_skills(None)}
+
+
+def test_the_shipped_declarations_name_features_the_catalog_has():
+    from src.config.features import feature_catalog
+
+    declared = plugins.skill_needs()
+    # What ``knows_kb`` checks: the knowledge base's flag and the Drive.
+    assert declared["knowledge-base"] == SkillNeeds(features=frozenset(KB_FEATURES))
+    for name, needs in declared.items():
+        assert needs.readable and needs.features <= set(feature_catalog()), name
+
+
+@pytest.mark.asyncio
+async def test_with_the_teams_door_shut_the_knowledge_base_skill_is_withheld(monkeypatch):
+    """The shipped declaration and the real resolver, as an open-source
+    deployment runs them."""
+    _door_shut(monkeypatch)
+    assert "knowledge-base" in await _withheld(USER)
+    assert "knowledge-base" in await _withheld(HOLDER)

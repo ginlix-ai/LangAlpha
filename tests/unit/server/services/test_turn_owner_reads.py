@@ -59,14 +59,19 @@ async def test_the_skills_are_the_owners_and_the_flags_the_senders():
     )
     flags = AsyncMock(return_value={})
     skills = AsyncMock(return_value=bundle)
+    owner_flags = AsyncMock(return_value={})
     with (
         patch("src.server.services.llm.config.effective_flags_for_user", flags),
         patch("src.server.services.user_skills.load_user_skill_bundle", skills),
+        patch("src.server.services.user_skills.audience.owner_flags", owner_flags),
     ):
         await load_user_context(config, SENDER, "ws-1", {}, owner_id=OWNER)
         await load_user_context(config, SENDER, None, {})
 
     assert [c.args[0] for c in flags.await_args_list] == [SENDER, SENDER]
+    # The skills a feature gates are the owner's computer's, so the owner's
+    # features are read; the sender's own computer takes the sender's.
+    assert [c.args[0] for c in owner_flags.await_args_list] == [OWNER]
     # With no workspace named there is no owner but the sender.
     assert [c.args for c in skills.await_args_list] == [(OWNER, "ws-1"), (SENDER, None)]
 

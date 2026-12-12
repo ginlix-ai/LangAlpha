@@ -143,6 +143,19 @@ _OWN_SKILLS: dict[str, SkillDefinition] = {
         # user has no reason to invoke it.
         skill_md_path="skills/langalpha-doc/SKILL.md",
     ),
+    "knowledge-base": SkillDefinition(
+        name="knowledge-base",
+        # Keep in sync with the `description:` in
+        # plugins/langalpha_service/skills/knowledge-base/SKILL.md
+        # frontmatter (locked by a unit test). Its bundle's plugin.json
+        # withholds it from an account without the knowledge base.
+        description=(
+            "Knowledge bases: listing and reading their entries, and "
+            "publishing, updating or unpublishing one with `la knowledge`. "
+            "Read it before you list a knowledge base or change an entry."
+        ),
+        skill_md_path="skills/knowledge-base/SKILL.md",
+    ),
     "pdf": SkillDefinition(
         name="pdf",
         description="Read, fill and build PDFs: inspect structure and fonts, extract text and tables with pdfplumber and poppler, fill and flatten AcroForms with pypdf, create with reportlab, merge, split and encrypt with qpdf, and verify by rendering the page and looking at it",
