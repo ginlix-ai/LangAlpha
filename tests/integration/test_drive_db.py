@@ -913,3 +913,51 @@ async def test_a_sweep_that_does_not_know_the_drive_cannot_take_its_bytes(space,
             (space.user_id,),
         )
         assert [(r["sha256"], r["condemned_at"]) for r in await cur.fetchall()] == [(drive_sha, None)]
+
+
+@pytest.mark.parametrize("folder", [False, True])
+async def test_create_requires_the_same_parent_even_after_path_reuse(space, folder):
+    from src.server.services.drive import service as drive
+
+    original = await drive.mkdir(space, "team")
+
+    async def create():
+        if folder:
+            return await drive.mkdir(space, "team/new", expected_parent_id=original.entry_id)
+        return await drive.write(
+            space, "team/new", b"text", actor=person_of(space),
+            expected_parent_id=original.entry_id, if_none_match=True, bounds=LIMITS,
+        )
+
+    await drive.move(space, "team", "archive")
+    with pytest.raises(DriveError, match="folder you opened"):
+        await create()
+    assert [row.path for row in await drive.list_dir(space)] == ["archive"]
+    await drive.mkdir(space, "team")
+    with pytest.raises(DriveError, match="folder you opened"):
+        await create()
+    assert await drive.list_dir(space, "team") == []
+    await drive.move(space, "team", "replacement")
+    await drive.move(space, "archive", "team")
+    assert (await create()).path == "team/new"
+
+
+async def test_listing_uses_one_snapshot_for_parent_identity_and_children(space, monkeypatch):
+    from src.server.services.drive import service as drive
+
+    parent = await drive.mkdir(space, "team")
+    await save_text(space, "team/original", "original")
+    children = reads.children
+
+    async def replace_before_read(*args, **kwargs):
+        await drive.move(space, "team", "archive")
+        await save_text(space, "team/replacement", "replacement")
+        return await children(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reads, "children", replace_before_read)
+        rows = await drive.list_dir(space, "team", expected_parent_id=parent.entry_id)
+        assert [row.name for row in rows] == ["original"]
+    with pytest.raises(DriveError, match="folder you opened"):
+        await drive.list_dir(space, "team", expected_parent_id=parent.entry_id)
+    assert [row.name for row in await drive.list_dir(space, "team")] == ["replacement"]

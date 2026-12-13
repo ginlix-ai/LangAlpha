@@ -41,7 +41,7 @@ MESSAGE = (
 
 
 def _gated() -> set:
-    from src.server.app import drive_mount, livefs
+    from src.server.app import drive_mount, finder, livefs
 
     return {
         api.get_current_user_id,
@@ -51,6 +51,7 @@ def _gated() -> set:
         api.get_stamp_auth,
         get_principal,
         livefs._caller,
+        finder.caller,
         drive_mount._caller,
     }
 
@@ -388,19 +389,20 @@ async def test_with_the_flag_off_the_gate_reads_nothing():
 
 
 @pytest.mark.asyncio
-async def test_the_file_mount_closes_with_the_account():
-    from src.server.app import livefs
+@pytest.mark.parametrize("mac", [False, True])
+async def test_the_file_mount_closes_with_the_account(mac):
+    from src.server.app import finder, livefs
     from src.server.services.livefs.tokens import LivefsIdentity
 
     app = FastAPI()
 
     @app.get("/mount")
-    async def mount(identity=Depends(livefs._caller)):
+    async def mount(identity=Depends(finder.caller if mac else livefs._caller)):
         return {"user": identity.user_id}
 
     stack, _ = _deployment(SUSPENDED)
     with stack, patch(
-        "src.server.services.livefs.tokens.authenticate",
+        "src.server.services.finder.leases.authenticate" if mac else "src.server.services.livefs.tokens.authenticate",
         AsyncMock(return_value=LivefsIdentity("c-1", "u", "/root")),
     ):
         transport = httpx.ASGITransport(app=app)

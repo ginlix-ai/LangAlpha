@@ -245,3 +245,113 @@ async def test_the_request_past_the_burst_is_throttled(
         await authenticate(_bearer(minted.token))
     assert throttled.value.identity == computer
     assert throttled.value.retry_after >= 1
+
+
+async def test_finder_failed_revoke_stays_revoked_after_restart(
+    computer, redis, monkeypatch
+):
+    from src.server.database.computer import update_computer_status
+    from src.server.services.finder import leases
+
+    cid = computer.computer_id
+
+    async def failed_delete(_):
+        raise OSError("unavailable")
+
+    old = await leases.mint(cid, computer.user_id)
+    assert await leases.authenticate(_bearer(old.token)) == computer
+    await update_computer_status(cid, "stopping")
+    monkeypatch.setattr(leases.db, "delete", failed_delete)
+    await leases.retire(cid)
+    await update_computer_status(cid, "stopped")
+    await update_computer_status(cid, "running")
+
+    assert await leases.db.load(cid) is None
+    with pytest.raises(core.Refused):
+        await leases.authenticate(_bearer(old.token))
+    fresh = await leases.mint(cid, computer.user_id)
+    assert await leases.authenticate(_bearer(fresh.token)) == computer
+    with pytest.raises(core.Refused):
+        await leases.authenticate(_bearer(old.token))
+    await redis.delete(*leases.KIND.keys(cid))
+
+
+@pytest.mark.parametrize("finder", [False, True])
+async def test_revoke_reports_a_live_mirror_until_retry_succeeds(
+    computer, redis, monkeypatch, finder
+):
+    from src.server.services.finder import leases
+
+    service = leases if finder else tokens
+    mint = leases.mint if finder else mint_token
+    cid = computer.computer_id
+    minted = await mint(cid, computer.user_id)
+    bearer = _bearer(minted.token)
+    assert await service.authenticate(bearer) == computer
+
+    # Only the revoking worker loses Redis access. Other workers can
+    # continue reading the mirror until the background retry succeeds.
+    recover = asyncio.Event()
+    drop = core.drop_mirror
+
+    async def partitioned(kind, computer_id):
+        if asyncio.current_task() in core._dropping:
+            await recover.wait()
+            return await drop(kind, computer_id)
+        return False
+
+    monkeypatch.setattr(core, "drop_mirror", partitioned)
+    monkeypatch.setattr(core, "_REVOKE_ATTEMPTS", 1)
+    monkeypatch.setattr(core, "_DROP_RETRY_S", 0)
+    try:
+        with pytest.raises(core.RevocationPending):
+            await service.revoke(cid)
+        assert await service.authenticate(bearer) == computer
+    finally:
+        recover.set()
+        await asyncio.gather(*core._dropping)
+    assert not await redis.exists(service.KIND.keys(cid)[0])
+    with pytest.raises(core.Refused if finder else LivefsAuthError):
+        await service.authenticate(bearer)
+
+
+@pytest.mark.parametrize("finder", [False, True])
+async def test_startup_ping_failure_does_not_discard_shared_invalidation(
+    computer, redis, monkeypatch, finder
+):
+    from unittest.mock import AsyncMock
+
+    from src.server.services.finder import leases
+    from src.utils.cache.redis_cache import RedisCacheClient
+
+    service = leases if finder else tokens
+    mint = leases.mint if finder else mint_token
+    cid = computer.computer_id
+    bearer = _bearer((await mint(cid, computer.user_id)).token)
+    assert await service.authenticate(bearer) == computer
+    key = service.KIND.keys(cid)[0]
+    assert await redis.exists(key)
+
+    # The other worker disabled cached reads after its startup ping failed.
+    worker = RedisCacheClient(url=livefs_cache.get_cache_client().url)
+    with monkeypatch.context() as patch:
+        patch.setattr(type(redis), "ping", AsyncMock(side_effect=ConnectionError()))
+        with pytest.raises(ConnectionError):
+            await worker.connect()
+    assert worker.configured and not worker.enabled
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(livefs_cache, "get_cache_client", lambda: worker)
+            patch.setattr(core, "_REVOKE_ATTEMPTS", 1)
+            patch.setattr(core, "_DROP_RETRY_S", 0)
+            with patch.context() as unavailable:
+                unavailable.setattr(worker.client, "eval", AsyncMock(side_effect=ConnectionError()))
+                with pytest.raises(core.RevocationPending):
+                    await service.revoke(cid)
+                assert await redis.exists(key)
+            await asyncio.wait_for(asyncio.gather(*core._dropping), timeout=5)
+    finally:
+        await worker.disconnect()
+    assert not await redis.exists(key)
+    with pytest.raises(core.Refused if finder else LivefsAuthError):
+        await service.authenticate(bearer)

@@ -673,7 +673,9 @@ async def test_a_mirror_the_revoke_could_not_drop_is_dropped_once_redis_answers(
     monkeypatch.setattr(core, "_DROP_RETRY_S", 0)
     monkeypatch.setattr(core, "_REVOKE_ATTEMPTS", 3)
 
-    await core.revoke(KIND, COMPUTER, delete)
+    with pytest.raises(core.RevocationPending) as pending_error:
+        await core.revoke(KIND, COMPUTER, delete)
+    assert pending_error.value.args == (COMPUTER,)
     (pending,) = core._dropping
     await asyncio.wait_for(pending, timeout=5)
 

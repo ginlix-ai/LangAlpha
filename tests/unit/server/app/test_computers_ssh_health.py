@@ -56,7 +56,9 @@ async def client():
     from src.server.app.computers import router as computers_router
     from src.server.app.computers_ssh_health import router
 
-    app = create_test_app(router, computers_router)
+    from src.server.app.finder import router as finder_router
+
+    app = create_test_app(router, computers_router, finder_router)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
 
@@ -420,3 +422,52 @@ class TestKeepAwake:
         resp = await client.patch(f"/api/v1/computers/{COMPUTER_ID}", json={"keep_awake": True})
 
         assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_finder_requires_the_owners_paired_mac(client, owned, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.server.auth import computer_token_core as core
+    from src.server.services.finder import leases
+    from src.server.services.ssh_computer_info import host_key_fingerprint
+
+    key = _public_line(TUNNEL_KEY)
+    params = {"fingerprint": host_key_fingerprint(key)}
+    url = f"/api/v1/computers/{COMPUTER_ID}/ssh/finder"
+    info = owned["provider_config"]
+    info.update(os="Darwin", host_key=key)
+    mint = AsyncMock(return_value=SimpleNamespace(token="test", expires_at=datetime.now(timezone.utc)))
+    revoke = AsyncMock()
+    monkeypatch.setattr(leases, "mint", mint)
+    monkeypatch.setattr(leases, "revoke", revoke)
+
+    assert (await client.post(url, params=params)).status_code == 409
+    info.update(helper=True, os="Linux")
+    assert (await client.post(url, params=params)).status_code == 409
+    info.update(os="Darwin")
+    assert (await client.post(url, params={"fingerprint": "old"})).status_code == 409
+    owned["user_id"] = "another"
+    assert (await client.post(url, params=params)).status_code == 403
+    assert (await client.delete(url, params=params)).status_code == 403
+    mint.assert_not_awaited()
+    revoke.assert_not_awaited()
+    owned["user_id"] = USER
+    response = await client.post(url, params=params)
+    assert response.status_code == 200
+    assert response.json()["token"] == "test"
+    assert response.headers["Cache-Control"] == "no-store"
+    monkeypatch.setattr(
+        "src.server.services.account.account_for",
+        AsyncMock(return_value=SimpleNamespace(features={"finder_sync": False})),
+    )
+    assert (await client.post(url, params=params)).status_code == 403
+    mint.assert_awaited_once_with(COMPUTER_ID, USER)
+    monkeypatch.setattr(leases, "allowed", AsyncMock(return_value=True))
+    mint.return_value = None
+    assert (await client.post(url, params=params)).status_code == 503
+    info.clear()
+    assert (await client.delete(url, params=params)).status_code == 200
+    revoke.assert_awaited_once_with(COMPUTER_ID)
+    revoke.side_effect = core.RevocationPending(COMPUTER_ID)
+    assert (await client.delete(url, params=params)).status_code == 503
