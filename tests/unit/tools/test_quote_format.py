@@ -517,6 +517,21 @@ class TestTheOvernightSession:
         rolled = self._row(evening, market_status="early_trading", **self._ROLLED)
         assert "+0.22% today" in format_quote_line(rolled, at=at)
 
+    def test_a_pre_market_trade_carries_its_own_move_beside_the_price(self):
+        at = self._at(2026, 12, 11, 7, 46)
+        row = self._row(
+            at, market_status="early_trading", price=125.57, last_trade_price=125.71,
+            regular_close=125.57, regular_trading_change=-7.25, change_percent=-5.46,
+            early_trading_change_percent=0.11149,
+        )
+        assert "$125.71  +0.11% today" in format_quote_line(row, at=at)
+        assert "$125.71 (+0.11%)" in build_live_stamp([row], at=at)
+        # A row read from cache just after the bell still describes the same print.
+        assert "$125.71  +0.11% today" in format_quote_line(row, at=self._at(2026, 12, 11, 9, 30))
+        # The status can change before the first pre-market trade.
+        row["last_trade_at"] = int(self._at(2026, 12, 10, 16, 0).timestamp() * 1000)
+        assert "-5.46% on 2026-12-10" in format_quote_line(row, at=at)
+
     @pytest.mark.parametrize("at", [(2026, 12, 7, 22, 30), (2026, 12, 8, 5, 0)], ids=["22:30", "05:00"])
     def test_the_roll_is_read_from_the_days_change_not_the_close_field(self, at):
         at = self._at(*at)

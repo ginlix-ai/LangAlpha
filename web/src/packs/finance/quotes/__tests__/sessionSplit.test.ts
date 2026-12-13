@@ -135,6 +135,21 @@ describe('splitSession pre-market', () => {
     expect(ext!.change).toBeCloseTo(1.05, 6);
   });
 
+  it('keeps a known regular close when the prior day is missing', () => {
+    const { headline, ext } = pre({
+      source: 'yfinance', regular_close: 125.57, previous_close: null, early_trading_change: 0.14, early_trading_change_percent: 0.11149,
+    }, { dayChange: { change: 0.14, pct: 0.11149 } });
+    expect(headline).toEqual({ price: 125.57, change: null, pct: null });
+    expect(ext?.price).toBeCloseTo(125.71);
+  });
+
+  it('does not use a rolled trade as its own close when the provider omits the previous close', () => {
+    const { headline } = pre({
+      source: 'langalpha-data', regular_close: 125.71, previous_close: null, early_trading_change_percent: 0.11149,
+    });
+    expect(headline).toBeNull();
+  });
+
   it('makes no move of a live tick alone: at 04:00 it is the night\'s last print', () => {
     expect(pre({ previous_close: 105 }, { livePrice: 106 }).ext).toBeNull();
     expect(pre({ previous_close: 100, regular_close: 105, regular_trading_change: 5 }, { livePrice: 106 }).ext).toBeNull();

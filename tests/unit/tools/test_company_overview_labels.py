@@ -322,6 +322,41 @@ def test_a_pre_market_snapshot_shows_its_trade_not_the_prior_session(monkeypatch
     assert "**Price:**" not in text and "325.58" not in text and "338.32" not in text
 
 
+@pytest.mark.parametrize("label", ["delayed", "live"])
+def test_pre_market_and_summary_use_the_same_last_close(monkeypatch, label):
+    from unittest.mock import patch
+
+    from src.tools.market_data.quote_format import format_quote_line
+
+    at = datetime(2026, 12, 11, 8, 1, tzinfo=_ET)
+    monkeypatch.setattr(company_quote, "venue_phase", lambda ref: MarketPhase.PRE)
+    monkeypatch.setattr(company_quote, "get_market_session", lambda: ("PRE_MARKET", at))
+    monkeypatch.setattr(company_quote, "stamp_quote", lambda snap, ref=None: {
+        "freshness": {"label": label, "measured": True, "closed": False}})
+    snapshot = {
+        "symbol": "NVDA", "market_status": "early_trading", "tier": "delayed_15m",
+        "last_trade_price": 125.71, "last_trade_at": _ms(at) - 900_000,
+        "regular_close": 125.57, "previous_close": 132.82, "regular_trading_change": -7.25,
+        "regular_trading_change_percent": -5.4585, "open": 130.74,
+        "price": 125.57, "change": -7.25, "change_percent": -5.46,
+    }
+    text = _quote_text("NVDA", snapshot=snapshot)
+    assert "**Pre-Market Price:** $125.71" in text
+    assert "+0.14 / +0.111%" in text
+    assert "**Last regular session**" in text
+    assert "**Regular Close:** $125.57 (-7.25 / -5.458%)" in text
+    assert "| Open | $130.74 |" in text
+    assert "| Previous Close | $125.57 |" in text
+    assert "$125.71  +0.11% today" in format_quote_line(snapshot, at=at)
+    with patch.object(company, "datetime") as clock:
+        clock.now.return_value = at
+        quote = company._artifact_quote(_inputs("NVDA", snapshot=snapshot))
+    assert quote["price"] == 125.71
+    assert quote["change"] == pytest.approx(0.14)
+    assert quote["changePct"] == pytest.approx(0.14 / 125.57 * 100)
+    assert (quote["regularClose"], quote["regularChange"]) == (125.57, -7.25)
+
+
 def test_a_pre_market_status_with_no_pre_market_trade_yet_is_no_pre_market_price(monkeypatch):
     # Right after the pre-market opens, the last trade can still be the day before's.
     monkeypatch.setattr(company_quote, "venue_phase", lambda ref: MarketPhase.PRE)
