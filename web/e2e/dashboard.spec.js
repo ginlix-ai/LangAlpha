@@ -144,6 +144,31 @@ test.beforeEach(async ({ page }) => {
   await suppressOnboarding(page);
 });
 
+for (const width of [390, 1280]) {
+  test(`navigation removes dashboard actions while the next section loads at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mockAPI(page, dashboardOverrides());
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    // Hold the lazy page module on the dev server or its production chunk.
+    await page.route(/\/MarketView\/MarketView\.tsx(\?|$)|\/assets\/MarketView-[\w-]+\.js$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    try {
+      await page.goto('/dashboard');
+      const add = page.getByRole('button', { name: 'Add Symbol', exact: true });
+      await expect(add).toBeVisible({ timeout: 15000 });
+      await page.getByRole('button', { name: 'Market View', exact: true }).click();
+      await expect(page.locator('.page-loading--pane')).toBeVisible();
+      await expect(add).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(page.locator('.page-loading--pane')).toHaveCount(0);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Market Indices & News
 // ---------------------------------------------------------------------------

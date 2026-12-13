@@ -886,12 +886,6 @@ describe('StaleBuildBoundary', () => {
   });
 
   it('catches a rejected React.lazy from inside the Suspense it sits in', async () => {
-    // Main.tsx puts this boundary INSIDE <Suspense> rather than around it. The
-    // placement is not cosmetic: the boundary is keyed by route so navigating
-    // away from a dead chunk clears the error, and a key on the outside remounts
-    // the Suspense boundary too, which then has to show its fallback and flashes
-    // the pane spinner on every first navigation. This pins the property that
-    // made the move safe — a rejected lazy still reaches it from in there.
     const Lazy = React.lazy(() =>
       Promise.reject(new Error(`${CHUNK_MSG}${window.location.origin}/assets/route-9f8e7d6c.js`)),
     );
