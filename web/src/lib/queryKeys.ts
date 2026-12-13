@@ -225,6 +225,7 @@ export const queryKeys = {
   // says, so it is not under `computers`, whose refreshes go to the server.
   desktop: {
     all:           ['desktop'],
+    finder: (account: string | null) => [...queryKeys.desktop.all, 'finder', account],
     remoteControl: () => [...queryKeys.desktop.all, 'remote-control'],
   },
   threads: {

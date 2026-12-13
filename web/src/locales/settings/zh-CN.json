@@ -530,6 +530,16 @@
     "unavailable": "桌面应用没有响应，请重启后再试。"
   },
   "computers": {
+    "finder": "在访达中显示 {{brand}} 文件",
+    "finderDescription": "浏览个人云盘、共享空间和你有权查看的对话。请保持桌面应用运行以同步更改。断开连接后，macOS 仍可能保留已下载的副本。",
+    "finderApproval": "请在系统设置的文件提供程序中允许 {{brand}} Files，然后返回此处。",
+    "finderEnable": "开启",
+    "finderDisable": "关闭",
+    "finderOpen": "打开访达",
+    "finderSettings": "打开系统设置",
+    "finderUnsynced": "部分更改未同步。请先将副本保存到 {{brand}} 文件夹之外，再重新连接。",
+    "finderRevokePending": "已在这台 Mac 上关闭访达同步。服务器暂时无法确认访问权限已撤销。",
+    "finderError": "访达同步失败，请检查网络连接后重试。",
     "list": "你的计算机",
     "loadFailed": "无法加载你的计算机。"
   },

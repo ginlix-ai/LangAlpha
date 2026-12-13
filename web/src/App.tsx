@@ -29,6 +29,7 @@ import { useLocale } from './hooks/useLocale';
 import { useShellOnboardingRoute } from './hooks/useOnboardingRoute';
 import { setupSkipped } from './hooks/useSetupGate';
 import { shellTarget } from './pages/Setup/answers/gate';
+import { useFinderSync } from './lib/finder';
 import { canAddThisMac, isDesktopShell } from './lib/desktop';
 import { ExternalRedirect } from './components/ExternalRedirect';
 import { isPlatformMode, APP_ENTRY_PATH } from './config/hostMode';
@@ -510,6 +511,7 @@ function AppearanceSync() {
 
 function App() {
   const { isLoggedIn, isInitialized, userId } = useAuth();
+  useFinderSync(isInitialized, isLoggedIn ? userId : null);
   const packPublicRoutes = usePackPublicRoutes();
 
   useEffect(() => setSentryUser(isLoggedIn ? userId : null), [isLoggedIn, userId]);

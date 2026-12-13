@@ -16,6 +16,7 @@ import { prefetchTierQuota } from '@/pages/ChatAgent/hooks/useTierQuota';
 import { liveComputers } from '@/pages/ChatAgent/utils/computerStatus';
 import { SettingsGroup } from '../components/SettingsLayout';
 import { useSettingCopy } from '../components/useSettingCopy';
+import { FinderRow } from './FinderRow';
 import { SETTINGS } from '../sections';
 
 /**
@@ -61,6 +62,9 @@ export function ComputersPanel() {
             isThisMac={thisMac.of(computer) !== null}
           />
         ))
+      )}
+      {thisMac.status?.supported && thisMac.status.service === 'on' && (
+        <FinderRow computer={computers.find((computer) => thisMac.of(computer))} />
       )}
       <button
         type="button"
