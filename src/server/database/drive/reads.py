@@ -65,6 +65,15 @@ async def live_entry(
     return entry_from_row(found[0]) if found else None
 
 
+async def live_paths(space_id: str, entry_ids: list[str]) -> dict[str, str]:
+    rows = await fetch(
+        "SELECT entry_id, path FROM drive_entries WHERE space_id = %(space)s"
+        " AND deleted_at IS NULL AND entry_id = ANY(%(ids)s::uuid[])",
+        {"space": space_id, "ids": entry_ids},
+    )
+    return {str(row["entry_id"]): row["path"] for row in rows}
+
+
 async def entry_by_id(space_id: str, entry_id: str, conn=None) -> Entry | None:
     """The entry ``entry_id`` names, live or deleted (``deleted_at``): in the
     trash (``trash_id``) or a tombstone."""
@@ -85,12 +94,13 @@ async def live_file(space_id: str, entry_id: str, conn=None) -> Entry:
     return a_file(found)
 
 
-async def children(space_id: str, parent: str) -> list[Entry]:
+async def children(space_id: str, parent: str, *, conn=None) -> list[Entry]:
     rows = await fetch(
         f"SELECT {ENTRY_COLUMNS} FROM {ENTRY_FROM}"
         " WHERE e.space_id = %(space)s AND e.deleted_at IS NULL AND e.parent = %(parent)s"
         " ORDER BY e.kind DESC, lower(e.name)",
         {"space": space_id, "parent": parent},
+        conn,
     )
     return [entry_from_row(r) for r in rows]
 

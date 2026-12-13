@@ -123,7 +123,7 @@ _MAX_PATH_BYTES = 4096
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
-def _mounted(path: str) -> str:
+def mounted_path(path: str) -> str:
     """The sandbox path of a mount path nothing links in: through the mount."""
     relative = path.strip("/")
     return f"{MOUNT}/{relative}" if relative else MOUNT
@@ -132,13 +132,13 @@ def _mounted(path: str) -> str:
 def _segments(path: str) -> tuple[str, ...]:
     if len(path.encode()) > _MAX_PATH_BYTES:
         # Named by its start: the refusal reaches the tool result.
-        shown = _mounted(_CONTROL.sub("?", path[:64])) + "..."
+        shown = mounted_path(_CONTROL.sub("?", path[:64])) + "..."
         raise LivefsError(
             Refusal.INVALID, f"Path longer than {_MAX_PATH_BYTES} bytes: {shown}", shown
         )
     parts = tuple(p for p in path.strip("/").split("/") if p)
     if any(p in (".", "..") for p in parts) or _CONTROL.search(path):
-        shown = _mounted(_CONTROL.sub("?", path))
+        shown = mounted_path(_CONTROL.sub("?", path))
         raise LivefsError(Refusal.INVALID, f"Invalid path: {shown}", shown)
     return parts
 
@@ -189,7 +189,7 @@ class _PathOnlySandbox:
 
 
 @dataclass(frozen=True)
-class _Dir:
+class Directory:
     """A directory the mount makes up from the table or the database."""
 
     path: str
@@ -197,7 +197,7 @@ class _Dir:
 
 
 @dataclass(frozen=True)
-class _Routed:
+class Routed:
     """A path a route answers for."""
 
     route: MountRoute
@@ -246,6 +246,9 @@ def _link(mount_path: str, point: MountPoint, layout: WorkspaceLayout) -> tuple[
 class LivefsTree:
     """One request's view of a computer's mount. Holds no state past it."""
 
+    inline_trees = True
+    listing_entries = staticmethod(_carried)
+
     def __init__(
         self, identity: LivefsIdentity, store: Any, context: CallContext | None = None
     ) -> None:
@@ -289,13 +292,7 @@ class LivefsTree:
         # The call's workspace is where a new automation runs by default.
         return _Scope(self._context.workspace_id, self._layout.for_workspace(None))
 
-    async def _workspace(self, workspace_id: str, path: str) -> _Scope:
-        """A workspace of the user's on this computer, at its folder here.
-
-        A workspace on another computer has no folder here to link or name,
-        and separate computers are the isolation boundary, so it is not found.
-        """
-        workspace = await workspace_db.get_workspace_placement(workspace_id)
+    def _local_scope(self, workspace: dict[str, Any] | None, path: str) -> _Scope:
         if (
             workspace is None
             or workspace.get("user_id") != self._identity.user_id
@@ -314,7 +311,7 @@ class LivefsTree:
             for path in (target, *(f"{target}/{tier}" for tier in point.tiers))
         )
 
-    def _at(self, point: MountPoint, scope: _Scope, rest: tuple[str, ...]) -> _Dir | _Routed:
+    def _at(self, point: MountPoint, scope: _Scope, rest: tuple[str, ...]) -> Directory | Routed:
         path = scope.layout.join(point.target, *rest)
         if point.history is not None:
             route = point.history(
@@ -322,23 +319,23 @@ class LivefsTree:
                 acting_for(self._identity.user_id, scope.workspace_id),
                 scope.layout,
             )
-            return _Routed(route, path)
+            return Routed(route, path)
         if point.tiers and not rest:
             tiers = tuple(
                 t for t in point.tiers if self._route_for(scope, f"{path}/{t}") is not None
             )
-            return _Dir(path, tiers)
+            return Directory(path, tiers)
         found = self._route_for(scope, path)
         if found is None:
             raise not_found(path)
-        return _Routed(adapt(found), path)
+        return Routed(adapt(found), path)
 
-    async def _resolve(self, parts: tuple[str, ...]) -> _Dir | _Routed:
-        mounted = _mounted("/".join(parts))
+    async def _resolve(self, parts: tuple[str, ...]) -> Directory | Routed:
+        mounted = mounted_path("/".join(parts))
         if not parts:
             computer = self._computer()
             names = [p.name for p in _COMPUTER_POINTS.values() if self._present(p, computer)]
-            return _Dir(mounted, (*names, _WORKSPACES))
+            return Directory(mounted, (*names, _WORKSPACES))
         head, rest = parts[0], parts[1:]
         if head != _WORKSPACES:
             if head not in _COMPUTER_POINTS:
@@ -348,26 +345,32 @@ class LivefsTree:
             folders = await workspace_db.get_live_workspace_folders_for_computer(
                 self._identity.computer_id
             )
-            return _Dir(mounted, tuple(str(f["workspace_id"]) for f in folders))
-        scope = await self._workspace(rest[0], mounted)
+            return Directory(mounted, tuple(str(f["workspace_id"]) for f in folders))
+        workspace = await workspace_db.get_workspace_placement(rest[0])
+        return await self._workspace_node(workspace, mounted, rest)
+
+    async def _workspace_node(
+        self, workspace: dict[str, Any] | None, mounted: str, rest: tuple[str, ...]
+    ) -> Directory | Routed:
+        scope = self._local_scope(workspace, mounted)
         if len(rest) == 1:
             names = tuple(p.name for p in _WORKSPACE_POINTS.values() if self._present(p, scope))
-            return _Dir(mounted, names)
+            return Directory(mounted, names)
         if rest[1] not in _WORKSPACE_POINTS:
             raise not_found(mounted)
         return self._at(_WORKSPACE_POINTS[rest[1]], scope, rest[2:])
 
-    async def _node(self, path: str) -> _Dir | _Routed:
-        with _answering(_mounted(path)):
+    async def _node(self, path: str) -> Directory | Routed:
+        with _answering(mounted_path(path)):
             return await self._resolve(_segments(path))
 
-    async def _file(self, path: str) -> _Routed:
+    async def _file(self, path: str) -> Routed:
         node = await self._node(path)
-        if isinstance(node, _Dir) or node.is_root:
+        if isinstance(node, Directory) or node.is_root:
             raise _is_directory(node.path)
         return node
 
-    async def _missing(self, node: _Routed) -> LivefsError:
+    async def _missing(self, node: Routed) -> LivefsError:
         """Why a path its route owns holds no file."""
         if await node.route.list(node.path) is not None:
             return _is_directory(node.path)
@@ -409,17 +412,19 @@ class LivefsTree:
 
     async def list(self, path: str) -> Listing:
         node = await self._node(path)
-        if isinstance(node, _Dir):
+        if isinstance(node, Directory):
             entries = [{"name": name, "type": "dir"} for name in node.names]
             return Listing(entries, False, True, {})
         route = node.route
         with _answering(node.path):
-            tree = await route.list_tree(node.path, InlineBudget(INLINE_TREE_MAX_BYTES))
+            tree = None
+            if self.inline_trees:
+                tree = await route.list_tree(node.path, InlineBudget(INLINE_TREE_MAX_BYTES))
             if tree is None:
                 listed = await route.list(node.path)
                 if listed is None:
                     raise not_found(node.path)
-                return Listing(_carried(listed), route.is_writable(node.path), False, {})
+                return Listing(self.listing_entries(listed), route.is_writable(node.path), False, {})
         below = {
             relative: {
                 "entries": entries,
@@ -540,7 +545,7 @@ class LivefsTree:
         return source.path, target.path, saved.report
 
     async def _unmove(
-        self, target: _Routed, saved: Saved, replaced: tuple[str, str] | None
+        self, target: Routed, saved: Saved, replaced: tuple[str, str] | None
     ) -> None:
         """Take back a refused move's copy: put back the file it replaced, or
         remove it. Over the version the copy left, so a save since stays."""

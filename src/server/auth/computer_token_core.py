@@ -116,6 +116,10 @@ return 1
 """
 
 
+class RevocationPending(Exception):
+    """The row is gone, but other workers may still admit a cached token."""
+
+
 class Refused(Exception):
     """The presented token is not a live one (never says why)."""
 
@@ -169,6 +173,8 @@ class Kind:
     #: The key the rate is counted under, beside the token's own keys; a
     #: second name gives the same tokens a rate of their own.
     rate_key: str = "rate"
+    #: A worker that disabled cached reads may still owe other workers a drop.
+    invalidation_client: Callable[[], Any] | None = None
 
     def keys(self, computer_id: str) -> tuple[str, str, str]:
         tag = self.key_tag(computer_id)
@@ -244,10 +250,10 @@ def parse(token: str, prefix: str) -> tuple[str, bytes]:
 async def drop_mirror(kind: Kind, computer_id: str) -> bool:
     """Drop the computer's mirror and fence out stale copies; True once done
     (or with no Redis to drop)."""
-    client = kind.client()
-    if client is None:
-        return True
     try:
+        client = (kind.invalidation_client or kind.client)()
+        if client is None:
+            return True
         await client.eval(DROP, 2, *kind.keys(computer_id)[:2], GENERATION_TTL_S)
     except Exception:
         logger.debug("%s token mirror not dropped", kind.prefix, exc_info=True)
@@ -279,25 +285,28 @@ async def revoke(
     kind: Kind, computer_id: str, delete: Callable[[], Awaitable[None]]
 ) -> None:
     """End every token of the kind the computer holds: ``delete`` the row,
-    then drop the mirror, retried until it lapses. Raises what ``delete``
-    raises, once the drop is done or left retrying."""
+    then drop the mirror. Preserve a delete error, and never report success
+    while another worker could still admit the cached token."""
     try:
         await delete()
     finally:
         # Even when the row stays: nothing rewrites the mirror after a revoke,
         # so one left standing would serve the ended tokens until it lapses.
-        await _drop_now(kind, computer_id)
+        dropped = await _drop_now(kind, computer_id)
+    if not dropped:
+        raise RevocationPending(computer_id)
 
 
-async def _drop_now(kind: Kind, computer_id: str) -> None:
+async def _drop_now(kind: Kind, computer_id: str) -> bool:
     for attempt in range(_REVOKE_ATTEMPTS):
         if await drop_mirror(kind, computer_id):
-            return
+            return True
         await asyncio.sleep(0.1 * (attempt + 1))
     logger.error("%s token mirror not dropped for computer %s; retrying", kind.prefix, computer_id)
     task = asyncio.create_task(_drop_later(kind, computer_id))
     _dropping.add(task)
     task.add_done_callback(_dropping.discard)
+    return False
 
 
 # Drops a revoke still owes, held so a pending one is not collected.

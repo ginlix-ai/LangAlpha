@@ -105,6 +105,8 @@ class Saved(NamedTuple):
     #: The save deleted the file, as an automation's does with ``"status":
     #: "deleted"``, so there is no version or content to hold.
     removed: bool = False
+    #: A row's rendered bytes can change without changing its edit version.
+    content_hash: str | None = None
 
 
 class Removed(NamedTuple):
@@ -317,7 +319,11 @@ class _RowsRoute:
         if final is None:
             # The sender drops the file, as after an unlink.
             return Saved("", 0, path, stored.report, False, removed=True)
-        return Saved(stored.version, len(final.encode()), path, stored.report, final == content)
+        rendered = final.encode()
+        return Saved(
+            stored.version, len(rendered), path, stored.report, final == content,
+            content_hash=hashlib.sha256(rendered).hexdigest(),
+        )
 
     async def delete(self, path: str, version: str | None = None) -> Removed | None:
         with _refusing(path):
