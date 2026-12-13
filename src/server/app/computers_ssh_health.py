@@ -41,6 +41,7 @@ from src.server.models.computer_ssh import (
     ComputerSSHKeepAwakeRequest,
     HelperReport,
 )
+from src.server.ports.thread_lifecycle_feed import publish_user_event
 from src.server.services.ssh_tunnel_report import signed_text, verifies
 from src.server.services.ssh_tunnel_reach import not_connected_for, tunnel_of
 from src.server.utils.api import CurrentUserId
@@ -59,6 +60,9 @@ _TIMESTAMP = re.compile(r"[0-9]{1,12}")
 # A helper reports every ten minutes while its tunnel keeps failing, so more
 # than one a minute is a flood, refused before the database is asked.
 _REPORT_WINDOW_S = 60
+# What a machine's owner is told when its helper reported why it cannot
+# connect: the app reads its computers again.
+HEALTH_EVENT = "computer_health"
 # Each ask has the machine run its network checks and write the answer, so
 # one per tunnel this often, the client polling for its answer in between.
 _ASK_WINDOW_S = 10
@@ -126,8 +130,12 @@ async def report_tunnel_failure(tunnel_id: str, request: Request) -> Response:
         report = HelperReport.model_validate_json(body)
     except ValidationError:
         raise HTTPException(status_code=400, detail="The body is not a report.") from None
-    if not await health_db.record_report(canonical, report.model_dump(mode="json")):
+    owner = await health_db.record_report(canonical, report.model_dump(mode="json"))
+    if owner is None:
         raise refused  # the tunnel was removed meanwhile
+    # A machine already stopped makes no status event, so an open view of it
+    # would show the report only at its next read: its owner's feed says so.
+    await publish_user_event(owner, {"type": HEALTH_EVENT})
     failed = sorted(check.name for check in report.checks if not check.ok)
     logger.info(
         "Tunnel %s reported its failure: checks failed %s", canonical, failed or "none"

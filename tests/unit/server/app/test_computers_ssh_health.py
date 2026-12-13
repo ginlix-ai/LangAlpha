@@ -77,8 +77,9 @@ def db():
         patch.object(module.health_db, "tunnel_public_key", public_key),
         patch.object(module.tunnels_db, "computer_tunnel", computer_tunnel),
         patch.object(
-            module.health_db, "record_report", AsyncMock(return_value=True)
+            module.health_db, "record_report", AsyncMock(return_value="user-1")
         ) as record,
+        patch.object(module, "publish_user_event", AsyncMock()) as told,
         patch.object(module.health_db, "ask_diagnostics", AsyncMock(return_value=True)) as ask,
         patch.object(module.health_db, "get_diagnostics", AsyncMock(return_value=None)),
         patch.object(module.health_db, "set_keep_awake", AsyncMock(return_value=True)) as keep,
@@ -87,6 +88,7 @@ def db():
         yield {
             "row": row,
             "record": record,
+            "told": told,
             "ask": ask,
             "keep": keep,
             "throttle": throttle,
@@ -111,6 +113,9 @@ class TestTheReport:
         ((tunnel, report), _) = db["record"].await_args
         assert tunnel == TUNNEL
         assert report == json.loads(BODY)
+        # A machine already stopped makes no status event: its owner's feed
+        # is told, so an open view of it reads the report now.
+        db["told"].assert_awaited_once_with("user-1", {"type": "computer_health"})
 
     @pytest.mark.asyncio
     async def test_a_signature_over_the_lines_with_a_final_newline_is_refused(
@@ -155,9 +160,10 @@ class TestTheReport:
     async def test_a_tunnel_removed_as_its_report_lands_is_refused_not_throttled(
         self, client, db
     ):
-        db["record"].return_value = False
+        db["record"].return_value = None
 
         assert (await _report(client)).status_code == 401
+        db["told"].assert_not_awaited()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("skew", [-301, 301])

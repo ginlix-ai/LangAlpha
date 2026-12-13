@@ -69,22 +69,23 @@ async def _rewrite_health(
     change: Callable[[tunnel_health.Stored, Mapping[str, Any]], Optional[tunnel_health.Stored]],
     *,
     reported: bool = False,
-) -> bool:
+) -> Optional[str]:
     """Write the tunnel's stored health as *change* leaves it, under the
     row's lock, so the gateway's fold and a signed report landing together
     apply in order. *change* is given the health as stored and the row, with
     ``live`` and the database's ``now``, and None leaves it as it was;
-    ``reported`` stamps the write as a report's. False when the row is gone."""
+    ``reported`` stamps the write as a report's. The tunnel's owner, or None
+    when the row is gone."""
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                f"SELECT {_HEALTH_COLUMNS}, {LIVE_SQL} AS live, NOW() AS now "
+                f"SELECT {_HEALTH_COLUMNS}, user_id, {LIVE_SQL} AS live, NOW() AS now "
                 "FROM ssh_tunnels WHERE tunnel_id = %s::uuid FOR UPDATE",
                 (tunnel_id,),
             )
             row = await cur.fetchone()
             if row is None:
-                return False
+                return None
             new = change(tunnel_health.Stored.of(row), row)
             if new is not None:
                 stamp = "reported_at = NOW(), " if reported else ""
@@ -93,7 +94,7 @@ async def _rewrite_health(
                     "WHERE tunnel_id = %(tunnel_id)s::uuid",
                     {**_health_values(new), "tunnel_id": tunnel_id},
                 )
-            return True
+            return row["user_id"]
 
 
 async def record_control(tunnel_id: str, messages: List[Mapping[str, Any]]) -> None:
@@ -120,9 +121,9 @@ async def tunnel_public_key(tunnel_id: str) -> Optional[str]:
             return row["public_key"] if row else None
 
 
-async def record_report(tunnel_id: str, report: Mapping[str, Any]) -> bool:
+async def record_report(tunnel_id: str, report: Mapping[str, Any]) -> Optional[str]:
     """Write a signed failure report, its validated body as JSON, as the
-    tunnel's health; False when the row is gone. A tunnel that is live
+    tunnel's health; the tunnel's owner, or None when the row is gone. A tunnel that is live
     meanwhile keeps its health, and is not counted as reported, since a
     later drop with no word must read silent on time: the report was sent
     while it was down."""
