@@ -24,6 +24,7 @@ import { useLocale } from '@/hooks/useLocale';
 import type { SshTarget } from '@/types/api';
 
 import { apiErrorStatus } from '@/api/errors';
+import { HELPER_COMMAND } from '../utils/connectionLine';
 import { failureText, type SshFailure, type SshReadyStep, type SshSetupState } from './sshSetupState';
 import { formatSshReached, type SshReady } from './sshTarget';
 
@@ -188,6 +189,77 @@ function ProblemList({ problems, style }: { problems: string[]; style?: CSSPrope
   );
 }
 
+/** A string as one word of a POSIX shell's command line. */
+function shellWord(text: string): string {
+  return `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Pairing a Linux machine's helper again, with the URL the minted command
+ * fetches. It asks the way the app on a Mac does, by leaving a `pairing`
+ * request in the helper's folder, which every helper serving one takes
+ * within a second: nothing is stopped or restarted, and the machine needs
+ * no newer helper than it has. A request counts its wait from when it was
+ * written, so the helper is started first.
+ *
+ * The URL carries the pairing's token: `printf` is a shell builtin, so no
+ * process's arguments hold it, where every account on the machine could
+ * read them, and the helper's folder is its account's alone.
+ */
+function HelperPairing({ url, username }: { url: string | null; username: string }) {
+  const { t } = useTranslation();
+  const label = t('computer.ssh.commandLabel', 'command');
+  const folder = `<${t('computer.health.folderPlaceholder', 'folder')}>`;
+  const steps: Array<[string, string | null]> = [
+    [t('computer.reconnect.helperStart', 'Make sure its service is running:'), `systemctl --user start ${HELPER_COMMAND}`],
+    [
+      t('computer.reconnect.helperPair', 'Ask it to pair again:'),
+      url && `(cd ${folder} && printf 'url=%s\\nid=reconnect\\n' ${shellWord(url)} > pairing.new && mv pairing.new pairing)`,
+    ],
+  ];
+  return (
+    <div className="flex flex-col gap-2" data-testid="reconnect-helper">
+      <p style={labelStyle}>
+        {t('computer.reconnect.helperIntro', 'Pair its helper again. Run these on the machine, as {{username}}:', { username })}
+      </p>
+      <ol className="flex flex-col gap-2">
+        {steps.map(([step, command], i) => (
+          <li key={i} className="flex flex-col gap-1">
+            <span style={labelStyle}>{`${i + 1}. ${step}`}</span>
+            {command && <CopyBox text={command} label={label} />}
+          </li>
+        ))}
+      </ol>
+      <p style={mutedStyle} data-testid="reconnect-helper-note">
+        {t(
+          'computer.reconnect.helperNote',
+          '{{placeholder}} is the folder after --dir in the helper\'s service (its ExecStart line), not the one workspaces stay in. The service is named {{service}} unless it was set up under another name.',
+          { placeholder: folder, service: HELPER_COMMAND },
+        )}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * A helper's machine has no SSH server to set up by hand, so a pairing that
+ * could not be had says why and offers to ask again, where any other machine
+ * falls back to the form by hand.
+ */
+function HelperPairingUnavailable({ state, busy }: { state: SshSetupState; busy: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-2 text-xs" data-testid="reconnect-helper-unavailable">
+      <p role="alert" style={dangerStyle}>
+        {state.pairing.limitMessage ?? t('computer.reconnect.helperUnavailable', 'Could not get a pairing for this machine.')}
+      </p>
+      <LinkButton onClick={() => state.switchTo('pairing')} disabled={busy}>
+        {t('computer.reconnect.helperRetry', 'Try again')}
+      </LinkButton>
+    </div>
+  );
+}
+
 function PairingView({
   state,
   busy,
@@ -198,8 +270,8 @@ function PairingView({
   busy: boolean;
   /** Takes focus when the user switches to this view. */
   focusTarget: (el: HTMLElement | null) => void;
-  /** The pairing reconnects a computer, whose login it should run as. */
-  reconnecting?: { username: string };
+  /** The pairing reconnects a computer, whose login it should run as; `helper` pairs its Linux helper. */
+  reconnecting?: { username: string; helper?: boolean };
 }) {
   const { t } = useTranslation();
   const { pairing } = state;
@@ -212,7 +284,8 @@ function PairingView({
       : null;
   // A refused key or an unsupported machine was reached at the right address,
   // so typing another one cannot help.
-  const canEnterAddress = !!failed && !!pairing.machine
+  const helper = !!reconnecting?.helper;
+  const canEnterAddress = !helper && !!failed && !!pairing.machine
     && failure?.code !== 'unsupported' && failure?.code !== 'auth_failed'
     && failure?.code !== 'key_line_refused' && failure?.code !== 'key_type_refused';
   // What the status row says. A connect from the failed state says so on its
@@ -242,26 +315,32 @@ function PairingView({
       className="flex flex-col gap-2 text-xs"
       data-testid="ssh-pairing"
     >
-      <p style={labelStyle}>
-        {pairing.localOnly
-          ? t('computer.ssh.pairIntroLocal', 'Run this in a terminal on the computer running {{brand}}, as the user the agent should work as. To add another machine, set it up by hand.')
-          : reconnecting
-            ? t('computer.reconnect.pairIntro', 'Run this on the machine, as {{username}}:', { username: reconnecting.username })
-            : t('computer.ssh.pairIntro', 'Run this on the machine you are adding (Linux or macOS), as the user the agent should work as:')}
-      </p>
-      {pairing.command && (
+      {helper && reconnecting ? (
+        <HelperPairing url={pairing.scriptUrl} username={reconnecting.username} />
+      ) : (
         <>
-          <CopyBox text={pairing.command} label={t('computer.ssh.commandLabel', 'command')} />
-          {pairing.scriptUrl && (
-            <a
-              href={pairing.scriptUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="self-start underline underline-offset-2"
-              style={mutedStyle}
-            >
-              {t('computer.ssh.viewScript', 'View script')}
-            </a>
+          <p style={labelStyle}>
+            {pairing.localOnly
+              ? t('computer.ssh.pairIntroLocal', 'Run this in a terminal on the computer running {{brand}}, as the user the agent should work as. To add another machine, set it up by hand.')
+              : reconnecting
+                ? t('computer.reconnect.pairIntro', 'Run this on the machine, as {{username}}:', { username: reconnecting.username })
+                : t('computer.ssh.pairIntro', 'Run this on the machine you are adding (Linux or macOS), as the user the agent should work as:')}
+          </p>
+          {pairing.command && (
+            <>
+              <CopyBox text={pairing.command} label={t('computer.ssh.commandLabel', 'command')} />
+              {pairing.scriptUrl && (
+                <a
+                  href={pairing.scriptUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="self-start underline underline-offset-2"
+                  style={mutedStyle}
+                >
+                  {t('computer.ssh.viewScript', 'View script')}
+                </a>
+              )}
+            </>
           )}
         </>
       )}
@@ -295,9 +374,12 @@ function PairingView({
         </div>
       )}
 
-      <LinkButton onClick={() => state.switchTo('manual')} disabled={busy}>
-        {t('computer.ssh.manualLink', 'Set it up by hand instead')}
-      </LinkButton>
+      {/* A helper's machine has no SSH server to reach by hand. */}
+      {!helper && (
+        <LinkButton onClick={() => state.switchTo('manual')} disabled={busy}>
+          {t('computer.ssh.manualLink', 'Set it up by hand instead')}
+        </LinkButton>
+      )}
     </div>
   );
 }
@@ -568,7 +650,7 @@ export function SshSetup({
    * It was added with its warning read, so that is not shown again, and
    * the ready step offers no choices it already made.
    */
-  reconnecting?: { username: string; folder: string; moving?: boolean };
+  reconnecting?: { username: string; folder: string; moving?: boolean; helper?: boolean };
 }) {
   const { t } = useTranslation();
   return (
@@ -591,6 +673,8 @@ export function SshSetup({
         />
       ) : state.view === 'pairing' ? (
         <PairingView state={state} busy={busy} focusTarget={state.setEntry} reconnecting={reconnecting} />
+      ) : reconnecting?.helper ? (
+        <HelperPairingUnavailable state={state} busy={busy} />
       ) : (
         <ManualView state={state} busy={busy} />
       )}

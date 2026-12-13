@@ -86,27 +86,25 @@ grep -H langalpha-helper ~/.config/systemd/user/*.service   # when none runs
 Use the path these print where `langalpha-helper` is not on `PATH`.
 
 ```sh
-D="~/<folder>"
+D="<folder>"        # the path after --dir above, whole; ~ as $HOME, a relative one from home
 langalpha-helper status --dir "$D"
 langalpha-helper doctor --dir "$D"
 langalpha-helper run --dir "$D"          # what the service runs
-langalpha-helper pair <url> --dir "$D"   # pairing; see below
 ```
 
 - `--dir` takes a leading `~`. With no terminal, `run` writes its log to `helper.log` in the folder, unless `--log` names another file.
 - `systemctl --user status <unit>`, `systemctl --user restart <unit>`, and `journalctl --user -u <unit>` for what the service manager saw. `loginctl` for lingering as in "After a restart".
-- `status`, Helper line "not running": `systemctl --user start <unit>`. Tunnel line "removed by the deployment" or "refused by the gateway": the computer was removed or replaced; see "Pairing again". "failing since", with the last error: go through `doctor`. Report line "failed": the machine cannot reach the API either.
+- `status`, Helper line "not running": `systemctl --user start <unit>`. Tunnel line "removed by the deployment" or "refused by the gateway": the computer was removed or replaced; see "Pairing again". "failing since", with the last error: go through `doctor`. Report line "failed": `http_401`, the deployment no longer knows this tunnel's key, so see "Pairing again"; `http_400`, most often the machine's clock more than 5 minutes off, which `doctor`'s `clock` check confirms; an `http_3xx`, something on the way (a proxy, a captive portal) redirected it, which the helper never follows; another `http_` status, the API answered but could not take it, which is the deployment's trouble, not the machine's; any other reason, the machine cannot reach the API either.
 - The app's `langalpha-helper doctor --dir <folder>` and `status --dir <folder>` are the lines above, `<folder>` being the helper's folder.
 - The `service` check fails `missing` when no helper serves the folder, and when one does but was started by hand, alike in `doctor`, the app's diagnostics and the helper's failure reports. It passes only for a helper that is its unit's own process (`ExecStart` runs it directly); one started from a shell inside another service (cron, a terminal server) reads as started by hand. A helper older than this check passes it: it writes no `supervised=` line to the folder's `state`, and its own diagnostics answer by its old rule; updating the helper makes the check exact. Keep awake does not apply: the setting is offered only on a Mac.
-- Pairing, first time or again: `<url>` is the URL in the command the app shows, inside the quotes after `url =`, ending in `/script`. `pair` creates the folder if it is missing, and refuses while the service serves it ("another helper is already serving"), so stop that first. `pair` then keeps running, serving the folder as `run` does: once it logs `Paired`, stop it with Ctrl-C, start the service, and finish adding or reconnecting the computer in the app.
+- Pairing, first time or again: a helper serving the folder pairs when a `pairing` file appears in it, as the app on a Mac asks, and takes it within a second. On Reconnect the app shows these commands with the URL filled in; to add a machine, `<url>` is the URL in the command the app shows, inside the quotes after `url =`, ending in `/script`. A request counts its 80 seconds from when it was written, so a helper must already serve the folder: the service on a re-pairing, or for a first pairing the service set up below (it waits for a pairing) or `run` in another terminal, either of which creates the folder. Nothing is stopped meanwhile, and every helper version reads the file. `printf` is a shell builtin, so the URL, which holds the pairing's token, never sits in a process's arguments, where every account on the machine could read it; the folder is the helper's account's alone. `Paired` in the helper's log, and the app's dialog moving on, say it took.
 
   ```sh
-  systemctl --user stop <unit>
-  langalpha-helper pair <url> --dir "$D"   # Ctrl-C after "Paired"
-  systemctl --user start <unit>
+  systemctl --user start <unit>      # or: langalpha-helper run --dir "$D"
+  (cd "$D" && printf 'url=%s\nid=manual\n' '<url>' > pairing.new && mv pairing.new pairing)
   ```
 
-- A service for it, if the person has none (`~/.config/systemd/user/langalpha-helper.service`, then `systemctl --user daemon-reload` and `systemctl --user enable --now langalpha-helper`). `KillMode=process` keeps the agent's running commands through a helper restart, as `sshd`'s own service does. So `ExecStart` must run the helper itself, not through `sh -c` or a script: a restart would stop only the shell, and the new helper would refuse the folder the old one still serves:
+- A service for it, if the person has none (`mkdir -p ~/.config/systemd/user`, the unit in `~/.config/systemd/user/langalpha-helper.service`, then `systemctl --user daemon-reload` and `systemctl --user enable --now langalpha-helper`, after stopping a `run` started by hand with Ctrl-C, since the service refuses a folder another helper serves). `KillMode=process` keeps the agent's running commands through a helper restart, as `sshd`'s own service does: each runs detached, its output in a log file, so the helper's pipes closing does not end it. So `ExecStart` must run the helper itself, not through `sh -c` or a script: a restart would stop only the shell, and the new helper would refuse the folder the old one still serves:
 
   ```ini
   [Unit]
@@ -114,7 +112,7 @@ langalpha-helper pair <url> --dir "$D"   # pairing; see below
   After=network-online.target
 
   [Service]
-  ExecStart=/path/to/langalpha-helper run --dir %h/<folder>
+  ExecStart="/path/to/langalpha-helper" run --dir "%h/<folder under home>"
   Restart=always
   RestartSec=5
   KillMode=process
@@ -151,5 +149,5 @@ The same checks appear in `health.detail.checks`, in Get diagnostics and in `doc
 
 ## Pairing again
 
-- Paired elsewhere, `auth_failed` (our key is no longer authorized) and `host_key_mismatch` (the machine was reinstalled): the computer offers Reconnect… on its card in Computers and in its details. For a script or direct machine it shows a command the user runs on the machine as the named account. For a Linux helper it shows that same command: the user must not run it there, since it sets up the pairing script's own tunnel, which needs an SSH server; they pair the helper with its URL instead ("Commands on the machine"). For a Mac, the user opens the desktop app on that Mac and chooses Reconnect… there. Reconnecting a machine paired elsewhere takes it from the other account.
-- Reconnect… appears only for those failures, so for `removed`, or a script tunnel whose folder is gone, the user has no pairing command for this computer. Say so plainly. Removing the computer also deletes its workspaces, so offer it only if the user asks how to start over. Once a computer is removed it is gone from `la computers list`; a Linux helper keeps running, and its `status` says "removed by the deployment" once the deployment has taken its tunnel off. To use the machine again, the user adds a new computer (Settings, Computers, New computer, Your machine (SSH)) and pairs the helper with the URL in the command it shows.
+- Paired elsewhere, `auth_failed` (our key is no longer authorized) and `host_key_mismatch` (the machine was reinstalled): the computer offers Reconnect… on its card in Computers and in its details. For a script or direct machine it shows a command the user runs on the machine as the named account. For a Linux helper it shows two steps, as the named account, with that pairing's URL filled in: `systemctl --user start langalpha-helper` (the person's `<unit>` where it differs), then a command that leaves a `pairing` request in `<folder>`, which the running helper takes, as in "Pairing, first time or again". `<folder>` is the helper's own `--dir`, as the dialog notes, not the computer's FOLDER: a request left anywhere else reaches no helper, and the dialog waits until the pairing expires. Once the helper pairs, the user confirms the reconnect in the dialog. For a Mac, the user opens the desktop app on that Mac and chooses Reconnect… there. Reconnecting a machine paired elsewhere takes it from the other account.
+- Reconnect… appears only for those failures, so for `removed`, a script tunnel whose folder is gone, or a Linux helper whose folder is gone (its service's `run` recreates it empty and unpaired, and the computer just reads `silent`), the user has no pairing command for this computer. Say so plainly. Removing the computer also deletes its workspaces, so offer it only if the user asks how to start over. Once a computer is removed it is gone from `la computers list`; a Linux helper keeps running, and its `status` says "removed by the deployment" once the deployment has taken its tunnel off. To use the machine again, the user adds a new computer in Settings' Computers section, choosing their own machine over SSH, and pairs the helper with the URL in the command it shows.

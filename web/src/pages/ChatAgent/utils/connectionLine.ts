@@ -28,10 +28,11 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 export const HELPER_COMMAND = 'langalpha-helper';
 
 /**
- * A helper subcommand as the person types it. Each needs the folder the
- * helper runs with, which only the person knows, so it is a placeholder.
+ * A helper subcommand as the person types it, `sub` with its arguments. Each
+ * needs the folder the helper runs with, which only the person knows, so it
+ * is a placeholder.
  */
-function helperCommand(t: Translate, sub: 'doctor' | 'status'): string {
+export function helperCommand(t: Translate, sub: string): string {
   return `${HELPER_COMMAND} ${sub} --dir <${t('computer.health.folderPlaceholder', 'folder')}>`;
 }
 
