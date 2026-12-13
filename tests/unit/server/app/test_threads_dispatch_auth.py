@@ -243,6 +243,26 @@ async def test_platform_matching_token_dispatches(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_platform_rollover_token_dispatches_as_the_primary(monkeypatch):
+    """INTERNAL_SERVICE_ROLLOVER_TOKEN is accepted where the token is, so a
+    service still sending the other value is not refused while it changes."""
+    monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", TOKEN)
+    monkeypatch.setenv("INTERNAL_SERVICE_ROLLOVER_TOKEN", "test-next-service-token")
+    app = _app()
+    with _stub_workflow():
+        resp = await _post(
+            app,
+            headers={
+                "X-Dispatch": "background",
+                "X-Service-Token": "test-next-service-token",
+            },
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "dispatched"
+
+
+@pytest.mark.asyncio
 async def test_platform_stray_dispatch_header_is_rejected(monkeypatch):
     """No service token configured -> 403, and the burst slot is released.
 

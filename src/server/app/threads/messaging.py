@@ -66,7 +66,14 @@ from src.observability import (
 from src.server import runtime
 from src.utils.refusals import refused
 
-from ._deps import SSE_HEADERS, _get_service_token, _track_task, logger, router
+from ._deps import (
+    SSE_HEADERS,
+    _get_service_token,
+    _get_service_rollover_token,
+    _track_task,
+    logger,
+    router,
+)
 
 
 def _automation_configurable(request: ChatRequest) -> Optional[dict]:
@@ -550,6 +557,7 @@ async def _handle_send_message(
         # always the server's own, so ``is_dispatch`` alone says so below.
         _req_token = (raw_request.headers.get("X-Service-Token", "") if raw_request else "")
         _svc_token = _get_service_token()
+        _svc_rollover = _get_service_rollover_token()
         is_internal = is_server_request(raw_request)
         is_dispatch = bool(
             raw_request and raw_request.headers.get("X-Dispatch") == "background"
@@ -654,7 +662,12 @@ async def _handle_send_message(
         # reconnect an account, and a refusal would drop it. A person's send
         # names no model while its client has not read the thread yet, and
         # gets the refusal rather than an answer from a model it never chose.
-        from_service = service_token_matches(_req_token, _svc_token) or is_dispatch
+        from_service = (
+            service_token_matches(
+                _req_token, _svc_token, _svc_rollover, request=raw_request
+            )
+            or is_dispatch
+        )
         config = await thread_model.resolve_turn_config(
             user_id,
             thread_id,

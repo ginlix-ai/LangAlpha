@@ -30,21 +30,44 @@ _logger = logging.getLogger(__name__)
 
 _optional_bearer = HTTPBearer(auto_error=False)
 _SERVICE_TOKEN = os.getenv("INTERNAL_SERVICE_TOKEN", "")
+_SERVICE_ROLLOVER_TOKEN = os.getenv("INTERNAL_SERVICE_ROLLOVER_TOKEN", "")
 
 
-def service_token_matches(candidate: str, secret: str) -> bool:
-    """Constant-time check that a client-supplied service token equals ``secret``.
+def service_token_matches(
+    candidate: str, secret: str, rollover: str = "", *, request: Request | None = None
+) -> bool:
+    """Constant-time check that a client-supplied service token equals ``secret``
+    or ``rollover`` (``INTERNAL_SERVICE_ROLLOVER_TOKEN``), a second value
+    accepted but never sent, so the token can be changed one service at a time.
 
     Compares as UTF-8 bytes: ``hmac.compare_digest`` raises ``TypeError`` on
     non-ASCII ``str`` and header values arrive latin-1-decoded, so a non-ASCII
     token must not 500. An empty ``candidate`` or ``secret`` (service auth
-    unconfigured, or no header sent) is never a match.
+    unconfigured, or no header sent) is never a match; a ``secret`` or
+    ``rollover`` that is blank after stripping is unset and matches nothing.
+    A match on ``rollover`` alone logs the route of ``request``, so an
+    operator sees what still sends that value.
     """
-    return bool(
-        secret
-        and candidate
-        and hmac.compare_digest(candidate.encode("utf-8"), secret.encode("utf-8"))
-    )
+    if not (secret.strip() and candidate):
+        return False
+    given = candidate.encode("utf-8")
+    # Both compares run whichever value was sent, so the time taken does not
+    # tell which one matched.
+    on_secret = hmac.compare_digest(given, secret.encode("utf-8"))
+    on_rollover = hmac.compare_digest(given, rollover.encode("utf-8"))
+    on_rollover &= bool(rollover.strip())
+    if on_rollover and not on_secret:
+        route = _route_of(request)
+        refused(
+            _logger,
+            "auth.service_token_rollover",
+            "Accepted INTERNAL_SERVICE_ROLLOVER_TOKEN rather than "
+            "INTERNAL_SERVICE_TOKEN on %s: its caller still sends that value, so "
+            "keep the rollover until these lines stop",
+            route,
+            key=route,
+        )
+    return on_secret or on_rollover
 
 
 def is_server_request(request: Request | None) -> bool:
@@ -56,13 +79,14 @@ def is_server_request(request: Request | None) -> bool:
     from src.config import settings
 
     token = os.getenv("INTERNAL_SERVICE_TOKEN", "")
+    rollover = os.getenv("INTERNAL_SERVICE_ROLLOVER_TOKEN", "")
     sent = request.headers.get("X-Service-Token", "") if request else ""
     trusted = (
         settings.HOST_MODE == "oss"
-        and not token
+        and not token.strip()
         and (request is None or owner_requests.is_owner(request.scope))
     )
-    return service_token_matches(sent, token) or trusted
+    return service_token_matches(sent, token, rollover, request=request) or trusted
 
 
 def _service_token_user_id(request: Request) -> tuple[bool, Optional[str]]:
@@ -80,12 +104,14 @@ def _service_token_user_id(request: Request) -> tuple[bool, Optional[str]]:
     Shared by ``get_current_user_id`` (which then requires ``X-User-Id``) and
     ``get_stamp_auth`` (which tolerates its absence).
     """
-    if not _SERVICE_TOKEN:
+    if not _SERVICE_TOKEN.strip():
         return False, None
     token = request.headers.get("X-Service-Token")
     if not token:
         return False, None
-    if not service_token_matches(token, _SERVICE_TOKEN):
+    if not service_token_matches(
+        token, _SERVICE_TOKEN, _SERVICE_ROLLOVER_TOKEN, request=request
+    ):
         raise HTTPException(status_code=401, detail="Invalid service token")
     user_id = request.headers.get("X-User-Id")
     refuse_holder_credential(user_id)
