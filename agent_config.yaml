@@ -191,6 +191,17 @@ mcp:
     #   env:
     #     TAVILY_API_KEY: "${TAVILY_API_KEY}"
 
+    # A remote server that runs beside the backend can be reached by the
+    # backend at a private address while computers use the public one.
+    # backend_url is what the backend dials to list its tools, sending the
+    # server's headers; computers dial url. Both take ${VAR}. It may not be
+    # empty or carry credentials, which go in headers. Not with relay: true
+    # or an auth credential kind, whose url only the backend dials.
+    # - name: "research"
+    #   transport: "http"
+    #   url: "https://mcp.example.com/research/"
+    #   backend_url: "http://127.0.0.1:8005/research/"
+
   # Tool discovery settings
   tool_discovery_enabled: true
   lazy_load: true # Load tools on-demand
