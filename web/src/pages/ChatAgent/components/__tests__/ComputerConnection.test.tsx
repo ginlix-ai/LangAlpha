@@ -104,10 +104,13 @@ describe('the Connection section', () => {
     expect(screen.queryByTestId('computer-connection-details')).toBeNull();
   });
 
-  it('offers no diagnostics where the helper never said hello', () => {
-    renderWithProviders(<ComputerConnection computer={mac('stopped', health('silent', { helper_version: null }))} />);
+  // Nothing on the machine would answer either before its first hello.
+  it('offers neither diagnostics nor keep awake where the helper never said hello', () => {
+    const checks = [{ name: 'tcp_gateway', ok: false, failure: 'timed_out' }];
+    renderWithProviders(<ComputerConnection computer={mac('stopped', health('blocked', { helper_version: null, detail: { checks } }))} />);
+    expect(within(section()).getByTestId('computer-checks')).toBeInTheDocument();
     expect(within(section()).queryByRole('button', { name: 'Get diagnostics' })).toBeNull();
-    expect(screen.getByTestId('keep-awake-question')).toBeInTheDocument();
+    expect(screen.queryByTestId('keep-awake-question')).toBeNull();
   });
 
   it('is not there for a machine reached without a tunnel', () => {

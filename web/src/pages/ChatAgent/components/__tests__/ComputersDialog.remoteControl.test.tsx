@@ -14,7 +14,7 @@ import userEvent from '@testing-library/user-event';
 import { createTestQueryClient, renderWithProviders } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
 import type { RemoteControlResult, RemoteControlStatus } from '@/lib/desktop';
-import type { Computer, SshPairingStatus, SshProbeResult } from '@/types/api';
+import type { Computer, ComputerSshHealth, SshPairingStatus, SshProbeResult } from '@/types/api';
 
 // The shell's preload runs before the bundle, so the bridge is in place before
 // any module reads it.
@@ -100,6 +100,11 @@ function sshRow(id: string, name: string, fingerprint: string, over: Partial<Com
     ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint, tunnel: true, tunnel_connected: true, helper: true, os: 'Darwin' },
     ...over,
   });
+}
+
+/** What its helper last said, by a helper that has said hello. */
+function said(reason: string): ComputerSshHealth {
+  return { reason, since: null, detail: {}, helper_version: '0.2.0', crashes_24h: 0, reported_at: null };
 }
 
 const PRIMARY = row('c-primary', 'Alpha Research', { is_primary: true, workspace_count: 2 });
@@ -532,14 +537,19 @@ describe('adding a computer', () => {
   });
 
   // Asked once, with neither answer picked, and the answer is saved on the computer.
-  it('asks whether the Mac it added stays awake', async () => {
+  // Its pairing needed the tunnel up, so its helper has said hello by now,
+  // unless the create's tunnel lookup failed for a moment and read nothing.
+  it.each([
+    ['its hello', said('connected')],
+    ['no health read', null],
+  ])('asks whether the Mac it added stays awake, with %s', async (_, health) => {
     enable.mockImplementation(async (): Promise<RemoteControlResult> => {
       getStatus.mockResolvedValue(STATUS);
       return { ok: true, status: STATUS };
     });
     mockPairing.mockResolvedValue(MAC_READY);
     const added = sshRow('c-mac', 'alex-mac', MAC_KEY, {
-      ssh: { ...MAC.ssh!, os: 'Darwin', keep_awake: null },
+      ssh: { ...MAC.ssh!, os: 'Darwin', keep_awake: null, health },
     });
     mockCreate.mockImplementation(async () => {
       mockGetComputers.mockResolvedValue({ computers: [PRIMARY, added], total: 2 });
@@ -566,7 +576,7 @@ describe('adding a computer', () => {
   it('lands on keep awake once, for the opening that asked for it', async () => {
     const asleep = sshRow('c-mac', 'alex-mac', MAC_KEY, {
       status: 'stopped',
-      ssh: { ...MAC.ssh!, os: 'Darwin', tunnel_connected: false, keep_awake: null },
+      ssh: { ...MAC.ssh!, os: 'Darwin', tunnel_connected: false, keep_awake: null, health: said('asleep') },
     });
     mockGetComputers.mockResolvedValue({ computers: [PRIMARY, asleep, BOX], total: 3 });
     // Focus is not a fair witness here: the rail leaving drops it in jsdom.

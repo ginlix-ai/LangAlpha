@@ -284,11 +284,12 @@ export function awayFromHealth(health: ComputerSshHealth | null | undefined): Sh
 
 /**
  * Whether a Mac stays awake on power, as its owner chose. `unoffered` where
- * its helper can't keep it awake: only a Mac's does, reached through its
- * tunnel and answered by the helper, either the desktop app's (remote
- * control) or one whose hello names its version, which every helper that
- * keeps a Mac awake sends; one too old to speak to the server can't hear it,
- * and a server that leaves the choice out can't store an answer.
+ * no helper is there to hear it: only a Mac's helper keeps it awake, reached
+ * through its tunnel, once it has said hello there (every helper that keeps a
+ * Mac awake names its version in one) and while it runs, so not while it is
+ * stopped or removed. An asleep one keeps the offer, since keeping it awake
+ * is the fix, and so does a remote-control Mac whose health is not known. One too old to speak to the server can't hear it either, and a
+ * server that leaves the choice out can't store an answer.
  */
 export type KeepAwake = 'unoffered' | 'unasked' | 'on' | 'off';
 
@@ -351,12 +352,21 @@ export function connectionNotices(connection: OwnConnection | null): ConnectionN
 
 type ConnectionSubject = Pick<Computer, 'kind' | 'status' | 'ssh' | 'start_failure' | 'stopped_at'>;
 
+/** A helper that is not running hears no choice. */
+const HELPER_GONE: ReadonlySet<string> = new Set<HealthReason>(['stopped', 'removed']);
+
 function keepAwakeOf(ssh: NonNullable<Computer['ssh']>): KeepAwake {
+  const health = ssh.health ?? null;
+  // No health is not known to be unheard: a tunnel lookup that failed for a
+  // moment reads none, and a create asks its question only once.
+  const heard = health
+    ? !!health.helper_version && !HELPER_GONE.has(health.reason)
+    : !!ssh.helper;
   const offered = ssh.tunnel
     && ssh.os === 'Darwin'
     && ssh.keep_awake !== undefined
     && !ssh.helper_outdated
-    && (ssh.helper || !!ssh.health?.helper_version);
+    && heard;
   if (!offered) return 'unoffered';
   return ssh.keep_awake == null ? 'unasked' : ssh.keep_awake ? 'on' : 'off';
 }

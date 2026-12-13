@@ -158,34 +158,55 @@ describe('crashes', () => {
 });
 
 describe('keep awake', () => {
+  // Every helper that keeps a Mac awake names its version in its hello.
+  const said = { health: health('connected') };
+
   it('is offered on a Mac whose helper is reached through its tunnel', () => {
-    expect(keepAwake(mac({}))).toBe('unasked');
-    expect(keepAwake(mac({ os: 'Linux' }))).toBe('unoffered');
-    expect(keepAwake(mac({ helper: false }))).toBe('unoffered');
-    expect(keepAwake(mac({ tunnel: false }))).toBe('unoffered');
+    expect(keepAwake(mac(said))).toBe('unasked');
+    expect(keepAwake(mac({ ...said, os: 'Linux' }))).toBe('unoffered');
+    expect(keepAwake(mac({ ...said, tunnel: false }))).toBe('unoffered');
     expect(keepAwake(mac(null, 'daytona'))).toBe('unoffered');
   });
 
   it('is offered on a Mac running the helper itself once it has said hello', () => {
-    const hello = health('connected');
-    expect(keepAwake(mac({ helper: false, health: hello }))).toBe('unasked');
-    expect(keepAwake(mac({ helper: false, health: hello, os: 'Linux' }))).toBe('unoffered');
+    expect(keepAwake(mac({ ...said, helper: false }))).toBe('unasked');
+    expect(keepAwake(mac({ ...said, helper: false, os: 'Linux' }))).toBe('unoffered');
+  });
+
+  // Until then nothing on the machine would hear the answer.
+  it('is not offered before the helper has said hello on this pairing', () => {
+    expect(keepAwake(mac({ health: health('silent', { helper_version: null }) }))).toBe('unoffered');
+    expect(keepAwake(mac({ helper: false }))).toBe('unoffered');
+  });
+
+  // A tunnel lookup that failed for a moment reads no health, as a create's
+  // answer can, and the question that create asks is asked only once.
+  it('is still offered on a remote-control Mac whose health is not known', () => {
+    expect(keepAwake(mac({ health: null }))).toBe('unasked');
+    expect(keepAwake(mac({}))).toBe('unasked');
+    expect(keepAwake(mac({ health: null, helper_outdated: true }))).toBe('unoffered');
+  });
+
+  it('is not offered while the helper is stopped or removed, and still is while the Mac sleeps', () => {
+    expect(keepAwake(mac({ health: health('stopped') }))).toBe('unoffered');
+    expect(keepAwake(mac({ health: health('removed') }))).toBe('unoffered');
+    expect(keepAwake(mac({ health: health('asleep') }))).toBe('unasked');
   });
 
   // A helper from before the control channel never hears the choice.
   it('is not offered to a helper too old to speak to the server', () => {
-    expect(keepAwake(mac({ helper_outdated: true }))).toBe('unoffered');
+    expect(keepAwake(mac({ ...said, helper_outdated: true }))).toBe('unoffered');
   });
 
   // An older server leaves the key out and refuses every answer.
   it('is not offered by a server that does not send the choice', () => {
-    expect(keepAwake(mac({ keep_awake: undefined }))).toBe('unoffered');
+    expect(keepAwake(mac({ ...said, keep_awake: undefined }))).toBe('unoffered');
   });
 
   it('reads the answer', () => {
-    expect(keepAwake(mac({ keep_awake: null }))).toBe('unasked');
-    expect(keepAwake(mac({ keep_awake: false }))).toBe('off');
-    expect(keepAwake(mac({ keep_awake: true }))).toBe('on');
+    expect(keepAwake(mac({ ...said, keep_awake: null }))).toBe('unasked');
+    expect(keepAwake(mac({ ...said, keep_awake: false }))).toBe('off');
+    expect(keepAwake(mac({ ...said, keep_awake: true }))).toBe('on');
   });
 });
 
