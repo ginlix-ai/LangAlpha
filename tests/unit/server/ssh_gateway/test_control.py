@@ -695,6 +695,51 @@ async def test_a_machine_whose_tunnel_was_removed_is_told_before_it_is_closed(
     assert ended["cause"] == Ending.REMOVED
 
 
+async def _second_login(gateway: Gateway, port: int, key: asyncssh.SSHKey, first):
+    """Another login of the tunnel, its forward up and its channel the one
+    the tunnel is now told things on."""
+    conn = await _login(port, key)
+    await conn.create_server(lambda *_: _Session(), "langalpha", 22)
+    await asyncio.wait_for(
+        _until(lambda: sum(f.ready for f in gateway._forwards.get(TUNNEL, ())) == 2), 2
+    )
+    writer, reader, _ = await conn.open_session(subsystem=control.SUBSYSTEM, encoding=None)
+    await asyncio.wait_for(
+        _until(lambda: _channel(gateway) not in (None, first)), 2
+    )
+    return _Machine(conn, writer, reader)
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_an_older_login_does_not_speak_for_the_machine(tunnels, health, machine):
+    """Two logins of one tunnel overlap while a helper reconnects: the older
+    one's farewell is heard and ends its own login, but the health stays
+    what the login dials go to said."""
+    hello = FROM_HELPER[0]
+    async with _gateway() as (gateway, port):
+        conn = await _forwarding(gateway, port, machine)
+        writer, reader, _ = await conn.open_session(subsystem=control.SUBSYSTEM, encoding=None)
+        await asyncio.wait_for(_until(lambda: _channel(gateway) is not None), 2)
+        older, older_channel = _Machine(conn, writer, reader), _channel(gateway)
+        older.say(hello)
+        await asyncio.wait_for(_until(lambda: health.said), 2)
+
+        newer = await _second_login(gateway, port, machine, older_channel)
+        newer.say(hello)
+        await asyncio.wait_for(_until(lambda: len(health.said) == 2), 2)
+        older.say({"type": "sleeping", "cause": "system sleep"})
+
+        assert await older.heard() == [{"type": "ack", "of": "sleeping"}]
+        await asyncio.sleep(0.05)
+        assert older_channel.login.ending.announced == "asleep"
+        newer.conn.close()
+        older.conn.close()
+
+    assert health.said == [[hello], [hello]]
+
+
 def test_a_tunnel_with_no_channel_open_has_none_to_tell():
     assert Gateway(object()).controls.session_of(TUNNEL) is None  # type: ignore[arg-type]
 

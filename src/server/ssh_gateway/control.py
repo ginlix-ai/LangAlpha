@@ -434,7 +434,17 @@ class ControlSession(asyncssh.SSHServerSession):
                 return
             self._greeted = True
         if kind in HEALTH_MESSAGES:
-            self._controls.said(self.tunnel_id, message)
+            # A tunnel may have overlapping logins, and only the one dials go
+            # to speaks for the machine: an older login's farewell would
+            # otherwise overwrite the newer one's connected health.
+            if self._controls.session_of(self.tunnel_id) is self:
+                self._controls.said(self.tunnel_id, message)
+            else:
+                logger.info(
+                    "Tunnel %s said %s on a login dials no longer go to",
+                    self.tunnel_id,
+                    kind,
+                )
         if kind == "hello":
             self._controls.hello(self)
         elif kind in FAREWELLS:
