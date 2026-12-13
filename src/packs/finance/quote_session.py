@@ -13,9 +13,13 @@ from __future__ import annotations
 
 import math
 import numbers
+from datetime import datetime
 from typing import Any, NamedTuple, Optional
 
 from market_protocol.enums import PRE_OPEN_PHASES, MarketPhase
+
+from src.data_client.normalize import change_from
+from .market_hours import ET, is_pre_market_print
 
 
 def _number(value: Any) -> Optional[float]:
@@ -41,7 +45,7 @@ def pre_open_base(snap: dict[str, Any], phase: Optional[MarketPhase]) -> Optiona
     """The row's roll and last official close in a pre-open *phase*; None in any other.
 
     A row is unrolled when it quotes the regular session alone
-    (``regular_only``, it never rolls) or still carries the day's
+    (``regular_only``), comes from Yahoo (which never rolls), or still carries the day's
     ``regular_trading_change``. A row that names no ``regular_close`` field
     comes from a provider that does not roll, so it is unrolled too. Any
     other row has rolled. The last official close is a rolled row's previous
@@ -54,7 +58,10 @@ def pre_open_base(snap: dict[str, Any], phase: Optional[MarketPhase]) -> Optiona
     previous = _positive(snap.get("previous_close"))
     regular_only = snap.get("regular_only") is True
     change = _number(snap.get("regular_trading_change"))
-    if "regular_close" in snap and not regular_only and change is None:
+    # Yahoo pairs the trade with an explicit regular close even when it
+    # lacks the older close needed to compute the regular day's change.
+    unrolled = regular_only or change is not None or snap.get("source") == "yfinance"
+    if "regular_close" in snap and not unrolled:
         return PreOpenBase(True, previous)
     close = _positive(snap.get("regular_close"))
     if close is None and previous is not None and change is not None:
@@ -62,6 +69,31 @@ def pre_open_base(snap: dict[str, Any], phase: Optional[MarketPhase]) -> Optiona
     if close is None and regular_only:
         close = _positive(snap.get("price"))
     return PreOpenBase(False, close)
+
+
+class PreMarketMove(NamedTuple):
+    price: float
+    close: float
+    change: float
+    percent: float
+    rolled: bool
+
+
+def pre_market_move(snap: dict[str, Any], now: datetime | None = None) -> PreMarketMove | None:
+    """A trade this morning moves from the last official close even on a delayed feed."""
+    if snap.get("market_status") != "early_trading":
+        return None
+    price = _positive(snap.get("last_trade_price"))
+    stamp = _number(snap.get("last_trade_at"))
+    if price is None or stamp is None or not is_pre_market_print(int(stamp), now or datetime.now(ET)):
+        return None
+    base = pre_open_base(snap, MarketPhase.PRE)
+    if base is None or base.close is None:
+        return None
+    change, pct = change_from(price, base.close)
+    if change is None or pct is None:
+        return None
+    return PreMarketMove(price, base.close, change, pct, base.rolled)
 
 
 # The ``market_status`` of a row read while its venue trades overnight.

@@ -118,6 +118,7 @@ export interface SnapshotBatchResponse {
 
 /** A quote row's fields an extended-hours split reads (`splitSession`), as `sessionFields` reads them off a snapshot. */
 export interface ExtendedSessionFields {
+  source?: string;
   /** The row's own price as served, before a live tick is laid over it. */
   price?: number | null;
   previousClose?: number | null;

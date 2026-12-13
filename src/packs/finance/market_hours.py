@@ -37,6 +37,14 @@ def current_market_phase(now: datetime | None = None) -> str:
     return LEGACY_PHASE[get_calendar("XNYS").phase_at(_at(now))]
 
 
+def is_pre_market_print(stamp_ms: int | None, now: datetime) -> bool:
+    """Whether a trade printed in today's US pre-market by the time of this read."""
+    if not stamp_ms or not 0 < stamp_ms <= now.timestamp() * 1000:
+        return False
+    at = datetime.fromtimestamp(stamp_ms / 1000, ET)
+    return at.date() == now.astimezone(ET).date() and get_calendar("XNYS").phase_at(at) is MarketPhase.PRE
+
+
 def us_market_status(now: datetime | None = None) -> dict:
     """The legacy US market-status payload, read off the calendar.
 

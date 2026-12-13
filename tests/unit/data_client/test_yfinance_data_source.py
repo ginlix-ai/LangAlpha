@@ -14,6 +14,11 @@ from src.data_client.yfinance.data_source import (
 from src.data_client.yfinance.yahoo import yahoo_symbol
 
 
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    monkeypatch.setattr("src.data_client.yfinance.data_source.yahoo_quotes", lambda symbols: {})
+
+
 def _history_kwargs(**call_kwargs) -> dict:
     """Run _fetch_history with a stubbed Ticker; return the kwargs it passed."""
     ticker = MagicMock()
@@ -72,7 +77,7 @@ async def test_get_snapshots_returns_bare_index_symbol():
     must echo back the bare requested symbol ("GSPC") so the provider chain
     matches it instead of dropping it as unrequested. Regression for #287.
     """
-    def fake_fetch(sym: str) -> dict:
+    def fake_fetch(sym: str, ref) -> dict:
         # Mirrors the real fetch: echoes whatever symbol it was queried with.
         return {"symbol": sym, "price": 5000.0}
 
@@ -90,7 +95,7 @@ async def test_get_snapshots_returns_bare_index_symbol():
 @pytest.mark.asyncio
 async def test_get_snapshots_preserves_order_and_drops_failures():
     """Symbol restoration stays aligned when a fetch returns None."""
-    def fake_fetch(sym: str) -> dict | None:
+    def fake_fetch(sym: str, ref) -> dict | None:
         return None if sym == "^IXIC" else {"symbol": sym, "price": 1.0}
 
     with patch(
@@ -108,7 +113,7 @@ async def test_get_snapshots_preserves_order_and_drops_failures():
 async def test_get_snapshots_skips_only_the_symbol_yahoo_cannot_be_asked_for():
     """An unspellable symbol is a miss, not a failure of the batch; a batch of
     nothing else is refused with the reason."""
-    def fake_fetch(sym: str) -> dict:
+    def fake_fetch(sym: str, ref) -> dict:
         return {"symbol": sym, "price": 1.0}
 
     with patch(
@@ -126,7 +131,7 @@ async def test_get_snapshots_skips_only_the_symbol_yahoo_cannot_be_asked_for():
 @pytest.mark.asyncio
 async def test_get_snapshots_stocks_pass_symbol_through_unchanged():
     """Stocks aren't caret-prefixed; the symbol is returned as requested."""
-    def fake_fetch(sym: str) -> dict:
+    def fake_fetch(sym: str, ref) -> dict:
         return {"symbol": sym, "price": 190.0}
 
     with patch(

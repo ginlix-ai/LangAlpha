@@ -107,7 +107,6 @@ export function deriveStockQuote({
   const price = realTimePrice?.price ?? stockInfo?.Price ?? null;
   const change = realTimePrice?.change ?? null;
   const changePercent = realTimePrice?.changePercent ?? null;
-  const tone = toneOf(change);
   const previousClose = snapshot?.previous_close ?? quoteData?.previousClose ?? null;
 
   // A live tick (has a timestamp; quote rows don't) stands in for the
@@ -118,6 +117,9 @@ export function deriveStockQuote({
     livePrice: tickAt != null ? (realTimePrice?.price ?? null) : null,
   });
   const headline = { ...split, tone: toneOf(split.change) };
+  // Before the open, the row can still price yesterday's session. The
+  // change including extended hours follows this morning's trade.
+  const early = ext?.type === 'pre' ? ext : null;
 
   const isLive = wsStatus === 'connected' && isUSEquity(symbol) && wsHasData;
   const phase = effectivePhase(marketPhase, symbol);
@@ -135,10 +137,10 @@ export function deriveStockQuote({
   const quoteFields = { tier: snapshot?.tier, freshness: quoteFreshness };
 
   return {
-    price,
-    change,
-    changePercent,
-    tone,
+    price: early ? early.price : price,
+    change: early ? early.change : change,
+    changePercent: early ? early.pct : changePercent,
+    tone: toneOf(early ? early.change : change),
     headline,
     places: quotePlaces(symbol, { currency: snapshot?.currency, assetClass: snapshot?.asset_class, price: previousClose ?? price }),
     status,

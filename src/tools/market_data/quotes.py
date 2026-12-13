@@ -15,7 +15,7 @@ from .display import (
 )
 from .quote_format import (
     block_clock,
-    current_price,
+    current_figures,
     format_quote_block,
     print_phase,
     stamp_quote,
@@ -448,7 +448,7 @@ async def fetch_quote(
             snap.update(stamp_quote(snap, retrieved_at, ref=ref))
             # The row's price is the one its line shows: the last trade, which
             # before the open is all a snapshot has.
-            snap["price"] = current_price(snap)
+            snap["price"], snap["change"], snap["change_percent"] = current_figures(snap, retrieved_at)
             # The card prints each row in its listing currency; an index level
             # is a bare number, so index rows carry none, and neither does a
             # listing on a venue the protocol does not know.

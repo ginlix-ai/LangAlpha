@@ -104,6 +104,20 @@ def adjusts_nothing(asset_class: AssetClass | None, venue: str | None) -> bool:
     :func:`declared_venue`."""
     return asset_class in NO_CORPORATE_ACTIONS or venue == FUTURES_MIC
 
+
+def route_ref(symbol: str, is_index: bool) -> InstrumentRef | None:
+    """The instrument a chain request names, or None when the protocol cannot read it.
+
+    Index symbols travel caret-free through the chain, so the endpoint's idea
+    of the symbol rides as a hint; the protocol still overrules it on the asset
+    class, so a CN ETF asked for through an equity endpoint is a fund.
+    """
+    try:
+        return to_canonical(symbol, asset_class=AssetClass.INDEX if is_index else AssetClass.EQUITY)
+    except ValueError:
+        return None
+
+
 def declared_venue(ref: InstrumentRef | None) -> str | None:
     """The venue key a declaration ranks *ref* on; None for no instrument.
 

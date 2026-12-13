@@ -13,7 +13,7 @@ from typing import Any, NamedTuple, Optional
 
 from src.data_client.freshness import Freshness, FreshnessLabel, is_live, measure_quote
 from src.data_client.instrument_clock import clock_for_ref
-from src.packs.finance.quote_session import pre_open_base
+from src.packs.finance.quote_session import pre_market_move, pre_open_base
 from market_protocol import AssetClass, InstrumentRef, MarketPhase, display_spelling
 from market_protocol.freshness import QUOTE_LIVE_S
 
@@ -83,6 +83,16 @@ def current_price(snap: dict[str, Any]) -> Optional[float]:
         if value is not None:
             return value
     return None
+
+
+def current_figures(
+    snap: dict[str, Any], at: Optional[datetime] = None,
+) -> tuple[Optional[float], Optional[float], Optional[float]]:
+    """The displayed price, change and percent, all for the same session."""
+    early = pre_market_move(snap, at)
+    if early:
+        return early.price, early.change, early.percent
+    return current_price(snap), finite_or_none(snap.get("change")), finite_or_none(snap.get("change_percent"))
 
 
 class _Row(NamedTuple):
@@ -407,13 +417,12 @@ def _rolled_before_open(row: _Row, at: Optional[datetime]) -> bool:
 def _line(row: _Row, prev_price: Optional[float], at: Optional[datetime]) -> str:
     snap = row.snap
     parts = [_symbol_label(snap)]
-    price = current_price(snap)
+    price, _, pct = current_figures(snap, at)
     if price is not None:
         parts.append(price_text(price, row.ref))
     # A coin's vendors close its day at 00:00 UTC and report its volume as
     # money in the quote currency, not as a count of coins.
     coin = row.ref is not None and row.ref.asset_class is AssetClass.CRYPTO
-    pct = finite_or_none(snap.get("change_percent"))
     if pct is not None:
         # A print from an earlier venue day carries that session's move,
         # unless the row has rolled and measures it from that session's close.
@@ -497,8 +506,8 @@ def _venue_is_live(ref: Optional[InstrumentRef], session_name: str,
 def _stamp_entry(row: _Row, at: Optional[datetime] = None) -> str:
     """'NVDA $233.45 (+2.31%) @ 2026-07-01 10:30:00 CST' for one stamped row."""
     snap = row.snap
-    text = f"{_symbol_label(snap)} {price_text(current_price(snap), row.ref)}"
-    pct = finite_or_none(snap.get("change_percent"))
+    price, _, pct = current_figures(snap, at)
+    text = f"{_symbol_label(snap)} {price_text(price, row.ref)}"
     if pct is not None:
         text += f" ({'+' if pct >= 0 else ''}{pct:.2f}%)"
     clock = price_clock(*row, at)

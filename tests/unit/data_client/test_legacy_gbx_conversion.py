@@ -193,7 +193,7 @@ async def test_yfinance_intraday_us_untouched():
 async def test_yfinance_snapshot_lse_scaled_percent_and_volume_invariant():
     with patch(
         "src.data_client.yfinance.data_source._fetch_single_snapshot",
-        side_effect=lambda sym: _yf_snapshot(sym),
+        side_effect=lambda sym, ref: _yf_snapshot(sym),
     ):
         snaps = await YFinanceDataSource().get_snapshots([LSE])
     s = snaps[0]
@@ -209,9 +209,9 @@ async def test_yfinance_snapshot_lse_scaled_percent_and_volume_invariant():
 
 @pytest.mark.asyncio
 async def test_yfinance_snapshot_us_untouched():
-    with patch(
+    with patch("src.data_client.yfinance.data_source.yahoo_quotes", return_value={}), patch("src.data_client.yfinance.data_source.yahoo_quotes", return_value={}), patch(
         "src.data_client.yfinance.data_source._fetch_single_snapshot",
-        side_effect=lambda sym: _yf_snapshot(
+        side_effect=lambda sym, ref: _yf_snapshot(
             sym, price=190.0, previous_close=188.0, high=191.0, low=188.5,
         ),
     ):

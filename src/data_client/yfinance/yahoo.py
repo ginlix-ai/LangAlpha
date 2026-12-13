@@ -8,8 +8,14 @@ goes back through ``display_spelling`` before it leaves the package.
 
 from __future__ import annotations
 
+import logging
+from typing import Any
+
 import yfinance as yf
 from market_protocol import AssetClass, to_canonical, vendor_spelling
+
+
+logger = logging.getLogger(__name__)
 
 
 class _CookieCacheWithA3:
@@ -89,3 +95,33 @@ def yahoo_ticker(symbol: str) -> yf.Ticker:
 def yahoo_symbol_search(symbol: str, **kwargs) -> yf.Search:
     """A search keyed on a ticker; a free-text name query calls ``yf.Search`` as typed."""
     return yf.Search(yahoo_symbol(symbol), **kwargs)
+
+
+def yahoo_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
+    """One quote-only read for Yahoo spellings. A missing row leaves the chart intact."""
+    try:
+        # Use the same session and crumb as Ticker.info, without requesting
+        # company profiles and valuation history for each listing.
+        from yfinance.data import YfData
+
+        payload = YfData().get_raw_json(
+            "https://query1.finance.yahoo.com/v7/finance/quote",
+            params={
+                "symbols": ",".join(symbols),
+                "formatted": "false",
+                "fields": (
+                    "regularMarketTime,regularMarketPrice,regularMarketPreviousClose,"
+                    "regularMarketOpen,regularMarketDayHigh,regularMarketDayLow,regularMarketVolume,"
+                    "preMarketTime,preMarketPrice"
+                ),
+            },
+            timeout=5,
+        )
+        requested = set(symbols)
+        return {
+            row["symbol"]: row for row in payload["quoteResponse"]["result"]
+            if isinstance(row, dict) and isinstance(row.get("symbol"), str) and row["symbol"] in requested
+        }
+    except Exception:
+        logger.warning("yfinance.snapshot.no_quotes | count=%d", len(symbols), exc_info=True)
+        return {}

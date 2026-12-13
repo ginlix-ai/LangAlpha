@@ -239,6 +239,17 @@ class TestYFinanceFinancialSourceLive:
 class TestYFinanceDataSourceLive:
     """Hit real yfinance API for intraday and daily data."""
 
+    async def test_batch_quotes(self):
+        from src.data_client.yfinance.yahoo import yahoo_quotes
+
+        quotes = yahoo_quotes(["AAPL", "MSFT"])
+        assert set(quotes) == {"AAPL", "MSFT"}
+        for quote in quotes.values():
+            assert quote["regularMarketTime"] > 0
+            assert quote["regularMarketPrice"] > 0
+            if quote.get("preMarketPrice") is not None:
+                assert quote["preMarketTime"] > 0
+
     async def test_intraday_1min(self):
         from src.data_client.yfinance.data_source import YFinanceDataSource
 

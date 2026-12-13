@@ -38,6 +38,20 @@ describe('deriveStockQuote', () => {
     expect(q.headline).toEqual({ price: 101.23, change: 1.23, pct: 1.23, tone: 'positive' });
   });
 
+  it('includes the early trade in the change cell while the headline keeps the regular move', () => {
+    const q = deriveStockQuote({
+      ...base,
+      marketStatus: { market: 'extended-hours', earlyHours: true },
+      snapshot: { symbol: 'AMD', price: 95, previous_close: 100, regular_close: 95, regular_trading_change: -5,
+        early_trading_change: 1.9, early_trading_change_percent: 2 },
+      realTimePrice: { ...row, price: 95, change: -5, changePercent: -5 },
+    });
+    expect(q.headline).toMatchObject({ price: 95, pct: -5, tone: 'negative' });
+    expect(q.price).toBeCloseTo(96.9);
+    expect(q.changePercent).toBeCloseTo(2);
+    expect(q.tone).toBe('positive');
+  });
+
   it('headlines the settled close after hours and keeps the session move in ext', () => {
     const q = deriveStockQuote({
       ...base,
