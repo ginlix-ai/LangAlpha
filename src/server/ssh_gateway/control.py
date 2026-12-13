@@ -173,15 +173,22 @@ class Controls:
         if wanted != self._written.get(tunnel_id):
             self._writing.add(tunnel_id)
             self._spawn(self._write(tunnel_id))
-        elif self._login_of(tunnel_id) is None:
-            # Nothing is up and the last word is written: nothing is kept.
+        elif tunnel_id not in self._tunnels() and not self._lock(tunnel_id).locked():
+            # Nothing is up, none is connecting, and the last word is
+            # written: nothing is kept. A connect in flight holds the lock,
+            # and may yet clear the row, which the last word then outlives.
             self._standing.pop(tunnel_id, None)
             self._written.pop(tunnel_id, None)
 
-    def connected(self, tunnel_id: str) -> None:
-        """A connect cleared the tunnel's row, under its lock: whatever was
-        written there is gone, so the word that speaks now is written again."""
-        self._written.pop(tunnel_id, None)
+    def connected(self, tunnel_id: str, *, cleared: bool = True) -> None:
+        """A connect cleared the tunnel's row, under its lock, so the word
+        that speaks now is written again. One whose write failed may have
+        cleared it or not (``cleared`` False): the word is written again as
+        the same login's, so a row left as it was keeps its since."""
+        if cleared:
+            self._written.pop(tunnel_id, None)
+        elif (written := self._written.get(tunnel_id)) is not None:
+            self._written[tunnel_id] = (written[0], 0)
         self.sync(tunnel_id)
 
     async def _write(self, tunnel_id: str) -> None:
@@ -230,6 +237,7 @@ class Controls:
                         tunnel_id,
                         session.word() if session is not None else [],
                         continues=written is not None and written[0] is session,
+                        held=self._login_of(tunnel_id) is not None,
                     )
             except Exception as e:
                 return e

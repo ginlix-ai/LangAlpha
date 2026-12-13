@@ -7,6 +7,7 @@ liveness stays in ``ssh_tunnels``, which the gateway alone writes.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, AsyncIterator, Callable, Dict, List, Mapping, Optional
 
 import psycopg
@@ -79,7 +80,8 @@ async def _rewrite_health(
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                f"SELECT {_HEALTH_COLUMNS}, user_id, {LIVE_SQL} AS live, NOW() AS now "
+                f"SELECT {_HEALTH_COLUMNS}, user_id, reported_at, {LIVE_SQL} AS live, "
+                "NOW() AS now "
                 "FROM ssh_tunnels WHERE tunnel_id = %s::uuid FOR UPDATE",
                 (tunnel_id,),
             )
@@ -98,18 +100,34 @@ async def _rewrite_health(
 
 
 async def record_control(
-    tunnel_id: str, word: List[Mapping[str, Any]], *, continues: bool = False
+    tunnel_id: str,
+    word: List[Mapping[str, Any]],
+    *,
+    continues: bool = False,
+    held: bool = True,
 ) -> None:
     """Write the word of the login that speaks for a tunnel's machine, what
     its helper said on its control channel (``ControlSession.word``), as the
     tunnel's stored health in place of any other login's; ``continues`` when
-    the row holds that login's earlier word (``tunnel_health.spoken``)."""
+    the row holds that login's earlier word (``tunnel_health.spoken``).
+
+    A word written once its login is gone (``held`` False) does not stand
+    over a signed report made after the latest of it was heard: the report
+    is the machine's newer word."""
 
     def change(stored: tunnel_health.Stored, row: Mapping[str, Any]):
+        if not held and not row["live"] and _reported_after(row, word):
+            return None
         new = tunnel_health.spoken(stored, word, row["now"], continues=continues)
         return new if new != stored else None
 
     await _rewrite_health(tunnel_id, change)
+
+
+def _reported_after(row: Mapping[str, Any], word: List[Mapping[str, Any]]) -> bool:
+    reported = row.get("reported_at")
+    heard = [m["heard_at"] for m in word if isinstance(m.get("heard_at"), datetime)]
+    return reported is not None and (not heard or reported > max(heard))
 
 
 async def tunnel_public_key(tunnel_id: str) -> Optional[str]:

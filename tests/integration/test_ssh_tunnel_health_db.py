@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 import pytest
@@ -152,6 +153,23 @@ async def test_a_report_is_kept_only_while_the_tunnel_is_down(tunnel, test_db_po
     async with test_db_pool.connection() as conn:
         await conn.execute("DELETE FROM ssh_tunnels WHERE tunnel_id = %s", (tunnel,))
     assert not await health_db.record_report(tunnel, report)
+
+
+async def test_a_word_written_after_its_login_went_keeps_a_newer_report(tunnel):
+    """A word whose write was retried past its login's end does not stand
+    over the signed report the machine made after it was heard; one heard
+    after the report does."""
+    report = HelperReport(checks=[{"name": "tcp_gateway", "ok": False}]).model_dump(mode="json")
+    heard = datetime.now(timezone.utc) - timedelta(seconds=30)
+    await db.mark_disconnected(tunnel)
+    assert await health_db.record_report(tunnel, report)
+
+    await health_db.record_control(tunnel, [{**HELLO, "heard_at": heard}], held=False)
+    assert (await _row(tunnel))["health"] == "blocked"
+
+    later = datetime.now(timezone.utc) + timedelta(seconds=5)
+    await health_db.record_control(tunnel, [{"type": "sleeping", "heard_at": later}], held=False)
+    assert (await _row(tunnel))["health"] == "asleep"
 
 
 async def test_an_answer_lands_only_on_its_ask_and_keeps_logs_only_when_asked(

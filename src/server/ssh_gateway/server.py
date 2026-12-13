@@ -90,6 +90,10 @@ class Gateway:
         # The tunnels this run wrote connected and has not written down since:
         # a forward refused before its connect landed has nothing to undo.
         self._marked_up: set[str] = set()
+        # The login dials last went to, per tunnel whose forwards are all
+        # closed or connecting: why it ended is why the tunnel went down,
+        # not why a login dials never reached ended.
+        self._last_dialed: dict[str, Login] = {}
         # Held by a login while it looks its tunnel up.
         self.login_lookups = asyncio.Semaphore(admission.login_lookup_slots())
         # Held by a failed dial while it reads why.
@@ -231,7 +235,7 @@ class Gateway:
                 exists = None
                 # The write may have landed before it failed, clearing the
                 # row's health; writing the word again costs nothing.
-                self.controls.connected(tunnel_id)
+                self.controls.connected(tunnel_id, cleared=False)
             if exists:
                 self._marked_up.add(tunnel_id)
                 tunnel_event("connected", tunnel_id)
@@ -248,6 +252,7 @@ class Gateway:
             self.forward_closed(fwd)
             return False
         fwd.ready = True
+        self._last_dialed.pop(tunnel_id, None)
         # Dials go to this login now, and its row is its own word, none yet.
         self.controls.sync(tunnel_id)
         logger.info(
@@ -266,6 +271,8 @@ class Gateway:
         if not forwards or fwd not in forwards:
             return
         told = self._control_of(tunnel_id)
+        if self._dialed_login(tunnel_id) is fwd.login:
+            self._last_dialed[tunnel_id] = fwd.login
         forwards.remove(fwd)
         if not forwards:
             del self._forwards[tunnel_id]
@@ -273,8 +280,11 @@ class Gateway:
             return
         if fwd.ready:
             logger.info("Tunnel %s down (%d connected)", tunnel_id, len(forwards))
+        if self._dialed_login(tunnel_id) is not None:
+            self._last_dialed.pop(tunnel_id, None)
         if not forwards:
-            self._spawn(self._write_disconnected(tunnel_id, fwd.login))
+            ended = self._last_dialed.pop(tunnel_id, fwd.login)
+            self._spawn(self._write_disconnected(tunnel_id, ended))
         # The row holds the word of the login dials go to, which may have
         # changed, or of this one's connect, which cleared it.
         self.controls.sync(tunnel_id)
