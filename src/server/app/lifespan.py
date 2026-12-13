@@ -17,6 +17,7 @@ from typing import Any
 from fastapi import FastAPI
 
 from harness.config import ConfigRefused
+from harness.config.file_utils import overlays_layered
 from harness.core.sandbox.platform_secrets import PlatformSecretError
 from src.packs import ServerPart, load_packs
 from src.server import runtime
@@ -341,6 +342,10 @@ async def _lifespan(
     # Configure logging based on environment settings (first thing on startup)
     configure_logging()
     logger.info(f"Event loop: {type(asyncio.get_running_loop()).__module__}")
+    # Each overlay's own line came before logging was set up to show it (the
+    # setup reads config.yaml), so they are named again here.
+    if layered := overlays_layered():
+        logger.info(f"Config overlays layered: {', '.join(layered)}")
     # Before anything starts a child: MCP servers below, CLIs and commands later.
     from src.server.utils.child_fds import keep_descriptors_from_children
 
