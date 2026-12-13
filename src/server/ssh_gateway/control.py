@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Coroutine, Iterable
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from typing import TYPE_CHECKING, Any, Optional
 
 import asyncssh
@@ -62,6 +62,10 @@ _SAID_MAX = 32
 _LISTEN_RETRY_S = 5
 # The pauses before a failed write of what a helper said is tried again.
 _SAID_RETRY_S = (1, 2, 4, 8, 16)
+# The pauses before a failed read of what a machine is sent is tried again.
+_READ_RETRY_S = (1, 2, 4, 8, 16)
+# What a read that gave up returns, which no row's answer is.
+_UNREAD: Any = object()
 
 
 def _aged(said: list[tuple[float, dict]]) -> list[dict]:
@@ -232,18 +236,39 @@ class Controls:
 
     # -- What the gateway sends ----------------------------------------------------
 
-    async def _settings(self, tunnel_id: str) -> Optional[dict]:
+    async def _read(
+        self, session: ControlSession, what: str, read: Callable[[str], Awaitable[Any]]
+    ) -> Any:
+        """*read* of the row of *session*'s tunnel, or ``_UNREAD`` once it
+        gives up. A failed read is tried again after a pause while *session*
+        is still the channel its tunnel is told things on: a kick is taken
+        once, so a read lost to a passing database error would leave the
+        owner's choice or ask unsent until the machine next said hello."""
+        tunnel_id = session.tunnel_id
+        for pause in (*_READ_RETRY_S, None):
+            try:
+                async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
+                    return await read(tunnel_id)
+            except Exception as e:
+                failed = e
+            if pause is None or self.session_of(tunnel_id) is not session:
+                logger.warning("Could not read tunnel %s's %s: %r", tunnel_id, what, failed)
+                return _UNREAD
+            logger.info("Could not read tunnel %s's %s yet: %r", tunnel_id, what, failed)
+            await asyncio.sleep(pause)
+        return _UNREAD  # pragma: no cover
+
+    async def _settings(self, session: ControlSession) -> Optional[dict]:
         """The ``settings`` a machine is sent, from its tunnel's row, and
-        where the deployment's API is; None with nothing to tell."""
+        where the deployment's API is; None with nothing to tell, and
+        ``_UNREAD`` when the row could not be read, since settings without
+        the owner's choice would read to the helper as no choice."""
+        keep_awake = await self._read(session, "settings", health_db.tunnel_keep_awake)
+        if keep_awake is _UNREAD:
+            return _UNREAD
         settings: dict = {"type": "settings"}
         if api := helper_api():
             settings["api"] = api
-        try:
-            async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
-                keep_awake = await health_db.tunnel_keep_awake(tunnel_id)
-        except Exception as e:
-            logger.warning("Could not read the settings of tunnel %s: %r", tunnel_id, e)
-            keep_awake = None
         if keep_awake is not None:
             settings["keep_awake"] = keep_awake
         return settings if len(settings) > 1 else None
@@ -258,24 +283,18 @@ class Controls:
         self._settling[session] = False
         try:
             while True:
-                settings = await self._settings(session.tunnel_id)
+                settings = await self._settings(session)
                 if not self._settling[session]:
                     break
                 self._settling[session] = False
         finally:
             del self._settling[session]
-        if settings is not None:
+        if settings is not None and settings is not _UNREAD:
             session.send(settings)
 
     async def _send_collect(self, session: ControlSession) -> None:
-        tunnel_id = session.tunnel_id
-        try:
-            async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
-                ask = await health_db.diagnostics_ask(tunnel_id)
-        except Exception as e:
-            logger.warning("Could not read tunnel %s's ask for diagnostics: %r", tunnel_id, e)
-            return
-        if ask is not None:
+        ask = await self._read(session, "ask for diagnostics", health_db.diagnostics_ask)
+        if ask is not None and ask is not _UNREAD:
             session.send({"type": "collect", "id": ask["id"], "logs": ask["logs"]})
 
     def kicked(self, payload: str) -> None:

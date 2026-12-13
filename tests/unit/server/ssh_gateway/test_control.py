@@ -505,6 +505,95 @@ async def test_a_choice_changed_while_settings_are_read_is_sent_last(health):
     assert session.sent == [{"type": "settings", "keep_awake": False}]
 
 
+class _Told:
+    """A control channel as :class:`control.Controls` sends on it."""
+
+    tunnel_id = TUNNEL
+
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    def send(self, message: dict) -> bool:
+        self.sent.append(message)
+        return True
+
+
+def _controls(session_of) -> tuple[control.Controls, set[asyncio.Task]]:
+    tasks: set[asyncio.Task] = set()
+    controls = control.Controls(
+        lock=lambda _: asyncio.Lock(),
+        spawn=lambda coro: tasks.add(asyncio.ensure_future(coro)),
+        lookups=asyncio.Semaphore(4),
+        session_of=session_of,
+        tunnels=lambda: (TUNNEL,),
+    )
+    return controls, tasks
+
+
+@pytest.mark.asyncio
+async def test_a_kick_whose_read_failed_is_sent_once_a_later_read_succeeds(
+    health, monkeypatch
+):
+    """A kick is taken once, so a passing database error must not leave the
+    owner's choice or ask unsent while the channel stays open."""
+    monkeypatch.setattr(control, "_READ_RETRY_S", (0.01, 0.01))
+    failures = {"settings": 1, "collect": 1}
+
+    async def tunnel_keep_awake(tunnel_id):
+        if failures["settings"]:
+            failures["settings"] -= 1
+            raise ConnectionError("server closed the connection unexpectedly")
+        return True
+
+    async def diagnostics_ask(tunnel_id):
+        if failures["collect"]:
+            failures["collect"] -= 1
+            raise TimeoutError()
+        return {"id": "ask-1", "logs": True}
+
+    health.tunnel_keep_awake = tunnel_keep_awake
+    health.diagnostics_ask = diagnostics_ask
+    session = _Told()
+    controls, tasks = _controls(lambda _: session)
+
+    for send in ("settings", "collect"):
+        controls.kicked(json.dumps({"tunnel_id": TUNNEL, "send": send}))
+    await asyncio.wait_for(asyncio.gather(*tasks), 2)
+
+    assert sorted(session.sent, key=lambda m: m["type"]) == [
+        {"type": "collect", "id": "ask-1", "logs": True},
+        {"type": "settings", "keep_awake": True},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_read_that_keeps_failing_stops_once_the_channel_is_not_current(
+    health, monkeypatch
+):
+    """Settings missing the owner's choice are never sent for a failed read,
+    and the retries end with the channel they were for."""
+    monkeypatch.setattr(control, "_READ_RETRY_S", (0.01,) * 50)
+    session = _Told()
+    current: dict = {"session": session}
+    reads = 0
+
+    async def tunnel_keep_awake(tunnel_id):
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            current["session"] = None
+        raise ConnectionError("server closed the connection unexpectedly")
+
+    health.tunnel_keep_awake = tunnel_keep_awake
+    controls, tasks = _controls(lambda _: current["session"])
+
+    controls.kicked(json.dumps({"tunnel_id": TUNNEL, "send": "settings"}))
+    await asyncio.wait_for(asyncio.gather(*tasks), 2)
+
+    assert reads == 2
+    assert session.sent == []
+
+
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_kick_with_nothing_asked_sends_nothing(tunnels, machine):
