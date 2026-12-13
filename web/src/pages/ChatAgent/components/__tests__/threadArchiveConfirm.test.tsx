@@ -72,11 +72,7 @@ describe('NavigationPanel — archive confirm', () => {
         }}
         currentWorkspaceId={WS_ID}
         currentThreadId={THREAD_ID}
-        agents={[]}
-        activeAgentId={null}
         expandWorkspace={vi.fn()}
-        onSelectAgent={vi.fn()}
-        onRemoveAgent={vi.fn()}
         onNavigateThread={vi.fn()}
         onArchiveThread={onArchiveThread}
       />,

@@ -1,13 +1,3 @@
-/**
- * Coverage for the agent-row rendering changes:
- *  - subagents prefer their description over the displayId / "Worker" name.
- *  - main agent renders without a leading icon; subagents render `└─`.
- *  - long descriptions clip with truncate + reveal full text via title.
- *
- * The panel renders agent rows only when (workspace expanded) AND (thread is
- * the current thread, expanded). Each test wires currentWorkspaceId +
- * currentThreadId so the rows mount on first render.
- */
 import React from 'react';
 import { beforeAll, describe, it, expect, vi, type Mock } from 'vitest';
 import { render as rtlRender, screen, within, waitFor } from '@testing-library/react';
@@ -17,7 +7,6 @@ import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import NavigationPanel from '../NavigationPanel';
 import { resetNavPanelExpansion, forgetNavPanelExpansion, expandedWorkspaces } from '../navExpansionStore';
-import { toSidebarAgentRow } from '../../session/subagents/subagentStatus';
 import { loadNavTreeKit } from '../navTreeKit';
 import { markThreadDeleted } from '@/lib/deletedThreads';
 
@@ -25,9 +14,6 @@ import { markThreadDeleted } from '@/lib/deletedThreads';
 // up front so these cases run against the tree people actually use.
 beforeAll(() => loadNavTreeKit());
 
-// `t()` identity mock — we don't depend on bundled English copy here, but
-// the component reads i18n keys for some labels and we want the fallback
-// strings ("Worker") to come from the agents array, not from t().
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -52,225 +38,22 @@ function render(ui: React.ReactElement) {
 const WS_ID = 'ws-1';
 const THREAD_ID = 'thread-1';
 
-interface RenderOpts {
-  /** Wire-shaped agent fixtures, projected through toSidebarAgentRow exactly
-   *  like useSubagentTabs does — so status derivation stays covered here. */
-  agents: Parameters<typeof toSidebarAgentRow>[0][];
-}
-
-function renderPanel({ agents }: RenderOpts) {
-  return render(
+it('navigates when the current thread is picked again', async () => {
+  const onNavigateThread = vi.fn();
+  render(
     <NavigationPanel
       workspaces={[{ workspace_id: WS_ID, name: 'Test workspace', is_home: false }]}
       workspaceThreads={{
-        [WS_ID]: {
-          threads: [{ thread_id: THREAD_ID, title: 'Test thread' }],
-          loading: false,
-        },
+        [WS_ID]: { threads: [{ thread_id: THREAD_ID, title: 'Test thread' }], loading: false },
       }}
       currentWorkspaceId={WS_ID}
       currentThreadId={THREAD_ID}
-      agents={agents.map(toSidebarAgentRow)}
-      activeAgentId={null}
       expandWorkspace={vi.fn()}
-      onSelectAgent={vi.fn()}
-      onRemoveAgent={vi.fn()}
-      onNavigateThread={vi.fn()}
+      onNavigateThread={onNavigateThread}
     />,
   );
-}
-
-describe('NavigationPanel: the current thread row', () => {
-  function renderCurrent(agents: Parameters<typeof toSidebarAgentRow>[0][]) {
-    const onNavigateThread = vi.fn();
-    render(
-      <NavigationPanel
-        workspaces={[{ workspace_id: WS_ID, name: 'Test workspace', is_home: false }]}
-        workspaceThreads={{
-          [WS_ID]: { threads: [{ thread_id: THREAD_ID, title: 'Test thread' }], loading: false },
-        }}
-        currentWorkspaceId={WS_ID}
-        currentThreadId={THREAD_ID}
-        agents={agents.map(toSidebarAgentRow)}
-        activeAgentId={null}
-        expandWorkspace={vi.fn()}
-        onSelectAgent={vi.fn()}
-        onRemoveAgent={vi.fn()}
-        onNavigateThread={onNavigateThread}
-      />,
-    );
-    return onNavigateThread;
-  }
-
-  it('is a pick with no agents to show, which the mobile drawer closes on', async () => {
-    const onNavigateThread = renderCurrent([{ id: 'main', name: 'Lead Agent', isMainAgent: true }]);
-    await userEvent.click(screen.getByText('Test thread'));
-    expect(onNavigateThread).toHaveBeenCalledWith(WS_ID, THREAD_ID);
-  });
-
-  it('toggles its agents when it has them, and is not a pick', async () => {
-    const onNavigateThread = renderCurrent([
-      { id: 'main', name: 'Lead Agent', isMainAgent: true },
-      { id: 'sub-1', name: 'Worker', isMainAgent: false },
-    ]);
-    await userEvent.click(screen.getByText('Test thread'));
-    expect(onNavigateThread).not.toHaveBeenCalled();
-  });
-});
-
-describe('NavigationPanel — subagent description fallback', () => {
-  it('renders the trimmed description in place of the displayId / Worker name', () => {
-    renderPanel({
-      agents: [
-        { id: 'main', name: 'Lead Agent', isMainAgent: true },
-        {
-          id: 'sub-1',
-          name: 'Task-k7Xm2p',
-          description: 'Research AAPL Q3 revenue drivers',
-          isMainAgent: false,
-        },
-      ],
-    });
-
-    expect(screen.getByText('Research AAPL Q3 revenue drivers')).toBeInTheDocument();
-    expect(screen.queryByText('Task-k7Xm2p')).toBeNull();
-  });
-
-  it('falls back to agent.name when description is empty / whitespace-only / null', () => {
-    renderPanel({
-      agents: [
-        { id: 'main', name: 'Lead Agent', isMainAgent: true },
-        { id: 'sub-1', name: 'Worker', description: '   ', isMainAgent: false },
-        { id: 'sub-2', name: 'Worker', description: undefined, isMainAgent: false },
-        // JSON wire shape: backend may emit `null` rather than omit the field.
-        // The runtime guard (`typeof description === 'string'`) lives in
-        // toSidebarAgentRow — pinning it here so a future refactor to a truthy
-        // check doesn't silently break for `description: 0` or other falsy
-        // non-strings.
-        { id: 'sub-3', name: 'Worker', description: null as unknown as undefined, isMainAgent: false },
-      ],
-    });
-
-    expect(screen.getAllByText('Worker').length).toBe(3);
-  });
-
-  it('ignores description on the main agent row and always renders agent.name', () => {
-    renderPanel({
-      agents: [
-        // A main agent that carries a description should still render as
-        // 'Lead Agent' — the description fallback is gated on !isMainAgent.
-        { id: 'main', name: 'Lead Agent', description: 'should be ignored', isMainAgent: true },
-        { id: 'sub-1', name: 'Worker', description: 'visible sub label', isMainAgent: false },
-      ],
-    });
-
-    expect(screen.getByText('Lead Agent')).toBeInTheDocument();
-    expect(screen.queryByText('should be ignored')).toBeNull();
-    expect(screen.getByText('visible sub label')).toBeInTheDocument();
-  });
-
-  it('exposes the full description via the title attribute for hover-reveal', () => {
-    const long = 'a'.repeat(300);
-    renderPanel({
-      agents: [
-        { id: 'main', name: 'Lead Agent', isMainAgent: true },
-        { id: 'sub-1', name: 'Worker', description: long, isMainAgent: false },
-      ],
-    });
-
-    const label = screen.getByTitle(long);
-    expect(label).toBeInTheDocument();
-    expect(label.textContent).toBe(long);
-  });
-});
-
-describe('NavigationPanel — hierarchy markers', () => {
-  // Rows are queried via `data-testid="agent-row"` + `data-agent-role` rather
-  // than the styling-hook class `.nav-panel-agent-row` so that a CSS refactor
-  // can rename the class without silently breaking these tests.
-  function findRows() {
-    const rows = screen.getAllByTestId('agent-row');
-    const mainRow = rows.find((r) => r.dataset.agentRole === 'main') as HTMLElement;
-    const subRow = rows.find((r) => r.dataset.agentRole === 'sub') as HTMLElement;
-    return { rows, mainRow, subRow };
-  }
-
-  it('renders the └─ glyph for subagent rows but not for the main agent row', () => {
-    renderPanel({
-      agents: [
-        { id: 'main', name: 'Lead Agent', isMainAgent: true },
-        { id: 'sub-1', name: 'Worker', description: 'Build DCF', isMainAgent: false },
-      ],
-    });
-
-    const { rows, mainRow, subRow } = findRows();
-    expect(rows.length).toBe(2);
-
-    // Main-agent row: no glyph in its DOM subtree.
-    expect(mainRow.textContent).not.toContain('└─');
-    expect(within(mainRow).queryByText('Lead Agent')).toBeInTheDocument();
-
-    // Subagent row: glyph appears as its own aria-hidden inline span.
-    expect(subRow.textContent).toContain('└─');
-    expect(within(subRow).queryByText('Build DCF')).toBeInTheDocument();
-  });
-
-  it('marks the hierarchy glyph aria-hidden so screen readers ignore it', () => {
-    renderPanel({
-      agents: [
-        { id: 'main', name: 'Lead Agent', isMainAgent: true },
-        { id: 'sub-1', name: 'Worker', description: 'Build DCF', isMainAgent: false },
-      ],
-    });
-
-    const { subRow } = findRows();
-    const glyph = Array.from(subRow.children).find((c) => c.textContent === '└─');
-    expect(glyph).toBeTruthy();
-    expect(glyph!.getAttribute('aria-hidden')).toBe('true');
-  });
-});
-
-describe('NavigationPanel — terminal status badges', () => {
-  // The status badge is the sidebar's only at-a-glance signal. Its icons are
-  // an implementation detail (lucide class names churn), but the SEMANTIC
-  // contract is stable: a genuinely running task spins; a terminal one never
-  // does. This is the regression lock for "an errored task keeps spinning".
-  const rowFor = (id: string): HTMLElement => {
-    const row = screen
-      .getAllByTestId('agent-row')
-      .find((r) => r.dataset.agentRole === 'sub' && r.textContent?.includes(id));
-    return row as HTMLElement;
-  };
-
-  it('spins only for a running task, never for a terminal one', () => {
-    renderPanel({
-      agents: [
-        { id: 'main', name: 'Lead Agent', isMainAgent: true },
-        // A non-terminal status WITH transcript derives to 'active' → spins.
-        { id: 's-run', name: 'Worker', description: 'running-task', status: 'running', messages: [{ role: 'assistant' }], isMainAgent: false },
-        { id: 's-err', name: 'Worker', description: 'errored-task', status: 'error', isMainAgent: false },
-        { id: 's-canc', name: 'Worker', description: 'cancelled-task', status: 'cancelled', isMainAgent: false },
-        { id: 's-done', name: 'Worker', description: 'done-task', status: 'completed', isMainAgent: false },
-      ],
-    });
-
-    // The running glyph is the shared ascii Loader (role="status"), matching
-    // the running-thread row — not a CSS animation class. Its aria-label goes
-    // through t(), which this file identity-mocks, so assert the role alone.
-    const spinner = (id: string) =>
-      rowFor(id).querySelector('[role="status"]');
-    expect(spinner('running-task')).toBeTruthy();
-    // Terminal outcomes must NOT spin — the bug was an errored task spinning forever.
-    expect(spinner('errored-task')).toBeNull();
-    expect(spinner('cancelled-task')).toBeNull();
-    expect(spinner('done-task')).toBeNull();
-    // Exceptional terminal rows render a status glyph plus the hover ✕ remove
-    // button; completed is deliberately glyph-free — its only svg is the ✕
-    // (a checkmark beside that button read as a second control).
-    expect(rowFor('errored-task').querySelectorAll('svg')).toHaveLength(2);
-    expect(rowFor('cancelled-task').querySelectorAll('svg')).toHaveLength(2);
-    expect(rowFor('done-task').querySelectorAll('svg')).toHaveLength(1);
-  });
+  await userEvent.click(screen.getByText('Test thread'));
+  expect(onNavigateThread).toHaveBeenCalledWith(WS_ID, THREAD_ID);
 });
 
 describe('NavigationPanel — workspace render order', () => {
@@ -285,11 +68,7 @@ describe('NavigationPanel — workspace render order', () => {
         workspaceThreads={{}}
         currentWorkspaceId="ws-c"
         currentThreadId={null}
-        agents={[]}
-        activeAgentId={null}
         expandWorkspace={vi.fn()}
-        onSelectAgent={vi.fn()}
-        onRemoveAgent={vi.fn()}
         onNavigateThread={vi.fn()}
       />,
     );
@@ -308,11 +87,7 @@ describe('NavigationPanel — show more threads', () => {
         workspaceThreads={{ [WS_ID]: threadsData }}
         currentWorkspaceId={WS_ID}
         currentThreadId={null}
-        agents={[]}
-        activeAgentId={null}
         expandWorkspace={vi.fn()}
-        onSelectAgent={vi.fn()}
-        onRemoveAgent={vi.fn()}
         onNavigateThread={vi.fn()}
         onLoadMoreThreads={onLoadMoreThreads}
       />,
@@ -369,11 +144,7 @@ describe('NavigationPanel — active-thread auto-reveal', () => {
         workspaceThreads={{ [WS_ID]: opts.threadsData }}
         currentWorkspaceId={WS_ID}
         currentThreadId={opts.currentThreadId}
-        agents={[]}
-        activeAgentId={null}
         expandWorkspace={vi.fn()}
-        onSelectAgent={vi.fn()}
-        onRemoveAgent={vi.fn()}
         onNavigateThread={vi.fn()}
         onLoadMoreThreads={onLoadMoreThreads}
       />,
@@ -439,11 +210,7 @@ describe('NavigationPanel — active-thread auto-reveal', () => {
         workspaceThreads={{ [WS_ID]: { threads, loading: false, total: 185 } }}
         currentWorkspaceId={WS_ID}
         currentThreadId={currentThreadId}
-        agents={[]}
-        activeAgentId={null}
         expandWorkspace={vi.fn()}
-        onSelectAgent={vi.fn()}
-        onRemoveAgent={vi.fn()}
         onNavigateThread={vi.fn()}
         onLoadMoreThreads={onLoadMoreThreads}
       />
@@ -527,11 +294,7 @@ describe('NavigationPanel — workspace drag-reorder affordances', () => {
         workspaceThreads={{}}
         currentWorkspaceId="ws-a"
         currentThreadId={null}
-        agents={[]}
-        activeAgentId={null}
         expandWorkspace={vi.fn()}
-        onSelectAgent={vi.fn()}
-        onRemoveAgent={vi.fn()}
         onNavigateThread={vi.fn()}
         onReorderWorkspace={onReorderWorkspace}
       />,
@@ -569,11 +332,7 @@ describe('NavigationPanel — expansion survives remounts', () => {
         }}
         currentWorkspaceId={currentWorkspaceId}
         currentThreadId={null}
-        agents={[]}
-        activeAgentId={null}
         expandWorkspace={expandWorkspace}
-        onSelectAgent={vi.fn()}
-        onRemoveAgent={vi.fn()}
         onNavigateThread={vi.fn()}
       />,
     );
@@ -657,11 +416,7 @@ describe('NavigationPanel — shared expansion across instances', () => {
         }}
         currentWorkspaceId={currentWorkspaceId}
         currentThreadId={null}
-        agents={[]}
-        activeAgentId={null}
         expandWorkspace={vi.fn()}
-        onSelectAgent={vi.fn()}
-        onRemoveAgent={vi.fn()}
         onNavigateThread={vi.fn()}
       />,
     );
@@ -710,11 +465,7 @@ describe('NavigationPanel — shared expansion across instances', () => {
         }}
         currentWorkspaceId={currentWorkspaceId}
         currentThreadId={null}
-        agents={[]}
-        activeAgentId={null}
         expandWorkspace={vi.fn()}
-        onSelectAgent={vi.fn()}
-        onRemoveAgent={vi.fn()}
         onNavigateThread={vi.fn()}
       />,
     );
@@ -737,31 +488,5 @@ describe('NavigationPanel — shared expansion across instances', () => {
 
     // ws-b must still be expanded — manual expansion persists across navigation.
     expect(within(second.container).getByText('Thread B1')).toBeInTheDocument();
-  });
-});
-
-describe('NavigationPanel — thread agent expansion', () => {
-  // The rows are memoized so the sidebar stays still during streaming, and the
-  // expansion store mutates one long-lived Set rather than replacing it. A memo
-  // that took that Set as its only signal compared equal on every toggle and
-  // froze the agent rows in whatever state they first rendered.
-  it('collapses and reopens the current thread agent rows on the chevron', async () => {
-    resetNavPanelExpansion();
-    const user = userEvent.setup();
-    renderPanel({
-      agents: [
-        { id: 'main', name: 'Lead Agent', isMainAgent: true },
-        { id: 'sub-1', name: 'Worker', description: 'Research revenue drivers', isMainAgent: false },
-      ],
-    });
-
-    // The current thread opens itself on mount, so its rows start visible.
-    expect(screen.getByText('Research revenue drivers')).toBeInTheDocument();
-
-    await user.click(screen.getByLabelText('nav.collapseAgents'));
-    await waitFor(() => expect(screen.queryByText('Research revenue drivers')).toBeNull());
-
-    await user.click(screen.getByLabelText('nav.expandAgents'));
-    await waitFor(() => expect(screen.getByText('Research revenue drivers')).toBeInTheDocument());
   });
 });

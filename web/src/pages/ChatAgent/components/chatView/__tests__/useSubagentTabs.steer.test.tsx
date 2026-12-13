@@ -70,6 +70,7 @@ function harness() {
         activeAgentId,
         setActiveAgentId,
         cards: cardState.cards,
+        historyEntries: {},
         updateSubagentCard: cardState.updateSubagentCard,
         // How useChatMessages binds it: to the transcripts the stream writes.
         sendSubagentInstruction: (tid: string, agentId: string, content: string) =>

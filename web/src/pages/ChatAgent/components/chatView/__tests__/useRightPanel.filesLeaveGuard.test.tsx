@@ -80,6 +80,32 @@ describe('opening a chat link with a draft open', () => {
   const OTHER_WS = '0f1e2d3c-4b5a-4968-8776-655443322110';
   const MEMO = '.agents/user/memo/my-report.pdf';
 
+  it('returns to the chat workspace for a conversation only after leaving the sibling strip', () => {
+    const result = open({ filePanelWorkspaceId: OTHER_WS });
+    const chat = { chatId: 'task:a', title: 'Review filings' };
+    answer(false);
+    act(() => result.current.handleOpenChat(chat));
+    expect(result.current.panelTarget).toBeNull();
+    answer(true);
+    act(() => result.current.handleOpenChat(chat));
+    expect(setFilePanelWorkspaceId).toHaveBeenLastCalledWith(null);
+    expect(result.current.panelTarget).toMatchObject({ kind: 'chat', ...chat });
+    act(() => result.current.handleTargetHandled(result.current.panelTarget?.seq));
+    expect(result.current.panelTarget).toBeNull();
+  });
+
+  it('guards a preview changing workspaces just like a file or task', () => {
+    const result = open();
+    const app = { workspaceId: OTHER_WS, url: '', port: 8050, loading: true };
+    answer(false);
+    act(() => result.current.handleOpenPreview(app));
+    expect(result.current.panelTarget).toBeNull();
+    answer(true);
+    act(() => result.current.handleOpenPreview(app));
+    expect(setFilePanelWorkspaceId).toHaveBeenLastCalledWith(OTHER_WS);
+    expect(result.current.panelTarget).toMatchObject({ kind: 'preview', port: app.port });
+  });
+
   it("opens a memo path in the Drive's memo list without asking", () => {
     answer(false);
     const result = open();

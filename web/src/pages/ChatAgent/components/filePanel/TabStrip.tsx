@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeft, BookMarked, BookOpen, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderTree, Globe, HardDrive, LayoutDashboard, Mail, Maximize2, Minimize2, PanelRight, Plus, ScrollText, Settings, Trash2, X, XCircle, type LucideIcon } from 'lucide-react';
+import { Activity, ArrowLeft, BookMarked, BookOpen, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderTree, Globe, HardDrive, LayoutDashboard, Mail, Maximize2, MessageSquare, Minimize2, PanelRight, Plus, ScrollText, Settings, Trash2, X, XCircle, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -68,10 +68,11 @@ interface TabStripProps {
 }
 
 /** What a tool or sources tab is named from; the tab itself holds only an id. */
-type TabSource = ToolCallProcessRecord | Record<string, ProvenanceRecord> | ReceivedMessage | undefined;
+type TabSource = ToolCallProcessRecord | Record<string, ProvenanceRecord> | ReceivedMessage | string | undefined;
 
 function readTabSource(reader: TranscriptReader, tab: FileTab): TabSource {
-  if (tab.kind === 'tool') return reader.toolCall(tab.toolCallId);
+  if (tab.kind === 'chat') return reader.conversation(tab.chatId)?.agent.description.trim();
+  if (tab.kind === 'tool') return reader.toolCall(tab.toolCallId, tab.agentId);
   if (tab.kind === 'sources') return reader.sources(tab.messageId);
   if (tab.kind === 'message') return reader.agentMessage(tab.messageId);
   return undefined;
@@ -178,6 +179,8 @@ function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | 
       if (!kind) return { name: t('filePanel:emptyTab'), Glyph: FolderOpen, detail: null };
       return { ...kind.label(tab.spec, t), Glyph: kind.icon };
     }
+    case 'chat':
+      return { name: typeof source === 'string' && source ? source : tab.title, Glyph: MessageSquare, detail: null };
     case 'tool': {
       // Named the way its row is, so the tab is found by what was clicked. A
       // record the transcript no longer holds leaves the tab with a plain name.

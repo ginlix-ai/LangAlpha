@@ -31,11 +31,8 @@ function renderRow() {
       wsId="ws-1"
       thread={{ thread_id: 'thread-1', title: 'Test thread' }}
       isCurrentThread={false}
-      isExpanded={false}
       isMobile={false}
-      onToggleThread={vi.fn()}
       onNavigateThread={vi.fn()}
-      onSelectAgent={vi.fn()}
       onPinThread={vi.fn()}
       onArchiveThread={vi.fn()}
     />,

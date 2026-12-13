@@ -192,10 +192,7 @@
     "forkPreparingHint": "正在把对话复制到新会话，较长的对话需要一点时间。",
     "onComputer": "位于 {{name}} · {{kind}}",
     "noConversations": "暂无会话",
-    "workspaceFallback": "工作区",
-    "collapseAgents": "收起 Agent",
-    "expandAgents": "展开 Agent",
-    "removeAgent": "移除 Agent"
+    "workspaceFallback": "工作区"
   },
   "workspace": {
     "workspaces": "工作区",

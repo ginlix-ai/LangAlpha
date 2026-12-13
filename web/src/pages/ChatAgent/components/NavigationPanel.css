@@ -128,53 +128,6 @@ button.nav-panel-row {
   }
 }
 
-/* Agent group — visually nested under thread with a left guide line.
-   margin-right matches .nav-panel-row's 6px so the agent pills' tails align
-   with the thread/workspace pills above instead of overhanging to the edge. */
-.nav-panel-agent-group {
-  margin-left: 44px;
-  margin-right: 6px;
-  margin-top: 2px;
-  margin-bottom: 2px;
-  padding-left: 10px;
-  border-left: 1px solid var(--color-border-muted);
-}
-
-/* The selected agent and the hovered one share a tint. */
-.nav-panel-agent-row {
-  @apply row-inset;
-  --row-py: 4px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-inline: 8px;
-  cursor: pointer;
-  border-radius: 4px;
-  margin: 1px 0;
-  transition: background-color var(--motion-quick) var(--ease-out);
-  min-height: 26px;
-}
-
-.nav-panel-agent-row:hover {
-  background-color: var(--color-border-muted);
-}
-
-/* Hierarchy glyph for subagent rows. Width is glyph (text-xs ~12px) + 2px
-   optical correction so the label column aligns with main-agent rows. The
-   monospace stack guards against system fonts missing U+2514 / U+2500. */
-.nav-panel-agent-glyph {
-  width: 14px;
-  flex-shrink: 0;
-  color: var(--color-icon-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-}
-
-/* Lift the glyph one shade when its row is selected so the connector
-   participates in the selection state alongside the label. */
-.nav-panel-agent-row.is-selected .nav-panel-agent-glyph {
-  color: var(--color-text-secondary);
-}
-
 /* Drag lift preview — a single header row rendered in a DragOverlay portal so
    the dragged workspace follows the cursor at a fixed size instead of the tall
    expanded section distorting in place. Override the panel's right border (the
@@ -223,15 +176,13 @@ button.nav-panel-row {
 /* ====== Mobile touch targets ====== */
 @media (max-width: 767px) {
   .nav-panel-row { min-height: 44px; --row-py: 10px; padding-inline: 16px; }
-  .nav-panel-agent-row { min-height: 44px; --row-py: 10px; padding-inline: 16px; }
 }
 
 /* A finger's worth of row wherever the tree shows under a touch, the app
    sidebar on a tablet included: the rows touch, so each grows, and the
    desktop's padding stays. */
 @media (pointer: coarse) {
-  .nav-panel-row,
-  .nav-panel-agent-row { min-height: 44px; }
+  .nav-panel-row { min-height: 44px; }
 }
 
 /* Subagent avatar glyph: solid white on the charcoal tile; light theme flips

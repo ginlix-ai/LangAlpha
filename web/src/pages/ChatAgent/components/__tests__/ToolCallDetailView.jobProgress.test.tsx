@@ -45,10 +45,10 @@ describe("a command call's detail", () => {
     applyLiveProgress({ commandId: 'bg-main', threadId: 't1', agent: 'main', toolCallId: CALL }, [{ kind: 'progress', id: '', label: 'Main' }], 1);
     applyLiveProgress({ commandId: 'bg-sub', threadId: 't1', agent: 'task:abc', toolCallId: CALL }, [{ kind: 'progress', id: '', label: 'Sub' }], 1);
     const sub = { ...bash, toolCallResult: { content: 'sub' } };
-    const fromSub = findInTranscripts([], [{ agent: 'task:abc', messages: turn(sub) }], CALL)!;
+    const fromSub = findInTranscripts([], [{ agent: 'task:abc', messages: turn(sub) }], CALL, 'task:abc')!;
     expect(fromSub._agent).toBe('task:abc');
     // The same record read again is the same copy, so a reader comparing reads sees no change.
-    expect(findInTranscripts([], [{ agent: 'task:abc', messages: turn(sub) }], CALL)).toBe(fromSub);
+    expect(findInTranscripts([], [{ agent: 'task:abc', messages: turn(sub) }], CALL, 'task:abc')).toBe(fromSub);
     expect(drawn(fromSub)).toContain('Sub');
     expect(drawn(findInTranscripts(turn(bash), [{ agent: 'task:abc', messages: turn(sub) }], CALL)!)).toContain('Main');
   });

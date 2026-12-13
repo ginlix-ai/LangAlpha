@@ -1,10 +1,10 @@
 import { useTranslation } from 'react-i18next';
 import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
-import { sidebarAgentRowLabel, toSidebarAgentRow, type SidebarAgentRow } from '../../session/subagents/subagentStatus';
+import { subagentLabel } from '../../session/subagents/subagentStatus';
 import { useLiveThread } from '../../utils/threadQueries';
 import { threadName } from '../messageList/sentMessage';
 import type { Crumb } from './ChatBreadcrumb';
-import type { AgentInfo } from './types';
+import type { AgentInfo, SubagentInfo } from './types';
 
 interface ChatTrailInput {
   /** The thread in view; null or `__default__` before it exists. */
@@ -13,8 +13,9 @@ interface ChatTrailInput {
   isActive: boolean;
   activeAgentId: string;
   activeAgent: AgentInfo | null;
-  agentRows: SidebarAgentRow[];
-  onSelectAgent: (agentId: string) => void;
+  getAgent: (agentId: string) => AgentInfo | undefined;
+  showMainTranscript: () => void;
+  onOpenSubagentTask: (info: SubagentInfo) => void;
   /** The thread that handed this one its turn, when it was opened from there. */
   fromThreadId: string | undefined;
   onOpenDispatcher: (threadId: string) => void;
@@ -31,8 +32,8 @@ interface ChatTrailInput {
  * step the trail does not show.
  */
 export function useChatTrail({
-  threadId, workspaceName, isActive, activeAgentId, activeAgent, agentRows,
-  onSelectAgent, fromThreadId, onOpenDispatcher, onExit,
+  threadId, workspaceName, isActive, activeAgentId, activeAgent, getAgent,
+  showMainTranscript, onOpenSubagentTask, fromThreadId, onOpenDispatcher, onExit,
 }: ChatTrailInput): { crumbs: Crumb[]; up: () => void } {
   const { t } = useTranslation();
   const threadLabel = threadName(useLiveThread(threadId));
@@ -43,16 +44,19 @@ export function useChatTrail({
 
   const inAgent = activeAgentId !== 'main';
   const ownerTaskId = activeAgent?.ownerTaskId;
-  const ownerRow = ownerTaskId ? agentRows.find((row) => row.id === ownerTaskId) : undefined;
+  const ownerRow = ownerTaskId ? getAgent(ownerTaskId) : undefined;
+  const upFromTask = ownerTaskId
+    ? () => onOpenSubagentTask({ subagentId: ownerTaskId })
+    : showMainTranscript;
   const crumbs: Crumb[] = [
     { label: workspaceName || t('thread.workspace'), onOpen: onExit },
-    ...(threadLabel ? [{ label: threadLabel, onOpen: () => onSelectAgent('main') }] : []),
-    ...(ownerRow ? [{ label: sidebarAgentRowLabel(ownerRow), onOpen: () => onSelectAgent(ownerRow.id) }] : []),
-    ...(activeAgent && inAgent ? [{ label: sidebarAgentRowLabel(toSidebarAgentRow(activeAgent)) }] : []),
+    ...(threadLabel ? [{ label: threadLabel, onOpen: showMainTranscript }] : []),
+    ...(ownerRow ? [{ label: subagentLabel(ownerRow), onOpen: upFromTask }] : []),
+    ...(activeAgent && inAgent ? [{ label: subagentLabel(activeAgent) }] : []),
   ];
 
   const up = inAgent
-    ? () => onSelectAgent(ownerTaskId ?? 'main')
+    ? upFromTask
     : fromThreadId
       ? () => onOpenDispatcher(fromThreadId)
       : onExit;

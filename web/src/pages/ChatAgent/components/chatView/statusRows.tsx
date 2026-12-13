@@ -13,7 +13,7 @@ import { DispatchStatusBadge, DispatchStatusWords } from '../dispatchStatusUi';
 import { ElapsedClock, RunPart } from '../messageList/runCard';
 import { SubagentGlyph } from '../mcp/subagentGlyph';
 import type { AnalystDispatchStatus } from '../../hooks/useAnalystDispatchStatus';
-import { isTerminalStatus, sidebarAgentRowLabel, type SubagentTerminalStatus } from '../../session/subagents/subagentStatus';
+import { isTerminalStatus, subagentLabel, type SubagentTerminalStatus } from '../../session/subagents/subagentStatus';
 import type { RosterTask } from './delegatedWork';
 import type { RosterAnalyst } from './useAnalystRoster';
 
@@ -107,7 +107,7 @@ function WorkRow({ icon, title, tooltip, kind, model, status, startedAt, clock, 
  *  and commands it shares the Working and Done lists with. */
 export function TaskRow({ row, onOpen }: { row: RosterTask; onOpen: (agentId: string) => void }) {
   const { t } = useTranslation();
-  const label = sidebarAgentRowLabel(row);
+  const label = subagentLabel(row);
   return (
     <WorkRow
       icon={<SubagentGlyph type={row.type} className="h-3 w-3" />}

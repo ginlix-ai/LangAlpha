@@ -12,13 +12,12 @@ import { commentTargetKind } from '../artifactComments/commentTargets';
 import { clampPanelWidth as clampPanelWidthUtil } from '@/lib/panelUtils';
 import type { Computer } from '@/types/api';
 import type { LinkActions } from '../../contexts/LinkActionsContext';
-import { targetKindName, type PackTarget, type TabKindName, type UnsequencedTarget } from '../filePanel/types';
+import { targetKindName, type ChatTabSpec, type PackTarget, type TabKindName, type ToolTabSpec, type UnsequencedTarget } from '../filePanel/types';
 import { packTabView } from '../filePanel/tabViews';
 import type { PreviewData } from '../../hooks/utils/types';
 import { readArtifactCommentReply, type ArtifactCommentRef } from '../artifactComments/artifactCommentReply';
 import { useDriveCommentOpener } from '../artifactComments/driveCommentOpener';
 import { NO_TRANSCRIPTS, useToolCallLookup, type LaneTranscript, type TranscriptMessage } from './toolCallLookup';
-import { useTranscriptReader } from '../filePanel/transcriptStore';
 import { DEFAULT_PANEL_WIDTH, detailPanelWidth } from '../filePanel/detailWidth';
 import { panelWidthFor, panelWidthKind, readKeptWidths, saveKeptWidths, withKeptWidth, type PanelTabKind } from '../filePanel/panelWidths';
 import { usePanelAsks, usePanelLinkOpen, usePanelOpen } from './usePanelLinks';
@@ -146,7 +145,7 @@ export function useRightPanel({
 
   // What the mobile detail sheet shows; on desktop these land as tabs instead.
   // A tool call is held by id and read live below, like a tab holds it.
-  const [detailToolCallId, setDetailToolCallId] = useState<string | null>(null);
+  const [detailTarget, setDetailTarget] = useState<ToolTabSpec | null>(null);
 
   // The kind of tab the panel is sized for: what is landing, else what is in
   // front. It outlives a close, so the header's toggle reopens at its width.
@@ -313,7 +312,7 @@ export function useRightPanel({
       leaveFiles(() => {
         left = true;
         setRightPanelType(null);
-        setDetailToolCallId(null);
+        setDetailTarget(null);
         setPreviewData(null);
         popPanelHistory();
       });
@@ -349,7 +348,8 @@ export function useRightPanel({
   const getToolCallProcess = useToolCallLookup(messages, subagentTranscripts);
   // Read when a tool lands, so the landing keeps its identity as the
   // transcript streams and the openers built on it do too.
-  const toolWidth = useStableHandler((toolCallId: string) => detailPanelWidth(getToolCallProcess(toolCallId) ?? null));
+  const toolWidth = useStableHandler(({ toolCallId, agentId }: ToolTabSpec) =>
+    detailPanelWidth(getToolCallProcess(toolCallId, agentId) ?? null));
 
   /**
    * The one landing for everything the right panel is pointed at: stamps the
@@ -363,7 +363,7 @@ export function useRightPanel({
     askPanel(target);
     const kind = targetKindName(target);
     if (panelWidthKind(kind) === 'detail') {
-      setDetailWidth(target.kind === 'tool' ? toolWidth(target.toolCallId) : DEFAULT_PANEL_WIDTH);
+      setDetailWidth(target.kind === 'tool' ? toolWidth(target) : DEFAULT_PANEL_WIDTH);
     }
     setWidthKind(kind);
     setRightPanelType('file');
@@ -378,6 +378,10 @@ export function useRightPanel({
     leave: leaveFiles,
   });
   const handleOpenFileFromChat = usePanelLinkOpen(openInPanel, folders);
+
+  const handleOpenChat = useCallback((chat: ChatTabSpec) => {
+    openInPanel({ kind: 'chat', ...chat });
+  }, [openInPanel]);
 
   // A turn's sources open as a tab of the file view, one per turn; the tab
   // reads its live records through `transcript`.
@@ -414,12 +418,11 @@ export function useRightPanel({
     (msgs: readonly TranscriptMessage[]) => collectWriteLog(msgs, writeScope),
     [writeScope],
   );
-  const transcript = useTranscriptReader(messages, subagentTranscripts, collectWrites);
 
   // The mobile sheet's tool call comes through the lookup above, not through
   // `transcript`: the store publishes after the commit, so a subscription here
   // would render ChatView a second time for every change to the call.
-  const detailToolCall = detailToolCallId ? getToolCallProcess(detailToolCallId) ?? null : null;
+  const detailToolCall = detailTarget ? getToolCallProcess(detailTarget.toolCallId, detailTarget.agentId) ?? null : null;
 
   // Read at click time rather than derived per render: the file panel only
   // needs this thread's Write/Edit paths when it resolves a reference, and a
@@ -481,20 +484,10 @@ export function useRightPanel({
   const handleOpenPreview = useCallback((data: PreviewData) => {
     const appWorkspaceId = data.workspaceId ?? workspaceId;
     if (!isMobile) {
-      const land = () => landInFilePanel(
+      openInPanel(
         { kind: 'preview', port: data.port, title: data.title, path: data.path, command: data.command },
+        appWorkspaceId,
       );
-      // The panel mints an app's URL for the workspace it shows, so it shows
-      // the app's: the view's own, or the sibling the app runs in.
-      const next = appWorkspaceId && appWorkspaceId !== workspaceId ? appWorkspaceId : null;
-      if (next !== filePanelWorkspaceId) {
-        leaveFiles(() => {
-          setFilePanelWorkspaceId(next);
-          land();
-        });
-      } else {
-        land();
-      }
       return;
     }
     // The sheet takes no ask, so an app opened on it, the stream's included,
@@ -512,7 +505,7 @@ export function useRightPanel({
     if (data.loading && !data.url && appWorkspaceId) {
       resolveAndSetPreview(appWorkspaceId, data.port, data.command, data.path);
     }
-  }, [isMobile, landInFilePanel, filePanelWorkspaceId, leaveFiles, setFilePanelWorkspaceId, pushPanelHistory, workspaceId, resolveAndSetPreview]);
+  }, [isMobile, openInPanel, pushPanelHistory, workspaceId, resolveAndSetPreview]);
 
   const { viewFor: browserViewFor, handleBrowserUse, openInBrowser } = useChatBrowser({
     workspaceId, threadId: threadId ?? null, computer, shared, browserOn, isMobile, panelOpen: rightPanelType === 'file',
@@ -591,7 +584,7 @@ export function useRightPanel({
   // the link.
   const handleOpenAppRoute = useCallback((route: string): boolean => {
     const loc = driveRouteLocation(route);
-    if (loc) openInPanel({ target: { kind: 'drive', loc }, workspaceId: null });
+    if (loc) openInPanel({ kind: 'drive', loc });
     return loc !== null;
   }, [openInPanel]);
 
@@ -612,9 +605,8 @@ export function useRightPanel({
     wasMobile.current = isMobile;
     if (!widened) return;
     if (rightPanelType === 'detail') {
-      const toolCallId = detailToolCallId;
-      setDetailToolCallId(null);
-      if (toolCallId) landInFilePanel({ kind: 'tool', toolCallId });
+      setDetailTarget(null);
+      if (detailTarget) landInFilePanel({ kind: 'tool', ...detailTarget });
       else setRightPanelType(null);
       return;
     }
@@ -628,7 +620,7 @@ export function useRightPanel({
     // Through the opener, so the panel shows the workspace the app runs in,
     // a sibling's for an `/a/` link, before it mints the tab's URL.
     handleOpenPreview(data);
-  }, [isMobile, rightPanelType, previewData, detailToolCallId, landInFilePanel, handleOpenPreview]);
+  }, [isMobile, rightPanelType, previewData, detailTarget, landInFilePanel, handleOpenPreview]);
 
   /** The page that shows a pack tab's view whole, with a way back to this
    *  chat, and on one of its comments when given; nothing for a kind with none. */
@@ -659,7 +651,7 @@ export function useRightPanel({
 
   // A Drive file's comment opens where a Drive link does: in the panel's Drive tab, kept.
   const placeDriveComment = useCallback(
-    (loc: DriveLocation) => openInPanel({ target: { kind: 'drive', loc }, workspaceId: null }, { pin: true }),
+    (loc: DriveLocation) => openInPanel({ kind: 'drive', loc, pin: true }),
     [openInPanel],
   );
   const openDriveComment = useDriveCommentOpener(placeDriveComment);
@@ -696,12 +688,12 @@ export function useRightPanel({
    * the bottom sheet. A published app opens as a preview instead, and a reply
    * to a file comment opens the file on that comment.
    */
-  const handleToolCallDetailClick = useCallback((toolCallId: string) => {
-    const toolCallProcess = getToolCallProcess(toolCallId);
+  const handleToolCallDetailClick = useCallback((toolCallId: string, agentId?: string) => {
+    const toolCallProcess = getToolCallProcess(toolCallId, agentId);
     if (!toolCallProcess) {
       // A row whose record has left the transcript (a regenerated turn). The
       // tab says so in its body; the sheet has nothing to show for it.
-      if (!isMobile) landInFilePanel({ kind: 'tool', toolCallId });
+      if (!isMobile) landInFilePanel({ kind: 'tool', toolCallId, agentId });
       return;
     }
     const artifact = toolCallProcess.toolCallResult?.artifact as Record<string, unknown> | undefined;
@@ -740,10 +732,10 @@ export function useRightPanel({
       return;
     }
     if (!isMobile) {
-      landInFilePanel({ kind: 'tool', toolCallId });
+      landInFilePanel({ kind: 'tool', toolCallId, agentId });
       return;
     }
-    setDetailToolCallId(toolCallId);
+    setDetailTarget({ toolCallId, agentId });
     setRightPanelType('detail');
     pushPanelHistory();
   }, [isMobile, getToolCallProcess, landInFilePanel, pushPanelHistory, workspaceId, handleOpenPreview, watching, handleOpenArtifactComment]);
@@ -751,7 +743,7 @@ export function useRightPanel({
   // Close the mobile detail sheet
   const handleCloseDetailPanel = useCallback(() => {
     setRightPanelType(null);
-    setDetailToolCallId(null);
+    setDetailTarget(null);
     popPanelHistory();
   }, [popPanelHistory]);
 
@@ -833,6 +825,7 @@ export function useRightPanel({
     handleOpenFileFromChat,
     handleOpenSourcesFromChat,
     handleOpenAgentMessage,
+    handleOpenChat,
     handleOpenStatusFromChat,
     handleToolCallDetailClick,
     handleCloseDetailPanel,
@@ -851,7 +844,7 @@ export function useRightPanel({
     handleOpenPackTab,
     handleOpenPage,
     detailToolCall,
-    transcript,
+    collectWrites,
     getRecentWritePaths,
   };
 }

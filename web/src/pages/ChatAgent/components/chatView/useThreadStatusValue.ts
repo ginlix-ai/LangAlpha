@@ -23,9 +23,7 @@ interface ThreadStatusInputs extends TrayWorkInputs {
   /** Whose reports are owed, when the server said. */
   owedKinds: OwedReportKind[] | null;
   from: DispatcherContext | null;
-  /** Shows a task the main view has a card for. */
-  onSelectAgent: (agentId: string) => void;
-  /** Opens a task with no card yet, from what the tray knows of it. */
+  /** Opens a task with the identity and status the roster knows. */
   onOpenSubagentTask: (info: SubagentInfo) => void;
   onOpenCommand: (toolCallId: string) => void;
   onOpenStatusPanel: () => void;
@@ -40,11 +38,11 @@ interface ThreadStatusInputs extends TrayWorkInputs {
  * the thread's status moved, not with every render of the chat.
  */
 export function useThreadStatusValue({
-  threadId, isActive, awaitingAnswer, reportBackOwed, owedKinds, from, onSelectAgent, onOpenSubagentTask, onOpenCommand,
+  threadId, isActive, awaitingAnswer, reportBackOwed, owedKinds, from, onOpenSubagentTask, onOpenCommand,
   onOpenStatusPanel, onJumpToLatest, ...trayInputs
 }: ThreadStatusInputs): { status: ThreadStatus; plansUnderMessages: ThreadPlans['underMessages'] } {
   const { t } = useTranslation();
-  const { messages, isLoading, cards, isHome } = trayInputs;
+  const { messages, isLoading, isHome } = trayInputs;
   const allWakeups = useThreadWakeups(threadId, isActive);
   const chips = useTrayWork({ ...trayInputs, wakeups: allWakeups });
   const work = useMemo(() => threadWork(chips, awaitingAnswer), [chips, awaitingAnswer]);
@@ -82,13 +80,9 @@ export function useThreadStatusValue({
     [latestSteps, latestState],
   );
 
-  // A roster task the page only knows from history or its report has no card
-  // yet: open it the way its inline card would, which loads its transcript,
-  // with the words and status the tray shows rather than a card's defaults.
   const onOpenTask = useStableHandler((agentId: string) => {
-    if (cards[`subagent-${agentId}`]) return onSelectAgent(agentId);
     const row = contents?.tasks?.rows.find((task) => task.id === agentId);
-    onOpenSubagentTask({ subagentId: agentId, description: row?.description, status: row?.status });
+    onOpenSubagentTask({ subagentId: agentId, description: row?.description, type: row?.type, status: row?.status });
   });
   const [focus, setFocus] = useState<ThreadStatus['focus']>(null);
   const onOpenStatus = useStableHandler((section: StatusSectionId | null) => {

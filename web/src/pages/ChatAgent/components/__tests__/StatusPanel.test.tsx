@@ -141,7 +141,6 @@ function Panel({
     isHome: false,
     awaitingAnswer,
     from: null,
-    onSelectAgent: vi.fn(),
     onOpenSubagentTask: vi.fn(),
     onOpenCommand: vi.fn(),
     onOpenStatusPanel: vi.fn(),
