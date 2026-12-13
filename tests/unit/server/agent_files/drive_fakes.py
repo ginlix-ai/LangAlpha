@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from harness.agent.filesystem_routes import build_filesystem_backend, resolve_identity_gates
@@ -16,11 +15,14 @@ from harness.core.path_fold import resolve_agent_path, virtual_agent_path
 from harness.core.sandbox.drive_mount import DriveDisk
 from harness.core.sandbox.livefs_mount import CallContext
 from src.server.database.drive.records import (
+    KB_ORG_FOLDER,
+    KB_TEAM_FOLDER_PREFIX,
     ORG_FOLDER,
     TEAM_FOLDER_PREFIX,
     Content,
     DriveError,
     Entry,
+    Space,
 )
 
 ROOT = "/home/workspace"
@@ -29,6 +31,11 @@ USER = "user-1"
 NOTE = ".agents/drive/personal/notes/a.md"
 
 T0 = datetime(2026, 11, 1, tzinfo=UTC)
+
+
+def _space(space_id: str, folder: str, purpose: str = "files") -> Space:
+    """A space as the service reaches one, by the fields the route reads."""
+    return Space(space_id, "personal", USER, T0, folder=folder, purpose=purpose)
 
 
 def _entry(path: str, data: bytes | None, *, at: datetime = T0, seq: int = 1) -> Entry:
@@ -73,11 +80,11 @@ class FakeDrive:
         self.fetching = 0
         self.page_size = 200
         #: The spaces the user reaches now, and each ``reach`` asked.
-        self.space_list = [SimpleNamespace(space_id="space-1", folder="personal")]
+        self.space_list = [_space("space-1", "personal")]
         self.reached: list[str] = []
 
-    async def spaces(self, user_id):
-        return list(self.space_list)
+    async def spaces(self, user_id, listing="files"):
+        return [s for s in self.space_list if listing == "all" or s.purpose == listing]
 
     async def reach(self, user_id, ref):
         self.reached.append(ref)
@@ -88,7 +95,10 @@ class FakeDrive:
 
     async def reach_folder(self, user_id, folder):
         # As the service's: a name that is no space's folder is none.
-        if not (folder in ("personal", ORG_FOLDER) or folder.startswith(TEAM_FOLDER_PREFIX)):
+        if not (
+            folder in ("personal", ORG_FOLDER, KB_ORG_FOLDER)
+            or folder.startswith((TEAM_FOLDER_PREFIX, KB_TEAM_FOLDER_PREFIX))
+        ):
             raise DriveError("not_found", "No such space")
         return await self.reach(user_id, folder)
 
@@ -181,17 +191,21 @@ def _sandbox() -> MagicMock:
     return sb
 
 
-def _build(*, drive: bool = True, no_bash: tuple[str, ...] = ()):
+def _build(
+    *, drive: bool = True, no_bash: tuple[str, ...] = (), own_data: bool = True, user_id: str = USER
+):
     gates = resolve_identity_gates(
-        store=None, user_id=USER, own_data=True, workspace_id="ws-1",
+        store=None, user_id=user_id, own_data=own_data, workspace_id="ws-1",
         disable_subagents=False, drive=drive,
     )
     return build_filesystem_backend(
-        backend=_sandbox(), gates=gates, store=None, user_id=USER, workspace_id="ws-1",
+        backend=_sandbox(), gates=gates, store=None, user_id=user_id, workspace_id="ws-1",
         call=CallContext(workspace_id="ws-1", thread_id="thread-1", no_bash=no_bash),
     )
 
 
-def _tools(*, drive: bool = True, no_bash: tuple[str, ...] = ()):
-    backend, sources = _build(drive=drive, no_bash=no_bash)
+def _tools(
+    *, drive: bool = True, no_bash: tuple[str, ...] = (), own_data: bool = True, user_id: str = USER
+):
+    backend, sources = _build(drive=drive, no_bash=no_bash, own_data=own_data, user_id=user_id)
     return backend, sources, create_filesystem_tools(backend)

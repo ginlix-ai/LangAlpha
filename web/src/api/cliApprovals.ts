@@ -4,7 +4,7 @@
  * of time. App-wide, since the request can arrive while any page is open.
  *
  * Each action's `target` and `details` are what the server's builder for it
- * writes (`src/server/dependencies/cli_approval.py`).
+ * writes (`src/server/dependencies/cli_approval/`).
  */
 import { api } from '@/api/client';
 import { apiErrorObject, apiErrorStatus } from '@/api/errors';
@@ -76,6 +76,27 @@ type ApprovalRequest =
       target: { secrets: SecretImportCandidate[] };
       /** `source`: the file's path on the computer. `skipped`: lines left out, and why. */
       details: { source: string; reason: string; skipped: SecretImportSkipped[] };
+    }
+  | {
+      /** A publish to a knowledge base, which every member of its organization or team then reads. */
+      action: 'knowledge_publish';
+      /** The knowledge base. */
+      target: { id: string; name: string; folder: string };
+      /** `source`: the Drive path or thread title. `update_of`: set for an update of an entry, titled `update_title`. */
+      details: {
+        scope: 'org' | 'team';
+        source_kind: 'drive' | 'thread';
+        source: string | null;
+        title: string | null;
+        update_of: string | null;
+        update_title: string | null;
+      };
+    }
+  | {
+      /** An entry taken from a knowledge base; `target` is the entry, `details.name` the base. */
+      action: 'knowledge_unpublish';
+      target: { id: string; name: string };
+      details: { scope: 'org' | 'team'; name: string; folder: string };
     };
 
 export type CliApprovalAction = ApprovalRequest['action'];

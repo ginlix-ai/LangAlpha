@@ -15,6 +15,7 @@ const later = (ms: number) => new Date(NOW + ms).toISOString();
 const reply = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 const WAITING = "Waiting for the user to approve this in the LangAlpha app";
+const APPROVED = "The user approved this in the LangAlpha app.\n";
 const pending = (id: string, expires = later(30 * 60_000), headers: Record<string, string> = {}, message = WAITING) =>
   reply(403, { detail: { type: "approval_pending", approval_id: id, expires_at: expires, message } }, headers);
 
@@ -24,12 +25,16 @@ let stderr: string[];
 let fetchMock: ReturnType<typeof vi.fn>;
 
 function api(cred: Credential = credential): Api {
-  return new Api(cred, {
-    now: () => time,
-    sleep: async (ms) => {
-      sleeps.push(ms);
+  return new Api(
+    cred,
+    {
+      now: () => time,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
     },
-  });
+    (line) => void stderr.push(line),
+  );
 }
 
 async function failure(p: Promise<unknown>): Promise<CliError> {
@@ -50,10 +55,6 @@ beforeEach(() => {
   stderr = [];
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
-    stderr.push(String(chunk));
-    return true;
-  });
 });
 
 afterEach(() => {
@@ -78,6 +79,26 @@ describe("approval wait", () => {
     expect(approvalHeaders()).toEqual([undefined, "a1", "a1"]);
     const notices = stderr.filter((s) => s.startsWith("Waiting for"));
     expect(notices).toEqual([`${WAITING} (expires in 30 minutes)…\n`]);
+  });
+
+  it("says the user approved a request answered within the server's hold", async () => {
+    fetchMock.mockResolvedValueOnce(reply(200, { ok: true }, { "x-langalpha-approved": "a1" }));
+    expect(await api().json("POST", "/api/v1/knowledge/s1/entries")).toEqual({ ok: true });
+    expect(stderr).toEqual([APPROVED]);
+  });
+
+  it("says the user approved after the wait line once a held request comes back a success", async () => {
+    fetchMock
+      .mockResolvedValueOnce(pending("a1"))
+      .mockResolvedValueOnce(reply(200, { ok: true }, { "x-langalpha-approved": "a1" }));
+    await api().json("POST", "/api/v1/knowledge/s1/entries");
+    expect(stderr).toEqual([`${WAITING} (expires in 30 minutes)…\n`, APPROVED]);
+  });
+
+  it("says nothing of approval on a success nobody approved", async () => {
+    fetchMock.mockResolvedValueOnce(reply(200, { ok: true }));
+    await api().json("GET", "/api/v1/workspaces");
+    expect(stderr).toEqual([]);
   });
 
   it("pauses between instant pending answers but not after a held one", async () => {

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -15,8 +14,8 @@ from harness.agent.tools.grep import create_grep_tool
 from harness.core.sandbox.drive_mount import DriveDisk
 from src.server.agent_files import drive as drive_route
 from src.server.agent_files.drive import DriveRefused, DriveRoute
-from src.server.database.drive.records import DriveError
-from tests.unit.server.agent_files.drive_fakes import NOTE, ROOT, USER, _entry, _sandbox, _tools
+from src.server.database.drive.records import Content, DriveError, read_only
+from tests.unit.server.agent_files.drive_fakes import NOTE, ROOT, USER, _build, _entry, _sandbox, _space, _tools
 
 
 class TestSpaces:
@@ -24,9 +23,9 @@ class TestSpaces:
     organization's and their teams'."""
 
     SPACES = [
-        SimpleNamespace(space_id="space-1", folder="personal"),
-        SimpleNamespace(space_id="space-org", folder="org"),
-        SimpleNamespace(space_id="space-team", folder="team-alpha"),
+        _space("space-1", "personal"),
+        _space("space-org", "org"),
+        _space("space-team", "team-alpha"),
     ]
 
     @pytest.fixture
@@ -35,9 +34,9 @@ class TestSpaces:
         fake.space_list = list(self.SPACES)
         listed = fake.spaces
 
-        async def spaces(user_id):
+        async def spaces(user_id, listing="files"):
             asked.append(user_id)
-            return await listed(user_id)
+            return await listed(user_id, listing)
 
         monkeypatch.setattr(fake, "spaces", spaces)
         return asked
@@ -134,7 +133,7 @@ class TestSpaces:
         ]
 
         # Each listing asks the account again, so a team joined since shows.
-        fake.space_list.append(SimpleNamespace(space_id="space-new", folder="team-new"))
+        fake.space_list.append(_space("space-new", "team-new"))
         held["space-new"] = {"c.md": b"c"}
         globbed = await create_glob_tool(backend).ainvoke({"pattern": ".agents/drive/**/*.md"})
         assert "/.agents/drive/team-new/c.md" in globbed.splitlines()
@@ -148,7 +147,7 @@ class TestSpaces:
         fake.files["x.md"] = b"first\n"
         run("run-1")
         await read.ainvoke({"file_path": ".agents/drive/team-alpha/x.md"})
-        fake.space_list[2] = SimpleNamespace(space_id="space-team", folder="team-beta")
+        fake.space_list[2] = _space("space-team", "team-beta")
 
         await write.ainvoke({"file_path": ".agents/drive/team-beta/x.md", "content": "second\n"})
 
@@ -206,7 +205,7 @@ class TestSpaces:
         """`team-alpha-research/` sorts before `team-alpha/` in a path, though
         after it as a name: a page cut in name order repeats one file and
         never shows the other."""
-        fake.space_list.append(SimpleNamespace(space_id="space-r", folder="team-alpha-research"))
+        fake.space_list.append(_space("space-r", "team-alpha-research"))
         fake.files["a.md"] = b"ZEPH\n"
         backend, _, _ = _tools()
         grep = create_grep_tool(backend)
@@ -323,3 +322,200 @@ class TestSpaces:
             "/.agents/drive/team-alpha/c.md",
         ]
         assert most == 1
+
+
+class TestKnowledgeBases:
+    """A knowledge base shows beside the user's spaces, read-only: it
+    changes only by publishing."""
+
+    KB = _space("space-kb", "kb-team-alpha", "knowledge")
+
+    @pytest.fixture(autouse=True)
+    def spaces(self, fake):
+        fake.space_list = [_space("space-1", "personal"), self.KB]
+
+    @pytest.mark.asyncio
+    async def test_the_drives_own_folder_lists_a_knowledge_base(self, fake, run, monkeypatch):
+        held = {"space-1": {"a.md": b"a"}, "space-kb": {"playbook.md": b"p"}}
+
+        async def tree(space, path=""):
+            return [_entry(p, d) for p, d in held[space.space_id].items()]
+
+        monkeypatch.setattr(fake, "tree", tree)
+        backend, _, _ = _tools()
+        run("run-1")
+        globbed = await create_glob_tool(backend).ainvoke({"pattern": ".agents/drive/**/*.md"})
+        assert sorted(globbed.splitlines()[1:]) == [
+            "/.agents/drive/kb-team-alpha/playbook.md",
+            "/.agents/drive/personal/a.md",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_save_there_says_how_it_changes(self, fake, run, monkeypatch):
+        """The service's own refusal, which says how; without Bash, what to
+        do in its place."""
+
+        async def refuse(*_a, **_k):
+            raise read_only(self.KB)
+
+        monkeypatch.setattr(fake, "write", refuse)
+        _, _, (_read, write, _edit) = _tools(no_bash=("writer",))
+        run("run-1")
+        out = await write.ainvoke({"file_path": ".agents/drive/kb-team-alpha/p.md", "content": "x"})
+        assert out == (
+            "ERROR: .agents/drive/kb-team-alpha/p.md was not saved: kb-team-alpha is a knowledge "
+            "base, which changes only by publishing to it. Change it only when the user asks: "
+            "copy it into `personal/`, change it there, then `la knowledge publish <drive path> "
+            "--to kb-team-alpha`, with `--update <entry>` for an entry `la knowledge ls "
+            "kb-team-alpha` already lists."
+        )
+        run("run-2", subagent="writer")
+        out = await write.ainvoke({"file_path": ".agents/drive/kb-team-alpha/p.md", "content": "x"})
+        assert out.endswith(
+            "Keep your version in the workspace and report its path to the agent that gave you "
+            "the task."
+        )
+
+    @pytest.mark.asyncio
+    async def test_an_edit_there_is_refused_before_the_file_is_read(self, fake, run, monkeypatch):
+        """Even a file too large to edit whole, whose refusal would advise
+        changing it in place."""
+        entry = _entry("big.csv", b"a,b")
+        content = AsyncMock(
+            return_value=(entry, Content("space-kb", entry.sha256, 17 * 1024 * 1024, False, "text/csv", None))
+        )
+        monkeypatch.setattr(fake, "content", content)
+        _, _, (_read, _write, edit) = _tools()
+        run("run-1")
+        out = await edit.ainvoke(
+            {"file_path": ".agents/drive/kb-team-alpha/big.csv", "old_string": "a", "new_string": "b"}
+        )
+        assert out == (
+            "ERROR: .agents/drive/kb-team-alpha/big.csv was not saved: kb-team-alpha is a knowledge "
+            "base, which changes only by publishing to it. Change it only when the user asks: "
+            "copy it into `personal/`, change it there, then `la knowledge publish <drive path> "
+            "--to kb-team-alpha`, with `--update <entry>` for an entry `la knowledge ls "
+            "kb-team-alpha` already lists."
+        )
+        content.assert_not_awaited()
+        assert fake.writes == []
+
+    @pytest.mark.asyncio
+    async def test_a_new_file_outside_every_space_names_only_where_files_are_saved(
+        self, fake, run
+    ):
+        _, _, (_read, write, _edit) = _tools()
+        run("run-1")
+        out = await write.ainvoke({"file_path": ".agents/drive/team-beta/x.md", "content": "x"})
+        assert out.endswith("its files go under .agents/drive/personal/.")
+
+
+class TestHolderKnowledgeBases:
+    """A shared workspace's holder has no Drive of its own: its file tools
+    reach the knowledge bases the service lets it read, and a save anywhere
+    else is refused before the service."""
+
+    HOLDER = "shared-00000000-0000-4000-8000-000000000000"
+
+    SPACES = [
+        _space("space-1", "personal", "files"),
+        _space("space-org", "org", "files"),
+        _space("space-kb-org", "kb-org", "knowledge"),
+        _space("space-kb-team", "kb-team-alpha", "knowledge"),
+    ]
+    HELD = {
+        "space-1": {"mine.md": b"personal"},
+        "space-org": {"shared.md": b"org files"},
+        "space-kb-org": {"house-view.md": b"house view"},
+        "space-kb-team": {"playbook.md": b"team playbook"},
+    }
+
+    @pytest.fixture(autouse=True)
+    def spaces(self, fake, monkeypatch):
+        fake.space_list = list(self.SPACES)
+        listings = []
+        listed, reached = fake.spaces, fake.reach
+
+        async def spaces(user_id, listing="files"):
+            # As the service answers a holder: knowledge bases alone.
+            listings.append(listing)
+            found = await listed(user_id, "knowledge")
+            return [] if listing == "files" else found
+
+        async def reach(user_id, ref):
+            space = await reached(user_id, ref)
+            if space.purpose != "knowledge":
+                raise DriveError("not_found", "No such space")
+            return space
+
+        async def tree(space, path=""):
+            return [_entry(p, d) for p, d in self.HELD[space.space_id].items()]
+
+        async def content(space, path):
+            data = self.HELD[space.space_id].get(path)
+            if data is None:
+                raise DriveError("not_found", f"Nothing at {path}")
+            fake.files[path] = data
+            return await type(fake).content(fake, space, path)
+
+        monkeypatch.setattr(fake, "spaces", spaces)
+        monkeypatch.setattr(fake, "reach", reach)
+        monkeypatch.setattr(fake, "tree", tree)
+        monkeypatch.setattr(fake, "content", content)
+        return listings
+
+    @pytest.mark.asyncio
+    async def test_the_drives_own_folder_lists_only_the_knowledge_bases(self, fake, run, spaces):
+        backend, _, _ = _tools(own_data=False, user_id=self.HOLDER)
+        run("run-1")
+        globbed = await create_glob_tool(backend).ainvoke({"pattern": ".agents/drive/**/*.md"})
+        assert sorted(globbed.splitlines()[1:]) == [
+            "/.agents/drive/kb-org/house-view.md",
+            "/.agents/drive/kb-team-alpha/playbook.md",
+        ]
+        assert spaces == ["all"]
+
+    @pytest.mark.asyncio
+    async def test_it_reads_a_knowledge_base_and_nothing_else(self, fake, run):
+        _, _, (read, _write, _edit) = _tools(own_data=False, user_id=self.HOLDER)
+        run("run-1")
+        out = await read.ainvoke({"file_path": ".agents/drive/kb-team-alpha/playbook.md"})
+        assert "team playbook" in out
+        for path in (".agents/drive/personal/mine.md", ".agents/drive/org/shared.md"):
+            assert await read.ainvoke({"file_path": path}) == f"ERROR: File not found: {path}"
+
+    @pytest.mark.asyncio
+    async def test_a_save_in_a_knowledge_base_says_to_keep_it_in_the_workspace(
+        self, fake, run, monkeypatch
+    ):
+        async def refuse(*_a, **_k):
+            raise DriveError("read_only", "This is a knowledge base: it changes only by publishing to it.")
+
+        monkeypatch.setattr(fake, "write", refuse)
+        _, _, (_read, write, _edit) = _tools(own_data=False, user_id=self.HOLDER)
+        run("run-1")
+        out = await write.ainvoke({"file_path": ".agents/drive/kb-org/p.md", "content": "x"})
+        assert out == (
+            "ERROR: .agents/drive/kb-org/p.md was not saved: kb-org is a knowledge base, which "
+            "changes only by publishing to it. Keep your version in the workspace; the user can "
+            "publish it from their own Drive."
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_save_anywhere_else_in_the_drive_is_refused_before_the_service(
+        self, fake, run
+    ):
+        _, _, (_read, write, _edit) = _tools(own_data=False, user_id=self.HOLDER)
+        run("run-1")
+        for path in (".agents/drive/personal/x.md", ".agents/drive/org/x.md"):
+            out = await write.ainvoke({"file_path": path, "content": "x"})
+            assert out == (
+                f"ERROR: {path} was not saved: the Drive here holds only the knowledge bases, "
+                "which are read-only. Keep the file in the workspace."
+            )
+        assert fake.writes == []
+
+    def test_without_the_drive_feature_the_drive_is_not_here(self, fake):
+        backend, _ = _build(drive=False, own_data=False)
+        route = backend.route_for(f"{ROOT}/.agents/drive/kb-org/a.md")
+        assert not isinstance(route, DriveRoute)

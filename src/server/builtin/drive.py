@@ -19,4 +19,13 @@ def _http() -> HttpPart:
     )
 
 
-PACK = Pack(name="server.drive", server=ServerPart(http=_http))
+def _knowledge_takedowns() -> None:
+    from src.server.services.drive import knowledge_takedown
+
+    knowledge_takedown.register_outbox_executors()
+
+
+PACK = Pack(
+    name="server.drive",
+    server=ServerPart(http=_http, outbox_executors=(_knowledge_takedowns,)),
+)

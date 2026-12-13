@@ -1,7 +1,8 @@
 """What a space keeps of its bytes, and what it lets go.
 
-A content row is counted while a live entry's version references it, sits
-outside the allowance while only deleted entries do (the trash, or the
+A content row is counted while a live entry's version references it, or a
+file's withdrawn from a knowledge base entry, sits outside the allowance
+while only deleted entries do (the trash, or the
 notice a replaced file leaves), and is released when nothing does: out of
 every count at once, readable by its digest for the history rule's grace,
 then freed by ``free_released``, the one place content rows are deleted.
@@ -18,7 +19,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from src.server.database.drive.policy import CLEARED, HISTORY_SQL, UNDO_TARGET_SQL
-from src.server.database.drive.records import COUNTS_SQL, Entry, over_quota
+from src.server.database.drive.records import COUNTED_SQL, COUNTS_SQL, GONE_SQL, Entry, over_quota
 
 if TYPE_CHECKING:
     from src.server.database.drive.writes import Tx
@@ -119,11 +120,11 @@ async def free_released(
     return int(row["n"]) if row else 0
 
 
-_REFS_SQL = """
+_REFS_SQL = f"""
     WITH refs AS (
         SELECT v.sha256,
-               count(*) FILTER (WHERE e.deleted_at IS NULL) AS live,
-               count(*) FILTER (WHERE e.deleted_at IS NOT NULL) AS gone
+               count(*) FILTER (WHERE {COUNTED_SQL}) AS live,
+               count(*) FILTER (WHERE {GONE_SQL}) AS gone
           FROM drive_versions v JOIN drive_entries e ON e.entry_id = v.entry_id
          WHERE v.space_id = %(space)s
          GROUP BY v.sha256),

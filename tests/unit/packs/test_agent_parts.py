@@ -363,6 +363,7 @@ def test_a_part_cannot_take_a_tool_word_or_set_already_named(
 AGENTS_OWN_SKILLS = [
     "run-workflow",
     "langalpha-doc",
+    "knowledge-base",
     "pdf",
     "docx",
     "pptx",
@@ -384,6 +385,7 @@ def test_finances_skills_sit_where_the_model_has_always_read_them():
         "market-watch",
         "run-workflow",
         "langalpha-doc",
+        "knowledge-base",
         "pdf",
         "docx",
         "pptx",

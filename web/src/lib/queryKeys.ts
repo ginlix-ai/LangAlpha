@@ -424,9 +424,20 @@ export const queryKeys = {
   // list and the share dialogs' lookups, so all of them sit under `all`.
   orgLibrary: {
     all:       ['orgLibrary'],
-    lists:     () => [...queryKeys.orgLibrary.all, 'list'],
-    list:      (kind: string) => [...queryKeys.orgLibrary.lists(), kind],
-    published: (target: string) => [...queryKeys.orgLibrary.all, 'published', target],
+    list:      () => [...queryKeys.orgLibrary.all, 'list'],
+    published: (skillName: string) => [...queryKeys.orgLibrary.all, 'published', skillName],
+  },
+  // The knowledge bases. A base is a Drive space, so its entries and their
+  // histories sit under the space's Drive prefix: its change feed and a
+  // publish read them again with the rest of it. What a source was published
+  // as is keyed by the source, which no one base holds.
+  knowledge: {
+    all:      ['knowledge'],
+    entries:  (space: string) => [...queryKeys.drive.space(space), 'knowledge', 'entries'],
+    lookup:   (space: string) => [...queryKeys.drive.space(space), 'knowledge', 'lookup'],
+    entry:    (space: string, root: string) => [...queryKeys.drive.space(space), 'knowledge', 'entry', root],
+    history:  (space: string, root: string) => [...queryKeys.drive.space(space), 'knowledge', 'history', root],
+    publishedAs: (source: string) => [...queryKeys.knowledge.all, 'published-as', source],
   },
   // The Drive. A space's change feed invalidates everything under its
   // `space` prefix at once; a body is keyed by the bytes it holds (sha256),

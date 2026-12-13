@@ -98,9 +98,9 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, upl
   foot?: React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const { ask, go, actions, here } = useDriveContext();
+  const { ask, go, actions, here, within } = useDriveContext();
   const [sort, setSort] = useState<SortKey>('name');
-  const drop = useDriveDrop(here.space?.id ?? null, dir, entries, upload, actions.moveInto);
+  const drop = useDriveDrop(here.space?.id ?? null, dir, entries, upload, actions.moveInto, here.allows.change);
   const pickers = useFilePickers(dir, upload);
   const locale = useLocale();
   const sorted = entries ? sortEntries(entries, sort, locale) : [];
@@ -131,10 +131,14 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, upl
   } else if (sorted.length === 0) {
     body = (
       <div className="drive-pane-pad">
-        <EmptyState
-          message={dir ? t('drive:emptyFolder') : t('drive:empty')}
-          action={<HeaderButton variant="primary" icon={Upload} onClick={pickers.pickFiles}>{t('drive:actions.uploadFiles')}</HeaderButton>}
-        />
+        {here.allows.change ? (
+          <EmptyState
+            message={dir ? t('drive:emptyFolder') : t('drive:empty')}
+            action={<HeaderButton variant="primary" icon={Upload} onClick={pickers.pickFiles}>{t('drive:actions.uploadFiles')}</HeaderButton>}
+          />
+        ) : (
+          <EmptyState message={dir ? t('drive:knowledge.emptyFolder') : t('drive:knowledge.empty')} />
+        )}
       </div>
     );
   } else {
@@ -152,12 +156,12 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, upl
 
   return (
     <PaneFrame
-      title={<SpaceTitle />}
-      views={<DriveViews current="files" />}
+      title={!within && <SpaceTitle />}
+      views={!within && <DriveViews current="files" />}
       compact={compact}
       className={cn('drive-list', compact && 'is-compact', drop.filesOver && 'is-files-over')}
       {...drop.listProps}
-      actions={(
+      actions={here.allows.change && (
         <>
           <PaneAction icon={FolderPlus} label={t('drive:actions.newFolder')} compact={compact} onClick={() => ask.newFolder(dir)} />
           <DropdownMenu>

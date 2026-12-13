@@ -16,7 +16,7 @@ organization itself, and its feature, are the caller's to check first.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections.abc import Awaitable, Callable, Collection
 from typing import Any, Literal, Optional
 
@@ -147,30 +147,43 @@ async def update_settings(
     *,
     share_out: Optional[ShareOut] = None,
     member_context: Optional[bool] = None,
+    by: Optional[str] = None,
 ) -> Optional[SharedRow]:
     """Set each setting given, leaving the others; the row before the change,
     or None for no such workspace.
 
     The prior row is read under the row lock, so a manager's concurrent change
-    to another setting is kept rather than restored from a stale snapshot."""
-    async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
-        await cur.execute(
-            f"""
-            WITH s AS (
-                SELECT * FROM shared_workspaces
-                 WHERE workspace_id = %s
-                   FOR UPDATE
+    to another setting is kept rather than restored from a stale snapshot.
+    A change that leaves its work kept inside it owes, in its transaction,
+    the takedown of what was published from it, for ``by``
+    (``publications.owe_takedown_of_workspace``)."""
+    from src.server.database.drive import publications
+
+    async with get_db_connection() as conn, conn.transaction():
+        anchor = await publications.lock_takedown_anchor(conn, workspace_id)
+        async with conn.cursor(row_factory=tuple_row) as cur:
+            await cur.execute(
+                f"""
+                WITH s AS (
+                    SELECT * FROM shared_workspaces
+                     WHERE workspace_id = %s
+                       FOR UPDATE
+                )
+                UPDATE shared_workspaces w
+                   SET share_out = COALESCE(%s, w.share_out),
+                       member_context = COALESCE(%s, w.member_context)
+                  FROM s
+                 WHERE w.workspace_id = s.workspace_id
+                RETURNING {SHARED_COLS}
+                """,
+                (workspace_id, share_out, member_context),
             )
-            UPDATE shared_workspaces w
-               SET share_out = COALESCE(%s, w.share_out),
-                   member_context = COALESCE(%s, w.member_context)
-              FROM s
-             WHERE w.workspace_id = s.workspace_id
-            RETURNING {SHARED_COLS}
-            """,
-            (workspace_id, share_out, member_context),
-        )
-        row = await cur.fetchone()
+            row = await cur.fetchone()
+        if row is not None:
+            await publications.owe_takedown_of_workspace(
+                conn, workspace_id, by=by or SharedRow(*row).holder_id, reason="kept_in",
+                anchor=anchor,
+            )
     return SharedRow(*row) if row else None
 
 
@@ -199,6 +212,24 @@ async def list_members(workspace_id: str) -> list[dict[str, Any]]:
             (workspace_id,),
         )
         return [dict(r) for r in await cur.fetchall()]
+
+
+async def thread_starters(workspace_id: str, limit: int) -> list[str]:
+    """Who started the workspace's threads, the latest first, at most
+    ``limit``: people its rows may not list, since one open to everyone in
+    its organization, or naming a team, reaches people no row lists."""
+    async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            """
+            SELECT created_by FROM conversation_threads
+             WHERE workspace_id = %s AND created_by IS NOT NULL
+             GROUP BY created_by
+             ORDER BY max(created_at) DESC
+             LIMIT %s
+            """,
+            (workspace_id, limit),
+        )
+        return [r[0] for r in await cur.fetchall()]
 
 
 async def manager_ids(workspace_id: str) -> list[str]:
@@ -358,6 +389,9 @@ async def remove_member(
 class Audience:
     everyone: bool
     team_id: Optional[str]
+    #: Who may share its work out, as the change read it under the row's
+    #: lock (``set_audience``); not part of who it reaches.
+    share_out: Optional[ShareOut] = field(default=None, compare=False)
 
 
 #: Whether it is open to everyone once changed: as asked, else as it was.
@@ -367,45 +401,61 @@ _TEAM = f"CASE WHEN {_EVERYONE} THEN NULL WHEN %(names)s THEN %(team)s::text ELS
 
 
 async def set_audience(
-    workspace_id: str, *, everyone: Optional[bool], team_id: Optional[str], names_team: bool
+    workspace_id: str,
+    *,
+    everyone: Optional[bool],
+    team_id: Optional[str],
+    names_team: bool,
+    by: Optional[str] = None,
 ) -> tuple[Audience, Audience]:
     """Open the workspace to everyone or close it (``everyone`` None keeps
     it), and with ``names_team`` name ``team_id`` or none. Opening clears the
     team and naming one closes it. Who it reached before and after, read
-    under the row's lock. Raises LookupError for no such workspace."""
+    under the row's lock. Raises LookupError for no such workspace. A change
+    that leaves its work kept inside it owes the takedown ``update_settings``
+    does, for ``by``."""
+    from src.server.database.drive import publications
+
     if everyone is None and names_team and team_id is not None:
         everyone = False
-    async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
-        # Opening again restarts the moment from which people who reach it
-        # through everyone have its turns to read (migration 143); naming the
-        # team it already names keeps when it was named.
-        await cur.execute(
-            f"""
-            WITH old AS (
-                SELECT workspace_id, everyone, team_id FROM shared_workspaces
-                 WHERE workspace_id = %(ws)s FOR UPDATE
+    async with get_db_connection() as conn, conn.transaction():
+        anchor = await publications.lock_takedown_anchor(conn, workspace_id)
+        async with conn.cursor(row_factory=tuple_row) as cur:
+            # Opening again restarts the moment from which people who reach it
+            # through everyone have its turns to read (migration 143); naming the
+            # team it already names keeps when it was named.
+            await cur.execute(
+                f"""
+                WITH old AS (
+                    SELECT workspace_id, everyone, team_id FROM shared_workspaces
+                     WHERE workspace_id = %(ws)s FOR UPDATE
+                )
+                UPDATE shared_workspaces s
+                   SET everyone_since = CASE
+                           WHEN NOT {_EVERYONE} THEN NULL
+                           WHEN s.everyone THEN s.everyone_since
+                           ELSE now() END,
+                       everyone = {_EVERYONE},
+                       team_since = CASE
+                           WHEN ({_TEAM}) IS NULL THEN NULL
+                           WHEN s.team_id = ({_TEAM}) THEN s.team_since
+                           ELSE now() END,
+                       team_id = {_TEAM}
+                  FROM old
+                 WHERE s.workspace_id = old.workspace_id
+                RETURNING old.everyone, old.team_id, s.everyone, s.team_id, s.share_out,
+                          s.holder_id
+                """,
+                {"ws": workspace_id, "everyone": everyone, "names": names_team, "team": team_id},
             )
-            UPDATE shared_workspaces s
-               SET everyone_since = CASE
-                       WHEN NOT {_EVERYONE} THEN NULL
-                       WHEN s.everyone THEN s.everyone_since
-                       ELSE now() END,
-                   everyone = {_EVERYONE},
-                   team_since = CASE
-                       WHEN ({_TEAM}) IS NULL THEN NULL
-                       WHEN s.team_id = ({_TEAM}) THEN s.team_since
-                       ELSE now() END,
-                   team_id = {_TEAM}
-              FROM old
-             WHERE s.workspace_id = old.workspace_id
-            RETURNING old.everyone, old.team_id, s.everyone, s.team_id
-            """,
-            {"ws": workspace_id, "everyone": everyone, "names": names_team, "team": team_id},
-        )
-        row = await cur.fetchone()
+            row = await cur.fetchone()
+        if row is not None:
+            await publications.owe_takedown_of_workspace(
+                conn, workspace_id, by=by or row[5], reason="kept_in", anchor=anchor
+            )
     if row is None:
         raise LookupError(workspace_id)
-    return Audience(bool(row[0]), row[1]), Audience(bool(row[2]), row[3])
+    return Audience(bool(row[0]), row[1], row[4]), Audience(bool(row[2]), row[3], row[4])
 
 
 async def count_naming_team(org_id: str, team_id: str) -> int:

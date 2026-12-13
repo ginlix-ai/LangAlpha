@@ -85,22 +85,19 @@ describe('the primary nav', () => {
     expect(keys()).toEqual(NAV_ITEMS.map((item) => item.key));
   });
 
-  it('shows the Library only where the organization library is on for the account', () => {
-    expect(keys()).not.toContain('/library');
+  it('shows the Drive only where its feature is on', () => {
+    expect(keys()).not.toContain('/drive');
     features = undefined;
-    expect(keys()).not.toContain('/library');
-    features = [{ key: 'org_library', enabled: false }];
-    expect(keys()).not.toContain('/library');
-    features = [{ key: 'org_library', enabled: true }];
-    expect(keys()).toContain('/library');
-  });
-
-  it('shows the Drive only where its feature is on, apart from the library', () => {
+    expect(keys()).not.toContain('/drive');
     features = [{ key: 'org_library', enabled: true }];
     expect(keys()).not.toContain('/drive');
     features = [{ key: 'drive', enabled: true }];
     expect(keys()).toContain('/drive');
-    expect(keys()).not.toContain('/library');
+  });
+
+  it('draws no item of its own for the knowledge bases, which the Drive holds', () => {
+    features = [{ key: 'org_library', enabled: true }, { key: 'drive', enabled: true }];
+    expect(keys()).not.toContain('/knowledge');
   });
 
   it('hides Orders while the answer is still in flight', () => {

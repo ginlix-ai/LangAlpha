@@ -240,6 +240,47 @@ describe('cliApprovals copy', () => {
     ]);
   });
 
+  it('words a knowledge base publish, an update of an entry and an unpublish, in English and Chinese', () => {
+    const command = { ...base.requester, kind: 'command' as const, thread_id: null, thread_title: null, computer_name: 'My Mac' };
+    const publish = (details: Partial<Extract<CliApproval, { action: 'knowledge_publish' }>['details']>): CliApproval => ({
+      ...base,
+      requester: command,
+      action: 'knowledge_publish',
+      target: { id: 'sp-1', name: 'Acme', folder: 'Acme' },
+      details: { scope: 'org', source_kind: 'drive', source: 'notes/q3.md', title: 'Q3 notes', update_of: null, update_title: null, ...details },
+    });
+    const update = publish({ update_of: 'e-1', update_title: 'Q2 notes', scope: 'team' });
+    const unpublish: CliApproval = {
+      ...base,
+      requester: command,
+      action: 'knowledge_unpublish',
+      target: { id: 'e-1', name: 'Q2 notes' },
+      details: { scope: 'org', name: 'Acme', folder: 'Acme' },
+    };
+    const en = i18n.getFixedT('en-US');
+    expect(approvalTitle(en, publish({}))).toBe('Publish “Q3 notes” to “Acme”?');
+    expect(approvalTitle(en, publish({ title: null }))).toBe('Publish “notes/q3.md” to “Acme”?');
+    expect(approvalTitle(en, publish({ title: null, source: null }))).toBe('Publish to “Acme”?');
+    expect(requestSentenceText(en, publish({}))).toBe('A command on “My Mac” asked to publish this to the knowledge base “Acme”.');
+    expect(approvalNotes(en, publish({}))).toEqual(['Members of your organization will read it.']);
+    expect(approvalTitle(en, update)).toBe('Publish an update of “Q2 notes” to “Acme”?');
+    expect(requestSentenceText(en, update)).toBe('A command on “My Mac” asked to publish an update of “Q2 notes” to the knowledge base “Acme”.');
+    expect(approvalNotes(en, update)).toEqual(['Members of the team will read it.']);
+    expect(approvalTitle(en, unpublish)).toBe('Unpublish “Q2 notes” from “Acme”?');
+    expect(requestSentenceText(en, unpublish)).toBe('A command on “My Mac” asked to unpublish this entry from the knowledge base “Acme”.');
+    expect(approvalNotes(en, unpublish)).toEqual(['Members will no longer see it.']);
+
+    const zh = i18n.getFixedT('zh-CN');
+    expect(approvalTitle(zh, publish({}))).toBe('发布“Q3 notes”到“Acme”？');
+    expect(requestSentenceText(zh, publish({}))).toBe('“My Mac”上运行的命令请求把这个发布到知识库“Acme”。');
+    expect(approvalNotes(zh, publish({}))).toEqual(['组织成员都能读到它。']);
+    expect(approvalTitle(zh, update)).toBe('发布“Q2 notes”的更新到“Acme”？');
+    expect(approvalNotes(zh, update)).toEqual(['团队成员都能读到它。']);
+    expect(approvalTitle(zh, unpublish)).toBe('从“Acme”取消发布“Q2 notes”？');
+    expect(requestSentenceText(zh, unpublish)).toBe('“My Mac”上运行的命令请求从知识库“Acme”取消发布这个条目。');
+    expect(approvalNotes(zh, unpublish)).toEqual(['成员将不再看到它。']);
+  });
+
   it('counts down in minutes, and in hours past one', () => {
     expect(formatCountdown(90_000)).toBe('1:30');
     expect(formatCountdown(59_001)).toBe('1:00');

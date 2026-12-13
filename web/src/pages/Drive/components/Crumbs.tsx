@@ -9,7 +9,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { useDriveContext } from '../driveContext';
-import { crumbsOf } from '../drivePaths';
+import { crumbsOf, isWithinKey } from '../drivePaths';
 import type { DriveDrop } from '../useDriveDrop';
 
 /**
@@ -96,9 +96,15 @@ export function Crumbs({ dir, drop, compact, here = true, className }: {
   className?: string;
 }) {
   const { t } = useTranslation();
-  const { go, here: inView } = useDriveContext();
-  // The root is the space's: "Drive" with one, else the space by name.
-  const crumbs = [{ name: inView.title, path: '' }, ...crumbsOf(dir)];
+  const { go, here: inView, within } = useDriveContext();
+  // The root is the space's ("Drive" with one, else the space by name), or
+  // the place the view is held to, above which there is nothing to name.
+  if (within && !isWithinKey(dir, within.path)) return null;
+  const crumbs = within
+    ? [{ name: within.name, path: within.path }, ...crumbsOf(dir).slice(crumbsOf(within.path).length)]
+    : [{ name: inView.title, path: '' }, ...crumbsOf(dir)];
+  // Held to a folder and at it, the one crumb would name the place the reader is in.
+  if (within && here && crumbs.length === 1) return null;
   const kept = compact ? 2 : 3;
   const folded = crumbs.length > kept + 1 ? crumbs.slice(1, -kept) : [];
   const shown = folded.length ? [crumbs[0], null, ...crumbs.slice(-kept)] : crumbs;

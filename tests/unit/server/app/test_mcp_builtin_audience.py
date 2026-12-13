@@ -42,6 +42,11 @@ def deployment(monkeypatch):
     from src.server import runtime
 
     state = SimpleNamespace(held=frozenset({"reader"}), asked=[])
+    # The owner's features as no account read answers them: no skill is
+    # withheld for a feature here.
+    monkeypatch.setattr(
+        "src.server.services.user_skills.audience.owner_flags", AsyncMock(return_value=None)
+    )
 
     async def roles(user_id: str) -> frozenset[str]:
         state.asked.append(user_id)
@@ -160,13 +165,18 @@ async def test_the_subagent_connector_list_leaves_it_out(deployment):
 
 @pytest.mark.asyncio
 async def test_a_computer_is_not_given_the_skills_of_its_bundle(deployment):
-    from src.server.services.user_skills import computer_withheld_skills
+    from src.server.services.user_skills import computer_withheld_skills, skill_audience
 
-    assert await computer_withheld_skills(USER) == frozenset()
+    async def withheld(owner_id):
+        # Every feature on, so only the server's audience withholds.
+        audience = await skill_audience(owner_id, flags={"org_library": True, "drive": True})
+        return computer_withheld_skills(audience)
+
+    assert await withheld(USER) == frozenset()
     deployment.held = frozenset()
-    assert await computer_withheld_skills(USER) == {"picture-search"}
+    assert await withheld(USER) == {"picture-search"}
     # A shared workspace's computer goes without it whoever is asked.
-    assert "picture-search" in await computer_withheld_skills("shared-0000")
+    assert "picture-search" in await withheld("shared-0000")
 
 
 def _bundle(name: str):

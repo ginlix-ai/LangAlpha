@@ -357,7 +357,7 @@ def load_spaces(client: DriveClient) -> list[Space]:
     """Every space the computer's user reaches, with its whole manifest."""
     spaces = []
     for found in client.spaces():
-        space = Space(found["ref"], found.get("name") or found["ref"])
+        space = Space(found["ref"], found.get("name") or found["ref"], read_only=bool(found.get("read_only")))
         manifest = client.manifest(space.ref)
         space.load((entry_of_row(r) for r in manifest["entries"]), int(manifest["cursor"]))
         space.limits = manifest.get("limits") or {}

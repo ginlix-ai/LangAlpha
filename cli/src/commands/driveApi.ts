@@ -133,7 +133,7 @@ const DRIVE_PATHS = ["path", "from", "to"];
 const MOUNT_FOLDER = "mount folder";
 
 /** A space's folder name under `.agents/drive/`, as against its id. */
-const isFolderName = (s: string) => s === "personal" || s === "org" || s.startsWith("team-");
+export const isFolderName = (s: string) => s === "personal" || s === "org" || s.startsWith("team-") || s.startsWith("kb-");
 
 /** What names the two sides of a refusal: a command that acts in one space points at the two that take two. */
 const twoSpaces = (a: string, b: string, side?: "source" | "destination") =>
@@ -278,6 +278,14 @@ export interface Space {
     max_upload_bytes?: number;
   };
   trash_days: number;
+  /** `files`, or `knowledge` for a knowledge base; absent from a server that has none. */
+  purpose?: "files" | "knowledge";
+  /** A knowledge base: it changes only by publishing to it. */
+  read_only?: boolean;
+  /** A knowledge base: whether the caller may publish to it, and whether they manage it. */
+  can_publish?: boolean;
+  manager?: boolean;
+  team_id?: string | null;
 }
 
 /** Bytes left of the allowance: the organization's pool for a team or org space, the space itself for a personal one; null without a limit. */
@@ -288,10 +296,11 @@ export function roomLeft(u: Space["usage"]): number | null {
 /** What the server sends for a space: an older one sends no folder. */
 type SpaceRow = Omit<Space, "folder"> & { folder?: string };
 
-/** The spaces the caller reaches. A server that sends no folder has one space of each kind, whose kind names it. */
-export async function spacesOf(api: Api): Promise<Space[]> {
-  const { spaces } = await api.json<{ spaces: SpaceRow[] }>("GET", "/api/v1/drive/spaces");
-  return spaces.map((s) => ({ ...s, folder: s.folder ?? s.kind }));
+/** The spaces the caller reaches, knowledge bases included. A server that sends no folder has one space of each kind, whose kind names it. */
+export async function spacesOf(api: Api, purpose: "all" | "knowledge" = "all"): Promise<Space[]> {
+  const { spaces } = await api.json<{ spaces: SpaceRow[] }>("GET", "/api/v1/drive/spaces", { query: { purpose } });
+  // A server from before knowledge bases ignores `purpose` and sends only Drive spaces.
+  return spaces.filter((s) => purpose !== "knowledge" || s.purpose === "knowledge").map((s) => ({ ...s, folder: s.folder ?? s.kind }));
 }
 
 /** The space ``want`` names, by id or folder; the person's own when it names none. A kind is not a name:

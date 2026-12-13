@@ -54,7 +54,7 @@ export function DriveRow({ entry, compact, active, drop }: {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
-  const { here: { ref: space }, open, ask, trash } = useDriveContext();
+  const { here: { ref: space, allows }, open, ask, trash } = useDriveContext();
   const prefetchList = usePrefetchDriveList();
   const folder = entry.kind === 'folder';
   const state = memoState(entry);
@@ -89,6 +89,8 @@ export function DriveRow({ entry, compact, active, drop }: {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       stepFocus(e.currentTarget, e.key === 'ArrowDown' ? 1 : -1);
+    } else if (!allows.change) {
+      // Neither renamed nor trashed where nothing changes.
     } else if (e.key === 'F2') {
       e.preventDefault();
       ask.rename(entry);

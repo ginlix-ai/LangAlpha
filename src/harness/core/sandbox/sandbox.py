@@ -1416,8 +1416,9 @@ class Sandbox:
         manifest: dict[str, Any] | None = None,
         existing_lock: dict[str, Any] | None = None,
         disabled: frozenset[str] = frozenset(),
+        managed_root: str | None = None,
     ) -> tuple[dict[str, Any] | None, set[str]]:
-        return await _assets._upload_skills(self, local_skills_dirs, manifest=manifest, existing_lock=existing_lock, disabled=disabled)
+        return await _assets._upload_skills(self, local_skills_dirs, manifest=manifest, existing_lock=existing_lock, disabled=disabled, managed_root=managed_root)
 
 
     # -- mcp_setup --

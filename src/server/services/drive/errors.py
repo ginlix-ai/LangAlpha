@@ -20,6 +20,10 @@ HTTP_STATUS: dict[str, int] = {
     "over_quota": 507,
     "too_many_entries": 507,
     "forbidden": 403,
+    "read_only": 403,
+    "not_ready": 409,
+    # An update names its source by a path another file now holds.
+    "source_moved": 409,
     "unavailable": 503,
     # Not 429, which a client reads as throttling to retry after a pause:
     # this lasts until one of the person's own uploads ends.

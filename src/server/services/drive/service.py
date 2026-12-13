@@ -27,6 +27,7 @@ from src.server.database.drive import copies, memos, reads, retention, writes
 from src.server.database.drive import spaces as space_rows
 from src.server.database.drive import trash as trash_rows
 from src.server.database.drive.keys import normalize
+from src.server.database.drive.publishing import Published
 from src.server.database.drive.records import (
     Actor,
     Changes,
@@ -40,12 +41,14 @@ from src.server.database.drive.records import (
     TrashItem,
     Usage,
     Version,
+    read_only,
 )
 from src.server.database.drive.writes import ContentRef
 from src.server.services.drive import content_bytes as _bytes
 from src.server.services.drive import extract, feed
 from src.server.services.drive.access import (
     NO_SUCH_SPACE,
+    Listing,
     canonical_id,
     folder_shown,
     managing,
@@ -95,6 +98,7 @@ __all__ = [
     "purge",
     "reach",
     "reach_folder",
+    "refuse_read_only",
     "require",
     "read_range",
     "rename",
@@ -153,10 +157,34 @@ async def require(user_id: str) -> None:
         raise await refusal(user_id)
 
 
+async def _opened(user_id: str) -> None:
+    """The feature, for a surface that has not checked it. A shared
+    workspace's holder has no Drive of its own, so no feature to check: it
+    reaches only knowledge bases, to read (``access.holder_reaches``)."""
+    if not is_holder(user_id):
+        await require(user_id)
+
+
 async def open(user_id: str, space_ref: str) -> Space:
-    """``reach``, for a surface that has not checked the feature."""
-    await require(user_id)
+    """``reach``, for a surface that has not checked the feature (``_opened``)."""
+    await _opened(user_id)
     return await reach(user_id, space_ref)
+
+
+async def open_spaces(user_id: str, listing: Listing = "files") -> list[Space]:
+    """``spaces``, for a surface that has not checked the feature (``_opened``)."""
+    await _opened(user_id)
+    return await spaces(user_id, listing)
+
+
+def refuse_read_only(space: Space) -> None:
+    """Refuse a change to a space that changes only by publishing
+    (``read_only``): where a change takes the space's lock (``changing``),
+    before a save's bytes move (``room_for``), and for the changes that take
+    no such lock (clearing a file's versions, a move's original going to the
+    trash)."""
+    if not space.writable:
+        raise read_only(space)
 
 
 # --- limits ---------------------------------------------------------------
@@ -301,12 +329,12 @@ async def names(user_ids: Iterable[str | None]) -> dict[str, str | None]:
         return {}
 
 
-async def listed(user_id: str) -> list[tuple[Space, Usage, int]]:
-    """Every space the user reaches (``spaces``) with its usage and change
-    cursor, for a listing: the organization's bytes read once for all its
-    spaces, and every space's counts and cursor in one read, so a listing
+async def listed(user_id: str, listing: Listing = "files") -> list[tuple[Space, Usage, int]]:
+    """Every space the user reaches (``open_spaces``) with its usage and
+    change cursor, for a listing: the organization's bytes read once for all
+    its spaces, and every space's counts and cursor in one read, so a listing
     holds one connection at a time however many teams the user is in."""
-    found = await spaces(user_id)
+    found = await open_spaces(user_id, listing)
     org_id = next((s.org_id for s in found if s.kind != "personal"), None)
     held = None
     if org_id is not None and is_storage_enabled():
@@ -346,7 +374,9 @@ async def look_up(space: Space, path: str | None = None, *, entry_id: str | None
     if entry_id is None:
         return await stat(space, path)
     found = await reads.entry_by_id(space.space_id, canonical_id(entry_id, "No such entry"))
-    if found is None or (found.deleted_at is not None and found.trash_id is None):
+    if found is None or (
+        found.deleted_at is not None and (found.trash_id is None or _taken_down(space))
+    ):
         raise DriveError("not_found", "No such entry")
     if found.deleted_at is not None:
         raise DriveError("in_trash", "The file is in the trash")
@@ -426,7 +456,9 @@ async def content_by_sha(space: Space, sha256: str) -> Content:
     sha256 = (sha256 or "").strip().lower()
     found = None
     if len(sha256) == 64 and all(c in "0123456789abcdef" for c in sha256):
-        found = await reads.content_by_sha(space.space_id, sha256)
+        found = await reads.content_by_sha(
+            space.space_id, sha256, live_only=_taken_down(space)
+        )
     if found is None:
         raise DriveError("not_found", "The space holds no such content")
     return found
@@ -512,6 +544,7 @@ async def clear_history(
     ``pinned``, when given, is the memo's pinned final as the caller was
     shown it: the clear keeps that version only while it is pinned, so one
     whose pin moved since is refused ``changed`` and drops nothing."""
+    refuse_read_only(space)
     managing(space)
     # It only frees, so it is never refused for room. A clear that dropped
     # anything is a change to the file, which the feed carries.
@@ -531,8 +564,20 @@ async def clear_history(
     return cleared
 
 
+def _taken_down(space: Space) -> bool:
+    """Whether what left ``space`` is out of the caller's sight: a knowledge
+    base's unpublished and withdrawn files, which only its managers see (a
+    team's admins; no one in langalpha for the organization's)."""
+    return space.purpose == "knowledge" and not space.manager
+
+
 async def trashed(space: Space, *, limit: int | None = None) -> list[TrashItem]:
-    """Trash items, newest first, at most ``limit`` of them."""
+    """Trash items, newest first, at most ``limit`` of them. A knowledge
+    base's trash is what was taken down from it, for its managers only."""
+    if _taken_down(space):
+        raise DriveError(
+            "forbidden", "Only the knowledge base's managers see what was unpublished from it."
+        )
     return await reads.trashed(space.space_id, limit)
 
 
@@ -571,21 +616,32 @@ def note_of(note: str | None) -> str | None:
 
 
 @asynccontextmanager
-async def changing(space: Space, bounds: Limits | None = None) -> AsyncIterator[writes.Tx]:
+async def changing(
+    space: Space, bounds: Limits | None = None, *, publishing: bool = False
+) -> AsyncIterator[writes.Tx]:
     """A change to the space under its lock; once it commits, a ``changes``
     call waiting on the space wakes, and each file it gave a new head is
     handed on: the one place every committed version passes, whatever made
-    it (a save, a rename, a restore, an undo)."""
+    it (a save, a rename, a restore, an undo). A space that changes only by
+    publishing is refused (``refuse_read_only``) unless this is a publish
+    (``publishing``, set only by ``knowledge``)."""
+    if not publishing:
+        refuse_read_only(space)
     async with writes.locked(space.space_id, bounds or await limits(space)) as tx:
         yield tx
     await _handed_on(space, tx)
 
 
 @asynccontextmanager
-async def _changing_both(space: Space, to: Space) -> AsyncIterator[tuple[writes.Tx, writes.Tx]]:
+async def _changing_both(
+    space: Space, to: Space, *, publishing: bool = False
+) -> AsyncIterator[tuple[writes.Tx, writes.Tx]]:
     """``changing`` for a change that reads ``space`` and writes ``to``:
     one transaction under both locks, the same one twice when they are one
-    space."""
+    space. ``to`` must be writable, or this a publish; ``space`` is only
+    read here."""
+    if not publishing:
+        refuse_read_only(to)
     spaces = {space.space_id: space, to.space_id: to}
     bounds = {space_id: await limits(each) for space_id, each in spaces.items()}
     async with writes.locked_all(bounds, pooled=_share_allowance(space, to)) as txs:
@@ -735,6 +791,7 @@ async def room_for(
     commit checks again; this spares a transfer that would be refused.
     ``ref`` names the bytes by digest where it is known and by a name no
     digest has where it is not."""
+    refuse_read_only(space)
     await writes.trial(
         space.space_id,
         bounds,
@@ -776,7 +833,7 @@ async def copy(
     at ``dst`` refuses it (``exists``) unless ``keep_both``, which puts the
     copy beside under a numbered name."""
     src, dst = normalize(src), normalize(dst)
-    landed = await _landing(
+    landed = await landing(
         space,
         to,
         lambda a, b: copies.copy(
@@ -796,19 +853,25 @@ async def move_between(
     the original, which the members of ``space`` can restore."""
     if to.space_id == space.space_id:
         raise DriveError("invalid_path", "to_space names the space the entry is in")
+    # The original goes to ``space``'s trash, a change there too.
+    refuse_read_only(space)
     src, dst = normalize(src), normalize(dst)
-    return await _landing(
+    return await landing(
         space, to, lambda a, b: copies.move(a, b, src, dst, actor, owner=to.bytes_owner)
     )
 
 
-async def _landing[T: copies.Landed](
-    space: Space, to: Space, land: Callable[[writes.Tx, writes.Tx], Awaitable[T]]
+async def landing[T: copies.Landed | Published](
+    space: Space,
+    to: Space,
+    land: Callable[[writes.Tx, writes.Tx], Awaitable[T]],
+    *,
+    publishing: bool = False,
 ) -> T:
     """Commit what ``land`` writes from ``space`` into ``to``, once ``to``'s
     owner holds every byte of the store's that it names. A pass that finds
     some missing is rolled back, they are copied inside the store with no
-    lock held, and it runs again."""
+    lock held, and it runs again. ``publishing``: as ``changing`` takes it."""
     held: set[str] = set()
     lacking: list[copies.Blob] = []
     for _ in range(_LANDING_PASSES):
@@ -816,7 +879,7 @@ async def _landing[T: copies.Landed](
             await _bytes.hold_copies(to.bytes_owner, lacking)
             held.update(blob.sha256 for blob in lacking)
         try:
-            async with _changing_both(space, to) as (a, b):
+            async with _changing_both(space, to, publishing=publishing) as (a, b):
                 landed = await land(a, b)
                 lacking = [blob for blob in landed.blobs if blob.sha256 not in held]
                 # Rolled back only once the commit's checks pass, so its own
@@ -866,7 +929,9 @@ async def restore(space: Space, trash_id: str) -> list[Entry]:
 async def purge(space: Space, trash_id: str | None = None) -> int:
     """Delete for good one delete in the trash, or the whole trash. For a
     person only: surfaces an agent uses do not offer it. A change cursor
-    from before the newest purged notice must start over."""
+    from before the newest purged notice must start over. In a knowledge
+    base, the one change besides a publish, for its managers: an unpublished
+    entry taken away before its days are up."""
     managing(space)
     if trash_id is not None:
         trash_id = canonical_id(trash_id, "Nothing in the trash under that id")

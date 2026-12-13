@@ -143,6 +143,19 @@ _OWN_SKILLS: dict[str, SkillDefinition] = {
         # user has no reason to invoke it.
         skill_md_path="skills/langalpha-doc/SKILL.md",
     ),
+    "knowledge-base": SkillDefinition(
+        name="knowledge-base",
+        # Keep in sync with the `description:` in
+        # plugins/langalpha_service/skills/knowledge-base/SKILL.md
+        # frontmatter (locked by a unit test). Its bundle's plugin.json
+        # withholds it from an account without the knowledge base.
+        description=(
+            "Knowledge bases: listing and reading their entries, and "
+            "publishing, updating or unpublishing one with `la knowledge`. "
+            "Read it before you list a knowledge base or change an entry."
+        ),
+        skill_md_path="skills/knowledge-base/SKILL.md",
+    ),
     "pdf": SkillDefinition(
         name="pdf",
         description="Read, fill and build PDFs: inspect structure and fonts, extract text and tables with pdfplumber and poppler, fill and flatten AcroForms with pypdf, create with reportlab, merge, split and encrypt with qpdf, and verify by rendering the page and looking at it",
@@ -357,15 +370,17 @@ def build_effective_skill_registry(
     """Assemble the per-build registry every agent surface consumes.
 
     Feature gating, minus the user's builtin disables (as
-    ``resolve_disabled_skills`` reads them), plus the user's uploaded
-    skills, minus what the turn's computer does not carry (``withheld``,
-    the config's ``withheld_skills``, which no ``requires`` keeps). The one
-    assembly path shared by the agent build, the subagent compiler and the
-    server's per-turn checks, so a gate applied in one can't be missed in
-    another.
+    ``resolve_disabled_skills`` reads them) and the built-ins the turn's
+    computer does not carry (``withheld``, the config's ``withheld_skills``,
+    which no ``requires`` keeps), plus the user's uploaded skills. Both are
+    taken from the built-ins before the user's skills merge, so a user's own
+    skill of the same name stays, as it shadows the built-in where nothing is
+    withheld. The one assembly path shared by the agent build, the subagent
+    compiler and the server's per-turn checks, so a gate applied in one can't
+    be missed in another.
     """
     registry = get_skill_registry(feature_resolver=feature_resolver)
-    for name in resolve_disabled_skills(disabled_skills):
+    for name in resolve_disabled_skills(disabled_skills) | set(withheld):
         registry.pop(name, None)
     registry.update(
         build_user_skill_definitions(
@@ -374,8 +389,6 @@ def build_effective_skill_registry(
             workspace_source_dir=workspace_skill_dir,
         )
     )
-    for name in withheld:
-        registry.pop(name, None)
     return registry
 
 

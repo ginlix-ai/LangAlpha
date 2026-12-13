@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { getLibrary, getPublished, installFromLibrary, publishToLibrary, removeFromLibrary } from '@/api/orgLibrary';
-import type { LibraryKind, LibraryPage, LibraryTarget } from '@/types/orgLibrary';
+import type { LibraryPage } from '@/types/orgLibrary';
 import { useFeatureEnabled } from './useFeatures';
 
 /** Whether the library is on for this account: a member of an organization
@@ -10,30 +10,24 @@ export function useLibraryEnabled(): boolean {
   return useFeatureEnabled('org_library');
 }
 
-/** The organization's items a member can open now, newest first, paged on
- *  the server's cursor; a kind filter is its own list. */
-export function useLibrary(kind: LibraryKind | null) {
+/** The organization's skills, newest first, paged on the server's cursor. */
+export function useLibrary(enabled: boolean) {
   return useInfiniteQuery({
-    queryKey: queryKeys.orgLibrary.list(kind ?? 'all'),
-    queryFn: ({ pageParam }) => getLibrary(kind, pageParam),
+    queryKey: queryKeys.orgLibrary.list(),
+    queryFn: ({ pageParam }) => getLibrary(pageParam),
+    enabled,
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage: LibraryPage) => lastPage.next_cursor ?? undefined,
     staleTime: 30_000,
   });
 }
 
-function targetKey(target: LibraryTarget): string {
-  if (target.kind === 'thread') return `thread:${target.threadId}`;
-  if (target.kind === 'file') return `file:${target.artifactId}`;
-  return `skill:${target.skillName}`;
-}
-
-/** The item a thread or file of the viewer's is published as, for its share dialog. */
-export function usePublished(target: LibraryTarget | null, enabled: boolean) {
+/** The item a skill is published as, for its page. */
+export function usePublished(skillName: string | null, enabled: boolean) {
   return useQuery({
-    queryKey: queryKeys.orgLibrary.published(target ? targetKey(target) : ''),
-    queryFn: () => getPublished(target!),
-    enabled: enabled && target !== null,
+    queryKey: queryKeys.orgLibrary.published(skillName ?? ''),
+    queryFn: () => getPublished(skillName!),
+    enabled: enabled && skillName !== null,
     staleTime: 30_000,
   });
 }
@@ -41,7 +35,7 @@ export function usePublished(target: LibraryTarget | null, enabled: boolean) {
 export function usePublishToLibrary() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ target, title }: { target: LibraryTarget; title?: string }) => publishToLibrary(target, title),
+    mutationFn: ({ skillName, title }: { skillName: string; title?: string }) => publishToLibrary(skillName, title),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.orgLibrary.all }),
   });
 }

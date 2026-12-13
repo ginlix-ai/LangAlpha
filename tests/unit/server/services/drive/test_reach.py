@@ -401,15 +401,19 @@ HOLDER = "shared-00000000-0000-4000-8000-000000000000"
 async def test_a_shared_workspaces_holder_reaches_no_space(ref):
     """A holder is no person: its synthetic account is in the workspace's
     organization, which must not hand it that organization's space, nor a
-    personal space of its own."""
+    personal space of its own. By id it reads the row, which is no
+    knowledge base, and nothing else."""
     rows = {
         name: AsyncMock(side_effect=AssertionError(f"{name} read"))
-        for name in (
-            "personal_space", "org_space", "team_by_folder", "team_space", "team_spaces", "get_space"
-        )
+        for name in ("personal_space", "org_space", "team_by_folder", "team_space", "team_spaces")
     }
+    rows["get_space"] = AsyncMock(return_value=ORG)
     with (
         patch.multiple(READS, **rows),
+        patch(
+            "src.server.database.shared_workspaces.shared_of_holder",
+            AsyncMock(side_effect=AssertionError("shared row read")),
+        ),
         patch(MEMBER_OF, AsyncMock(return_value=_member())),
         patch(f"{SERVICE}.enabled", AsyncMock(return_value=True)),
     ):

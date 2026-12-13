@@ -6,7 +6,9 @@ workspace reaches it; its starter may take it back only while no one else has
 sent a turn in it, since their words would otherwise sit in a conversation
 they can no longer open. The decision and the flip are one transaction
 (``thread_reach.set_shared``); the organization's feed then tells the
-workspace's members, so a colleague who had it open leaves it.
+workspace's members, so a colleague who had it open leaves it. Private, it
+is taken out of every knowledge base it was published to, by the takedown
+the flip owes on the hook outbox in its own transaction (``knowledge_takedown``).
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from src.server.database.conversation import thread_reach
 from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.shared_workspaces.access import thread_access
+from src.server.ports.outbox import nudge
 from src.server.ports.thread_lifecycle_feed import (
     EVENT_VERSION,
     VISIBILITY_EVENT,
@@ -57,6 +60,8 @@ async def set_shared(thread_id: str, caller: str, shared: bool) -> bool:
             "Someone else has written in this conversation, so it can't be made private.",
         )
     if outcome == "done":
+        if not shared:
+            nudge()  # The takedown the flip owes.
         await publish_user_event(
             None,
             {

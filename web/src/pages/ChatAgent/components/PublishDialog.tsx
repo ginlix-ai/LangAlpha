@@ -38,7 +38,6 @@ import { useLinkStanding } from '@/hooks/useLinkStanding';
 import { RULE } from '@/lib/accountRules';
 import { LinkRuleNote } from '@/components/organization/LinkRuleNote';
 import { AudiencePicker } from '@/components/organization/AudiencePicker';
-import { LibraryPublishRow } from '@/components/organization/LibraryPublishRow';
 import type { ShareAudience } from '@/types/api';
 
 /** The server takes a label of 1 to 200 characters. */
@@ -668,14 +667,6 @@ function PublishReview({ workspaceId, path, busyRef, onClose }: {
             className="h-8 sm:text-xs bg-(--color-bg-input) border-(--color-border-muted) text-(--color-text-primary)"
           />
         </label>
-        )}
-
-        {artifact && (
-          <LibraryPublishRow
-            target={{ kind: 'file', artifactId: artifact.artifact_id }}
-            linkOn={shared}
-            hint={t('organization.library.publishFileHint')}
-          />
         )}
 
         {/* Footer */}

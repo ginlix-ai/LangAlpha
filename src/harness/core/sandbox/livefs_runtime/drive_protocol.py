@@ -100,10 +100,15 @@ ERRNO = {
     "not_folder": errno.ENOTDIR,
     "not_empty": errno.ENOTEMPTY,
     "invalid_path": errno.EINVAL,
+    "invalid": errno.EINVAL,
     "too_large": errno.EFBIG,
     "over_quota": errno.EDQUOT,
     "too_many_entries": errno.EDQUOT,
     "forbidden": errno.EACCES,
+    # A knowledge base, which changes only by publishing to it.
+    "read_only": errno.EROFS,
+    # What was asked for has nothing finished to act on yet.
+    "not_ready": errno.EBUSY,
     "unavailable": errno.EIO,
     "too_many_uploads": errno.EBUSY,
 }

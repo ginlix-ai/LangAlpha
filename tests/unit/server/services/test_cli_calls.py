@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 from harness.core.sandbox.livefs_mount import CallContext
@@ -24,6 +25,7 @@ COMPUTER = "c0000000-0000-4000-8000-000000000001"
 THREAD = "70000000-0000-4000-8000-000000000001"
 WORKSPACE = "90000000-0000-4000-8000-000000000001"
 CALL_ID = "call-0123456789"
+APPROVAL = "f6600000-0000-4000-8000-000000000001"
 
 
 TOKEN = f"lac1.{COMPUTER}.secret"
@@ -48,6 +50,14 @@ def _app() -> FastAPI:
     @app.delete("/api/v1/workspaces/{workspace_id}")
     async def delete(workspace_id: str):
         raise HTTPException(status_code=403, detail="no")
+
+    @app.post("/api/v1/approved/{status}")
+    async def approved(request: Request, status: int):
+        # As ``cli_approval.gate`` leaves a request the user approved.
+        cli_calls.note_approved(request.scope, APPROVAL)
+        if status >= 400:
+            raise HTTPException(status_code=status, detail="refused after the OK")
+        return {"ok": True}
 
     app.add_middleware(CliCallRecorder)
     return app
@@ -160,3 +170,43 @@ def test_a_route_that_raises_is_recorded_as_a_500(recorded):
     TestClient(app, raise_server_exceptions=False).get("/api/v1/boom", headers=_computer())
 
     assert recorded.await_args.kwargs["status"] == 500
+
+
+def test_a_success_the_user_approved_names_its_approval(recorded):
+    response = TestClient(_app()).post("/api/v1/approved/200", headers=_computer())
+
+    assert response.headers[cli_calls.APPROVED_HEADER] == APPROVAL
+
+
+def test_a_refusal_after_the_ok_names_no_approval(recorded):
+    response = TestClient(_app()).post("/api/v1/approved/409", headers=_computer())
+
+    assert response.status_code == 409
+    assert cli_calls.APPROVED_HEADER not in response.headers
+
+
+def test_a_request_nobody_approved_names_no_approval(recorded):
+    response = TestClient(_app()).get(
+        f"/api/v1/workspaces/{WORKSPACE}", headers=_computer()
+    )
+
+    assert cli_calls.APPROVED_HEADER not in response.headers
+
+
+def test_a_stream_the_user_approved_names_its_approval_and_still_streams(recorded):
+    app = _app()
+
+    @app.post("/api/v1/stream")
+    async def stream(request: Request):
+        cli_calls.note_approved(request.scope, APPROVAL)
+
+        async def events():
+            yield b"data: one\n\n"
+            yield b"data: two\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    response = TestClient(app).post("/api/v1/stream", headers=_computer())
+
+    assert response.headers[cli_calls.APPROVED_HEADER] == APPROVAL
+    assert response.text == "data: one\n\ndata: two\n\n"

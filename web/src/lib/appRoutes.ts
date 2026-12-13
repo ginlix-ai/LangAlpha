@@ -9,6 +9,8 @@ import type { PackRoute } from '@/packs/slots/shell';
 export const BASE_SECTIONS = [
   'chat',
   'automations',
+  // The knowledge base page's former addresses, which forward to the Drive.
+  'knowledge',
   'library',
   'drive',
   'plugins',

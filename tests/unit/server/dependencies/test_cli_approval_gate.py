@@ -23,6 +23,7 @@ from fastapi import HTTPException
 from src.server.database.turn_targets import Place
 from src.server.database.workspace_names import WorkspaceNameTaken
 from src.server.dependencies import cli_approval
+from src.server.dependencies.cli_approval import core, irreversible, knowledge, turns, vault
 from src.server.dependencies.principal import (
     _CLI_CALL,
     SHARED_WORKSPACE_REFUSAL,
@@ -38,6 +39,7 @@ from src.server.models.workspace import WorkspaceCreate
 from src.server.services.automations import held
 from src.server.services.automations.lifecycle import AutomationRefusal
 from src.server.services import cli_approvals as store
+from src.server.services import cli_calls
 from src.server.services import vault_import
 from src.server.services.cli_tokens import SCOPES
 from tests.unit.server.dependencies.test_principal_shared_reach import (
@@ -68,6 +70,19 @@ CALL_ID = "call-0123456789"
 TOKEN = Principal(USER, "computer", scopes=SCOPES, computer_id=COMPUTER)
 SESSION = Principal(USER, "session")
 PAT = Principal(USER, "pat", scopes=("agent:run", "workspace:write"))
+
+
+#: The package's modules, each looking up the names it imports in itself.
+_MODULES = (core, irreversible, knowledge, turns, vault)
+
+
+def _patch(monkeypatch, name: str, value: Any) -> None:
+    """Replace ``name`` wherever the package looks it up, as one module's
+    attribute was before the package was split."""
+    found = [module for module in _MODULES if hasattr(module, name)]
+    assert found, name
+    for module in found:
+        monkeypatch.setattr(module, name, value)
 
 
 def _request(
@@ -151,11 +166,11 @@ def requester(monkeypatch) -> list[str]:
         reads.append(principal.computer_id)
         return {"kind": "command"}
 
-    monkeypatch.setattr(cli_approval, "_requester", read)
+    _patch(monkeypatch, "_requester", read)
     return reads
 
 
-ASK = cli_approval._ask("thread_delete", path={"thread_id": THREAD}, target={}, details={})
+ASK = core._ask("thread_delete", path={"thread_id": THREAD}, target={}, details={})
 
 
 async def _gate(request=None, principal: Principal = TOKEN, ask=ASK) -> None:
@@ -263,25 +278,70 @@ async def test_an_approval_given_while_held_is_taken_in_the_same_request(scripte
     assert scripted.announced == [(APPROVAL, store.PENDING), (APPROVAL, store.USED)]
 
 
+def _noted(request) -> str | None:
+    """The approval the request's success names (``cli_calls.APPROVED_HEADER``)."""
+    return request.scope["state"].get(cli_calls._APPROVED)
+
+
+@pytest.mark.asyncio
+async def test_an_approval_taken_is_noted_for_the_success_to_name(scripted, requester):
+    # Given within the hold, the OK leaves the command no pending answer to
+    # show it was asked, so the success says so.
+    scripted.answers = [
+        store.Found(store.ABSENT),
+        store.Found(store.CREATED, APPROVAL),
+        store.Found(store.TAKEN, APPROVAL),
+    ]
+    scripted.waits = [_approval(status=store.APPROVED)]
+    request = _request()
+
+    await _gate(request)
+
+    assert _noted(request) == APPROVAL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("principal", [SESSION, PAT])
+async def test_a_request_never_held_notes_no_approval(scripted, principal):
+    request = _request(principal)
+
+    await _gate(request, principal=principal)
+
+    assert _noted(request) is None
+
+
+@pytest.mark.asyncio
+async def test_a_request_that_asks_nothing_notes_no_approval(scripted):
+    async def build(call):
+        return None
+
+    request = _request()
+    await cli_approval.gate(request, TOKEN, build)
+
+    assert _noted(request) is None
+
+
 @pytest.mark.asyncio
 async def test_an_approval_for_a_place_that_changed_while_held_runs_nothing(
     scripted, requester
 ):
     # The user approved the computer they were shown; the workspace moved
     # before the request came back to run.
-    shown = cli_approval._ask("thread_send", target={}, details={}, computer_id=OTHER_COMPUTER)
-    moved = cli_approval._ask("thread_send", target={}, details={}, computer_id=COMPUTER)
+    shown = core._ask("thread_send", target={}, details={}, computer_id=OTHER_COMPUTER)
+    moved = core._ask("thread_send", target={}, details={}, computer_id=COMPUTER)
     builds = [shown, moved]
     scripted.answers = [store.Found(store.TAKEN, APPROVAL)]
 
     async def build(call):
         return builds.pop(0)
 
+    request = _request(TOKEN)
     with pytest.raises(HTTPException) as caught:
-        await cli_approval.gate(_request(TOKEN), TOKEN, build)
+        await cli_approval.gate(request, TOKEN, build)
 
     assert caught.value.detail["type"] == "approval_expired"
     assert scripted.announced == [(APPROVAL, store.USED)]
+    assert _noted(request) is None
 
 
 @pytest.mark.asyncio
@@ -402,7 +462,7 @@ async def test_with_redis_down_nothing_is_asked_and_nothing_runs(scripted, reque
 async def test_the_hold_answers_pending_once_its_time_is_up(monkeypatch, requester):
     """With the real wait: no answer within the hold, so the request is
     refused as pending rather than holding past the edge's limit."""
-    monkeypatch.setattr(cli_approval, "get_cli_approval_hold_seconds", lambda: 0.05)
+    _patch(monkeypatch, "get_cli_approval_hold_seconds", lambda: 0.05)
     monkeypatch.setattr(store, "REREAD_S", 0.01)
 
     async def ask(user_id, computer_id, digest, **kw):
@@ -428,7 +488,7 @@ async def test_the_hold_answers_pending_once_its_time_is_up(monkeypatch, request
 
 
 def _send(text: str, **shown) -> cli_approval.Ask:
-    return cli_approval._ask(
+    return core._ask(
         "thread_send",
         path={"thread_id": THREAD},
         body=ChatRequest(messages=[{"role": "user", "content": text}]),
@@ -461,7 +521,7 @@ def built(monkeypatch) -> list[cli_approval.Ask | None]:
 
         asks.append(await build(computer_call(request.scope)))
 
-    monkeypatch.setattr(cli_approval, "gate", gate)
+    _patch(monkeypatch, "gate", gate)
     return asks
 
 
@@ -544,31 +604,31 @@ def rows(monkeypatch) -> SimpleNamespace:
         thread = world.threads.get(thread_id) or {}
         return bool({workspace_id, thread.get("workspace_id")} & world.shared)
 
-    monkeypatch.setattr(cli_approval, "get_thread_auth_meta", auth_meta)
-    monkeypatch.setattr(cli_approval, "get_thread_by_id", thread_by_id)
-    monkeypatch.setattr(cli_approval, "in_shared_workspace", in_shared)
-    monkeypatch.setattr(cli_approval, "turn_place", place)
-    monkeypatch.setattr(cli_approval, "get_automation", automation)
+    _patch(monkeypatch, "get_thread_auth_meta", auth_meta)
+    _patch(monkeypatch, "get_thread_by_id", thread_by_id)
+    _patch(monkeypatch, "in_shared_workspace", in_shared)
+    _patch(monkeypatch, "turn_place", place)
+    _patch(monkeypatch, "get_automation", automation)
     monkeypatch.setattr(held, "get_automation", automation)
     monkeypatch.setattr(held, "get_thread_auth_meta", auth_meta)
-    monkeypatch.setattr(cli_approval.runs_db, "get_latest_attempt", latest)
-    monkeypatch.setattr(cli_approval, "run_named_by_key", keyed)
-    monkeypatch.setattr(cli_approval, "get_workspace", workspace)
-    monkeypatch.setattr(cli_approval, "get_live_workspace_ids_for_computer", live)
+    monkeypatch.setattr(turns.runs_db, "get_latest_attempt", latest)
+    _patch(monkeypatch, "run_named_by_key", keyed)
+    _patch(monkeypatch, "get_workspace", workspace)
+    _patch(monkeypatch, "get_live_workspace_ids_for_computer", live)
     monkeypatch.setattr("src.server.database.user.get_user_preferences", prefs)
     monkeypatch.setattr("src.server.database.turn_targets.turn_sender", sender)
 
     async def bind_home(user_id):
         world.homes_bound.append(user_id)
 
-    monkeypatch.setattr(cli_approval, "ensure_home", bind_home)
+    _patch(monkeypatch, "ensure_home", bind_home)
 
     async def home_turn_computer(user_id):
         if world.home_away and world.stand_in is not None:
             return world.stand_in, True
         return {"computer_id": HOME.computer_id}, False
 
-    monkeypatch.setattr(cli_approval, "home_turn_computer", home_turn_computer)
+    _patch(monkeypatch, "home_turn_computer", home_turn_computer)
 
     async def any_place(user_id, name, workspace_id, conn=None, pref=None):
         return None
@@ -674,8 +734,8 @@ async def test_a_workspace_create_is_for_its_whole_body(built, rows, monkeypatch
     async def computer(computer_id):
         return {"computer_id": computer_id, "user_id": USER, "name": "Laptop"}
 
-    monkeypatch.setattr(cli_approval, "free_workspace_name", free)
-    monkeypatch.setattr(cli_approval, "get_computer", computer)
+    _patch(monkeypatch, "free_workspace_name", free)
+    _patch(monkeypatch, "get_computer", computer)
     plain = WorkspaceCreate(name="Notes", computer_id=OTHER_COMPUTER)
     configured = WorkspaceCreate(name="Notes", computer_id=OTHER_COMPUTER, config={"a": 1})
 
@@ -696,7 +756,7 @@ async def test_a_taken_name_is_refused_before_anything_is_asked(built, rows, mon
     async def taken(user_id, name):
         raise WorkspaceNameTaken(name, WORKSPACE)
 
-    monkeypatch.setattr(cli_approval, "free_workspace_name", taken)
+    _patch(monkeypatch, "free_workspace_name", taken)
 
     with pytest.raises(WorkspaceNameTaken):
         await cli_approval.workspace_create(_request(), TOKEN, WorkspaceCreate(name="Research"))
@@ -717,8 +777,8 @@ async def test_a_workspace_naming_no_computer_is_created_on_the_one_approved(
     async def get_primary(user_id):
         return primary
 
-    monkeypatch.setattr(cli_approval, "free_workspace_name", free)
-    monkeypatch.setattr(cli_approval, "get_primary_computer", get_primary)
+    _patch(monkeypatch, "free_workspace_name", free)
+    _patch(monkeypatch, "get_primary_computer", get_primary)
 
     on = await cli_approval.workspace_create(_request(), TOKEN, WorkspaceCreate(name="Notes"))
     primary = {"computer_id": COMPUTER, "user_id": USER, "name": "Cloud"}
@@ -748,8 +808,8 @@ async def test_a_computer_the_user_does_not_have_is_left_to_the_routes_404(
     async def computer(computer_id):
         return {"computer_id": computer_id, "user_id": "someone-else"}
 
-    monkeypatch.setattr(cli_approval, "free_workspace_name", free)
-    monkeypatch.setattr(cli_approval, "get_computer", computer)
+    _patch(monkeypatch, "free_workspace_name", free)
+    _patch(monkeypatch, "get_computer", computer)
 
     await cli_approval.workspace_create(
         _request(), TOKEN, WorkspaceCreate(name="Notes", computer_id=OTHER_COMPUTER)
@@ -833,7 +893,7 @@ def shared(monkeypatch, rows) -> SharedWorld:
         world.lookups.append((workspace_id, thread_id))
         return world.is_shared(workspace_id=workspace_id, thread_id=thread_id)
 
-    monkeypatch.setattr(cli_approval, "in_shared_workspace", in_shared)
+    _patch(monkeypatch, "in_shared_workspace", in_shared)
     return world
 
 
@@ -964,7 +1024,7 @@ async def test_a_home_that_cannot_be_put_on_a_computer_asks_nothing_and_runs_not
     async def fail(user_id):
         raise RuntimeError("no computer")
 
-    monkeypatch.setattr(cli_approval, "ensure_home", fail)
+    _patch(monkeypatch, "ensure_home", fail)
 
     with pytest.raises(RuntimeError):
         await cli_approval.admit_turn(
@@ -1471,7 +1531,7 @@ async def test_an_approval_holds_only_for_the_computer_it_named(built, rows, mon
     async def place(user_id, *, workspace_id=None, thread_id=None):
         return moved
 
-    monkeypatch.setattr(cli_approval, "turn_place", place)
+    _patch(monkeypatch, "turn_place", place)
     await cli_approval.automation_runs(_request(), TOKEN, "create", body=body)
 
     assert built[0].intent["computer_id"] == OTHER_COMPUTER
@@ -1545,11 +1605,11 @@ async def test_the_request_names_the_calling_thread_only_while_it_is_the_users(
     async def workspace(workspace_id):
         return {"workspace_id": workspace_id, "name": "Rates"}
 
-    monkeypatch.setattr(cli_approval, "get_computer", computer)
-    monkeypatch.setattr(cli_approval, "get_thread_auth_meta", meta)
-    monkeypatch.setattr(cli_approval, "get_workspace", workspace)
+    _patch(monkeypatch, "get_computer", computer)
+    _patch(monkeypatch, "get_thread_auth_meta", meta)
+    _patch(monkeypatch, "get_workspace", workspace)
 
-    named = await cli_approval._requester(TOKEN, CliCall(TOKEN, CALL_ID, THREAD))
+    named = await core._requester(TOKEN, CliCall(TOKEN, CALL_ID, THREAD))
 
     if owner == USER:
         assert (named["kind"], named["thread_title"], named["workspace_name"]) == (
@@ -1669,8 +1729,8 @@ def vault(monkeypatch) -> set[str]:
     async def meta(user_id):
         return [{"name": n, "updated_at": names.stamps.get(n, "t0")} for n in sorted(names)]
 
-    monkeypatch.setattr(cli_approval, "get_user_secret_names", read)
-    monkeypatch.setattr(cli_approval, "get_user_secret_meta", meta)
+    _patch(monkeypatch, "get_user_secret_names", read)
+    _patch(monkeypatch, "get_user_secret_meta", meta)
     return names
 
 

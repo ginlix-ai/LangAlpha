@@ -36,6 +36,17 @@ async def test_the_rule_is_theirs_shared_or_started_by_them():
 # --- sharing and making private -------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def taken_down(monkeypatch):
+    """A flip to private owes its takedown on the outbox in its own
+    transaction (the privacy integration test); the route wakes the drainer."""
+    from unittest.mock import Mock
+
+    woken = Mock()
+    monkeypatch.setattr(thread_visibility, "nudge", woken)
+    return woken
+
+
 def _access(shared: bool = True):
     return SimpleNamespace(
         is_shared=shared,
@@ -148,6 +159,9 @@ class _LockedRow:
                 if "AS others FROM" in self.last:
                     return {"others": False}
                 return {"created_by": MAYA, "shared_at": None, "shared_by": None, "others_sent": False}
+
+            async def fetchall(self):
+                return []  # No entry of it published, so no takedown owed.
 
         return _Conn()
 
@@ -488,3 +502,12 @@ async def test_a_bound_thread_out_of_reach_is_left_out_of_the_artifact():
         # The record's owner reading their own: nothing asked.
         assert (await records._response(artifact, "alice", "alice")).bound_thread_id == T
         hidden.assert_not_called()
+
+
+@pytest.mark.parametrize(("outcome", "to", "takes_down"), [
+    ("done", False, True), ("unchanged", False, False), ("done", True, False),
+    ("unchanged", True, False), ("others_sent", False, False),
+])
+async def test_a_flip_to_private_wakes_the_takedown_it_owes(outcome, to, takes_down, taken_down):
+    await _set(outcome, to=to)
+    assert taken_down.call_count == int(takes_down)

@@ -233,3 +233,21 @@ def test_an_answer_that_writes_no_line_names_no_model():
     assert [event.get("model") for event in events] == ["m-b", None]
     [entry] = load_manifest(directory.manifest)["segments"]
     assert entry["model"] == "m-b"
+
+
+def test_a_steered_report_is_marked_apart_from_the_steers_beside_it():
+    from harness.agent.middleware.steering import STEERS_AT
+    from harness.agent.transcript.render import render_segment
+
+    report, steer = "<system>\nBackground subagent a1 finished.\n</system>", "also check AMD"
+    message = HumanMessage(
+        content=f"{report}\n\n{steer}",
+        id="steering-1",
+        additional_kwargs={
+            "lc_source": "steering",
+            "steering_delivered": {"messages": [{"content": steer}]},
+            STEERS_AT: len(report) + 2,
+        },
+    )
+    lines = [json.loads(line) for line in render_segment(1, [message]).lines]
+    assert [(e["text"], e.get("report")) for e in lines] == [(report, True), (steer, None)]

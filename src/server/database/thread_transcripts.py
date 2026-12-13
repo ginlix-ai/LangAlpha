@@ -394,6 +394,30 @@ async def load_transcript_file(
     return StoredFile(row[0], row[1], bytes(row[2]) if row[2] is not None else None)
 
 
+async def own_agent_files(thread_id: str) -> list[ListedFile]:
+    """The files of the thread's own agent (its turns and manifest, not its
+    tasks'), by path, without their bytes, so a reader weighs them before
+    it reads any (``load_transcript_contents``, which reads only the bytes
+    weighed). The caller has checked the thread is the reader's to read."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT path, sha256, byte_len, user_id
+                  FROM thread_transcript_files
+                 WHERE conversation_thread_id = %s AND prefix = ''
+                 ORDER BY path
+                """,
+                (thread_id,),
+            )
+            rows = await cur.fetchall()
+    short = str(thread_id)[:8]
+    return [
+        ListedFile(str(thread_id), short, path, sha256, int(byte_len), user_id)
+        for path, sha256, byte_len, user_id in rows
+    ]
+
+
 def _changed_rows(
     thread_id: str,
     prefix: str,

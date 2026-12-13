@@ -8,6 +8,12 @@ import type { DriveActions } from './useDriveActions';
 /** Where the Drive is shown: its own page, or a tab of the chat's panel. */
 export type DriveHost = 'page' | 'panel';
 
+/** A folder or file the view is held to, such as a knowledge base entry, and the name its crumbs start with. */
+export interface DriveWithin {
+  path: string;
+  name: string;
+}
+
 export interface DriveContextValue {
   /** The space in view: `here.ref` addresses it, the rest says what the page names and offers by it. */
   here: SpaceInView;
@@ -33,6 +39,12 @@ export interface DriveContextValue {
   pageAction?: React.ReactNode;
   /** The open file's header names the folders it sits in, each a way back to it. */
   fileCrumbs: boolean;
+  /**
+   * The place the view is held to: its crumbs start there, and the space's
+   * title, views, trash and usage are left out, as they are the space's and
+   * not the place's. Absent, the view is the whole space.
+   */
+  within?: DriveWithin;
   ask: {
     rename: (entry: DriveEntry) => void;
     /** Asks where to move an entry: a folder in this space or, with several, in another. */
@@ -42,6 +54,8 @@ export interface DriveContextValue {
     newFolder: (dir: string) => void;
     /** Marks a file as a memo, changes a memo's details, or takes the mark off. */
     memo: (entry: DriveEntry, kind: 'mark' | 'edit' | 'unmark') => void;
+    /** Publishes a file, folder or memo to a knowledge base, or an update of what it was published as. */
+    publish: (entry: DriveEntry) => void;
   };
 }
 

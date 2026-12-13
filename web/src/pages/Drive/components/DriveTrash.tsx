@@ -7,7 +7,7 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { formatBytes, formatTimestamp, relativeTime } from '@/lib/format';
 import { EmptyState } from '@/pages/Plugins/components/EmptyState';
-import type { DriveTrashItem } from '@/types/drive';
+import { isKnowledgeBase, type DriveTrashItem } from '@/types/drive';
 import { useDriveContext } from '../driveContext';
 import { parentOf } from '../drivePaths';
 import { allowanceContext } from '../driveUsage';
@@ -84,9 +84,12 @@ function TrashRow({ item, trashDays, onRestored }: {
           </span>
         </div>
         <div className="drive-trash-actions">
-          <HeaderButton icon={RotateCcw} onClick={() => void restore()} disabled={busy}>
-            {t('drive:actions.restore')}
-          </HeaderButton>
+          {/* What was unpublished goes back only by publishing it again. */}
+          {here.allows.change && (
+            <HeaderButton icon={RotateCcw} onClick={() => void restore()} disabled={busy}>
+              {t('drive:actions.restore')}
+            </HeaderButton>
+          )}
           {here.manages && (
             <HeaderButton variant="ghost" onClick={() => setConfirming(true)} disabled={busy} aria-label={t('drive:trash.purgeOne', { name: entry.name })}>
               {t('drive:trash.purge')}
@@ -119,6 +122,7 @@ export function DriveTrash({ trashDays, trashBytes, onRestored }: {
   const { t } = useTranslation();
   const locale = useLocale();
   const { here, actions, go } = useDriveContext();
+  const knowledge = !!here.space && isKnowledgeBase(here.space);
   const [limit, setLimit] = useState(TRASH_PAGE);
   const spaces = useDriveSpaces();
   const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = useDriveTrash(here.ref, limit);
@@ -169,14 +173,17 @@ export function DriveTrash({ trashDays, trashBytes, onRestored }: {
     <PaneFrame
       className="drive-trash"
       title={here.several ? t('drive:spaces.trashOf', { space: here.title }) : t('drive:trash.title')}
-      back={{ label: t('drive:backToDrive'), onClick: () => go({}) }}
+      // Leaving a knowledge base's trash lands on the base's own view, not a listing of its files.
+      back={{ label: knowledge ? t('drive:backToKnowledge') : t('drive:backToDrive'), onClick: () => go({}) }}
       actions={here.manages && !!items?.length && (
         <HeaderButton icon={Trash2} onClick={() => setConfirmEmpty(true)}>{t('drive:trash.empty')}</HeaderButton>
       )}
       below={(
         <>
           <p className="drive-subtitle">
-            {trashBytes !== null && !!items?.length
+            {!here.allows.change
+              ? t('drive:trash.descriptionKnowledge', { count: trashDays })
+              : trashBytes !== null && !!items?.length
               // A team's or the organization's trash is held to what the organization shares, not the person's own.
               ? t('drive:trash.descriptionHolding', {
                   count: trashDays,

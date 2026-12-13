@@ -492,10 +492,10 @@ const ALL_FEATURES = ['org_library', 'drive'].map((key) => ({ key, enabled: true
 /** Every path a shell route is drawn at today, plus addresses no route takes. */
 const PROBE_PATHS = [
   '/', '/dashboard', '/chat', '/chat/t/t1/k1', '/chat/t/t1', '/chat/w1', '/market', '/automations',
-  '/orders', '/library', '/drive', '/plugins', '/connectors', '/settings', '/news/n1', '/nonexistent',
+  '/orders', '/knowledge', '/library', '/drive', '/plugins', '/connectors', '/settings', '/news/n1', '/nonexistent',
 ];
 const PROBE_SEGMENTS = [
-  '', 'dashboard', 'chat', 'market', 'news', 'automations', 'orders', 'library', 'drive', 'plugins',
+  '', 'dashboard', 'chat', 'market', 'news', 'automations', 'orders', 'knowledge', 'library', 'drive', 'plugins',
   'settings', 'connectors', 'nonexistent',
 ];
 const MENU_COMMANDS: DesktopMenuCommand[] = [
@@ -736,7 +736,7 @@ async function shellTables(): Promise<Record<string, unknown>> {
 
   const opening = {
     catchAll: (routes['/nonexistent features=on'] as { landedAt: string }).landedAt,
-    featureRouteOff: (routes['/library features=off'] as { landedAt: string }).landedAt,
+    featureRouteOff: (routes['/knowledge features=off'] as { landedAt: string }).landedAt,
     preloadFallback: (preloads['/nonexistent'] as { warms: string[] }).warms,
     preloadEmpty: (preloads['/'] as { warms: string[] }).warms,
     rootRedirect: await openingAt('App.tsx', /resume \?\? ('[^']*'|\w+)\} replace/),

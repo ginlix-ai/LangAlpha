@@ -1,6 +1,7 @@
 """Keeps each Drive space within its rules (``drive.maintain``: the trash's
-days, undo copies' days, released copies' grace, the trash's bound), and ends
-uploads in parts that were left.
+days, undo copies' days, released copies' grace, the trash's bound), ends
+uploads in parts that were left, and takes down knowledge base entries owed
+a takedown that their job left up (``knowledge_takedown.sweep_owed``).
 
 Every worker runs the loop; a pass runs where it takes the session lock, so
 several workers make one pass between them. Each space is kept up in its own
@@ -15,8 +16,8 @@ import logging
 from src.config.core import get_infrastructure_config
 from src.server.database.drive import reads
 from src.server.database.session_lock import try_session_lock
+from src.server.services.drive import knowledge_takedown, uploads
 from src.server.services.drive import service as drive
-from src.server.services.drive import uploads
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,12 @@ async def sweep_once() -> int | None:
             await uploads.sweep_once()
         except Exception:
             logger.warning("[DriveTrash] upload sweep failed", exc_info=True)
+        try:
+            taken = await knowledge_takedown.sweep_owed()
+            if taken:
+                logger.info("[DriveTrash] took down %d owed knowledge base entries", taken)
+        except Exception:
+            logger.warning("[DriveTrash] owed takedown sweep failed", exc_info=True)
         return len(spaces)
 
 

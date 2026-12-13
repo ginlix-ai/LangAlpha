@@ -65,6 +65,18 @@ Where the user belongs to an organization, `.agents/drive/` also holds `org/`, w
 - The shared spaces of one organization may draw on one allowance; `la drive usage --space <folder>` shows what the space holds and, where they share one, what all of them use.
 - `la drive history` and `la drive record` name the colleague who made a change.
 
+## Knowledge bases
+
+Where the organization has the knowledge base, `.agents/drive/` also holds `kb-org/`, the organization's, and one `kb-team-<name>/` for each of the user's teams: what the organization or team settled and shares, such as its standards, procedures, templates, house views and company documents. Work stays in the Drive while it is drafted, a working memo included, and a member publishes it to a knowledge base once it is settled. To read, publish or change one, read `.agents/skills/knowledge-base/SKILL.md`; what follows is for answering the user.
+
+- An entry is a copy, not a link: publishing copies a Drive file, folder, memo or conversation in, and the entry stays as published while its source changes, until its publisher publishes it again. Readers always see the latest publish.
+- Each publish is kept with who made it and its note, and a file's earlier published versions are kept too, except for a file of 100 MB or more, which keeps only its latest.
+- A knowledge base is read-only to everyone, its managers included: it changes only by publishing.
+- Any member of a team publishes to its knowledge base; the organization's takes a publish where its policy allows the user to publish. Whoever first published an entry updates or unpublishes it, and so do the knowledge base's managers, a team's admins. The organization's owners and admins take any entry of the organization's knowledge base down from the organization console.
+- A publish or unpublish you start waits for the user to approve it in the app.
+- An unpublished entry goes to the knowledge base's trash, which only its managers see, for up to 14 days.
+- The user publishes a Drive file, folder or memo from the Drive page and a conversation from its share panel. The knowledge bases are in the Drive page's space menu, where the user reads them and updates or unpublishes entries.
+
 ## Renaming, moving, deleting
 
 Use `mv` and `rm` where Bash reaches the Drive, else `la drive mv <from> <to>` and `la drive rm <path>`. A file keeps its history under a new name. With `mv`, a memo moved onto another file keeps its record under that name, and the file it replaced goes to the trash; moved onto another memo, its text becomes that memo's next version and the moved memo goes to the trash with its record. A delete goes to the trash for up to 14 days (the oldest go sooner when the trash grows past the Drive's allowance): `la drive trash` lists it and `la drive trash restore <id>` puts an item back. The trash does not count against the Drive's allowance, so deleting is what frees room. Only the user empties the trash.

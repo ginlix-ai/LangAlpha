@@ -22,7 +22,7 @@ import { ListDivider } from './components/ListDivider';
 import { ListFoot } from './components/ListFoot';
 import { UploadTray } from './components/UploadTray';
 import { DriveProvider } from './DriveProvider';
-import type { DriveHost } from './driveContext';
+import type { DriveHost, DriveWithin } from './driveContext';
 import { useListWidth } from './listWidth';
 import { driveLinkPath, drivePathKey, followMove, isWithinKey, linkedFile, parentOf } from './drivePaths';
 import { fileAddress } from './memoMarks';
@@ -65,6 +65,8 @@ export interface DriveViewProps {
   onTrack?: (entryId: string) => void;
   /** The person started editing the open file. */
   onEditing?: () => void;
+  /** Holds the view to one folder or file and what is in it (`DriveContextValue.within`). */
+  within?: DriveWithin;
 }
 
 /**
@@ -74,7 +76,7 @@ export interface DriveViewProps {
  * it (`navigate`). The space's change feed keeps it current while it is in
  * view, the agent's writes included.
  */
-export function DriveView({ loc, navigate, host, single, pageAction, stale = false, entryId, onTrack, onEditing }: DriveViewProps) {
+export function DriveView({ loc, navigate, host, single, pageAction, stale = false, entryId, onTrack, onEditing, within }: DriveViewProps) {
   const { t } = useTranslation();
   const file = loc.file;
   const dir = file ? parentOf(file) : loc.dir;
@@ -116,7 +118,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   // Only a listing still fresh: the change feed marks one stale when a file in
   // it changes, and a stale seed would read and offer to edit an old version.
   const listed = file && !list.isStale ? list.data?.find((e) => drivePathKey(e.path) === drivePathKey(file)) : undefined;
-  const { entry, fileEntry, versions, shown, head, editor, fileView, settled } = useOpenDriveFile(space, file, loc, listed);
+  const { entry, fileEntry, versions, shown, head, editor, fileView, settled } = useOpenDriveFile(space, file, loc, listed, inView.allows.keepsVersions);
   // The editing session in view, by its sitting: one started while a request
   // was under way holds text that request never saw.
   const sitting = editor.session?.sitting ?? null;
@@ -327,7 +329,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
   // A list beside the file's pane, or alone in a narrow view, is narrow: one column, its actions as icons.
   const compact = paned || single;
   // One foot under the files and the memos, so the switch between them moves nothing.
-  const foot = (
+  const foot = !within && (
     <>
       <UploadTray
         items={uploads.items}
@@ -357,6 +359,7 @@ export function DriveView({ loc, navigate, host, single, pageAction, stale = fal
         host={host}
         pageAction={pageAction}
         fileCrumbs={host === 'panel' && single}
+        within={within}
       >
         <div className={cn('drive-page', host === 'panel' && 'is-panel')}>
           {host === 'page' && <div className="chrome-drag-strip" aria-hidden="true" />}

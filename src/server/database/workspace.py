@@ -1831,6 +1831,15 @@ async def delete_workspace(
                         " WHERE workspace_id = %s AND is_shared",
                         (workspace_id,),
                     )
+                    # A shared workspace leaves nothing of it published:
+                    # owed with the tombstone, under its row's lock.
+                    from src.server.database.drive.publications import (
+                        owe_takedown_of_workspace,
+                    )
+
+                    await owe_takedown_of_workspace(
+                        owned, workspace_id, by=owner["user_id"], reason="workspace_deleted"
+                    )
 
         if result:
             logger.info(f"Deleted workspace: {workspace_id}")

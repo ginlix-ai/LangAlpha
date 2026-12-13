@@ -106,8 +106,8 @@ describe('a build with no pack', () => {
   it('draws no Dashboard, Market View or Orders', () => {
     const drawn = renderHook(() => useNavItems(), { wrapper: ({ children }) => shell(children, '/chat') });
     const keys = drawn.result.current.map((item) => item.key);
-    expect(keys).toEqual(['/chat', '/automations', '/drive', '/library', '/plugins']);
-    expect(NAV_ITEMS.map((item) => item.key)).toEqual(['/chat', '/automations', '/drive', '/library', '/plugins']);
+    expect(keys).toEqual(['/chat', '/automations', '/plugins', '/drive']);
+    expect(NAV_ITEMS.map((item) => item.key)).toEqual(['/chat', '/automations', '/plugins', '/drive']);
     for (const key of ['/dashboard', '/market', '/orders']) expect(keys).not.toContain(key);
   });
 

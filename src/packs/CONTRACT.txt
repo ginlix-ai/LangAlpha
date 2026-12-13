@@ -813,6 +813,7 @@ harness.config.plugins.Bundle
 harness.config.plugins.BundleError
 harness.config.plugins.BundledServers
 harness.config.plugins.ServerMeta
+harness.config.plugins.SkillNeeds
 harness.config.plugins.absent_server_names
 harness.config.plugins.bundle_folders
 harness.config.plugins.bundled_mcp_servers
@@ -820,6 +821,7 @@ harness.config.plugins.bundled_skill_dirs
 harness.config.plugins.bundles
 harness.config.plugins.bundles_on_disk
 harness.config.plugins.read_bundled_servers
+harness.config.plugins.skill_needs
 harness.config.plugins.skills_needing_own_data
 harness.config.utils: module
 harness.config.utils.configure_structlog
@@ -1015,6 +1017,7 @@ src.config.features.feature_catalog
 src.config.features.get_feature_specs
 src.config.features.has_plan_gated_features
 src.config.features.is_feature_enabled_system
+src.config.features.knows_kb
 src.config.features.org_value
 src.config.features.system_flag
 src.packs: module

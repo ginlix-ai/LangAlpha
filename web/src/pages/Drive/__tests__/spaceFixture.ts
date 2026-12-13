@@ -15,6 +15,9 @@ const personal: DriveSpace = {
   change_seq: 0,
   trash_days: 14,
   manager: true,
+  purpose: 'files',
+  can_publish: false,
+  team_id: null,
 };
 
 /** The person's own space in view, their only one, addressed as `ref`. */
@@ -22,9 +25,15 @@ export function personalHere(ref = 'personal'): SpaceInView {
   return { ...spaceInView(i18n.t, [personal], null), ref };
 }
 
+/** A knowledge base in view, addressed as `ref`; a manager's, or not. */
+export function knowledgeHere(ref = 'kb', manager = false): SpaceInView {
+  const base: DriveSpace = { ...personal, id: ref, kind: 'team', name: 'Research', folder: 'kb-team-research', purpose: 'knowledge', manager, team_id: 't-1' };
+  return spaceInView(i18n.t, [personal, base], ref);
+}
+
 /** The page's questions, each a mock. */
 export function askStub(): DriveContextValue['ask'] {
-  return { rename: vi.fn(), move: vi.fn(), copy: vi.fn(), newFolder: vi.fn(), memo: vi.fn() };
+  return { rename: vi.fn(), move: vi.fn(), copy: vi.fn(), newFolder: vi.fn(), memo: vi.fn(), publish: vi.fn() };
 }
 
 /** A view for `useDriveActions` that does nothing, with no unsaved edit. */

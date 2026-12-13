@@ -1,7 +1,12 @@
-"""The Drive's space rows (migrations 150 and 163): a person's own, and the
-one each team and organization has, made the first time a member lists or
-opens it. Who may reach a team's or organization's space is the account's
-answer, never these rows'."""
+"""The Drive's space rows (migrations 150, 163 and 167): a person's own, and
+the ones each team and organization has, its files space and its knowledge
+base, made the first time a member lists or opens them. Who may reach a
+team's or organization's space is the account's answer, never these
+rows'.
+
+A knowledge base is stored as a kind of its own (``kb_org``, ``kb_team``)
+and read as an org or team space whose ``purpose`` is ``knowledge``: this
+module is the one place that maps the two (``_SHAPES``)."""
 
 from __future__ import annotations
 
@@ -14,15 +19,41 @@ from psycopg.errors import UniqueViolation
 
 from src.server.database.drive.reads import fetch
 from src.server.database.drive.records import (
+    KB_ORG_FOLDER,
+    KB_TEAM_FOLDER_PREFIX,
     LIVE_SQL,
     ORG_FOLDER,
     TEAM_FOLDER_PREFIX,
     Space,
+    SpaceKind,
+    SpacePurpose,
 )
 
 _COLUMNS = (
     "space_id::text AS space_id, kind, user_id, created_at, org_id, team_id, name, folder"
 )
+
+#: Each stored kind as a ``Space`` reads it: its kind, its purpose, and its
+#: folder (an organization's) or the start of its folder (a team's).
+_SHAPES: dict[str, tuple[SpaceKind, SpacePurpose, str]] = {
+    "personal": ("personal", "files", "personal"),
+    "org": ("org", "files", ORG_FOLDER),
+    "team": ("team", "files", TEAM_FOLDER_PREFIX),
+    "kb_org": ("org", "knowledge", KB_ORG_FOLDER),
+    "kb_team": ("team", "knowledge", KB_TEAM_FOLDER_PREFIX),
+}
+#: The stored kind of each ``(kind, purpose)``.
+_STORED = {(kind, purpose): stored for stored, (kind, purpose, _) in _SHAPES.items()}
+
+
+def _space(row: dict[str, Any]) -> Space:
+    kind, purpose, _ = _SHAPES[row["kind"]]
+    return Space(**{**row, "kind": kind, "purpose": purpose})
+
+
+#: A name stands from when it is given; a row made with none (a shared
+#: workspace's holder knows no name) takes the first a member's account shows.
+_NAMED_AT = "CASE WHEN %(name)s::text IS NULL THEN NULL ELSE now() END"
 
 #: How long a name stands before another member's account may change it.
 #: Members learn of a rename at different moments (each account is cached for
@@ -54,22 +85,25 @@ def _slug(name: str) -> str:
     return cut.decode("utf-8", "ignore").strip("-")
 
 
-def team_folders(name: str | None, team_id: str) -> tuple[str, ...]:
+def team_folders(
+    name: str | None, team_id: str, purpose: SpacePurpose = "files"
+) -> tuple[str, ...]:
     """The folders a team's space takes, in order: its name's, then, where
     another team of the organization holds that, the same with the start of
     its id, then with a digest of the id. Both are joined by ``.``, which no
     slug yields, so no team's name can take those. Two ids can share a slug
     (``a_b`` and ``a-b``), so the last is a digest of the id as given, which
-    no other team's is, and a team always finds a folder."""
+    no other team's is, and a team always finds a folder. A knowledge
+    base's start ``kb-team-`` where a files space's start ``team-``."""
     digest = hashlib.sha256(team_id.encode()).hexdigest()[:_ID_DIGEST]
     tag = _slug(team_id) or digest
-    base = TEAM_FOLDER_PREFIX + (_slug(name or "") or tag[:8])
+    base = _SHAPES[_STORED["team", purpose]][2] + (_slug(name or "") or tag[:8])
     return (base, f"{base}.{tag[:6]}", f"{base}.{digest}")
 
 
 async def _one(where: str, params: dict[str, Any]) -> Space | None:
     found = await fetch(f"SELECT {_COLUMNS} FROM drive_spaces WHERE {where}", params)
-    return Space(**found[0]) if found else None
+    return _space(found[0]) if found else None
 
 
 async def _made(where: str, insert: str, tries: Iterable[dict[str, Any]]) -> Space:
@@ -105,38 +139,44 @@ async def get_space(space_id: str) -> Space | None:
     return await _one("space_id = %(id)s", {"id": space_id})
 
 
-async def org_space(org_id: str, name: str | None) -> Space:
-    """The organization's space, made on first use, its name refreshed to
-    ``name`` when that differs."""
+async def org_space(
+    org_id: str, name: str | None, *, purpose: SpacePurpose = "files"
+) -> Space:
+    """The organization's space for ``purpose``, made on first use, its name
+    refreshed to ``name`` when that differs."""
+    stored = _STORED["org", purpose]
     space = await _made(
-        "kind = 'org' AND org_id = %(org)s",
+        "kind = %(kind)s AND org_id = %(org)s",
         "INSERT INTO drive_spaces (kind, org_id, name, named_at, folder)"
-        " VALUES ('org', %(org)s, %(name)s, now(), %(folder)s)"
-        " ON CONFLICT (org_id) WHERE kind = 'org' DO NOTHING",
-        [{"org": org_id, "name": name, "folder": ORG_FOLDER}],
+        f" VALUES (%(kind)s, %(org)s, %(name)s, {_NAMED_AT}, %(folder)s)"
+        " ON CONFLICT DO NOTHING",
+        [{"kind": stored, "org": org_id, "name": name, "folder": _SHAPES[stored][2]}],
     )
     if name and space.name != name:
         space = await _renamed(space, name, (space.folder,)) or space
     return space
 
 
-async def team_space(org_id: str, team_id: str, name: str | None) -> Space:
-    """The team's space, made on first use, its name and folder refreshed
-    to ``name``'s when the name differs."""
+async def team_space(
+    org_id: str, team_id: str, name: str | None, *, purpose: SpacePurpose = "files"
+) -> Space:
+    """The team's space for ``purpose``, made on first use, its name and
+    folder refreshed to ``name``'s when the name differs."""
     space = await _made(
-        "kind = 'team' AND org_id = %(org)s AND team_id = %(team)s",
+        "kind = %(kind)s AND org_id = %(org)s AND team_id = %(team)s",
         # DO NOTHING on either key: the team's own row made meanwhile, or
         # its folder held by another team, which the next folder tries.
         "INSERT INTO drive_spaces (kind, org_id, team_id, name, named_at, folder)"
-        " VALUES ('team', %(org)s, %(team)s, %(name)s, now(), %(folder)s)"
+        f" VALUES (%(kind)s, %(org)s, %(team)s, %(name)s, {_NAMED_AT}, %(folder)s)"
         " ON CONFLICT DO NOTHING",
         (
-            {"org": org_id, "team": team_id, "name": name, "folder": folder}
-            for folder in team_folders(name, team_id)
+            {"kind": _STORED["team", purpose], "org": org_id, "team": team_id, "name": name,
+             "folder": folder}
+            for folder in team_folders(name, team_id, purpose)
         ),
     )
     if name and space.name != name:
-        space = await _renamed(space, name, team_folders(name, team_id)) or space
+        space = await _renamed(space, name, team_folders(name, team_id, purpose)) or space
     return space
 
 
@@ -158,37 +198,42 @@ async def _renamed(space: Space, name: str, folders: tuple[str, ...]) -> Space |
             )
         except UniqueViolation:
             continue
-        return Space(**found[0]) if found else None
+        return _space(found[0]) if found else None
     return None
 
 
 async def team_by_folder(org_id: str, folder: str) -> Space | None:
+    """The team's files space or knowledge base shown as ``folder``: one
+    folder names one, as their starts differ."""
     return await _one(
-        "kind = 'team' AND org_id = %(org)s AND folder = %(folder)s",
+        "kind IN ('team', 'kb_team') AND org_id = %(org)s AND folder = %(folder)s",
         {"org": org_id, "folder": folder},
     )
 
 
-async def team_spaces(org_id: str, team_ids: list[str]) -> list[Space]:
-    """The rows those of ``team_ids`` already have, in one read."""
+async def team_spaces(
+    org_id: str, team_ids: list[str], *, purpose: SpacePurpose = "files"
+) -> list[Space]:
+    """The rows those of ``team_ids`` already have for ``purpose``, in one read."""
     if not team_ids:
         return []
     found = await fetch(
         f"""
         SELECT {_COLUMNS}
           FROM drive_spaces
-         WHERE kind = 'team'
+         WHERE kind = %(kind)s
            AND org_id = %(org)s
            AND team_id = ANY(%(teams)s)
         """,
-        {"org": org_id, "teams": team_ids},
+        {"kind": _STORED["team", purpose], "org": org_id, "teams": team_ids},
     )
-    return [Space(**row) for row in found]
+    return [_space(row) for row in found]
 
 
 async def org_bytes(org_id: str) -> dict[str, int]:
     """The live bytes of each of the organization's spaces by id, which its
-    one allowance counts. Only team and org rows name an organization."""
+    one allowance counts, its knowledge bases included. Only team and org
+    rows name an organization."""
     rows = await fetch(
         f"""
         SELECT space_id::text AS space_id, {LIVE_SQL} AS live

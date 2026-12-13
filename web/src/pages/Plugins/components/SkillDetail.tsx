@@ -263,9 +263,7 @@ export function SkillDetail({
           {skill.origin === 'user' && !pluginOwned && libraryOn && (
             <DetailAsideBlock title={t('organization.library.sectionLabel')}>
               <LibraryPublishRow
-                target={{ kind: 'skill', skillName: skill.name }}
-                linkOn
-                framed={false}
+                skillName={skill.name}
                 hint={t('organization.library.publishSkillHint')}
               />
             </DetailAsideBlock>

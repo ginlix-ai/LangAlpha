@@ -88,7 +88,15 @@ instead of bending `mcp.json`:
 - **`skills`** describes skills the bundle carries, keyed by directory name.
   `"needs_own_data": true` marks one whose work is the user's own data (their
   profile, portfolio, dashboard or vault), which a turn in a shared workspace
-  cannot read, so those turns are not offered it. Read from a bundle only.
+  cannot read, so those turns are not offered it. `"needs_features":
+  ["<feature>", ...]` marks one that teaches a feature some accounts lack
+  (keys from `src/config/features.py`): a computer whose owner does not have
+  every one of them, resolved as the server resolves that account's features
+  and a shared workspace's through its organization, is not given the skill,
+  and neither the turn nor the Plugins page lists it. While the owner's
+  features cannot be read, the skill stays. A `needs_features` that is not
+  such a list withholds the skill from everyone. A declaration for a skill
+  directory the bundle does not carry is ignored. Read from a bundle only.
 - **`icon`** names the site that owns the plugin's mark, or the `https`
   address of the image itself when no site serves it as an icon. The plugin's
   servers wear it too unless one names its own, here or in the handshake. Ours

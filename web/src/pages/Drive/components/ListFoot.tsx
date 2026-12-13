@@ -17,10 +17,12 @@ export function ListFoot({ usage }: { usage: DriveUsage | null }) {
   const line = usage ? usageLine(t, usage, locale, here.orgName) : '';
   return (
     <div className="drive-pane-foot">
-      <button type="button" className="drive-foot-link" onClick={() => go({ trash: true })}>
-        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-        {t('drive:trash.title')}
-      </button>
+      {here.allows.trashView && (
+        <button type="button" className="drive-foot-link" onClick={() => go({ trash: true })}>
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+          {t('drive:trash.title')}
+        </button>
+      )}
       {usage && (
         // A narrow pane cuts the line short; its title holds all of it.
         <span

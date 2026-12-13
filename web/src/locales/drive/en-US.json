@@ -10,6 +10,7 @@
   "dropHere": "Drop to upload to {{folder}}",
   "backToRoot": "Go to Drive",
   "backToDrive": "Back to Drive",
+  "backToKnowledge": "Back to the knowledge base",
   "loadMore": "Show more",
   "backToFolder": "Back to folder",
   "backToMemos": "Back to memos",
@@ -45,6 +46,7 @@
     "edit": "Edit",
     "rename": "Rename",
     "move": "Move to…",
+    "publish": "Publish to knowledge base",
     "copy": "Copy to…",
     "download": "Download",
     "trash": "Move to trash",
@@ -236,9 +238,15 @@
     "personal": "Personal",
     "organization": "Organization",
     "everyoneAt": "Everyone at {{org}}",
+    "knowledgeBases": "Knowledge bases",
     "trashOf": "{{space}} trash",
     "lost": "You no longer have access to {{space}}.",
     "unavailable": "That Drive space is not available to you."
+  },
+  "knowledge": {
+    "empty": "Nothing is published here yet.",
+    "emptyFolder": "This folder is empty.",
+    "title": "{{name}} knowledge base"
   },
   "trash": {
     "title": "Trash",
@@ -246,6 +254,8 @@
     "expiresOnly": "Items here are deleted for good when their time in the trash ends.",
     "description_one": "Deleted files stay here for {{count}} day, then are removed for good.",
     "description_other": "Deleted files stay here for {{count}} days, then are removed for good.",
+    "descriptionKnowledge_one": "What was unpublished stays here for {{count}} day, then is removed for good. Only the knowledge base's managers see it, and can delete it for good sooner. To bring an entry back, publish it again.",
+    "descriptionKnowledge_other": "What was unpublished stays here for {{count}} days, then is removed for good. Only the knowledge base's managers see it, and can delete it for good sooner. To bring an entry back, publish it again.",
     "descriptionHolding_one": "Deleted files stay here for {{count}} day, then are removed for good. The trash holds {{size}}, which does not count toward your Drive's space. If it grows past that space, the oldest items go early.",
     "descriptionHolding_other": "Deleted files stay here for {{count}} days, then are removed for good. The trash holds {{size}}, which does not count toward your Drive's space. If it grows past that space, the oldest items go early.",
     "descriptionHolding_shared_one": "Deleted files stay here for {{count}} day, then are removed for good. The trash holds {{size}}, which does not count toward the space {{org}} shares. If it grows past that space, the oldest items go early.",
@@ -373,6 +383,7 @@
     "blocked": "Blocked by a firewall in front of the server, most likely because of what it contains.",
     "loadFailed": "Could not load this. Check your connection and try again.",
     "notLoaded": "Could not load this.",
+    "readOnly": "A knowledge base changes only by publishing to it.",
     "slash": "A name cannot contain /.",
     "gone": "It is no longer there. It may have been moved or deleted.",
     "trashFailed": "Could not move it to trash",

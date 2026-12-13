@@ -153,6 +153,11 @@ langalpha drive trash [--space SPACE]
 langalpha drive trash restore <trash_id> [--space SPACE]
 langalpha drive usage [--space SPACE]
 langalpha drive spaces
+langalpha knowledge spaces
+langalpha knowledge ls <space>
+langalpha knowledge history <space> <entry>
+langalpha knowledge publish [path] --to KB [--thread ID] [--update ENTRY] [--path P] [--title T] [--summary S] [--note WHY] [--space SPACE]
+langalpha knowledge unpublish <space> <entry>
 langalpha skills save <name> [-w WS]
 langalpha vault list
 langalpha vault request <name> [--description D] [--reason R]
@@ -206,7 +211,7 @@ for a finished change that deserves a more exact reason than it started with. A 
 with the commands to run. `record` shows a change's versions as one entry. The reason is
 cut to 500 characters. Every `drive` command works in the personal space unless `--space` names another: a space's
 folder name (`personal`, `org` or `team-<slug>`, the folders under `.agents/drive/`) or its id.
-`drive spaces` lists the spaces you reach with each one's folder, name, kind, bytes used and
+`drive spaces` lists the spaces you reach, knowledge bases included (marked read-only), with each one's folder, name, kind, bytes used and
 room left (`--json` prints every field of each); a team or organization space shares one allowance
 with the organization's other spaces. A change made by someone else shows their name, and their agent
 as `agent <name> of <person>`; your own read `person` and `agent <name>`. Every `drive` command also takes a path as the agent's computer
@@ -217,6 +222,13 @@ and later). `usage` shows the space the Drive counts, live files and their earli
 versions, against its allowance (for a team or organization space, this space's bytes and the
 organization's spaces together against its allowance), and the trash apart: the trash does not count, and
 when it grows past the allowance its oldest items go before their 14 days.
+
+A knowledge base (`kb-org`, `kb-team-<slug>`) is a read-only Drive space: `drive ls`/`cat` read it
+at `.agents/drive/<folder>/`, and any `drive` write is refused (exit 3) with a pointer to
+`knowledge publish`, the only way in. `publish` copies a Drive path (mount form or `--space`) or a
+`--thread` into it; `--update <entry>` publishes the source again over an existing entry. An
+`<entry>` is its path as `knowledge ls` shows it, or its id. `ls` marks an entry whose source you
+published from has changed; `history` lists an entry's publishes; `unpublish` takes it out.
 
 `WS` is a workspace id, its exact name, or `home`. A turn streams the
 agent's words by default; `--wait` prints only the answer, `--detach` returns
@@ -247,7 +259,7 @@ conversation the command runs in or the one that sent that conversation its
 current turn (`src/server/dependencies/principal.py`).
 
 Some requests wait for your OK in the LangAlpha app
-(`src/server/dependencies/cli_approval.py`): deleting a thread, a workspace
+(`src/server/dependencies/cli_approval/`): deleting a thread, a workspace
 or an automation, creating a workspace, removing another computer, and
 starting work on a computer other than the one asking. That last one is
 sending a message into a thread there, starting a thread in a workspace

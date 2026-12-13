@@ -195,7 +195,8 @@ async def automation_ask(
     save: the delivery's chats are not checked again, and a model refused
     here is asked about like any other."""
     # The gate module imports this one.
-    from src.server.dependencies.cli_approval import _ask, _elsewhere, _place_details, _preview
+    from src.server.dependencies.cli_approval.core import _ask, _preview
+    from src.server.dependencies.cli_approval.turns import _elsewhere, _place_details
 
     if not _elsewhere(computer_id, place):
         return None
@@ -265,7 +266,7 @@ async def automation_held(
         # The route's own 404 where the user has none.
         return automation_id is not None and await get_automation(automation_id, user_id) is not None
     # The gate module imports this one.
-    from src.server.dependencies.cli_approval import _turn_place
+    from src.server.dependencies.cli_approval.turns import _turn_place
 
     if computer_id is None and workspace_id is not None:
         own = await _turn_place(user_id, workspace_id=workspace_id)

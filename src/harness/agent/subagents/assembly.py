@@ -20,6 +20,7 @@ from harness.agent.subagents.compiler import SandboxTools
 from harness.agent.tools import think_tool
 
 if TYPE_CHECKING:
+    from harness.agent.filesystem_routes import DriveView
     from harness.agent.middleware.runtime_context import (
         BaselineSources,
         BlockReader,
@@ -55,8 +56,7 @@ def subagent_compiler(
     model: str = "",
     prompt_vars: Mapping[str, bool] | None = None,
     shared: bool = False,
-    drive: bool = False,
-    drive_shared: bool = False,
+    drive: DriveView | None = None,
 ) -> SubagentCompiler:
     """What compiles the turn's subagents into the specs ``SubAgentMiddleware``
     takes (``create_subagents``), and one of them again on a model a Task
@@ -76,8 +76,9 @@ def subagent_compiler(
     a subagent's prompt points at no more of the person's own than the main
     agent's does. ``shared`` is a shared workspace's build, whose baselines
     name nobody (``SubagentContext``).
-    ``drive`` is whether the build has the Drive route, and ``drive_shared``
-    whether its section names the team and organization spaces.
+    ``drive`` is what of the Drive the main agent's prompt names; the
+    knowledge bases are named even with no Drive of its own in a shared
+    workspace's build.
     """
     tool_sets: dict[str, list[Any]] = {
         "execute_code": [execute_code],
@@ -107,7 +108,6 @@ def subagent_compiler(
         sandbox_tools=sandbox_tools,
         prompt_vars=prompt_vars,
         drive=drive,
-        drive_shared=drive_shared,
         context=SubagentContext.build(
             turn_context=turn_context,
             user_profile=user_profile,

@@ -20,7 +20,8 @@
   "extensions": {
     "ai.langalpha": {
       "skills": {
-        "onboarding": { "needs_own_data": true }
+        "onboarding": { "needs_own_data": true },
+        "knowledge-base": { "needs_features": ["org_library", "drive"] }
       }
     }
   }

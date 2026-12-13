@@ -6,7 +6,7 @@ import { apiErrorStatus } from '@/api/errors';
 import { toast } from '@/components/ui/use-toast';
 import { spaceRef, useDriveSpaces } from '@/hooks/useDrive';
 import { queryKeys } from '@/lib/queryKeys';
-import type { DriveSpace } from '@/types/drive';
+import { isKnowledgeBase, type DriveSpace } from '@/types/drive';
 
 /**
  * The space an address names among those listed: by its id, as the page
@@ -26,9 +26,47 @@ export function spaceName(t: TFunction, space: DriveSpace): string {
   return space.name?.trim() || space.folder;
 }
 
-/** What a space is called on the page: by name among `several`, though the person's own alone is just the Drive. */
+/** A space as a menu of spaces lists it: the organization's as "Organization", under its name, the rest by `spaceName`. */
+export function spaceLabel(t: TFunction, space: DriveSpace): string {
+  return space.kind === 'org' ? t('drive:spaces.organization') : spaceName(t, space);
+}
+
+/** What a space is called on the page: by name among `several`, though the person's own alone is just the Drive; a knowledge base as theirs. */
 export function spaceTitle(t: TFunction, space: DriveSpace, several: boolean): string {
+  if (isKnowledgeBase(space)) return t('drive:knowledge.title', { name: spaceName(t, space) });
   return space.kind === 'personal' && !several ? t('drive:title') : spaceName(t, space);
+}
+
+/**
+ * What the page offers in the space in view, answered once from what the
+ * space is. A knowledge base changes only by publishing: nothing in it is
+ * made, edited, moved, trashed or put back, every version is kept and may be
+ * opened, and its trash (what was unpublished) is its managers' alone.
+ */
+export interface SpaceAllows {
+  /** Any change: upload, new folder, rename, move, trash, edit, memo marks, a version or trashed item put back, publish. */
+  change: boolean;
+  /** The trash, from the list's foot. */
+  trashView: boolean;
+  /** Clearing a file's older versions. */
+  clearRecord: boolean;
+  /** The title's menu of the other spaces. */
+  switchSpace: boolean;
+  /** Every version is kept and may be opened, memo or not. */
+  keepsVersions: boolean;
+}
+
+function allowsIn(space: DriveSpace | undefined, several: boolean): SpaceAllows {
+  const knowledge = !!space && isKnowledgeBase(space);
+  const manages = !!space?.manager;
+  return {
+    // Nothing changes until the space is known to be a files space.
+    change: !!space && !knowledge,
+    trashView: !knowledge || manages,
+    clearRecord: !knowledge && manages,
+    switchSpace: !knowledge && several,
+    keepsVersions: knowledge,
+  };
 }
 
 /** The space in view, and what every part of the page says or offers by it. */
@@ -37,8 +75,14 @@ export interface SpaceInView {
   ref: string | null;
   /** As `/spaces` lists it, once read. */
   space: DriveSpace | undefined;
-  /** Every space the person reaches, personal first. */
+  /**
+   * Every files space the person reaches, personal first: what the space
+   * menu switches between and a move or copy lands in. A knowledge base is
+   * found by its address but never offered here: it changes only by publishing.
+   */
   spaces: readonly DriveSpace[] | undefined;
+  /** The knowledge bases the person reads, which only the Drive page's space menu offers. */
+  bases: readonly DriveSpace[] | undefined;
   /** More than the person's own, so the page names the one in view. */
   several: boolean;
   /** Its name; with no other space to tell it from, the person's own is just the Drive. */
@@ -51,21 +95,26 @@ export interface SpaceInView {
   sharesAllowance: boolean;
   /** A team's or the organization's, which others read and change too. */
   shared: boolean;
+  allows: SpaceAllows;
 }
 
-export function spaceInView(t: TFunction, spaces: readonly DriveSpace[] | undefined, named: string | null): SpaceInView {
-  const space = spaces ? findSpace(spaces, named) : undefined;
+export function spaceInView(t: TFunction, listed: readonly DriveSpace[] | undefined, named: string | null): SpaceInView {
+  const spaces = listed?.filter((s) => !isKnowledgeBase(s));
+  // Null names the person's own, which is a files space; a knowledge base by its id or folder.
+  const space = listed && spaces ? (named ? findSpace(listed, named) : findSpace(spaces, null)) : undefined;
   const several = (spaces?.length ?? 0) > 1;
   return {
     ref: space ? spaceRef(space) : null,
     space,
     spaces,
+    bases: listed?.filter(isKnowledgeBase),
     several,
     title: space ? spaceTitle(t, space, several) : t('drive:title'),
     orgName: spaces?.find((s) => s.kind === 'org')?.name?.trim() || t('drive:spaces.organization'),
     manages: !!space?.manager,
     sharesAllowance: space?.usage.pool_bytes != null,
     shared: !!space && space.kind !== 'personal',
+    allows: allowsIn(space, several),
   };
 }
 

@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import { Copy, Download, FileText, FolderInput, ListTree, Pencil, Trash2 } from 'lucide-react';
+import { BookUp, Copy, Download, FileText, FolderInput, ListTree, Pencil, Trash2 } from 'lucide-react';
+import { useCanPublishKnowledge } from '@/hooks/useKnowledge';
 import type { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import type { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import type { DriveEntry } from '@/types/drive';
@@ -12,12 +13,33 @@ export interface MenuParts {
   Separator: typeof DropdownMenuSeparator | typeof ContextMenuSeparator;
 }
 
-/** What can be done to an entry, the same in a row's menu, its context menu and the file's header. */
+/**
+ * What can be done to an entry, the same in a row's menu, its context menu
+ * and the file's header. Where nothing changes (a knowledge base) that is a
+ * copy out and a download.
+ */
 export function EntryMenuItems({ entry, parts: { Item, Separator } }: { entry: DriveEntry; parts: MenuParts }) {
   const { t } = useTranslation();
-  const { actions, ask, trash, go } = useDriveContext();
+  const { actions, ask, trash, go, here } = useDriveContext();
+  const canPublish = useCanPublishKnowledge();
   const file = entry.kind === 'file';
   const state = memoState(entry);
+  if (!here.allows.change) {
+    return (
+      <>
+        <Item onSelect={() => ask.copy(entry)}>
+          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+          {t('drive:actions.copy')}
+        </Item>
+        {file && (
+          <Item onSelect={() => void actions.download(entry)}>
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            {t('drive:actions.download')}
+          </Item>
+        )}
+      </>
+    );
+  }
   return (
     <>
       <Item onSelect={() => ask.rename(entry)}>
@@ -59,6 +81,15 @@ export function EntryMenuItems({ entry, parts: { Item, Separator } }: { entry: D
               {t('drive:actions.record')}
             </Item>
           )}
+        </>
+      )}
+      {canPublish && (
+        <>
+          <Separator />
+          <Item onSelect={() => ask.publish(entry)}>
+            <BookUp className="h-3.5 w-3.5" aria-hidden="true" />
+            {t('drive:actions.publish')}
+          </Item>
         </>
       )}
       <Separator />

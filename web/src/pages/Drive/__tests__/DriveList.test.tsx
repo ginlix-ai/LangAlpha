@@ -7,7 +7,7 @@ import { renderWithProviders } from '@/test/utils';
 import type { DriveEntry } from '@/types/drive';
 import { DriveList } from '../components/DriveList';
 import { DriveContext, type DriveContextValue } from '../driveContext';
-import { askStub, personalHere } from './spaceFixture';
+import { askStub, knowledgeHere, personalHere } from './spaceFixture';
 import type { DriveActions } from '../useDriveActions';
 
 const file = (name: string): DriveEntry => ({
@@ -65,6 +65,45 @@ describe('DriveList', () => {
     expect(open).toHaveBeenCalledTimes(2);
   });
 
+  it('offers no upload, new folder, trash or change in a read-only space, only a copy and a download', async () => {
+    const ask = askStub();
+    const trash = vi.fn();
+    const ctx = {
+      here: knowledgeHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
+      trash, leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask,
+    } as DriveContextValue;
+    renderWithProviders(
+      <DriveContext value={ctx}>
+        <DriveList dir="" entries={[file('Report.md')]} loading={false} error={null} openPath={null} compact={false} upload={vi.fn()} onRetry={vi.fn()} />
+      </DriveContext>,
+    );
+    expect(screen.queryByRole('button', { name: /upload/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /new folder/i })).toBeNull();
+    const row = screen.getByRole('button', { name: /^Report\.md/ });
+    expect(row.closest('[draggable="true"]')).toBeNull();
+    fireEvent.keyDown(row, { key: 'Delete' });
+    fireEvent.keyDown(row, { key: 'F2' });
+    expect(trash).not.toHaveBeenCalled();
+    expect(ask.rename).not.toHaveBeenCalled();
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More for Report.md' }), { button: 0, ctrlKey: false });
+    const items = (await screen.findAllByRole('menuitem')).map((el) => el.textContent);
+    expect(items).toEqual(['Copy to…', 'Download']);
+  });
+
+  it('says how a knowledge base fills when it is empty, with no upload', () => {
+    const ctx = {
+      here: knowledgeHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
+    } as DriveContextValue;
+    renderWithProviders(
+      <DriveContext value={ctx}>
+        <DriveList dir="" entries={[]} loading={false} error={null} openPath={null} compact={false} upload={vi.fn()} onRetry={vi.fn()} />
+      </DriveContext>,
+    );
+    expect(screen.getByText('Nothing is published here yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /upload/i })).toBeNull();
+  });
+
   // jsdom lays nothing out, so the title row's give is pinned on its rules.
   it('lets a narrow list put its actions on a row of their own rather than over the view tabs', () => {
     const css = readFileSync(resolve(__dirname, '../Drive.css'), 'utf8');
@@ -73,5 +112,24 @@ describe('DriveList', () => {
     expect(rule('.drive-views')).toMatch(/flex-shrink: 0;/);
     expect(rule('.drive-views')).not.toMatch(/min-width: 0;/);
     expect(rule('.drive-pane-actions')).toMatch(/margin-left: auto;/);
+  });
+  it('held to an entry, names neither the space nor the folders above the entry', () => {
+    const ctx = {
+      here: knowledgeHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
+      trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'panel' as const, fileCrumbs: false, ask: askStub(),
+      within: { path: 'pack', name: 'pack' },
+    } as DriveContextValue;
+    const list = (dir: string) => (
+      <DriveContext value={ctx}>
+        <DriveList dir={dir} entries={[file(`${dir}/a.md`)]} loading={false} error={null} openPath={null} compact upload={vi.fn()} onRetry={vi.fn()} />
+      </DriveContext>
+    );
+    const { rerender } = renderWithProviders(list('pack/sub'));
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    const crumbs = screen.getByRole('navigation');
+    expect([...crumbs.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['pack', 'sub']);
+    // At the entry itself there is no way further up to show.
+    rerender(list('pack'));
+    expect(screen.queryByRole('navigation')).toBeNull();
   });
 });

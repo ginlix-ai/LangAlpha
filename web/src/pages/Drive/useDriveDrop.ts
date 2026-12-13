@@ -21,12 +21,13 @@ type MoveInto = (entry: DriveEntry, folder: string) => Promise<unknown>;
  * onto a folder row or a crumb moves there. `filesOver` counts enters and
  * leaves, since a drag crossing the list's children leaves and enters it
  * again at every edge. `space` is the id of the space the list shows, null
- * until it is read.
+ * until it is read. A space that does not `change` (a knowledge base) takes
+ * no drop and lends no row.
  */
-export function useDriveDrop(space: string | null, dir: string, entries: DriveEntry[] | undefined, upload: Upload, moveInto: MoveInto) {
+export function useDriveDrop(space: string | null, dir: string, entries: DriveEntry[] | undefined, upload: Upload, moveInto: MoveInto, change: boolean) {
   const [depth, setDepth] = useState(0);
   const [target, setTarget] = useState<string | null>(null);
-  const rows = space === null ? null : rowType(space);
+  const rows = space === null || !change ? null : rowType(space);
   /** Whether a drag carries one of this space's rows (not files from the desktop, nor another space's row). */
   const carriesRow = (e: React.DragEvent) => rows !== null && e.dataTransfer.types.includes(rows);
 
@@ -38,13 +39,13 @@ export function useDriveDrop(space: string | null, dir: string, entries: DriveEn
       if (entry) await moveInto(entry, folder);
       return;
     }
-    if (data.types.includes('Files')) {
+    if (change && data.types.includes('Files')) {
       const { files, folders } = await collectDropped(data);
       upload(files, folder, folders);
     }
   };
 
-  const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes('Files');
+  const hasFiles = (e: React.DragEvent) => change && e.dataTransfer.types.includes('Files');
 
   /** The list as a whole: files dropped on it go into the folder in view. */
   const listProps = {
@@ -95,7 +96,7 @@ export function useDriveDrop(space: string | null, dir: string, entries: DriveEn
 
   /** A row that can be picked up and dropped on a folder. */
   const sourceProps = (entry: DriveEntry) => ({
-    draggable: true,
+    draggable: change,
     onDragStart: (e: React.DragEvent) => {
       if (rows === null) return;
       e.dataTransfer.setData(rows, entry.path);

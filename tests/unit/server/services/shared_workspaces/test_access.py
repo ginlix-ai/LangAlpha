@@ -93,7 +93,7 @@ class _World:
         ))
         p(patch(
             "src.server.services.account.active_in",
-            AsyncMock(side_effect=lambda uid, org: self.active.get(uid, True)),
+            AsyncMock(side_effect=lambda uid, org, **_: self.active.get(uid, True)),
         ))
         return self
 
@@ -313,3 +313,67 @@ async def test_standing_refuses_a_suspended_member_as_every_route_does():
     ):
         with pytest.raises(AccountSuspended):
             await access_mod.standing(WS, "m")
+
+
+# --- the auth service's word now, for a grant about to be acted on -------------
+
+
+def _standings(by_user: dict[str, Account | None]) -> AsyncMock:
+    """``read_standing`` answering each user's account, None as unknown."""
+    return AsyncMock(
+        side_effect=lambda uid, **_: Standing(by_user.get(uid), by_user.get(uid))
+    )
+
+
+async def test_a_recheck_asks_the_auth_service_for_each_managers_account_now():
+    """The commit-time recheck of who is inactive reads each listed manager
+    past the cached membership, taking only the auth service's answer; one
+    it cannot answer for counts as active."""
+    standings = _standings({
+        "m-gone": _account(suspended=True),
+        "m-back": _account(),
+        "m-unknown": None,
+    })
+    shared = access_mod.SharedAccess(SHARED_ROW, "p", "member")
+    with patch("src.server.services.membership.teams_door_open", return_value=True), patch(
+        "src.server.services.account.read_standing", standings
+    ), patch(
+        "src.server.database.shared_workspaces.manager_ids",
+        AsyncMock(return_value=["m-gone", "m-back", "m-unknown"]),
+    ):
+        inactive = await access_mod.inactive_managers(shared, recheck=True)
+    assert inactive == frozenset({"m-gone"})
+    assert [c.kwargs for c in standings.await_args_list] == [
+        {"recheck": True, "answered_only": True}
+    ] * 3
+
+
+async def test_without_a_recheck_a_managers_account_is_the_cached_one():
+    standings = _standings({"m": _account()})
+    shared = access_mod.SharedAccess(SHARED_ROW, "p", "member")
+    with patch("src.server.services.account.read_standing", standings), patch(
+        "src.server.database.shared_workspaces.manager_ids", AsyncMock(return_value=["m"])
+    ):
+        assert await access_mod.inactive_managers(shared) == frozenset()
+    assert standings.await_args.kwargs == {}
+
+
+@pytest.mark.parametrize(
+    ("now", "admin"),
+    [
+        pytest.param(_in(role="member"), False, id="demoted"),
+        pytest.param(_in(role="admin"), True, id="still-admin"),
+        pytest.param(None, False, id="unknown"),
+        pytest.param(_account("org-h", teams=(Team(id=TEAM, name="x", role="admin"),)), False,
+                     id="other-org"),
+    ],
+)
+async def test_a_team_admins_say_is_read_from_the_auth_service_now(now, admin):
+    cached = access_mod.SharedAccess(
+        TEAM_ROW, "p", "member", listed=False, team=Team(id=TEAM, name="x", role="admin")
+    )
+    standings = _standings({"p": now})
+    with patch("src.server.services.account.read_standing", standings):
+        found = await access_mod.team_now(cached)
+    assert found.team_admin is admin
+    assert standings.await_args.kwargs == {"recheck": True, "answered_only": True}

@@ -560,34 +560,85 @@ def bundled_skill_dirs(*, on_disk: bool = False) -> list[Path]:
     return [d for b in bundles() if (d := b.path / "skills").is_dir()]
 
 
-def skills_needing_own_data() -> frozenset[str]:
-    """Shipped skills whose work is the sender's own data (their profile,
-    portfolio, dashboard or vault), declared in the bundle's namespace block
-    as ``"skills": {"<name>": {"needs_own_data": true}}``.
+@dataclass(frozen=True)
+class SkillNeeds:
+    """What a shipped skill asks of whoever is given it, from its bundle's
+    namespace block, ``"skills": {"<name>": {"needs_own_data": true,
+    "needs_features": ["<feature>", ...]}}``, and, once the server adds them,
+    the built-in servers shipped beside it, whose use it teaches.
 
-    A turn that may not use that data, as in a shared workspace, cannot do
-    what these skills are for, so it is not offered them. Read once per set
-    of parts, which decides the bundles: ``plugins/`` is not written while
-    the server runs, and every turn asks.
+    ``own_data``: its work is the sender's own data (their profile,
+    portfolio, dashboard or vault), so a turn that may not use that data, as
+    in a shared workspace, cannot do what it is for. ``features``: a computer
+    is given it only while its owner has every one, since it would send the
+    agent to commands that refuse elsewhere. ``readable`` is False for a
+    ``needs_features`` that does not read as a list of feature keys, a bare
+    list in place of the block included: no owner meets it, so it is
+    withheld from everyone rather than given to everyone.
+    """
+
+    own_data: bool = False
+    features: frozenset[str] = frozenset()
+    readable: bool = True
+    servers: frozenset[str] = frozenset()
+
+
+def skill_needs() -> dict[str, SkillNeeds]:
+    """The shipped skills that declare a need, each with what it declares.
+
+    A bundle declares only for a skill directory it carries itself, so it
+    cannot limit another bundle's skill; a declaration for any other name is
+    logged and ignored. Read once per set of parts, which decides the
+    bundles: ``plugins/`` is not written while the server runs, and every
+    turn asks.
     """
     from harness.agent.parts import absent, installed
 
-    return _skills_needing_own_data(installed(), absent())
+    return dict(_skill_needs(installed(), absent()))
+
+
+def skills_needing_own_data() -> frozenset[str]:
+    """The shipped skills whose work is the sender's own data
+    (``SkillNeeds.own_data``)."""
+    return frozenset(name for name, needs in skill_needs().items() if needs.own_data)
 
 
 @functools.lru_cache(maxsize=8)
-def _skills_needing_own_data(
+def _skill_needs(
     installed: tuple[Any, ...], absent: tuple[Any, ...]
-) -> frozenset[str]:
-    # Keyed on the parts, which decide what ``bundles`` reads.
-    names: set[str] = set()
+) -> tuple[tuple[str, SkillNeeds], ...]:
+    # Keyed on the parts, which decide what ``bundles`` reads. A tuple, so
+    # the cached answer cannot be changed by a caller.
+    needs: dict[str, SkillNeeds] = {}
     for bundle in bundles():
         declared = bundle.namespace.get("skills")
         if not isinstance(declared, dict):
             continue
-        names.update(
-            name
-            for name, meta in declared.items()
-            if isinstance(meta, dict) and meta.get("needs_own_data") is True
-        )
-    return frozenset(names)
+        for name, meta in declared.items():
+            own_data = isinstance(meta, dict) and meta.get("needs_own_data") is True
+            gated = not isinstance(meta, dict) or "needs_features" in meta
+            if not (own_data or gated):
+                continue
+            if not (bundle.path / "skills" / str(name)).is_dir():
+                logger.warning(
+                    "bundled plugin %s: declares what skill %r needs, which it "
+                    "does not carry, so the declaration is ignored",
+                    bundle.name, name,
+                )
+                continue
+            keys = meta.get("needs_features") if isinstance(meta, dict) else None
+            readable = not gated or (
+                isinstance(keys, list) and bool(keys) and all(isinstance(k, str) and k for k in keys)
+            )
+            if not readable:
+                logger.warning(
+                    "bundled plugin %s: skill %r declares %r, not a needs_features list "
+                    "of feature keys, so no computer is given it",
+                    bundle.name, name, meta,
+                )
+            needs[name] = SkillNeeds(
+                own_data=own_data,
+                features=frozenset(keys) if gated and readable else frozenset(),
+                readable=readable,
+            )
+    return tuple(sorted(needs.items()))

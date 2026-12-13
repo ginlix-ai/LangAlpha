@@ -24,7 +24,8 @@ from src.llms.preferences import (
 )
 from fastapi import HTTPException
 
-from src.server.services.features import effective_flags_for_user
+from src.server.database.shared_workspaces import is_holder
+from src.server.services.features import effective_flags_for_user, owner_flags
 from src.server.services.policy import (
     MODELS_ALLOWED,
     Policy,
@@ -71,6 +72,7 @@ from .task_model import TaskModelGate
 from . import user_models
 
 if TYPE_CHECKING:
+    from src.server.database.shared_workspaces import SharedRow
     from src.server.services.shared_workspaces.turn import TurnIdentity
 
 # ---------------------------------------------------------------------------
@@ -547,6 +549,7 @@ async def load_user_context(
     model_pref: dict,
     *,
     owner_id: str | None = None,
+    shared: SharedRow | None = None,
 ) -> None:
     """Per-user feature flags and skill tier, onto ``config`` in place.
 
@@ -556,9 +559,14 @@ async def load_user_context(
     paths) resolves the user tier alone. The flags are the sender's
     (``user_id``); the skills are what the computer is given, so they are the
     workspace owner's (``owner_id``), who is the sender when no workspace is
-    named.
+    named. ``shared`` is a shared workspace's row as the turn read it, from
+    which its holder's features resolve through the sender's account.
     """
-    from src.server.services.user_skills import computer_withheld_skills, load_user_skill_bundle
+    from src.server.services.user_skills import (
+        computer_withheld_skills,
+        load_user_skill_bundle,
+        skill_audience,
+    )
 
     # Reuses this turn's prefs read; plan gates fetch the platform tier lazily
     # inside the flag resolver, only when a plan feature exists.
@@ -572,7 +580,22 @@ async def load_user_context(
     bundle = await load_user_skill_bundle(owner_id or user_id, workspace_id)
     config.user_skills = list(bundle.skills)
     config.disabled_skills = bundle.disabled_builtins
-    config.withheld_skills = await computer_withheld_skills(owner_id or user_id)
+    # The sender's flags are known here: the turn's policy read refuses an
+    # account that cannot be read. A holder's are read whatever its skills
+    # need, since its knowledge bases follow them (``holder_features``).
+    owner = owner_id or user_id
+    holder = is_holder(owner)
+    owner_features = (
+        config.features
+        if owner == user_id
+        else await owner_flags(owner, shared=shared, sender=user_id)
+        if holder
+        else None
+    )
+    config.holder_features = owner_features if holder else None
+    config.withheld_skills = computer_withheld_skills(
+        await skill_audience(owner, flags=owner_features, shared=shared, sender=user_id)
+    )
     config.user_skill_dir = bundle.dir
     config.workspace_skill_dir = bundle.workspace_dir
     config.skill_command_overrides = dict(bundle.command_overrides)
@@ -791,6 +814,7 @@ async def resolve_llm_config(
         await load_user_context(
             config, user_id, workspace_id, model_pref,
             owner_id=identity.owner if identity is not None else None,
+            shared=identity.shared_row if identity is not None else None,
         )
         # So does the Chief of Staff where it would not run that default
         # (``chief_of_staff_default_runs``), read once the user's flags are,

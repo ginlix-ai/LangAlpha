@@ -19,6 +19,10 @@ import { withCopy } from '@/i18n';
 import { preloadChatRoute } from '@/pages/ChatAgent/routePrefetch';
 
 const pluginsChunk = withCopy(() => import('../../pages/Plugins/Plugins'), ['mcp', 'plugins', 'settings', 'vault']);
+// The knowledge bases are read in the Drive, so its page carries their copy.
+const driveChunk = withCopy(() => import('../../pages/Drive/Drive'), [
+  'drive', 'filePanel', 'knowledge', 'mcp', 'pageViewer', 'toolArtifact',
+]);
 
 // Chunk thunks shared by the lazy components and preloadRouteChunk — import()
 // is deduped by the module system, so a preload and the lazy mount share one
@@ -31,10 +35,10 @@ const routeChunks = {
   automations: withCopy(() => import('../../pages/Automations/Automations'), [
     'automation', 'mcp', 'settings', ...__PACK_COPY_AUTOMATIONS__,
   ]),
-  library: withCopy(() => import('../../pages/Library/Library'), ['mcp']),
-  drive: withCopy(() => import('../../pages/Drive/Drive'), [
-    'drive', 'filePanel', 'mcp', 'pageViewer', 'toolArtifact',
-  ]),
+  // The knowledge base's former addresses, which forward to the Drive.
+  knowledge: driveChunk,
+  library: driveChunk,
+  drive: driveChunk,
   plugins: pluginsChunk,
   settings: withCopy(() => import('../../pages/Settings/Settings'), [
     'filePanel', 'pageViewer', 'settings', 'setup', ...__PACK_COPY_SETTINGS__,
@@ -45,20 +49,23 @@ const routeChunks = {
 
 const ChatAgent = lazyWithMotion(routeChunks.chat);
 const Automations = lazyWithMotion(routeChunks.automations);
-const Library = lazyWithMotion(routeChunks.library);
 const Drive = lazyWithMotion(routeChunks.drive);
+// The knowledge base's former addresses, which read the bases to forward into the Drive.
+const KnowledgeRedirect = preloadableLazy(() => import('../../pages/Knowledge/KnowledgeRedirect'));
 
 /**
  * A page that exists only where its feature is on for the user: the
- * organization library, the Drive. Anywhere else its address is unknown and
- * goes where every unknown one goes.
+ * Drive, and the knowledge bases in it. Anywhere else its address is
+ * unknown and goes where every unknown one goes.
  */
-export function FeatureRoute({ feature, children }: { feature: string; children: ReactNode }) {
+export function FeatureRoute({ features, children }: { features: readonly string[]; children: ReactNode }) {
   const { data, isPending } = useFeatures();
   const away = turnAwayPathFor(useServerPacks(), useLocation().pathname);
   if (isPending) return <PageLoading variant="pane" />;
-  return isFeatureEnabled(data, feature) ? children : <Navigate to={away} replace />;
+  return features.every((f) => isFeatureEnabled(data, f)) ? children : <Navigate to={away} replace />;
 }
+
+const KNOWLEDGE_FEATURES = ['org_library', 'drive'] as const;
 
 /** An address no route of the app takes, or none of a pack the server runs. */
 export function UnknownAddress() {
@@ -73,13 +80,18 @@ const packPages = PACK_ROUTES.map((route) => ({
   Page: route.motion === false ? preloadableLazy(route.load) : lazyWithMotion(route.load),
 }));
 
+/** The knowledge base's former addresses: the redirect, and the Drive it lands on. */
+const warmKnowledgeRedirect = () =>
+  Promise.all([KnowledgeRedirect.preload(), Drive.preload()]).then((warmed) => warmed.every(Boolean));
+
 // What a preload warms for each section: the page itself, not only its chunk,
 // so a page warmed ahead renders on its first mount rather than behind the
 // pane's spinner (see lib/lazyWithMotion).
 const basePreloads = {
   chat: ChatAgent.preload,
   automations: Automations.preload,
-  library: Library.preload,
+  knowledge: warmKnowledgeRedirect,
+  library: warmKnowledgeRedirect,
   drive: Drive.preload,
   plugins: Plugins.preload,
   settings: Settings.preload,
@@ -169,8 +181,10 @@ function Main() {
           <Route path="/chat/t/:threadId" element={<ChatAgent />} />
           <Route path="/chat/:workspaceId" element={<ChatAgent />} />
           <Route path="/automations" element={<Automations />} />
-          <Route path="/library" element={<FeatureRoute feature="org_library"><Library /></FeatureRoute>} />
-          <Route path="/drive" element={<FeatureRoute feature="drive"><Drive /></FeatureRoute>} />
+          {/* The knowledge bases are kept in the Drive: neither is reachable without both. */}
+          <Route path="/knowledge" element={<FeatureRoute features={KNOWLEDGE_FEATURES}><KnowledgeRedirect /></FeatureRoute>} />
+          <Route path="/library" element={<FeatureRoute features={KNOWLEDGE_FEATURES}><KnowledgeRedirect /></FeatureRoute>} />
+          <Route path="/drive" element={<FeatureRoute features={['drive']}><Drive /></FeatureRoute>} />
           <Route path="/plugins" element={<Plugins />} />
           <Route path="/connectors" element={<LegacyConnectorsRedirect />} />
           <Route path="/settings" element={<Settings />} />
@@ -179,7 +193,7 @@ function Main() {
               <Route
                 key={path}
                 path={path}
-                element={feature ? <FeatureRoute feature={feature}><Page /></FeatureRoute> : <Page />}
+                element={feature ? <FeatureRoute features={[feature]}><Page /></FeatureRoute> : <Page />}
               />
             )),
           )}

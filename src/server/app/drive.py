@@ -22,19 +22,18 @@ import asyncio
 import dataclasses
 import logging
 from collections.abc import Iterable
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, Literal, TypeVar
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from src.config.core import get_infrastructure_config
 from src.server import runtime
-from src.server.app.drive_http import byte_range, etag_of, receive
+from src.server.app.drive_http import Errors, actor, byte_range, etag_of, http_error, receive
 from src.server.database import artifacts as artifacts_db
-from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.dependencies import cli_approval
-from src.server.dependencies.principal import Principal, computer_call, require_scopes
+from src.server.dependencies.principal import Principal, require_scopes
 from src.server.handlers.chat.detached import fire_and_forget
 from src.server.models.drive import (
     ChangesOut,
@@ -67,12 +66,10 @@ from src.server.models.drive import (
     VersionsOut,
 )
 from src.server.services.drive import service as drive
-from src.server.services.drive.errors import http_status
-from src.server.services.drive.service import Actor, Content, DriveError, Entry, Version
-from src.server.services.drive import extract, former_memos, uploads
+from src.server.services.drive.service import Content, DriveError, Entry, Version
+from src.server.services.drive import extract, former_memos, knowledge, uploads
 from src.server.services.shared_workspaces import access as shared_access
 from src.server.preview_proxy.page_bridge import Bridge, bridge_for, bridged, parse_inject
-from src.server.utils.api import database_unavailable
 from src.server.utils.uploads import read_body
 from src.utils.storage import browser_uploads_enabled
 from src.server.utils.http_headers import content_disposition
@@ -84,69 +81,31 @@ router = APIRouter(prefix="/api/v1/drive", tags=["Drive"])
 ReadPrincipal = Annotated[Principal, Depends(require_scopes("drive:read"))]
 WritePrincipal = Annotated[Principal, Depends(require_scopes("drive:write"))]
 
-SITTING_HEADER = "X-Drive-Sitting"
-_SITTING_MAX = 200
-
 # Header types a client sends for a body it did not label, which say nothing
 # about the file.
 _UNLABELLED = {"", "application/octet-stream", "application/x-www-form-urlencoded"}
 
 
-def _http(e: DriveError, headers: dict[str, str] | None = None) -> HTTPException:
-    if e.code == "unavailable":
-        wait = e.retry_after or 2
-        headers = {"Retry-After": str(wait), **(headers or {})}
-    detail: dict[str, Any] = {"type": e.code, "message": e.message, **e.details}
-    return HTTPException(status_code=http_status(e.code), detail=detail, headers=headers)
-
-
-class _Errors:
-    """Answers a route's Drive and database failures as the API's errors."""
-
-    def __init__(self, action: str) -> None:
-        self.action = action
-
-    def __enter__(self) -> None:
-        return None
-
-    def __exit__(self, kind: Any, error: BaseException | None, tb: Any) -> bool:
-        if isinstance(error, DriveError):
-            raise _http(error) from None
-        if isinstance(error, DATABASE_UNAVAILABLE):
-            raise database_unavailable(self.action, logger, error) from None
-        return False
-
-
-def _actor(principal: Principal, request: Request) -> Actor:
-    sitting = (request.headers.get(SITTING_HEADER) or "").strip()[:_SITTING_MAX] or None
-    if principal.computer_id is not None:
-        call = computer_call(request.scope)
-        return Actor(
-            kind="agent",
-            user_id=principal.user_id,
-            via="cli",
-            thread_id=call.thread_id if call is not None else None,
-            computer_id=principal.computer_id,
-            sitting=sitting,
-        )
-    via = {"session": "app", "service": "api"}.get(principal.auth, "cli")
-    return Actor(kind="person", user_id=principal.user_id, via=via, sitting=sitting)
-
-
 def _one_of(path: str | None, entry_id: str | None) -> None:
     if (path is None) == (entry_id is None):
-        raise _http(DriveError("invalid_path", "Send a path or an id"))
+        raise http_error(DriveError("invalid_path", "Send a path or an id"))
 
 
 @router.get("/spaces", response_model=SpacesOut)
-async def list_spaces(principal: ReadPrincipal) -> SpacesOut:
-    with _Errors("list Drive spaces"):
-        await drive.require(principal.user_id)
+async def list_spaces(
+    principal: ReadPrincipal,
+    purpose: Literal["files", "knowledge", "all"] = "files",
+) -> SpacesOut:
+    """The spaces the caller reaches: the files spaces unless ``purpose``
+    asks for the knowledge bases too (``all``) or alone, each knowledge base
+    saying whether the caller publishes to it. A shared workspace's holder
+    reaches knowledge bases only."""
+    with Errors("list Drive spaces"):
+        found = await drive.listed(principal.user_id, purpose)
         # Every view of the Drive starts here, so this is where a person's
         # former memos are asked into it; the view's change poll shows them.
-        fire_and_forget(
-            former_memos.settle(principal.user_id, runtime.store), name="former_memos"
-        )
+        fire_and_forget(former_memos.settle(principal.user_id, runtime.store), name="former_memos")
+        publishes = await knowledge.publishable(principal.user_id, [s for s, _, _ in found])
         trash_days = get_infrastructure_config().drive.trash_days
         return SpacesOut(
             spaces=[
@@ -155,13 +114,17 @@ async def list_spaces(principal: ReadPrincipal) -> SpacesOut:
                     kind=s.kind,
                     name=s.name,
                     folder=s.folder,
+                    team_id=s.team_id,
                     manager=s.manager,
+                    purpose=s.purpose,
+                    read_only=not s.writable,
+                    can_publish=s.space_id in publishes,
                     created_at=s.created_at,
                     usage=usage,
                     change_seq=cursor,
                     trash_days=trash_days,
                 )
-                for s, usage, cursor in await drive.listed(principal.user_id)
+                for s, usage, cursor in found
             ]
         )
 
@@ -170,7 +133,7 @@ async def list_spaces(principal: ReadPrincipal) -> SpacesOut:
 async def list_entries(
     space: str, principal: ReadPrincipal, path: str = "", recursive: bool = False
 ) -> EntriesOut:
-    with _Errors("list Drive entries"):
+    with Errors("list Drive entries"):
         sp = await drive.open(principal.user_id, space)
         found = await (drive.tree(sp, path) if recursive else drive.list_dir(sp, path))
     entries = [EntryOut.model_validate(e) for e in found]
@@ -183,7 +146,7 @@ async def get_entry(
     space: str, principal: ReadPrincipal, path: str | None = None, id: str | None = None
 ) -> EntryOut:
     _one_of(path, id)
-    with _Errors("read a Drive entry"):
+    with Errors("read a Drive entry"):
         entry = await drive.look_up(await drive.open(principal.user_id, space), path, entry_id=id)
         return await _entry_out(principal.user_id, entry)
 
@@ -276,12 +239,12 @@ async def get_content(
     other file comes as it is."""
     _one_of(path, id)
     asked = parse_inject(inject)
-    with _Errors("read a Drive file"):
+    with Errors("read a Drive file"):
         sp = await drive.open(principal.user_id, space)
         entry, found = await drive.content(sp, path, entry_id=id, seq=seq)
         if asked is not None and not download and _framed_as_page(entry.name, found):
             if found.size > _BRIDGED_MAX_BYTES:
-                raise _http(DriveError("too_large", "The page is too large to open here"))
+                raise http_error(DriveError("too_large", "The page is too large to open here"))
             return await _bridged(found, bridge_for(asked))
     media = found.content_type
     if found.is_text and media.startswith("text/") and "charset" not in media:
@@ -305,7 +268,7 @@ async def get_content(
         try:
             span = byte_range(request.headers.get("range"), found.size)
         except DriveError as e:
-            raise _http(e, {"Content-Range": f"bytes */{found.size}"}) from None
+            raise http_error(e, {"Content-Range": f"bytes */{found.size}"}) from None
     start, end = span if span is not None else (0, found.size)
     headers["Content-Length"] = str(end - start)
     status = 200
@@ -341,7 +304,7 @@ async def _bridged(found: Content, bridge: Bridge) -> Response:
     document = b"".join([chunk async for chunk in drive.stream(found, 0, found.size)])
     data = await bridged(document, bridge)
     if data is document:
-        raise _http(DriveError("not_text", "The page is not UTF-8, so it opens as it is"))
+        raise http_error(DriveError("not_text", "The page is not UTF-8, so it opens as it is"))
     media = found.content_type
     if "charset" not in media:
         media += "; charset=utf-8"
@@ -361,7 +324,7 @@ async def _bridged(found: Content, bridge: Bridge) -> Response:
 async def comment_counts(space: str, principal: ReadPrincipal) -> CommentCountsOut:
     """Each live file with open comments or an unread answer, for the
     markers in the Files and Memos lists."""
-    with _Errors("count Drive comments"):
+    with Errors("count Drive comments"):
         sp = await drive.open(principal.user_id, space)
         found = await artifacts_db.drive_comment_counts(
             user_id=principal.user_id, space_id=sp.space_id
@@ -393,7 +356,7 @@ async def put_content(
             mark["status"] = status
         if tickers is not None:
             mark["tickers"] = tickers.split(",")
-    with _Errors("save a Drive file"):
+    with Errors("save a Drive file"):
         sp = await drive.open(principal.user_id, space)
         bounds = await drive.limits(sp)
         async with receive(request, bounds) as data:
@@ -401,7 +364,7 @@ async def put_content(
                 sp,
                 path,
                 data,
-                actor=_actor(principal, request),
+                actor=actor(principal, request),
                 if_match=etag_of(request.headers.get("if-match")),
                 if_none_match=(request.headers.get("if-none-match") or "").strip() == "*",
                 note=note,
@@ -414,14 +377,14 @@ async def put_content(
 
 @router.post("/{space}/folders", response_model=EntryOut)
 async def make_folder(space: str, body: PathIn, principal: WritePrincipal) -> EntryOut:
-    with _Errors("make a Drive folder"):
+    with Errors("make a Drive folder"):
         made = await drive.mkdir(await drive.open(principal.user_id, space), body.path)
         return await _entry_out(principal.user_id, made)
 
 
 @router.post("/{space}/move", response_model=EntryOut)
 async def move_entry(space: str, body: MoveIn, principal: WritePrincipal) -> EntryOut:
-    with _Errors("move a Drive entry"):
+    with Errors("move a Drive entry"):
         sp = await drive.open(principal.user_id, space)
         return await _entry_out(principal.user_id, await drive.move(sp, body.src, body.dst))
 
@@ -434,11 +397,11 @@ async def move_between(
     original into this space's trash (``trash_id``). A route of its own, so
     a server without it refuses the request; as a field on ``move`` it would
     be ignored there and the entry renamed inside its own space."""
-    with _Errors("move a Drive entry"):
+    with Errors("move a Drive entry"):
         sp = await drive.open(principal.user_id, space)
         to = await drive.reach(principal.user_id, body.to_space)
         moved = await drive.move_between(
-            sp, body.src, to, body.dst, actor=_actor(principal, request)
+            sp, body.src, to, body.dst, actor=actor(principal, request)
         )
         out = await _entry_out(principal.user_id, moved.entry, MovedOut)
         out.trash_id = moved.trash_id
@@ -449,11 +412,11 @@ async def move_between(
 async def copy_entry(
     space: str, body: CopyIn, request: Request, principal: WritePrincipal
 ) -> EntryOut:
-    with _Errors("copy a Drive entry"):
+    with Errors("copy a Drive entry"):
         sp = await drive.open(principal.user_id, space)
         to = sp if body.to_space is None else await drive.reach(principal.user_id, body.to_space)
         copied = await drive.copy(
-            sp, body.src, to, body.dst, actor=_actor(principal, request), keep_both=body.keep_both
+            sp, body.src, to, body.dst, actor=actor(principal, request), keep_both=body.keep_both
         )
         return await _entry_out(principal.user_id, copied)
 
@@ -462,9 +425,9 @@ async def copy_entry(
 async def trash_entry(
     space: str, body: PathIn, request: Request, principal: WritePrincipal
 ) -> TrashedOut:
-    with _Errors("trash a Drive entry"):
+    with Errors("trash a Drive entry"):
         sp = await drive.open(principal.user_id, space)
-        trash_id = await drive.trash(sp, body.path, actor=_actor(principal, request))
+        trash_id = await drive.trash(sp, body.path, actor=actor(principal, request))
         return TrashedOut(trash_id=trash_id)
 
 
@@ -472,7 +435,7 @@ async def trash_entry(
 async def list_trash(
     space: str, principal: ReadPrincipal, limit: int = Query(200, ge=1, le=1000)
 ) -> TrashOut:
-    with _Errors("list the Drive trash"):
+    with Errors("list the Drive trash"):
         sp = await drive.open(principal.user_id, space)
         found = await drive.trashed(sp, limit=limit + 1)
     items = [TrashItemOut.model_validate(i) for i in found[:limit]]
@@ -487,7 +450,7 @@ async def list_trash(
 
 @router.post("/{space}/trash/restore", response_model=RestoredOut)
 async def restore_trash(space: str, body: TrashIdIn, principal: WritePrincipal) -> RestoredOut:
-    with _Errors("restore from the Drive trash"):
+    with Errors("restore from the Drive trash"):
         sp = await drive.open(principal.user_id, space)
         back = await drive.restore(sp, body.trash_id)
         return RestoredOut(entries=await _entries_out(principal.user_id, back))
@@ -498,8 +461,8 @@ async def empty_trash(
     space: str, principal: WritePrincipal, trash_id: str | None = None
 ) -> PurgedOut:
     if principal.auth != "session":
-        raise _http(DriveError("forbidden", "Only a signed-in person empties the trash"))
-    with _Errors("empty the Drive trash"):
+        raise http_error(DriveError("forbidden", "Only a signed-in person empties the trash"))
+    with Errors("empty the Drive trash"):
         sp = await drive.open(principal.user_id, space)
         return PurgedOut(purged=await drive.purge(sp, trash_id))
 
@@ -509,7 +472,7 @@ async def list_versions(
     space: str, principal: ReadPrincipal, path: str | None = None, id: str | None = None
 ) -> VersionsOut:
     _one_of(path, id)
-    with _Errors("list Drive versions"):
+    with Errors("list Drive versions"):
         sp = await drive.open(principal.user_id, space)
         entry, found, too_large, dropped, freed = await drive.versions(sp, path, entry_id=id)
         shown = [_version_out(entry, v) for v in found]
@@ -539,9 +502,9 @@ async def clear_history(
     them back, so a computer's token is refused rather than asked for: an
     approval kind an older app does not know would break it."""
     if cli_approval.held_for_approval(principal):
-        raise _http(DriveError("forbidden", CLEAR_REFUSED))
+        raise http_error(DriveError("forbidden", CLEAR_REFUSED))
     _one_of(body.path, body.id)
-    with _Errors("clear a Drive file's history"):
+    with Errors("clear a Drive file's history"):
         sp = await drive.open(principal.user_id, space)
         entry = await drive.stat(sp, body.path, entry_id=body.id)
         dropped, freed = await drive.clear_history(
@@ -549,7 +512,7 @@ async def clear_history(
             entry.entry_id,
             before=body.before,
             pinned=body.final_seq if "final_seq" in body.model_fields_set else ...,
-            actor=_actor(principal, request),
+            actor=actor(principal, request),
         )
         return HistoryClearedOut(dropped=dropped, freed_bytes=freed)
 
@@ -558,10 +521,10 @@ async def clear_history(
 async def restore_version(
     space: str, body: VersionRestoreIn, request: Request, principal: WritePrincipal
 ) -> EntryOut:
-    with _Errors("restore a Drive version"):
+    with Errors("restore a Drive version"):
         sp = await drive.open(principal.user_id, space)
         back = await drive.restore_version(
-            sp, body.id, body.seq, actor=_actor(principal, request), note=body.note
+            sp, body.id, body.seq, actor=actor(principal, request), note=body.note
         )
         return await _entry_out(principal.user_id, back)
 
@@ -575,7 +538,7 @@ async def list_changes(
 ) -> ChangesOut:
     """Past ``limit`` changed entries the answer is ``resync``: list the
     space again instead."""
-    with _Errors("list Drive changes"):
+    with Errors("list Drive changes"):
         sp = await drive.open(principal.user_id, space)
         found = await drive.changes(sp, since, limit=limit)
     out = ChangesOut.model_validate(found)
@@ -598,11 +561,11 @@ async def begin_upload(
 ) -> dict[str, Any]:
     """How to send a file: ``held`` (recorded, nothing to send), ``single``
     (``PUT /content``), or ``direct`` / ``relay`` in parts."""
-    with _Errors("begin a Drive upload"):
+    with Errors("begin a Drive upload"):
         sp = await drive.open(principal.user_id, space)
         out = await uploads.begin(
             sp,
-            _actor(principal, request),
+            actor(principal, request),
             body,
             direct=principal.auth != "session" or browser_uploads_enabled(),
         )
@@ -613,7 +576,7 @@ async def begin_upload(
 async def sign_upload_parts(
     space: str, upload_id: str, body: UploadSignIn, principal: WritePrincipal
 ) -> dict[str, Any]:
-    with _Errors("sign Drive upload parts"):
+    with Errors("sign Drive upload parts"):
         sp = await drive.open(principal.user_id, space)
         return await uploads.sign(
             sp, upload_id, [p.model_dump() for p in body.parts], for_browser=True
@@ -625,7 +588,7 @@ async def send_upload_part(
     space: str, upload_id: str, number: int, request: Request, principal: WritePrincipal
 ) -> dict[str, Any]:
     """One part through the server, held here only until the store has it."""
-    with _Errors("send a Drive upload part"):
+    with Errors("send a Drive upload part"):
         sp = await drive.open(principal.user_id, space)
         return await uploads.relay_part(
             sp,
@@ -640,14 +603,14 @@ async def send_upload_part(
 async def complete_upload(
     space: str, upload_id: str, principal: WritePrincipal
 ) -> dict[str, Any]:
-    with _Errors("complete a Drive upload"):
+    with Errors("complete a Drive upload"):
         sp = await drive.open(principal.user_id, space)
         return await _upload_json(principal.user_id, await uploads.complete(sp, upload_id))
 
 
 @router.get("/{space}/uploads/{upload_id}")
 async def get_upload(space: str, upload_id: str, principal: ReadPrincipal) -> dict[str, Any]:
-    with _Errors("read a Drive upload"):
+    with Errors("read a Drive upload"):
         sp = await drive.open(principal.user_id, space)
         return await _upload_json(principal.user_id, await uploads.poll(await uploads.owned(sp, upload_id)))
 
@@ -656,7 +619,7 @@ async def get_upload(space: str, upload_id: str, principal: ReadPrincipal) -> di
 async def cancel_upload(space: str, upload_id: str, principal: WritePrincipal) -> dict[str, Any]:
     """The upload's status, ``aborted``; 409 ``upload_ended`` (with its
     ``state``) once it has ended."""
-    with _Errors("cancel a Drive upload"):
+    with Errors("cancel a Drive upload"):
         sp = await drive.open(principal.user_id, space)
         return await _upload_json(principal.user_id, await uploads.cancel(sp, upload_id))
 
@@ -672,7 +635,7 @@ async def content_link(
     """A short-lived address for a file's bytes: signed on the store when it
     holds them, else this API's own download route."""
     _one_of(path, id)
-    with _Errors("link a Drive file"):
+    with Errors("link a Drive file"):
         sp = await drive.open(principal.user_id, space)
         entry, found = await drive.content(sp, path, entry_id=id, seq=seq)
         url = await drive.signed_url(found, disposition=content_disposition(entry.name))

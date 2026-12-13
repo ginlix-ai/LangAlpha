@@ -19,7 +19,12 @@ from harness.config.core import (
 )
 
 
-def _build(*, features: dict[str, bool] | None = None, **kwargs) -> dict:
+def _build(
+    *,
+    features: dict[str, bool] | None = None,
+    holder_features: dict[str, bool] | None = None,
+    **kwargs,
+) -> dict:
     """The arguments ``create_agent`` hands langchain's builder."""
     config = AgentConfig(
         llm=LLMConfig(name="test-model"),
@@ -29,6 +34,7 @@ def _build(*, features: dict[str, bool] | None = None, **kwargs) -> dict:
         mcp=MCPConfig(),
         filesystem=FilesystemConfig(),
         features=features,
+        holder_features=holder_features,
     )
     llm = GenericFakeChatModel(messages=iter([]))
     captured: list[dict] = []

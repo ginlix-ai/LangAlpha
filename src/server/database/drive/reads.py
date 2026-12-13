@@ -200,12 +200,25 @@ async def held_bytes(space_id: str, sha256: str, offset: int, length: int) -> by
     return bytes(row[0])
 
 
-async def content_by_sha(space_id: str, sha256: str) -> Content | None:
-    """Content the space holds under ``sha256``, whichever version has it."""
+async def content_by_sha(
+    space_id: str, sha256: str, *, live_only: bool = False
+) -> Content | None:
+    """Content the space holds under ``sha256``, whichever version has it.
+    ``live_only``: only while a version of a live entry references it, so
+    bytes only the trash, a withdrawn file or a released copy holds are
+    not found (a knowledge base's reader, who may not see what was taken
+    down)."""
+    live = (
+        " AND EXISTS (SELECT 1 FROM drive_versions v"
+        " JOIN drive_entries e ON e.entry_id = v.entry_id AND e.deleted_at IS NULL"
+        " WHERE v.space_id = c.space_id AND v.sha256 = c.sha256)"
+        if live_only
+        else ""
+    )
     found = await fetch(
         "SELECT c.space_id::text AS space_id, c.sha256, c.byte_len AS size, c.is_text,"
         " 'application/octet-stream' AS content_type, c.blob_user_id FROM drive_contents c"
-        " WHERE c.space_id = %(space)s AND c.sha256 = %(sha)s",
+        " WHERE c.space_id = %(space)s AND c.sha256 = %(sha)s" + live,
         {"space": space_id, "sha": sha256},
     )
     return Content(**found[0]) if found else None
@@ -383,7 +396,7 @@ async def changes(space_id: str, since: int, limit: int | None = None) -> Change
 
 
 #: The space kinds this build maintains; the sweep passes over any other.
-_KNOWN_KIND = "s.kind IN ('personal', 'org', 'team')"
+_KNOWN_KIND = "s.kind IN ('personal', 'org', 'team', 'kb_org', 'kb_team')"
 
 
 async def spaces_to_maintain(trash_days: int, grace_seconds: int, limit: int) -> list[str]:

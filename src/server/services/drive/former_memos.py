@@ -36,6 +36,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from harness.agent.wire import store_label
 from src.server.database import store_rows
+from src.server.database.shared_workspaces import is_holder
 from src.server.database.drive import keys
 from src.server.database.drive import trash as trash_rows
 from src.server.database.drive.records import Actor, DriveError, Entry, Limits, Space
@@ -96,9 +97,10 @@ async def settle(user_id: str, store: BaseStore | None) -> None:
 
     Once their memos are in, this costs one Redis read. A pass that could
     not finish is run again after a wait, not at every reach. Where the
-    person has no Drive, the memos stay where they are.
+    person has no Drive, the memos stay where they are; a shared workspace's
+    holder has neither.
     """
-    if store is None:
+    if store is None or is_holder(user_id):
         return
     cache = get_cache_client()
     settled = f"drive:former-memos:settled:{user_id}"

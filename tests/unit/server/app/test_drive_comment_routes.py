@@ -36,7 +36,7 @@ async def client():
 
 @pytest.fixture
 def space(monkeypatch):
-    opened = AsyncMock(return_value=SimpleNamespace(space_id="s1"))
+    opened = AsyncMock(return_value=SimpleNamespace(space_id="s1", purpose="files", manager=True))
     monkeypatch.setattr(drive, "open", opened)
     return opened
 

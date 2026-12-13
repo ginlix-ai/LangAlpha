@@ -88,10 +88,18 @@ export async function fetchSameOrigin(url: string | URL, init: RequestInit = {})
   }
 }
 
+/** Where the approval lines go: one line, with its newline, on stderr unless a caller says otherwise. */
+export type Notify = (line: string) => void;
+const realNotify: Notify = (line) => void process.stderr.write(line);
+
 const realClock: ApprovalClock = { now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
 /** A pending answer faster than this means the server is not holding the request. */
 const FAST_PENDING_MS = 2_000;
 const PENDING_PAUSE_MS = 1_000;
+/** On a success that took the user's OK in the app, naming that approval. */
+const APPROVED_HEADER = "x-langalpha-approved";
+/** Where the user answers an approval, in both lines that mention it. */
+const THE_APP = "the LangAlpha app";
 
 /** Minutes until the request expires, for the waiting line only. Measured
  *  from the reply's own `Date` when it has one, since the machine's clock may
@@ -108,6 +116,7 @@ export class Api {
   constructor(
     readonly credential: Credential,
     private readonly clock: ApprovalClock = realClock,
+    private readonly notify: Notify = realNotify,
   ) {}
 
   get baseUrl(): string {
@@ -136,20 +145,25 @@ export class Api {
    *  server holds for the user's approval comes back pending each time the
    *  server stops holding it, and is sent again, identically, naming the
    *  approval the last answer named, until the server answers it some other
-   *  way. The server alone decides when it has expired. */
+   *  way. The server alone decides when it has expired. A success the user
+   *  approved says so on stderr, since an OK given while the server held the
+   *  first send leaves no other trace that the user was asked. */
   async send(method: string, path: string, opts: RequestOptions = {}): Promise<Response> {
     let approval: string | undefined;
     for (;;) {
       const started = this.clock.now();
       const res = await this.once(method, path, opts, approval);
-      if (res.ok) return res;
+      if (res.ok) {
+        if (res.headers.get(APPROVED_HEADER)) this.notify(`The user approved this in ${THE_APP}.\n`);
+        return res;
+      }
       const text = await res.text().catch(() => "");
       const body = parse(text);
       const pending = res.status === 403 ? pendingDetail(body) : undefined;
       if (!pending) throw httpError(res, text, body, this.credential);
       if (approval === undefined) {
         const left = minutesLeft(res, pending.expires_at, this.clock.now());
-        process.stderr.write(`${detailMessage(body, "Waiting for your approval in the LangAlpha app")} (expires in ${left})…\n`);
+        this.notify(`${detailMessage(body, `Waiting for your approval in ${THE_APP}`)} (expires in ${left})…\n`);
       }
       approval = pending.approval_id;
       if (this.clock.now() - started < FAST_PENDING_MS) await this.clock.sleep(PENDING_PAUSE_MS);

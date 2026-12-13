@@ -158,6 +158,52 @@ async def test_a_change_is_recorded_and_told_to_the_workspace():
     told.assert_awaited_once_with("org-n", "ws-1", "updated")
 
 
+async def test_a_sharing_save_that_leaves_it_kept_in_wakes_the_takedown_it_owes():
+    # The save owes the takedown in its own transaction, for its caller
+    # (``publications.owe_takedown_of_workspace``); the service wakes the outbox.
+    from src.server.services.shared_workspaces import service
+
+    kept_in = _access("manager", "none").shared
+    stored = AsyncMock(return_value=kept_in.row)
+    with (
+        patch("src.server.database.shared_workspaces.update_settings", stored),
+        patch("src.server.services.activity.record") as record,
+        patch.object(service, "publish_workspace_changed", AsyncMock()),
+        patch.object(service, "nudge") as woken,
+    ):
+        await service.update_settings(kept_in, sharing="none")
+        await service.update_settings(kept_in, member_context=True)
+    record.assert_not_called()
+    assert woken.call_count == 1
+    assert stored.await_args_list[0].kwargs["by"] == "lee"
+
+
+@pytest.mark.parametrize(("everyone", "takes_down"), [(False, True), (True, False)])
+async def test_an_audience_save_wakes_the_takedown_by_the_rule_it_leaves(everyone, takes_down):
+    from src.server.database.shared_workspaces import Audience
+    from src.server.services.shared_workspaces import service
+
+    shared = _access("manager", "none").shared
+    before = Audience(everyone=True, team_id=None, share_out="none")
+    after = Audience(everyone=everyone, team_id=None, share_out="none")
+    stored = AsyncMock(return_value=(before, after))
+    with (
+        patch("src.server.database.shared_workspaces.set_audience", stored),
+        patch(
+            "src.server.database.shared_workspaces.get_shared_workspace",
+            AsyncMock(return_value=shared.row),
+        ),
+        patch("src.server.services.activity.record"),
+        patch.object(service, "publish_members_changed", AsyncMock()),
+        patch.object(service, "end_access_of_unreached", AsyncMock()) as ended,
+        patch.object(service, "nudge") as woken,
+    ):
+        await service.set_audience(shared, everyone=everyone, team_id=None, names_team=False)
+    assert woken.call_count == int(takes_down)
+    assert stored.await_args.kwargs["by"] == "lee"
+    assert ended.await_count == int(not everyone)
+
+
 @pytest.mark.parametrize(
     ("role", "active", "manages"),
     [("member", True, False), ("member", False, True), ("manager", True, True)],

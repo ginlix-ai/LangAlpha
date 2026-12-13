@@ -10,7 +10,8 @@ moved file keeps who last saved it and when.
 
 Both spaces' locks are held throughout, so rows are written a table at a
 time, whatever the size of the folder; only a memo's mark is set one file at
-a time, through ``memos.set_mark``, which owns what a mark means.
+a time, through ``memos.set_mark``, which owns what a mark means. A publish
+to a knowledge base (``publishing``) writes through the same pieces.
 """
 
 from __future__ import annotations
@@ -67,8 +68,13 @@ class Moved(Landed):
     ended_seq: int
 
 
-_SOURCE_SQL = """
-    SELECT e.entry_id::text AS id, e.path, e.kind, v.sha256,
+#: A live entry and each live entry under it, in path order, found by the
+#: range of ``path_key`` below its top (``reads._BELOW``) on the live path
+#: index: what a copy reads of its source, and a publish of the entry it
+#: brings up to date.
+_SUBTREE_SQL = """
+    SELECT e.entry_id::text AS id, e.path, e.kind, e.head_seq, v.sha256,
+           v.byte_len AS size, v.content_type, v.is_text,
            COALESCE(m.is_memo, false) AS memo, m.tickers,
            -- Revised since it was made final: the head is a draft of the next.
            CASE WHEN m.status = 'final' AND m.final_seq IS DISTINCT FROM e.head_seq
@@ -77,7 +83,8 @@ _SOURCE_SQL = """
       LEFT JOIN drive_versions v ON v.entry_id = e.entry_id AND v.seq = e.head_seq
       LEFT JOIN drive_memos m ON m.entry_id = e.entry_id
      WHERE e.space_id = %(space)s AND e.deleted_at IS NULL
-       AND (e.entry_id = %(id)s OR starts_with(e.path, %(path)s || '/'))
+       AND (e.entry_id = %(id)s
+            OR (e.path_key >= %(key)s || '/' AND e.path_key < %(key)s || '0'))
      ORDER BY e.path
 """
 
@@ -157,11 +164,12 @@ async def copy(
     A name taken at ``to`` refuses the copy (``exists``) unless
     ``keep_both``, which puts it beside under a numbered name.
     """
-    found, rows = await _subtree(src, path)
+    found = await src.found(path)
+    rows = await subtree(src, found)
     inside = path_key(to).startswith(path_key(found.path) + "/")
     if src.space_id == dst.space_id and found.kind == "folder" and inside:
         raise DriveError("invalid_path", "A folder cannot be copied into itself")
-    return await _land(
+    return await land(
         src, dst, found, rows, to, actor, owner=owner, keep_both=keep_both, moved=False
     )
 
@@ -171,8 +179,9 @@ async def move(src: Tx, dst: Tx, path: str, to: str, actor: Actor, *, owner: str
     another space: copied there, each file as its head was last saved, and
     the original into ``src``'s trash by ``actor``. A name taken at ``to``
     refuses it (``exists``)."""
-    found, rows = await _subtree(src, path)
-    landed = await _land(
+    found = await src.found(path)
+    rows = await subtree(src, found)
+    landed = await land(
         src, dst, found, rows, to, actor, owner=owner, keep_both=False, moved=True
     )
     # An item of its own, so restoring it undoes this move and nothing the
@@ -188,17 +197,15 @@ async def move(src: Tx, dst: Tx, path: str, to: str, actor: Actor, *, owner: str
     return Moved(landed.made, landed.blobs, trash_id, ended, await src.seq())
 
 
-async def _subtree(src: Tx, path: str) -> tuple[Entry, list[dict[str, Any]]]:
-    """The live entry at ``path`` and a row for it and each entry under it,
-    in path order."""
-    found = await src.found(path)
-    rows = await src.all(
-        _SOURCE_SQL, {"space": src.space_id, "id": found.entry_id, "path": found.path}
+async def subtree(tx: Tx, top: Entry) -> list[dict[str, Any]]:
+    """A row for the live entry ``top`` and each live entry under it, in
+    path order (``_SUBTREE_SQL``)."""
+    return await tx.all(
+        _SUBTREE_SQL, {"space": tx.space_id, "id": top.entry_id, "key": path_key(top.path)}
     )
-    return found, rows
 
 
-async def _land(
+async def land(
     src: Tx,
     dst: Tx,
     found: Entry,
@@ -214,16 +221,24 @@ async def _land(
     ``to``: content rows, entries and a first version each, then each memo's
     mark. ``moved`` keeps each file's times and its head's author; else they
     are now and ``actor``."""
-    shas = sorted({r["sha256"] for r in rows if r["sha256"]})
-    blobs: list[Blob] = []
-    if src.space_id != dst.space_id and shas:
-        between = {"src": src.space_id, "dst": dst.space_id, "shas": shas}
-        blobs = [Blob(**r) for r in await dst.all(_UNHELD_SQL, between)]
-        await dst.cur.execute(_CONTENTS_SQL, {**between, "owner": owner})
-
+    blobs = await carried(src, dst, rows, owner) if src.space_id != dst.space_id else []
     target = await _place(dst, found, to, rows, keep_both=keep_both)
-    made = [str(uuid.uuid4()) for _ in rows]
     paths = [target + r["path"][len(found.path) :] for r in rows]
+    made = await insert(dst, rows, paths, actor, moved=moved)
+    for new, r in zip(made, rows):
+        if r["memo"]:
+            await marked_as(dst, await dst.entry(new), r, actor)
+    return Landed(await dst.entries(made), blobs)
+
+
+async def insert(
+    dst: Tx, rows: list[dict[str, Any]], paths: list[str], actor: Actor, *, moved: bool
+) -> list[str]:
+    """A new entry in ``dst`` at each of ``paths`` for each of ``rows`` (in
+    path order, so a folder comes before what is under it), each file with a
+    first version, its source's head: as it was saved where ``moved``, else
+    by ``actor`` now. The new ids, in the same order."""
+    made = [str(uuid.uuid4()) for _ in rows]
     ids: dict[str, Any] = {"ids": [r["id"] for r in rows], "made": made, "space": dst.space_id}
     await dst.cur.execute(
         _ENTRIES_SQL,
@@ -240,14 +255,39 @@ async def _land(
     if moved:
         await dst.cur.execute(_MOVED_VERSIONS_SQL, ids)
     else:
-        by = {field: getattr(actor, field) for field in ACTOR_COLUMNS}
-        await dst.cur.execute(_COPIED_VERSIONS_SQL, {**ids, **by})
+        await dst.cur.execute(_COPIED_VERSIONS_SQL, {**ids, **actor_params(actor)})
     dst.written.update(new for new, r in zip(made, rows) if r["kind"] == "file")
-    for new, r in zip(made, rows):
-        if r["memo"]:
-            mark = {"memo": True, "status": r["status"], "tickers": tuple(r["tickers"] or ())}
-            await memos.set_mark(dst, await dst.entry(new), actor, mark, note=None)
-    return Landed(await dst.entries(made), blobs)
+    return made
+
+
+def actor_params(actor: Actor) -> dict[str, Any]:
+    """``actor`` as the parameters ``ACTOR_COLUMNS`` name."""
+    return {field: getattr(actor, field) for field in ACTOR_COLUMNS}
+
+
+async def carried(src: Tx, dst: Tx, rows: list[dict[str, Any]], owner: str) -> list[Blob]:
+    """Every content row the source's files point at, kept in ``dst`` too
+    (``_CONTENTS_SQL``); the store's bytes ``dst``'s owner does not hold yet."""
+    shas = sorted({r["sha256"] for r in rows if r["sha256"]})
+    if not shas:
+        return []
+    between = {"src": src.space_id, "dst": dst.space_id, "shas": shas}
+    blobs = [Blob(**r) for r in await dst.all(_UNHELD_SQL, between)]
+    await dst.cur.execute(_CONTENTS_SQL, {**between, "owner": owner})
+    return blobs
+
+
+async def marked_as(dst: Tx, entry: Entry, source: dict[str, Any], actor: Actor) -> Entry:
+    """``entry`` marked as its source is: a memo with the source's status
+    and tickers, or none where the source is none."""
+    if source["memo"]:
+        change = {"memo": True, "status": source["status"], "tickers": tuple(source["tickers"] or ())}
+    elif entry.is_memo:
+        change = {"memo": False}
+    else:
+        return entry
+    marked = await memos.set_mark(dst, entry, actor, change, note=None)
+    return marked or entry
 
 
 async def _place(

@@ -51,6 +51,12 @@ export type MemoTab = (typeof MEMO_TABS)[number];
 export const DRIVE_ROUTE = '/drive';
 
 export function driveHref(loc: DriveLocation = {}): string {
+  const query = driveParams(loc).toString();
+  return query ? `${DRIVE_ROUTE}?${query}` : DRIVE_ROUTE;
+}
+
+/** A Drive location's query parameters, as `driveHref` writes them; a knowledge base's entry writes a place in it so too. */
+export function driveParams(loc: DriveLocation): URLSearchParams {
   const params = new URLSearchParams();
   if (loc.space) params.set('space', loc.space);
   if (loc.trash) params.set('trash', '1');
@@ -67,8 +73,7 @@ export function driveHref(loc: DriveLocation = {}): string {
   }
   // Through the trash too, which shows no pane: leaving it comes back to the column.
   if (loc.pane && (loc.trash || !loc.file)) params.set('pane', '1');
-  const query = params.toString();
-  return query ? `${DRIVE_ROUTE}?${query}` : DRIVE_ROUTE;
+  return params;
 }
 
 /** Folds a path to the Drive's own spelling: no leading, trailing or doubled slash. */

@@ -441,12 +441,14 @@ _OWN: dict[str, FeatureSpec] = {
     ),
     # Off in every deployment until one turns it on, and then on only for a
     # member whose organization grants it through its ``features`` block.
+    # The organization's skills follow it alone; the knowledge base, kept in
+    # the Drive, needs the Drive on as well (``knows_kb``).
     "org_library": FeatureSpec(
         key="org_library",
-        label="Organization library",
+        label="Knowledge base",
         description=(
-            "Lets members publish threads, files and skills to a library "
-            "every member of the organization can open."
+            "Lets members publish files, memos and threads to their organization's "
+            "and their teams' knowledge bases, which every member can read."
         ),
         enabled=False,
         gate=FeatureGate.GRANT,
@@ -688,3 +690,15 @@ def default_feature_enabled(key: str) -> bool:
     """No-user-context effective default (opt_in and platform plan gates
     resolve False). Fallback for entry points that skip per-user resolution."""
     return effective_flags(None).get(key, False)
+
+
+#: What the knowledge base needs on: its flag, which the organization's
+#: skills share, and the Drive, whose spaces its knowledge bases are.
+KB_FEATURES = ("org_library", "drive")
+
+
+def knows_kb(flags: Mapping[str, bool] | None) -> bool:
+    """Whether a resolved feature map has the knowledge base on: the one
+    check the agent's prompt, the Drive's reach and the knowledge routes
+    share (the ``knowledge-base`` skill declares the same features)."""
+    return bool(flags) and all(flags.get(key, False) for key in KB_FEATURES)

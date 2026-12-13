@@ -19,4 +19,4 @@ async def test_maintenance_is_asked_only_for_the_kinds_this_build_knows():
     assert len(branches) == 3
     for branch in branches:
         assert "JOIN drive_spaces s" in branch
-        assert branch.index("s.kind IN ('personal', 'org', 'team')") < branch.index("LIMIT")
+        assert branch.index("s.kind IN ('personal', 'org', 'team', 'kb_org', 'kb_team')") < branch.index("LIMIT")

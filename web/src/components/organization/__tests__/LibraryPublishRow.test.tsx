@@ -11,7 +11,7 @@ const asked: { enabled?: boolean } = {};
 
 vi.mock('@/hooks/useOrgLibrary', () => ({
   useLibraryEnabled: () => state.enabled,
-  usePublished: (_target: unknown, enabled: boolean) => {
+  usePublished: (_skillName: unknown, enabled: boolean) => {
     asked.enabled = enabled;
     return { data: enabled ? state.lookup : undefined };
   },
@@ -28,25 +28,23 @@ vi.mock('@/hooks/useUser', () => ({
 
 const ITEM: LibraryItem = {
   item_id: 'i1',
-  kind: 'thread',
-  title: 'Q3 notes',
+  kind: 'skill',
+  title: 'DCF model',
   summary: '',
   publisher_name: 'Mia',
   mine: true,
-  url: '/s/tok',
-  name: null,
   audience: 'organization',
   published_at: '2026-11-01T00:00:00Z',
   updated_at: '2026-11-01T00:00:00Z',
-  skill_name: null,
+  skill_name: 'dcf-model',
   installed: false,
   update_available: false,
 };
 
-function renderRow(linkOn = true) {
+function renderRow() {
   return render(
     <MemoryRouter>
-      <LibraryPublishRow target={{ kind: 'thread', threadId: 't1' }} linkOn={linkOn} hint="Members open it through its link." />
+      <LibraryPublishRow skillName="dcf-model" hint="Members find it in Discover." />
     </MemoryRouter>,
   );
 }
@@ -67,18 +65,12 @@ describe('LibraryPublishRow', () => {
     expect(asked.enabled).toBe(false);
   });
 
-  it('renders nothing while the link is off, since the library opens an item through it', () => {
-    state.lookup = { item: null, can_publish: true };
-    const { container } = renderRow(false);
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  it('offers to publish a thread that is not in the library', () => {
+  it('offers to publish a skill that is not in the library', () => {
     state.lookup = { item: null, can_publish: true };
     renderRow();
-    expect(screen.getByText('Members open it through its link.')).toBeInTheDocument();
+    expect(screen.getByText('Members find it in Discover.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /publish/i }));
-    expect(publish).toHaveBeenCalledWith({ target: { kind: 'thread', threadId: 't1' } }, expect.anything());
+    expect(publish).toHaveBeenCalledWith({ skillName: 'dcf-model' }, expect.anything());
   });
 
   it('names who does not allow publishing instead of offering it', () => {
@@ -88,23 +80,12 @@ describe('LibraryPublishRow', () => {
     expect(screen.getByText(/Northfield/)).toBeInTheDocument();
   });
 
-  it('shows a published thread in the organization library and takes it out', () => {
+  it('shows a published skill in the organization library and takes it out', () => {
     state.lookup = { item: ITEM, can_publish: true };
     renderRow();
     expect(screen.getByText(/Northfield/)).toBeInTheDocument();
-    expect(screen.getByRole('link')).toHaveAttribute('href', '/library');
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/plugins?tab=skills&view=discover');
     fireEvent.click(screen.getByRole('button'));
     expect(remove).toHaveBeenCalledWith('i1', expect.anything());
-  });
-
-  it("says a shared workspace's managers are why, naming who can", () => {
-    state.lookup = { item: null, can_publish: false, workspace_rule: 'managers' };
-    const { unmount } = renderRow();
-    expect(screen.getByText('Only a manager of this workspace can publish it to the library.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Publish to library' })).not.toBeInTheDocument();
-    unmount();
-    state.lookup = { item: null, can_publish: false, workspace_rule: 'none' };
-    renderRow();
-    expect(screen.getByText(/Nothing in this workspace can be published to the library/)).toBeInTheDocument();
   });
 });

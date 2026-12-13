@@ -69,6 +69,7 @@ OPEN_TO_A_SUSPENDED_ACCOUNT = {
     ("GET", "/api/v1/activity"),
     ("GET", "/api/v1/org-library/service"),
     ("DELETE", "/api/v1/org-library/service/{item_id}"),
+    ("DELETE", "/api/v1/knowledge/service/{publication_root}"),
     ("GET", "/api/v1/shared-workspaces/service"),
     ("GET", "/api/v1/shared-workspaces/service/{workspace_id}"),
     ("GET", "/api/v1/shared-workspaces/service/teams/{team_id}"),
