@@ -62,9 +62,14 @@ class _HealthDb:
         self.keep_awake: bool | None = None
         self.ask: dict | None = None
         self.diagnostics: list[dict] = []
+        # Writes of what a helper said that fail before one goes through.
+        self.failing_writes = 0
 
     async def record_control(self, tunnel_id: str, messages) -> None:
         assert tunnel_id == TUNNEL
+        if self.failing_writes:
+            self.failing_writes -= 1
+            raise ConnectionError("server closed the connection unexpectedly")
         # How long each waited to be written, which the fold takes off a
         # run's start; kept apart so the messages compare as sent.
         assert all(m["waited_s"] >= 0 for m in messages)
@@ -270,6 +275,25 @@ async def test_a_hello_and_its_state_are_written_together(tunnels, health, machi
         box.say(hello, state)
         await asyncio.wait_for(_until(lambda: health.said), 2)
         await asyncio.sleep(0.05)
+
+    assert health.said == [[hello, state]]
+
+
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_a_hello_whose_write_failed_is_written_on_a_later_try(
+    tunnels, health, machine, monkeypatch
+):
+    """A passing database error keeps what was said, and what came while it
+    waited goes in the same write after it."""
+    monkeypatch.setattr(control, "_SAID_RETRY_S", (0.05, 0.05))
+    health.failing_writes = 2
+    hello, state = FROM_HELPER[0], FROM_HELPER[2]
+    async with _machine(machine) as (gateway, box):
+        box.say(hello)
+        await asyncio.sleep(0.02)
+        box.say(state)
+        await asyncio.wait_for(_until(lambda: health.said), 2)
 
     assert health.said == [[hello, state]]
 

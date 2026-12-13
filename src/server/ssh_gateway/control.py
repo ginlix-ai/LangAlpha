@@ -60,6 +60,8 @@ _SAID_MAX = 32
 # A worker's ask that cannot reach the gateway's listener is lost; the
 # listener connects again after this.
 _LISTEN_RETRY_S = 5
+# The pauses before a failed write of what a helper said is tried again.
+_SAID_RETRY_S = (1, 2, 4, 8, 16)
 
 
 def _aged(said: list[tuple[float, dict]]) -> list[dict]:
@@ -158,18 +160,39 @@ class Controls:
         self._spawn(self._write_said(tunnel_id))
 
     async def _write_said(self, tunnel_id: str) -> None:
-        async with self._lock(tunnel_id):
-            while said := self._said.get(tunnel_id):
-                self._said[tunnel_id] = []
-                try:
-                    # Bounded and under the pool's share, since every machine
-                    # says hello at once after a restart and this holds the
-                    # tunnel's lock its liveness writes also take.
-                    async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
-                        await health_db.record_control(tunnel_id, _aged(said))
-                except Exception as e:
-                    logger.warning("Could not record what tunnel %s said: %r", tunnel_id, e)
-            self._said.pop(tunnel_id, None)
+        """Write what the tunnel's helper said. A write that fails is kept,
+        ahead of what came since, and tried again after a pause with the
+        lock let go, while the tunnel still has a control channel: a hello
+        lost to a passing database error would leave a current helper read
+        as out of date until it next said anything."""
+        for pause in (*_SAID_RETRY_S, None):
+            async with self._lock(tunnel_id):
+                failed = await self._write_said_now(tunnel_id)
+                if failed is None:
+                    self._said.pop(tunnel_id, None)
+                    return
+            if pause is None or self.session_of(tunnel_id) is None:
+                logger.warning("Could not record what tunnel %s said: %r", tunnel_id, failed)
+                self._said.pop(tunnel_id, None)
+                return
+            logger.info("Could not record what tunnel %s said yet: %r", tunnel_id, failed)
+            await asyncio.sleep(pause)
+
+    async def _write_said_now(self, tunnel_id: str) -> Optional[Exception]:
+        """Write what is waiting, under the tunnel's lock; the error a write
+        failed with, its messages put back first, or None."""
+        while said := self._said.get(tunnel_id):
+            self._said[tunnel_id] = []
+            try:
+                # Bounded and under the pool's share, since every machine
+                # says hello at once after a restart and this holds the
+                # tunnel's lock its liveness writes also take.
+                async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
+                    await health_db.record_control(tunnel_id, _aged(said))
+            except Exception as e:
+                self._said[tunnel_id] = (said + self._said[tunnel_id])[-_SAID_MAX:]
+                return e
+        return None
 
     def hello(self, session: ControlSession) -> None:
         """Send a machine that said hello its settings, and its owner's ask
