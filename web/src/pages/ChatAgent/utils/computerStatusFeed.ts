@@ -27,6 +27,15 @@ export function applyComputerStatusEvent(queryClient: QueryClient, raw: Record<s
   if (status === 'running') invalidateRunningReads(queryClient, computerId);
 }
 
+/**
+ * A machine's helper reported why it cannot connect. A machine already
+ * stopped makes no status event for it, so the lists are read again for
+ * the reason and the checks the report brought.
+ */
+export function applyComputerHealthEvent(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.computers.lists() });
+}
+
 function invalidateRunningReads(queryClient: QueryClient, computerId: string | null): void {
   invalidateRunningMachineReads(queryClient, computerId);
   void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceFiles.all });
