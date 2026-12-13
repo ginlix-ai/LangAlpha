@@ -41,7 +41,11 @@ export interface NewsModalFallback {
   favicon?: string | null;
 }
 
+type AddDialog = 'portfolio' | 'watchlist' | null;
+
 interface ModalActions {
+  addDialog: AddDialog;
+  closeAddDialog: () => void;
   selectedNewsId: string | null;
   selectedNewsFallback: NewsModalFallback | null;
   openNews: (id: string | number, fallback?: NewsModalFallback) => void;
@@ -82,6 +86,8 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
   const portfolioNews = useTickerNews(portfolio.rows, 'portfolio', 'tickertick');
   const watchlistNews = useTickerNews(watchlist.rows, 'watchlist', 'tickertick');
 
+  const [addDialog, setAddDialog] = useState<AddDialog>(null);
+  const closeAddDialog = useCallback(() => setAddDialog(null), []);
   const [selectedNewsId, setSelectedNewsId] = useState<string | null>(null);
   const [selectedNewsFallback, setSelectedNewsFallback] = useState<NewsModalFallback | null>(null);
   const [selectedMarketInsightId, setSelectedMarketInsightId] = useState<string | null>(null);
@@ -115,7 +121,7 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
 
   const portfolioHandlers = useMemo(
     () => ({
-      onAdd: () => portfolio.setModalOpen(true),
+      onAdd: () => setAddDialog('portfolio'),
       onDelete: (id: string) => {
         const state = portfolio.handleDelete(id) as Omit<DeleteConfirmState, 'open'>;
         if (state) requestDeleteConfirm(state);
@@ -127,7 +133,7 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
 
   const watchlistHandlers = useMemo(
     () => ({
-      onAdd: () => watchlist.setModalOpen(true),
+      onAdd: () => setAddDialog('watchlist'),
       onDelete: (id: string) => watchlist.handleDelete(id),
     }),
     [watchlist]
@@ -137,6 +143,8 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
 
   const modals = useMemo<ModalActions>(
     () => ({
+      addDialog,
+      closeAddDialog,
       selectedNewsId,
       selectedNewsFallback,
       openNews,
@@ -150,6 +158,8 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
       cancelDeleteConfirm,
     }),
     [
+      addDialog,
+      closeAddDialog,
       selectedNewsId,
       selectedNewsFallback,
       openNews,

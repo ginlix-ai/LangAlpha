@@ -7,7 +7,7 @@ vi.mock('@/lib/marketUtils', async (importActual) => ({
   marketStatusQuery: () => ({ queryKey: ['test-market-status'], queryFn: async () => null }),
 }));
 vi.mock('@/pages/Dashboard/hooks/useWatchlistData', () => ({
-  useWatchlistData: () => ({ rows: [], loading: false, modalOpen: false, setModalOpen: vi.fn(), handleAdd: vi.fn(), handleDelete: vi.fn(), currentWatchlistId: null }),
+  useWatchlistData: () => ({ rows: [], loading: false, handleAdd: vi.fn(), handleDelete: vi.fn() }),
 }));
 vi.mock('@/pages/Dashboard/hooks/usePortfolioData', () => ({
   usePortfolioData: () => ({
@@ -16,8 +16,6 @@ vi.mock('@/pages/Dashboard/hooks/usePortfolioData', () => ({
       price: 100, change: 0, changePercent: 0, quoteAvailable: true, places: 2,
     }],
     loading: false,
-    modalOpen: false,
-    setModalOpen: vi.fn(),
     handleAdd: vi.fn(),
     handleDelete: vi.fn(),
   }),

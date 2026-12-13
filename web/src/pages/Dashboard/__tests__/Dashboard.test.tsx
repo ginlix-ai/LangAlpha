@@ -57,9 +57,11 @@ vi.mock('@/api/user', async (importOriginal) => ({
 vi.mock('../widgets/framework/DashboardDataContext', () => ({
   DashboardDataProvider: ({ children }: { children: ReactNode }) => children,
   useDashboardContext: () => ({
-    portfolio: { editRow: null, editForm: {}, openEdit: vi.fn(), modalOpen: false, setModalOpen: vi.fn() },
-    watchlist: { modalOpen: false, setModalOpen: vi.fn(), currentWatchlistId: null },
+    portfolio: { editRow: null, editForm: {}, openEdit: vi.fn(), handleAdd: vi.fn() },
+    watchlist: { handleAdd: vi.fn() },
     modals: {
+      addDialog: null,
+      closeAddDialog: vi.fn(),
       selectedNewsId: null,
       selectedMarketInsightId: null,
       closeNews: vi.fn(),
