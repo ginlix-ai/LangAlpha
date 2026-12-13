@@ -37,6 +37,7 @@ from harness.core.sandbox.providers._ssh_connect_errors import (
     server_version,
 )
 from harness.core.sandbox.providers.ssh_errors import (
+    GATEWAY_HELPER_MARK,
     GATEWAY_NO_ANSWER,
     GATEWAY_NOT_CONNECTED,
     GATEWAY_PAIRED_ELSEWHERE,
@@ -521,7 +522,8 @@ def _away_of(reason: str) -> TunnelAway | None:
     the bare refusal, a reason this worker does not know, or one that does
     not parse, which all read as not connected."""
     words = reason[len(GATEWAY_NOT_CONNECTED) :].split()
-    if len(words) != 2:
+    helper = len(words) == 3 and words[2] == GATEWAY_HELPER_MARK
+    if len(words) != 2 and not helper:
         return None
     try:
         away = TunnelAwayReason(words[0])
@@ -530,7 +532,7 @@ def _away_of(reason: str) -> TunnelAway | None:
     since = None
     if words[1].isdigit():
         since = datetime.fromtimestamp(int(words[1]), timezone.utc)
-    return TunnelAway(reason=away, since=since)
+    return TunnelAway(reason=away, since=since, helper=helper)
 
 
 def not_connected_error(

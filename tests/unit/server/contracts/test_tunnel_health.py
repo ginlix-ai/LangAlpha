@@ -352,6 +352,11 @@ class TestHowADialIsRefused:
 
         assert health.dial_refusal(row, NOW) == f"not connected silent {lost}"
 
+    def test_a_helpers_tunnel_says_a_helper_runs_there(self):
+        row = _row(state="down", helper_version="0.2.0", **self._ASLEEP)
+
+        assert health.dial_refusal(row, NOW) == f"not connected asleep {self._SAID} helper"
+
 
 class TestWhyATunnelIsAway:
     def test_a_helpers_tunnel_is_pointed_at_its_helper(self):

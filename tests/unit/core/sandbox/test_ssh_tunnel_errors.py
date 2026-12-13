@@ -159,6 +159,33 @@ def test_a_reason_the_worker_cannot_read_keeps_the_plain_sentence(refusal):
     assert str(exc).startswith("mac is not connected.")
 
 
+@pytest.mark.parametrize("reason", ["blocked", "failing", "silent"])
+def test_a_refusal_carries_whether_a_helper_runs_there(reason):
+    """A helper-backed Mac whose dial the gateway refused is still sent to
+    the app's checks, not to a command its PATH does not have."""
+    refusal = not_connected_reason(TunnelAway(reason, _SINCE, helper=True))
+    assert refusal == f"{GATEWAY_NOT_CONNECTED} {reason} {int(_SINCE.timestamp())} helper"
+
+    exc = _tunnel_error(
+        _TARGET, asyncssh.ChannelOpenError(asyncssh.OPEN_CONNECT_FAILED, refusal)
+    )
+
+    assert str(exc) == str(
+        not_connected_error("mac", away=TunnelAway(reason, _SINCE, helper=True))
+    )
+    assert "langalpha-helper doctor" not in str(exc)
+
+
+def test_a_refusal_from_an_older_gateway_reads_as_no_helper():
+    refusal = f"{GATEWAY_NOT_CONNECTED} blocked {int(_SINCE.timestamp())}"
+
+    exc = _tunnel_error(
+        _TARGET, asyncssh.ChannelOpenError(asyncssh.OPEN_CONNECT_FAILED, refusal)
+    )
+
+    assert str(exc).endswith("Run langalpha-helper doctor there.")
+
+
 def test_a_reason_with_no_since_says_none():
     refusal = not_connected_reason(TunnelAway("updating"))
     assert refusal == f"{GATEWAY_NOT_CONNECTED} updating -"

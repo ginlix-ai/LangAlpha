@@ -70,8 +70,7 @@ class TunnelAwayReason(StrEnum):
 class TunnelAway:
     """Why a tunneled machine's tunnel is down, and since when, for the
     sentence a dial to it gets. ``helper`` says whether a helper runs there,
-    so a silent machine is pointed at the right thing to check; the gateway's
-    refusal does not carry it, so one parsed from it leaves it False."""
+    so its owner is pointed at the right thing to check."""
 
     reason: TunnelAwayReason
     since: datetime | None = None
@@ -85,6 +84,9 @@ class TunnelAway:
 # The reason the gateway gives for a machine with no tunnel open to it, and
 # the start of it when it also says why (``not_connected_reason``).
 GATEWAY_NOT_CONNECTED = "not connected"
+# The last word of that reason when a helper runs on the machine. A gateway
+# from before it never sends it, so a worker reads its absence as no helper.
+GATEWAY_HELPER_MARK = "helper"
 # The reason it gives instead when a newer pairing of the machine, perhaps for
 # another account, superseded the tunnel.
 GATEWAY_PAIRED_ELSEWHERE = "paired elsewhere"
@@ -99,11 +101,13 @@ GATEWAY_STARTING = "starting"
 def not_connected_reason(away: TunnelAway | None) -> str:
     """The gateway's refusal of a dial to a tunnel that is down, saying why
     when it knows: ``GATEWAY_NOT_CONNECTED``, then the reason and when it
-    began in Unix seconds, or ``-``."""
+    began in Unix seconds, or ``-``, then ``GATEWAY_HELPER_MARK`` when a
+    helper runs there."""
     if away is None:
         return GATEWAY_NOT_CONNECTED
     since = str(int(away.since.timestamp())) if away.since else "-"
-    return f"{GATEWAY_NOT_CONNECTED} {away.reason} {since}"
+    mark = f" {GATEWAY_HELPER_MARK}" if away.helper else ""
+    return f"{GATEWAY_NOT_CONNECTED} {away.reason} {since}{mark}"
 
 
 class SSHConnectError(RuntimeError):
