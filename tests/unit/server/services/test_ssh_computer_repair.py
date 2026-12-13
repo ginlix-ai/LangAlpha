@@ -905,7 +905,7 @@ async def test_a_reconnect_saves_the_target_then_takes_the_folder_over(
     )
 
     assert updated is saved
-    renew.assert_awaited_once_with(USER, NEW_TUNNEL)
+    renew.assert_awaited_once_with(USER, NEW_TUNNEL, computer_id=COMPUTER_ID)
     assert repoint.await_args.kwargs == {
         "provider_config": config,
         "expected_provider_config": _computer()["provider_config"],

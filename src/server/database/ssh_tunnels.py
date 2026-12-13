@@ -50,6 +50,10 @@ _GATEWAY_LOCK = advisory_key("ssh_gateway", "singleton")
 # or forgets, at once.
 TAKE_OFF_WINDOW = timedelta(seconds=30)
 
+# Longer than any pairing takes from the command's run to the computer's add:
+# a pairing for a computer still to be made holds its tunnel this long.
+UNUSED_FOR = timedelta(days=1)
+
 # Far more machines than anyone connects out, so only a pairing token used to
 # mint tunnels in a loop reaches it.
 MAX_TUNNELS_PER_USER = 50
@@ -115,6 +119,19 @@ _UNNAMED = (
     "NOT EXISTS (SELECT 1 FROM computers c"
     " WHERE c.provider_config->>'tunnel' = t.tunnel_id::text"
     f" AND c.{FENCE_NOT_DELETED})"
+)
+# The computer a pairing of ``ssh_tunnels`` is for, ``%(paired_for)s``,
+# except over one for a computer still to be made: a Reconnect of a computer
+# made before that pairing, within its life, keeps it, since a removal of the
+# reconnected computer would otherwise take the tunnel the pending add needs
+# (:func:`claim_released_tunnel`).
+_PAIRED_FOR = (
+    "CASE WHEN ssh_tunnels.paired_for IS NULL"
+    " AND ssh_tunnels.paired_at > NOW() - %(pending_within)s"
+    " AND EXISTS (SELECT 1 FROM computers p"
+    " WHERE p.computer_id = %(paired_for)s::uuid"
+    " AND p.created_at < ssh_tunnels.paired_at)"
+    " THEN NULL ELSE %(paired_for)s::uuid END"
 )
 # No take-off of the tunnel ``ssh_tunnels`` may be running its uninstall.
 _NOT_TAKING_OFF = (
@@ -378,13 +395,19 @@ class TooManyTunnels(Exception):
 
 
 async def upsert_tunnel(
-    user_id: str, *, public_key: str, fingerprint: str, hostname: str
+    user_id: str,
+    *,
+    public_key: str,
+    fingerprint: str,
+    hostname: str,
+    paired_for: Optional[str],
 ) -> Optional[Dict[str, Any]]:
     """The user's tunnel for this key, made on first ask; None while it is
     being taken off its machine (:func:`renew_tunnel`).
 
     Pairing a machine again sends the key its tunnel already has, which finds
-    the same row, so the computers already on it keep working.
+    the same row, so the computers already on it keep working. ``paired_for``
+    as for :func:`renew_tunnel`.
 
     Raises:
         TunnelKeyTaken: One machine login paired from two accounts keeps one
@@ -397,6 +420,8 @@ async def upsert_tunnel(
         public_key=public_key,
         fingerprint=fingerprint,
         hostname=hostname,
+        paired_for=paired_for,
+        pending_within=UNUSED_FOR,
         take_off_window=TAKE_OFF_WINDOW,
     )
     async with get_db_connection() as conn, conn.transaction():
@@ -424,10 +449,13 @@ async def upsert_tunnel(
                 raise TooManyTunnels(user_id)
             await cur.execute(
                 f"""
-                INSERT INTO ssh_tunnels (user_id, public_key, fingerprint, hostname)
-                VALUES (%(user_id)s, %(public_key)s, %(fingerprint)s, %(hostname)s)
+                INSERT INTO ssh_tunnels
+                    (user_id, public_key, fingerprint, hostname, paired_for)
+                VALUES (%(user_id)s, %(public_key)s, %(fingerprint)s, %(hostname)s,
+                        %(paired_for)s::uuid)
                 ON CONFLICT (fingerprint)
-                DO UPDATE SET hostname = EXCLUDED.hostname, paired_at = NOW()
+                DO UPDATE SET hostname = EXCLUDED.hostname, paired_at = NOW(),
+                              paired_for = {_PAIRED_FOR}
                 WHERE ssh_tunnels.user_id = EXCLUDED.user_id AND {_NOT_TAKING_OFF}
                 RETURNING {_COLUMNS}
                 """,
@@ -446,8 +474,18 @@ async def upsert_tunnel(
             return row
 
 
-async def renew_tunnel(user_id: str, tunnel_id: str) -> Optional[bool]:
+async def renew_tunnel(
+    user_id: str, tunnel_id: str, *, paired_for: Optional[str]
+) -> Optional[bool]:
     """Mark the user's tunnel paired again, for a pairing or a create using it.
+
+    ``paired_for`` is the computer the pairing is for, as a Reconnect's is;
+    None for one still to be made, whose pairing a removal must not take
+    (:func:`claim_released_tunnel`). Required, so every caller says which.
+    The row keeps one pairing's: the latest, except that a Reconnect within
+    the life of a pairing for a new computer (``UNUSED_FOR``), of a computer
+    made before it, leaves that one, so removing the reconnected computer
+    leaves the tunnel to the sweep rather than taking it from the add.
 
     A take-off stamps the row before it runs the machine's uninstall, only if
     the row was not paired again since its claim (:func:`begin_take_off`).
@@ -459,13 +497,16 @@ async def renew_tunnel(user_id: str, tunnel_id: str) -> Optional[bool]:
     params = {
         "tunnel_id": tunnel_id,
         "user_id": user_id,
+        "paired_for": paired_for,
+        "pending_within": UNUSED_FOR,
         "take_off_window": TAKE_OFF_WINDOW,
     }
     async with get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
                 f"""
-                UPDATE ssh_tunnels SET paired_at = NOW()
+                UPDATE ssh_tunnels
+                SET paired_at = NOW(), paired_for = {_PAIRED_FOR}
                 WHERE tunnel_id = %(tunnel_id)s::uuid AND user_id = %(user_id)s
                   AND {_NOT_TAKING_OFF}
                 RETURNING 1
@@ -583,17 +624,22 @@ async def claim_released_tunnel(
     tunnel_id: str,
     *,
     retry_after: timedelta,
+    computer_id: str,
     made_at: Optional[datetime],
     paired_within: timedelta,
 ) -> Optional[Dict[str, Any]]:
-    """Take the tunnel for the release of a computer made at ``made_at``.
+    """Take the tunnel for the release of computer ``computer_id``, made at
+    ``made_at``.
 
     Marked tried as the sweep marks it, so of two computers removed together,
     or a removal and a sweep, one runs the machine's uninstall. None when a
     computer names it, it was tried within ``retry_after``, or it was paired
-    again since ``made_at`` and within ``paired_within``: that pairing is for
-    a computer about to be made on the same machine, which needs the service,
-    and the sweep takes the tunnel if none is.
+    again since ``made_at``, within ``paired_within``, for a computer still
+    to be made (``paired_for`` NULL) or for another live one, a Reconnect
+    moving it here: either needs the service, and the sweep takes the tunnel
+    if it is not used. A pairing for this computer, or for one since
+    removed, as a sibling's Reconnect on a shared tunnel, wants nothing of
+    the tunnel once no computer names it.
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -605,12 +651,19 @@ async def claim_released_tunnel(
                   AND {_UNNAMED}
                   AND (%(made_at)s::timestamptz IS NULL
                        OR NOT (t.paired_at > %(made_at)s::timestamptz
-                               AND t.paired_at > NOW() - %(paired_within)s))
+                               AND t.paired_at > NOW() - %(paired_within)s
+                               AND (t.paired_for IS NULL
+                                    OR EXISTS (
+                                        SELECT 1 FROM computers p
+                                        WHERE p.computer_id = t.paired_for
+                                          AND p.computer_id <> %(computer_id)s::uuid
+                                          AND p.{FENCE_NOT_DELETED}))))
                 RETURNING {_COLUMNS}
                 """,
                 dict(
                     tunnel_id=tunnel_id,
                     retry_after=retry_after,
+                    computer_id=computer_id,
                     made_at=made_at,
                     paired_within=paired_within,
                 ),

@@ -171,7 +171,9 @@ async def report(
     tunnel_id = machine.tunnel_id if tunnels else None
     if tunnel_id:
         # Paired again now, so no take-off claimed before this one runs.
-        renewed = await renew_tunnel(pairing.user_id, tunnel_id)
+        renewed = await renew_tunnel(
+            pairing.user_id, tunnel_id, paired_for=pairing.computer_id
+        )
         if renewed is False:
             return await _refuse(pairing, 409, _TAKING_OFF, "taking_off")
         if renewed is None:
@@ -497,6 +499,7 @@ async def issue_tunnel(token: str, form: ComputerSSHTunnelRequest) -> Tuple[int,
             public_key=public_key,
             fingerprint=fingerprint,
             hostname=dial.printable(form.hostname, 255),
+            paired_for=pairing.computer_id,
         )
     except TunnelKeyTaken:
         return 409, await _tunnel_taken()

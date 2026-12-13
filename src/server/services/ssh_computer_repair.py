@@ -484,9 +484,12 @@ async def plan_reconnect(
     )
 
 
-async def renew_reconnect_tunnel(user_id: str, tunnel_id: Optional[str]) -> None:
-    """Renew the tunnel a reconnect names, before the row names it, so the
-    sweep cannot take it off the machine meanwhile.
+async def renew_reconnect_tunnel(
+    user_id: str, tunnel_id: Optional[str], *, computer_id: str
+) -> None:
+    """Renew the tunnel a reconnect of ``computer_id`` names, before the row
+    names it, so the sweep cannot take it off the machine meanwhile. Renewed
+    for that computer, so its removal later still releases the tunnel.
 
     Raises:
         SSHConnectError: ``not_connected``, the tunnel is gone or being
@@ -494,7 +497,7 @@ async def renew_reconnect_tunnel(user_id: str, tunnel_id: Optional[str]) -> None
     """
     if tunnel_id is None:
         return
-    renewed = await renew_tunnel(user_id, tunnel_id)
+    renewed = await renew_tunnel(user_id, tunnel_id, paired_for=computer_id)
     if renewed is not True:
         raise SSHConnectError(
             "not_connected",
