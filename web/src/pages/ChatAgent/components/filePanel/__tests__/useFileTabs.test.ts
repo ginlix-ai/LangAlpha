@@ -17,6 +17,44 @@ const stored = (key: string) => JSON.parse(userLocalStorage.getItem(key)!);
 
 beforeEach(() => localStorage.clear());
 
+describe('useFileTabs chat tabs', () => {
+  it('keeps a draft and place across file visits and forgets both on close', () => {
+    const { result } = renderHook(() => useFileTabs('ws', 't1'));
+    const chat = { chatId: 'task:a', title: 'Review filings' };
+    const session = () => {
+      const tab = result.current.activeTab;
+      if (tab.kind !== 'chat') throw new Error('expected a chat tab');
+      return tab.session;
+    };
+    act(() => result.current.openChat(chat));
+    session().saveDraft('Check margins');
+    session().savePlace(320);
+    act(() => result.current.openFile('notes.md'));
+    act(() => result.current.openChat(chat));
+    expect(session().readDraft()).toBe('Check margins');
+    expect(session().readPlace()).toBe(320);
+    act(() => result.current.closeTab(result.current.activeId));
+    act(() => result.current.openChat(chat));
+    expect(session().readDraft()).toBeNull();
+    expect(session().readPlace()).toBeNull();
+  });
+
+  it('keeps one tab per conversation alongside files, without persisting a task or its title', () => {
+    const { result, unmount } = renderHook(() => useFileTabs('ws', 't1'));
+    const first = { chatId: 'task:a', title: 'Review filings' };
+    act(() => result.current.openFile('notes.md'));
+    act(() => result.current.openChat(first));
+    const id = result.current.activeId;
+    act(() => result.current.openChat({ chatId: 'task:b', title: first.title }));
+    expect(result.current.activeId).not.toBe(id);
+    act(() => result.current.openChat(first));
+    expect(result.current.activeId).toBe(id);
+    expect(result.current.tabs.map((tab) => tab.kind)).toEqual(['file', 'chat', 'chat']);
+    unmount();
+    expect(stored(threadTabsStorageKey('ws', 't1')).tabs).toEqual([{ kind: 'file', path: 'notes.md', preview: true }]);
+  });
+});
+
 describe('useFileTabs browser tab', () => {
   it('is one tab, kept across a reload', () => {
     const first = renderHook(() => useFileTabs('ws', 't1'));
@@ -758,6 +796,19 @@ describe('useFileTabs transcript tabs', () => {
 
     expect(kinds(result.current.tabs)).toEqual(['tool']);
     expect(result.current.activeTab).toMatchObject({ kind: 'tool', toolCallId: 'b', preview: true });
+  });
+
+  it('keeps pinned calls distinct when two tasks reuse a provider call id', () => {
+    const { result } = renderHook(() => useFileTabs('ws'));
+    const first = { toolCallId: 'search', agentId: 'task:a' };
+    const second = { ...first, agentId: 'task:b' };
+    act(() => result.current.openTool(first));
+    act(() => result.current.pinTab(result.current.activeId));
+    act(() => result.current.openTool(second));
+    expect(result.current.activeTab).toMatchObject({ ...second, preview: true });
+    act(() => result.current.openTool(first));
+    expect(result.current.tabs).toHaveLength(2);
+    expect(result.current.activeTab).toMatchObject({ ...first, preview: false });
   });
 
   it('keeps a pinned tool tab and opens the next row beside it', () => {

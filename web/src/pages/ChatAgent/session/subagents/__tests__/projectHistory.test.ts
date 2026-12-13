@@ -36,7 +36,6 @@ describe('projectSubagentHistory workflow-child backfill', () => {
           'task:wf1',
           {
             messages: [],
-            type: 'workflow',
             events: [
               lifecycle({ phase: 'run_started', name: 'briefs', description: 'Fan out' }),
               lifecycle({ phase: 'child_started', seq: 0, label: 'NVDA', subagent_type: 'research', child_task_id: 'ch1' }),
@@ -52,6 +51,8 @@ describe('projectSubagentHistory workflow-child backfill', () => {
     );
 
     const entries = rt.subagentHistory.get().entries;
+    // The lifecycle identifies a workflow even when launch metadata is missing.
+    expect(entries['task:wf1'].type).toBe('workflow');
     expect(entries['task:ch1']).toMatchObject({
       status: 'completed',
       description: 'NVDA',
@@ -143,6 +144,9 @@ describe('projectSubagentHistory workflow-child backfill', () => {
     expect(before.entries['task:ch1']).toBe(childBefore);
     expect(childBefore.ownerTaskId).toBeUndefined();
     expect(childBefore.status).toBe('running');
+
+    projectSubagentHistory(rt, new Map([['task:ch1', { messages: [], events: ghostEvents }]]));
+    expect(rt.subagentHistory.get().entries['task:ch1']?.ownerTaskId).toBe('task:wf1');
   });
 });
 

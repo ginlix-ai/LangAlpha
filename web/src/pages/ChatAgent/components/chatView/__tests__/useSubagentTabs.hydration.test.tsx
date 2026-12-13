@@ -94,7 +94,7 @@ function harness(openChat?: (chat: { chatId: string; title: string }) => void) {
         resolvedThreadIdRef: { current: 'thread-1' },
       });
       const subagentTranscripts = useTaskTranscripts(cardState.cards, history);
-      return { ...tabs, ...cardState, runs, subagentTranscripts };
+      return { ...tabs, ...cardState, runs, subagentTranscripts, setHistory };
     },
     { wrapper, initialProps: {} as { initialTaskId?: string } },
   );
@@ -157,6 +157,51 @@ describe('useSubagentTabs — workflow-child transcript hydration', () => {
     publish(source());
     expect(reader.conversation(CHILD)?.agent.messages).toEqual(HYDRATED_MESSAGES);
     expect(reader.toolCall('search', CHILD)).toMatchObject({ _agent: CHILD, toolName: 'search' });
+  });
+
+  it('scopes repeated provider call ids to the replayed task that opened the tool', () => {
+    const { rendered } = harness(vi.fn());
+    const entry = (taskId: string): SubagentHistoryEntry => ({
+      taskId, description: '', type: 'research', status: 'completed', prompt: '',
+      currentTool: '', tokenUsage: ZERO_USAGE, toolCalls: 1, messages: HYDRATED_MESSAGES,
+    });
+    act(() => rendered.result.current.setHistory({ 'task:first': entry('task:first'), [CHILD]: entry(CHILD) }));
+    const { reader } = createTranscriptStore({
+      messages: HYDRATED_MESSAGES, subagentTranscripts: rendered.result.current.subagentTranscripts,
+    });
+    expect(reader.toolCall('search', CHILD)?._agent).toBe(CHILD);
+    expect(reader.toolCall('search', 'task:missing')).toBeUndefined();
+  });
+
+  it.each(['before', 'after'])('keeps replay when a status-only close arrives %s history', (order) => {
+    const { rendered } = harness(vi.fn());
+    const current = () => rendered.result.current;
+    const replay = () => act(() => current().setHistory({
+      [CHILD]: {
+        taskId: CHILD, description: 'Research AAPL', type: 'research', status: 'completed',
+        prompt: '', currentTool: '', tokenUsage: ZERO_USAGE, toolCalls: 1, messages: HYDRATED_MESSAGES,
+      },
+    }));
+    if (order === 'after') replay();
+    act(() => current().updateSubagentCard(CHILD, { status: 'cancelled', isActive: false, ownerTaskId: 'task:wf1' }));
+    if (order === 'before') {
+      expect(current().getAgent(CHILD)?.messages).toEqual([]);
+      replay();
+    }
+    const source = () => ({
+      messages: [], getAgent: current().getAgent, subagentTranscripts: current().subagentTranscripts,
+      chatActions: { threadId: 'thread-1', navigation: {}, sendInstruction: vi.fn() },
+    });
+    const { reader, publish } = createTranscriptStore(source());
+    expect(reader.conversation(CHILD)?.agent).toMatchObject({
+      status: 'cancelled', isActive: false, ownerTaskId: 'task:wf1', description: 'Research AAPL', type: 'research',
+      messages: HYDRATED_MESSAGES,
+    });
+    expect(reader.toolCall('search', CHILD)).toMatchObject({ _agent: CHILD, toolName: 'search' });
+    act(() => current().updateSubagentCard(CHILD, { status: 'active', isActive: true, messages: [] }));
+    publish(source());
+    expect(reader.conversation(CHILD)?.agent.messages).toEqual([]);
+    expect(reader.toolCall('search', CHILD)).toBeUndefined();
   });
 
   it('lands the lazily hydrated transcript on a deep-linked child card', async () => {

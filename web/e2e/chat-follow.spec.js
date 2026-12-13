@@ -10,7 +10,7 @@
  */
 import { configureSSE, releaseSSE, resetMockServer, mockAPI, test, expect } from './fixtures.js';
 import { sseEvents } from './helpers/mockResponses.js';
-import { TH, WS, chatViewOverrides, openThread, send } from './helpers/chatScenario.js';
+import { TH, WS, chatViewOverrides, openThread, replayNothing, send } from './helpers/chatScenario.js';
 import { sampleFrames, stopSampling } from './helpers/frameProbe.js';
 import { buildEvents } from './perf/streamFixture.js';
 
@@ -504,6 +504,42 @@ test.describe('a width change short of the end', () => {
 });
 
 test.describe('subagent follow', () => {
+  test('sends an instruction and Send now to the panel task while the main draft stays put', async ({ page }) => {
+    await resetMockServer();
+    const task = `/threads/${TH}/tasks/follow-check`;
+    let instruction;
+    let sentNow;
+    await mockAPI(page, {
+      ...chatViewOverrides(),
+      [`GET ${task}/status`]: { status: 'active' },
+      [`POST ${task}/messages`]: (route) => {
+        instruction = route.request().postDataJSON();
+        return route.fulfill({ json: {} });
+      },
+      [`POST ${task}/messages/*/send-now`]: (route) => {
+        sentNow = new URL(route.request().url()).pathname;
+        return route.fulfill({ json: { sent_now: true } });
+      },
+    });
+    await replayNothing();
+    const events = subagentTurn().slice(0, 4);
+    events.push({ ...sseEvents.finishStop(), holdUntil: 'instructed' });
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events, delay: 10 });
+    await send(page, 'Review the filings');
+    await expect(page.getByText('Review underway.', { exact: true })).toBeVisible();
+    await page.locator('textarea').fill('Draft for main');
+    await page.getByRole('button', { name: 'Open subagent: Review the filings' }).click();
+    const panel = page.locator('[data-panel-chat="task:follow-check"]');
+    await panel.getByRole('button', { name: 'Instruct' }).click();
+    await panel.getByRole('textbox').fill('Focus on margins');
+    await panel.getByRole('textbox').press('Enter');
+    await panel.getByTestId('send-now').click();
+    expect(instruction).toMatchObject({ content: 'Focus on margins', input_id: expect.any(String) });
+    await expect.poll(() => sentNow).toBe(`/api/v1${task}/messages/${instruction.input_id}/send-now`);
+    await expect(page.locator('textarea')).toHaveValue('Draft for main');
+    await releaseSSE('instructed');
+  });
+
   test('glides after the end of a subagent reply streaming in its own view', async ({ page }) => {
     await resetMockServer();
     await openThread(page);
@@ -567,19 +603,21 @@ test.describe('subagent follow', () => {
     await expect(page.getByText('Finding 40:', { exact: false })).toBeInViewport({ timeout: 15000 });
   });
 
-  // Each pane is its own element, so the main transcript comes back new from a
-  // subagent tab, and its place is the one saved on the way out.
-  test('puts the main transcript back where the reader left it', async ({ page }) => {
+  // Opening the panel reflows the main transcript. Closing it should return
+  // the reader to the same place, even mid-way through a long turn.
+  test('keeps the main transcript in place through a subagent panel visit', async ({ page }) => {
     await resetMockServer();
     await openThread(page);
     await page.setViewportSize({ width: 1280, height: 720 });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [...paragraphs(30), sseEvents.finishStop()], delay: 5 });
     await send(page, 'How did the quarter go?');
     await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible({ timeout: 15000 });
-    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: subagentTurn(), delay: 5 });
+    const events = subagentTurn().slice(0, 4);
+    events.push({ ...sseEvents.finishStop(), holdUntil: 'panel-closed' });
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events, delay: 5 });
     await page.locator('textarea').fill('Review the filings');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText('Review underway.', { exact: true })).toBeVisible();
 
     // Up in the long turn, far from both ends.
     const left = await viewport(page).evaluate((vp) => {
@@ -587,12 +625,15 @@ test.describe('subagent follow', () => {
       return { top: vp.scrollTop, end: vp.scrollHeight - vp.clientHeight };
     });
     expect(left.end - left.top).toBeGreaterThan(1000);
-    await page.waitForTimeout(300);
-    await page.getByRole('complementary').getByTitle('Review the filings').click();
+    // Up in history the tray folds into the composer. Reopen it in place.
+    await page.getByRole('button', { name: "Show this thread's work" }).click();
+    await page.getByRole('button', { name: 'Working Review the filings', exact: true }).click();
     await expect(page.getByText('From main agent')).toBeVisible();
 
-    await page.getByRole('complementary').getByTitle('Lead Agent').click();
+    await page.locator('[data-panel-toggle="panel"]').click();
+    await expect(page.locator('[data-panel-chat]')).toHaveCount(0);
     await expect.poll(() => viewport(page).evaluate((vp) => vp.scrollTop)).toBeCloseTo(left.top, -1);
+    await releaseSSE('panel-closed');
   });
 
   // Each subagent tab keeps its place across a visit to another.
@@ -600,13 +641,19 @@ test.describe('subagent follow', () => {
     await resetMockServer();
     await openThread(page);
     await page.setViewportSize({ width: 1280, height: 720 });
-    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: twoSubagentsTurn(), delay: 5 });
+    const events = twoSubagentsTurn();
+    events.at(-1).holdUntil = 'tasks-visited';
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events, delay: 5 });
     await send(page, 'Review the filings and the guidance');
-    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText('Both underway.', { exact: false })).toBeVisible();
     const sidebar = page.getByRole('complementary');
+    await expect(sidebar).toBeVisible();
+    await expect(sidebar.getByText(/Lead Agent|Review the filings|Check the guidance/)).toHaveCount(0);
+    await expect(sidebar.getByRole('button', { name: /^(Expand|Collapse) agents$/ })).toHaveCount(0);
     const scrollerOf = (marker) => `[...document.querySelectorAll('main .overflow-auto')].find((el) => el.clientHeight > 0 && el.textContent.includes('${marker}'))`;
 
-    await sidebar.getByTitle('Review the filings').click();
+    await page.getByRole('button', { name: 'Open Status', exact: true }).click();
+    await page.locator('[data-status-section="working"]').getByText('Review the filings').click();
     await expect(page.getByText('Finding 40:', { exact: false })).toBeVisible();
     const left = await page.evaluate((find) => {
       const vp = new Function(`return ${find}`)();
@@ -616,9 +663,19 @@ test.describe('subagent follow', () => {
     expect(left.end - left.top).toBeGreaterThan(500);
     await page.waitForTimeout(300);
 
-    await sidebar.getByTitle('Check the guidance').click();
+    const filings = page.locator('[data-panel-chat="task:filings"]');
+    await filings.getByRole('button', { name: 'Instruct' }).click();
+    await filings.getByRole('textbox').fill('Recheck the margins');
+    await page.getByRole('button', { name: '2 subagents · 2 running', exact: true }).click();
+    await page.getByRole('button', { name: /Check the guidance.*research subagent/i }).click();
     await expect(page.getByText('Guide note 40:', { exact: false })).toBeVisible();
-    await sidebar.getByTitle('Review the filings').click();
+    await expect(page.locator('.file-panel-tabs [role="tab"]').filter({ hasText: /Review the filings|Check the guidance/ })).toHaveCount(2);
+    const guidance = page.locator('[data-panel-chat="task:guidance"]');
+    await guidance.getByRole('button', { name: 'Instruct' }).click();
+    await expect(guidance.getByRole('textbox')).toHaveValue('');
+    await page.getByRole('tab', { name: /Review the filings/ }).click();
+    await expect(filings.getByRole('textbox')).toHaveValue('Recheck the margins');
+    await releaseSSE('tasks-visited');
     await expect(page.getByText('Finding 1:', { exact: false })).toBeAttached();
     await expect.poll(() => page.evaluate((find) => new Function(`return ${find}`)().scrollTop, scrollerOf('Finding 1:'))).toBeCloseTo(left.top, -1);
   });
