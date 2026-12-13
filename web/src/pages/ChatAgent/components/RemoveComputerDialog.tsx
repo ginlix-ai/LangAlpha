@@ -258,7 +258,7 @@ function RemoveComputerDialog({
             <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
               {t(
                 'computer.alsoDeleteFilesHint',
-                "Deletes {{folder}}, its workspaces' folders included, and {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. Files you put in {{folder}} yourself stay. The machine has to be connected.",
+                "Deletes {{folder}}, its workspaces' folders included, and {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. Files you put in {{folder}} yourself stay. The machine has to be connected. Unchecked, the runtime still goes the next time another computer on this login updates its runtime.",
                 { folder: filesKeptIn },
               )}
             </span>

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from harness.core.sandbox.providers import _ssh_bootstrap as bootstrap
-from harness.core.sandbox.providers._ssh_bootstrap import STAMP, recipe_hash, stamp_check_script
+from harness.core.sandbox.providers._ssh_bootstrap import recipe_hash, stamp_check_script
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
@@ -19,8 +19,11 @@ def test_a_current_install_on_a_mac_is_still_kept_out_of_backups(tmp_path):
     """The stamp check returns before any install runs, so it applies them,
     and retries a Time Machine exclusion tmutil refused."""
     home = tmp_path / "home"
-    (home / STAMP).parent.mkdir(parents=True)
-    (home / STAMP).write_text(recipe_hash())
+    runtime = home / bootstrap.RUNTIMES / "r1"
+    runtime.mkdir(parents=True)
+    (runtime / bootstrap.STAMP_FILE).write_text(recipe_hash())
+    (home / bootstrap.COMPUTERS / "c1").mkdir(parents=True)
+    (home / bootstrap.COMPUTERS / "c1" / bootstrap.RUNTIME_RECORD).write_text("r1\n")
     shim = tmp_path / "shim"
     shim.mkdir()
     (shim / "uname").write_text("#!/bin/sh\necho Darwin\n")
@@ -31,11 +34,11 @@ def test_a_current_install_on_a_mac_is_still_kept_out_of_backups(tmp_path):
     )
     for tool in ("uname", "tmutil"):
         (shim / tool).chmod(0o755)
-    base = (home / STAMP).parent
+    base = home / bootstrap.STATE_DIR
 
     def check() -> str:
         return subprocess.run(
-            ["bash", "-c", stamp_check_script()],
+            ["bash", "-c", stamp_check_script("c1")],
             env={"PATH": f"{shim}:/usr/bin:/bin", "HOME": str(home)},
             capture_output=True,
             text=True,
@@ -56,7 +59,11 @@ def test_a_failed_chromium_download_leaves_no_stamp(tmp_path):
     """Else the stamp check reports current and the download is never tried again."""
     groups = bootstrap.selected_groups(["chromium"])
     home = tmp_path / "home"
-    p = bootstrap.paths(str(home))
+    # The computer's own runtime, which the install upgrades in place.
+    p = bootstrap.RuntimePaths.of(str(home / bootstrap.STATE_DIR), str(home / bootstrap.RUNTIMES / "r1"))
+    (home / bootstrap.COMPUTERS / "c1").mkdir(parents=True)
+    (home / bootstrap.COMPUTERS / "c1" / bootstrap.RUNTIME_RECORD).write_text("r1\n")
+    stamp = Path(p.root) / bootstrap.STAMP_FILE
     shim, bin_dir, venv_bin = tmp_path / "shim", Path(p.bin), Path(p.venv_bin)
     for d in (shim, bin_dir, venv_bin):
         d.mkdir(parents=True)
@@ -70,26 +77,26 @@ def test_a_failed_chromium_download_leaves_no_stamp(tmp_path):
     for path, text in scripts.items():
         path.write_text(text)
         path.chmod(0o755)
-    layers = Path(p.base) / ".bootstrap.layers"
+    layers = Path(p.root) / ".bootstrap.layers"
     layers.write_text(f"packages={bootstrap.layer_hashes(groups)['packages']}\n")
 
     def install() -> None:
         subprocess.run(
-            ["bash", "-c", bootstrap.bootstrap_script(lock_wait_s=5, groups=groups)],
+            ["bash", "-c", bootstrap.bootstrap_script(lock_wait_s=5, computer="c1", groups=groups)],
             env={"PATH": f"{shim}:/usr/bin:/bin", "HOME": str(home)},
             capture_output=True,
             text=True,
             check=True,
         )
 
-    # An install that had another browsers recipe loses it to the cleanup, so
-    # neither its stamp nor its record may survive the failed download.
-    (home / STAMP).write_text(recipe_hash())
+    # A browsers layer recorded from another recipe goes to the cleanup, so
+    # neither a stamp nor its record may survive the failed download.
+    stamp.write_text("0" * 16)
     layers.write_text(layers.read_text() + f"browsers={bootstrap.layer_hashes(None)['browsers']}\n")
     install()
-    assert not (home / STAMP).exists()
+    assert not stamp.exists()
     assert "browsers=" not in layers.read_text()
     (tmp_path / "online").touch()
     install()
-    assert (home / STAMP).read_text().strip() == recipe_hash(groups)
+    assert stamp.read_text().strip() == recipe_hash(groups)
     assert f"browsers={bootstrap.layer_hashes(groups)['browsers']}" in layers.read_text()

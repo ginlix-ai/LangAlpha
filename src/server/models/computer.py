@@ -893,7 +893,8 @@ class ComputerFilesRemoval(BaseModel):
         False,
         description=(
             "Only with deleted: ~/.langalpha stays, since another computer on "
-            "the login uses it or an install holds it"
+            "the login uses it, in which case the runtimes none of them uses "
+            "went, or an install holds it"
         ),
     )
 

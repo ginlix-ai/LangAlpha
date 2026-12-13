@@ -286,13 +286,13 @@ class TestInstallGroups:
         assert not names & bootstrap._GROUP_DISTRIBUTIONS["documents"]
         assert {"pandas", "mcp", "openpyxl", "tzdata"} <= names
         script = bootstrap.bootstrap_script(
-            lock_wait_s=1, groups=bootstrap.selected_groups([])
+            lock_wait_s=1, computer="c1", groups=bootstrap.selected_groups([])
         )
         assert "phase browsers" not in script
 
     def test_chromium_brings_playwright_and_replaces_the_launcher(self):
         groups = bootstrap.selected_groups(["chromium"])
-        script = bootstrap.bootstrap_script(lock_wait_s=1, groups=groups)
+        script = bootstrap.bootstrap_script(lock_wait_s=1, computer="c1", groups=groups)
 
         assert "browsing" in groups
         assert "-m playwright install chromium" in script

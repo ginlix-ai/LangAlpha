@@ -443,7 +443,7 @@
     "removeBodyOwnMachine": "We stop using this machine and remove what we set up there for it. Your files in {{folder}} stay.",
     "removeBodyOwnMachineDelete": "We stop using this machine and delete what {{brand}} put there.",
     "alsoDeleteFiles": "Also delete {{brand}}'s files from this machine",
-    "alsoDeleteFilesHint": "Deletes {{folder}}, its workspaces' folders included, and {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. Files you put in {{folder}} yourself stay. The machine has to be connected.",
+    "alsoDeleteFilesHint": "Deletes {{folder}}, its workspaces' folders included, and {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. Files you put in {{folder}} yourself stay. The machine has to be connected. Unchecked, the runtime still goes the next time another computer on this login updates its runtime.",
     "filesDeleted": "Its files were deleted from the machine.",
     "filesRootKept": "{{folder}} stays, since it holds files of yours.",
     "filesRuntimeKept": "~/.langalpha stays, since another computer uses it.",

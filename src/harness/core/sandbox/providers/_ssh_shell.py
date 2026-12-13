@@ -122,7 +122,7 @@ def home_problem(home: str) -> str | None:
     )
 
 
-_COMPUTERS = f"{bootstrap.STATE_DIR}/computers"
+_COMPUTERS = bootstrap.COMPUTERS
 
 
 def computers_dir(home: str) -> str:
@@ -179,7 +179,8 @@ _ROOT_DATA = WorkspaceLayout.DATA_DIR
 def uninstall_script(root: str, sandbox_id: str) -> str:
     """Deletes what LangAlpha set up on the machine for a removed computer,
     its owner having asked: its folders in *root*, the root once nothing
-    else is in it, and the login's runtime once no computer is left on it.
+    else is in it, the runtime it used once no other computer names it, and
+    all of ``~/.langalpha`` once no computer is left on the login.
 
     Run after the computer's own folder under ``~/.langalpha`` is gone. Only a
     root marked as this computer's is touched, any other kept as it is, and in
@@ -191,11 +192,14 @@ def uninstall_script(root: str, sandbox_id: str) -> str:
     lets the next computer claim the folder as LangAlpha's rather than refuse
     it as the owner's. The root is read and emptied under the claims' hold,
     so a computer added there meanwhile is not emptied with it.
-    The runtime stays for any other computer whose folder is on the login, of
-    this deployment or another, for a root inside it, and while an install
-    holds its lock, which the uninstall takes too. Everything else in ``~/.langalpha`` goes,
-    including what the agent put there itself (a browser it downloaded), but a
-    tunnel's folder, which stays for its own uninstall. A ``python3.X`` link
+    ``~/.langalpha`` stays for any other computer whose folder is on the
+    login, of this deployment or another, for a root inside it, and while an
+    install holds its lock, which the uninstall takes too. With other
+    computers left, it drops only the runtimes none of them names
+    (``bootstrap.GC_SH``), never the top-level one older code uses. With none
+    left, everything in ``~/.langalpha`` goes, including what the
+    agent put there itself (a browser it downloaded), but a tunnel's folder,
+    which stays for its own uninstall. A ``python3.X`` link
     an older install left in ``~/.local/bin`` goes with the runtime it points
     into. Both are moved out of their names, then deleted detached, so a
     runtime of a few GB does not hold the removal up. Prints ``root kept`` and
@@ -212,20 +216,10 @@ def uninstall_script(root: str, sandbox_id: str) -> str:
         f'i="$r"/{q(SandboxLayout.INTERNAL_DIR)}; l="$r"/{q(SandboxLayout.LEFTOVERS_DIR)}\n'
         f'm="$r"/{q(ROOT_MARKER)}; f=0\n'
         # A trash beside the folder it empties, on its disk, so moving into
-        # it is a rename; deleted in place where none can be made.
-        "trash() {\n"
-        '  t=$(mktemp -d "$1/.langalpha-removing.XXXXXX" 2>/dev/null) || t=\n'
-        "}\n"
-        "drop() {\n"
-        '  [ -e "$1" ] || [ -L "$1" ] || return 0\n'
-        '  if [ -n "$t" ]; then mv -- "$1" "$t"/ 2>/dev/null && return 0; fi\n'
-        '  rm -rf -- "$1" && return 0\n'
-        "  f=1; return 1\n"
-        "}\n"
-        "gone() {\n"
-        '  [ -n "$t" ] && nohup rm -rf -- "$t" >/dev/null 2>&1 &\n'
-        "}\n"
+        # it is a rename.
+        f"{bootstrap.TRASH_SH}"
         f"{bootstrap.LOCK_SH}"
+        f"{bootstrap.GC_SH}"
         f"{CLAIM_HOLD}"
         'o=; { read -r o < "$m"; } 2>/dev/null\n'
         'if [ -d "$r" ] && [ ! -L "$r" ] && [ -n "$o" ] && [ "$o" = "$me" ]; then\n'
@@ -272,8 +266,13 @@ def uninstall_script(root: str, sandbox_id: str) -> str:
         f'  u=; {{ exec 9>>"$s"/{q(bootstrap.LOCK_FILE)}; }} 2>/dev/null && lock 5 || u=install\n'
         # A root in the runtime's folder is the owner's to keep.
         '  [ -n "$u" ] || case "$r/" in "$s"/*) u=root ;; esac\n'
-        '  [ -n "$u" ] || u=$(ls -A -- "$c" 2>/dev/null | grep -vxF -- "$me" | head -n 1)\n'
-        '  if [ -n "$u" ]; then echo runtime kept; else\n'
+        '  w=; [ -n "$u" ] || w=$(ls -A -- "$c" 2>/dev/null | grep -vxF -- "$me" | head -n 1)\n'
+        '  if [ -n "$u$w" ]; then\n'
+        "    echo runtime kept\n"
+        # What only this computer used goes; the top-level runtime stays
+        # for older code, until the last computer goes.
+        '    [ -z "$w" ] || la_gc "$s"\n'
+        "  else\n"
         '    trash "$HOME"\n'
         '    for x in "$HOME"/.local/bin/python3*; do\n'
         '      [ -L "$x" ] || continue\n'
@@ -390,27 +389,50 @@ _RUNTIME_OWNED_ENV = frozenset(
 )
 
 
-def env_file(env: Mapping[str, str], home: str, root: str) -> str:
+def env_file(env: Mapping[str, str], home: str, root: str, computer: str) -> str:
     """The computer's ``env.sh``: its own env, then what the runtime owns.
 
+    The runtime is the one the computer's record names, read each time the
+    file is sourced, so the install moves a computer to another with one
+    rename (``bootstrap``). Only a computer with no record runs on the one at
+    the top of ``~/.langalpha``; a record that cannot be read, or that names a
+    runtime that is gone, says so on stderr at each command rather than run
+    on another. An older server's ``env.sh`` names the top-level runtime
+    outright, so while one serves the computer (a blue/green cutover, a
+    rollback) it runs there, which stays for older code.
     The data token's path comes from the root, not from ``env.json``, so a
     start after that file was lost still points the data client at it.
     """
-    p = bootstrap.paths(home)
+    base = f"{home}/{bootstrap.STATE_DIR}"
+    p = bootstrap.RuntimePaths.of(base, "$__la_R")
     q = shlex.quote
     lines = ["# Written by langalpha; rewritten whenever this computer's env changes."]
     for key in sorted(env):
         if key not in _RUNTIME_OWNED_ENV:
             lines.append(f"export {key}={q(env[key])}")
     base_path = q(env["PATH"]) if env.get("PATH") else '"$PATH"'
+    record = f"{computer_dir(home, computer)}/{bootstrap.RUNTIME_RECORD}"
     lines += [
-        f"export VIRTUAL_ENV={q(p.venv)}",
-        f"export PATH={q(p.venv_bin)}:{q(p.bin)}:{base_path}",
-        f"export PLAYWRIGHT_BROWSERS_PATH={q(p.browsers)}",
+        # Builtins only: this runs before every command.
+        f"__la_R={q(record)}",
+        'if [ -e "$__la_R" ]; then',
+        '  __la_n=; { read -r __la_n < "$__la_R"; } 2>/dev/null || :',
+        f'  case "$__la_n" in {bootstrap.NO_RUNTIME}) '
+        'echo "langalpha: cannot read the runtime this computer uses from $__la_R;'
+        ' starting the computer again repairs it." >&2;'
+        f' __la_R={q(f"{home}/{bootstrap.RUNTIMES}")}/unreadable ;;',
+        f'  *) __la_R={q(f"{home}/{bootstrap.RUNTIMES}")}/$__la_n; [ -d "$__la_R" ] ||'
+        ' echo "langalpha: this computer\'s runtime $__la_R is gone;'
+        ' starting the computer again reinstalls it." >&2 ;; esac',
+        f"else __la_R={q(base)}; fi",
+        f'export VIRTUAL_ENV="{p.venv}"',
+        f'export PATH="{p.venv_bin}:{p.bin}":{base_path}',
+        f'export PLAYWRIGHT_BROWSERS_PATH="{p.browsers}"',
         f"export UV_PYTHON_INSTALL_DIR={q(p.python)}",
         f"export UV_CACHE_DIR={q(p.uv_cache)}",
         # Where the install leaves the font cache a Mac needs (see bootstrap).
-        f"export MPLCONFIGDIR={q(p.matplotlib)}",
+        f'export MPLCONFIGDIR="{p.matplotlib}"',
+        "unset __la_R __la_n",
         f"export LANGALPHA_DATA_TOKEN_FILE={q(SandboxLayout(root).mcp_tokens)}",
         # A client synced before the rename reads only the former name, and the
         # env is rewritten before the asset sync replaces it, which can fail.

@@ -39,7 +39,7 @@ def _token_file(script: str, name: str = "LANGALPHA_DATA_TOKEN_FILE") -> str:
     ids=["empty env", "stale value", "stale value under the former name"],
 )
 def test_the_token_file_follows_the_root(env):
-    script = env_file(env, "/home/u", ROOT)
+    script = env_file(env, "/home/u", ROOT, "c1")
 
     assert _token_file(script) == SandboxLayout(ROOT).mcp_tokens
     assert script.count("LANGALPHA_DATA_TOKEN_FILE=") == 1

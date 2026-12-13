@@ -440,7 +440,7 @@
     "removeBodyOwnMachine": "我们将停止使用这台机器，并移除在上面为它设置的内容。{{folder}} 中的文件会保留。",
     "removeBodyOwnMachineDelete": "我们将停止使用这台机器，并删除 {{brand}} 放在上面的内容。",
     "alsoDeleteFiles": "同时从这台机器上删除 {{brand}} 的文件",
-    "alsoDeleteFilesHint": "删除 {{folder}}（包括其中各工作区的文件夹），以及 ~/.langalpha 中约 3 GB 的运行环境（如果没有其他计算机在使用）。你自己放进 {{folder}} 的文件会保留。机器需要处于连接状态。",
+    "alsoDeleteFilesHint": "删除 {{folder}}（包括其中各工作区的文件夹），以及 ~/.langalpha 中约 3 GB 的运行环境（如果没有其他计算机在使用）。你自己放进 {{folder}} 的文件会保留。机器需要处于连接状态。不勾选时，这个运行环境也会在该登录用户的其他计算机下次更新运行环境时删除。",
     "filesDeleted": "已从这台机器上删除它的文件。",
     "filesRootKept": "{{folder}} 中有你自己的文件，因此保留。",
     "filesRuntimeKept": "~/.langalpha 仍被其他计算机使用，因此保留。",
