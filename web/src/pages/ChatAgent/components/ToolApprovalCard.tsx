@@ -72,6 +72,8 @@ function ToolApprovalCard({ data, onApprove, onReject, resultPending, resultLost
 
   const { status, server, tool, args } = data;
   const toolLabel = humanizeKey(tool);
+  // A call the server runs itself has no vendor to name.
+  const subject = vendorLabel ? `${vendorLabel} ${toolLabel}` : toolLabel;
   const isApproved = status === 'approved';
   const isRejected = status === 'rejected';
 
@@ -92,8 +94,8 @@ function ToolApprovalCard({ data, onApprove, onReject, resultPending, resultLost
           reason={isRejected ? data.reason : null}
           label={
             isApproved
-              ? t('toolArtifact:directTool.approvedAction', { vendor: vendorLabel, tool: toolLabel })
-              : t('toolArtifact:directTool.rejectedAction', { vendor: vendorLabel, tool: toolLabel })
+              ? t('toolArtifact:directTool.approvedAction', { subject })
+              : t('toolArtifact:directTool.rejectedAction', { subject })
           }
         >
           {detailBlock}
@@ -110,7 +112,7 @@ function ToolApprovalCard({ data, onApprove, onReject, resultPending, resultLost
                 : t('toolArtifact:directTool.unansweredTitle')}
             </div>
             <div className="text-xs truncate" style={{ color: 'var(--color-text-tertiary)' }}>
-              {vendorLabel} · {toolLabel}
+              {vendorLabel ? `${vendorLabel} · ${toolLabel}` : toolLabel}
             </div>
           </div>
           {canAct && (

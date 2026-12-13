@@ -6,7 +6,7 @@ the harness builds it."""
 import asyncio
 import logging
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from harness.agent import parts
 from harness.agent.agent import AgentBuilder, AgentRole
@@ -22,6 +22,9 @@ from harness.core.project_context import ProjectContext
 from harness.core.session import Session
 
 from src.server.agent_runtime.part import RUNTIME, RuntimeInputs
+
+if TYPE_CHECKING:
+    from src.server.services.org_catalog.agent import CatalogReach
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +184,7 @@ async def build_agent_graph_with_session(
     transcript_borrowed: tuple[Any, ...] = (),
     member_context: Any | None = None,
     speaks_in_messages: bool = False,
+    catalog: "CatalogReach | None" = None,
 ) -> Any:
     """Build a BackgroundSubagentOrchestrator from a pre-acquired session (WorkspaceManager path).
 
@@ -211,8 +215,9 @@ async def build_agent_graph_with_session(
     ``thread_history`` serves the thread's own transcript to the file tools,
     ``transcript_borrowed`` names a snapshot fork's borrowed transcript files,
     ``member_context`` names the member whose own context a shared
-    workspace's turn carries, and ``speaks_in_messages`` says the agent talks
-    in its thread by the messages it posts (``RuntimeInputs``).
+    workspace's turn carries, ``speaks_in_messages`` says the agent talks
+    in its thread by the messages it posts, and ``catalog`` which catalog
+    tool groups the sender's rights reach (both ``RuntimeInputs``).
     """
     if not any(part is RUNTIME for part in parts.installed()):
         # Without it the build still succeeds, as the agent alone, so a
@@ -304,7 +309,7 @@ async def build_agent_graph_with_session(
         # The server's own part reads its input where a pack's part reads one.
         part_inputs={
             **(part_inputs or {}),
-            RUNTIME.name: RuntimeInputs(speaks_in_messages=speaks_in_messages),
+            RUNTIME.name: RuntimeInputs(speaks_in_messages=speaks_in_messages, catalog=catalog),
         },
         turn_context=turn_context,
         project=project,

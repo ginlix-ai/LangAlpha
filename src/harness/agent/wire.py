@@ -4,8 +4,9 @@ Each is stored in rows, sent on the stream or matched outside Python, so it is
 declared once, as a value, and never derived from a name in code.
 """
 
-from dataclasses import dataclass
-from typing import Literal, Optional, get_args
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any, Literal, Optional, get_args
 
 #: The layout the web app was in when the user sent a turn: ``phone`` below a
 #: 768 px viewport width, ``desktop`` at or above.
@@ -81,6 +82,30 @@ def rejection_feedback(message: Optional[str]) -> str:
     if message == REJECTED_WITHOUT_FEEDBACK:
         return ""
     return message.removeprefix(REJECTED_WITH_FEEDBACK).strip()
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """The person's answer on an approval card: the first decision of the
+    resume value ``{"decisions": [{"type": "approve" | "reject", "message":
+    ...}]}``. ``feedback`` is what they wrote with a rejection, ``raw`` the
+    decision as sent, for a card with fields of its own."""
+
+    approved: bool
+    feedback: str = ""
+    raw: Mapping[str, Any] = field(default_factory=dict)
+
+
+def read_decision(response: Any) -> Decision:
+    """The answer a resumed ``interrupt()`` returned. Anything but an approval
+    is a rejection, a malformed resume included."""
+    decisions = response.get("decisions") if isinstance(response, dict) else None
+    first = decisions[0] if isinstance(decisions, list) and decisions else None
+    if not isinstance(first, dict):
+        return Decision(approved=False)
+    if first.get("type") == "approve":
+        return Decision(approved=True, raw=first)
+    return Decision(approved=False, feedback=rejection_feedback(first.get("message")), raw=first)
 
 
 # Task-run outcomes that owe the user a report-back. One notification policy,

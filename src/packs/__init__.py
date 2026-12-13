@@ -161,7 +161,8 @@ class ServerPart:
     agent part of the same name as it is, which alone knows what it is; None
     means there is nothing to hand over for that turn. A pack's agent part
     carries the pack's name, so the value reaches it. Only a pack's is asked:
-    the server's own parts have no agent part to hand one to.
+    the server reads its own agent part's with the build's other inputs
+    (``AgentInputs.read``), for a call between turns as for a turn.
 
     ``wakeup_kinds`` and ``automation_triggers`` name the kinds of wakeup and
     the automation trigger types the pack's services fire, so a kind is
