@@ -933,3 +933,108 @@ class TestScriptTransport:
         monkeypatch.setattr(sandbox, "_runtime_call", call)
         staged = asyncio.run(skill_sync.stage_skill_files(sandbox, [("SKILL.md", b"new")]))
         assert (Path(staged) / "SKILL.md").read_bytes() == b"new"
+
+
+class TestDownloadAndDelete:
+    """The download and delete ops leave nothing behind and hide nothing."""
+
+    def _download(self, tiers, folder: Path, *, upload: bool, max_file_bytes: int = 1 << 20):
+        out = f"{tiers.user_base}/.staging/download-test.zip"
+        payload = asyncio.run(
+            skill_sync._run(
+                tiers.sandbox,
+                {
+                    "mode": "download",
+                    "base": str(folder.parent),
+                    "name": folder.name,
+                    "out": out,
+                    "maxFiles": 100,
+                    "maxFileBytes": max_file_bytes,
+                    "maxTotalBytes": 1 << 22,
+                    "upload": upload,
+                },
+                retry_policy=skill_sync.RetryPolicy.SAFE,
+            )
+        )
+        return Path(payload["path"])
+
+    def test_an_upload_of_a_hidden_folder_is_zipped_under_a_root_the_upload_keeps(self, tiers, tmp_path):
+        import zipfile
+
+        from src.server.services.user_skills.validate import validate_skill_archive
+
+        folder = tmp_path / "drafts" / ".draft-skill"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(
+            "---\nname: draft-skill\ndescription: a draft\n---\nbody\n"
+        )
+
+        archive = self._download(tiers, folder, upload=True)
+
+        with zipfile.ZipFile(archive) as zf:
+            assert zf.namelist() == ["skill/SKILL.md"]
+        assert validate_skill_archive(archive.read_bytes(), upload=True).name == "draft-skill"
+
+    def test_a_pull_up_keeps_the_skills_name_as_its_root(self, tiers):
+        _skill(tiers.ws, "demo")
+
+        archive = self._download(tiers, tiers.ws / "demo", upload=False)
+
+        import zipfile
+
+        with zipfile.ZipFile(archive) as zf:
+            assert zf.namelist() == ["demo/SKILL.md"]
+
+    def test_an_archive_refused_half_made_is_removed(self, tiers):
+        folder = _skill(tiers.ws, "demo")
+        (folder / "zz-big.bin").write_bytes(b"x" * 4096)
+
+        with pytest.raises(skill_sync.SkillSyncError) as refused:
+            self._download(tiers, folder, upload=False, max_file_bytes=1024)
+
+        assert refused.value.code == "file_too_large"
+        assert not list((tiers.user / ".staging").glob("download-*"))
+
+    def test_the_staging_gc_removes_an_expired_archive(self, tiers):
+        staging = tiers.user / ".staging"
+        staging.mkdir()
+        leftover = staging / "download-old.zip"
+        leftover.write_bytes(b"zip")
+        old = leftover.stat().st_mtime - 2 * skill_sync.ORPHAN_TTL_SECONDS
+        os.utime(leftover, (old, old))
+
+        asyncio.run(skill_sync.report(tiers.sandbox))
+
+        assert not leftover.exists()
+
+    def test_a_delete_reaches_into_a_folder_the_agent_made_read_only(self, tiers):
+        folder = _skill(tiers.ws, "demo")
+        locked = folder / "ref"
+        locked.mkdir()
+        (locked / "notes.md").write_text("x")
+        locked.chmod(0o500)
+        state = asyncio.run(skill_sync.report(tiers.sandbox, base=tiers.ws_base))["demo"]
+        asyncio.run(
+            skill_sync.apply_actions(
+                tiers.sandbox,
+                [{"op": "set_entry", "name": "demo", "entry": {"owner": "user", "sourceType": "x"}}],
+                base=tiers.ws_base,
+            )
+        )
+
+        try:
+            results = asyncio.run(
+                skill_sync.apply_actions(
+                    tiers.sandbox,
+                    [{"op": "delete_dir", "name": "demo", "expectTreeHash": state["treeHash"]}],
+                    base=tiers.ws_base,
+                )
+            )
+        finally:
+            if locked.exists():
+                locked.chmod(0o700)
+
+        assert results == [{"op": "delete_dir", "name": "demo", "ok": True}]
+        assert not folder.exists()
+        lock = json.loads((tiers.ws / "skills-lock.json").read_text())
+        assert "demo" not in lock["skills"]

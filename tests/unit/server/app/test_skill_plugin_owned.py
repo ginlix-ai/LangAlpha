@@ -25,8 +25,8 @@ def _row(**over) -> dict:
 
 
 def test_a_plugin_skill_is_listed_as_not_deletable():
-    assert skills_app._user_row_to_info(_row()).deletable is False
-    assert skills_app._user_row_to_info(_row(plugin_id=None)).deletable is True
+    assert skills_app.user_row_info(_row()).deletable is False
+    assert skills_app.user_row_info(_row(plugin_id=None)).deletable is True
 
 
 @pytest.mark.asyncio

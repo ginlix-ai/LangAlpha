@@ -272,32 +272,42 @@ def _skills():
 @pytest.mark.asyncio
 async def test_the_skills_listing_leaves_its_skills_out(management_worker):
     from src.server.app import skills as skills_api
+    from src.server.services.user_skills import listing
 
     with (
-        patch("src.server.app.skills.list_skills", side_effect=_skills),
+        patch("src.server.services.user_skills.listing.list_skills", side_effect=_skills),
         patch(
-            "src.server.app.skills.get_disabled_builtin_skills",
+            "src.server.services.user_skills.listing.get_disabled_builtin_skills",
             new=AsyncMock(return_value=frozenset()),
         ),
-        patch("src.server.app.skills.get_skill_command_overrides", new=AsyncMock(return_value={})),
         patch(
-            "src.server.app.skills._bundle_state",
-            new=AsyncMock(return_value=skills_api._BundleState(
+            "src.server.services.user_skills.listing.get_skill_command_overrides",
+            new=AsyncMock(return_value={}),
+        ),
+        patch(
+            "src.server.services.user_skills.listing.bundle_state",
+            new=AsyncMock(return_value=listing.BundleState(
                 owners={}, disables=AccountDisables(frozenset(), frozenset())
             )),
         ),
-        patch("src.server.app.skills.list_enabled_user_skills", new=AsyncMock(return_value=[])),
-        patch("src.server.app.skills.list_user_skills", new=AsyncMock(return_value=[])),
+        patch(
+            "src.server.services.user_skills.listing.list_enabled_user_skills",
+            new=AsyncMock(return_value=[]),
+        ),
+        patch(
+            "src.server.services.user_skills.listing.list_user_skills",
+            new=AsyncMock(return_value=[]),
+        ),
         patch(
             "src.server.database.user_skills.workspace_skill_switches",
             new=AsyncMock(return_value=(set(), {"pictures"})),
         ),
     ):
         async def names(user_id):
-            listing = await skills_api.get_skills(
+            listed = await skills_api.get_skills(
                 user_id, include_disabled=False, workspace_id=None, all_scopes=False
             )
-            return [s.name for s in listing["skills"]]
+            return [s.name for s in listed["skills"]]
 
         with patch(
             "src.server.services.plugins.bundled.enforcement_owners",
@@ -307,10 +317,10 @@ async def test_the_skills_listing_leaves_its_skills_out(management_worker):
             ),
         ):
             off = AccountDisables(frozenset(), frozenset({"imagery"}))
-            degraded = await skills_api._offered_platform_skills(USER, off)
+            degraded = await listing.offered_platform_skills(USER, off)
             assert [entry["name"] for entry in degraded] == ["notes"]
 
-        workspace = await skills_api._assemble_skills(USER, True, "ws-1")
+        workspace = await listing.assemble_skills(USER, True, "ws-1")
         assert [s.name for s in workspace["skills"]] == ["notes"]
         admitted = await names(USER)
         anonymous = await names(None)

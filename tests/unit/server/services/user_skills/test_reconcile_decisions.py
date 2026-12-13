@@ -159,6 +159,28 @@ async def test_disabled_row_with_unsyncable_tree_touches_nothing(ctx):
 
 
 @pytest.mark.asyncio
+async def test_a_catalog_named_folder_that_cannot_be_withdrawn_is_reported_blocking(ctx):
+    ctx.withdrawn = frozenset({"demo"})
+    ctx.report["demo"] = _rep(entry=_linked_entry(), syncable=False)
+    ctx.ws_rows["demo"] = _row()
+
+    await reconcile._decide(ctx, "demo")
+
+    assert ctx.actions == [] and ctx.calls == {}
+    assert ctx.stats.blocked == ["demo"]
+
+
+@pytest.mark.asyncio
+async def test_a_disabled_folder_left_in_place_blocks_nothing(ctx):
+    ctx.report["demo"] = _rep(entry=_linked_entry(), syncable=False)
+    ctx.ws_rows["demo"] = _row(enabled=False)
+
+    await reconcile._decide(ctx, "demo")
+
+    assert ctx.stats.blocked == []
+
+
+@pytest.mark.asyncio
 async def test_disabled_row_with_no_dir_drops_only_the_ledger_entry(ctx):
     ctx.report["demo"] = _rep(present=False, tree_hash=None, entry=_linked_entry())
     ctx.ws_rows["demo"] = _row(enabled=False)
@@ -595,3 +617,157 @@ async def test_a_skill_renamed_in_its_folder_is_not_pulled_up(monkeypatch):
         )
     assert exc.value.suppress is True
     assert writes == []
+
+
+# ---------------------------------------------------------------------------
+# Withdrawing a legacy managed delivery: the DB wins, nothing is pulled up
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["catalog", "disabled"])
+async def test_a_legacy_managed_delivery_is_withdrawn_without_being_pulled_up(ctx, why):
+    """Its bytes are the server's (``_decide_managed``): stale ones must not
+    land over newer row content just because the row is withdrawn."""
+    if why == "catalog":
+        ctx.withdrawn = frozenset({"demo"})
+    ctx.report["demo"] = _rep(tree_hash="tree-stale", entry=_entry())
+    ctx.ws_rows["demo"] = _row(content_hash="db-newer", enabled=why != "disabled")
+
+    await reconcile._decide(ctx, "demo")
+
+    assert ctx.calls == {}
+    assert _action(ctx, "delete_dir")["expectTreeHash"] == "tree-stale"
+    assert ctx.stats.dir_deletes == 1
+
+
+@pytest.mark.asyncio
+async def test_a_catalog_withdrawn_linked_copy_with_edits_is_still_pulled_up(ctx):
+    ctx.withdrawn = frozenset({"demo"})
+    ctx.report["demo"] = _rep(tree_hash="tree-2", entry=_linked_entry(tree="tree-1"))
+    ctx.ws_rows["demo"] = _row()
+
+    await reconcile._decide(ctx, "demo")
+
+    assert ctx.calls["_pull_up"] == [{"conflict": False}]
+    assert "delete_dir" not in _ops(ctx)
+
+
+@pytest.mark.asyncio
+async def test_a_catalog_withdrawn_folder_the_agent_made_is_pulled_up_as_a_conflict(ctx):
+    ctx.withdrawn = frozenset({"demo"})
+    ctx.report["demo"] = _rep(entry=None)
+    ctx.ws_rows["demo"] = _row()
+
+    await reconcile._decide(ctx, "demo")
+
+    assert ctx.calls["_pull_up"] == [{"conflict": True}]
+
+
+# ---------------------------------------------------------------------------
+# A catalog-taken folder left in place stays out of the link step's removals
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def catalog_pass(monkeypatch):
+    """One pass over a workspace whose row ``demo`` a catalog skill takes,
+    with the link call captured. Set ``state["report"]`` and, to stand in for
+    the apply, ``state["results"]``."""
+    from unittest.mock import AsyncMock
+
+    from src.server.services.org_catalog.delivery import CatalogDelivery
+
+    state: dict = {"report": {}, "results": [], "links": []}
+
+    async def _report(sandbox, *, base):
+        return state["report"]
+
+    async def _apply(sandbox, actions, *, base):
+        state["actions"] = actions
+        return state["results"]
+
+    async def _rows(user_id, *, workspace_id=None):
+        return [_row()] if workspace_id else []
+
+    async def _link(sandbox, *, base, user_base, disabled=(), withheld=(), own=()):
+        state["links"].append(sorted(own))
+        return {"linked": [], "relinked": [], "pruned": [], "blocked": [], "unpinned": []}
+
+    monkeypatch.setattr(reconcile.skill_sync, "report", _report)
+    monkeypatch.setattr(reconcile.skill_sync, "apply_actions", _apply)
+    monkeypatch.setattr(reconcile.skill_sync, "link_shared_skills", _link)
+    monkeypatch.setattr(reconcile.skill_sync, "skills_base", lambda sandbox: "/home/workspace/.agents/skills")
+    monkeypatch.setattr(reconcile, "files_restore_incomplete", AsyncMock(return_value=False))
+    monkeypatch.setattr(reconcile, "list_user_skills", _rows)
+    monkeypatch.setattr(
+        reconcile, "catalog_delivery", AsyncMock(return_value=CatalogDelivery(({"name": "demo"},)))
+    )
+    monkeypatch.setattr(
+        reconcile, "workspace_skill_exclusions", AsyncMock(return_value=(set(), frozenset()))
+    )
+
+    async def run():
+        return await reconcile._run_pass(
+            object(),
+            "u-1",
+            "ws-1",
+            "test",
+            SimpleNamespace(skills="/home/workspace/acme-ab12/.agents/skills"),
+        )
+
+    state["run"] = run
+    return state
+
+
+@pytest.mark.asyncio
+async def test_a_legacy_managed_folder_left_in_place_is_kept_from_the_link_step(catalog_pass):
+    """Its entry reads as the shared tier's, so the link step would hand the
+    folder ``_withdraw`` kept back to the catalog skill, deleting it."""
+    catalog_pass["report"] = {"demo": _rep(entry=_entry(), syncable=False)}
+
+    stats = await catalog_pass["run"]()
+
+    assert stats.blocked == ["demo"]
+    assert catalog_pass["links"] == [["demo"]]
+
+
+@pytest.mark.asyncio
+async def test_a_legacy_managed_folder_whose_delete_drifts_is_kept_from_the_link_step(
+    catalog_pass,
+):
+    catalog_pass["report"] = {"demo": _rep(entry=_entry())}
+    catalog_pass["results"] = [{"op": "delete_dir", "name": "demo", "ok": False, "drift": True}]
+
+    stats = await catalog_pass["run"]()
+
+    assert [a["op"] for a in catalog_pass["actions"]] == ["delete_dir"]
+    assert stats.blocked == ["demo"]
+    assert catalog_pass["links"] == [["demo"]]
+
+
+@pytest.mark.asyncio
+async def test_a_withdrawal_whose_pull_up_fails_counts_the_folder_as_blocked(
+    catalog_pass, monkeypatch
+):
+    async def _download(ctx, name):
+        raise reconcile._SyncFailure("download", "exec died", suppress=False)
+
+    monkeypatch.setattr(reconcile, "_download_validated", _download)
+    catalog_pass["report"] = {"demo": _rep(entry=None)}
+
+    stats = await catalog_pass["run"]()
+
+    assert (stats.failures, stats.blocked) == (1, ["demo"])
+    assert catalog_pass["links"] == [["demo"]]
+
+
+@pytest.mark.asyncio
+async def test_a_withdrawn_folder_that_goes_is_left_to_the_link_step(catalog_pass):
+    catalog_pass["report"] = {"demo": _rep(entry=_linked_entry())}
+    catalog_pass["results"] = [{"op": "delete_dir", "name": "demo", "ok": True}]
+
+    stats = await catalog_pass["run"]()
+
+    assert stats.blocked == []
+    assert catalog_pass["links"] == [[]]

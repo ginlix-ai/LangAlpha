@@ -45,6 +45,9 @@ OWNER_ONLY_SITES: dict[tuple[str, str, str], str] = {
     ("src/server/app/mcp_servers.py", "_require_owned_workspace", "require_workspace_owner"): _CONNECTORS,
     ("src/server/services/mcp_saves.py", "_owned_workspace", "require_workspace_owner"): _CONNECTORS,
     ("src/server/app/skills.py", "_require_owned_workspace", "require_workspace_owner"): _CONNECTORS,
+    # Publishing a workspace's skill to the organization reads the holder's
+    # skill rows, the same tier only the holder writes.
+    ("src/server/services/org_catalog/publish.py", "from_skill", "require_workspace_owner"): _CONNECTORS,
     # The Chief of Staff runs in the caller's Home, never in a shared workspace.
     ("src/server/app/claude_code.py", "get_chief_of_staff", "require_thread_owner"): _PERSONAL,
     # A chat app's conversation is the person's; it never becomes a shared thread.
