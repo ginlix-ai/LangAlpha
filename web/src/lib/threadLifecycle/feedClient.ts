@@ -527,8 +527,8 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       if (qc) applyComputerStatusEvent(qc, raw);
       return;
     }
-    // A machine's helper reported why it cannot connect, which leaves its
-    // status as it was: its reason and checks are read again.
+    // A machine's helper reported why it cannot connect, or its crash count
+    // grew, which leaves its status as it was: the lists are read again.
     case 'computer_health': {
       const qc = getLifecycleQueryClient();
       if (qc) applyComputerHealthEvent(qc);

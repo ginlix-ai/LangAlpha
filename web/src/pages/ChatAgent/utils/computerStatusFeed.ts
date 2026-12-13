@@ -28,9 +28,10 @@ export function applyComputerStatusEvent(queryClient: QueryClient, raw: Record<s
 }
 
 /**
- * A machine's helper reported why it cannot connect. A machine already
- * stopped makes no status event for it, so the lists are read again for
- * the reason and the checks the report brought.
+ * A machine's helper reported why it cannot connect, or its crash count grew.
+ * Neither moves the status (a machine already stopped stays so; a crashed
+ * helper is back within the status's grace), so the lists are read again for
+ * the reason and checks the report brought, or the new count.
  */
 export function applyComputerHealthEvent(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.computers.lists() });

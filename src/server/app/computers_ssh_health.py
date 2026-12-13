@@ -43,6 +43,7 @@ from src.server.models.computer_ssh import (
     HelperReport,
 )
 from src.server.ports.thread_lifecycle_feed import publish_user_event
+from src.server.services.ssh_tunnel_status import HEALTH_EVENT
 from src.server.services.ssh_tunnel_report import signed_text, verifies
 from src.server.services.ssh_tunnel_reach import not_connected_for, tunnel_of
 from src.server.utils.api import CurrentUserId
@@ -64,9 +65,6 @@ _TIMESTAMP = re.compile(r"[0-9]{1,12}")
 # A helper reports every ten minutes while its tunnel keeps failing, so more
 # than one a minute is a flood, refused before the database is asked.
 _REPORT_WINDOW_S = 60
-# What a machine's owner is told when its helper reported why it cannot
-# connect: the app reads its computers again.
-HEALTH_EVENT = "computer_health"
 # Each ask has the machine run its network checks and write the answer, so
 # one per tunnel this often, the client polling for its answer in between.
 _ASK_WINDOW_S = 10
