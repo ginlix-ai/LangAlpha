@@ -789,6 +789,37 @@ async def test_dials_back_on_an_older_login_send_its_channel_what_it_missed(
         conn.close()
 
 
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_what_an_older_login_said_meanwhile_is_written_once_dials_return(
+    tunnels, health, machine
+):
+    """A hello and state said on a login dials had left are written, as they
+    were heard, once the newer login drops and dials come back to it."""
+    hello, state = FROM_HELPER[0], FROM_HELPER[2]
+    async with _gateway() as (gateway, port):
+        conn = await _forwarding(gateway, port, machine)
+        writer, reader, _ = await conn.open_session(subsystem=control.SUBSYSTEM, encoding=None)
+        await asyncio.wait_for(_until(lambda: _channel(gateway) is not None), 2)
+        older = _Machine(conn, writer, reader)
+        newer = await _login(port, machine)
+        await newer.create_server(lambda *_: _Session(), "langalpha", 22)
+        await asyncio.wait_for(
+            _until(lambda: sum(f.ready for f in gateway._forwards.get(TUNNEL, ())) == 2), 2
+        )
+        older.say(hello, state)
+        await asyncio.sleep(0.05)
+        assert health.said == []
+
+        newer.close()
+        await asyncio.wait_for(_until(lambda: health.said), 2)
+        await asyncio.sleep(0.05)
+        conn.close()
+
+    assert health.said == [[hello, state]]
+
+
 def test_a_tunnel_with_no_channel_open_has_none_to_tell():
     assert Gateway(object()).controls.session_of(TUNNEL) is None  # type: ignore[arg-type]
 

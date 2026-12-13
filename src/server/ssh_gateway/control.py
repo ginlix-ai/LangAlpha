@@ -41,6 +41,9 @@ HEALTH_MESSAGES = frozenset({"hello", "state", "sleeping", "stopping"})
 # What a helper says just before it closes the tunnel on purpose, which the
 # gateway acknowledges so the helper closes knowing it was heard.
 FAREWELLS = frozenset({"sleeping", "stopping"})
+# What a login dials do not go to keeps of its helper's word, in the order it
+# is written once they do; its farewell only ends that login.
+_WITHHELD = ("hello", "state")
 # Of diagnostics, what is kept: the helper's checks and its log lines.
 _CHECKS_MAX = 32
 _LOG_LINES_MAX = 200
@@ -146,15 +149,18 @@ class Controls:
 
     # -- What a helper says ------------------------------------------------------
 
-    def said(self, tunnel_id: str, message: dict) -> None:
+    def said(self, tunnel_id: str, message: dict, heard_at: Optional[float] = None) -> None:
         """Keep what a tunnel's helper said of itself as its stored health.
 
         Written under the tunnel's lock, after its connect, and what arrives
         while a write is under way goes in the next one together: a hello and
         its state come in the same breath, and two writes on two pooled
-        connections may land in either order.
+        connections may land in either order. ``heard_at`` is when it was
+        heard, on the loop's clock, for what was held back until now.
         """
-        heard = (asyncio.get_running_loop().time(), message)
+        if heard_at is None:
+            heard_at = asyncio.get_running_loop().time()
+        heard = (heard_at, message)
         said = self._said.get(tunnel_id)
         if said is not None:
             said.append(heard)
@@ -336,6 +342,7 @@ class Controls:
         kick sent to the login they left is lost with it."""
         session = self.session_of(tunnel_id)
         if session is not None:
+            session.speak_withheld()
             self._spawn(self._send_settings(session))
             self._spawn(self._send_collect(session))
 
@@ -374,6 +381,10 @@ class ControlSession(asyncssh.SSHServerSession):
         # Set once the channel is gone, which a removed machine's close waits on.
         self.closed = asyncio.Event()
         self._greeted = False
+        # The latest hello and state said while dials went to another login,
+        # with when each was heard: written once dials come back to this one,
+        # since a helper says its state again only when it changes.
+        self._withheld: dict[str, tuple[float, dict]] = {}
         # A token bucket of lines: full at the start, refilled with time.
         self._tokens = float(_LINES_BURST)
         self._counted_at = asyncio.get_running_loop().time()
@@ -422,6 +433,13 @@ class ControlSession(asyncssh.SSHServerSession):
         self._buffer = b""
         self._chan.close()
 
+    def speak_withheld(self) -> None:
+        """Write what this login's helper said while dials went to another,
+        now that they come to this one, as heard: the hello before its state."""
+        for kind in _WITHHELD:
+            if (held := self._withheld.pop(kind, None)) is not None:
+                self._controls.said(self.tunnel_id, held[1], heard_at=held[0])
+
     def _within_rate(self, count: int) -> bool:
         now = asyncio.get_running_loop().time()
         elapsed, self._counted_at = now - self._counted_at, now
@@ -444,8 +462,11 @@ class ControlSession(asyncssh.SSHServerSession):
             # to speaks for the machine: an older login's farewell would
             # otherwise overwrite the newer one's connected health.
             if self._controls.session_of(self.tunnel_id) is self:
+                self.speak_withheld()
                 self._controls.said(self.tunnel_id, message)
             else:
+                if kind in _WITHHELD:
+                    self._withheld[kind] = (asyncio.get_running_loop().time(), message)
                 logger.info(
                     "Tunnel %s said %s on a login dials no longer go to",
                     self.tunnel_id,
