@@ -857,14 +857,15 @@
         "asleep": "唤醒后会自动重新连接。",
         "shut_down": "开机后会自动重新连接。",
         "stopped": "它的辅助程序停止了，辅助程序重新运行后会自动连接。",
-        "silent": "它可能已关机或离线。如果它开着，请在那台机器上运行 {{command}} status 查看。",
+        "silent": "它可能已关机或离线。如果它开着，请在那台机器上运行 {{command}} 查看。",
         "updating": "更新完成后会自动重新连接。",
         "removed": "它的辅助程序已被移除，所以无法连接。",
-        "blocked": "它连不上连接服务器，可能被网络拦截了。请在那台机器上运行 {{command}} doctor。",
-        "failing": "辅助程序报告：{{why}}。请在那台机器上运行 {{command}} doctor。",
-        "failingError": "上次尝试失败（{{error}}）。请在那台机器上运行 {{command}} doctor。",
-        "failingNoWhy": "请在那台机器上运行 {{command}} doctor 查看原因。"
+        "blocked": "它连不上连接服务器，可能被网络拦截了。请在那台机器上运行 {{command}}。",
+        "failing": "辅助程序报告：{{why}}。请在那台机器上运行 {{command}}。",
+        "failingError": "上次尝试失败（{{error}}）。请在那台机器上运行 {{command}}。",
+        "failingNoWhy": "请在那台机器上运行 {{command}} 查看原因。"
       },
+      "folderPlaceholder": "目录",
       "detailRemoteControl": {
         "stopped": "它的辅助程序停止了：这台 Mac 重启或关机了，或者远程控制被关闭了。有人在这台 Mac 上登录且远程控制开启后，它会自动连接。",
         "silent": "它可能已关机或离线。请确认它已开机联网，并且 {{brand}} 仍装在上面、远程控制已开启。",
@@ -872,6 +873,9 @@
         "failing": "辅助程序报告：{{why}}。可在这台计算机的详情中查看检查结果。",
         "failingError": "上次尝试失败（{{error}}）。可在这台计算机的详情中查看检查结果。",
         "failingNoWhy": "可在这台计算机的详情中查看检查结果，找出原因。"
+      },
+      "detailScript": {
+        "silent": "它可能已关机或离线。如果它开着，请确认隧道服务正在运行，并在那台机器上查看 {{log}}，了解它连不上的原因。"
       },
       "outdatedMac": "这台 Mac 上的 {{brand}} 版本过旧，无法说明断开原因、保持唤醒或运行诊断。请在这台 Mac 上更新 {{brand}}。",
       "outdated": "它的辅助程序版本过旧，无法说明断开原因或运行诊断。请在那台机器上更新辅助程序。",

@@ -109,9 +109,16 @@ describe('how it is reached', () => {
   // As the server reads it: only a Mac's helper runs inside the app.
   it('is remote control only for a Mac the helper answers for', () => {
     expect(ownConnection(mac({}))?.way).toBe('remoteControl');
-    expect(ownConnection(mac({ os: 'Linux' }))?.way).toBe('tunnel');
-    expect(ownConnection(mac({ helper: false }))?.way).toBe('tunnel');
+    expect(ownConnection(mac({ os: 'Linux' }))?.way).toBe('helper');
     expect(ownConnection(mac({ helper: false, tunnel: false }))?.way).toBe('direct');
+  });
+
+  // As the server tells them apart: a helper's tunnel is one whose helper
+  // named its version, whatever its pairing recorded.
+  it("tells a helper's tunnel from the pairing script's", () => {
+    expect(ownConnection(mac({ helper: false }))?.way).toBe('script');
+    expect(ownConnection(mac({ helper: false, os: 'Linux', health: health('silent', { helper_version: '0.1.0' }) }))?.way)
+      .toBe('helper');
   });
 });
 

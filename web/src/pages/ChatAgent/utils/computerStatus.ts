@@ -227,8 +227,26 @@ const PHASE_OF: Record<'running' | 'stopped' | 'starting' | 'stopping', Connecti
   stopping: 'disconnecting',
 };
 
-/** How a machine the user brings is reached, which decides what brings it back. */
-export type OwnMachineWay = 'remoteControl' | 'tunnel' | 'direct';
+/**
+ * How a machine the user brings is reached, which decides what brings it back
+ * and what its owner is told to run: a Mac's helper under Remote control, a
+ * helper paired by hand, the pairing script's tunnel, or a dial straight to
+ * its SSH server.
+ */
+export type OwnMachineWay = 'remoteControl' | 'helper' | 'script' | 'direct';
+
+/**
+ * As the server tells a helper's tunnel from a script's (`tunnel_health.away`):
+ * its helper named its version, or its pairing recorded a helper. Only a
+ * Mac's helper runs inside the app, under Remote control; the server reads it
+ * the same way (`is_mac_under_remote_control`), and every pairing that
+ * records `helper` records the system too.
+ */
+function wayOf(ssh: Computer['ssh']): OwnMachineWay {
+  if (underRemoteControl(ssh)) return 'remoteControl';
+  if (!ssh?.tunnel) return 'direct';
+  return ssh.helper || ssh.health?.helper_version ? 'helper' : 'script';
+}
 
 /**
  * What the helper said of being away. A failing report says why where it
@@ -374,11 +392,7 @@ export function ownConnection(computer: ConnectionSubject): OwnConnection | null
   const hello = ssh?.health?.reason === 'connected';
   return {
     phase,
-    // The helper also answers for Linux, where it was paired by hand: only a
-    // Mac's runs inside the app, under Remote control. The server reads it
-    // the same way (`is_mac_under_remote_control`), and every pairing that
-    // records `helper` records the system too.
-    way: underRemoteControl(ssh) ? 'remoteControl' : ssh?.tunnel ? 'tunnel' : 'direct',
+    way: wayOf(ssh),
     elsewhere: !!ssh?.paired_elsewhere,
     away,
     since: phase === 'down' ? away?.since || computer.stopped_at || null : null,

@@ -28,6 +28,14 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 export const HELPER_COMMAND = 'langalpha-helper';
 
 /**
+ * A helper subcommand as the person types it. Each needs the folder the
+ * helper runs with, which only the person knows, so it is a placeholder.
+ */
+function helperCommand(t: Translate, sub: 'doctor' | 'status'): string {
+  return `${HELPER_COMMAND} ${sub} --dir <${t('computer.health.folderPlaceholder', 'folder')}>`;
+}
+
+/**
  * What a reason's words need beyond its keys, which are all
  * `computer.health.<part>.<reason>`.
  */
@@ -49,14 +57,25 @@ const AWAY: Record<AwayReason, AwayRow> = {
   failing: {},
 };
 
+/** Where the pairing script's tunnel logs every try, `<id>` being its folder's (`ls ~/.langalpha`). */
+const TUNNEL_LOG = '~/.langalpha/tunnel-<id>/tunnel.log';
+
 /**
- * A remote-control Mac's helper runs inside the desktop app, whose command is
- * not on the person's PATH, so where every other machine is told to run it
- * these say what to check, or point at the checks its details already show.
- * A stopped one is a login item, which after a restart runs only once someone
- * logs in.
+ * The reasons a way of reaching the machine words its own way, and the part
+ * of `computer.health` holding those words; every other reads `detail`, which
+ * tells a helper's owner to run it. A remote-control Mac's helper runs inside
+ * the desktop app, whose command is not on the person's PATH, so its words say
+ * what to check, or point at the checks its details already show; a stopped
+ * one is a login item, which after a restart runs only once someone logs in.
+ * A pairing script's tunnel has no helper to run and says nothing of itself,
+ * so it only goes silent, and that points at its service and its log.
  */
-const REMOTE_VARIANT: ReadonlySet<AwayReason> = new Set(['stopped', 'silent', 'blocked', 'failing']);
+const OWN_DETAIL: Record<OwnMachineWay, { part: string; reasons: ReadonlySet<AwayReason> } | null> = {
+  remoteControl: { part: 'detailRemoteControl', reasons: new Set(['stopped', 'silent', 'blocked', 'failing']) },
+  script: { part: 'detailScript', reasons: new Set(['silent']) },
+  helper: null,
+  direct: null,
+};
 
 /** The line's lead for a reason; `when` is since when, empty when not known. */
 export function awayLead(t: Translate, away: ShownAway, when: string): string {
@@ -67,9 +86,10 @@ export function awayLead(t: Translate, away: ShownAway, when: string): string {
 
 /** What the reason means and what brings the machine back, for how the machine is reached. */
 export function awayDetail(t: Translate, away: ShownAway, way: OwnMachineWay): string {
-  const part = way === 'remoteControl' && REMOTE_VARIANT.has(away.reason) ? 'detailRemoteControl' : 'detail';
-  const command = HELPER_COMMAND;
-  if (away.reason !== 'failing') return t(`computer.health.${part}.${away.reason}`, { command });
+  const own = OWN_DETAIL[way];
+  const part = own?.reasons.has(away.reason) ? own.part : 'detail';
+  const command = helperCommand(t, away.reason === 'silent' ? 'status' : 'doctor');
+  if (away.reason !== 'failing') return t(`computer.health.${part}.${away.reason}`, { command, log: TUNNEL_LOG });
   const { why } = away;
   if (why && 'check' in why) return t(`computer.health.${part}.failing`, { why: failedCheckPhrase(t, why.check), command });
   if (why) return t(`computer.health.${part}.failingError`, { error: why.error, command });
@@ -103,7 +123,8 @@ function connectionDetail(t: Translate, phase: ConnectionPhase, way: OwnMachineW
       return up
         ? t('computer.connection.remoteControlUp', 'It stays connected while your Mac is awake and online, even with the app closed.')
         : t('computer.connection.remoteControlDown', 'Wake your Mac and check that it\'s online. It connects by itself, even with the app closed.');
-    case 'tunnel':
+    case 'helper':
+    case 'script':
       return up
         ? t('computer.connection.tunnelUp', "It stays connected while it's on and online.")
         : t('computer.connection.tunnelDown', "It connects by itself whenever it's on and online.");
