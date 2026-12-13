@@ -35,7 +35,7 @@ from src.server.database.home_workspace import (
     is_home_id,
     is_home_stand_in_id,
 )
-from src.server.services.ssh_computers import computer_unreachable
+from src.server.services.ssh_tunnel_reach import computer_unreachable
 
 if TYPE_CHECKING:
     from src.server.services.turn_runtime import TurnRoute

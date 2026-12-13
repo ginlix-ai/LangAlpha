@@ -1,7 +1,9 @@
 """The pairing script a machine runs: rendering, running, tunnel loop and base."""
 
 import hashlib
+import re
 import shlex
+import shutil
 import subprocess
 import time
 from unittest.mock import AsyncMock
@@ -10,12 +12,15 @@ import pytest
 
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers._ssh_authorized_key import authorized_key_line
+from src.server.services.egress import reachability
 from src.server.services.ssh_pairing import script, state
+from src.server.services import ssh_tunnels
 from tests.unit.server.services.ssh_pairing_fakes import (
     _FAKE_CURL,
     _KEY,
     _pairing,
     _SETTINGS,
+    _TUNNEL,
     _TUNNEL_NAME,
 )
 
@@ -471,6 +476,94 @@ echo "$*" > "$HOME/ssh-args"; rm -rf "$HOME/.langalpha/{_TUNNEL_NAME}"
         assert passed + " " in args
 
 
+# The shells a machine may run the loop under, those this host has.
+_SHELLS = [
+    shell
+    for shell in (["sh"], ["dash"], ["busybox", "sh"])
+    if shutil.which(shell[0])
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shell", _SHELLS, ids=lambda s: " ".join(s))
+async def test_the_tunnel_loop_logs_each_try_and_waits_long_only_on_refusals(
+    tmp_path, monkeypatch, shell
+):
+    """One refusal is tried again within a minute and only another waits
+    minutes; every try's ssh output and exit status is kept in the log,
+    which moves aside once it grows past its cap."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    d = home / ".langalpha" / _TUNNEL_NAME
+    fakes = {
+        **_TUNNEL_FAKES,
+        # Refused, refused, dropped, refused.
+        "ssh": """
+[ "$1" = -Q ] && exit 0
+n=$(( $(cat "$HOME/tries" 2>/dev/null || echo 0) + 1 )); echo $n > "$HOME/tries"
+case $n in 3) echo "Connection closed by remote host" >&2 ;;
+  *) echo "t@gw.example: Permission denied (publickey)." >&2 ;; esac
+exit 255""",
+        "sleep": """
+echo "$1" >> "$HOME/pauses"
+if [ "$(wc -l < "$HOME/pauses" | tr -cd 0-9)" -ge 4 ]; then
+  cp "$D/tunnel.log" "$D/tunnel.log.1" "$HOME/" && rm -rf "$D"
+fi""",
+    }
+    for name, body in fakes.items():
+        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+        (bin_dir / name).chmod(0o755)
+    monkeypatch.setattr(script, "tunnels_enabled", lambda: True)
+    _serve(monkeypatch)
+    env = {
+        "HOME": str(home),
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "TID": _TUNNEL,
+        "D": str(d),
+    }
+    paired = subprocess.run(
+        ["sh", "-c", await script.render_script("abc", _SETTINGS)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert paired.returncode == 0, paired.stdout + paired.stderr
+    (d / "tunnel.log").write_text("x" * 600_000)
+
+    # busybox's sh runs its own sleep before one on PATH, and a function
+    # comes before either in every shell, so the fake is reached that way.
+    loop = subprocess.run(
+        [*shell, "-c", 'sleep() { "$FAKES/sleep" "$@"; }; . "$0"', str(d / "run.sh")],
+        env={**env, "FAKES": str(bin_dir)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert loop.returncode == 0, loop.stderr
+    pauses = [int(p) for p in (home / "pauses").read_text().split()]
+    assert 15 <= pauses[0] <= 45  # a first refusal
+    assert 300 <= pauses[1] <= 900  # refused again
+    assert 2 <= pauses[2] <= 7  # dropped: the short wait, and the refusals forgotten
+    assert 15 <= pauses[3] <= 45
+    assert (home / "tunnel.log.1").stat().st_size == 600_000
+    log = (home / "tunnel.log").read_text().splitlines()
+    assert len([line for line in log if " connecting to gw.example:2022" in line]) == 4
+    assert log.count("t@gw.example: Permission denied (publickey).") == 3
+    assert "Connection closed by remote host" in log
+    ended = [
+        re.sub(r"after \d+s", "after Ns", line.split(" ", 1)[1])
+        for line in log
+        if " ssh exited " in line
+    ]
+    assert ended == [
+        f"ssh exited 255 after Ns; trying again in {pause}s" for pause in pauses
+    ]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tunnels", [False, True])
 async def test_the_script_parses(monkeypatch, tunnels):
@@ -499,25 +592,26 @@ async def test_the_script_parses(monkeypatch, tunnels):
 # a rewrite that fails leaves as it is, and a tunnel kept once a report's
 # answer is lost, and a tunnel a later run reuses, marked in use by a run
 # that finds it before it reports, and a run that stops rather than report
-# again on a line changed by hand.
+# again on a line changed by hand, and the tunnel loop's log, kept across
+# tries, and its shorter wait after a single refusal.
 _RENDERED = {
     ("https://langalpha.example.com", False): (
         "9f9322ab11c7f3cc3b039ba05ba0e6f611c3ce28a6c79f6641ea2b1084d58875"
     ),
     ("https://langalpha.example.com", True): (
-        "4a6874c6850bf5b677b0712afda45678241c2596f9090542aa6420c2ca7dff73"
+        "15591992968b963f127bcd4ad09e39a02d2d5617eb0aaeeb27993492408bbb12"
     ),
     ("http://127.0.0.1:8000", False): (
         "74a04858bbb59e1a439ee959984e7781834b8e17fd52854307f63379fe7104c1"
     ),
     ("http://127.0.0.1:8000", True): (
-        "9ab626c2feea4f88ca08406d356b069701289cffa7822c7db35d0249d45c9bfe"
+        "265985ec4143d82c39d061904326d9f3d164fcd9d91f171f8a8a8c2f58246867"
     ),
     ("http://[::1]:8000", False): (
         "76b934125e39742f01691f0c6fc13d4ea0ff3820de762cc889d233abc409e0b9"
     ),
     ("http://[::1]:8000", True): (
-        "01c967aedf62fc3a5915492517c9a9e52e1de75758a5f90a185269f19930ee65"
+        "47ce664548c813ad0512bc96add81870ab20ccb81d6fa812bf5246ecd8b2df45"
     ),
     (None, False): "59d0a2e548d9fa61be969ee269ed92e8620e74903b4fc7f3357faf1a8c489c89",
 }
@@ -637,6 +731,26 @@ def test_a_loopback_base_makes_a_command_for_this_machine_only(base, local):
 def test_a_base_only_containers_resolve_gives_way_to_the_browsers(
     monkeypatch, configured, expected
 ):
-    monkeypatch.setattr(state, "effective_relay_base_url", lambda kind: configured)
+    monkeypatch.setattr(reachability, "effective_relay_base_url", lambda kind: configured)
 
     assert state.pairing_base("http://127.0.0.1:8000/") == expected
+
+
+@pytest.mark.parametrize(
+    "configured,expected",
+    [
+        ("https://app.example.com/", "https://app.example.com/api/v1"),
+        ("http://192.168.1.20:8000", "http://192.168.1.20:8000/api/v1"),
+        ("http://localhost:8000", None),
+        ("http://host.docker.internal:8000", None),
+        ("", None),
+    ],
+)
+def test_a_helper_is_told_the_api_only_where_a_machine_elsewhere_reaches_it(
+    monkeypatch, configured, expected
+):
+    """No request names this server to the gateway, so a base no machine can
+    dial is left untold rather than told as an address that reaches nothing."""
+    monkeypatch.setattr(reachability, "effective_relay_base_url", lambda kind: configured)
+
+    assert ssh_tunnels.helper_api() == expected

@@ -34,6 +34,7 @@ from harness.core.sandbox.providers.ssh import (
 )
 from src.config.encryption import encryption_configured
 from src.server.database.ssh_tunnels import ensure_gateway_key
+from src.server.services.egress.reachability import machine_base
 
 DEFAULT_PORT = 2022
 # Where under the login's home a machine keeps each tunnel, in a folder named
@@ -160,6 +161,18 @@ async def gateway_access() -> GatewayAccess:
     return GatewayAccess(
         host=address.host, port=address.port, host_key=host_key, dialer_key=dialer_key
     )
+
+
+def helper_api() -> Optional[str]:
+    """The deployment's API as a helper keeps it from its pairing,
+    ``https://host/api/v1``, where it sends a failing tunnel's report.
+
+    The gateway tells it on every hello, so a helper paired before it kept
+    one learns it, and one whose deployment moved follows. None where no
+    machine elsewhere could dial the configured base.
+    """
+    base = machine_base("ssh")
+    return f"{base}/api/v1" if base else None
 
 
 def install_gateway_loader() -> None:

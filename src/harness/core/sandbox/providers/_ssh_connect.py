@@ -17,7 +17,8 @@ import time
 import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, assert_never
 
 import asyncssh
 import structlog
@@ -36,8 +37,15 @@ from harness.core.sandbox.providers._ssh_connect_errors import (
     server_version,
 )
 from harness.core.sandbox.providers.ssh_errors import (
+    GATEWAY_HELPER_MARK,
+    GATEWAY_NO_ANSWER,
+    GATEWAY_NOT_CONNECTED,
+    GATEWAY_PAIRED_ELSEWHERE,
+    GATEWAY_STARTING,
     SSHConnectError,
     SSHMachineBusy,
+    TunnelAway,
+    TunnelAwayReason,
 )
 from src.config.product import get_product
 from src.utils.egress_guard import is_public_address as _egress_public
@@ -293,17 +301,6 @@ async def dial_addresses(
 # The login the server's workers use at the gateway, which may only open
 # connections to machines; a machine logs in as its tunnel's id.
 GATEWAY_DIALER = "dial"
-# The reason the gateway gives for a machine with no tunnel open to it.
-GATEWAY_NOT_CONNECTED = "not connected"
-# The reason it gives instead when a newer pairing of the machine, perhaps for
-# another account, superseded the tunnel.
-GATEWAY_PAIRED_ELSEWHERE = "paired elsewhere"
-# And for one connected that did not answer the dial in time.
-GATEWAY_NO_ANSWER = "no answer"
-# And for one with no tunnel open while the gateway is too new to tell a
-# machine that is away from one still connecting back to it: the gateway's
-# own restart, not the machine's absence.
-GATEWAY_STARTING = "starting"
 # How long the gateway waits for a machine to answer a channel open before it
 # answers GATEWAY_NO_ANSWER.
 GATEWAY_CHANNEL_OPEN_TIMEOUT_S = 15
@@ -456,14 +453,105 @@ def _busy(target: SSHTarget) -> SSHMachineBusy:
     )
 
 
-def not_connected_error(name: str, *, computer_id: str | None = None) -> SSHConnectError:
-    """What a dial through the gateway gets for a machine whose tunnel is down."""
-    return SSHConnectError(
-        "not_connected",
-        f"{name} is not connected. It connects by itself whenever it is on "
-        "and online, so check that it is awake and has internet.",
-        computer_id=computer_id,
+def _when(since: datetime) -> str:
+    # A timestamptz comes back in the session's zone, so it is turned to UTC
+    # before it is labelled so; a naive one is already UTC.
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    since = since.astimezone(timezone.utc)
+    return f"{since:%H:%M} UTC on {since:%b} {since.day}"
+
+
+def _away_sentence(name: str | None, away: TunnelAway) -> str:
+    """The owner's sentence for a machine whose helper said why it is away,
+    or that has said nothing for a while. ``name`` is the machine's, or None
+    for one known by no name of its own."""
+    subject, named = (name, name) if name else ("The machine", "the machine")
+    product = get_product().name
+    at = f" at {_when(away.since)}" if away.since else ""
+    since = f" since {_when(away.since)}" if away.since else ""
+    # The app's helper is not on the Mac's PATH and needs its folder named, so
+    # its owner is sent to the checks the app already shows.
+    checks = (
+        "Its checks are in the computer's details."
+        if away.helper
+        else "Run langalpha-helper doctor there."
     )
+    match away.reason:
+        case TunnelAwayReason.ASLEEP:
+            return f"{subject} has been asleep{since}. It reconnects when it wakes."
+        case TunnelAwayReason.SHUT_DOWN:
+            return f"{subject} shut down{at}. It reconnects when it starts again."
+        case TunnelAwayReason.STOPPED:
+            # A Mac's shutdown says this too: macOS tells the helper nothing
+            # of why it is stopped, so the sentence holds for either.
+            return (
+                f"{subject} went offline{at}: its {product} helper stopped. It "
+                "reconnects when the helper starts again; a Mac that restarted "
+                "starts it once someone logs in."
+            )
+        case TunnelAwayReason.UPDATING:
+            return f"{subject} is updating its {product} helper and reconnects in a moment."
+        case TunnelAwayReason.REMOVED:
+            return (
+                f"{product}'s helper was removed from {named}{at}. Run the pairing "
+                "command there again to add it back."
+            )
+        case TunnelAwayReason.BLOCKED:
+            return (
+                f"{subject} is on but cannot reach {product}'s connection server, so its "
+                f"network may block it. {checks}"
+            )
+        case TunnelAwayReason.FAILING:
+            return f"{subject} is on, but its connection to {product} keeps failing. {checks}"
+        case TunnelAwayReason.SILENT:
+            if away.helper:
+                look = (
+                    f"If it is on, check that {product} is still installed there with "
+                    "Remote control on."
+                )
+            else:
+                look = "If it is on, check that it has internet; it reconnects by itself."
+            return f"No word from {named}{since}. It may be off or offline. {look}"
+        case _:
+            assert_never(away.reason)
+
+
+def _away_of(reason: str) -> TunnelAway | None:
+    """Why the gateway said the tunnel is down, from its refusal; None for
+    the bare refusal, a reason this worker does not know, or one that does
+    not parse, which all read as not connected."""
+    words = reason[len(GATEWAY_NOT_CONNECTED) :].split()
+    helper = len(words) == 3 and words[2] == GATEWAY_HELPER_MARK
+    if len(words) != 2 and not helper:
+        return None
+    try:
+        away = TunnelAwayReason(words[0])
+    except ValueError:
+        return None
+    since = None
+    if words[1].isdigit():
+        since = datetime.fromtimestamp(int(words[1]), timezone.utc)
+    return TunnelAway(reason=away, since=since, helper=helper)
+
+
+def not_connected_error(
+    name: str | None = None,
+    *,
+    computer_id: str | None = None,
+    away: TunnelAway | None = None,
+) -> SSHConnectError:
+    """What a dial through the gateway gets for a machine whose tunnel is down,
+    worded for why when ``away`` says; ``name`` as for :func:`_away_sentence`."""
+    if away is not None:
+        sentence = _away_sentence(name, away)
+    else:
+        sentence = (
+            f"{name or 'The machine'} is not connected. It connects by itself "
+            "whenever it is on and online, so check that it is awake and has "
+            "internet."
+        )
+    return SSHConnectError("not_connected", sentence, computer_id=computer_id)
 
 
 def _tunnel_error(target: SSHTarget, exc: asyncssh.ChannelOpenError) -> SSHConnectError:
@@ -474,8 +562,10 @@ def _tunnel_error(target: SSHTarget, exc: asyncssh.ChannelOpenError) -> SSHConne
             f"{name} is now connected to another {get_product().name} account or server. "
             "Reconnect it to use it here.",
         )
-    if exc.reason == GATEWAY_NOT_CONNECTED:
-        return not_connected_error(name)
+    if exc.reason == GATEWAY_NOT_CONNECTED or exc.reason.startswith(
+        GATEWAY_NOT_CONNECTED + " "
+    ):
+        return not_connected_error(target.host or None, away=_away_of(exc.reason))
     if exc.reason == GATEWAY_NO_ANSWER:
         return _busy(target)
     if exc.reason == GATEWAY_STARTING:

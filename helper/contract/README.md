@@ -8,3 +8,60 @@ Mac the helper made its keys on, which the app checks before it believes
 The helper's tests (`src/tests.rs`) and the desktop's
 (`desktop/test/remote-control.test.js`) both read them, so a change to either
 side's format fails the other side's tests too.
+
+# The control channel and the report, by example
+
+Once its tunnel's forward is up, the helper opens one session on the same
+gateway login and asks for the subsystem `langalpha-control`. Both sides then
+write one JSON object per line. `control-from-helper` and
+`control-from-gateway` hold an example of every message each side sends; the
+helper's tests and the gateway's (`tests/unit/server/ssh_gateway/`) both read
+them, so neither side can drift alone.
+
+- A message of a type the reader doesn't know is ignored, so either side can
+  add one before the other understands it. A line over 64 KiB ends the
+  channel.
+- The gateway allows one control session per login, and only after the
+  forward. A gateway that refuses it leaves the tunnel as it was: the helper
+  goes on without control.
+- `hello` comes first on every connect, then `state` whenever it changes.
+  `last_run` is `clean`, `unclean` (the previous run left its marker and
+  didn't stop cleanly) or `first`; `last_run_detail` carries a panic message
+  when there was one. `slept_s` is how long the machine was announced asleep
+  before this connect, or null.
+- `sleeping` and `stopping` come just before the helper closes the tunnel on
+  purpose. The gateway answers each with `ack` and records the cause, so the
+  disconnect that follows reads as announced rather than lost. `stopping`'s
+  cause is `shutdown`, `stopped`, `update` or `uninstall`. A Mac's shutdown
+  says `stopped`: macOS stops the helper before it says why, so `shutdown`
+  comes only from a system that does, as systemd does.
+- `collect` asks for `diagnostics`, which answers with the same `id`. Each
+  check is a fixed name, `ok`, and when not ok a fixed `failure` kind, never
+  free text, so the checks can travel with every failure report. `log_tail`
+  is sent only when `collect` asked for logs, which only the machine's owner
+  can ask for.
+- `settings` carries the machine's choices the helper acts on. A setting
+  absent from it is left as it was; `keep_awake` is absent until the owner
+  chooses. The gateway sends it after every `hello` and whenever the owner
+  changes a choice, with `api`, the deployment's API as the pairing's URL
+  names it, when the deployment has one a machine elsewhere can reach; the
+  helper keeps that in `paired` when it differs, so a helper paired before
+  it kept one can still send a `report`.
+- `removed` comes just before the gateway closes a tunnel whose computer was
+  removed. The helper then stops rather than connect again.
+
+The gateway's tests hold both files to the code both ways: every message the
+gateway sends has the shape of one of `control-from-gateway`'s lines and each
+of those lines is one it sends, and every type in `control-from-helper` is one
+it acts on.
+
+`report` is what the helper sends to the deployment's API, not the gateway,
+when its tunnel has failed for 2 minutes, and then at most every 10 minutes
+while it keeps failing. It signs the tunnel id, the Unix timestamp and the
+body's SHA-256, joined by newlines with none after the last, with the
+tunnel's own key, which the server checks against `ssh_tunnels.public_key`.
+The signature is as SSH encodes it for the key's type: an Ed25519 key's 64
+raw bytes, or for the P-384 key a helper makes now, ECDSA's `r` and `s` as
+two mpints. The server refuses a timestamp more than 5 minutes off, and a
+second report within a minute (429). The body's checks are the same as in
+`diagnostics`; it never carries log lines.

@@ -1,0 +1,8 @@
+{"type":"ack","of":"sleeping"}
+{"type":"ack","of":"stopping"}
+{"type":"collect","id":"9f1c2d3e-4b5a-6978-8796-a5b4c3d2e1f0","logs":true}
+{"type":"collect","id":"0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9","logs":false}
+{"type":"settings","keep_awake":true}
+{"type":"settings","api":"https://app.example.com/api/v1","keep_awake":false}
+{"type":"settings","api":"https://app.example.com/api/v1"}
+{"type":"removed"}

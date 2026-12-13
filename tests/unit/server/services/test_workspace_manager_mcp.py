@@ -329,7 +329,7 @@ class TestWarmSessionOnAMachineThatIsAway:
         with (
             patch("src.server.services.mcp_config.resolve_mcp_config", new_callable=AsyncMock),
             cm_patch("db_get_workspace_identity", identity),
-            patch("src.server.services.ssh_computers.computer_tunnel_down", tunnel_down),
+            patch("src.server.services.ssh_tunnel_reach.computer_tunnel", tunnel_down),
         ):
             return session, await wm.get_session_for_workspace(
                 binding.workspace_id, user_id="user-1"
@@ -355,11 +355,11 @@ class TestWarmSessionOnAMachineThatIsAway:
         from src.server.services.runs.stream_errors import unreachable_kind
 
         binding = self._mac()
-        tunnel_down = AsyncMock(return_value=True)
+        tunnel_down = AsyncMock(return_value=(True, None))
         with pytest.raises(SSHConnectError) as refused:
             await self._acquire(binding, tunnel_down=tunnel_down)
 
-        tunnel_down.assert_awaited_once_with(binding.computer_id, conn=None)
+        tunnel_down.assert_awaited_once_with(binding.computer_id, "tun-1")
         assert unreachable_kind(refused.value) == {
             "error_kind": "computer_unreachable",
             "error_code": "not_connected",
@@ -369,16 +369,16 @@ class TestWarmSessionOnAMachineThatIsAway:
     @pytest.mark.asyncio
     async def test_a_machine_that_is_connected_pays_one_read(self):
         binding = self._mac()
-        tunnel_down = AsyncMock(return_value=False)
+        tunnel_down = AsyncMock(return_value=(False, None))
         session, result = await self._acquire(binding, tunnel_down=tunnel_down)
 
         assert result is session
-        tunnel_down.assert_awaited_once_with(binding.computer_id, conn=None)
+        tunnel_down.assert_awaited_once_with(binding.computer_id, "tun-1")
 
     @pytest.mark.asyncio
     async def test_a_cloud_computer_pays_no_read(self):
         binding = _make_binding(str(uuid.uuid4()), str(uuid.uuid4()))
-        tunnel_down = AsyncMock(return_value=True)
+        tunnel_down = AsyncMock(return_value=(True, None))
         session, result = await self._acquire(binding, tunnel_down=tunnel_down)
 
         assert result is session

@@ -978,7 +978,10 @@ harness.core.sandbox.providers.ssh_errors: module
 harness.core.sandbox.providers.ssh_errors.SSHConnectError
 harness.core.sandbox.providers.ssh_errors.SSHFolderMarked
 harness.core.sandbox.providers.ssh_errors.SSHMachineBusy
+harness.core.sandbox.providers.ssh_errors.TunnelAway
+harness.core.sandbox.providers.ssh_errors.TunnelAwayReason
 harness.core.sandbox.providers.ssh_errors.connect_failure
+harness.core.sandbox.providers.ssh_errors.not_connected_reason
 harness.core.sandbox.runtime: module
 harness.core.sandbox.runtime.ExecResult
 harness.core.sandbox.runtime.HostUnavailablePolicy

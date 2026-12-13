@@ -58,7 +58,8 @@ from src.server.services.account import refuse_machine_use
 from src.server.services.computer_manager._types import ComputerBinding
 from src.server.services.computer_usage.events import note_stop_phases
 from src.server.services.own_machine_status import away_failure, mark_away, same_machine
-from src.server.services.ssh_computers import SSH_KIND, tunnel_of
+from src.server.services.ssh_computers import SSH_KIND
+from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.path_lock_coordination import (
     computer_stop_heartbeat,
     computer_stop_heartbeat_present,
@@ -301,7 +302,7 @@ class SessionLifecycleMixin:
                 # then fails "not connected", after the turn has paid for its
                 # model calls. A cold acquire dials and gets the gateway's own
                 # answer, which this matches.
-                from src.server.services.ssh_computers import refuse_if_tunnel_down
+                from src.server.services.ssh_tunnel_reach import refuse_if_tunnel_down
 
                 await refuse_if_tunnel_down(
                     binding.computer_id, binding.kind, binding.provider_config

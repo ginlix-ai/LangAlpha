@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import secrets
 import shlex
 from datetime import datetime, timedelta, timezone
@@ -35,7 +36,6 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 
 from src.config.product import get_product
-from src.config.urls import host_class
 from src.server.models.computer import (
     ComputerSSHPairingError,
     ComputerSSHPairingMachine,
@@ -44,7 +44,7 @@ from src.server.models.computer import (
     ComputerSSHPairingTarget,
     ComputerSSHProbeResponse,
 )
-from src.server.services.egress.reachability import effective_relay_base_url
+from src.server.services.egress.reachability import machine_base
 from src.server.services.ssh_computers import (
     SSH_KIND,
     SSHUnavailable,
@@ -53,21 +53,29 @@ from src.server.services.ssh_computers import (
 from src.utils.cache.redis_cache import get_cache_client
 
 PAIRING_TTL_S = 15 * 60
+logger = logging.getLogger(__name__)
+
 # Not the prefix a pairing stored as one JSON string had, so a worker still
 # reading those during a deploy finds no pairing rather than the wrong type.
 _KEY_PREFIX = "ssh:pairing-v2:"
 # The error code of a pairing whose script stopped on the machine.
 SCRIPT_FAILED = "script_failed"
+# Why a pairing failed, as its log line says (:func:`stop`): its script's own
+# failure, or the server's refusal of the script's report.
+PairingFailure = Literal[
+    "script_failed",
+    "not_repairable",
+    "bad_report",
+    "no_tunnel",
+    "taking_off",
+    "tunnel_taken",
+    "dial_budget",
+]
 
 
 def expired() -> str:
     """What every step of a pairing whose command has expired answers."""
     return f"This command has expired. Copy a new one from {get_product().name} and run it again."
-
-
-# Names Docker and Podman give the host inside a container. A base on one
-# serves the local Docker sandboxes and resolves nowhere else.
-_CONTAINER_HOSTS = ("host.docker.internal", "host.containers.internal")
 
 
 class PairingNotFound(LookupError):
@@ -382,15 +390,47 @@ async def settle(
     script that stopped; a report's dial, under way as the script stopped,
     does not.
     """
-    return await _write(
+    written = await _write(
         state,
         {_result_field(state.attempt): result.model_dump_json()},
         clear=("stopped",) if supersede_stop else (),
     )
+    if written and result.error is not None:
+        _log_failed(state, result.error.code)
+    return written
 
 
-async def stop(state: PairingState, message: str) -> bool:
-    return await _write(state, {"stopped": message})
+async def stop(
+    state: PairingState, message: str, reason: PairingFailure = SCRIPT_FAILED
+) -> bool:
+    """Fail the pairing with *message*, as its script stopping does. *reason*
+    is the log's word for why, which the owner's message does not carry as a
+    code: the script's own failure, or the server's refusal of its report."""
+    stopped = await _write(state, {"stopped": message})
+    if stopped:
+        _log_failed(state, reason)
+    return stopped
+
+
+def _log_failed(state: PairingState, code: str) -> None:
+    """One line per failed pairing, for the logs: its reason is otherwise kept
+    only with the pairing in Redis, which lapses with it. The failure's code,
+    how the server was reaching the machine (the helper, which reports
+    ``tunnel_only``, the script's tunnel, or a dial of its address) and id
+    prefixes alone, never the machine's account or name."""
+    machine = state.machine
+    tunnel_id = state.tunnel_id or (machine.tunnel_id if machine else None)
+    if machine is not None and machine.tunnel_only:
+        path = "helper"
+    else:
+        path = "script_tunnel" if tunnel_id else "direct"
+    logger.info(
+        "SSH pairing failed: reason=%s path=%s pairing=%s tunnel=%s",
+        code,
+        path,
+        state.token[:6],
+        tunnel_id[:8] if tunnel_id else "-",
+    )
 
 
 async def hand_out_tunnel(state: PairingState, tunnel_id: str) -> bool:
@@ -406,15 +446,7 @@ def pairing_base(request_base: str) -> str:
     gives way to the address the dialog's browser reached this server at,
     which at least the machine running that browser can dial.
     """
-    base = effective_relay_base_url(SSH_KIND)
-    host = (urlsplit(base).hostname or "").lower()
-    if (
-        host_class(base) in ("none", "loopback")
-        or host in _CONTAINER_HOSTS
-        or host.endswith(".docker.internal")
-    ):
-        base = request_base
-    return base.rstrip("/")
+    return machine_base(SSH_KIND) or request_base.rstrip("/")
 
 
 def script_url(token: str, base: str) -> str:

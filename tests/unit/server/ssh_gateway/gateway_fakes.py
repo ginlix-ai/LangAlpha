@@ -10,15 +10,17 @@ import asyncssh
 
 from src.server.ssh_gateway import algorithms
 from src.server.services.ssh_tunnels import GatewayAddress
-from src.server.ssh_gateway.server import Gateway, _Forward
+from src.server.ssh_gateway.login import Forward, Login
+from src.server.ssh_gateway.server import Gateway
 
 
 TUNNEL = "0f8fad5b-d9cb-469f-a165-70867728950e"
 KEX = algorithms.kex_algs()
 
 
-class _Tunnels:
-    """The database module as the gateway uses it, recording each write."""
+class _TunnelsDb:
+    """``database.ssh_tunnels`` as the gateway and its logins use it,
+    recording each write."""
 
     HEARTBEAT = timedelta(minutes=1)
 
@@ -71,6 +73,10 @@ class _Tunnels:
     async def get_tunnel(self, tunnel_id: str) -> dict | None:
         return self.tunnel_rows.get(tunnel_id)
 
+    async def control_requests(self, listening):
+        await asyncio.Event().wait()
+        yield ""  # pragma: no cover
+
 
 class _Conn:
     def __init__(self, peer: str = "203.0.113.7") -> None:
@@ -102,8 +108,11 @@ class _Acceptor:
         pass
 
 
-def _forward(gateway: Gateway) -> _Forward:
-    return _Forward(gateway, _Conn(), TUNNEL, "langalpha", 22)  # type: ignore[arg-type]
+def _forward(gateway: Gateway, conn: object = None) -> Forward:
+    """A forward on a machine's login of its own, as ``_open_forward`` makes it."""
+    login = Login.for_tunnel(gateway, conn or _Conn(), TUNNEL)  # type: ignore[arg-type]
+    login._forward = Forward(login, "langalpha", 22)
+    return login._forward
 
 
 async def _settled(gateway: Gateway) -> None:
@@ -158,7 +167,7 @@ async def _stranger(port: int, **options: object) -> None:
     conn.close()
 
 
-def _liveness(tunnels: _Tunnels) -> list[tuple[str, ...]]:
+def _liveness(tunnels: _TunnelsDb) -> list[tuple[str, ...]]:
     return [w for w in tunnels.writes if w[0] != "all down"]
 
 

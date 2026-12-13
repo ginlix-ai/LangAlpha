@@ -122,7 +122,7 @@ async def computer_jobs_runtime(
     Raises ``ComputerBetweenStates`` for a computer between states, and
     ``ComputerAway`` for one whose machine's tunnel is down: their jobs may
     still run, so a stop must not take them as ended."""
-    from src.server.services.ssh_computers import computer_unreachable
+    from src.server.services.ssh_tunnel_reach import computer_unreachable
     from src.server.services.workspace_manager import WorkspaceManager
 
     reach = computer_reach(computer)

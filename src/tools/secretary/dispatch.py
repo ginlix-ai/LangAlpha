@@ -172,7 +172,7 @@ async def _unreachable_computer(workspace_id: str) -> str | None:
     """The workspace's computer, named for the agent, while it is a machine
     of the user's own that can't be reached, else None. A read that fails is
     None: the hand-off then fails, if at all, where it always did."""
-    from src.server.services.ssh_computers import computer_away
+    from src.server.services.ssh_tunnel_reach import computer_away
 
     try:
         computer = await computer_away(workspace_id)

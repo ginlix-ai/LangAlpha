@@ -157,7 +157,7 @@ def _firing(turns, *, runs=None, busy=(), fresh=None, is_byok=(False,), away=())
             return_value=MagicMock(ensure_home_bound=AsyncMock()),
         ),
         patch(
-            "src.server.services.ssh_computers.computer_away",
+            "src.server.services.ssh_tunnel_reach.computer_away",
             new=AsyncMock(side_effect=lambda *_, **__: next(away_answers, None)),
         ),
         patch(f"{_MOD}.WebhookClient", return_value=MagicMock(fire_event=fx.started)),

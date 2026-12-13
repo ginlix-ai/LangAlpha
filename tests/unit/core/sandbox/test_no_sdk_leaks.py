@@ -149,6 +149,11 @@ ALLOWED_ASYNCSSH_IMPORTS = {
     "src/server/ssh_gateway/admission.py",
     "src/server/ssh_gateway/algorithms.py",
     "src/server/ssh_gateway/relay.py",
+    "src/server/ssh_gateway/endings.py",
+    "src/server/ssh_gateway/control.py",
+    "src/server/ssh_gateway/login.py",
+    # A helper's report is signed by its tunnel's key, which the gateway logs in.
+    "src/server/services/ssh_tunnel_report.py",
 }
 
 

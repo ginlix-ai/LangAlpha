@@ -245,7 +245,7 @@ class TestSweepClaim:
                 return_value=manager,
             ),
             patch(
-                "src.server.services.ssh_computers.computer_tunnel_down",
+                "src.server.services.ssh_tunnel_reach.computer_tunnel_down",
                 AsyncMock(return_value=True),
             ),
         ):

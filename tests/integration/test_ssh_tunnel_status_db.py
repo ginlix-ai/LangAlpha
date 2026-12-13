@@ -122,7 +122,11 @@ async def machine(patched_get_db_connection, test_db_pool):
             ),
         ):
             yield SimpleNamespace(
-                computer_id=computer_id, set_row=set_row, dropped=dropped, started=started
+                computer_id=computer_id,
+                tunnel_id=tunnel_id,
+                set_row=set_row,
+                dropped=dropped,
+                started=started,
             )
     finally:
         async with test_db_pool.connection() as conn:
@@ -190,6 +194,69 @@ async def test_a_dropped_tunnel_takes_it_down_only_past_the_grace(machine):
     await status.reconcile_once()
     row = await get_computer(machine.computer_id)
     assert row["status"] == "stopped" and row["stopped_at"] is not None
+
+
+async def _said(test_db_pool, machine, health: str, ago: str) -> None:
+    """The machine's helper said ``health`` that long ago."""
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE ssh_tunnels SET health = %s, health_since = NOW() - %s::interval"
+            " WHERE tunnel_id = (SELECT (provider_config->>'tunnel')::uuid"
+            " FROM computers WHERE computer_id = %s)",
+            (health, ago, machine.computer_id),
+        )
+
+
+@pytest.mark.parametrize("health", ["asleep", "shut_down", "removed"])
+async def test_a_machine_that_said_it_was_going_goes_down_at_once(
+    machine, test_db_pool, health
+):
+    """Its drop is no blip: the grace would only show it connected while it sleeps."""
+    await machine.set_row(status="running")
+    await _said(test_db_pool, machine, health, "3 seconds")
+    await machine.dropped("2 seconds")
+
+    await status.reconcile_once()
+
+    assert await _status(machine) == "stopped"
+
+
+async def test_a_stopped_helper_gets_a_short_grace_a_restart_rides_out(
+    machine, test_db_pool
+):
+    await machine.set_row(status="running")
+    await _said(test_db_pool, machine, "stopped", "15 seconds")
+
+    await machine.dropped("14 seconds")
+    await status.reconcile_once()
+    assert await _status(machine) == "running"
+
+    await machine.dropped("16 seconds")
+    await status.reconcile_once()
+    assert await _status(machine) == "stopped"
+
+
+async def test_an_update_and_an_old_word_still_wait_out_the_grace(machine, test_db_pool):
+    """An updating helper is back in seconds; a sleep said on a connection
+    before this one says nothing of this drop, as the connect cleared it."""
+    await machine.set_row(status="running")
+    await machine.dropped("2 seconds")
+
+    await _said(test_db_pool, machine, "updating", "3 seconds")
+    await status.reconcile_once()
+    assert await _status(machine) == "running"
+
+    await _said(test_db_pool, machine, "asleep", "3 seconds")
+    assert await db.mark_connected(machine.tunnel_id)
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE ssh_tunnels SET connected_at = NOW() - interval '10 seconds'"
+            " WHERE tunnel_id = %s",
+            (machine.tunnel_id,),
+        )
+    await machine.dropped("2 seconds")
+    await status.reconcile_once()
+    assert await _status(machine) == "running"
 
 
 async def test_nothing_goes_down_while_the_gateway_settles(machine, test_db_pool):

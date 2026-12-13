@@ -14,15 +14,26 @@ outage, never every user's machine gone at once.
 """
 
 from datetime import datetime, timedelta
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Optional,
+    Set,
+    Tuple,
+)
 
 from psycopg import sql
 from psycopg.rows import dict_row
 
+from harness.core.sandbox.providers.ssh_errors import TunnelAwayReason
 from src.config.encryption import get_encryption_key
 from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 from src.server.database.sql_fences import FENCE_NOT_DELETED, advisory_key
+from src.server.contracts import tunnel_health
 
 # How often the gateway refreshes ``seen_at``; three missed refreshes and a
 # tunnel no longer counts as connected.
@@ -51,7 +62,10 @@ _WITHIN_LIVE = f"make_interval(secs => {LIVE_WITHIN.total_seconds()})"
 # notification parked for it, and a command left running there.
 AWAY_GIVE_UP_DAYS = 7
 
-_LIVE = (
+# Whether the tunnel is up: connected since its last disconnect, and seen by
+# the gateway within ``LIVE_WITHIN``. Every judgment of a tunnel here builds
+# on it, and so do the health writes, which keep a report off a live tunnel.
+LIVE_SQL = (
     "(connected_at IS NOT NULL "
     " AND (disconnected_at IS NULL OR connected_at > disconnected_at) "
     f" AND seen_at > NOW() - {_WITHIN_LIVE})"
@@ -62,7 +76,7 @@ _LIVE = (
 _PAIRED_ELSEWHERE = (
     "(superseded_at IS NOT NULL"
     " AND (connected_at IS NULL OR superseded_at > connected_at)"
-    f" AND NOT {_LIVE})"
+    f" AND NOT {LIVE_SQL})"
 )
 # The gateway has beaten within ``LIVE_WITHIN`` and has run that long, the
 # time its machines' keepalives take to give up on a connection the previous
@@ -87,10 +101,12 @@ _GATEWAY_STARTING = (
 _COLUMNS = (
     "tunnel_id::text AS tunnel_id, user_id, public_key, fingerprint, hostname, "
     "username, host_key, port, created_at, paired_at, "
-    f"connected_at, disconnected_at, seen_at, {_LIVE} AS live, "
+    "helper_version, helper_os, health, health_detail, health_since, unclean_runs, "
+    "reported_at, keep_awake, "
+    f"connected_at, disconnected_at, seen_at, {LIVE_SQL} AS live, "
     f"CASE WHEN {_PAIRED_ELSEWHERE} THEN 'paired_elsewhere' "
     f"WHEN NOT {_GATEWAY_SETTLED} THEN 'unsettled' "
-    f"WHEN {_LIVE} THEN 'live' ELSE 'down' END AS state"
+    f"WHEN {LIVE_SQL} THEN 'live' ELSE 'down' END AS state"
 )
 
 # No computer that is not deleted names the tunnel ``t``, whoever owns it: a
@@ -157,7 +173,7 @@ def _tunnel_judged_sql(computer_id: str, tunnel_ok: str) -> str:
 # Not down: live, or superseded by a newer pairing of its machine, which is
 # not a machine that will answer later but one its owner must reconnect, so
 # a dial says that rather than work waiting for it.
-_NOT_DOWN = f"({_LIVE} OR {_PAIRED_ELSEWHERE})"
+_NOT_DOWN = f"({LIVE_SQL} OR {_PAIRED_ELSEWHERE})"
 
 
 def computer_tunnel_down_sql(computer_id: str) -> str:
@@ -176,18 +192,40 @@ def computer_tunnel_not_live_sql(computer_id: str) -> str:
     would only fail until the machine connects again, by itself or once its
     owner reconnects it. Judged only while the gateway is settled, as
     :func:`computer_tunnel_down_sql` is."""
-    return _tunnel_judged_sql(computer_id, _LIVE)
+    return _tunnel_judged_sql(computer_id, LIVE_SQL)
 
 
 # How long a tunnel may be down before its computer reads as stopped: a
 # machine whose link blips, or that a restarted gateway is still taking back,
 # reconnects well inside it.
 STATUS_GRACE = timedelta(seconds=45)
-_WITHIN_GRACE = f"make_interval(secs => {STATUS_GRACE.total_seconds()})"
+
+
+def _said_on_this_connection(reasons) -> str:
+    """The machine said one of *reasons* since its latest connect. A connect
+    clears what was said before it (:func:`mark_connected`); the time is
+    checked too, for a row an older gateway connected, which clears nothing.
+    One never said is NULL, no word. ``tunnel_health.outdated`` asks the
+    same of a hello in Python: said at or after ``connected_at``."""
+    listed = ", ".join(f"'{reason}'" for reason in sorted(reasons))
+    return (
+        f"COALESCE(health = ANY(ARRAY[{listed}]) AND health_since >= connected_at, FALSE)"
+    )
+
+
+# The machine said it was going away for a while (``tunnel_health.GONE_AT_ONCE``),
+# so its drop is no blip to wait out; a stopped helper may be restarting, and
+# gets ``tunnel_health.STOPPED_GRACE``.
+_SAID_GONE = _said_on_this_connection(tunnel_health.GONE_AT_ONCE)
+_WITHIN_GRACE = (
+    f"(CASE WHEN {_said_on_this_connection({TunnelAwayReason.STOPPED})}"
+    f" THEN make_interval(secs => {tunnel_health.STOPPED_GRACE.total_seconds()})"
+    f" ELSE make_interval(secs => {STATUS_GRACE.total_seconds()}) END)"
+)
 # Live, or stopped being live within ``STATUS_GRACE``: dropped since, or its
-# beats lapsed since.
+# beats lapsed since, with no word from the machine that it was going.
 _LIVE_LATELY = (
-    f"({_LIVE} OR (connected_at IS NOT NULL AND ("
+    f"({LIVE_SQL} OR (connected_at IS NOT NULL AND NOT {_SAID_GONE} AND ("
     f"(disconnected_at >= connected_at AND disconnected_at > NOW() - {_WITHIN_GRACE})"
     " OR ((disconnected_at IS NULL OR connected_at > disconnected_at)"
     f" AND seen_at > NOW() - {_WITHIN_LIVE} - {_WITHIN_GRACE}))))"
@@ -210,7 +248,7 @@ def tunnel_starts(returns_with: Iterable[str]) -> sql.Composable:
     the next, or for work, rather than start on every pass. Any other
     failure holds it stopped until work starts it."""
     since = (
-        f"{_LIVE} AND (c.start_failure IS NULL OR ssh_tunnels.connected_at"
+        f"{LIVE_SQL} AND (c.start_failure IS NULL OR ssh_tunnels.connected_at"
         " > (c.start_failure->>'at')::timestamptz)"
     )
     tunnel_live = _tunneled_sql("c.computer_id::text", f"NOT ({_no_tunnel_row_sql(since)})")
@@ -520,7 +558,7 @@ async def claim_unused_tunnels(
                            OR t.swept_at < NOW() - %(retry_after)s)
                       AND {_UNNAMED}
                       AND (t.username = '' OR t.host_key = ''
-                           OR {_LIVE}
+                           OR {LIVE_SQL}
                            OR COALESCE(t.seen_at, t.paired_at)
                               < NOW() - %(give_up_after)s)
                     ORDER BY t.swept_at ASC NULLS FIRST, t.paired_at
@@ -666,11 +704,17 @@ async def check_gateway_lock(conn: Any) -> None:
 
 
 async def mark_connected(tunnel_id: str) -> bool:
-    """The machine's forward is up. False when the row is gone."""
+    """The machine's forward is up. False when the row is gone.
+
+    What its helper said before is cleared: the tunnel coming up proves an
+    away reason stale, and a connected one belongs to the connection before,
+    so only what is said on this one stands. Crash history is kept apart.
+    """
     async with get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
-                "UPDATE ssh_tunnels SET connected_at = NOW(), seen_at = NOW() "
+                "UPDATE ssh_tunnels SET connected_at = NOW(), seen_at = NOW(), "
+                "health = NULL, health_detail = NULL, health_since = NULL "
                 "WHERE tunnel_id = %s::uuid",
                 (tunnel_id,),
             )
@@ -792,3 +836,26 @@ async def ensure_gateway_key(
                 row = await cur.fetchone()
             assert row is not None
             return row["public_key"], row["private_key"]
+
+
+# -- Reads for a dial ---------------------------------------------------------------
+
+
+async def computer_tunnel(
+    computer_id: str, tunnel_id: str, *, conn=None
+) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    """Whether the computer's tunnel is down (:func:`computer_tunnel_down_sql`)
+    and the tunnel's row, None when it is gone, in one read."""
+    async with get_db_connection(conn) as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"SELECT {computer_tunnel_down_sql('%(computer_id)s')} AS down, t.* "
+                "FROM (SELECT 1) AS one LEFT JOIN LATERAL ("
+                f"SELECT {_COLUMNS} FROM ssh_tunnels "
+                "WHERE tunnel_id = %(tunnel_id)s::uuid) AS t ON TRUE",
+                {"computer_id": str(computer_id), "tunnel_id": tunnel_id},
+            )
+            row = await cur.fetchone()
+    assert row is not None
+    down = bool(row.pop("down"))
+    return down, row if row.get("tunnel_id") else None

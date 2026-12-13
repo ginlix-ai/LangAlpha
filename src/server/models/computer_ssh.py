@@ -6,6 +6,7 @@ from typing import Any, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 from src.config.product import get_product
+from src.server.contracts.tunnel_health import Health
 
 
 class ComputerSSHKeyResponse(BaseModel):
@@ -206,6 +207,88 @@ class ComputerSSHTunnelRequest(_ScriptForm):
     hostname: str = ""
 
 
+ComputerSSHHealthReason = Health
+
+
+# A check's name and failure kind are fixed words; one a helper sends past
+# this is cut, never refused, so its other checks still count.
+_CHECK_WORD_MAX = 64
+
+
+class ComputerSSHCheck(BaseModel):
+    """One of a helper's checks, as its report and its diagnostics carry it:
+    a fixed name, and a fixed failure kind when not ok, never free text."""
+
+    name: str = Field(description="A fixed check name, as dns_gateway or tcp_gateway")
+    ok: bool
+    failure: Optional[str] = Field(None, description="A fixed failure kind when not ok")
+
+    @field_validator("name", "failure")
+    @classmethod
+    def _cut(cls, value: Optional[str]) -> Optional[str]:
+        return value[:_CHECK_WORD_MAX] if value is not None else None
+
+
+class HelperReport(BaseModel):
+    """The body of a helper's signed failure report (``helper/contract/report``).
+    Fields a newer helper adds are dropped."""
+
+    version: Optional[str] = None
+    os: Optional[str] = None
+    failing_since: Optional[datetime] = None
+    attempts: Optional[int] = None
+    last_error: Optional[str] = None
+    checks: List[ComputerSSHCheck] = Field(default_factory=list, max_length=32)
+
+
+class ComputerSSHHealthDetail(BaseModel):
+    """What came with a machine's health: a hello's and its state's fields
+    while connected, an announcement's cause, or a signed report's body."""
+
+    last_run: Optional[str] = Field(
+        None, description="How the helper's previous run ended: clean, unclean or first"
+    )
+    last_run_detail: Optional[str] = Field(None, description="Its panic message, when there was one")
+    wsl: Optional[bool] = None
+    arch: Optional[str] = None
+    transport: Optional[str] = None
+    attempts: Optional[int] = None
+    last_error: Optional[str] = None
+    cause: Optional[str] = Field(
+        None, description="As the helper announced it: system sleep, shutdown, stopped, update or uninstall"
+    )
+    version: Optional[str] = None
+    os: Optional[str] = None
+    failing_since: Optional[datetime] = None
+    checks: Optional[List[ComputerSSHCheck]] = None
+
+
+class ComputerSSHHealth(BaseModel):
+    """What a tunneled machine's helper last said of itself, or that it has
+    said nothing for a while, for the sentence its owner is shown."""
+
+    reason: ComputerSSHHealthReason = Field(
+        description=(
+            "connected (its helper said hello on the live tunnel), asleep, shut_down, "
+            "stopped (the helper was stopped, by its owner or a Mac's shutdown), "
+            "updating, removed (the helper was uninstalled), blocked (its signed "
+            "report shows the gateway unreachable), failing (its report shows "
+            "another failure), or silent (down 15 minutes with no word from it)"
+        )
+    )
+    since: Optional[datetime] = Field(
+        None, description="Since when the reason holds; for silent, when the tunnel was last up"
+    )
+    detail: ComputerSSHHealthDetail = Field(default_factory=ComputerSSHHealthDetail)
+    helper_version: Optional[str] = None
+    crashes_24h: int = Field(
+        0, description="Runs of the helper that followed an unclean end in the last 24 hours"
+    )
+    reported_at: Optional[datetime] = Field(
+        None, description="When the machine last sent a signed failure report"
+    )
+
+
 class ComputerSSHInfo(BaseModel):
     """Where an ssh computer's machine is, as its owner entered it."""
 
@@ -232,6 +315,25 @@ class ComputerSSHInfo(BaseModel):
             "The tunnel is down because its machine paired again, as with another "
             f"{get_product().name} account or server, and let it go; reconnecting the machine "
             "brings it back"
+        ),
+    )
+    health: Optional[ComputerSSHHealth] = Field(
+        None,
+        description="Why the tunnel is up or down, as its helper last said; null when not known",
+    )
+    keep_awake: Optional[bool] = Field(
+        None,
+        description=(
+            "Whether the machine is kept awake while plugged in, so the agent can reach it; "
+            "null on a machine reached directly, or until its owner chose"
+        ),
+    )
+    helper_outdated: bool = Field(
+        False,
+        description=(
+            "Its helper is connected but too old to say why it goes away, keep the "
+            "machine awake or run diagnostics; updating the app on the machine brings "
+            "those (on a Mac, the desktop app)"
         ),
     )
     helper: bool = Field(
@@ -267,4 +369,40 @@ class ComputerSSHInfo(BaseModel):
             "a sentence: that it cannot carry a restriction this deployment "
             "asks of it; null when there is nothing to say"
         ),
+    )
+
+
+class ComputerSSHKeepAwakeRequest(BaseModel):
+    keep_awake: bool = Field(
+        description=(
+            "Whether the machine is kept awake while plugged in, so the agent can reach it; "
+            "a machine's choice, shared by every computer on it, and sent to its helper at once"
+        )
+    )
+
+
+class ComputerSSHDiagnosticsRequest(BaseModel):
+    """What the owner asks the machine's helper for."""
+
+    logs: bool = Field(
+        False,
+        description=(
+            "Also its last log lines, which name the machine's user, host name, folders "
+            "and addresses; never the agent's commands or files"
+        ),
+    )
+
+
+class ComputerSSHDiagnosticsAsked(BaseModel):
+    id: str = Field(description="The ask's id, which the diagnostics it brings back carry")
+
+
+class ComputerSSHDiagnostics(BaseModel):
+    """The diagnostics a machine's helper last sent back."""
+
+    id: Optional[str] = Field(None, description="The id of the ask it answered")
+    collected_at: datetime
+    checks: List[ComputerSSHCheck] = Field(default_factory=list)
+    log_tail: Optional[List[str]] = Field(
+        None, description="Its last log lines; null unless the ask included them"
     )

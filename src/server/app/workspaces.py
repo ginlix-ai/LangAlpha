@@ -101,7 +101,7 @@ from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from src.server.utils.error_sanitization import sandbox_failure_http
 from src.server.models.workspace_refresh import WorkspaceRefreshResponse
 from src.server.services.turn_runtime import ensure_home
-from src.server.services.ssh_computers import computer_away
+from src.server.services.ssh_tunnel_reach import computer_away
 from src.server.services.workspace_manager import WorkspaceManager
 from src.server.ports.workspace_status_pubsub import subscribe_to_status
 from src.server.services.shared_workspaces.feed import publish_workspace_changed

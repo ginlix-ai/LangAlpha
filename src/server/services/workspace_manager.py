@@ -734,7 +734,8 @@ class WorkspaceManager(ComputerManager):
         ``computer`` is the row as it was before the removal.
         """
         from src.server.services.background_starts import schedule_start
-        from src.server.services.ssh_computers import SSH_KIND, tunnel_of
+        from src.server.services.ssh_computers import SSH_KIND
+        from src.server.services.ssh_tunnel_reach import tunnel_of
         from src.server.services.ssh_removal import leave_machine
         from src.server.services.ssh_tunnel_sweep import release_tunnel
 

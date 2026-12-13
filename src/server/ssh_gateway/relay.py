@@ -11,16 +11,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
 from typing import Protocol
 
 import asyncssh
 
-from harness.core.sandbox.providers._ssh_connect import (
-    GATEWAY_CHANNEL_OPEN_TIMEOUT_S,
+from harness.core.sandbox.providers._ssh_connect import GATEWAY_CHANNEL_OPEN_TIMEOUT_S
+from harness.core.sandbox.providers.ssh_errors import (
     GATEWAY_NO_ANSWER,
     GATEWAY_NOT_CONNECTED,
 )
+from src.server.ssh_gateway.endings import Ending
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,13 @@ _MAX_HELD_BYTES = 64 * 1024
 _JOIN_TIMEOUT_S = 10
 
 
+class MachineLogin(Protocol):
+    """The machine's login a forward rides on, as a relay ends it."""
+
+    def close(self, cause: Ending | None) -> None:
+        """Close the login, for *cause*."""
+
+
 class Forward(Protocol):
     """A machine's ``-R`` forward, as a relay reaches the machine through it."""
 
@@ -45,6 +52,9 @@ class Forward(Protocol):
     tunnel_id: str
     listen_host: str
     listen_port: int
+
+    @property
+    def login(self) -> MachineLogin: ...
 
 
 class _MachineSide(asyncssh.SSHForwarder):
@@ -141,10 +151,7 @@ class AbandonedOpens:
     """Per machine connection, the channel opens a worker gave up on that are
     still unanswered."""
 
-    def __init__(
-        self, close_login: Callable[[str, asyncssh.SSHServerConnection], None]
-    ) -> None:
-        self._close_login = close_login
+    def __init__(self) -> None:
         self._pending: dict[asyncssh.SSHServerConnection, set[asyncio.Future]] = {}
 
     def pending_for(self, conn: asyncssh.SSHServerConnection) -> int:
@@ -182,7 +189,7 @@ class AbandonedOpens:
                 fwd.tunnel_id,
                 len(pending),
             )
-            self._close_login(fwd.tunnel_id, conn)
+            fwd.login.close(Ending.UNANSWERED_OPENS)
 
     def _overdue(self, fwd: Forward, opening: asyncio.Future) -> None:
         if opening.done():
@@ -192,7 +199,7 @@ class AbandonedOpens:
             fwd.tunnel_id,
             _ABANDONED_OPEN_LIMIT_S,
         )
-        self._close_login(fwd.tunnel_id, fwd.conn)
+        fwd.login.close(Ending.UNANSWERED_OPENS)
 
 
 async def open_relay(

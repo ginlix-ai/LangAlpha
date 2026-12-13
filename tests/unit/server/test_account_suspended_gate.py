@@ -123,6 +123,9 @@ NO_USER_CREDENTIAL = {
     ("GET", "/api/v1/computers/ssh/pairings/{token}/key"),
     ("POST", "/api/v1/computers/ssh/pairings/{token}/report"),
     ("POST", "/api/v1/computers/ssh/pairings/{token}/tunnel"),
+    # A machine's failure report, signed with its tunnel's key; it writes
+    # only that tunnel's health.
+    ("POST", "/api/v1/computers/ssh/tunnels/{tunnel_id}/report"),
 }
 
 

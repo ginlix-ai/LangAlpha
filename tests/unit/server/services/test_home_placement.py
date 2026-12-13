@@ -140,15 +140,15 @@ async def test_a_placement_that_fails_reaches_the_turns_error_funnel(rows):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("picked", "waits"), [(CLOUD, False), (None, True)])
 async def test_unattended_home_work_waits_only_without_a_cloud_computer(rows, picked, waits):
-    from src.server.services import ssh_computers
+    from src.server.services import ssh_tunnel_reach
 
     rows["picked"] = picked
     with (
-        patch.object(ssh_computers, "get_computer_for_workspace", AsyncMock(return_value=MAC)),
-        patch.object(ssh_computers, "computer_unreachable", AsyncMock(return_value=True)),
+        patch.object(ssh_tunnel_reach, "get_computer_for_workspace", AsyncMock(return_value=MAC)),
+        patch.object(ssh_tunnel_reach, "computer_unreachable", AsyncMock(return_value=True)),
     ):
-        away = await ssh_computers.computer_away(HOME)
-        workspace_away = await ssh_computers.computer_away("ws-on-the-mac")
+        away = await ssh_tunnel_reach.computer_away(HOME)
+        workspace_away = await ssh_tunnel_reach.computer_away("ws-on-the-mac")
 
     assert (away is not None) is waits
     # A workspace's own turn runs only on its own computer.

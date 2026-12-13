@@ -11,12 +11,14 @@ from src.server.builtin._singleton import singleton
 def _http() -> HttpPart:
     from src.server.app.computers import router as computers_router
     from src.server.app.computers_ssh import router as computers_ssh_router
+    from src.server.app.computers_ssh_health import router as computers_ssh_health_router
     from src.server.app.workspace_sandbox import preview_redirect_router
     from src.server.app.workspace_sandbox import router as workspace_sandbox_router
 
     return HttpPart(
         routers=(
             computers_ssh_router,  # /api/v1/computers/ssh/* - Adding an SSH machine, ahead of /{computer_id}
+            computers_ssh_health_router,  # A machine's signed failure report and its diagnostics
             computers_router,  # /api/v1/computers/* - Computer lifecycle (the workspace routes alias these)
             workspace_sandbox_router,  # /api/v1/workspaces/{id}/sandbox/* - Sandbox stats & packages
             preview_redirect_router,  # /api/v1/preview/{workspace_id}/{port} - Old preview URLs, redirected to /a/<code>

@@ -200,7 +200,7 @@ async def _park_for_computer(away, *, workspace_id="ws-1", parked=True):
     look = AsyncMock(return_value=away)
     park = AsyncMock(return_value=parked)
     with (
-        patch("src.server.services.ssh_computers.computer_away", new=look),
+        patch("src.server.services.ssh_tunnel_reach.computer_away", new=look),
         patch("src.server.database.runs.notification_parking.park_for_computer", new=park),
         patch(
             "src.server.database.conversation.get_thread_by_id",

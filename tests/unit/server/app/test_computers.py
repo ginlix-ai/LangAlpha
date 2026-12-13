@@ -3968,7 +3968,7 @@ async def test_make_primary_left_unsaid_lays_home_from_backup_when_its_machine_i
     make_primary_patches.home.return_value = away
 
     with patch(
-        "src.server.services.ssh_computers.computer_unreachable",
+        "src.server.services.ssh_tunnel_reach.computer_unreachable",
         AsyncMock(side_effect=lambda computer: computer is away),
     ):
         resp = await client.post(f"/api/v1/computers/{COMPUTER_ID}/make-primary")
@@ -3983,7 +3983,7 @@ async def test_make_primary_refuses_a_machine_whose_tunnel_is_down(
 ):
     """It could hold neither Home nor new workspaces until it connects."""
     with patch(
-        "src.server.services.ssh_computers.computer_unreachable",
+        "src.server.services.ssh_tunnel_reach.computer_unreachable",
         AsyncMock(side_effect=lambda computer: computer is make_primary_patches.target.return_value),
     ):
         resp = await client.post(f"/api/v1/computers/{COMPUTER_ID}/make-primary")

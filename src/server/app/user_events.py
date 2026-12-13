@@ -18,7 +18,8 @@ thread's lifecycle for the user. Frame contract (thread-lifecycle v6 §2.2):
   Terms of Service start or stop waiting on the user, with the snapshot's
   ``pending_vendor_terms`` listing the vendors still waiting; and
   ``vault_changed``, with the snapshot's ``vault_generation`` (a string that
-  moves with every vault write, or null) moving when one was missed.
+  moves with every vault write, or null) moving when one was missed; and
+  ``computer_health`` when a machine's helper reported why it cannot connect.
 
 Redis is transport only: a runtime pub/sub failure abandons the subscription
 and degrades to the 30s DB cadence with ≥30s-paced resubscribe attempts —

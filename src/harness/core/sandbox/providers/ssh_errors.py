@@ -6,6 +6,9 @@ module imports nothing that loads asyncssh.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
 from typing import Literal
 
 ConnectErrorCode = Literal[
@@ -43,6 +46,68 @@ _SELF_EXPLAINED_CODES: frozenset[ConnectErrorCode] = frozenset(
 CHECK_MACHINE = (
     "Check that the machine is on and accepts SSH connections, then try again."
 )
+
+
+class TunnelAwayReason(StrEnum):
+    """Why a tunneled machine's tunnel is down, as stored on its tunnel,
+    shown to its owner and carried in the gateway's refusal of a dial."""
+
+    # What its helper announced before it closed.
+    ASLEEP = "asleep"
+    SHUT_DOWN = "shut_down"
+    STOPPED = "stopped"
+    UPDATING = "updating"
+    REMOVED = "removed"
+    # What its signed failure report showed: the gateway unreachable, or
+    # another failure.
+    BLOCKED = "blocked"
+    FAILING = "failing"
+    # It has said nothing for a while.
+    SILENT = "silent"
+
+
+@dataclass(frozen=True)
+class TunnelAway:
+    """Why a tunneled machine's tunnel is down, and since when, for the
+    sentence a dial to it gets. ``helper`` says whether a helper runs there,
+    so its owner is pointed at the right thing to check."""
+
+    reason: TunnelAwayReason
+    since: datetime | None = None
+    helper: bool = False
+
+
+# -- The tunnel gateway's refusals of a worker's dial --------------------------
+# The gateway answers these and a worker words them (``_ssh_connect``), so
+# they sit here, where both reach them.
+
+# The reason the gateway gives for a machine with no tunnel open to it, and
+# the start of it when it also says why (``not_connected_reason``).
+GATEWAY_NOT_CONNECTED = "not connected"
+# The last word of that reason when a helper runs on the machine. A gateway
+# from before it never sends it, so a worker reads its absence as no helper.
+GATEWAY_HELPER_MARK = "helper"
+# The reason it gives instead when a newer pairing of the machine, perhaps for
+# another account, superseded the tunnel.
+GATEWAY_PAIRED_ELSEWHERE = "paired elsewhere"
+# And for one connected that did not answer the dial in time.
+GATEWAY_NO_ANSWER = "no answer"
+# And for one with no tunnel open while the gateway is too new to tell a
+# machine that is away from one still connecting back to it: the gateway's
+# own restart, not the machine's absence.
+GATEWAY_STARTING = "starting"
+
+
+def not_connected_reason(away: TunnelAway | None) -> str:
+    """The gateway's refusal of a dial to a tunnel that is down, saying why
+    when it knows: ``GATEWAY_NOT_CONNECTED``, then the reason and when it
+    began in Unix seconds, or ``-``, then ``GATEWAY_HELPER_MARK`` when a
+    helper runs there."""
+    if away is None:
+        return GATEWAY_NOT_CONNECTED
+    since = str(int(away.since.timestamp())) if away.since else "-"
+    mark = f" {GATEWAY_HELPER_MARK}" if away.helper else ""
+    return f"{GATEWAY_NOT_CONNECTED} {away.reason} {since}{mark}"
 
 
 class SSHConnectError(RuntimeError):

@@ -48,8 +48,10 @@ spec:
           # Secret it reads: the database settings and BYOK_ENCRYPTION_KEY
           # (its host keys are kept encrypted in Postgres; nothing on disk).
           # Not the whole Secret: the model, sandbox and storage keys and the
-          # backend's own tokens stay out of it. Not langalpha-settings, so a
-          # change to the backend's settings never restarts it.
+          # backend's own tokens stay out of it. Not langalpha-settings
+          # either, so a change to the backend's settings never restarts it:
+          # the two of them it reads are copied in at build time
+          # (kustomization.yaml, replacements).
           env:
             - name: DB_HOST
               valueFrom:
@@ -87,6 +89,14 @@ spec:
             # connection is held throughout for the lock.
             - name: POSTGRES_CONVERSATION_POOL_MAX
               value: "15"
+            # Where a machine's helper sends its tunnel's failure report, told
+            # on every hello: the backend's address as machines reach it,
+            # SERVER_SANDBOX_URL when set, else SERVER_BASE_URL. Filled from
+            # langalpha-settings, so the pod changes only when they do.
+            - name: SERVER_BASE_URL
+              value: ""
+            - name: SERVER_SANDBOX_URL
+              value: ""
           ports:
             - name: machines
               containerPort: 2022

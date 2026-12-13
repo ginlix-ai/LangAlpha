@@ -186,7 +186,7 @@ def test_a_tunnel_not_live_is_one_down_or_paired_elsewhere_judged_once_the_gatew
     sql = computer_tunnel_not_live_sql("m.source_computer_id::text")
 
     assert sql == ssh_tunnels._tunnel_judged_sql(
-        "m.source_computer_id::text", ssh_tunnels._LIVE
+        "m.source_computer_id::text", ssh_tunnels.LIVE_SQL
     )
     assert ssh_tunnels._GATEWAY_SETTLED in sql
     assert ssh_tunnels._PAIRED_ELSEWHERE not in sql
