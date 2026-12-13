@@ -18,6 +18,7 @@ is stored for these routes to read.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import logging
@@ -53,6 +54,9 @@ router = APIRouter(prefix="/api/v1/computers", tags=["Computers"])
 
 # Far past any report a helper sends: a few fields and its checks, never logs.
 _MAX_REPORT_BODY = 16 * 1024
+# The body is read before its signature can be checked, so a caller that
+# stalls it is cut off rather than holding the request open.
+_REPORT_BODY_TIMEOUT_S = 10.0
 # A report's timestamp may be this far from the server's clock, either way.
 _MAX_SKEW_S = 300
 # Unix seconds; ASCII digits only, which str.isdigit is not.
@@ -75,12 +79,15 @@ async def _report_body(request: Request) -> bytes:
         raise too_large
     body = bytearray()
     try:
-        async for chunk in request.stream():
-            body += chunk
-            if len(body) > _MAX_REPORT_BODY:
-                raise too_large
+        async with asyncio.timeout(_REPORT_BODY_TIMEOUT_S):
+            async for chunk in request.stream():
+                body += chunk
+                if len(body) > _MAX_REPORT_BODY:
+                    raise too_large
     except ClientDisconnect:
         raise HTTPException(status_code=400, detail="The report was cut off.") from None
+    except TimeoutError:
+        raise HTTPException(status_code=408, detail="The report took too long to send.") from None
     return bytes(body)
 
 

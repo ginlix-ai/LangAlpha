@@ -8,6 +8,7 @@ stop at that write.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -184,6 +185,21 @@ class TestTheReport:
         body = b"{}" + b" " * (16 * 1024)
 
         assert (await _report(client, body=body, headers=_signed(body))).status_code == 413
+
+    @pytest.mark.asyncio
+    async def test_a_body_that_never_finishes_is_cut_off(self, client, db):
+        """The body comes before the signature is checked, so a caller past
+        the cheap checks cannot hold the request open by stalling it."""
+
+        async def stalled():
+            yield b"{"
+            await asyncio.Event().wait()
+
+        with patch.object(db["module"], "_REPORT_BODY_TIMEOUT_S", 0.05):
+            resp = await _report(client, body=stalled(), headers=_signed(BODY))
+
+        assert resp.status_code == 408
+        db["record"].assert_not_awaited()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("body", [b"[]", b"not json", b'{"checks": [{"name": 1}]}'])
