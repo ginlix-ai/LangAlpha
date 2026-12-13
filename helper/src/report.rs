@@ -43,9 +43,24 @@ struct Report {
     checks: Vec<Check>,
 }
 
+/// What became of a report.
+#[derive(Debug, PartialEq)]
+enum Sent {
+    Posted,
+    /// Not sent: the spell of failing it was for ended while its checks ran.
+    Moot,
+}
+
 /// Reports the tunnel `gateway` holds, as `link` says it stands, to the API
-/// at `api`.
-async fn send(gateway: &Gateway, api: &str, link: &Link) -> Result<()> {
+/// at `api`, unless the spell of failing it is for has ended by the time its
+/// checks are done, as `seen` then says: a report of a spell gone stale
+/// would stand over what the machine said since, such as going to sleep.
+async fn send(
+    gateway: &Gateway,
+    api: &str,
+    link: &Link,
+    seen: &watch::Receiver<Link>,
+) -> Result<Sent> {
     let Some(since) = link.failing_since() else {
         bail!("the tunnel is not failing");
     };
@@ -60,6 +75,9 @@ async fn send(gateway: &Gateway, api: &str, link: &Link) -> Result<()> {
             .map(|e| e.chars().take(ERROR_LIMIT).collect()),
         checks: doctor::run(Some(gateway.target()), Some(api), Serving::Here).await,
     };
+    if seen.borrow().failing_since() != Some(since) {
+        return Ok(Sent::Moot);
+    }
     let body = serde_json::to_string(&body)?;
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let tunnel_id = gateway.tunnel_id();
@@ -80,7 +98,7 @@ async fn send(gateway: &Gateway, api: &str, link: &Link) -> Result<()> {
     if !(200..300).contains(&status) {
         bail!("{}", Failure::Http(status));
     }
-    Ok(())
+    Ok(Sent::Posted)
 }
 
 /// The signature `contract/report` asks for: of the tunnel id, the Unix
@@ -129,10 +147,14 @@ pub async fn watch(
         tokio::select! {
             api = report => {
                 sent = Some(Instant::now());
-                let went = match send(&gateway, &api, &now).await {
-                    Ok(()) => {
+                let went = match send(&gateway, &api, &now, &seen).await {
+                    Ok(Sent::Posted) => {
                         info!("Reported the failing tunnel to the deployment");
                         ReportOutcome::Sent(SystemTime::now())
+                    }
+                    Ok(Sent::Moot) => {
+                        info!("Did not report the tunnel: it stopped failing meanwhile");
+                        continue;
                     }
                     Err(e) => {
                         warn!("Could not report the failing tunnel: {e:#}");
@@ -164,6 +186,7 @@ mod tests {
     use crate::folder::Paired;
     use crate::marker::RunFacts;
     use crate::power::PowerHub;
+    use crate::tunnel::{Phase, Since};
 
     const TUNNEL: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
     const CONTRACT: &str = include_str!("../contract/report");
@@ -265,7 +288,8 @@ mod tests {
             last_error: Some("connect to tunnel.example.com:2022 timed out".into()),
             ..Link::default()
         };
-        send(&gateway, &api, &link).await?;
+        let (_, seen) = watch::channel(link.clone());
+        assert_eq!(send(&gateway, &api, &link, &seen).await?, Sent::Posted);
 
         let (head, body) = got.join().unwrap();
         assert_eq!(
@@ -315,8 +339,27 @@ mod tests {
     async fn a_refused_report_fails_with_its_status() -> Result<()> {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let (api, _got) = deployment(401);
-        let e = send(&gateway(key)?, &api, &Link::default()).await;
+        let link = Link::default();
+        let (_, seen) = watch::channel(link.clone());
+        let e = send(&gateway(key)?, &api, &link, &seen).await;
         assert_eq!(format!("{:#}", e.unwrap_err()), "http_401");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_spell_that_ended_while_its_checks_ran_is_not_reported() -> Result<()> {
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        // Answers the checks' health probe; a report would be refused.
+        let (api, _got) = deployment(401);
+        let link = Link::default();
+        let back = Link {
+            phase: Phase::Up {
+                since: Since::now(),
+            },
+            ..Link::default()
+        };
+        let (_, seen) = watch::channel(back);
+        assert_eq!(send(&gateway(key)?, &api, &link, &seen).await?, Sent::Moot);
         Ok(())
     }
 
