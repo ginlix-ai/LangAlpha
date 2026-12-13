@@ -5,7 +5,7 @@ sentence. A tunnel a newer pairing superseded is a machine that moved, which
 waiting will not bring back, so it reads as answered, unlike one that is away.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import asyncssh
 import pytest
@@ -203,3 +203,14 @@ def test_a_machine_with_no_name_reads_as_the_machine(reason, starts):
 def test_every_reason_has_its_sentence():
     for reason in TunnelAwayReason:
         assert str(not_connected_error("mac", away=TunnelAway(reason, _SINCE)))
+
+
+def test_a_since_in_another_zone_is_told_in_utc():
+    """A timestamptz read in a session that is not UTC still names the UTC hour."""
+    eastern = datetime(2026, 12, 8, 9, 2, tzinfo=timezone(timedelta(hours=-5)))
+
+    exc = not_connected_error("mac", away=TunnelAway("asleep", eastern))
+
+    assert str(exc) == (
+        "mac has been asleep since 14:02 UTC on Dec 8. It reconnects when it wakes."
+    )

@@ -453,6 +453,11 @@ def _busy(target: SSHTarget) -> SSHMachineBusy:
 
 
 def _when(since: datetime) -> str:
+    # A timestamptz comes back in the session's zone, so it is turned to UTC
+    # before it is labelled so; a naive one is already UTC.
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    since = since.astimezone(timezone.utc)
     return f"{since:%H:%M} UTC on {since:%b} {since.day}"
 
 
