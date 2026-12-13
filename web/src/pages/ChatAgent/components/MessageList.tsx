@@ -1,5 +1,4 @@
 import React from 'react';
-import { useIsMobile } from '@/hooks/useIsMobile';
 import { CardColumn } from './charts/TermCard';
 import { useStableArray } from '@/hooks/useStableArray';
 import { NotificationDivider } from './messageList/NotificationDivider';
@@ -190,7 +189,6 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   const messages = isLoadingHistory ? held?.messages ?? latest : latest;
   const plans = isLoadingHistory && held ? held.plans : latestPlans;
   const forkDivider = isLoadingHistory && held ? held.forkDivider ?? null : latestForkDivider;
-  const isMobile = useIsMobile();
   const { onOpenFile } = useMessageActions();
   // The deck keeps the workspace's own notes file out on every surface; its
   // folders, when the host knows them, let it read a path that names the
@@ -547,7 +545,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     <CollapseClockContext value={collapseClock}>
     {/* Measured, so the cards lay out for this column: a desktop chat panel
         beside a chart is narrower than any phone layout assumes. */}
-    <CardColumn className={`font-content ${isMobile ? 'sibling-space-y-4' : 'sibling-space-y-6'}`}>
+    <CardColumn className="font-content sibling-space-y-4 md:sibling-space-y-6">
       {withForkDivider(entries.map((entry) => {
         const item = items[entry.item];
         if (item.kind === 'quiet') {
@@ -604,7 +602,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
               {/* Another agent's message that began a turn asked for work of
                   its own, so the plan it set is drawn under it. */}
               {reportPlan && (
-                <div className={isMobile ? 'mt-4' : 'mt-6'}>
+                <div className="mt-4 md:mt-6">
                   <AgentPlan {...reportPlan} heading />
                 </div>
               )}
@@ -639,7 +637,6 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
           isSubagentView,
           readOnly,
           allowFiles,
-          isMobile,
           dispatcherContext,
           continuesSender: continuing.has(i),
           held: inHeldTurn,
@@ -669,7 +666,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
             )}
             <MessageBubble {...bubbleProps} />
             {plan && (
-              <div className={isMobile ? 'mt-4' : 'mt-6'}>
+              <div className="mt-4 md:mt-6">
                 <AgentPlan {...plan} heading />
               </div>
             )}

@@ -30,7 +30,6 @@ interface UserBubbleProps {
   /** A turn already running took it in. */
   steered?: boolean;
   readOnly?: boolean;
-  isMobile?: boolean;
   /** Goes on the outermost element, the column the caption and bubble sit in. */
   className?: string;
   children: React.ReactNode;
@@ -57,7 +56,7 @@ export function SenderPicture({ sender, continues }: { sender: BubbleSender; con
   );
 }
 
-export function UserBubble({ provenance, sender, continues, steered, readOnly, isMobile, className, children }: UserBubbleProps): React.ReactElement {
+export function UserBubble({ provenance, sender, continues, steered, readOnly, className, children }: UserBubbleProps): React.ReactElement {
   const { t } = useTranslation();
   const theirs = !!sender && !sender.mine;
   // The name is drawn over another member's message that opens a run of
@@ -95,7 +94,7 @@ export function UserBubble({ provenance, sender, continues, steered, readOnly, i
         </Disclosure>
       )}
       <div
-        className={cn('pf-bubble max-w-full overflow-hidden rounded-[var(--cs-radius-box,0.75rem)] wrap-break-word', theirs && 'pf-bubble-theirs', isMobile ? 'px-3 py-2' : 'px-4 py-3')}
+        className={cn('pf-bubble max-w-full overflow-hidden rounded-[var(--cs-radius-box,0.75rem)] wrap-break-word px-3 py-2 md:px-4 md:py-3', theirs && 'pf-bubble-theirs')}
         style={theirs ? THEIRS_INK : OWN_FILL}
       >
         {children}

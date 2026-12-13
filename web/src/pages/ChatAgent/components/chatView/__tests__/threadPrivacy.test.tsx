@@ -16,7 +16,7 @@ const privacy = (over: Partial<ThreadPrivacy> = {}): ThreadPrivacy => ({
 describe('ThreadPrivacyRow', () => {
   it('a private thread says so, offers sharing, and says what private covers', () => {
     const p = privacy();
-    render(<ThreadPrivacyRow privacy={p} isMobile={false} />);
+    render(<ThreadPrivacyRow privacy={p} />);
     expect(screen.getByTestId('thread-privacy-state').textContent).toBe('Only you');
     expect(screen.getByTestId('thread-privacy-note').textContent).toContain('Files it saves are in Desk Real');
     fireEvent.click(screen.getByTestId('thread-privacy-change'));
@@ -24,15 +24,15 @@ describe('ThreadPrivacyRow', () => {
   });
 
   it('says the link went off when making it private turned one off', () => {
-    const { rerender } = render(<ThreadPrivacyRow privacy={privacy({ linkTurnedOff: true })} isMobile={false} />);
+    const { rerender } = render(<ThreadPrivacyRow privacy={privacy({ linkTurnedOff: true })} />);
     expect(screen.getByTestId('thread-privacy-note').textContent).toContain('Its link was turned off.');
-    rerender(<ThreadPrivacyRow privacy={privacy()} isMobile={false} />);
+    rerender(<ThreadPrivacyRow privacy={privacy()} />);
     expect(screen.getByTestId('thread-privacy-note').textContent).not.toContain('link');
   });
 
   it('a shared thread names its workspace and offers making it private', () => {
     const p = privacy({ shared: true });
-    render(<ThreadPrivacyRow privacy={p} isMobile={false} />);
+    render(<ThreadPrivacyRow privacy={p} />);
     expect(screen.getByTestId('thread-privacy-state').textContent).toBe('Shared with Desk Real');
     expect(screen.queryByTestId('thread-privacy-note')).toBeNull();
     fireEvent.click(screen.getByTestId('thread-privacy-change'));
@@ -40,7 +40,7 @@ describe('ThreadPrivacyRow', () => {
   });
 
   it('offers no change to anyone but its starter, nor once a colleague has written', () => {
-    render(<ThreadPrivacyRow privacy={privacy({ shared: true, canChange: false })} isMobile={false} />);
+    render(<ThreadPrivacyRow privacy={privacy({ shared: true, canChange: false })} />);
     expect(screen.queryByTestId('thread-privacy-change')).toBeNull();
   });
 });

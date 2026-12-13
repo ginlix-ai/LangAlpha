@@ -275,10 +275,8 @@ export function ThreadSharePanel({
             </div>
             <button
               onClick={handleCopy}
-              className="p-1.5 rounded-md transition-colors shrink-0"
+              className="p-1.5 rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
               style={{ color: copied ? 'var(--color-success)' : 'var(--color-text-secondary)' }}
-              onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = ''; }}
               title={t('share.copyLink')}
             >
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}

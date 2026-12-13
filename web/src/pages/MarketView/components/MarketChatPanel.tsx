@@ -676,25 +676,13 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     gap: 5,
     flexShrink: 0,
     padding: '4px 10px',
-    background: 'transparent',
-    border: '1px solid var(--color-border-default)',
     borderRadius: 8,
-    color: 'var(--color-text-secondary)',
     fontSize: '0.75rem',
     fontWeight: 500,
     cursor: 'pointer',
     transition: 'background var(--motion-quick) var(--ease-out), border-color var(--motion-quick) var(--ease-out), color var(--motion-quick) var(--ease-out)',
   };
-  const headerBtnHover = (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.currentTarget.style.background = 'var(--color-bg-hover)';
-    e.currentTarget.style.borderColor = 'var(--color-border-elevated)';
-    e.currentTarget.style.color = 'var(--color-text-primary)';
-  };
-  const headerBtnLeave = (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.currentTarget.style.background = 'transparent';
-    e.currentTarget.style.borderColor = 'var(--color-border-default)';
-    e.currentTarget.style.color = 'var(--color-text-secondary)';
-  };
+  const headerBtnClass = 'border border-(--color-border-default) text-(--color-text-secondary) hover:bg-(--color-bg-hover) hover:border-(--color-border-elevated) hover:text-(--color-text-primary)';
 
   // Session title: first user message text (truncated) or fallback to "New chat".
   const newChatLabel = t('marketView:chatHistory.newChat');
@@ -737,9 +725,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
             type="button"
             onClick={handleOpenInChat}
             title={t('marketView:chatPanel.openInChat')}
+            className={headerBtnClass}
             style={headerBtnStyle}
-            onMouseEnter={headerBtnHover}
-            onMouseLeave={headerBtnLeave}
           >
             <MessageSquare style={{ width: 13, height: 13 }} />
             {t('marketView:chatPanel.openInChat')}
@@ -748,9 +735,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
           <button
             type="button"
             onClick={onReturnToChat}
+            className={headerBtnClass}
             style={headerBtnStyle}
-            onMouseEnter={headerBtnHover}
-            onMouseLeave={headerBtnLeave}
           >
             <ArrowLeft style={{ width: 13, height: 13 }} />
             {t('marketView:chatPanel.returnToChat')}

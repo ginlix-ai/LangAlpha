@@ -186,10 +186,8 @@ function AddWatchlistItemDialog({
                 <button
                   type="button"
                   onClick={handleBack}
-                  className="p-1.5 -ml-1 rounded-lg transition-colors"
+                  className="p-1.5 -ml-1 rounded-lg transition-colors hover:bg-(--color-bg-hover)"
                   style={{ color: 'var(--color-text-secondary)' }}
-                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--color-bg-hover)'; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
                   aria-label={t('dashboard:addWatchlistDialog.back')}
                 >
                   <ArrowLeft className="h-4 w-4" />

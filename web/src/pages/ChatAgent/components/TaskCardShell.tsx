@@ -61,8 +61,6 @@ export function TaskCardShell({
         tabIndex: 0,
         onClick: onOpen,
         onKeyDown: handleKeyDown,
-        onMouseEnter: (e) => (e.currentTarget.style.borderColor = 'var(--color-border-default)'),
-        onMouseLeave: (e) => (e.currentTarget.style.borderColor = 'var(--color-border-muted)'),
         title: hint,
       }
     : {};
@@ -71,9 +69,9 @@ export function TaskCardShell({
     <div
       {...interactiveProps}
       data-testid={testId}
+      className="border border-(--color-border-muted) [&[role=button]]:hover:border-(--color-border-default)"
       style={{
         background: 'var(--color-bg-tool-card)',
-        border: '1px solid var(--color-border-muted)',
         borderRadius: 12,
         overflow: 'hidden',
         cursor: onOpen ? 'pointer' : 'default',

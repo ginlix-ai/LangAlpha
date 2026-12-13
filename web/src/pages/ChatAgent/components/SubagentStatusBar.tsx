@@ -261,17 +261,10 @@ function SubagentStatusBar({ agent, model, onSendInstruction }: SubagentStatusBa
                 setInputOpen(true);
                 setTimeout(() => inputRef.current?.focus(), 50);
               }}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs transition-colors"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs transition-colors text-(--color-text-tertiary) hover:text-(--color-text-primary)"
               style={{
                 backgroundColor: 'var(--color-bg-elevated)',
-                color: 'var(--color-text-tertiary)',
                 border: '1px solid var(--color-border-elevated)',
-              }}
-              onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
-                e.currentTarget.style.color = 'var(--color-text-primary)';
-              }}
-              onMouseLeave={(e: React.MouseEvent<HTMLButtonElement>) => {
-                e.currentTarget.style.color = 'var(--color-text-tertiary)';
               }}
             >
               <MessageSquarePlus className="h-3.5 w-3.5" />
@@ -340,10 +333,7 @@ function SubagentStatusBar({ agent, model, onSendInstruction }: SubagentStatusBa
               onClick={() => { setInputOpen(false); setInputValue(''); }}
               disabled={sending}
               aria-label={t('common.cancel')}
-              className="p-1 rounded transition-colors"
-              style={{ color: 'var(--color-text-tertiary)' }}
-              onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => { e.currentTarget.style.color = 'var(--color-text-primary)'; }}
-              onMouseLeave={(e: React.MouseEvent<HTMLButtonElement>) => { e.currentTarget.style.color = 'var(--color-text-tertiary)'; }}
+              className="p-1 rounded transition-colors text-(--color-text-tertiary) hover:text-(--color-text-primary)"
             >
               <X className="h-4 w-4" />
             </button>
@@ -354,12 +344,6 @@ function SubagentStatusBar({ agent, model, onSendInstruction }: SubagentStatusBa
               className="p-1 rounded transition-colors"
               style={{
                 color: inputValue.trim() && !sending ? 'var(--color-accent-primary)' : 'var(--color-icon-muted)',
-              }}
-              onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
-                if (inputValue.trim() && !sending) e.currentTarget.style.color = 'var(--color-accent-primary)';
-              }}
-              onMouseLeave={(e: React.MouseEvent<HTMLButtonElement>) => {
-                if (inputValue.trim() && !sending) e.currentTarget.style.color = 'var(--color-accent-primary)';
               }}
             >
               {sending ? <Loader size={16} className="text-current" /> : <Send className="h-4 w-4" />}

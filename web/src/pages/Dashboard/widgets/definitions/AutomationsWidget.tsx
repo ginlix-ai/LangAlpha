@@ -96,13 +96,7 @@ function AutomationRow({
 
   return (
     <div
-      className="group relative w-full flex items-center gap-3 py-2 pr-2 pl-3 rounded-md transition-colors"
-      onMouseEnter={(e) => {
-        e.currentTarget.style.backgroundColor = 'var(--color-bg-hover)';
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.backgroundColor = 'transparent';
-      }}
+      className="group relative w-full flex items-center gap-3 py-2 pr-2 pl-3 rounded-md transition-colors hover:bg-(--color-bg-hover)"
     >
       <button
         type="button"
@@ -148,16 +142,7 @@ function AutomationRow({
             disabled={busy || runBusy}
             title={t('dashboard:widgets.automations.runNow')}
             aria-label={t('dashboard:widgets.automations.runNow')}
-            className="p-1 rounded-md transition-colors disabled:opacity-50"
-            style={{ color: 'var(--color-text-secondary)' }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = 'var(--color-bg-subtle)';
-              e.currentTarget.style.color = 'var(--color-text-primary)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = 'transparent';
-              e.currentTarget.style.color = 'var(--color-text-secondary)';
-            }}
+            className="p-1 rounded-md transition-colors disabled:opacity-50 enabled:hover:bg-(--color-bg-subtle) text-(--color-text-secondary) enabled:hover:text-(--color-text-primary)"
           >
             <Zap className="h-3.5 w-3.5" fill="currentColor" />
           </button>
@@ -172,16 +157,7 @@ function AutomationRow({
             disabled={busy}
             title={canPause ? t('dashboard:widgets.automations.pause') : t('dashboard:widgets.automations.resume')}
             aria-label={canPause ? t('dashboard:widgets.automations.pauseAria') : t('dashboard:widgets.automations.resumeAria')}
-            className="p-1 rounded-md transition-colors disabled:opacity-50"
-            style={{ color: 'var(--color-text-secondary)' }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = 'var(--color-bg-subtle)';
-              e.currentTarget.style.color = 'var(--color-text-primary)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = 'transparent';
-              e.currentTarget.style.color = 'var(--color-text-secondary)';
-            }}
+            className="p-1 rounded-md transition-colors disabled:opacity-50 enabled:hover:bg-(--color-bg-subtle) text-(--color-text-secondary) enabled:hover:text-(--color-text-primary)"
           >
             {canPause ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
           </button>

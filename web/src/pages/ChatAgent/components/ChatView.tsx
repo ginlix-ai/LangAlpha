@@ -1782,7 +1782,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
             <SidebarReveal titlebar />
             <button
               onClick={up}
-              className="p-2 rounded-md transition-colors shrink-0"
+              className="p-2 rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
               style={{ color: 'var(--color-text-primary)' }}
               title={
                 activeAgentId !== 'main'
@@ -1793,8 +1793,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                     ? (state.fromHome === false ? t('chat.backToConversation') : t('agents.backToChiefOfStaff'))
                     : t('workspace.backToThreads')
               }
-              onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = ''; }}
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
@@ -1845,18 +1843,18 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 onPointerEnter={() => { void loadFilePanel(); }}
                 onFocus={() => { void loadFilePanel(); }}
                 aria-pressed={rightPanelType === 'file'}
-                className={cn('transition-colors hover:bg-(--color-border-muted)', isMobile ? 'p-2 rounded-md' : 'p-1.5 -mr-2 rounded-[4px]')}
+                className="transition-colors hover:bg-(--color-border-muted) p-2 rounded-md md:p-1.5 md:-mr-2 md:rounded-[4px]"
                 style={{ color: 'var(--color-text-primary)' }}
                 title={t('chat.workspaceFiles')}
                 aria-label={t('chat.workspaceFiles')}
               >
-                <PanelRight className={isMobile ? 'h-5 w-5' : 'h-4 w-4'} />
+                <PanelRight className="size-5 md:size-4" />
               </button>
             )}
           </div>
         </div>
 
-        {privacy && activeAgentId === 'main' && <ThreadPrivacyRow privacy={privacy} isMobile={isMobile} />}
+        {privacy && activeAgentId === 'main' && <ThreadPrivacyRow privacy={privacy} />}
         {shareDialog}
 
         {/* Content area: Chat Window (+ nav drawer on mobile — desktop nav
@@ -1923,9 +1921,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                     )}
                   >
                     {olderHistory.aligned && (olderHistory.status === 'idle' || olderHistory.status === 'loading') && (
-                      <OlderHistorySkeleton isMobile={isMobile} />
+                      <OlderHistorySkeleton />
                     )}
-                    <div className={`${isMobile ? 'px-3 pt-3' : 'px-6 pt-4'} ${TRANSCRIPT_BOTTOM_PAD} flex justify-center`}>
+                    <div className={`px-3 pt-3 md:px-6 md:pt-4 ${TRANSCRIPT_BOTTOM_PAD} flex justify-center`}>
                       {/* clip, not hidden: hidden makes overflow-y auto, and a sent bubble's
                           rise would overflow this column and flash a scrollbar. */}
                       {/* Beside the minimap the column keeps 48px off each
@@ -1997,7 +1995,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 // Workflow run detail — a run has no transcript of its own;
                 // its progress console replaces the generic subagent layout.
                 <ScrollArea key="subagent" ref={subagentScrollRoot} className={TRANSCRIPT_SCROLL}>
-                  <div className={`${isMobile ? 'px-3 pt-3' : 'px-6 pt-4'} ${TRANSCRIPT_BOTTOM_PAD} flex justify-center`}>
+                  <div className={`px-3 pt-3 md:px-6 md:pt-4 ${TRANSCRIPT_BOTTOM_PAD} flex justify-center`}>
                     <div className="w-full max-w-3xl">
                       <WorkflowRunDetail
                         // Keyed per run: the detail owns local stop state, and
@@ -2017,7 +2015,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 </ScrollArea>
               ) : activeAgent ? (
                 <ScrollArea key="subagent" ref={subagentScrollRoot} className={TRANSCRIPT_SCROLL}>
-                  <div className={`${isMobile ? 'px-3 pt-3' : 'px-6 pt-4'} ${TRANSCRIPT_BOTTOM_PAD} flex justify-center`}>
+                  <div className={`px-3 pt-3 md:px-6 md:pt-4 ${TRANSCRIPT_BOTTOM_PAD} flex justify-center`}>
                     <div className="w-full max-w-3xl space-y-2.5">
                       {/* Task description as header */}
                       {activeAgent.description && (
@@ -2032,7 +2030,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           tasks (no opener) keep the static bubble. */}
                       {activeAgent.prompt && activeAgent.messages?.[0]?.role !== 'user' && (
                         <div className="flex justify-end">
-                          <UserBubble provenance={MAIN_AGENT_PROVENANCE} isMobile={isMobile} className="max-w-[80%]">
+                          <UserBubble provenance={MAIN_AGENT_PROVENANCE} className="max-w-[80%]">
                             <Markdown
                               variant="chat"
                               content={normalizeSubagentText(activeAgent.prompt)}
@@ -2108,7 +2106,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               ref={publishComposerHeight}
               className={cn(
                 'composer-home absolute inset-x-0 bottom-0 z-10 pointer-events-none flex justify-center',
-                isMobile ? 'px-3 pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]' : 'px-4 pt-4 pb-2',
+                'px-3 pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:px-4 md:pt-4 md:pb-2',
               )}
             >
               {/* Re-declares --composer-h for the same reason the transcript
