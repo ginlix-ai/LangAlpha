@@ -192,3 +192,20 @@ def test_a_converge_started_holds_the_next_off_for_an_hour(monkeypatch, tmp_path
     assert install._video_due() is False
     now[0] += install._VIDEO_RETRY_S
     assert install._video_due() is True
+
+
+def test_a_converge_into_another_runtime_holds_nothing_off(monkeypatch, tmp_path):
+    """A computer that moved to another runtime has no wheel in its
+    venv, so a converge started into the old one within the hour holds it
+    off no longer."""
+    _python(monkeypatch, tmp_path)
+    toy = units.validate({"schema": 1, "revision": _SHIPPED.revision, "units": [_toy_wheel(tmp_path)]})
+    monkeypatch.setattr(units, "load", lambda path=None: toy)
+    monkeypatch.setattr(install.daemon, "detach", lambda *args, log: None)
+    install.start_video()
+    assert install._video_due() is False
+
+    moved = tmp_path / "runtime-b" / "venv"
+    (moved / "lib" / "python3.12" / "site-packages").mkdir(parents=True)
+    monkeypatch.setattr(install.sys, "prefix", str(moved))
+    assert install._video_due() is True
