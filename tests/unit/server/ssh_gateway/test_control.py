@@ -78,6 +78,10 @@ class _HealthDb:
     async def tunnel_keep_awake(self, tunnel_id: str) -> bool | None:
         return self.keep_awake
 
+    async def control_requests(self, listening):
+        await asyncio.Event().wait()
+        yield ""  # pragma: no cover
+
     async def diagnostics_ask(self, tunnel_id: str) -> dict | None:
         return self.ask
 
@@ -208,6 +212,7 @@ def test_what_is_not_a_message_is_none():
         assert control.parse(line) is None
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
@@ -267,6 +272,7 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
     assert without["log_tail"] is None
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_hello_and_its_state_are_written_together(tunnels, health, machine):
@@ -279,6 +285,7 @@ async def test_a_hello_and_its_state_are_written_together(tunnels, health, machi
     assert health.said == [[hello, state]]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_hello_whose_write_failed_is_written_on_a_later_try(
@@ -298,6 +305,7 @@ async def test_a_hello_whose_write_failed_is_written_on_a_later_try(
     assert health.said == [[hello, state]]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_channel_takes_one_hello_and_the_next_connect_its_own(tunnels, health, machine):
@@ -313,6 +321,7 @@ async def test_a_channel_takes_one_hello_and_the_next_connect_its_own(tunnels, h
     assert health.said == [[first], [second]]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_machine_that_said_farewell_and_stayed_is_closed_for_it(
@@ -327,6 +336,7 @@ async def test_a_machine_that_said_farewell_and_stayed_is_closed_for_it(
         await asyncio.wait_for(_until(lambda: gateway._ready_forward(TUNNEL) is None), 2)
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_channel_past_its_rate_is_closed(tunnels, health, machine, monkeypatch):
@@ -339,6 +349,7 @@ async def test_a_channel_past_its_rate_is_closed(tunnels, health, machine, monke
     assert health.said == []
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_hello_is_told_the_api_before_the_owner_chose(
@@ -352,6 +363,7 @@ async def test_a_hello_is_told_the_api_before_the_owner_chose(
         assert await box.heard() == [{"type": "settings", "api": API}]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_no_settings_are_sent_with_nothing_to_tell(tunnels, health, machine):
@@ -366,6 +378,7 @@ async def test_no_settings_are_sent_with_nothing_to_tell(tunnels, health, machin
         assert await box.heard() == [{"type": "ack", "of": "sleeping"}]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_diagnostics_nobody_asked_for_are_not_kept(tunnels, health, machine):
@@ -379,6 +392,7 @@ async def test_diagnostics_nobody_asked_for_are_not_kept(tunnels, health, machin
     assert health.diagnostics == []
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_choice_and_an_ask_whose_kicks_were_lost_reach_the_machine(
@@ -438,6 +452,7 @@ async def test_the_listener_rereads_the_rows_each_time_it_is_listening(
     assert order == ["listening", "reread", "listening", "reread"]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_diagnostics_whose_checks_do_not_parse_leave_the_next_kept(
@@ -594,6 +609,7 @@ async def test_a_read_that_keeps_failing_stops_once_the_channel_is_not_current(
     assert session.sent == []
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_kick_with_nothing_asked_sends_nothing(tunnels, machine):
@@ -611,6 +627,7 @@ async def test_a_kick_with_nothing_asked_sends_nothing(tunnels, machine):
         assert await box.heard() == [{"type": "ack", "of": "sleeping"}]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_one_control_channel_a_login_and_only_once_its_forward_is_up(
@@ -634,6 +651,7 @@ async def test_one_control_channel_a_login_and_only_once_its_forward_is_up(
                 await conn.open_session(subsystem=control.SUBSYSTEM)
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_line_past_the_cap_ends_the_channel_and_keeps_the_tunnel(
@@ -649,6 +667,7 @@ async def test_a_line_past_the_cap_ends_the_channel_and_keeps_the_tunnel(
         assert _channel(gateway) is None
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
@@ -677,6 +696,7 @@ async def test_a_machine_that_said_why_it_went_is_the_disconnects_cause(
     assert ended["cause"] == cause
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_machine_whose_tunnel_was_removed_is_told_before_it_is_closed(

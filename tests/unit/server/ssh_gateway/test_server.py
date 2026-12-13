@@ -967,6 +967,7 @@ class TestSupersede:
             assert raised.value.reason == GATEWAY_NOT_CONNECTED
 
 
+@pytest.mark.needs_host("loopback")
 class TestWhyALoginEnded:
     """Each machine login that held a forward ends with a cause, and its
     tunnel's ``disconnected`` event carries the last one's. The gateway's own
