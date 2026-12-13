@@ -190,6 +190,7 @@ export function deriveOverviewQuote(data: OverviewQuoteSource, symbol: string): 
       ? ((lastTrade - earlyAnchor) / earlyAnchor) * 100 : null);
   const { headline, ext } = splitSession(
     {
+      source: q.source,
       price: q.price,
       previousClose: q.previousClose,
       regularClose: q.regularClose,

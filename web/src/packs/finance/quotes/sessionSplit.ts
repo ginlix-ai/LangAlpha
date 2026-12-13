@@ -96,11 +96,15 @@ export function splitSession(
   // session alone (it never rolls), or it still carries that day's change (a
   // row the vendor has not rolled yet).
   const preOpen = session === 'overnight' || session === 'pre';
-  const unrolled = preOpen && (row.regularOnly === true || regularChange != null);
+  // With no older close the regular move is unknown, but the early trade
+  // can still be measured from the official close.
+  const noHistory = session === 'pre' && row.source === 'yfinance' && rowPrev == null
+    && regularChange == null && regularClose != null;
+  const unrolled = preOpen && (row.regularOnly === true || regularChange != null || noHistory);
   const lastClose = !preOpen ? null
     : unrolled ? regularClose ?? (row.regularOnly ? (row.price ?? null) : null)
       : rowPrev;
-  const carriesDay = session === 'post' || unrolled;
+  const carriesDay = session === 'post' || (unrolled && !noHistory);
   const close = session === 'post' ? regularClose : unrolled ? lastClose : prev;
   let headline: SplitFigures | null = null;
   if (close != null) {

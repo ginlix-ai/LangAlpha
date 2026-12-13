@@ -52,6 +52,7 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
  */
 export function sessionFields(snap: SnapshotData | Record<string, unknown>): ExtendedSessionFields {
   return {
+    source: typeof snap.source === 'string' ? snap.source : undefined,
     price: num(snap.price),
     previousClose: num(snap.previous_close),
     regularClose: num(snap.regular_close),
