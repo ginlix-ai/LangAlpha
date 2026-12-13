@@ -25,6 +25,7 @@ export function usePanelFiles({ isHome, workspaceId, workspaceName = null, inclu
   // An @-mention is a bare path the agent reads in its own folder, so the
   // composer offers the view's own files even while the panel shows a sibling's.
   const own = useWorkspaceFiles(showsSibling ? workspaceId : null, { includeSystem });
+  const workspace = showsSibling ? own : shown;
 
   return {
     override,
@@ -36,8 +37,9 @@ export function usePanelFiles({ isHome, workspaceId, workspaceName = null, inclu
     loading: shown.loading,
     error: shown.error,
     refresh: shown.refresh,
-    mentionFiles: showsSibling ? own.files : shown.files,
-    refreshOwn: showsSibling ? own.refreshInBackground : shown.refreshInBackground,
+    mentionFiles: workspace.files,
+    mentionFilesLoading: workspace.loading,
+    refreshOwn: workspace.refreshInBackground,
     /** FilePanel's access props, spread onto every mount. */
     panelAccess: showsSibling
       ? {
