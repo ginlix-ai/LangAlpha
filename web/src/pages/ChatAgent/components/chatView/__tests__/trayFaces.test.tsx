@@ -46,7 +46,7 @@ const PLAN: PlanStep[] = [
 ];
 
 function task(id: string, running: boolean): RosterTask {
-  return { id, name: `Task-${id}`, description: `Work ${id}`, isMainAgent: false, status: running ? 'active' : 'completed', running };
+  return { id, name: `Task-${id}`, description: `Work ${id}`, status: running ? 'active' : 'completed', running };
 }
 
 function analyst(id: string, running: boolean): RosterAnalyst {

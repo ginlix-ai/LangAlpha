@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as z from 'zod/mini';
 import { userLocalStorage } from '@/lib/userStorage';
 import type { FileLocation } from '../../utils/fileLocation';
+import { createChatSession, type ChatSession } from './chatSession';
 import { freshStrips, tabsStorageKey, threadTabsStorageKey } from './freshStrips';
 import { drivePathKey } from '@/pages/Drive/drivePaths';
 import type { DriveLocation } from '@/lib/driveLinks';
 import { packTabKind } from './tabKinds';
-import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN, type BaseTabKind, type DriveTabSpec, type PreviewSpec, type TabKindName, type ToolTabSpec } from './types';
+import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN, type BaseTabKind, type ChatTabSpec, type DriveTabSpec, type PreviewSpec, type TabKindName, type ToolTabSpec } from './types';
 
 /**
  * What one tab shows. The empty tab is the panel's landing surface and its
@@ -69,6 +70,7 @@ type TabBody =
   }
   | { kind: 'pack'; packKind: string; spec: object }
   | ({ kind: 'drive'; preview: boolean } & DriveTabSpec)
+  | ({ kind: 'chat'; session: ChatSession } & ChatTabSpec)
   | ({ kind: 'tool'; preview: boolean } & ToolTabSpec)
   | { kind: 'sources'; preview: boolean; messageId: string }
   | { kind: 'message'; preview: boolean; messageId: string };
@@ -102,7 +104,7 @@ export type HistoryDirection = 'back' | 'forward';
 const MAX_HISTORY = 50;
 
 /** The kinds that live only as long as the transcript, or the watch, they point into. */
-const EPHEMERAL_KINDS = ['tool', 'sources', 'message', 'status'] as const satisfies readonly FileTab['kind'][];
+const EPHEMERAL_KINDS = ['tool', 'sources', 'message', 'chat', 'status'] as const satisfies readonly FileTab['kind'][];
 type EphemeralKind = (typeof EPHEMERAL_KINDS)[number];
 type PersistableTab = Exclude<FileTab, { kind: 'empty' | EphemeralKind }>;
 
@@ -367,7 +369,8 @@ function sameView(a: TabBody, b: TabBody): boolean {
       return !!kind && showsPackView(b, a.packKind, kind.id(a.spec));
     }
     case 'drive': return b.kind === 'drive' && drivePlaceKey(a.loc) === drivePlaceKey(b.loc);
-    case 'tool': return b.kind === 'tool' && b.toolCallId === a.toolCallId;
+    case 'chat': return b.kind === 'chat' && b.chatId === a.chatId;
+    case 'tool': return b.kind === 'tool' && b.toolCallId === a.toolCallId && b.agentId === a.agentId;
     case 'sources': return b.kind === 'sources' && b.messageId === a.messageId;
     case 'message': return b.kind === 'message' && b.messageId === a.messageId;
     default: return b.kind === a.kind;
@@ -773,12 +776,19 @@ export function useFileTabs(
    * first open lands on the loaned tool tab, so reading through a turn's rows
    * never piles tabs up.
    */
-  const openTool = useCallback(({ toolCallId }: ToolTabSpec) => {
-    setState((prev) => place(prev, (t) => t.kind === 'tool' && t.toolCallId === toolCallId, (existing) => ({
-      kind: 'tool',
-      toolCallId,
+  const openTool = useCallback(({ toolCallId, agentId }: ToolTabSpec) => {
+    setState((prev) => place(prev, (t) => t.kind === 'tool' && t.toolCallId === toolCallId && t.agentId === agentId, (existing) => ({
+      kind: 'tool', toolCallId, agentId,
       preview: existing?.kind === 'tool' ? existing.preview : true,
     }), { loan: true }));
+  }, []);
+
+  // Keep each conversation beside the files and tool results opened from it.
+  const openChat = useCallback(({ chatId, title }: ChatTabSpec) => {
+    setState((prev) => place(prev, (t) => t.kind === 'chat' && t.chatId === chatId, (existing) => ({
+      kind: 'chat', chatId, title,
+      session: existing?.kind === 'chat' ? existing.session : createChatSession(),
+    })));
   }, []);
 
   /**
@@ -941,6 +951,7 @@ export function useFileTabs(
     updateTab,
     retargetTab,
     openTool,
+    openChat,
     openSources,
     openMessage,
     openDrive,
@@ -954,7 +965,7 @@ export function useFileTabs(
   }), [
     state.tabs, activeTab, openPaths,
     activate, openFile, pinTab, closeTab, closeTabs, closeOut, newTab, showListing, openSettings, openMemory, openStatus, openBrowser,
-    openPreview, openTab, updateTab, retargetTab, openTool, openSources, openMessage, openDrive, goDrive, trackDrive, patchTab, clearLocation, historyTarget, stepHistory, forgetPaths,
+    openPreview, openTab, updateTab, retargetTab, openTool, openChat, openSources, openMessage, openDrive, goDrive, trackDrive, patchTab, clearLocation, historyTarget, stepHistory, forgetPaths,
   ]);
 }
 

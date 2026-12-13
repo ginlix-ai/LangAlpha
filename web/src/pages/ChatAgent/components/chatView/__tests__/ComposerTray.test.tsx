@@ -96,7 +96,7 @@ function wakeup(over: Partial<Wakeup>): Wakeup {
 }
 
 function task(id: string, description: string, running = true): RosterTask {
-  return { id, name: `Task-${id}`, description, isMainAgent: false, status: running ? 'active' : 'completed', running };
+  return { id, name: `Task-${id}`, description, status: running ? 'active' : 'completed', running };
 }
 
 function listed(...rows: RosterTask[]): TrayContents['tasks'] {

@@ -9,14 +9,11 @@ import type { NavWorkspace } from '../hooks/useNavigationData';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import {
   expandedWorkspaces,
-  expandedThreads,
   notifyNavExpansion,
   subscribeNavExpansion,
   getNavExpansionVersion,
   toggleWorkspaceExpansion,
-  toggleThreadExpansion,
 } from './navExpansionStore';
-import type { SidebarAgentRow } from '../session/subagents/subagentStatus';
 import { WorkspaceTreeRow, WorkspaceDragChip } from './NavigationRows';
 import type { ThreadsData } from './NavigationRows';
 import { useArchiveThreadConfirm } from './threadArchiveAction';
@@ -46,13 +43,7 @@ interface NavigationPanelProps {
   workspaceThreads: Record<string, ThreadsData>;
   currentWorkspaceId?: string | null;
   currentThreadId?: string | null;
-  /** Pre-derived nav rows (see toSidebarAgentRow) — status is already the
-   *  display status, so this panel never re-derives it. */
-  agents?: SidebarAgentRow[];
-  activeAgentId?: string | null;
   expandWorkspace: (wsId: string) => void;
-  onSelectAgent: (agentId: string) => void;
-  onRemoveAgent?: (agentId: string) => void;
   onNavigateThread: (wsId: string, threadId: string) => void;
   hasMore?: boolean;
   onLoadMore?: () => void;
@@ -127,7 +118,7 @@ const MAX_REVEAL_PAGES = 20;
 
 /**
  * NavigationPanel -- hover-triggered overlay sidebar showing
- * Workspace -> Thread -> Agent hierarchy.
+ * Workspace and thread hierarchy.
  *
  * The rows themselves live in ./NavigationRows; this file owns the tree's
  * state: expansion, inline rename, drag orchestration, and paging. Motion and
@@ -145,11 +136,7 @@ function NavigationPanel({
   workspaceThreads,
   currentWorkspaceId,
   currentThreadId,
-  agents,
-  activeAgentId,
   expandWorkspace,
-  onSelectAgent,
-  onRemoveAgent,
   onNavigateThread,
   hasMore,
   onLoadMore,
@@ -208,25 +195,13 @@ function NavigationPanel({
   // Subscribe to the shared expansion store (navExpansionStore). One panel mounts
   // per cached ChatView instance; subscribing re-renders this panel whenever any
   // instance toggles a folder, so cached ChatViews never show stale folder state.
-  const navExpansionVersion = useSyncExternalStore(subscribeNavExpansion, getNavExpansionVersion);
+  const version = useSyncExternalStore(subscribeNavExpansion, getNavExpansionVersion);
+  // Render from a snapshot so memoized rows see changes to the shared Set.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the version tracks in-place mutations
+  const openFolders = useMemo(() => new Set(expandedWorkspaces), [version]);
 
-  // The store mutates one long-lived Set rather than replacing it, so the Set
-  // itself is a constant and says nothing about what changed. The memoized
-  // workspace rows compare it by reference, so handing them the live Set froze
-  // a thread's agent rows in whatever state they first rendered. Copy it when
-  // the store's version moves: the reference then changes exactly when the
-  // expansion did, and not once per streamed token.
-  const expandedThreadIds = useMemo(
-    () => new Set(expandedThreads),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- version IS the signal
-    [navExpansionVersion],
-  );
-
-  // Seed the current workspace/thread as expanded, then keep them expanded when
-  // they change. A layout effect (not a render-phase mutation) runs before paint,
-  // so the folder still renders open on first paint with no flicker — but it goes
-  // through notifyNavExpansion, so the useSyncExternalStore version always tracks
-  // the Set contents (no torn snapshot across cached panels under React 19).
+  // Open the current workspace before paint. Notify subscribers so the version
+  // tracks the folder state across cached panels.
   React.useLayoutEffect(() => {
     if (currentWorkspaceId) {
       if (!expandedWorkspaces.has(currentWorkspaceId)) {
@@ -236,13 +211,6 @@ function NavigationPanel({
       expandWorkspace(currentWorkspaceId);
     }
   }, [currentWorkspaceId, expandWorkspace]);
-
-  React.useLayoutEffect(() => {
-    if (currentThreadId && currentThreadId !== '__default__' && !expandedThreads.has(currentThreadId)) {
-      expandedThreads.add(currentThreadId);
-      notifyNavExpansion();
-    }
-  }, [currentThreadId]);
 
   // Auto-reveal the active thread when it lives beyond the first page. A thread
   // you open can sit inside the collapsed "Show more" tail (it's older than the
@@ -289,10 +257,6 @@ function NavigationPanel({
     // calling it on a collapse would fire a needless re-fetch.
     if (!wasExpanded) expandWorkspace(wsId);
   }, [expandWorkspace]);
-
-  const toggleThread = useCallback((threadId: string) => {
-    toggleThreadExpansion(threadId);
-  }, []);
 
   // Inline workspace rename — the name span becomes a text input while editing.
   // Refs shadow the editing state so the blur/Enter commit reads fresh values and
@@ -431,22 +395,16 @@ function NavigationPanel({
       <WorkspaceTreeRow
         key={wsId}
         ws={ws}
-        isExpanded={expandedWorkspaces.has(wsId)}
+        isExpanded={openFolders.has(wsId)}
         isCurrent={wsId === currentWorkspaceId}
         isMobile={isMobile}
         dragDisabled={dragDisabled}
         threadsData={workspaceThreads[wsId]}
         currentThreadId={currentThreadId}
-        expandedThreadIds={expandedThreadIds}
-        agents={agents}
-        activeAgentId={activeAgentId}
         wsActions={rowActions}
         rename={renamingWsId === wsId ? activeRename : inactiveRename}
         onToggleWorkspace={toggleWorkspace}
-        onToggleThread={toggleThread}
         onNavigateThread={onNavigateThread}
-        onSelectAgent={onSelectAgent}
-        onRemoveAgent={onRemoveAgent}
         onLoadMoreThreads={onLoadMoreThreads}
         onPinWorkspace={shared ? undefined : onPinWorkspace}
         onNewThread={onNewThread}
@@ -483,7 +441,7 @@ function NavigationPanel({
             onDragCancel={handleWorkspaceDragCancel}
             clampOverlay={clampChipToBlock}
             overlay={activeDragWs ? (
-              <WorkspaceDragChip ws={activeDragWs} expanded={expandedWorkspaces.has(activeDragWs.workspace_id)} />
+              <WorkspaceDragChip ws={activeDragWs} expanded={openFolders.has(activeDragWs.workspace_id)} />
             ) : null}
           >
           {workspaces.map((ws) => {

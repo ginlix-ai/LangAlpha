@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { computeAgentArtifactRouting, type ArtifactDestination, type PanelDestination } from '../../utils/agentArtifactRouting';
+import { computeAgentArtifactRouting, type PanelDestination } from '../../utils/agentArtifactRouting';
 import type { ComputerFolders } from '../../utils/agentPaths';
 import { isValidUuid } from '../../utils/uuid';
 import { isOneShotKind, stampTarget, type PanelTarget, type UnsequencedTarget } from '../filePanel/types';
@@ -80,7 +80,7 @@ interface PanelClick {
   comment?: string;
 }
 
-export type PanelOpen = (dest: ArtifactDestination, click?: PanelClick) => void;
+type PanelOpen = (target: UnsequencedTarget, namedWorkspace?: string | null) => void;
 
 function clicked(target: PanelDestination, { location, pin, comment }: PanelClick): UnsequencedTarget {
   if (target.kind === 'drive') return { ...target, pin: !!pin };
@@ -108,17 +108,12 @@ export function usePanelOpen({ workspaceId, override, setOverride, land, leave }
   /** The panel's leave guard (usePanelAsks). */
   leave: RouteLeaveGuard;
 }): PanelOpen {
-  return useCallback((dest, click = {}) => {
-    if (dest.workspaceId && !isValidUuid(dest.workspaceId)) {
-      console.warn('[FilePanel] ignoring artifact ref with invalid workspace id', dest.workspaceId);
-      return;
-    }
-    const target = clicked(dest.target, click);
+  return useCallback((target, namedWorkspace = null) => {
     // Another workspace's strip replaces this one's, drafts included. Only a
     // change in the workspace the panel shows does that; clearing an unset
     // override keeps the strip.
     const shown = (id: string | null) => id || workspaceId;
-    const nextOverride = nextPanelOverride(dest.workspaceId, workspaceId);
+    const nextOverride = nextPanelOverride(namedWorkspace, workspaceId);
     const switching = shown(nextOverride) !== shown(override);
     const go = () => {
       if (nextOverride !== override) setOverride(nextOverride);
@@ -136,6 +131,11 @@ export function usePanelOpen({ workspaceId, override, setOverride, land, leave }
  */
 export function usePanelLinkOpen(open: PanelOpen, folders: ComputerFolders | null): OpenFileHandler {
   return useCallback<OpenFileHandler>((rawPath, targetWorkspaceId, location, opts) => {
-    open(computeAgentArtifactRouting(rawPath, targetWorkspaceId, folders), { location, pin: opts?.pin, comment: opts?.comment });
+    const { target, workspaceId } = computeAgentArtifactRouting(rawPath, targetWorkspaceId, folders);
+    if (workspaceId && !isValidUuid(workspaceId)) {
+      console.warn('[FilePanel] ignoring artifact ref with invalid workspace id', workspaceId);
+      return;
+    }
+    open(clicked(target, { location, pin: opts?.pin, comment: opts?.comment }), workspaceId);
   }, [open, folders]);
 }

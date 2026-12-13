@@ -152,7 +152,7 @@ const CMD_LONG = command('3f9a1c2e7d10', 'Rebuild the factor cache for every tic
 const CMDS = [CMD_LONG, command('a41c0e9b2f37', 'Run 10-year backtest', 9), command('77c0e41a9b2e', 'Pull filings for 500 tickers', 6), command('0b9d3c6e1a58', 'Train the regime model', 4), command('e2f4a6b8c0d1', 'Serve the dashboard', 2)];
 
 function task(id: string, description: string, running: boolean, status: RosterTask['status'] = running ? 'active' : 'completed'): RosterTask {
-  return { id: `task:${id}`, name: `Task-${id}`, description, isMainAgent: false, status, running };
+  return { id: `task:${id}`, name: `Task-${id}`, description, status, running };
 }
 const TASK_LONG = task('k7Xm2p', 'Compare the momentum literature since 1993 across every published replication and summarize the effect sizes by decade', true);
 const TASKS = [TASK_LONG, task('Qm3xLp', 'Summarize the Fed minutes', true), task('r7Kp2q', 'Extract NVDA segment data', true), task('z1Yt9w', 'Draft the chart captions', false)];

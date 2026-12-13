@@ -44,6 +44,7 @@ export function panelWidthKind(kind: PanelTabKind | null): PanelWidthKind {
       return 'detail';
     case null:
     case 'empty':
+    case 'chat':
     case 'file':
     case 'drive':
     case 'settings':

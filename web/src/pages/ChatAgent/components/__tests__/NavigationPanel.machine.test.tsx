@@ -64,11 +64,7 @@ function renderPanel() {
           workspaceThreads={{}}
           currentWorkspaceId={null}
           currentThreadId={null}
-          agents={[]}
-          activeAgentId={null}
           expandWorkspace={vi.fn()}
-          onSelectAgent={vi.fn()}
-          onRemoveAgent={vi.fn()}
           onNavigateThread={vi.fn()}
         />
       </QueryClientProvider>

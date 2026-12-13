@@ -754,8 +754,7 @@ export function handleWorkflowLifecycle({ taskId, event, refs, updateSubagentCar
   reduceWorkflowRunFrame(taskId, taskRefs, prev, event, updateSubagentCard);
 
   // Stamp identity + ownership on the child's floating card as it is
-  // dispatched, before its own lane streams anonymous content — the sidebar
-  // hides owner-children, and the label names the drill-in.
+  // dispatched. Status lists the owning run and the drill-in names the child.
   if (event.phase === 'child_started' && typeof event.child_task_id === 'string') {
     const childAgentId = `task:${event.child_task_id}`;
     updateSubagentCard(childAgentId, {

@@ -204,7 +204,7 @@ export function describeMember(
     live,
     model,
     // A launch that never ran has nothing to open: opening it would mint a tab
-    // and a sidebar row for a subagent that does not exist. A refused
+    // for a subagent that does not exist. A refused
     // follow-up still names the task it was aimed at, which does.
     openInfo: kind === 'refused' && !task.resumeTargetId
       ? undefined

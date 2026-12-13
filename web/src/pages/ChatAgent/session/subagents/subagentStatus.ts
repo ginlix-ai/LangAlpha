@@ -50,6 +50,16 @@ export function isTerminalStatus(
   return status != null && TERMINAL_STATUSES.has(status);
 }
 
+/** A reconnect can redeliver a close without any of the task's messages.
+ * An empty live card, on the other hand, may belong to a new run. */
+export function shouldReadTaskReplay(card?: {
+  isActive?: boolean;
+  status?: string;
+  messages?: readonly unknown[];
+}): boolean {
+  return !card || (card.isActive === false && isTerminalStatus(card.status) && !card.messages?.length);
+}
+
 /**
  * The one predicate that decides whether a tool result is a failure, for every
  * consumer (timeline row, render blocks, detail header, subagent settle).
@@ -155,60 +165,10 @@ export function deriveSubagentStatus(agent: {
   return hasMessages ? 'active' : 'initializing';
 }
 
-/** The only agent fields a nav-tree row renders. Rows are projected once at
- * the publisher (useSubagentTabs) with identity kept stable while these
- * fields are unchanged — that stability is what keeps streamed subagent
- * chunks from re-rendering the whole tree. */
-export interface SidebarAgentRow {
-  id: string;
-  name: string;
-  description: string;
-  isMainAgent: boolean;
-  status: SubagentDisplayStatus;
+export function isTaskLive(agent: Parameters<typeof deriveSubagentStatus>[0]): boolean {
+  return !isTerminalStatus(deriveSubagentStatus(agent));
 }
 
-/** What a row is called: a subagent by its task's description when it has one. */
-export function sidebarAgentRowLabel(row: SidebarAgentRow): string {
-  const description = row.description.trim();
-  return !row.isMainAgent && description ? description : row.name;
-}
-
-export function toSidebarAgentRow(agent: {
-  id: string;
-  name: string;
-  description?: string;
-  isMainAgent?: boolean;
-  status?: string;
-  messages?: unknown[];
-}): SidebarAgentRow {
-  return {
-    id: agent.id,
-    name: agent.name,
-    // JSON wire shape may carry null (or other non-strings) — normalize here
-    // so row consumers can trim/render without re-guarding.
-    description: typeof agent.description === 'string' ? agent.description : '',
-    isMainAgent: !!agent.isMainAgent,
-    status: agent.isMainAgent ? 'active' : deriveSubagentStatus(agent),
-  };
-}
-
-export function sidebarAgentRowsEqual(
-  a: readonly SidebarAgentRow[],
-  b: readonly SidebarAgentRow[],
-): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i];
-    const y = b[i];
-    if (
-      x.id !== y.id ||
-      x.name !== y.name ||
-      x.description !== y.description ||
-      x.isMainAgent !== y.isMainAgent ||
-      x.status !== y.status
-    ) {
-      return false;
-    }
-  }
-  return true;
+export function subagentLabel(task: { description: string; name: string }): string {
+  return task.description.trim() || task.name;
 }

@@ -192,10 +192,7 @@
     "forkPreparingHint": "Copying the chat into a new one. A long chat takes a little while.",
     "onComputer": "On {{name}} · {{kind}}",
     "noConversations": "No conversations yet",
-    "workspaceFallback": "Workspace",
-    "collapseAgents": "Collapse agents",
-    "expandAgents": "Expand agents",
-    "removeAgent": "Remove agent"
+    "workspaceFallback": "Workspace"
   },
   "workspace": {
     "workspaces": "Workspaces",

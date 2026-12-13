@@ -19,7 +19,7 @@ import { cn } from '@/lib/utils';
 import type { PlanStep } from '@/types/chat';
 import type { CommandRun } from '@/types/commands';
 import type { WakeupList } from '@/types/wakeups';
-import { sidebarAgentRowLabel } from '../../session/subagents/subagentStatus';
+import { subagentLabel } from '../../session/subagents/subagentStatus';
 import { DispatchStatusGlyph } from '../dispatchStatusUi';
 import { SubagentGlyph } from '../mcp/subagentGlyph';
 import { RunGlyph } from '../messageList/runCard';
@@ -327,7 +327,7 @@ function tasksFace({ rows, unnamedRunning }: TrayTasks, density: TrayDensity, { 
   // A lone task the chip opens, unless it also spins for a task it cannot name.
   if (rows.length === 1 && !unnamedRunning) {
     const [lone] = rows;
-    const label = sidebarAgentRowLabel(lone);
+    const label = subagentLabel(lone);
     return loneRowFace({ glyph: <TaskGlyph row={lone} />, label, title: label }, density);
   }
   const running = rows.filter((row) => row.running).length;

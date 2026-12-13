@@ -67,7 +67,7 @@ export interface MessageActions {
    *  shared chat has none, the market page only its chart). */
   onOpenArtifactComment?: ArtifactCommentOpeners;
   /** Opens a tool call's result by id; the host reads the live record. */
-  onToolCallDetailClick?: (toolCallId: string) => void;
+  onToolCallDetailClick?: (toolCallId: string, agentId?: string) => void;
   onAnswerQuestion?: (answer: string, questionId: string, interruptId: string) => void;
   onSkipQuestion?: (questionId: string, interruptId: string) => void;
   onApproveCreateWorkspace?: (proposalData: Record<string, unknown>) => void;

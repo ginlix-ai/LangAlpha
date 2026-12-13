@@ -1,13 +1,10 @@
-// Shared expansion state for the workspace nav panel (which workspace folders and
-// which threads' agent groups are open). One NavigationPanel mounts per cached
-// ChatView instance, so this state must live OUTSIDE any component to stay
-// consistent as the user switches threads/workspaces.
+// Workspace folders stay expanded across cached panels and route changes.
 //
 // It lives in its own module (not in NavigationPanel.tsx) for two reasons:
 //   1. NavigationPanel.tsx can then export only its component, so Vite Fast
 //      Refresh hot-swaps it cleanly during dev instead of forcing a full reload.
 //   2. The state is anchored on `globalThis`, so even if this module is itself
-//      re-evaluated by HMR the panels keep reading the SAME sets. A second set
+//      re-evaluated by HMR the panels keep reading the same set. A second set
 //      instance would desync cached panels: a folder opened in one panel would
 //      render collapsed in another.
 //
@@ -16,7 +13,6 @@
 
 interface NavExpansionState {
   workspaces: Set<string>;
-  threads: Set<string>;
   version: number;
   listeners: Set<() => void>;
 }
@@ -26,11 +22,10 @@ const root = globalThis as unknown as Record<string, unknown>;
 
 const state: NavExpansionState =
   (root[KEY] as NavExpansionState | undefined) ??
-  ((root[KEY] = { workspaces: new Set<string>(), threads: new Set<string>(), version: 0, listeners: new Set<() => void>() }) as NavExpansionState);
+  ((root[KEY] = { workspaces: new Set<string>(), version: 0, listeners: new Set<() => void>() }) as NavExpansionState);
 
-// Live sets — read directly in render; mutate then call notifyNavExpansion().
+// Live set — read directly in render; mutate then call notifyNavExpansion().
 export const expandedWorkspaces = state.workspaces;
-export const expandedThreads = state.threads;
 
 // Live external store: bump a version and ping every subscribed panel so cached
 // ChatViews re-render on any toggle and never show stale folder state.
@@ -60,17 +55,6 @@ export function toggleWorkspaceExpansion(workspaceId: string): void {
   notifyNavExpansion();
 }
 
-// Toggle a thread's agent-group open/closed. Mirrors toggleWorkspaceExpansion so
-// both expansion mutations live in the store rather than half here, half inline.
-export function toggleThreadExpansion(threadId: string): void {
-  if (state.threads.has(threadId)) {
-    state.threads.delete(threadId);
-  } else {
-    state.threads.add(threadId);
-  }
-  notifyNavExpansion();
-}
-
 // Reset on logout/teardown. Bumps the version via notifyNavExpansion() like
 // every other mutator, so the store API stays uniform and no future caller has
 // to know this path is special. On logout the panel is already unmounted, so
@@ -80,7 +64,6 @@ export function toggleThreadExpansion(threadId: string): void {
 // repaints the affected row.
 export function resetNavPanelExpansion(): void {
   state.workspaces.clear();
-  state.threads.clear();
   notifyNavExpansion();
 }
 

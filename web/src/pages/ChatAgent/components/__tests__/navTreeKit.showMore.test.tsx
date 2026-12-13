@@ -36,7 +36,6 @@ function Panel() {
           currentWorkspaceId="ws-a"
           currentThreadId={null}
           expandWorkspace={vi.fn()}
-          onSelectAgent={vi.fn()}
           onNavigateThread={vi.fn()}
           onLoadMoreThreads={() => setThreads((now) => ({ ...now, loading: true }))}
           onReorderWorkspace={vi.fn()}

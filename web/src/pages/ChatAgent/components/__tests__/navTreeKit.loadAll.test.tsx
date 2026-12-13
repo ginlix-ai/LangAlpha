@@ -38,7 +38,6 @@ describe('nav tree kit swap', () => {
         currentWorkspaceId="ws-a"
         currentThreadId={null}
         expandWorkspace={vi.fn()}
-        onSelectAgent={vi.fn()}
         onNavigateThread={vi.fn()}
         hasMore
         onLoadMore={vi.fn()}

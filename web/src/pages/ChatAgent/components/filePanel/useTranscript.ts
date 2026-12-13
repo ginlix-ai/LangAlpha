@@ -1,5 +1,7 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 import type { MessageProvenance, ProvenanceRecord } from '@/types/chat';
+import type { AgentInfo } from '../chatView/types';
+import type { MessageActions } from '../messageList/MessageActionsContext';
 import type { WriteEvent } from '../../utils/fileRefResolver';
 import type { ToolCallProcessRecord } from '../ToolCallDetailView';
 
@@ -12,10 +14,19 @@ import type { ToolCallProcessRecord } from '../ToolCallDetailView';
 /** A message another thread's agent sent, as its report row holds it. */
 export type ReceivedMessage = Extract<MessageProvenance, { kind: 'agent_message' }>;
 
+export interface Conversation {
+  agent: AgentInfo;
+  threadId?: string;
+  navigation: MessageActions;
+  sendInstruction: (text: string, agentId: string) => Promise<void>;
+}
+
 export interface TranscriptReader {
+  /** Null while replay is rebuilding the task, undefined if it is absent. */
+  conversation: (chatId: string) => Conversation | null | undefined;
   subscribe: (onChange: () => void) => () => void;
   /** A tool call's live record: the main transcript first, then each subagent's. */
-  toolCall: (toolCallId: string) => ToolCallProcessRecord | undefined;
+  toolCall: (toolCallId: string, agentId?: string) => ToolCallProcessRecord | undefined;
   /** One turn's provenance. */
   sources: (messageId: string) => Record<string, ProvenanceRecord> | undefined;
   /** A received agent message by the server's id for it; undefined once its row has left the transcript. */

@@ -23,6 +23,7 @@ function open(isMobile: boolean) {
     containerRef: { current: null },
     setFilePanelWorkspaceId,
     messages: props.messages ?? MESSAGES,
+    subagentTranscripts: [{ agent: 'task:a', messages: MESSAGES }],
   }), { initialProps: { isMobile } as { isMobile: boolean; messages?: readonly TranscriptMessage[] }, wrapper: ({ children }) => <MemoryRouter>{children}</MemoryRouter> });
 }
 
@@ -43,12 +44,13 @@ describe('the detail sheet', () => {
 
   it('lands the call it was showing as a tool tab when the viewport widens', () => {
     const { result, rerender } = open(true);
-    act(() => result.current.handleToolCallDetailClick('tc1'));
+    act(() => result.current.handleToolCallDetailClick('tc1', 'task:a'));
+    expect(result.current.detailToolCall?._agent).toBe('task:a');
 
     act(() => rerender({ isMobile: false }));
 
     expect(result.current.rightPanelType).toBe('file');
-    expect(result.current.panelTarget).toMatchObject({ kind: 'tool', toolCallId: 'tc1' });
+    expect(result.current.panelTarget).toMatchObject({ kind: 'tool', toolCallId: 'tc1', agentId: 'task:a' });
     expect(result.current.detailToolCall).toBeNull();
   });
 });

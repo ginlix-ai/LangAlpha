@@ -17,7 +17,6 @@ import { DraftPencil } from '@/components/ui/draft-mark';
 import { useChatRoute } from './useChatRoute';
 import { paletteKeyShortcuts, paletteShortcut, useCommandPalette } from '../CommandPalette/CommandPaletteProvider';
 import { useOpenCreateWorkspace } from '../CreateWorkspaceHost';
-import { useSidebarAgents } from '@/pages/ChatAgent/components/sidebarAgentsBridge';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { GettingStartedGate } from '@/pages/Onboarding';
 import { SIDEBAR_DEFAULT_WIDTH, clampSidebarWidth } from './sidebarWidth';
@@ -107,12 +106,6 @@ function AppSidebar({ hidden, width, onWidthChange, peek, panelRef }: AppSidebar
   }, [onWidthChange]);
 
   const { currentWorkspaceId, currentThreadId } = useChatRoute();
-  // Subagent registry published by the visible ChatView (sidebarAgentsBridge).
-  // Only surfaced when the slice belongs to the thread this sidebar shows as
-  // current — a stale slice from another thread must never render a tree.
-  const sidebarAgents = useSidebarAgents();
-  const agentsSlice = sidebarAgents && sidebarAgents.threadId === currentThreadId ? sidebarAgents : null;
-
   // DESKTOP INTENT: the tree's ✎ opens the workspace HOME (thread gallery —
   // centered composer + recent tasks, Codex-style D14), not a blank thread.
   // The mobile drawer deliberately differs; see ChatView's handleNewThread.
@@ -129,7 +122,6 @@ function AppSidebar({ hidden, width, onWidthChange, peek, panelRef }: AppSidebar
   const navTreeProps = useNavTreeProps({
     currentWorkspaceId,
     currentThreadId,
-    agents: agentsSlice,
     onNewThread: openWorkspaceHome,
   });
 

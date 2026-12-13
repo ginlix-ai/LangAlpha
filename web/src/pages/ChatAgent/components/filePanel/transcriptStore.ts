@@ -2,12 +2,15 @@ import { useLayoutEffect, useState } from 'react';
 import type { ProvenanceRecord } from '@/types/chat';
 import type { WriteEvent } from '../../utils/fileRefResolver';
 import { findInTranscripts, NO_TRANSCRIPTS, type LaneTranscript, type TranscriptMessage } from '../chatView/toolCallLookup';
-import type { TranscriptReader } from './useTranscript';
+import type { Conversation, TranscriptReader } from './useTranscript';
 
 /** What a transcript store reads from; published again whenever any of it changes. */
 export interface TranscriptSource {
   messages: readonly TranscriptMessage[];
   subagentTranscripts?: readonly LaneTranscript[];
+  getAgent?: (id: string) => Conversation['agent'] | undefined;
+  replaying?: boolean;
+  chatActions?: Omit<Conversation, 'agent'>;
   /** The thread's Write/Edit log off `messages`, newest first. */
   collectWrites?: ((messages: readonly TranscriptMessage[]) => WriteEvent[]) | null;
 }
@@ -30,12 +33,24 @@ export function createTranscriptStore(initial: TranscriptSource) {
   // publishes a new source every frame around the same messages.
   let writes: { messages: TranscriptSource['messages'] | null; collect: TranscriptSource['collectWrites']; value: readonly WriteEvent[] } = { messages: null, collect: null, value: NO_WRITES };
 
+  const conversations = new WeakMap<Conversation['agent'], Conversation>();
   const reader: TranscriptReader = {
+    conversation: (id) => {
+      const agent = source.getAgent?.(id);
+      const actions = source.chatActions;
+      if (!agent || !actions) return source.replaying ? null : undefined;
+      const kept = conversations.get(agent);
+      if (kept && kept.navigation === actions.navigation && kept.threadId === actions.threadId
+        && kept.sendInstruction === actions.sendInstruction) return kept;
+      const value = { agent, ...actions };
+      conversations.set(agent, value);
+      return value;
+    },
     subscribe: (onChange) => {
       listeners.add(onChange);
       return () => { listeners.delete(onChange); };
     },
-    toolCall: (toolCallId) => findInTranscripts(source.messages, source.subagentTranscripts ?? NO_TRANSCRIPTS, toolCallId),
+    toolCall: (toolCallId, agentId) => findInTranscripts(source.messages, source.subagentTranscripts ?? NO_TRANSCRIPTS, toolCallId, agentId),
     sources: (messageId) => source.messages.find((m) => m.id === messageId)?.provenanceRecords,
     agentMessage: (messageId) => {
       for (const m of source.messages) {
@@ -88,14 +103,8 @@ export function createTranscriptStore(initial: TranscriptSource) {
  * each change is published after the commit that made it, and a component
  * reading through it renders again only when its read changed.
  */
-export function useTranscriptReader(
-  messages: readonly TranscriptMessage[],
-  subagentTranscripts: readonly LaneTranscript[] = NO_TRANSCRIPTS,
-  collectWrites: TranscriptSource['collectWrites'] = null,
-): TranscriptReader {
-  const [store] = useState(() => createTranscriptStore({ messages, subagentTranscripts, collectWrites }));
-  useLayoutEffect(() => {
-    store.publish({ messages, subagentTranscripts, collectWrites });
-  }, [store, messages, subagentTranscripts, collectWrites]);
+export function useTranscriptReader(source: TranscriptSource): TranscriptReader {
+  const [store] = useState(() => createTranscriptStore(source));
+  useLayoutEffect(() => store.publish(source), [store, source]);
   return store.reader;
 }

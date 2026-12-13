@@ -17,6 +17,8 @@ import { useTranscriptRead, type TranscriptReader } from './useTranscript';
 import { withCopy } from '@/i18n';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 
+// The gallery also loads the file panel, without the chat message tree.
+const ChatTabBody = React.lazy(withCopy(() => import('./ChatTabBody'), ['automation', ...__PACK_COPY_CHAT__]));
 // Tool results draw market-data cards, and those carry the chart stack, so
 // they load when looked at rather than with the panel.
 const DetailPanel = React.lazy(withCopy(() => import('../DetailPanel'), ['automation']));
@@ -61,6 +63,12 @@ export function ActiveTabBody({
   onOpenPage, file, onPageCount, canUpload, browser, browserComputer, commentUi, active,
 }: ActiveTabBodyProps): React.ReactNode {
   switch (activeTab.kind) {
+    case 'chat':
+      return (
+        <Suspense fallback={null}>
+          <ChatTabBody key={activeTab.id} tab={activeTab} transcript={transcript} />
+        </Suspense>
+      );
     case 'preview':
       return null;
     case 'browser':
@@ -90,7 +98,7 @@ export function ActiveTabBody({
       return (
         <ToolTabBody
           transcript={transcript}
-          toolCallId={activeTab.toolCallId}
+          tab={activeTab}
           onOpenFile={onOpenFile}
           onOpenSubagentTask={onOpenSubagentTask}
         />
@@ -197,14 +205,14 @@ function DriveTabBody({ tab, tabs, active }: { tab: Extract<FileTab, { kind: 'dr
 }
 
 /** A call's result, following its live record: a running call's result shows as it lands. */
-function ToolTabBody({ transcript, toolCallId, onOpenFile, onOpenSubagentTask }: {
+function ToolTabBody({ transcript, tab, onOpenFile, onOpenSubagentTask }: {
   transcript: TranscriptReader | null;
-  toolCallId: string;
+  tab: Extract<FileTab, { kind: 'tool' }>;
   onOpenFile: OpenFileHandler | null;
   onOpenSubagentTask: ((info: SubagentInfo) => void) | null;
 }): React.ReactNode {
   const { t } = useTranslation();
-  const toolCallProcess = useTranscriptRead(transcript, (reader) => reader.toolCall(toolCallId));
+  const toolCallProcess = useTranscriptRead(transcript, (reader) => reader.toolCall(tab.toolCallId, tab.agentId));
   // The tab holds only the id, so a record cleared from the chat (a
   // subagent card dismissed, say) leaves it nothing to draw.
   if (!toolCallProcess) {
@@ -217,7 +225,7 @@ function ToolTabBody({ transcript, toolCallId, onOpenFile, onOpenSubagentTask }:
   return (
     <Suspense fallback={null}>
       <DetailPanel
-        key={toolCallId}
+        key={JSON.stringify([tab.agentId, tab.toolCallId])}
         toolCallProcess={toolCallProcess}
         onOpenFile={onOpenFile ?? undefined}
         onOpenSubagentTask={onOpenSubagentTask ?? undefined}

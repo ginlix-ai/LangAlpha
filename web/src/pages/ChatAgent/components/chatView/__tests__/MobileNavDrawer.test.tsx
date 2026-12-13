@@ -1,6 +1,6 @@
 /**
  * The drawer covers the thread it just opened, so every pick closes it, including
- * a pick that stays in this view (the thread already open, or a subagent's row).
+ * a pick of the thread already open.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -8,7 +8,6 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { createTestQueryClient } from '@/test/utils';
 import { holdArea, isOverlaid } from '@/lib/overlayLayer';
 import { MobileNavDrawer } from '../MobileNavDrawer';
-import type { NavTreeAgents } from '../../../hooks/useNavTreeProps';
 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock('react-router', async (actual) => ({
@@ -24,23 +23,20 @@ vi.mock('../../../hooks/useNavigationData', () => ({
 }));
 vi.mock('../../NavDisplayOptions', () => ({ default: () => null }));
 vi.mock('../../NavigationPanel', () => ({
-  default: ({ onNavigateThread, onNewThread, onSelectAgent }: {
+  default: ({ onNavigateThread, onNewThread }: {
     onNavigateThread: (ws: string, thread: string) => void;
     onNewThread: (ws: string, data: undefined) => void;
-    onSelectAgent: (id: string) => void;
   }) => (
     <>
       <button onClick={() => onNavigateThread('ws-1', 'other')}>other thread</button>
       <button onClick={() => onNavigateThread('ws-1', 'current')}>current thread</button>
       <button onClick={() => onNewThread('ws-1', undefined)}>new thread</button>
-      <button onClick={() => onSelectAgent('sub-1')}>subagent</button>
     </>
   ),
 }));
 
 function renderDrawer() {
   const onMinimize = vi.fn();
-  const agents: NavTreeAgents = { agents: [], activeAgentId: null, onSelectAgent: vi.fn() };
   render(
     <QueryClientProvider client={createTestQueryClient()}>
       <MobileNavDrawer
@@ -49,12 +45,11 @@ function renderDrawer() {
         isActive
         workspaceId="ws-1"
         threadId="current"
-        agents={agents}
         workspaceName="Workspace"
       />
     </QueryClientProvider>,
   );
-  return { onMinimize, agents };
+  return { onMinimize };
 }
 
 beforeEach(() => navigate.mockClear());
@@ -91,13 +86,6 @@ describe('MobileNavDrawer', () => {
     const { onMinimize } = renderDrawer();
     fireEvent.click(screen.getByText('new thread'));
     expect(navigate).toHaveBeenCalledWith('/chat/t/__default__', expect.anything());
-    expect(onMinimize).toHaveBeenCalledTimes(1);
-  });
-
-  it("selects a subagent's row and closes", () => {
-    const { onMinimize, agents } = renderDrawer();
-    fireEvent.click(screen.getByText('subagent'));
-    expect(agents.onSelectAgent).toHaveBeenCalledWith('sub-1');
     expect(onMinimize).toHaveBeenCalledTimes(1);
   });
 });
