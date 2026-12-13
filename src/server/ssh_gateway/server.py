@@ -113,6 +113,7 @@ class Gateway:
             # up another's login; sized as the dials', a share they also need.
             lookups=asyncio.Semaphore(admission.dial_lookup_slots()),
             session_of=self._control_of,
+            login_of=self._dialed_login,
             tunnels=lambda: self._forwards.keys(),
         )
 
@@ -311,6 +312,11 @@ class Gateway:
         """The forward dials to the tunnel go to: its newest that is up."""
         forwards = self._forwards.get(tunnel_id, ())
         return next((f for f in reversed(forwards) if f.ready), None)
+
+    def _dialed_login(self, tunnel_id: str) -> Login | None:
+        """The login dials to the tunnel go to, or None with none up."""
+        fwd = self._ready_forward(tunnel_id)
+        return fwd.login if fwd is not None else None
 
     def _control_of(self, tunnel_id: str) -> ControlSession | None:
         """The control channel a tunnel is told things on: that of the login

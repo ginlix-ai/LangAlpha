@@ -65,8 +65,9 @@ _SAID_MAX = 32
 _LISTEN_RETRY_S = 5
 # The pauses before a failed write of what a helper said is tried again.
 _SAID_RETRY_S = (1, 2, 4, 8, 16)
-# The pauses before a failed read of what a machine is sent is tried again.
-_READ_RETRY_S = (1, 2, 4, 8, 16)
+# The pauses before a failed read of what a machine is sent is tried again,
+# the last repeated for as long as the channel it is for stays current.
+_READ_RETRY_S = (1, 2, 4, 8, 16, 30)
 # What a read that gave up returns, which no row's answer is.
 _UNREAD: Any = object()
 
@@ -121,7 +122,8 @@ class Controls:
     Built with what it shares with the gateway: the per-tunnel lock its
     liveness writes take, its task set, the machines' share of the pool, and
     which channel a tunnel is told things on (``session_of``): that of the
-    login its dials go to, and the tunnels it holds a login of (``tunnels``).
+    login its dials go to, that login (``login_of``), and the tunnels it
+    holds a login of (``tunnels``).
     """
 
     def __init__(
@@ -131,17 +133,19 @@ class Controls:
         spawn: Callable[[Coroutine[Any, Any, None]], None],
         lookups: asyncio.Semaphore,
         session_of: Callable[[str], Optional[ControlSession]],
+        login_of: Callable[[str], Optional[Login]],
         tunnels: Callable[[], Iterable[str]],
     ) -> None:
         self._lock = lock
         self._spawn = spawn
         self._lookups = lookups
         self.session_of = session_of
+        self._login_of = login_of
         self._tunnels = tunnels
         # What each tunnel's helper said that is not written yet, with when it
         # came; a tunnel is listed while its write is under way, which takes
         # it all in one.
-        self._said: dict[str, list[tuple[float, dict]]] = {}
+        self._said: dict[str, list[tuple[float, dict, ControlSession]]] = {}
         # Tunnels with diagnostics being written; another meanwhile is dropped.
         self._diagnosing: set[str] = set()
         # Channels with settings being read, and whether a kick came meanwhile.
@@ -149,7 +153,9 @@ class Controls:
 
     # -- What a helper says ------------------------------------------------------
 
-    def said(self, tunnel_id: str, message: dict, heard_at: Optional[float] = None) -> None:
+    def said(
+        self, session: ControlSession, message: dict, heard_at: Optional[float] = None
+    ) -> None:
         """Keep what a tunnel's helper said of itself as its stored health.
 
         Written under the tunnel's lock, after its connect, and what arrives
@@ -158,9 +164,10 @@ class Controls:
         connections may land in either order. ``heard_at`` is when it was
         heard, on the loop's clock, for what was held back until now.
         """
+        tunnel_id = session.tunnel_id
         if heard_at is None:
             heard_at = asyncio.get_running_loop().time()
-        heard = (heard_at, message)
+        heard = (heard_at, message, session)
         said = self._said.get(tunnel_id)
         if said is not None:
             said.append(heard)
@@ -193,12 +200,19 @@ class Controls:
         failed with, its messages put back first, or None."""
         while said := self._said.get(tunnel_id):
             self._said[tunnel_id] = []
+            # Only the login dials go to speaks for the machine, and with no
+            # login left what the last one said before it went still stands:
+            # what another login said before dials moved is not written.
+            dials_to = self._login_of(tunnel_id)
+            spoken = [(at, m) for at, m, s in said if dials_to is None or s.login is dials_to]
+            if not spoken:
+                continue
             try:
                 # Bounded and under the pool's share, since every machine
                 # says hello at once after a restart and this holds the
                 # tunnel's lock its liveness writes also take.
                 async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
-                    await health_db.record_control(tunnel_id, _aged(said))
+                    await health_db.record_control(tunnel_id, _aged(spoken))
             except Exception as e:
                 self._said[tunnel_id] = (said + self._said[tunnel_id])[-_SAID_MAX:]
                 return e
@@ -245,24 +259,27 @@ class Controls:
     async def _read(
         self, session: ControlSession, what: str, read: Callable[[str], Awaitable[Any]]
     ) -> Any:
-        """*read* of the row of *session*'s tunnel, or ``_UNREAD`` once it
-        gives up. A failed read is tried again after a pause while *session*
-        is still the channel its tunnel is told things on: a kick is taken
-        once, so a read lost to a passing database error would leave the
-        owner's choice or ask unsent until the machine next said hello."""
+        """*read* of the row of *session*'s tunnel, or ``_UNREAD`` once
+        *session* is no longer the channel its tunnel is told things on. A
+        failed read is tried again after a pause, for as long as it is: a
+        kick is taken once, so a read lost to a database error would leave
+        the owner's choice or ask unsent until the machine next said hello."""
         tunnel_id = session.tunnel_id
-        for pause in (*_READ_RETRY_S, None):
+        tries = 0
+        while True:
             try:
                 async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
                     return await read(tunnel_id)
             except Exception as e:
                 failed = e
-            if pause is None or self.session_of(tunnel_id) is not session:
+            if self.session_of(tunnel_id) is not session:
                 logger.warning("Could not read tunnel %s's %s: %r", tunnel_id, what, failed)
                 return _UNREAD
-            logger.info("Could not read tunnel %s's %s yet: %r", tunnel_id, what, failed)
+            pause = _READ_RETRY_S[min(tries, len(_READ_RETRY_S) - 1)]
+            tries += 1
+            log = logger.warning if tries == len(_READ_RETRY_S) else logger.info
+            log("Could not read tunnel %s's %s yet: %r", tunnel_id, what, failed)
             await asyncio.sleep(pause)
-        return _UNREAD  # pragma: no cover
 
     async def _settings(self, session: ControlSession) -> Optional[dict]:
         """The ``settings`` a machine is sent, from its tunnel's row, and
@@ -438,7 +455,7 @@ class ControlSession(asyncssh.SSHServerSession):
         now that they come to this one, as heard: the hello before its state."""
         for kind in _WITHHELD:
             if (held := self._withheld.pop(kind, None)) is not None:
-                self._controls.said(self.tunnel_id, held[1], heard_at=held[0])
+                self._controls.said(self, held[1], heard_at=held[0])
 
     def _within_rate(self, count: int) -> bool:
         now = asyncio.get_running_loop().time()
@@ -463,7 +480,7 @@ class ControlSession(asyncssh.SSHServerSession):
             # otherwise overwrite the newer one's connected health.
             if self._controls.session_of(self.tunnel_id) is self:
                 self.speak_withheld()
-                self._controls.said(self.tunnel_id, message)
+                self._controls.said(self, message)
             else:
                 if kind in _WITHHELD:
                     self._withheld[kind] = (asyncio.get_running_loop().time(), message)

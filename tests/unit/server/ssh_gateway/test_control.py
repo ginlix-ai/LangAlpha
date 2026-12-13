@@ -437,6 +437,7 @@ async def test_the_listener_rereads_the_rows_each_time_it_is_listening(
 
     health.control_requests = control_requests
     controls = control.Controls(
+        login_of=lambda _: None,
         lock=lambda _: asyncio.Lock(),
         spawn=lambda coro: coro.close(),
         lookups=asyncio.Semaphore(1),
@@ -502,6 +503,7 @@ async def test_a_choice_changed_while_settings_are_read_is_sent_last(health):
     session = _Session()
     tasks: set[asyncio.Task] = set()
     controls = control.Controls(
+        login_of=lambda _: None,
         lock=lambda _: asyncio.Lock(),
         spawn=lambda coro: tasks.add(asyncio.ensure_future(coro)),
         lookups=asyncio.Semaphore(4),
@@ -536,6 +538,7 @@ class _Told:
 def _controls(session_of) -> tuple[control.Controls, set[asyncio.Task]]:
     tasks: set[asyncio.Task] = set()
     controls = control.Controls(
+        login_of=lambda _: None,
         lock=lambda _: asyncio.Lock(),
         spawn=lambda coro: tasks.add(asyncio.ensure_future(coro)),
         lookups=asyncio.Semaphore(4),
@@ -607,6 +610,82 @@ async def test_a_read_that_keeps_failing_stops_once_the_channel_is_not_current(
 
     assert reads == 2
     assert session.sent == []
+
+
+@pytest.mark.asyncio
+async def test_a_read_that_fails_past_its_pauses_keeps_trying_while_current(
+    health, monkeypatch
+):
+    """The last pause repeats while the channel stays current, so a longer
+    outage still ends with the owner's choice sent."""
+    monkeypatch.setattr(control, "_READ_RETRY_S", (0.001,))
+    failures = 10
+
+    async def tunnel_keep_awake(tunnel_id):
+        nonlocal failures
+        if failures:
+            failures -= 1
+            raise ConnectionError("server closed the connection unexpectedly")
+        return False
+
+    health.tunnel_keep_awake = tunnel_keep_awake
+    session = _Told()
+    controls, tasks = _controls(lambda _: session)
+
+    controls.kicked(json.dumps({"tunnel_id": TUNNEL, "send": "settings"}))
+    await asyncio.wait_for(asyncio.gather(*tasks), 2)
+
+    assert session.sent == [{"type": "settings", "keep_awake": False}]
+
+
+class _Speaker:
+    """A control channel as the queue of what was said reads it."""
+
+    def __init__(self) -> None:
+        self.tunnel_id = TUNNEL
+        self.login = object()
+
+
+async def _said_while_locked(health, dials_to_after):
+    """An older login says goodbye while the tunnel's lock is held, as a
+    newer login's connect holds it; then dials move as *dials_to_after* says,
+    and the newer login, if any, says hello."""
+    older, newer = _Speaker(), _Speaker()
+    lock = asyncio.Lock()
+    dials: dict = {"to": older.login}
+    tasks: set[asyncio.Task] = set()
+    controls = control.Controls(
+        lock=lambda _: lock,
+        spawn=lambda coro: tasks.add(asyncio.ensure_future(coro)),
+        lookups=asyncio.Semaphore(4),
+        session_of=lambda _: None,
+        login_of=lambda _: dials["to"],
+        tunnels=lambda: (TUNNEL,),
+    )
+    await lock.acquire()
+    controls.said(older, {"type": "sleeping", "cause": "system sleep"})  # type: ignore[arg-type]
+    await asyncio.sleep(0)
+    dials["to"] = dials_to_after(newer)
+    if dials["to"] is not None:
+        controls.said(newer, FROM_HELPER[0])  # type: ignore[arg-type]
+    lock.release()
+    await asyncio.wait_for(asyncio.gather(*tasks), 2)
+
+
+@pytest.mark.asyncio
+async def test_a_farewell_queued_before_dials_moved_is_not_written(health):
+    await _said_while_locked(health, lambda newer: newer.login)
+
+    assert health.said == [[FROM_HELPER[0]]]
+
+
+@pytest.mark.asyncio
+async def test_a_farewell_written_after_its_login_closed_still_stands(health):
+    """With no login left, what the last one said before it went is still
+    the machine's word: an announced sleep skips the grace."""
+    await _said_while_locked(health, lambda newer: None)
+
+    assert health.said == [[{"type": "sleeping", "cause": "system sleep"}]]
 
 
 @pytest.mark.needs_host("loopback")
@@ -842,7 +921,7 @@ async def test_what_arrives_after_a_hang_up_is_not_acted_on():
     written."""
     heard: list[dict] = []
     controls = Gateway(object()).controls  # type: ignore[arg-type]
-    controls.said = lambda tunnel_id, message: heard.append(message)  # type: ignore[method-assign]
+    controls.said = lambda session, message: heard.append(message)  # type: ignore[method-assign]
     login = Login.for_tunnel(Gateway(object()), object(), TUNNEL)  # type: ignore[arg-type]
     session = control.ControlSession(controls, login)
     chan = _Chan()
