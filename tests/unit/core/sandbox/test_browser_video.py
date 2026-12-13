@@ -12,6 +12,7 @@ import os
 import stat
 import struct
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -510,7 +511,7 @@ def test_viewers_arriving_together_share_one_hub(monkeypatch):
     """Each would otherwise start a hub of its own, and read the screen twice."""
     started: list[video._Hub] = []
 
-    async def start(hub: video._Hub) -> bool:
+    async def start(hub: video._Hub, deadline: float) -> bool:
         started.append(hub)
         await asyncio.sleep(0)
         hub.cdp = SimpleNamespace(closed=asyncio.Event())  # type: ignore[assignment]
@@ -553,7 +554,7 @@ def test_a_viewer_of_the_browser_started_since_replaces_the_hub_of_the_old_one(m
     async def stop() -> None:
         stopped.append(True)
 
-    async def start(hub: video._Hub) -> bool:
+    async def start(hub: video._Hub, deadline: float) -> bool:
         hub.cdp = SimpleNamespace(closed=asyncio.Event())  # type: ignore[assignment]
         return True
 
@@ -567,6 +568,128 @@ def test_a_viewer_of_the_browser_started_since_replaces_the_hub_of_the_old_one(m
     hub = asyncio.run(video._Hub.joined(viewer, started))
     assert stopped == [True] and hub is video._hub and hub is not old
     assert hub is not None and hub.launched == started and hub.viewers == {viewer}
+
+
+def _in(seconds: float) -> float:
+    """A deadline *seconds* from now."""
+    return time.monotonic() + seconds
+
+
+def _starting(
+    monkeypatch,
+    addresses: list[str | None],
+    *,
+    live: bool = True,
+    launched: Launch = _ON_SCREEN,
+    dials: list[Exception] | None = None,
+):
+    """A hub about to start on a browser whose DevTools address reads as each
+    of *addresses* in turn, then as the last, and whose first dials fail as
+    *dials* says; the DevTools it connects to, and the addresses dialed."""
+    reads = iter(addresses)
+    failures = iter(dials or [])
+    connected: list[str] = []
+    devtools = SimpleNamespace(call=AsyncMock(return_value={}), close=AsyncMock(), closed=asyncio.Event())
+
+    async def connect(address, on_event):
+        connected.append(address)
+        failure = next(failures, None)
+        if failure is not None:
+            raise failure
+        return devtools
+
+    monkeypatch.setattr(video, "_DEVTOOLS_POLL_S", 0)
+    monkeypatch.setattr(video.care, "look", lambda: SimpleNamespace(live=lambda: live))
+    monkeypatch.setattr(video.tabs, "devtools_address", lambda seen: next(reads, addresses[-1]))
+    monkeypatch.setattr(video.launch, "current", lambda: launched)
+    monkeypatch.setattr(video.Cdp, "connect", connect)
+    hub = video._Hub(_ON_SCREEN)
+    monkeypatch.setattr(hub.source, "start", Mock())
+    monkeypatch.setattr(hub, "_spawn", lambda work: work.close())
+    return hub, devtools, connected
+
+
+def test_a_browser_up_before_its_devtools_is_followed_once_they_open(monkeypatch):
+    """The view offers video as soon as Chrome runs behind the engine's
+    stream, a moment before Chrome writes its DevTools port; a viewer
+    refused then would watch the frames for its whole watch."""
+    hub, devtools, connected = _starting(monkeypatch, [None, None, "ws://127.0.0.1:9/devtools/browser/a"])
+    assert asyncio.run(hub._start(_in(60))) is True
+    assert connected == ["ws://127.0.0.1:9/devtools/browser/a"] and hub.cdp is devtools
+    hub.source.start.assert_called_once()  # type: ignore[attr-defined]
+
+
+def test_a_port_file_nothing_answers_on_is_read_again(monkeypatch):
+    """The one a Chrome before this one left, until this one writes its own."""
+    stale, fresh = "ws://127.0.0.1:8/devtools/browser/a", "ws://127.0.0.1:9/devtools/browser/b"
+    hub, devtools, connected = _starting(monkeypatch, [stale, fresh], dials=[ConnectionRefusedError()])
+    assert asyncio.run(hub._start(_in(60))) is True
+    assert connected == [stale, fresh] and hub.cdp is devtools
+
+
+def test_devtools_that_refuse_the_hub_are_not_asked_again(monkeypatch):
+    """An answer is the browser's, and asking again would only hold the viewer."""
+    hub, _, connected = _starting(monkeypatch, ["ws://127.0.0.1:9/devtools/browser/a"], dials=[CdpError("refused")])
+    assert asyncio.run(asyncio.wait_for(hub._start(_in(60)), 5)) is False
+    assert len(connected) == 1 and hub.cdp is None
+
+
+def test_a_dial_that_hangs_ends_with_the_wait(monkeypatch):
+    """A port that takes the connection and never answers the upgrade would
+    otherwise hold the viewer for the dial's own time past the wait."""
+    hub, _, _ = _starting(monkeypatch, ["ws://127.0.0.1:9/devtools/browser/a"])
+
+    async def hang(address, on_event):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(video.Cdp, "connect", hang)
+    assert asyncio.run(asyncio.wait_for(hub._start(_in(0.2)), 5)) is False
+    assert hub.cdp is None
+
+
+def test_devtools_that_fail_to_list_the_tabs_are_not_dialed_again(monkeypatch):
+    """Chrome announces the tabs before it answers, so a hub dialing again
+    would hold tabs it heard of on the closed connection, never attached."""
+    hub, devtools, connected = _starting(monkeypatch, ["ws://127.0.0.1:9/devtools/browser/a"])
+    devtools.call.side_effect = CdpError("closed")
+    assert asyncio.run(hub._start(_in(60))) is False
+    assert len(connected) == 1 and not hub.looked
+
+
+def test_a_browser_that_closes_while_its_devtools_are_awaited_is_not_waited_for(monkeypatch):
+    hub, _, connected = _starting(monkeypatch, [None], live=False)
+    assert asyncio.run(asyncio.wait_for(hub._start(_in(60)), 5)) is False
+    assert connected == [] and hub.cdp is None
+
+
+def test_devtools_that_never_open_are_waited_for_no_longer_than_the_wait(monkeypatch):
+    hub, _, connected = _starting(monkeypatch, [None])
+    assert asyncio.run(asyncio.wait_for(hub._start(_in(0.05)), 5)) is False
+    assert connected == []
+
+
+def test_a_browser_started_on_another_screen_since_is_not_waited_for(monkeypatch):
+    """Its DevTools answering would not put it on the screen this hub reads."""
+    moved = dataclasses.replace(_ON_SCREEN, display=":8")
+    hub, _, connected = _starting(monkeypatch, ["ws://127.0.0.1:9/devtools/browser/a"], launched=moved)
+    assert asyncio.run(asyncio.wait_for(hub._start(_in(60)), 5)) is False
+    assert connected == []
+
+def test_a_viewer_queued_behind_a_start_that_failed_waits_no_longer_than_its_own_wait(monkeypatch):
+    """The wait runs from the viewer's arrival: one behind a start that waited
+    in vain would otherwise wait as long again, past its page's own patience."""
+    hub, _, _ = _starting(monkeypatch, [None])
+    monkeypatch.setattr(video, "_DEVTOOLS_WAIT_S", 0.3)
+    monkeypatch.setattr(video, "_hub", None)
+    monkeypatch.setattr(video, "_joining", asyncio.Lock())
+
+    async def arrive() -> float:
+        started = time.monotonic()
+        joined = await asyncio.gather(*(video._Hub.joined(video._Viewer(_Writer()), _ON_SCREEN) for _ in range(3)))
+        assert joined == [None, None, None]
+        return time.monotonic() - started
+
+    assert asyncio.run(asyncio.wait_for(arrive(), 5)) < 0.6
 
 
 # -- the page's place on the screen ------------------------------------------------
@@ -1463,7 +1586,7 @@ def test_a_hub_follows_no_browser_started_on_another_screen_since_its_launch_was
     monkeypatch.setattr(video.launch, "current", lambda: started[0])
     connect = Mock(side_effect=AssertionError("connected"))
     monkeypatch.setattr(video.Cdp, "connect", connect)
-    assert asyncio.run(video._Hub(_ON_SCREEN)._start()) is False
+    assert asyncio.run(video._Hub(_ON_SCREEN)._start(_in(60))) is False
     connect.assert_not_called()
 
 
