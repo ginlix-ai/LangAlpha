@@ -32,7 +32,7 @@ export const defaultResponses = {
     other_preference: {
       onboarding: {
         version: 1,
-        pageIntrosSeen: { chat: 1, thread: 1, dashboard: 1 },
+        pageIntrosSeen: { chat: 1, thread: 1, dashboard: 1, market: 1 },
         gettingStartedDoneAt: {},
         gettingStartedDismissedAt: 1,
         lastSeenReleaseVersion: null,

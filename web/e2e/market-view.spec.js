@@ -39,3 +39,43 @@ test.describe('MarketView workspace restore', () => {
     });
   }
 });
+
+test('chart menus switch by keyboard and close on selection, outside press and resize', async ({ page }) => {
+  await mockAPI(page, {});
+  const wide = { width: 2200, height: 1000 };
+  const narrow = { width: 950, height: 900 };
+  await page.setViewportSize(wide);
+  await page.goto('/market?symbol=AAPL');
+  const intervals = page.locator('.toolbar-dropdown > .interval-btn');
+  const indicators = page.locator('.toolbar-item--indicators > button');
+  const tools = page.locator('.toolbar-item--tools > button');
+  const overflow = page.locator('.toolbar-item--menu > button');
+  const panels = page.locator('.toolbar-dropdown-panel');
+
+  await intervals.click();
+  await expect(page.locator('.interval-dropdown-panel')).toBeVisible();
+  // Keyboard activation skips the outside pointerdown that would close the first menu.
+  await indicators.press('Enter');
+  await expect(page.locator('.toolbar-item--indicators .toolbar-dropdown-panel')).toBeVisible();
+  await expect(panels).toHaveCount(1);
+  await tools.click();
+  await expect(page.locator('.toolbar-item--tools .toolbar-dropdown-panel')).toBeVisible();
+  await tools.click();
+  await expect(panels).toHaveCount(0);
+
+  await indicators.click();
+  await page.locator('.chart-tools').click({ position: { x: 2, y: 2 } });
+  await expect(panels).toHaveCount(0);
+  await intervals.click();
+  await page.locator('.interval-dropdown-item:not(.interval-btn-disabled)').first().click();
+  await expect(panels).toHaveCount(0);
+
+  await page.setViewportSize(narrow);
+  await overflow.click();
+  await expect(page.locator('.compact-menu-panel')).toBeVisible();
+  await page.setViewportSize(wide);
+  await expect(overflow).toHaveCount(0);
+  await page.setViewportSize(narrow);
+  await expect(overflow).toBeVisible();
+  await expect(panels).toHaveCount(0);
+});

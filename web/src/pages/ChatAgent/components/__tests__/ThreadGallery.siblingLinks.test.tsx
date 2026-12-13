@@ -6,7 +6,8 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, screen } from '@testing-library/react';
+import { queryKeys } from '@/lib/queryKeys';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { renderWithProviders } from '@/test/utils';
 
@@ -74,6 +75,36 @@ beforeEach(() => {
 });
 
 describe("ThreadGallery's file panel", () => {
+  it('keeps the preview while the System filter loads, then honors an empty listing', async () => {
+    renderWithProviders(
+      <ThreadGallery workspaceId={HOME} onBack={vi.fn()} onThreadSelect={vi.fn()} />,
+      { route: `/chat/${HOME}` },
+    );
+    await screen.findByText('brief.md');
+    fireEvent.click(screen.getByRole('button', { name: /^Files/ }));
+    const toggle = await screen.findByRole('button', { name: 'System' });
+    let finish!: () => void;
+    vi.mocked(api.listWorkspaceFiles).mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ files: [], from: { kind: 'live' }, truncated: false });
+    }));
+    fireEvent.click(toggle);
+    expect(screen.getByRole('button', { name: 'brief.md' })).toBeVisible();
+    finish();
+    await waitFor(() => expect(screen.queryByText('brief.md')).toBeNull());
+  });
+
+  it('clears the preview when the last workspace file disappears', async () => {
+    const { queryClient } = renderWithProviders(
+      <ThreadGallery workspaceId={HOME} onBack={vi.fn()} onThreadSelect={vi.fn()} />,
+      { route: `/chat/${HOME}` },
+    );
+    await screen.findByText('brief.md');
+    act(() => {
+      queryClient.setQueryData(queryKeys.workspaceFiles.byWs(HOME, { includeSystem: false }), { files: [] });
+    });
+    await waitFor(() => expect(screen.queryByText('brief.md')).toBeNull());
+  });
+
   it("opens a Home document's absolute link into a sibling's folder in that workspace", async () => {
     renderWithProviders(
       <ThreadGallery workspaceId={HOME} onBack={vi.fn()} onThreadSelect={vi.fn()} />,
