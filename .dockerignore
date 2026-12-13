@@ -14,7 +14,9 @@ node_modules/
 **/*.env
 # A local config overlay (APP_ENV=<name>, gitignored) is deployment
 # configuration: a deployment mounts its own (the Kubernetes kit's
-# langalpha-config-files ConfigMap), and a developer's never ships.
+# langalpha-config-files ConfigMap), and a developer's never ships. The dev
+# image alone keeps them: deploy/Dockerfile.dev.dockerignore replaces this
+# file for that build, so a pattern added here goes there too.
 agent_config.*.yaml
 config.*.yaml
 **/__pycache__/
