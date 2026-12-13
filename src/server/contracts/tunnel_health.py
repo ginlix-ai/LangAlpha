@@ -12,6 +12,7 @@ absence of any write.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, Literal, Mapping, Optional, Tuple
@@ -74,6 +75,9 @@ _SAME_RUN = timedelta(seconds=3)
 _UPDATE_TAKES = timedelta(minutes=5)
 # A detail's free text, as a helper wrote it, is kept to this.
 _DETAIL_TEXT_MAX = 500
+# A helper's uptime or wait is cut to this, ten years: a number past it is no
+# run's, and one too large for a timedelta would fail the whole batch.
+_SECONDS_MAX = 10 * 365 * 24 * 3600.0
 
 
 @dataclass(frozen=True)
@@ -227,7 +231,14 @@ def _count(value: Any) -> Optional[int]:
 
 def _seconds(value: Any) -> float:
     ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
-    return float(value) if ok else 0.0
+    if not ok:
+        return 0.0
+    try:
+        seconds = float(value)
+    except OverflowError:
+        # An integer past any float: past the cap too.
+        return _SECONDS_MAX
+    return min(seconds, _SECONDS_MAX) if math.isfinite(seconds) else 0.0
 
 
 # The hello's and the state's fields kept in a connected health's detail,

@@ -117,6 +117,16 @@ class TestWhatIsStored:
         row["health_detail"] = stored.detail
         ComputerSSHHealth.model_validate(health.read(row, NOW), from_attributes=True)
 
+    @pytest.mark.parametrize("uptime", [1e300, float("inf"), float("nan"), 10**400])
+    def test_an_uptime_no_run_could_have_still_folds(self, uptime):
+        """One helper's number too large for a timedelta must not fail the
+        batch it was written in."""
+        unclean = {**HELLO, "last_run": "unclean", "uptime_s": uptime, "waited_s": uptime}
+
+        stored = health.fold(NOTHING, [unclean], NOW)
+
+        assert stored.health == "connected"
+
     def test_each_unclean_run_is_kept_a_day_ten_at_most(self):
         unclean = {**HELLO, "last_run": "unclean"}
         stored = NOTHING
