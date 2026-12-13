@@ -416,6 +416,26 @@ async def test_the_listener_rereads_the_rows_each_time_it_is_listening(
 
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
+async def test_diagnostics_whose_checks_do_not_parse_leave_the_next_kept(
+    tunnels, health, machine
+):
+    """Checks that are not a list are read as none, and the tunnel is free
+    for the next answer after them."""
+    good = FROM_HELPER[-1]
+    health.ask = {"id": good["id"], "logs": False}
+    async with _machine(machine) as (gateway, box):
+        box.say({**good, "checks": True})
+        await asyncio.wait_for(_until(lambda: health.diagnostics), 2)
+        health.ask = {"id": good["id"], "logs": False}
+        box.say(good)
+        await asyncio.wait_for(_until(lambda: len(health.diagnostics) == 2), 2)
+
+    assert health.diagnostics[0]["checks"] == []
+    assert health.diagnostics[1]["checks"]
+
+
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
 async def test_a_kick_with_nothing_asked_sends_nothing(tunnels, machine):
     async with _machine(machine) as (gateway, box):
         _kick(gateway, "collect")

@@ -90,7 +90,8 @@ def diagnostics(message: dict[str, Any]) -> tuple[list[dict[str, Any]], Optional
     is not a check left out, and its log lines, capped; whether the lines
     are kept is the ask's (``ssh_tunnel_health.record_diagnostics``)."""
     checks = []
-    for item in message.get("checks") or ():
+    sent = message.get("checks")
+    for item in sent if isinstance(sent, list) else ():
         try:
             checks.append(ComputerSSHCheck.model_validate(item).model_dump())
         except ValidationError:
@@ -192,8 +193,8 @@ class Controls:
     async def _write_diagnostics(self, tunnel_id: str, ask_id: str, message: dict) -> None:
         """Keep diagnostics that answer the tunnel's ask; any other is
         dropped, so log lines are kept only when its owner asked."""
-        checks, log_tail = diagnostics(message)
         try:
+            checks, log_tail = diagnostics(message)
             async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
                 kept = await health_db.record_diagnostics(tunnel_id, ask_id, checks, log_tail)
         except Exception as e:
