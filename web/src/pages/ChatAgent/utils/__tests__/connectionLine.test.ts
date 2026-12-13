@@ -98,6 +98,13 @@ describe('the connection line', () => {
     );
   });
 
+  it("says the connection server's key doesn't match only when the helper saw a mismatch", () => {
+    const key = (failure: string) => failing({ check: { name: 'gateway_host_key', ok: false, failure } });
+    expect(awayDetail(en, key('mismatch'), 'tunnel')).toMatch(/key doesn't match the pairing/);
+    const timedOut = awayDetail(en, key('timed_out'), 'tunnel');
+    expect(timedOut).toBe("Its helper says the connection server's key check failed (Timed out). Run langalpha-helper doctor there.");
+  });
+
   it('words an unknown failed check by its name and failure kind', () => {
     const unknown = failing({ check: { name: 'disk_space', ok: false, failure: 'too_full' } });
     expect(awayDetail(en, unknown, 'tunnel')).toBe('Its helper says the disk space check failed (too full). Run langalpha-helper doctor there.');

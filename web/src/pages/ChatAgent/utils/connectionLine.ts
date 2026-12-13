@@ -204,8 +204,17 @@ export function failureWords(t: Translate, failure: string | null): string {
   return FAILURES.has(failure) ? t(`computer.health.failure.${failure}`) : failure.replace(/_/g, ' ');
 }
 
+/** Checks whose own phrase holds only for one kind of failure. */
+const PHRASED_FOR: Record<string, string> = { gateway_host_key: 'mismatch' };
+
 /** The end of "its helper says …", for the first check that failed. */
 function failedCheckPhrase(t: Translate, check: HelperCheck): string {
-  if (CHECKS.has(check.name)) return t(`computer.health.why.${check.name}`);
-  return t('computer.health.why.other', { check: checkLabel(t, check.name), failure: failureWords(t, check.failure) });
+  const only = PHRASED_FOR[check.name];
+  if (CHECKS.has(check.name) && (!only || check.failure === only)) {
+    return t(`computer.health.why.${check.name}`);
+  }
+  // A row's label starts a line; mid-sentence it reads lower case, an
+  // acronym ("SFTP") kept.
+  const label = checkLabel(t, check.name).replace(/^(\p{Lu})(?=\p{Ll})/u, (c) => c.toLowerCase());
+  return t('computer.health.why.other', { check: label, failure: failureWords(t, check.failure) });
 }
