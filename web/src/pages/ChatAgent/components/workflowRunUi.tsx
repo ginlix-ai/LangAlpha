@@ -218,18 +218,7 @@ export function WorkflowChildRow({
             }
           : undefined
       }
-      onMouseEnter={
-        onOpen
-          ? (e: React.MouseEvent<HTMLDivElement>) =>
-              (e.currentTarget.style.background = 'var(--color-bg-elevated)')
-          : undefined
-      }
-      onMouseLeave={
-        onOpen
-          ? (e: React.MouseEvent<HTMLDivElement>) =>
-              (e.currentTarget.style.background = 'transparent')
-          : undefined
-      }
+      className={onOpen ? 'hover:bg-(--color-bg-elevated)' : undefined}
       style={onOpen ? { ...ui.row, cursor: 'pointer' } : ui.row}
     >
       <WorkflowChildStatusIcon status={child.status} size={ui.iconSize} />

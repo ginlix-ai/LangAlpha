@@ -359,19 +359,7 @@ function UserQuestionCard({ questionData, onAnswer, onSkip }: UserQuestionCardPr
       {!inert && <div className="pt-1">
         <button
           onClick={() => onSkip?.()}
-          className="press flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md"
-          style={{
-            backgroundColor: 'transparent',
-            color: 'var(--color-icon-muted)',
-          }}
-          onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
-            e.currentTarget.style.backgroundColor = 'var(--color-border-muted)';
-            e.currentTarget.style.color = 'var(--color-text-tertiary)';
-          }}
-          onMouseLeave={(e: React.MouseEvent<HTMLButtonElement>) => {
-            e.currentTarget.style.backgroundColor = 'transparent';
-            e.currentTarget.style.color = 'var(--color-icon-muted)';
-          }}
+          className="press flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md hover:bg-(--color-border-muted) text-(--color-icon-muted) hover:text-(--color-text-tertiary)"
         >
           <SkipForward className="h-3.5 w-3.5" />
           {t('chat.skip')}

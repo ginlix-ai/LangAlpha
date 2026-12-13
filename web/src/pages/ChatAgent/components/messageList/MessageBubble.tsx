@@ -163,7 +163,6 @@ interface MessageBubbleProps {
   isSubagentView?: boolean;
   readOnly?: boolean;
   allowFiles?: boolean;
-  isMobile?: boolean;
   dispatcherContext?: { threadId: string; workspaceId: string } | null;
   /** Another member's message right after another of theirs, in a shared
    *  workspace's thread: drawn without their name and picture
@@ -184,7 +183,7 @@ interface MessageBubbleProps {
  * MessageActionsContext (one identity-stable object per host), so a streamed
  * chunk never re-renders settled bubbles through a handler identity.
  */
-export const MessageBubble = memo(function MessageBubble({ message, contentProjection, turnIndex, isTurnTail, endsReply = isTurnTail, canRegenerate = true, isLatestReply = true, isTurnLive, turnFiles, completedAt, quietEnd, feedback, isLoading, fold = 'unfolded', isSubagentView, readOnly, allowFiles, isMobile, dispatcherContext, continuesSender, held = false, borrowedFrom = null }: MessageBubbleProps): React.ReactElement | null {
+export const MessageBubble = memo(function MessageBubble({ message, contentProjection, turnIndex, isTurnTail, endsReply = isTurnTail, canRegenerate = true, isLatestReply = true, isTurnLive, turnFiles, completedAt, quietEnd, feedback, isLoading, fold = 'unfolded', isSubagentView, readOnly, allowFiles, dispatcherContext, continuesSender, held = false, borrowedFrom = null }: MessageBubbleProps): React.ReactElement | null {
   const { onOpenFile, onDownloadFile, onRevealFiles, onOpenSources, onEditMessage, onFocusComposer, editDrafts, onRegenerate, onRetry, onRetryOnPickedModel, onForkFromTurn, onThumbUp, onThumbDown, onThumbDownFollowUp, onSendNow, reportThreadId, feedbackLoading } = useMessageActions();
   const { t } = useTranslation();
   const root = useWorkspaceFolders()?.rootDir;
@@ -503,7 +502,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     className={cn(
       'flex flex-wrap gap-1 min-h-7 transition-opacity',
       rowShown
-        ? (isMobile ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')
+        ? 'md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
         : 'opacity-0 pointer-events-none',
       atEnd ? 'justify-end' : 'justify-start',
       // The top margin belongs to the user placement only: under a bubble the
@@ -710,7 +709,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       {theirSender && <SenderPicture sender={theirSender} continues={continuesSender} />}
 
       {/* Message content column -- bubble + standalone attachment cards */}
-      <div ref={columnRef} className={isUser ? cn('flex flex-col gap-2', isEditing && isMobile ? 'w-full' : 'max-w-[80%]', atEnd ? 'items-end' : 'min-w-0 items-start') : 'w-full min-w-0'}>
+      <div ref={columnRef} className={isUser ? cn('flex flex-col gap-2', isEditing ? 'max-md:w-full md:max-w-[80%]' : 'max-w-[80%]', atEnd ? 'items-end' : 'min-w-0 items-start') : 'w-full min-w-0'}>
 
         {/* ===== EDIT MODE (user messages) ===== */}
         {isEditing && isUser ? (
@@ -744,14 +743,14 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
             </div>
 
             {/* Info text + Cancel/Save row */}
-            <div className={`flex gap-3 ${isMobile ? 'flex-col' : 'items-center'}`}>
+            <div className="flex flex-col gap-3 md:flex-row md:items-center">
               <div className="flex items-start gap-1.5 flex-1 min-w-0">
                 <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: 'var(--color-text-tertiary)' }} />
                 <span className="text-xs leading-snug" style={{ color: 'var(--color-text-tertiary)' }}>
                   {t('chat.editReplacesLater')}
                 </span>
               </div>
-              <div className={`flex gap-2 shrink-0 ${isMobile ? 'justify-end' : ''}`}>
+              <div className="flex gap-2 shrink-0 max-md:justify-end">
                 <button
                   onClick={closeEdit}
                   className="press px-4 py-1.5 rounded-full text-sm font-medium"
@@ -781,7 +780,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         {/* ===== NORMAL MODE ===== */}
         {isUser ? (
           <>
-            <UserBubble provenance={provenance} sender={shared.sender} continues={continuesSender} steered={!!message.steeringDelivered} readOnly={readOnly} isMobile={isMobile}>
+            <UserBubble provenance={provenance} sender={shared.sender} continues={continuesSender} steered={!!message.steeringDelivered} readOnly={readOnly}>
               {bubbleContent}
             </UserBubble>
             {homeFallback && <HomeTurnBadge fallback={homeFallback} />}
@@ -789,7 +788,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           </>
         ) : (
           <div
-            className={`rounded-lg rounded-tl-none pl-0 pr-0 ${showTurnFiles ? 'pb-0' : isMobile ? 'pb-2' : 'pb-3'}`}
+            className={`rounded-lg rounded-tl-none pl-0 pr-0 ${showTurnFiles ? 'pb-0' : 'pb-2 md:pb-3'}`}
             style={{
               backgroundColor: 'transparent',
               border: 'none',

@@ -274,13 +274,10 @@ function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig
                   key={cell.symbol}
                   type="button"
                   onClick={() => navigate(`/market?symbol=${encodeURIComponent(cell.symbol)}`)}
-                  className="widget-drag-cancel p-2 rounded-lg border text-left transition-colors"
+                  className="widget-drag-cancel p-2 rounded-lg border text-left transition-colors border-(--color-border-muted) hover:border-(--color-border-default)"
                   style={{
                     backgroundColor: 'var(--color-bg-card)',
-                    borderColor: 'var(--color-border-muted)',
                   }}
-                  onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--color-border-default)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--color-border-muted)')}
                 >
                   <div className="flex items-center justify-between">
                     <span

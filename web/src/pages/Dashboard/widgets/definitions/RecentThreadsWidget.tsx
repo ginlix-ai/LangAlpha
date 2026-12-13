@@ -84,25 +84,7 @@ function ThreadRow({
     <button
       type="button"
       onClick={onOpen}
-      className="group relative w-full text-left flex items-center gap-3 py-2 pr-2 pl-3 rounded-md transition-all"
-      onMouseEnter={(e) => {
-        e.currentTarget.style.backgroundColor = 'var(--color-bg-hover)';
-        const dot = e.currentTarget.querySelector('[data-dot]') as HTMLElement | null;
-        if (dot) {
-          dot.style.width = '6px';
-          dot.style.height = '6px';
-          dot.style.backgroundColor = 'var(--color-accent-primary)';
-        }
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.backgroundColor = 'transparent';
-        const dot = e.currentTarget.querySelector('[data-dot]') as HTMLElement | null;
-        if (dot) {
-          dot.style.width = '3px';
-          dot.style.height = '3px';
-          dot.style.backgroundColor = 'var(--color-text-tertiary)';
-        }
-      }}
+      className="group/thread relative w-full text-left flex items-center gap-3 py-2 pr-2 pl-3 rounded-md transition-all hover:bg-(--color-bg-hover)"
     >
       {isHome ? (
         <HomeRowIcon
@@ -111,14 +93,8 @@ function ThreadRow({
         />
       ) : (
         <span
-          data-dot
           aria-hidden
-          className="shrink-0 rounded-full transition-all"
-          style={{
-            width: 3,
-            height: 3,
-            backgroundColor: 'var(--color-text-tertiary)',
-          }}
+          className="shrink-0 rounded-full transition-all size-[3px] bg-(--color-text-tertiary) group-hover/thread:size-[6px] group-hover/thread:bg-(--color-accent-primary)"
         />
       )}
       <span className="flex-1 min-w-0 flex flex-col gap-0.5 overflow-hidden">

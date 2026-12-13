@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 
 const LOADER_FRAMES = [
@@ -20,81 +20,31 @@ const LOADER_FRAMES = [
   [14, 6, 13, 20, 9, 7, 21],
 ];
 
-interface DotLoaderProps extends React.HTMLAttributes<HTMLDivElement> {
-  frames?: number[][];
-  isPlaying?: boolean;
-  duration?: number;
+interface DotLoaderProps {
+  className?: string;
   dotClassName?: string;
-  repeatCount?: number;
-  onComplete?: () => void;
 }
 
-export function DotLoader({
-  frames = LOADER_FRAMES,
-  isPlaying = true,
-  duration = 100,
-  dotClassName,
-  className,
-  repeatCount = -1,
-  onComplete,
-  ...props
-}: DotLoaderProps) {
+export function DotLoader({ className, dotClassName }: DotLoaderProps) {
   const gridRef = useRef<HTMLDivElement>(null);
-  const currentIndex = useRef(0);
-  const repeats = useRef(0);
-  const interval = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const applyFrameToDots = useCallback(
-    (dots: Element[], frameIndex: number) => {
-      const frame = frames[frameIndex];
-      if (!frame) return;
-      dots.forEach((dot, index) => {
-        dot.classList.toggle("active", frame.includes(index));
-      });
-    },
-    [frames],
-  );
 
   useEffect(() => {
-    currentIndex.current = 0;
-    repeats.current = 0;
-  }, [frames]);
-
-  useEffect(() => {
-    if (isPlaying) {
-      if (currentIndex.current >= frames.length) {
-        currentIndex.current = 0;
-      }
-      const dotElements = gridRef.current?.children;
-      if (!dotElements) return;
-      const dots = Array.from(dotElements);
-      interval.current = setInterval(() => {
-        applyFrameToDots(dots, currentIndex.current);
-        if (currentIndex.current + 1 >= frames.length) {
-          if (repeatCount !== -1 && repeats.current + 1 >= repeatCount) {
-            clearInterval(interval.current!);
-            onComplete?.();
-          }
-          repeats.current++;
-        }
-        currentIndex.current = (currentIndex.current + 1) % frames.length;
-      }, duration);
-    } else {
-      if (interval.current) clearInterval(interval.current);
-    }
-
-    return () => {
-      if (interval.current) clearInterval(interval.current);
-    };
-  }, [frames, isPlaying, applyFrameToDots, duration, repeatCount, onComplete]);
+    if (!gridRef.current) return;
+    const dots = Array.from(gridRef.current.children);
+    let index = 0;
+    const interval = setInterval(() => {
+      const frame = LOADER_FRAMES[index];
+      dots.forEach((dot, i) => dot.classList.toggle("active", frame.includes(i)));
+      index = (index + 1) % LOADER_FRAMES.length;
+    }, 100);
+    return () => clearInterval(interval);
+  }, []);
 
   return (
-    <div {...props} ref={gridRef} className={cn("grid w-fit grid-cols-7 gap-0.5", className)}>
+    <div ref={gridRef} className={cn("grid w-fit grid-cols-7 gap-0.5", className)}>
       {Array.from({ length: 49 }).map((_, i) => (
         <div key={i} className={cn("h-1.5 w-1.5 rounded-sm", dotClassName)} />
       ))}
     </div>
   );
 }
-
-export default DotLoader;

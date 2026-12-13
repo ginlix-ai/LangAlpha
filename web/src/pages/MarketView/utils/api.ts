@@ -210,23 +210,6 @@ export async function fetchAnalystData(symbol: string, { signal }: { signal?: Ab
 }
 
 /**
- * Delete a thread
- * @param {string} threadId - Thread ID to delete
- * @returns {Promise<void>}
- */
-export async function deleteMarketThread(threadId: string): Promise<void> {
-  if (!threadId || threadId === '__default__') {
-    return; // Don't delete default placeholder
-  }
-  try {
-    await api.delete(`/api/v1/threads/${threadId}`);
-  } catch (error: unknown) {
-    // Silently fail - thread might already be deleted
-    console.warn('[MarketView] Failed to delete thread:', threadId, error);
-  }
-}
-
-/**
  * Every layer the agent published on `symbol`'s charts in a workspace, all
  * timeframes, as the server stores them.
  */

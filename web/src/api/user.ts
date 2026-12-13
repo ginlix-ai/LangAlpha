@@ -3,20 +3,6 @@
  */
 import { api } from '@/api/client';
 
-// --- Hello ---
-
-export async function fetchHello(): Promise<string> {
-  const { data } = await api.get('/hello', { responseType: 'text' });
-  return data;
-}
-
-// --- Users ---
-
-export async function createUser(userData: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const { data } = await api.post('/api/v1/users', userData);
-  return data;
-}
-
 export async function getCurrentUser(params?: { refresh_tier?: boolean }): Promise<Record<string, unknown>> {
   const { data } = await api.get('/api/v1/users/me', { params });
   return data;

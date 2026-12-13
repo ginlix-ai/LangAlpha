@@ -10,7 +10,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { Pencil } from 'lucide-react';
 import BreathingDot from '@/components/ui/breathing-dot';
 import { WizardTopBar } from '@/components/ui/wizard';
-import { useIsMobile } from '@/hooks/useIsMobile';
 import { useReducedMotion } from '@/lib/framer';
 import { cn } from '@/lib/utils';
 import TextMessageContent from '@/pages/ChatAgent/components/TextMessageContent';
@@ -210,7 +209,6 @@ export function UserTurn({
   rise?: boolean;
   testId?: string;
 }) {
-  const isMobile = useIsMobile();
   return (
     <div
       data-testid={testId}
@@ -228,7 +226,7 @@ export function UserTurn({
           <Pencil className="h-3.5 w-3.5" />
         </button>
       )}
-      <UserBubble isMobile={isMobile} className="max-w-[80%]">
+      <UserBubble className="max-w-[80%]">
         <p className="rail-prompt whitespace-pre-wrap text-base leading-normal">
           <span>{children}</span>
         </p>

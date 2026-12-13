@@ -21,13 +21,13 @@ import type { ThreadPrivacy } from './useThreadPrivacy';
 
 /** Under the chat's top bar: who sees the conversation, the change its
  *  starter may make, and for a private one, once, what private covers. */
-export function ThreadPrivacyRow({ privacy, isMobile }: { privacy: ThreadPrivacy; isMobile: boolean }) {
+export function ThreadPrivacyRow({ privacy }: { privacy: ThreadPrivacy }) {
   const { t } = useTranslation();
   const { shared, workspaceName, canChange } = privacy;
   const Glyph = shared ? Users : Lock;
   return (
     <div
-      className={`shrink-0 border-b ${isMobile ? 'px-3' : 'px-6'} py-1.5`}
+      className="shrink-0 border-b px-3 md:px-6 py-1.5"
       style={{ borderColor: 'var(--color-border-muted)' }}
       data-testid="thread-privacy-row"
     >

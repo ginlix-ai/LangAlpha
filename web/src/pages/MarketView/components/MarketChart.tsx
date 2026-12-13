@@ -62,6 +62,8 @@ import type { BarData } from '../hooks/useMarketDataWS';
 import { useOnClickOutside } from '@/hooks/useOnClickOutside';
 import { useIsMobile } from '@/hooks/useIsMobile';
 
+type ToolbarMenu = 'intervals' | 'indicators' | 'tools' | 'view';
+
 interface ChartDataBar {
   time: number;
   open: number;
@@ -333,24 +335,18 @@ const MarketChart = React.memo(function MarketChart({
   // changes that can move its width.
   const leadShape = toolbarLeadKey ?? toolbarLead;
   useLayoutEffect(() => { measureToolbar(); }, [measureToolbar, leadShape, toolbarTrail]);
-  // Close the overflow menu if the chart widens enough to unmount it.
-  useEffect(() => { if (toolbarLevel < 2) setViewOpen(false); }, [toolbarLevel]);
 
-  // Toolbar dropdown state
-  const [indicatorsOpen, setIndicatorsOpen] = useState<boolean>(false);
-  const [toolsOpen, setToolsOpen] = useState<boolean>(false);
-  const [intervalsOpen, setIntervalsOpen] = useState<boolean>(false);
-  const [viewOpen, setViewOpen] = useState<boolean>(false);
+  const [openMenu, setOpenMenu] = useState<ToolbarMenu | null>(null);
+  const openMenuRef = useRef<HTMLDivElement>(null);
+  useOnClickOutside(openMenuRef, () => setOpenMenu(null), openMenu !== null);
+  function toggleMenu(menu: ToolbarMenu) {
+    setOpenMenu((current) => current === menu ? null : menu);
+  }
+  // The overflow menu disappears when the chart widens.
+  if (toolbarLevel < 2 && openMenu === 'view') setOpenMenu(null);
+
   const [disabledTooltip, setDisabledTooltip] = useState<string | null>(null);
   const disabledTooltipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const indicatorsDropdownRef = useRef<HTMLDivElement>(null);
-  const toolsDropdownRef = useRef<HTMLDivElement>(null);
-  const intervalsDropdownRef = useRef<HTMLDivElement>(null);
-  const viewDropdownRef = useRef<HTMLDivElement>(null);
-  useOnClickOutside(indicatorsDropdownRef, () => setIndicatorsOpen(false), indicatorsOpen);
-  useOnClickOutside(toolsDropdownRef, () => setToolsOpen(false), toolsOpen);
-  useOnClickOutside(intervalsDropdownRef, () => setIntervalsOpen(false), intervalsOpen);
-  useOnClickOutside(viewDropdownRef, () => setViewOpen(false), viewOpen);
 
   // Crosshair tooltip state — external store, not useState: the crosshair
   // fires per raw mousemove, and a setState here re-renders this entire
@@ -1721,7 +1717,8 @@ const MarketChart = React.memo(function MarketChart({
       return;
     }
     setActiveRange(null); pendingRangeRef.current = null;
-    onIntervalChange?.(key); setIntervalsOpen(false); setIndicatorsOpen(false); setToolsOpen(false); setViewOpen(false);
+    onIntervalChange?.(key);
+    setOpenMenu(null);
   };
 
   // --- Toolbar render helpers (shared between wide & compact layouts) ---
@@ -1825,7 +1822,7 @@ const MarketChart = React.memo(function MarketChart({
         type="button"
         data-bracket="chip"
         className={`interval-btn open-style:control-voice${!isTV ? ' interval-btn-active' : ''}`}
-        onClick={() => { setChartMode('custom'); setIndicatorsOpen(false); setToolsOpen(false); setViewOpen(false); }}
+        onClick={() => { setChartMode('custom'); setOpenMenu(null); }}
       >
         {t('marketView:chart.light')}
       </button>
@@ -1833,7 +1830,7 @@ const MarketChart = React.memo(function MarketChart({
         type="button"
         data-bracket="chip"
         className={`interval-btn open-style:control-voice${isTV ? ' interval-btn-active' : ''}`}
-        onClick={() => { setChartMode('tradingview'); setIndicatorsOpen(false); setToolsOpen(false); setViewOpen(false); }}
+        onClick={() => { setChartMode('tradingview'); setOpenMenu(null); }}
       >
         {t('marketView:chart.advanced')}
       </button>
@@ -1914,19 +1911,19 @@ const MarketChart = React.memo(function MarketChart({
             })}
             {/* "More" dropdown for secondary intervals; at the tightest tier
                 it is the whole picker and reads the current interval. */}
-            <div className="toolbar-dropdown" ref={intervalsDropdownRef} style={{ display: 'inline-flex' }}>
+            <div className="toolbar-dropdown" ref={openMenu === 'intervals' ? openMenuRef : undefined} style={{ display: 'inline-flex' }}>
               <button
                 type="button"
                 data-bracket="chip"
-                className={`interval-btn open-style:control-voice${(intervalsCollapsed || !PRIMARY_INTERVAL_KEYS.has(interval) || intervalsOpen) ? ' interval-btn-active' : ''}`}
-                onClick={() => { setIntervalsOpen((v) => !v); setIndicatorsOpen(false); setToolsOpen(false); setViewOpen(false); }}
+                className={`interval-btn open-style:control-voice${(intervalsCollapsed || !PRIMARY_INTERVAL_KEYS.has(interval) || openMenu === 'intervals') ? ' interval-btn-active' : ''}`}
+                onClick={() => toggleMenu('intervals')}
               >
                 {intervalsCollapsed || !PRIMARY_INTERVAL_KEYS.has(interval)
                   ? INTERVALS.find(({ key }) => key === interval)?.label
                   : t('marketView:chart.more')}
                 <ChevronDown size={10} style={{ marginLeft: 2, opacity: 0.6 }} />
               </button>
-              {intervalsOpen && (
+              {openMenu === 'intervals' && (
                 <div className="toolbar-dropdown-panel interval-dropdown-panel">
                   {INTERVALS.filter(({ key }) => intervalsCollapsed || !PRIMARY_INTERVAL_KEYS.has(key)).map(({ key, label }) => {
                     const isDisabled = isIntervalDisabled(key);
@@ -1952,16 +1949,16 @@ const MarketChart = React.memo(function MarketChart({
           {!isTV && (
             <>
               {/* Indicators dropdown — inline until tier 3, then into the menu */}
-              <div className="toolbar-dropdown toolbar-item--indicators" ref={indicatorsDropdownRef}>
+              <div className="toolbar-dropdown toolbar-item--indicators" ref={openMenu === 'indicators' ? openMenuRef : undefined}>
                 <button
                   type="button"
-                  className={`chart-tool-btn${indicatorsOpen ? ' chart-tool-btn-active' : ''}`}
-                  onClick={() => { setIndicatorsOpen((v) => !v); setToolsOpen(false); setViewOpen(false); }}
+                  className={`chart-tool-btn${openMenu === 'indicators' ? ' chart-tool-btn-active' : ''}`}
+                  onClick={() => toggleMenu('indicators')}
                   title={t('marketView:chart.indicators')}
                 >
                   <SlidersHorizontal size={14} />
                 </button>
-                {indicatorsOpen && (
+                {openMenu === 'indicators' && (
                   <div className="toolbar-dropdown-panel">
                     {renderIndicatorsContent()}
                   </div>
@@ -1984,16 +1981,16 @@ const MarketChart = React.memo(function MarketChart({
                   other viewers keep their comment mode one click away. */}
               {chartComments.tools}
               {/* Tools dropdown — inline until tier 3, then into the menu */}
-              <div className="toolbar-dropdown toolbar-item--tools" ref={toolsDropdownRef}>
+              <div className="toolbar-dropdown toolbar-item--tools" ref={openMenu === 'tools' ? openMenuRef : undefined}>
                 <button
                   type="button"
-                  className={`chart-tool-btn${toolsOpen ? ' chart-tool-btn-active' : ''}`}
-                  onClick={() => { setToolsOpen((v) => !v); setIndicatorsOpen(false); setViewOpen(false); }}
+                  className={`chart-tool-btn${openMenu === 'tools' ? ' chart-tool-btn-active' : ''}`}
+                  onClick={() => toggleMenu('tools')}
                   title={t('marketView:chart.chartTools')}
                 >
                   <Settings2 size={14} />
                 </button>
-                {toolsOpen && (
+                {openMenu === 'tools' && (
                   <div className="toolbar-dropdown-panel toolbar-dropdown-panel--right">
                     <div className="dropdown-tool-grid">
                       {renderToolsContent()}
@@ -2009,16 +2006,16 @@ const MarketChart = React.memo(function MarketChart({
                   (tier 2+). Holds only what's been pulled off the row: View at
                   tier 2; + Indicators + Tools at tier 3; + Mode at tier 4. */}
               {toolbarLevel >= 2 && (
-                <div className="toolbar-dropdown toolbar-item--menu" ref={viewDropdownRef}>
+                <div className="toolbar-dropdown toolbar-item--menu" ref={openMenu === 'view' ? openMenuRef : undefined}>
                   <button
                     type="button"
-                    className={`chart-tool-btn${viewOpen ? ' chart-tool-btn-active' : ''}`}
-                    onClick={() => { setViewOpen((v) => !v); setIndicatorsOpen(false); setToolsOpen(false); }}
+                    className={`chart-tool-btn${openMenu === 'view' ? ' chart-tool-btn-active' : ''}`}
+                    onClick={() => toggleMenu('view')}
                     title={t('marketView:chart.chartSettings')}
                   >
                     <Menu size={14} />
                   </button>
-                  {viewOpen && (
+                  {openMenu === 'view' && (
                     <div className="toolbar-dropdown-panel toolbar-dropdown-panel--right compact-menu-panel">
                       {toolbarLevel >= 4 && showModeSwitch && (
                         <>

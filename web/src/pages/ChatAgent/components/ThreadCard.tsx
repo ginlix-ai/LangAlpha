@@ -3,7 +3,6 @@ import { Trash2, Edit2, ExternalLink, Link2, Archive, ArchiveRestore, Users } fr
 import { useOpenInNewTab } from '@/components/PageTabs/useOpenInNewTab';
 import { threadPath } from '../utils/chatRoutes';
 import { useTranslation } from 'react-i18next';
-import { useIsMobile } from '@/hooks/useIsMobile';
 import { useLocale } from '@/hooks/useLocale';
 import { useTitleFade } from '@/hooks/useTitleFade';
 import { shortMonthDay } from '@/lib/format';
@@ -42,7 +41,6 @@ interface ThreadCardProps {
 function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchive, sharedMe }: ThreadCardProps) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const isMobile = useIsMobile();
   const openInNewTab = useOpenInNewTab();
   // Lifecycle indicator: live store state first (updates in place via the
   // user feed), falling back to the row's own enrichment for threads the
@@ -143,7 +141,7 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
 
       {/* Action icons - Show on hover, or while one has keyboard focus */}
       {(openInNewTab || onRename || onDelete || onArchive || onUnarchive) && (
-        <div className={`flex items-center gap-1 transition-opacity ${isMobile ? 'opacity-60' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'}`}>
+        <div className="flex items-center gap-1 transition-opacity opacity-60 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
           {openInNewTab && (
             <button
               type="button"

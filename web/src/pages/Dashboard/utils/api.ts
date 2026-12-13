@@ -158,22 +158,6 @@ const DEFAULT_WATCHLIST_NAMES: Record<string, string> = { AAPL: 'Apple', MSFT: '
 
 export { DEFAULT_WATCHLIST_SYMBOLS, DEFAULT_WATCHLIST_NAMES };
 
-/**
- * Get company names for a list of stock symbols (FMP profile companyName).
- * @param {string[]} symbols - e.g. ['AAPL', 'MSFT']
- * @returns {Promise<Record<string, string>>} symbol -> company name
- */
-export async function getStockCompanyNames(symbols: string[]): Promise<Record<string, string>> {
-  const list = [...(symbols || [])].map((s: string) => String(s).trim().toUpperCase()).filter(Boolean);
-  if (!list.length) return {};
-  try {
-    const { data } = await api.post('/api/v1/market-data/stocks/names', { symbols: list });
-    return data?.names ?? {};
-  } catch {
-    return {};
-  }
-}
-
 /** One listing's profile as `POST /market-data/profiles` sends it: the shape a framed app reads, field for field. */
 export type CompanyProfileRow = Profile;
 
@@ -183,7 +167,7 @@ export interface CompanyProfilesResponse {
   errors: Record<string, string>;
 }
 
-/** Profiles for up to 50 listings; a failed request rejects, unlike the name lookup above. */
+/** Profiles for up to 50 listings; a failed request rejects. */
 export async function getCompanyProfiles(symbols: string[]): Promise<CompanyProfilesResponse> {
   const { data } = await api.post('/api/v1/market-data/profiles', { symbols });
   return { results: data?.results ?? {}, errors: data?.errors ?? {} };

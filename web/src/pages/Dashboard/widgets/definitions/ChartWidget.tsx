@@ -1241,14 +1241,8 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
                       e.preventDefault();
                       selectSymbol(hit.symbol);
                     }}
-                    className="w-full text-left px-2.5 py-1.5 flex items-baseline gap-2 transition-colors"
+                    className="w-full text-left px-2.5 py-1.5 flex items-baseline gap-2 transition-colors hover:bg-(--color-bg-hover)"
                     style={{ color: 'var(--color-text-primary)' }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.backgroundColor = 'var(--color-bg-hover)';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.backgroundColor = 'transparent';
-                    }}
                   >
                     <TickerLogo symbol={hit.symbol} />
                     <span className="text-xs font-semibold tabular-nums">{hit.symbol}</span>
@@ -1349,16 +1343,7 @@ function ToolbarIconBtn({
       title={title}
       aria-label={title}
       onClick={onClick}
-      className="w-5 h-5 flex items-center justify-center rounded transition-colors"
-      style={{ color: 'var(--color-text-tertiary)' }}
-      onMouseEnter={(e) => {
-        e.currentTarget.style.color = 'var(--color-text-primary)';
-        e.currentTarget.style.backgroundColor = 'var(--color-bg-hover)';
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.color = 'var(--color-text-tertiary)';
-        e.currentTarget.style.backgroundColor = 'transparent';
-      }}
+      className="w-5 h-5 flex items-center justify-center rounded transition-colors hover:bg-(--color-bg-hover) text-(--color-text-tertiary) hover:text-(--color-text-primary)"
     >
       {children}
     </button>

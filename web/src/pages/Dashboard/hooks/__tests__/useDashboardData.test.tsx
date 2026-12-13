@@ -148,12 +148,4 @@ describe('useDashboardData', () => {
     await waitFor(() => expect(result.current.newsLoading).toBe(false));
     expect(result.current.newsHasNextPage).toBe(false);
   });
-
-  it('provides a marketStatusRef for backward compatibility', async () => {
-    const { result } = renderHookWithProviders(() => useDashboardData());
-
-    await waitFor(() => expect(result.current.marketStatus).not.toBeNull());
-    expect(result.current.marketStatusRef).toBeDefined();
-    expect(result.current.marketStatusRef.current).toEqual(result.current.marketStatus);
-  });
 });
