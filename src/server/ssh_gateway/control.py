@@ -41,9 +41,11 @@ HEALTH_MESSAGES = frozenset({"hello", "state", "sleeping", "stopping"})
 # What a helper says just before it closes the tunnel on purpose, which the
 # gateway acknowledges so the helper closes knowing it was heard.
 FAREWELLS = frozenset({"sleeping", "stopping"})
-# What a login dials do not go to keeps of its helper's word, in the order it
-# is written once they do; its farewell only ends that login.
-_WITHHELD = ("hello", "state")
+# What each login keeps of its helper's word, in the order it is written
+# again when dials come back to that login; its farewell only ends it.
+_KEPT = ("hello", "state")
+# How long after a failed write of a machine's diagnostics it is asked again.
+_DIAGNOSTICS_RETRY_S = 10
 # Of diagnostics, what is kept: the helper's checks and its log lines.
 _CHECKS_MAX = 32
 _LOG_LINES_MAX = 200
@@ -248,11 +250,20 @@ class Controls:
                 kept = await health_db.record_diagnostics(tunnel_id, ask_id, checks, log_tail)
         except Exception as e:
             logger.warning("Could not record tunnel %s diagnostics: %r", tunnel_id, e)
+            # The ask is still waiting and the answer is gone, so the machine
+            # is asked again once the database may have come back.
+            self._spawn(self._collect_again(tunnel_id))
             return
         finally:
             self._diagnosing.discard(tunnel_id)
         if not kept:
             logger.info("Tunnel %s sent diagnostics nobody asked for", tunnel_id)
+
+    async def _collect_again(self, tunnel_id: str) -> None:
+        await asyncio.sleep(_DIAGNOSTICS_RETRY_S)
+        session = self.session_of(tunnel_id)
+        if session is not None:
+            await self._send_collect(session)
 
     # -- What the gateway sends ----------------------------------------------------
 
@@ -354,14 +365,21 @@ class Controls:
             self.reconcile_tunnel(tunnel_id)
 
     def reconcile_tunnel(self, tunnel_id: str) -> None:
-        """Send one tunnel's machine what :meth:`reconcile` sends each: also
-        when its dials move to another login whose channel is open, since a
-        kick sent to the login they left is lost with it."""
+        """Send one tunnel's machine what :meth:`reconcile` sends each."""
         session = self.session_of(tunnel_id)
         if session is not None:
-            session.speak_withheld()
             self._spawn(self._send_settings(session))
             self._spawn(self._send_collect(session))
+
+    def took_over(self, tunnel_id: str) -> None:
+        """Dials to the tunnel came back to an older login whose channel is
+        open: the newer login's connect cleared what this one's helper said,
+        and a kick sent to the newer one is lost with it, so its word is
+        written again, as heard, and it is sent what a kick would."""
+        session = self.session_of(tunnel_id)
+        if session is not None:
+            session.speak_kept()
+        self.reconcile_tunnel(tunnel_id)
 
     async def listen(self) -> None:
         """Take the workers' kicks: they NOTIFY, and this process, which
@@ -398,10 +416,10 @@ class ControlSession(asyncssh.SSHServerSession):
         # Set once the channel is gone, which a removed machine's close waits on.
         self.closed = asyncio.Event()
         self._greeted = False
-        # The latest hello and state said while dials went to another login,
-        # with when each was heard: written once dials come back to this one,
-        # since a helper says its state again only when it changes.
-        self._withheld: dict[str, tuple[float, dict]] = {}
+        # The latest hello and state its helper said, with when each was
+        # heard: written again when dials come back to this login, since a
+        # helper says its state again only when it changes.
+        self._kept: dict[str, tuple[float, dict]] = {}
         # A token bucket of lines: full at the start, refilled with time.
         self._tokens = float(_LINES_BURST)
         self._counted_at = asyncio.get_running_loop().time()
@@ -450,11 +468,12 @@ class ControlSession(asyncssh.SSHServerSession):
         self._buffer = b""
         self._chan.close()
 
-    def speak_withheld(self) -> None:
-        """Write what this login's helper said while dials went to another,
-        now that they come to this one, as heard: the hello before its state."""
-        for kind in _WITHHELD:
-            if (held := self._withheld.pop(kind, None)) is not None:
+    def speak_kept(self) -> None:
+        """Write this login's latest hello and state again, as heard, the
+        hello first: when they were heard is where a run's start falls, so a
+        run is not counted twice."""
+        for kind in _KEPT:
+            if (held := self._kept.get(kind)) is not None:
                 self._controls.said(self, held[1], heard_at=held[0])
 
     def _within_rate(self, count: int) -> bool:
@@ -478,12 +497,11 @@ class ControlSession(asyncssh.SSHServerSession):
             # A tunnel may have overlapping logins, and only the one dials go
             # to speaks for the machine: an older login's farewell would
             # otherwise overwrite the newer one's connected health.
+            if kind in _KEPT:
+                self._kept[kind] = (asyncio.get_running_loop().time(), message)
             if self._controls.session_of(self.tunnel_id) is self:
-                self.speak_withheld()
                 self._controls.said(self, message)
             else:
-                if kind in _WITHHELD:
-                    self._withheld[kind] = (asyncio.get_running_loop().time(), message)
                 logger.info(
                     "Tunnel %s said %s on a login dials no longer go to",
                     self.tunnel_id,

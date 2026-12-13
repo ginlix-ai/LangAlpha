@@ -64,6 +64,8 @@ class _HealthDb:
         self.diagnostics: list[dict] = []
         # Writes of what a helper said that fail before one goes through.
         self.failing_writes = 0
+        # Writes of diagnostics that fail before one goes through.
+        self.failing_diagnostics = 0
 
     async def record_control(self, tunnel_id: str, messages) -> None:
         assert tunnel_id == TUNNEL
@@ -86,6 +88,9 @@ class _HealthDb:
         return self.ask
 
     async def record_diagnostics(self, tunnel_id, ask_id, checks, log_tail) -> bool:
+        if self.failing_diagnostics:
+            self.failing_diagnostics -= 1
+            raise ConnectionError("server closed the connection unexpectedly")
         if self.ask is None or self.ask["id"] != ask_id:
             return False
         self.diagnostics.append(
@@ -897,6 +902,54 @@ async def test_what_an_older_login_said_meanwhile_is_written_once_dials_return(
         conn.close()
 
     assert health.said == [[hello, state]]
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_a_login_dials_return_to_says_again_what_it_said_before(
+    tunnels, health, machine
+):
+    """A newer login's connect cleared the health, and it dropped before it
+    said hello: the login dials return to has its hello and state written
+    again, though it said them before the newer one came."""
+    hello, state = FROM_HELPER[0], FROM_HELPER[2]
+    async with _gateway() as (gateway, port):
+        conn = await _forwarding(gateway, port, machine)
+        writer, reader, _ = await conn.open_session(subsystem=control.SUBSYSTEM, encoding=None)
+        await asyncio.wait_for(_until(lambda: _channel(gateway) is not None), 2)
+        older = _Machine(conn, writer, reader)
+        older.say(hello, state)
+        await asyncio.wait_for(_until(lambda: health.said), 2)
+        newer = await _login(port, machine)
+        await newer.create_server(lambda *_: _Session(), "langalpha", 22)
+        await asyncio.wait_for(
+            _until(lambda: sum(f.ready for f in gateway._forwards.get(TUNNEL, ())) == 2), 2
+        )
+
+        newer.close()
+        await asyncio.wait_for(_until(lambda: len(health.said) == 2), 2)
+        conn.close()
+
+    assert health.said == [[hello, state], [hello, state]]
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_diagnostics_whose_write_failed_are_asked_for_again(
+    tunnels, health, machine, monkeypatch
+):
+    """The answer is gone and the ask still waits, so the machine is sent the
+    ask again once the database may be back."""
+    monkeypatch.setattr(control, "_DIAGNOSTICS_RETRY_S", 0.05)
+    answer = FROM_HELPER[-1]
+    health.ask = {"id": answer["id"], "logs": False}
+    health.failing_diagnostics = 1
+    async with _machine(machine) as (gateway, box):
+        box.say(answer)
+
+        assert await box.heard() == [{"type": "collect", "id": answer["id"], "logs": False}]
 
 
 def test_a_tunnel_with_no_channel_open_has_none_to_tell():
