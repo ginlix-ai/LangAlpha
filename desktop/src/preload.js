@@ -178,6 +178,7 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
    * old to know it. Only the app's own pages are answered; anything else gets
    * null.
    */
+  finder: (request) => ipcRenderer.invoke('shell:finder', request),
   getRemoteControl: () => ipcRenderer.invoke('shell:remote-control-status'),
 
   /**

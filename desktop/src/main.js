@@ -754,6 +754,7 @@ function registerIpc() {
   pdf.registerIpc()
 
   registerRemoteControlIpc(remoteControl)
+  require('./finder').registerFinder(remoteControl, () => mainWindow, glance.isMenubar)
 
   settings.registerIpc((event) => appSenderWindow(event))
   updater.registerIpc((event) => appSenderWindow(event))

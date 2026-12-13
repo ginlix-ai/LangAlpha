@@ -131,11 +131,13 @@ export function helperSignArgs(opts) {
  * as a function: @electron/osx-sign drops an `ignore` given as an array.
  */
 export function withoutHelper(opts) {
+  const files = path.resolve(opts.app, 'Contents/Helpers/LangAlpha Files.app')
   const helper = helperIn(opts)
   const ignored = opts.ignore
   return {
     ...opts,
-    ignore: (file) => path.resolve(file) === helper || isUnderBackend(opts, file) || !!ignored?.(file),
+    ignore: (file) => path.resolve(file) === helper || path.resolve(file) === files
+      || path.resolve(file).startsWith(files + path.sep) || isUnderBackend(opts, file) || !!ignored?.(file),
   }
 }
 
@@ -168,6 +170,16 @@ export async function sign(opts) {
   const { signAsync } = createRequire(signer)('@electron/osx-sign')
   if (existsSync(helperIn(opts))) {
     await stamping('signing the remote control helper', () => promisify(execFile)('codesign', helperSignArgs(opts)))
+    if (process.env.APPLE_TEAM_ID) {
+      const run = promisify(execFile)
+      const { stdout } = await run('/usr/bin/plutil', [
+        '-extract', 'CFBundleIdentifier', 'raw', '-o', '-', path.join(opts.app, 'Contents/Info.plist'),
+      ])
+      await stamping('signing LangAlpha Files', () => run('/bin/bash', [
+        path.join(here, '../file-provider/build.sh'), path.resolve(opts.app, 'Contents/Helpers/LangAlpha Files.app'),
+        stdout.trim() + '.files', process.env.APPLE_TEAM_ID, opts.identity, opts.keychain || '',
+      ]))
+    }
   }
   await signBackendTree(opts)
   await stamping(`signing ${path.basename(opts.app)}`, () => signAsync(withoutHelper(opts)))
