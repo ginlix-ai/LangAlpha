@@ -12,12 +12,14 @@ Covers:
 - substitute_env_vars()
 """
 
+import logging
 import os
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from harness.config import file_utils
 from harness.config.file_utils import (
     AGENT_CONFIG_FILE,
     CONFIG_FILE_ENV,
@@ -291,6 +293,71 @@ class TestAppEnvOverlay:
 
         with patch.dict(os.environ, {"APP_ENV": "production"}), pytest.raises(ValueError, match="mapping"):
             load_yaml_config(base)
+
+
+class TestMissingOverlayWarning:
+    """APP_ENV naming an overlay that neither config file has is said once a
+    process; an overlay beside either file is a deployment, and says nothing."""
+
+    @pytest.fixture(autouse=True)
+    def lines(self, monkeypatch):
+        monkeypatch.setattr(file_utils, "_warned_no_overlay", False)
+        monkeypatch.setattr(file_utils, "_overlays_layered", [])
+        clear_config_cache()
+        records: list[logging.LogRecord] = []
+        handler = logging.Handler(logging.INFO)
+        handler.emit = records.append
+        file_utils.logger.addHandler(handler)
+        monkeypatch.setattr(file_utils.logger, "level", logging.INFO)
+        yield records
+        file_utils.logger.removeHandler(handler)
+        clear_config_cache()
+
+    @staticmethod
+    def _warnings(records):
+        return [r.getMessage() for r in records if r.levelno == logging.WARNING]
+
+    @staticmethod
+    def _bases(tmp_path):
+        (tmp_path / "config.yaml").write_text("log_level: INFO\n")
+        (tmp_path / AGENT_CONFIG_FILE).write_text("search_api: tavily\n")
+        return str(tmp_path / "config.yaml"), str(tmp_path / AGENT_CONFIG_FILE)
+
+    def test_neither_overlay_warns_once_naming_both(self, tmp_path, lines):
+        config, agent_config = self._bases(tmp_path)
+
+        with patch.dict(os.environ, {"APP_ENV": "staging"}):
+            load_yaml_config(config)
+            load_yaml_config(agent_config)
+            clear_config_cache()
+            load_yaml_config(agent_config, use_cache=False)
+
+        (line,) = self._warnings(lines)
+        assert line.startswith("[guard:config.overlay_missing] APP_ENV=staging")
+        assert "config.staging.yaml" in line and "agent_config.staging.yaml" in line
+        assert "base config alone" in line
+
+    @pytest.mark.parametrize("present", ["config.staging.yaml", "agent_config.staging.yaml"])
+    def test_either_overlay_alone_says_nothing(self, tmp_path, lines, present):
+        config, agent_config = self._bases(tmp_path)
+        (tmp_path / present).write_text("search_api: serper\n")
+
+        with patch.dict(os.environ, {"APP_ENV": "staging"}):
+            load_yaml_config(config)
+            load_yaml_config(agent_config)
+
+        assert self._warnings(lines) == []
+        assert file_utils.overlays_layered() == [str(tmp_path / present)]
+
+    def test_unset_app_env_says_nothing(self, tmp_path, lines):
+        config, agent_config = self._bases(tmp_path)
+
+        with patch.dict(os.environ, {}, clear=True):
+            load_yaml_config(config)
+            load_yaml_config(agent_config)
+
+        assert self._warnings(lines) == []
+        assert file_utils.overlays_layered() == []
 
 
 # ---------------------------------------------------------------------------

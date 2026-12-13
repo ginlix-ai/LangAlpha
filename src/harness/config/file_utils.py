@@ -6,7 +6,7 @@ configuration files, with no dependencies on the server package (src.*).
 Functions:
 - Config file search: find_config_file, get_config_search_paths, find_project_root
 - Config directory: get_default_config_dir, ensure_config_dir
-- YAML loading: load_yaml_config, load_agent_config, clear_config_cache
+- YAML loading: load_yaml_config, load_agent_config, clear_config_cache, overlays_layered
 - Env var substitution: substitute_env_vars
 """
 
@@ -242,6 +242,39 @@ def find_config_file(
 
 _config_cache: dict[str, dict[str, Any]] = {}
 
+#: The two files an APP_ENV overlay is layered over, each one's overlay beside it.
+_OVERLAID_FILES = ("config.yaml", AGENT_CONFIG_FILE)
+#: The overlays this process has layered, in the order it read them.
+_overlays_layered: list[str] = []
+_warned_no_overlay = False
+
+
+def overlays_layered() -> list[str]:
+    """The APP_ENV overlays this process has layered, as paths."""
+    return list(_overlays_layered)
+
+
+def _warn_if_no_overlay(folder: Path, app_env: str) -> None:
+    """Say once a process that APP_ENV names an overlay and neither config
+    file has one in *folder*: the process then runs on the base config alone,
+    which nothing else would show. One without the other is a deployment that
+    overrides a single file, and says nothing."""
+    global _warned_no_overlay
+    if _warned_no_overlay:
+        return
+    names = [f"{Path(name).stem}.{app_env}{Path(name).suffix}" for name in _OVERLAID_FILES]
+    if any((folder / name).is_file() for name in names):
+        return
+    _warned_no_overlay = True
+    message = "APP_ENV=%s, but neither %s nor %s is in %s; running on the base config alone"
+    args = (app_env, *names, folder)
+    try:
+        from src.utils.refusals import refused
+    except ImportError:  # the harness installed without the server
+        logger.warning(f"[guard:config.overlay_missing] {message}", *args)
+        return
+    refused(logger, "config.overlay_missing", message, *args)
+
 
 def _read_yaml(file_path: str | Path) -> Any:
     # Only an empty file reads as {}: a falsey non-mapping (`[]`, `false`) has to
@@ -341,8 +374,10 @@ def load_yaml_config(file_path: str, use_cache: bool = True) -> dict[str, Any]:
             warn_retired_compaction_keys(overlay_config, overlay)
             raw_config = _deep_merge(raw_config, overlay_config)
             logger.info(f"Applied {overlay.name} over {file_path}")
+            if str(overlay) not in _overlays_layered:
+                _overlays_layered.append(str(overlay))
         else:
-            logger.warning(f"APP_ENV={app_env} but no {overlay.name} beside {file_path}; using the base file only")
+            _warn_if_no_overlay(base.parent, app_env)
 
     if not raw_config:
         logger.warning(f"Empty configuration file: {file_path}")
