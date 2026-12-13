@@ -254,7 +254,8 @@ async def release_tunnel(
     link: Optional[Link] = None,
     ahead: Optional[Ahead] = None,
 ) -> bool:
-    """Take away the tunnel of a computer its owner removed, unless another uses it.
+    """Take away the tunnel a computer left, removed by its owner or
+    reconnected through another tunnel, unless another computer uses it.
 
     The tunnel is the machine's, shared by every computer on it, so only the
     last one's removal takes it, and claiming it first has one release, or a
@@ -297,7 +298,7 @@ async def release_tunnel(
         )
         if outcome in (TakeOff.AWAY, TakeOff.REFUSED):
             logger.warning(
-                "Tunnel %s of removed computer %s stays until its machine answers",
+                "Tunnel %s left by computer %s stays until its machine answers",
                 tunnel_id,
                 computer_id,
             )
@@ -308,16 +309,18 @@ async def release_tunnel(
                 port=login.port,
             )
         elif outcome is TakeOff.REMOVED:
-            logger.info("Released tunnel %s with computer %s", tunnel_id, computer_id)
+            logger.info(
+                "Released tunnel %s left by computer %s", tunnel_id, computer_id
+            )
         elif outcome is TakeOff.PAIRED_AGAIN:
             logger.info(
-                "Tunnel %s of removed computer %s was paired again; kept",
+                "Tunnel %s left by computer %s was paired again; kept",
                 tunnel_id,
                 computer_id,
             )
     except Exception:  # noqa: BLE001 - the remove it follows already succeeded
         logger.exception(
-            "Could not release tunnel %s of removed computer %s", tunnel_id, computer_id
+            "Could not release tunnel %s left by computer %s", tunnel_id, computer_id
         )
         return False
     return True
