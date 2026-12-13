@@ -3,7 +3,9 @@
 A skill's EFFECTIVE trigger is its ``command`` alias when set, else its name.
 Availability layers bottom-up: reserved names (platform skills and their
 default commands), every row's effective trigger, and the user's platform
-command renames. The DB layer re-checks row-vs-row collisions under the
+command renames. The organization's skills delivered to the user hold their
+names above all of these: an alias or a rename one of them holds is refused
+when set and gives way when read. The DB layer re-checks row-vs-row collisions under the
 per-user advisory lock (the race-safe truth); the helpers here own the
 platform-tier checks and the seed policy shared by the upload and
 sandbox-import paths. Conflicts raise ``ValueError`` (``SkillTriggerTaken``
@@ -13,7 +15,7 @@ the routers map it to 409.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
 from src.server.database.user_skills import (
@@ -26,15 +28,31 @@ from src.server.services.features import (
     get_skill_command_overrides,
     set_skill_command_override,
 )
+from src.server.services.org_catalog.delivery import catalog_delivery
 from src.server.services.user_skills.validate import (
     ValidatedSkill,
     reserved_skill_names,
 )
 
 
-def effective_trigger(row: dict[str, Any]) -> str:
-    """The trigger a row answers to: its alias when set, else its name."""
-    return row.get("command") or row["name"]
+def effective_trigger(row: dict[str, Any], held: Collection[str] = ()) -> str:
+    """The trigger a row answers to: its alias when set, else its name.
+
+    ``held`` is the names of the organization's skills delivered to the user,
+    which keep their triggers: an alias one of them holds falls back to the
+    row's name, which no catalog skill can hold while the row is delivered.
+    """
+    command = row.get("command") or row["name"]
+    return row["name"] if command in held else command
+
+
+def free_overrides(
+    overrides: Mapping[str, str], held: Collection[str]
+) -> dict[str, str]:
+    """The platform renames left once the organization's skills (``held``)
+    keep their names: a rename one of them holds drops, and the platform
+    skill answers to its default command again."""
+    return {name: cmd for name, cmd in overrides.items() if cmd not in held}
 
 
 def taken_triggers(
@@ -69,13 +87,19 @@ def free_seed(
     overrides: Mapping[str, str] | None,
     *,
     exclude: tuple[str, str | None] | None = None,
+    held: Collection[str] = (),
 ) -> str | None:
     """Frontmatter ``command:`` seeds the alias column once, and only when
-    nothing can already answer to it — reserved, any visible row's effective
-    trigger, or a builtin's override. Silent on conflict: the skill still
-    installs, triggered by its name."""
+    nothing can already answer to it: reserved, an organization's skill
+    (``held``), any visible row's effective trigger, or a builtin's override.
+    Silent on conflict: the skill still installs, triggered by its name."""
     seed = validated.command
-    if not seed or seed == validated.name or seed in reserved_skill_names():
+    if (
+        not seed
+        or seed == validated.name
+        or seed in reserved_skill_names()
+        or seed in held
+    ):
         return None
     if seed in taken_triggers(rows, overrides, exclude=exclude):
         return None
@@ -98,6 +122,7 @@ async def upload_seed(
         rows,
         await get_skill_command_overrides(user_id),
         exclude=(validated.name, workspace_id),
+        held=(await catalog_delivery(user_id)).names,
     )
 
 
@@ -129,6 +154,25 @@ async def ensure_free_of_platform(
         )
 
 
+async def ensure_free_of_catalog(user_id: str, command: str) -> None:
+    """:func:`refuse_catalog_trigger` against the user's delivery as it is now."""
+    refuse_catalog_trigger((await catalog_delivery(user_id)).names, command)
+
+
+def refuse_catalog_trigger(catalog_names: Collection[str], command: str) -> None:
+    """An alias must stay clear of the organization's skills delivered to the
+    user (``catalog_names``), which keep their names as triggers. A skill the
+    catalog later delivers under a name an alias already holds is settled at
+    read time (``effective_trigger``'s ``held``); this refuses the edit that
+    would make the collision."""
+    if command in catalog_names:
+        raise SkillTriggerTaken(
+            f"/{command} is the command of your organization's skill {command!r}",
+            code="trigger_taken",
+            trigger=command,
+        )
+
+
 async def set_platform_alias(
     user_id: str,
     skill_name: str,
@@ -142,6 +186,9 @@ async def set_platform_alias(
     builtin's alias."""
     if command is not None and command in (skill_name, default_command):
         command = None
+    if command is not None:
+        # Read ahead of the guard: the delivery asks the account service.
+        await ensure_free_of_catalog(user_id, command)
     # The guard holds the same per-user lock the row writers take for their
     # trigger checks, so neither tier can read the other pre-commit and
     # conclude a trigger is free while the other is writing it.

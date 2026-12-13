@@ -23,7 +23,8 @@ Four operations:
   re-verify the tree hash first (content beats deletion), and push-down
   lands as an atomic rename swap of a pre-staged dir.
 - :func:`download_tree` — bounded, no-follow, regular-files-only zip of one
-  skill dir for pull-up validation on the server.
+  skill dir for pull-up validation on the server, or of any folder as a
+  person's upload would carry it.
 - :func:`link_shared_skills` (one exec): point a workspace tier at the shared
   skills it should see, and prune the links it should not. First it drops the
   tier's own copies of skills the shared tier serves, with no tree-hash guard:
@@ -169,15 +170,28 @@ def write_lock(data):
     os.replace(tmp, LOCK_PATH)
 
 
-def projected_files(skill_dir):
+def left_out_of_upload(name):
+    """What a person's upload leaves out (validate.py::_not_uploaded): hidden
+    entries and installed dependencies."""
+    return name.startswith(".") or name == "node_modules"
+
+
+def projected_files(skill_dir, upload=False):
     """Walk one skill dir: (relpath, lstat) for projection files, plus a flag
-    for anything unsyncable (symlink/special/hardlinked files)."""
+    for anything unsyncable (symlink/special/hardlinked files). ``upload``
+    projects it as a person's upload, never descending into what that leaves
+    out, so a dependency tree neither counts against the caps nor refuses
+    the folder for a link inside it."""
     out = []
     special = None
-    for root, dirs, names in os.walk(skill_dir, followlinks=False):
+    # os.walk skips a folder it cannot list unless told, which would leave a
+    # readable SKILL.md beside it reading as the whole tree: hashed as synced
+    # and archived as complete, while missing everything in that folder.
+    unlisted = []
+    for root, dirs, names in os.walk(skill_dir, onerror=unlisted.append, followlinks=False):
         keep = []
         for d in dirs:
-            if d in ("__pycache__", "__MACOSX"):
+            if d in ("__pycache__", "__MACOSX") or (upload and left_out_of_upload(d)):
                 continue
             # os.walk sorts entries with is_dir(), which follows the link, so a
             # symlink pointing at a directory lands here and is then never
@@ -199,11 +213,16 @@ def projected_files(skill_dir):
             # skipping only the directory here would false-dirty forever. The
             # rest is the litter macOS leaves (os_litter.is_os_litter).
             skipped = ("LICENSE.txt", "__pycache__", "__MACOSX", ".DS_Store")
-            if n in skipped or n.startswith("._"):
+            if n in skipped or n.startswith("._") or (upload and left_out_of_upload(n)):
                 continue
             p = os.path.join(root, n)
-            st = os.lstat(p)
             rel = os.path.relpath(p, skill_dir).replace(os.sep, "/")
+            try:
+                st = os.lstat(p)
+            except OSError:
+                # Listed but not searchable: a folder without its x bit.
+                special = "unreadable file: %s" % rel
+                continue
             if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
                 special = "non-regular file: %s" % rel
                 continue
@@ -211,6 +230,9 @@ def projected_files(skill_dir):
                 special = "hardlinked file: %s" % rel
                 continue
             out.append((rel, st))
+    if unlisted:
+        rel = os.path.relpath(unlisted[0].filename, skill_dir).replace(os.sep, "/")
+        special = "unreadable directory: %s" % rel
     out.sort()
     return out, special
 
@@ -324,10 +346,21 @@ def delete_in_place(p):
             open(mark, "w").close()
         except OSError:
             return
+        md = os.path.join(p, "SKILL.md")
+        # A folder the agent made read-only refuses the unlink until opened.
+        open_up(p)
         try:
-            os.unlink(os.path.join(p, "SKILL.md"))
+            os.unlink(md)
         except OSError:
             pass
+        if os.path.lexists(md):
+            # The rest going without it would leave part of a skill that
+            # reads as an edit, so it is not begun.
+            try:
+                os.unlink(mark)
+            except OSError:
+                pass
+            return
     if os.path.lexists(p):
         remove_path(p)
     if not os.path.lexists(p) and os.path.lexists(mark):
@@ -388,8 +421,9 @@ def gc_orphans():
         for entry in os.listdir(STAGING):
             p = os.path.join(STAGING, entry)
             try:
+                # remove_path: a download's leftover is a zip, not a dir.
                 if now - os.lstat(p).st_mtime > ORPHAN_TTL:
-                    shutil.rmtree(p, ignore_errors=True)
+                    remove_path(p)
             except OSError:
                 pass
     for entry in os.listdir(BASE) if os.path.isdir(BASE) else []:
@@ -563,8 +597,15 @@ def run_apply():
                 if drift:
                     res.update(ok=False, drift=True, treeHash=current)
                 else:
-                    shutil.rmtree(os.path.join(BASE, name), ignore_errors=True)
-                    entries.pop(name, None)
+                    # SKILL.md first, as an install's delete: a delete cut
+                    # short leaves no skill to pull up as an edit, and keeps
+                    # its entry, so neither side reads it as done.
+                    live = os.path.join(BASE, name)
+                    delete_in_place(live)
+                    if os.path.lexists(live):
+                        res.update(ok=False, error="the folder could not be deleted")
+                    else:
+                        entries.pop(name, None)
             elif op == "swap_staged":
                 staged = action["staged"]
                 drift, current = _drifted(name, action)
@@ -599,11 +640,17 @@ def run_download():
     import zipfile
     name = ARGS["name"]
     skill_dir = os.path.join(BASE, name)
+    upload = ARGS.get("upload", False)
+    if upload and os.path.islink(skill_dir):
+        fail("unsyncable tree: the folder is a symbolic link", "unsyncable")
     if not os.path.isdir(skill_dir):
-        fail("skill dir missing")
-    files, special = projected_files(skill_dir)
+        fail("skill dir missing", "missing")
+    files, special = projected_files(skill_dir, upload)
     if special:
-        fail("unsyncable tree: %s" % special, "unsyncable")
+        # Unreadable is its own code: permissions mend it without a change
+        # to the tree's hash, so it must not be refused as the content's.
+        code = "unreadable" if special.startswith("unreadable ") else "unsyncable"
+        fail("unsyncable tree: %s" % special, code)
     if len(files) > ARGS["maxFiles"]:
         fail("too many files: %d" % len(files), "too_many_files")
     total = sum(st.st_size for _, st in files)
@@ -611,18 +658,36 @@ def run_download():
         fail("tree too large: %d bytes" % total, "tree_too_large")
     parts = []
     out = ARGS["out"]
+    # An upload is unwrapped whatever its one folder is called, and the
+    # folder's own name may be one an upload leaves out (".draft").
+    root = "skill" if upload else name
+
+    def refuse(msg, code):
+        # The caller never learns the path of an archive refused half made.
+        try:
+            os.unlink(out)
+        except OSError:
+            pass
+        fail(msg, code)
+
+    def too_large(rel):
+        refuse("file too large: %s" % rel, "file_too_large")
+
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         for rel, st in files:
             if st.st_size > ARGS["maxFileBytes"]:
-                fail("file too large: %s" % rel, "file_too_large")
-            fd = os.open(os.path.join(skill_dir, rel), os.O_RDONLY | os.O_NOFOLLOW)
-            with os.fdopen(fd, "rb") as f:
-                data = f.read(ARGS["maxFileBytes"] + 1)
+                too_large(rel)
+            try:
+                fd = os.open(os.path.join(skill_dir, rel), os.O_RDONLY | os.O_NOFOLLOW)
+                with os.fdopen(fd, "rb") as f:
+                    data = f.read(ARGS["maxFileBytes"] + 1)
+            except OSError:
+                refuse("unsyncable tree: unreadable file: %s" % rel, "unreadable")
             if len(data) > ARGS["maxFileBytes"]:
-                fail("file too large: %s" % rel, "file_too_large")
+                too_large(rel)
             parts.append(rel + "\x00" + hashlib.sha256(data).hexdigest())
-            zf.writestr(name + "/" + rel, data)
+            zf.writestr(root + "/" + rel, data)
     tree_hash = hashlib.sha256("\n".join(parts).encode()).hexdigest()
     print(json.dumps({"status": "ok", "path": out, "bytes": os.path.getsize(out), "treeHash": tree_hash}))
 
@@ -1079,41 +1144,57 @@ async def download_tree(
     max_file_bytes: int,
     max_total_bytes: int,
     base: str | None = None,
+    upload: bool = False,
 ) -> tuple[bytes, str]:
     """Bounded zip of one skill dir → ``(zip_bytes, tree_hash)``.
 
     The hash is computed from the exact bytes zipped, so the caller can stamp
     the ledger against what it validated, not what a racing agent wrote since.
+    ``upload`` zips it as a person's upload, for a folder outside the skill
+    tiers: what that leaves out is skipped, a folder that is itself a link is
+    refused, and the archive is staged in the shared tier's staging dir
+    rather than beside the folder, where the person would see it.
     """
     base = base or skills_base(sandbox)
     token = secrets.token_hex(8)
-    out = f"{base}/.staging/download-{token}.zip"
-    payload = await _run(
-        sandbox,
-        {
-            "mode": "download",
-            "base": base,
-            "name": name,
-            "out": out,
-            "maxFiles": max_files,
-            "maxFileBytes": max_file_bytes,
-            "maxTotalBytes": max_total_bytes,
-        },
-        retry_policy=RetryPolicy.SAFE,
-    )
-    assert sandbox.runtime is not None
-    # Counted as the archive arrives: the script that bounded it ran in the
-    # sandbox, whose word it is.
-    ceiling = max_total_bytes + 1_048_576
+    staging = skills_base(sandbox) if upload else base
+    out = f"{staging}/.staging/download-{token}.zip"
     over = False
     try:
-        raw = await sandbox.adownload_file_bytes_capped(out, lambda _: ceiling)
-    except FileOverCap:
-        raw, over = None, True
-    await sandbox._exec_call(
-        f"rm -f {shlex.quote(out)}",
-        retry_policy=RetryPolicy.SAFE,
-    )
+        payload = await _run(
+            sandbox,
+            {
+                "mode": "download",
+                "base": base,
+                "name": name,
+                "out": out,
+                "maxFiles": max_files,
+                "maxFileBytes": max_file_bytes,
+                "maxTotalBytes": max_total_bytes,
+                "upload": upload,
+            },
+            retry_policy=RetryPolicy.SAFE,
+        )
+        assert sandbox.runtime is not None
+        # Counted as the archive arrives: the script that bounded it ran in
+        # the sandbox, whose word it is.
+        ceiling = max_total_bytes + 1_048_576
+        try:
+            raw = await sandbox.adownload_file_bytes_capped(out, lambda _: ceiling)
+        except FileOverCap:
+            raw, over = None, True
+    finally:
+        # Whatever the script or the transfer did: a script that fails while
+        # writing the archive leaves part of one. A leftover the report's GC
+        # sweeps later.
+        with anyio.move_on_after(_CLEANUP_TIMEOUT_SECONDS, shield=True):
+            try:
+                await sandbox._exec_call(
+                    f"rm -f {shlex.quote(out)}",
+                    retry_policy=RetryPolicy.SAFE,
+                )
+            except Exception:
+                logger.debug("Could not remove a skill download", path=out)
     if over:
         raise SkillSyncError("downloaded archive exceeds the transfer ceiling")
     if raw is None:

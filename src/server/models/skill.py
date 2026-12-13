@@ -11,7 +11,7 @@ class SkillInfo(BaseModel):
     tool_count: int
     tools: list[str] = Field(default_factory=list)
     command: str | None = None
-    origin: Literal["platform", "user", "workspace"] = "platform"
+    origin: Literal["platform", "user", "workspace", "org"] = "platform"
     enabled: bool = True
     editable: bool = False
     deletable: bool = False
@@ -33,6 +33,14 @@ class SkillInfo(BaseModel):
     # Workspaces where an all-workspaces skill is switched off (deny-list) —
     # populated in the all-scopes view only, for the "active in" checklist.
     disabled_workspace_ids: list[str] = Field(default_factory=list)
+    # An organization catalog skill (origin "org"): the item and the version
+    # delivered, a draft for the item's maintainers.
+    catalog_item_id: str | None = None
+    catalog_version: int | None = None
+    catalog_draft: bool = False
+    # An own skill whose name a delivered catalog skill takes: the agent gets
+    # the organization's.
+    shadowed_by_org: bool = False
 
 
 class SkillsResponse(BaseModel):

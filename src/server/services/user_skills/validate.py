@@ -468,6 +468,12 @@ def _rejection(content: str) -> SkillValidationError:
     )
 
 
+def name_refusal(name: str) -> str | None:
+    """Why ``name`` cannot be a skill's name, or None when it can."""
+    ok, err = validate_skill_name(name, name)
+    return None if ok else err
+
+
 _COMMAND_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 

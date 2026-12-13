@@ -860,7 +860,9 @@ def user_skill_commands(config) -> dict[str, str] | None:
 
     Fold precedence, lowest first: platform renames, user-tier skills,
     workspace-tier rows — so a workspace row wins a same-trigger collision in
-    its workspace, the invariant the cross-scope alias checks rely on.
+    its workspace, the invariant the cross-scope alias checks rely on. An
+    organization's skill is outside the fold: the bundle already gave its
+    name back to it from any alias or rename that held it.
     """
     if config is None:
         return None
