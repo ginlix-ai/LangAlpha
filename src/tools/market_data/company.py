@@ -33,6 +33,7 @@ from .company_quote import kv_table, plus, price_note, quote_lines, quote_precis
 from .index_overview import fetch_index_overview, index_overview_text
 from .quote_format import (
     build_live_stamp,
+    current_figures,
     current_price,
     stamp_provider_quote,
     stamp_quote,
@@ -302,17 +303,19 @@ def _artifact_quote(inp: CompanyInputs) -> Optional[Dict[str, Any]]:
     valuation = {"pe": fmp.get("pe") or ratios.get("priceToEarningsRatioTTM"), "eps": fmp.get("eps")}
     if inp.has_snapshot:
         snap = inp.snapshot
+        at = datetime.now(timezone.utc)
+        price, change, pct = current_figures(snap, at)
         return {
-            "price": current_price(snap),
+            "price": price,
             "regularClose": snap.get("price"),
             "lastTradePrice": snap.get("last_trade_price"),
             # When the last trade printed and when the block was read: a
             # reader tells tonight's print from an earlier session's by them.
             "lastTradeAt": snap.get("last_trade_at"),
-            "asOfTs": int(datetime.now(timezone.utc).timestamp() * 1000),
+            "asOfTs": int(at.timestamp() * 1000),
             "marketStatus": snap.get("market_status"),
-            "change": snap.get("change"),
-            "changePct": snap.get("change_percent"),
+            "change": change,
+            "changePct": pct,
             "regularChange": snap.get("regular_trading_change"),
             "regularChangePct": snap.get("regular_trading_change_percent"),
             "earlyTradingChangePct": snap.get("early_trading_change_percent"),
@@ -329,7 +332,7 @@ def _artifact_quote(inp: CompanyInputs) -> Optional[Dict[str, Any]]:
             "avgVolume": fmp.get("avgVolume"),
             "marketCap": fmp.get("marketCap"),
             **valuation,
-            **stamp_quote(snap, ref=inp.ref),
+            **stamp_quote(snap, at, ref=inp.ref),
         }
     if inp.quote is None:
         return None

@@ -17,7 +17,6 @@ from typing import Any
 
 from market_protocol import (
     AssetClass,
-    InstrumentRef,
     MarketPhase,
     display_spelling,
     market_home,
@@ -37,7 +36,7 @@ from market_protocol.routing import (
 
 from .base import FetchResult, IntervalNotSupported, MarketDataSource
 from .fallbacks import Fallback, error_label, record, surfaced
-from .normalize import declared_venue, snapshot_tier
+from .normalize import declared_venue, route_ref as _route_ref, snapshot_tier
 
 # Fills names onto snapshot rows in place (the CN/HK local and English names).
 NameRows = Callable[[Iterable[dict[str, Any]]], Awaitable[None]]
@@ -91,19 +90,6 @@ def snapshot_key(symbol: Any) -> str:
 
 # Surfaces the routing ruleset has cells for.
 _ROUTED_SURFACES = frozenset({Surface.INTRADAY, Surface.DAILY, Surface.SNAPSHOT})
-
-
-def _route_ref(symbol: str, is_index: bool) -> InstrumentRef | None:
-    """The instrument a chain request names, or None when the protocol cannot read it.
-
-    Index symbols travel caret-free through the chain, so the endpoint's idea
-    of the symbol rides as a hint; the protocol still overrules it on the asset
-    class, so a CN ETF asked for through an equity endpoint is a fund.
-    """
-    try:
-        return to_canonical(symbol, asset_class=AssetClass.INDEX if is_index else AssetClass.EQUITY)
-    except ValueError:
-        return None
 
 
 _CHAIN_READS = {"get_daily": "daily bars", "get_intraday": "intraday bars"}
