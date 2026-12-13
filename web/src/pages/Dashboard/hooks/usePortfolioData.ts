@@ -78,7 +78,7 @@ export function usePortfolioData() {
   // Holdings membership is its own query (keyed ['portfolioData'] so CRUD
   // invalidation + polling are unchanged); per-symbol quotes come from the
   // shared quote layer so a symbol held here and watched elsewhere fetch once.
-  const { data: holdings = [], isLoading: holdingsLoading, isSuccess: loaded, refetch: refetchHoldings } = useQuery({
+  const { data: holdings = [], isLoading: holdingsLoading, isSuccess: loaded } = useQuery({
     ...portfolioHoldingsQuery,
     refetchInterval: 60000,
     refetchIntervalInBackground: false,
@@ -89,7 +89,7 @@ export function usePortfolioData() {
     [holdings]
   );
 
-  const { quotes, isLoading: quotesLoading, refetch: refetchQuotes } = useQuotes(symbols, {
+  const { quotes, isLoading: quotesLoading } = useQuotes(symbols, {
     staleTime: 1000 * 30,
     refetchInterval: 60000,
   });
@@ -134,10 +134,6 @@ export function usePortfolioData() {
 
   const hasRealHoldings = holdings.length > 0;
   const loading = holdingsLoading || (symbols.length > 0 && quotesLoading);
-
-  const fetchPortfolio = useCallback(async () => {
-    await Promise.all([refetchHoldings(), Promise.resolve(refetchQuotes())]);
-  }, [refetchHoldings, refetchQuotes]);
 
   const handleAdd = useCallback(
     async (payload: PortfolioHoldingPayload): Promise<boolean> => {
@@ -263,6 +259,5 @@ export function usePortfolioData() {
     handleUpdate,
     handleAdd,
     handleDelete,
-    fetchPortfolio,
   };
 }

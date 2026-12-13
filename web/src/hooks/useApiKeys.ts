@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../lib/queryKeys';
-import { getUserApiKeys, updateUserApiKeys, deleteUserApiKey } from '../api/model';
+import { getUserApiKeys, updateUserApiKeys } from '../api/model';
 
 /**
  * Shared hook for the current user's BYOK API keys.
@@ -26,22 +26,6 @@ export function useUpdateApiKeys() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: updateUserApiKeys,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.user.apiKeys() });
-      queryClient.invalidateQueries({ queryKey: queryKeys.platform.models() });
-    },
-  });
-}
-
-/**
- * Mutation hook for deleting a single provider's API key.
- * Invalidates the apiKeys cache and platform models cache on success,
- * since removing a BYOK key may change which models are accessible.
- */
-export function useDeleteApiKey() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: deleteUserApiKey,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.user.apiKeys() });
       queryClient.invalidateQueries({ queryKey: queryKeys.platform.models() });

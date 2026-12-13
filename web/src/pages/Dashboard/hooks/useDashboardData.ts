@@ -29,7 +29,6 @@ interface DashboardData {
   curatedIsFetchingNextPage: boolean;
   curatedFetchNextPage: () => void;
   marketStatus: MarketStatusData | null;
-  marketStatusRef: { current: MarketStatusData | null };
 }
 
 // Flatten infinite-query pages into one list, de-duping by id (guards against
@@ -173,7 +172,5 @@ export function useDashboardData(): DashboardData {
     curatedIsFetchingNextPage: curated.isFetchingNextPage,
     curatedFetchNextPage: curated.fetchNextPage,
     marketStatus,
-    // Kept for backward compatibility with components that might use MarketStatusRef
-    marketStatusRef: { current: marketStatus }
   };
 }

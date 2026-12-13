@@ -75,7 +75,7 @@ export function useWatchlistData() {
   // Watchlist membership (items) is its own query so add/delete invalidation and
   // polling still key on ['watchlistData']; the per-symbol quotes come from the
   // shared quote layer so overlapping watchlists/portfolios share one fetch.
-  const { data: itemsData = { items: [], currentWatchlistId: null }, isLoading: itemsLoading, isSuccess: loaded, refetch: refetchItems } = useQuery({
+  const { data: itemsData = { items: [], currentWatchlistId: null }, isLoading: itemsLoading, isSuccess: loaded } = useQuery({
     ...watchlistItemsQuery,
     refetchInterval: 60000,
     refetchIntervalInBackground: false,
@@ -88,7 +88,7 @@ export function useWatchlistData() {
     [items]
   );
 
-  const { quotes, isLoading: quotesLoading, refetch: refetchQuotes } = useQuotes(symbols, {
+  const { quotes, isLoading: quotesLoading } = useQuotes(symbols, {
     staleTime: 1000 * 30,
     refetchInterval: 60000,
   });
@@ -124,10 +124,6 @@ export function useWatchlistData() {
   // Keep the skeleton up until both membership and its quotes have resolved —
   // preserves the single-query loading semantics widgets relied on.
   const loading = itemsLoading || (symbols.length > 0 && quotesLoading);
-
-  const fetchWatchlist = useCallback(async () => {
-    await Promise.all([refetchItems(), Promise.resolve(refetchQuotes())]);
-  }, [refetchItems, refetchQuotes]);
 
   const handleAdd = useCallback(
     async (itemData: WatchlistItemData, watchlistId?: string | null): Promise<boolean> => {
@@ -202,7 +198,6 @@ export function useWatchlistData() {
     modalOpen,
     setModalOpen,
     currentWatchlistId,
-    fetchWatchlist,
     handleAdd,
     handleDelete,
   };

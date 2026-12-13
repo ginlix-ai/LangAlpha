@@ -4,8 +4,7 @@ import { AlertTriangle, Link2, Link2Off, Monitor, RefreshCw } from 'lucide-react
 import { Loader } from '@/components/ui/loader';
 import { buttonSlot } from '@/components/ui/button-class';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
-import { MetaText } from '@/components/mcp/McpPrimitives';
-import { canDisconnectOauth, isOauthBroken } from '@/pages/ChatAgent/components/mcp/oauthState';
+import { canDisconnectOauth } from '@/pages/ChatAgent/components/mcp/oauthState';
 import type { McpOauthStatus } from '@/pages/ChatAgent/utils/api';
 import { connectBlock, type Brokerage } from '../brokerages';
 import { RowNote } from './RowNote';
@@ -84,23 +83,6 @@ export function VendorNotes({
       )}
     </>
   );
-}
-
-/**
- * How many tools the last good discovery found. An open or header-auth row
- * has a count without ever having an OAuth status; only a broken connection
- * makes the count stale enough to hide.
- */
-export function ToolCountText({
-  status,
-  count,
-}: {
-  status: McpOauthStatus | null;
-  count: number | null | undefined;
-}) {
-  const { t } = useTranslation();
-  if (isOauthBroken(status) || typeof count !== 'number' || count <= 0) return null;
-  return <MetaText>{t('mcp:row.toolCount', { count })}</MetaText>;
 }
 
 /**
