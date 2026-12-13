@@ -328,10 +328,16 @@ class Controls:
         A machine with nothing to be told is sent nothing, and one whose ask
         it already has answers it once: the second answer finds no ask."""
         for tunnel_id in list(self._tunnels()):
-            session = self.session_of(tunnel_id)
-            if session is not None:
-                self._spawn(self._send_settings(session))
-                self._spawn(self._send_collect(session))
+            self.reconcile_tunnel(tunnel_id)
+
+    def reconcile_tunnel(self, tunnel_id: str) -> None:
+        """Send one tunnel's machine what :meth:`reconcile` sends each: also
+        when its dials move to another login whose channel is open, since a
+        kick sent to the login they left is lost with it."""
+        session = self.session_of(tunnel_id)
+        if session is not None:
+            self._spawn(self._send_settings(session))
+            self._spawn(self._send_collect(session))
 
     async def listen(self) -> None:
         """Take the workers' kicks: they NOTIFY, and this process, which

@@ -256,6 +256,7 @@ class Gateway:
         forwards = self._forwards.get(tunnel_id)
         if not forwards or fwd not in forwards:
             return
+        told = self._control_of(tunnel_id)
         forwards.remove(fwd)
         if not forwards:
             del self._forwards[tunnel_id]
@@ -265,6 +266,10 @@ class Gateway:
             logger.info("Tunnel %s down (%d connected)", tunnel_id, len(forwards))
         if not forwards:
             self._spawn(self._write_disconnected(tunnel_id, fwd.login))
+        elif self._control_of(tunnel_id) not in (None, told):
+            # Dials go back to an older login, whose channel missed what was
+            # sent to this one, or never had a channel to take it.
+            self.controls.reconcile_tunnel(tunnel_id)
 
     async def _write_disconnected(self, tunnel_id: str, login: Login) -> None:
         """Mark the tunnel down, with why its last connection ended.

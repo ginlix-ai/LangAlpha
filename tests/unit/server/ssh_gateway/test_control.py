@@ -740,6 +740,35 @@ async def test_an_older_login_does_not_speak_for_the_machine(tunnels, health, ma
     assert health.said == [[hello], [hello]]
 
 
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_dials_back_on_an_older_login_send_its_channel_what_it_missed(
+    tunnels, health, machine
+):
+    """A newer login with no channel took the tunnel's kicks and lost them;
+    once it drops, the older login dials return to is sent its settings."""
+    async with _gateway() as (gateway, port):
+        conn = await _forwarding(gateway, port, machine)
+        writer, reader, _ = await conn.open_session(subsystem=control.SUBSYSTEM, encoding=None)
+        await asyncio.wait_for(_until(lambda: _channel(gateway) is not None), 2)
+        older = _Machine(conn, writer, reader)
+        newer = await _login(port, machine)
+        await newer.create_server(lambda *_: _Session(), "langalpha", 22)
+        await asyncio.wait_for(
+            _until(lambda: sum(f.ready for f in gateway._forwards.get(TUNNEL, ())) == 2), 2
+        )
+        assert _channel(gateway) is None
+        health.keep_awake = True
+        _kick(gateway, "settings")
+        await asyncio.sleep(0.05)
+
+        newer.close()
+
+        assert await older.heard() == [{"type": "settings", "keep_awake": True}]
+        conn.close()
+
+
 def test_a_tunnel_with_no_channel_open_has_none_to_tell():
     assert Gateway(object()).controls.session_of(TUNNEL) is None  # type: ignore[arg-type]
 
