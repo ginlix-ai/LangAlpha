@@ -8,8 +8,8 @@ use std::time::SystemTime;
 use anyhow::Result;
 
 use super::{STATE, field, one_line, put};
-use crate::clock;
 use crate::marker::LastRun;
+use crate::{clock, supervision};
 
 /// How the tunnel stands, as `state=` names it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -146,6 +146,17 @@ pub struct Written {
     pub state: State,
     pub pid: u32,
     pub version: String,
+    /// Whether a service manager started that helper; None where it did
+    /// not say, as one older than the line.
+    pub supervised: Option<bool>,
+}
+
+/// A helper serving a folder.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Server {
+    pub pid: u32,
+    /// Whether a service manager started it; None where not known.
+    pub supervised: Option<bool>,
 }
 
 impl Written {
@@ -157,12 +168,25 @@ impl Written {
         let alive = pid > 1 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
         (alive && !stopped).then_some(pid)
     }
+
+    /// The helper that wrote this, if it still runs and serves.
+    pub fn serving(&self) -> Option<Server> {
+        Some(Server {
+            pid: self.running()?,
+            supervised: self.supervised,
+        })
+    }
 }
 
 impl State {
-    /// As this process writes it.
+    /// As this process writes it, with whether a service manager started
+    /// it, which only the process serving the folder knows, for `doctor`.
     pub fn render(&self) -> String {
-        self.render_as(std::process::id(), env!("CARGO_PKG_VERSION"))
+        self.render_as(
+            std::process::id(),
+            env!("CARGO_PKG_VERSION"),
+            supervision::get(),
+        )
     }
 
     /// Writes `text`, as [`State::render`] made it.
@@ -176,7 +200,7 @@ impl State {
         Self::parse(&fs::read_to_string(dir.join(STATE)).ok()?)
     }
 
-    fn render_as(&self, pid: u32, version: &str) -> String {
+    fn render_as(&self, pid: u32, version: &str, supervised: Option<bool>) -> String {
         let (pairing, detail) = match &self.pairing {
             None => ("", ""),
             Some(Outcome::Running) => ("running", ""),
@@ -186,13 +210,14 @@ impl State {
         let link = &self.link;
         let waiting = link.waiting.map_or("", Wait::word);
         let log = self.log.as_ref().map(|log| log.display().to_string());
+        let supervised = supervised.map_or("", |yes| if yes { "yes" } else { "no" });
         // `supersedes` tells the app a pairing asked of a paired folder keeps
         // the old pairing until the new one lands and then tells the gateway
         // it was superseded, so the app need not take the folder down first.
         format!(
             "state={}\npairing_id={}\npairing={pairing}\npairing_detail={}\n\
              tunnel_id={}\nfingerprint={}\nsupersedes=1\npid={pid}\nversion={version}\n\
-             since={}\nattempts={}\nlast_error={}\nwaiting={waiting}\nlast_run={}\n\
+             supervised={supervised}\nsince={}\nattempts={}\nlast_error={}\nwaiting={waiting}\nlast_run={}\n\
              last_run_detail={}\nreport={}\nlog={}\n",
             self.connection.word(),
             self.pairing_id,
@@ -258,6 +283,12 @@ impl State {
             state,
             pid: get("pid")?.parse().ok()?,
             version: get("version").unwrap_or_default().into(),
+            // Empty, or a word this build does not know, says nothing.
+            supervised: match get("supervised") {
+                Some("yes") => Some(true),
+                Some("no") => Some(false),
+                _ => None,
+            },
         })
     }
 }
@@ -292,7 +323,7 @@ mod tests {
             last_run: LastRun::Clean,
             log: Some("/Users/a/Library/Logs/LangAlpha/helper.log".into()),
         };
-        assert_eq!(state.render_as(4242, "0.2.0"), STATE_EXAMPLE);
+        assert_eq!(state.render_as(4242, "0.2.0", Some(true)), STATE_EXAMPLE);
     }
 
     #[test]
@@ -313,15 +344,19 @@ mod tests {
             last_run: LastRun::Unclean(Some("panicked at src/tunnel.rs:212:\n no forward".into())),
             log: Some("/Users/a/Library/Logs/LangAlpha/helper.log".into()),
         };
-        assert_eq!(state.render_as(4242, "0.2.0"), FAILED_EXAMPLE);
+        assert_eq!(state.render_as(4242, "0.2.0", Some(false)), FAILED_EXAMPLE);
     }
 
     #[test]
     fn reads_back_what_it_wrote() {
-        for example in [STATE_EXAMPLE, FAILED_EXAMPLE] {
+        for (example, supervised) in [(STATE_EXAMPLE, true), (FAILED_EXAMPLE, false)] {
             let written = State::parse(example).expect(example);
             assert_eq!((written.pid, written.version.as_str()), (4242, "0.2.0"));
-            assert_eq!(written.state.render_as(4242, "0.2.0"), example);
+            assert_eq!(written.supervised, Some(supervised));
+            assert_eq!(
+                written.state.render_as(4242, "0.2.0", Some(supervised)),
+                example
+            );
         }
         let waiting = State::parse(&STATE_EXAMPLE.replace("waiting=", "waiting=asleep")).unwrap();
         assert_eq!(waiting.state.link.waiting, Some(Wait::Asleep));
@@ -348,6 +383,25 @@ mod tests {
         let lost = STATE_EXAMPLE.replace("last_run=clean", "last_run=lost");
         let written = State::parse(&lost).expect(&lost);
         assert_eq!(written.state.last_run, LastRun::Lost);
-        assert_eq!(written.state.render_as(4242, "0.2.0"), lost);
+        assert_eq!(written.state.render_as(4242, "0.2.0", Some(true)), lost);
+    }
+
+    #[test]
+    fn reads_a_state_from_before_it_said_how_the_helper_started() {
+        let older = STATE_EXAMPLE.replace("supervised=yes\n", "");
+        let written = State::parse(&older).expect(&older);
+        assert_eq!(written.supervised, None);
+        // Nor does a helper that did not know, or a word from a later one.
+        for unsaid in ["supervised=", "supervised=maybe"] {
+            let text = STATE_EXAMPLE.replace("supervised=yes", unsaid);
+            let written = State::parse(&text).expect(&text);
+            assert_eq!(written.supervised, None);
+        }
+        let unknown =
+            State::parse(&STATE_EXAMPLE.replace("supervised=yes", "supervised=")).unwrap();
+        assert_eq!(
+            unknown.state.render_as(4242, "0.2.0", None),
+            STATE_EXAMPLE.replace("supervised=yes", "supervised=")
+        );
     }
 }

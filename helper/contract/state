@@ -7,6 +7,7 @@ fingerprint=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU
 supersedes=1
 pid=4242
 version=0.2.0
+supervised=yes
 since=2026-12-08T13:50:02Z
 attempts=3
 last_error=connect to tunnel.example.com:2022 timed out

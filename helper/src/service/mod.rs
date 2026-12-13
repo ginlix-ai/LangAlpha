@@ -30,7 +30,7 @@ use crate::marker::{self, LastRun, RunFacts};
 use crate::pair::LOCAL_FAILURE;
 use crate::power::{self, Power, PowerHub, StopCause};
 use crate::update::{self, Busy, Executable};
-use crate::watchdog;
+use crate::{supervision, watchdog};
 
 // How often the folder is looked at for a request.
 const POLL: Duration = Duration::from_secs(1);
@@ -57,6 +57,9 @@ const FAREWELL_WAIT: Duration = Duration::from_secs(5);
 /// helper.
 pub async fn run(dir: &Path) -> Result<()> {
     let executable = Executable::current();
+    // Before anything else, while a shell that started it may still be its
+    // parent.
+    supervision::record();
     folder::prepare(dir)?;
     let facts = marker::begin(dir)?;
     marker::on_panic(dir.to_path_buf());

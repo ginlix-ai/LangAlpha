@@ -18,11 +18,11 @@ use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 
 use crate::failure::Failure;
-use crate::folder::{Paired, State, Target};
+use crate::folder::{Paired, Server, State, Target};
 use crate::http::{self, Redirects};
 use crate::keys::Pinned;
 use crate::socket::WriteWatch;
-use crate::{clock, server};
+use crate::{clock, server, supervision};
 
 // Each network check's limit.
 const WITHIN: Duration = Duration::from_secs(10);
@@ -331,35 +331,44 @@ fn clock_check(there: SystemTime, here: SystemTime) -> Check {
 }
 
 fn service(serving: Serving) -> Check {
-    match serving {
-        Serving::Here if supervised() => Check::ok("service", "started by the service manager"),
-        Serving::Here => Check::failed(
-            "service",
-            Failure::Missing,
-            "started by hand; nothing restarts it if it stops",
-        ),
-        Serving::Folder(dir) => match State::read(dir).and_then(|written| written.running()) {
-            Some(pid) => Check::ok(
-                "service",
-                format!("a helper (pid {pid}) serves this folder"),
-            ),
-            None => Check::failed(
-                "service",
-                Failure::Missing,
-                "no helper is running for this folder",
-            ),
-        },
-    }
+    served(match serving {
+        Serving::Here => Some(Server {
+            pid: std::process::id(),
+            supervised: supervision::get(),
+        }),
+        Serving::Folder(dir) => State::read(dir).and_then(|written| written.serving()),
+    })
 }
 
-/// Whether a service manager started this process and will restart it:
-/// launchd started it as a job, which names its label, or systemd set the
-/// unit's invocation id. A process a shell left behind also has launchd for
-/// its parent, but a label of `0` or none.
-fn supervised() -> bool {
-    let launchd = unsafe { libc::getppid() } == 1
-        && std::env::var("XPC_SERVICE_NAME").is_ok_and(|label| !label.is_empty() && label != "0");
-    launchd || std::env::var_os("INVOCATION_ID").is_some()
+/// The `service` check, from the helper serving the folder, if one does.
+/// Whether a service manager started it is unknown when an older helper
+/// wrote the `state` it was read from, which fails nothing.
+fn served(server: Option<Server>) -> Check {
+    let Some(Server { pid, supervised }) = server else {
+        return Check::failed(
+            "service",
+            Failure::Missing,
+            "no helper is running for this folder",
+        );
+    };
+    match supervised {
+        Some(false) => Check::failed(
+            "service",
+            Failure::Missing,
+            format!(
+                "a helper (pid {pid}) serves this folder, but it was started by hand; \
+                 nothing restarts it if it stops"
+            ),
+        ),
+        Some(true) => Check::ok(
+            "service",
+            format!("a helper (pid {pid}) serves this folder, started by the service manager"),
+        ),
+        None => Check::ok(
+            "service",
+            format!("a helper (pid {pid}) serves this folder"),
+        ),
+    }
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {
@@ -416,6 +425,24 @@ mod tests {
         assert!(read(r#"{"name":"x","ok":true,"failure":"dns"}"#).is_err());
         assert!(read(r#"{"name":"x","ok":false,"failure":null}"#).is_err());
         assert!(read(r#"{"name":"x","ok":true,"failure":null}"#).is_ok_and(|c| c.passed()));
+    }
+
+    #[test]
+    fn a_helper_started_by_hand_or_none_fails_the_service_check() {
+        let server = |supervised| {
+            Some(Server {
+                pid: 4242,
+                supervised,
+            })
+        };
+        assert_eq!(served(None).failure(), Some(Failure::Missing));
+        assert_eq!(
+            served(server(Some(false))).failure(),
+            Some(Failure::Missing)
+        );
+        assert!(served(server(Some(true))).passed());
+        // An older helper wrote the state and did not say; nothing to fail on.
+        assert!(served(server(None)).passed());
     }
 
     #[test]
