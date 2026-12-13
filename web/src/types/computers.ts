@@ -53,6 +53,9 @@ export interface ComputerSsh {
   paired_elsewhere?: boolean;
   /** Answered by the app's helper (remote control of a Mac) rather than the machine's own sshd. */
   helper: boolean;
+  /** The port machines dial the connection server on; null when not known
+   *  and for a machine reached directly, absent from an older server. */
+  gateway_port?: number | null;
   /** The system as `uname -s` names it ("Darwin", "Linux"); null on a computer added before it was kept. */
   os?: string | null;
   /** A Mac's model name ("MacBook Pro", "Mac Studio"); null elsewhere, and before it was read. */

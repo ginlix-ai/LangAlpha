@@ -309,6 +309,13 @@ class ComputerSSHInfo(BaseModel):
         None,
         description="Whether the tunnel is up now; null when there is none or it is not known",
     )
+    gateway_port: Optional[int] = Field(
+        None,
+        description=(
+            "The port the machine connects out to, the connection server's; null "
+            "on a machine reached directly, or where the deployment does not say"
+        ),
+    )
     paired_elsewhere: bool = Field(
         False,
         description=(

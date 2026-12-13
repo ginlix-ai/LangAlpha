@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
 import hashlib
 import logging
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from src.server.models.computer import ComputerSSHInfo
 from src.server.models.computer_ssh import ComputerSSHHealth
 from src.server.services.ssh_computers import SSH_KIND
 from src.server.services.ssh_tunnel_reach import tunnel_of
+from src.server.services.ssh_tunnels import gateway_public_address
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +126,24 @@ def _tunnel_view(tunnel_id: str, row: Mapping[str, Any], *, helper: bool) -> Tun
     )
 
 
+def _gateway_port() -> Optional[int]:
+    """The port machines dial the gateway on, as the details show it; None
+    when it is not configured or cannot be read, since a misset address only
+    loses this row of the details, never the computer list."""
+    try:
+        gateway = gateway_public_address()
+    except ValueError as e:
+        _warn_unreadable_gateway(str(e))
+        return None
+    return gateway.port if gateway is not None else None
+
+
+@functools.lru_cache(maxsize=8)
+def _warn_unreadable_gateway(error: str) -> None:
+    """Once per process for each unreadable address, not once per listing."""
+    logger.warning("Gateway address unreadable, so no port is shown: %s", error)
+
+
 def ssh_info(
     computer: Dict[str, Any], tunnels: Optional[Dict[str, Dict[str, Any]]] = None
 ) -> Optional[ComputerSSHInfo]:
@@ -159,6 +179,7 @@ def ssh_info(
         fingerprint=fingerprint,
         tunnel=bool(tunnel_id),
         tunnel_connected=tunnel.connected,
+        gateway_port=_gateway_port() if tunnel_id else None,
         paired_elsewhere=tunnel.paired_elsewhere,
         health=tunnel.health,
         keep_awake=tunnel.keep_awake,

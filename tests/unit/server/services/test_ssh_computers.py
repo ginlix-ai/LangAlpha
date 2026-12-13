@@ -376,6 +376,37 @@ def test_a_listing_says_when_the_machine_paired_elsewhere(state, connected, else
     assert info.paired_elsewhere is elsewhere
 
 
+def test_a_listing_names_the_port_a_tunneled_machine_connects_out_to(monkeypatch):
+    """The port the deployment hands out in pairings, not the default one."""
+    from src.server.services.ssh_computer_info import ssh_info
+
+    monkeypatch.delenv("SSH_GATEWAY_PUBLIC_ADDRESS", raising=False)
+    monkeypatch.setenv("SSH_GATEWAY_ADDRESS", "gateway.example.com:2762")
+    computer = _ssh("/home/ubuntu/langalpha")
+    assert ssh_info(computer).gateway_port is None
+
+    computer["provider_config"]["tunnel"] = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    assert ssh_info(computer).gateway_port == 2762
+    monkeypatch.setenv("SSH_GATEWAY_PUBLIC_ADDRESS", "tunnel.example.com:443")
+    assert ssh_info(computer).gateway_port == 443
+
+
+def test_a_listing_survives_a_gateway_address_with_no_port_number(monkeypatch, caplog):
+    """A misset display address costs the port, not the computer list."""
+    from src.server.services.ssh_computer_info import ssh_info
+
+    monkeypatch.setenv("SSH_GATEWAY_ADDRESS", "gateway.example.com:2762")
+    monkeypatch.setenv("SSH_GATEWAY_PUBLIC_ADDRESS", "tunnel.example.com:notaport")
+    computer = _ssh("/home/ubuntu/langalpha")
+    computer["provider_config"]["tunnel"] = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    with caplog.at_level("WARNING"):
+        info = ssh_info(computer)
+        ssh_info(computer)
+    assert info.tunnel is True
+    assert info.gateway_port is None
+    assert sum("Gateway address unreadable" in r.message for r in caplog.records) <= 1
+
+
 def _asleep_row(tunnel_id: str, since, **fields) -> dict:
     return {
         "tunnel_id": tunnel_id,

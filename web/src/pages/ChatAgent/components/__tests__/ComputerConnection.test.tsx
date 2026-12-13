@@ -53,11 +53,13 @@ describe('the Connection section', () => {
     expect(within(section()).getByRole('button', { name: 'Get diagnostics' })).toBeEnabled();
   });
 
-  it('names a transport by its port, and one it does not know as sent', () => {
-    const { rerender } = renderWithProviders(
-      <ComputerConnection computer={mac('running', health('connected', { detail: { transport: '2022' } }))} />,
-    );
-    expect(within(section()).getByText('SSH (port 2022)')).toBeInTheDocument();
+  // '2022' names the kind, SSH straight to the connection server, not the port it dialed.
+  it('names a transport by its kind, with the port where the server says it, and one it does not know as sent', () => {
+    const ssh = mac('running', health('connected', { detail: { transport: '2022' } }));
+    const { rerender } = renderWithProviders(<ComputerConnection computer={ssh} />);
+    expect(within(section()).getByText('SSH')).toBeInTheDocument();
+    rerender(<ComputerConnection computer={{ ...ssh, ssh: { ...ssh.ssh!, gateway_port: 2762 } }} />);
+    expect(within(section()).getByText('SSH (port 2762)')).toBeInTheDocument();
     rerender(<ComputerConnection computer={mac('running', health('connected', { detail: { transport: 'quic' } }))} />);
     expect(within(section()).getByText('quic')).toBeInTheDocument();
   });
