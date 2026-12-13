@@ -4,7 +4,7 @@ A skill is a folder holding a `SKILL.md` with YAML frontmatter (`name`, `descrip
 
 ## Where skills live
 
-- `.agents/skills/` in your workspace holds this workspace's own skills as real folders, and links to the skills shared across workspaces: the platform's, and those the user added for their whole account, directly or through a plugin. A skill the user switched off for this workspace has no link.
+- `.agents/skills/` in your workspace holds this workspace's own skills as real folders, and links to the skills shared across workspaces: the platform's, those the user added for their whole account, directly or through a plugin, and those their organization publishes, each of which takes the place of the user's own skill of that name. A skill the user switched off for this workspace has no link.
 - The shared skills sit once in `../.agents/skills/`, behind every workspace's links. The whole set there is uploaded again whenever any shared skill changes, so an edit to one reaches every workspace until then and is lost after. Never edit a shared skill or write into `../.agents/skills/`.
 - To adapt a shared skill, copy it with the links resolved to a name no skill has yet, `cp -rL .agents/skills/<skill> .agents/skills/<new-name>`, set `name:` to the new folder name, and replace every `.agents/skills/<skill>/` path inside its files with the new name, or its instructions keep running the shared copy's scripts. A plain `cp -r` copies the link, and your edits land on the shared skill.
 
