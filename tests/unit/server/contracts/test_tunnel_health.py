@@ -93,14 +93,52 @@ class TestWhatIsStored:
         assert len(stored.unclean) == 4
 
     def test_a_hello_written_late_still_lands_on_its_runs_start(self):
-        """The gateway says how long a hello waited to be written, which a
-        busy restart can stretch well past the gap that tells runs apart."""
+        """The gateway says when it heard a hello, and its write can land well
+        past the gap that tells runs apart on a busy restart."""
         unclean = {**HELLO, "last_run": "unclean", "uptime_s": 3}
-        stored = health.fold(NOTHING, [unclean], NOW)
-        later = NOW + timedelta(minutes=1)
-        stored = health.fold(stored, [{**unclean, "uptime_s": 33, "waited_s": 30.0}], later)
+        stored = health.fold(NOTHING, [{**unclean, "heard_at": NOW}], NOW)
+        heard = NOW + timedelta(seconds=30)
+        reconnect = {**unclean, "uptime_s": 33, "heard_at": heard}
+        stored = health.fold(stored, [reconnect], NOW + timedelta(minutes=1))
 
         assert stored.unclean == (NOW - timedelta(seconds=3),)
+
+    def test_one_hello_written_twice_counts_its_run_once(self):
+        """A login's word is written again whenever dials come back to it or
+        a connect cleared the row, its hello as heard the first time."""
+        unclean = {**HELLO, "last_run": "unclean", "uptime_s": 3, "heard_at": NOW}
+        stored = health.spoken(NOTHING, [unclean], NOW)
+        stored = health.spoken(stored, [unclean], NOW + timedelta(minutes=1))
+
+        assert stored.unclean == (NOW - timedelta(seconds=3),)
+
+    def test_a_logins_word_leaves_nothing_of_another_logins(self):
+        """Dials came back to an older login, which never said its state: the
+        newer login's state is not the machine's."""
+        newer = health.spoken(NOTHING, [HELLO, STATE], NOW)
+        older_hello = {**HELLO, "arch": "aarch64", "wsl": False}
+
+        stored = health.spoken(newer, [older_hello], NOW + timedelta(minutes=1))
+
+        assert stored.health == "connected"
+        assert stored.detail == {
+            "last_run": "clean",
+            "last_run_detail": None,
+            "wsl": False,
+            "arch": "aarch64",
+        }
+
+    def test_a_logins_own_next_word_keeps_when_it_connected(self):
+        """A new state from the same login is no new connection; another
+        login's word is, connected from when it was written."""
+        first = health.spoken(NOTHING, [HELLO], NOW)
+        later = NOW + timedelta(minutes=5)
+
+        same = health.spoken(first, [HELLO, STATE], later, continues=True)
+        other = health.spoken(first, [HELLO, STATE], later)
+
+        assert same.since == NOW
+        assert other.since == later
 
     def test_a_field_of_another_type_or_too_long_is_not_kept_as_sent(self):
         """A helper is another program: what its owner's computer list reads
@@ -121,7 +159,7 @@ class TestWhatIsStored:
     def test_an_uptime_no_run_could_have_still_folds(self, uptime):
         """One helper's number too large for a timedelta must not fail the
         batch it was written in."""
-        unclean = {**HELLO, "last_run": "unclean", "uptime_s": uptime, "waited_s": uptime}
+        unclean = {**HELLO, "last_run": "unclean", "uptime_s": uptime}
 
         stored = health.fold(NOTHING, [unclean], NOW)
 

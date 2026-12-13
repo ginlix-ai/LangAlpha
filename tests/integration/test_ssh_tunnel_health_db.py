@@ -106,6 +106,21 @@ async def test_a_connect_clears_what_was_said_before_it(tunnel):
     assert row["helper_version"] == "0.2.0"
 
 
+async def test_a_logins_word_replaces_another_logins_whole(tunnel):
+    """Dials came back to a login that never said its state: the row is its
+    word alone, nothing of the other login's state left."""
+    state = {"type": "state", "transport": "tcp", "attempts": 7, "last_error": "refused"}
+    await health_db.record_control(tunnel, [HELLO, state])
+    assert (await _row(tunnel))["health_detail"]["attempts"] == 7
+
+    await health_db.record_control(tunnel, [{**HELLO, "arch": "aarch64"}])
+
+    row = await _row(tunnel)
+    assert row["health"] == "connected"
+    assert not {"transport", "attempts", "last_error"} & set(row["health_detail"])
+    assert row["health_detail"]["arch"] == "aarch64"
+
+
 async def test_a_fold_is_dated_by_the_database(tunnel, test_db_pool):
     await health_db.record_control(tunnel, [HELLO])
 

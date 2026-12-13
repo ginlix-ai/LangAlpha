@@ -9,6 +9,13 @@ What the helper says is written to its tunnel's row; what the gateway sends
 it is built from that row, whether on a hello or because a worker changed
 the row and kicked the gateway (``ssh_tunnel_health.KICKS``), so the row is the one
 place a choice or an ask lives.
+
+A tunnel may hold overlapping logins, and its row's health is always the
+whole word of one of them: the login dials go to, or with none up the last
+one they went to. Each login keeps its helper's latest word, and the row is
+rewritten from it whenever that word changes, dials move, or a connect
+clears the row, so no edge between two logins leaves another's word, or
+none, standing.
 """
 
 from __future__ import annotations
@@ -16,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from datetime import datetime, timezone
 from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -41,9 +49,9 @@ HEALTH_MESSAGES = frozenset({"hello", "state", "sleeping", "stopping"})
 # What a helper says just before it closes the tunnel on purpose, which the
 # gateway acknowledges so the helper closes knowing it was heard.
 FAREWELLS = frozenset({"sleeping", "stopping"})
-# What each login keeps of its helper's word, in the order it is written
-# again when dials come back to that login; its farewell only ends it.
-_KEPT = ("hello", "state")
+# A login's word, as it is written: its helper's latest of each, in this
+# order, a farewell standing for either.
+_WORD = ("hello", "state", "farewell")
 # How long after a failed write of a machine's diagnostics it is asked again.
 _DIAGNOSTICS_RETRY_S = 10
 # Of diagnostics, what is kept: the helper's checks and its log lines.
@@ -59,26 +67,15 @@ _TOLD_WAIT_S = 2
 # burst, is closed, since every line may cost the gateway a write.
 _LINES_PER_S = 10
 _LINES_BURST = 20
-# What a tunnel said that waits on a slow write; past this the oldest goes,
-# the newest saying most of where the machine stands.
-_SAID_MAX = 32
 # A worker's ask that cannot reach the gateway's listener is lost; the
 # listener connects again after this.
 _LISTEN_RETRY_S = 5
-# The pauses before a failed write of what a helper said is tried again.
-_SAID_RETRY_S = (1, 2, 4, 8, 16)
-# The pauses before a failed read of what a machine is sent is tried again,
-# the last repeated for as long as the channel it is for stays current.
-_READ_RETRY_S = (1, 2, 4, 8, 16, 30)
+# The pauses before a failed read or write of a tunnel's row is tried again,
+# the last repeated for as long as the tunnel is held; a write for a tunnel
+# no longer held gets each once.
+_RETRY_S = (1, 2, 4, 8, 16, 30)
 # What a read that gave up returns, which no row's answer is.
 _UNREAD: Any = object()
-
-
-def _aged(said: list[tuple[float, dict]]) -> list[dict]:
-    """What was said, each with how long it waited to be written
-    (``waited_s``), so the fold puts a run's start where it was heard."""
-    now = asyncio.get_running_loop().time()
-    return [{**message, "waited_s": max(0.0, now - at)} for at, message in said]
 
 
 def parse(line: bytes) -> Optional[dict[str, Any]]:
@@ -125,7 +122,7 @@ class Controls:
     liveness writes take, its task set, the machines' share of the pool, and
     which channel a tunnel is told things on (``session_of``): that of the
     login its dials go to, that login (``login_of``), and the tunnels it
-    holds a login of (``tunnels``).
+    holds a forward of (``tunnels``).
     """
 
     def __init__(
@@ -144,81 +141,99 @@ class Controls:
         self.session_of = session_of
         self._login_of = login_of
         self._tunnels = tunnels
-        # What each tunnel's helper said that is not written yet, with when it
-        # came; a tunnel is listed while its write is under way, which takes
-        # it all in one.
-        self._said: dict[str, list[tuple[float, dict, ControlSession]]] = {}
-        # Tunnels with diagnostics being written; another meanwhile is dropped.
-        self._diagnosing: set[str] = set()
+        # Whose word each tunnel's row holds: the channel of the login dials
+        # go to, kept once none is up, None for a login with no channel.
+        self._standing: dict[str, Optional[ControlSession]] = {}
+        # What the row was last written with (``ControlSession.word_key``),
+        # None once a connect cleared it; and the tunnels being written.
+        self._written: dict[str, Any] = {}
+        self._writing: set[str] = set()
+        # Diagnostics being written, by tunnel and ask; the same again
+        # meanwhile is dropped.
+        self._diagnosing: set[tuple[str, str]] = set()
         # Channels with settings being read, and whether a kick came meanwhile.
         self._settling: dict[ControlSession, bool] = {}
 
     # -- What a helper says ------------------------------------------------------
 
-    def said(
-        self, session: ControlSession, message: dict, heard_at: Optional[float] = None
-    ) -> None:
-        """Keep what a tunnel's helper said of itself as its stored health.
+    def _standing_of(self, tunnel_id: str) -> Optional[ControlSession]:
+        login = self._login_of(tunnel_id)
+        if login is not None:
+            self._standing[tunnel_id] = login.control
+        return self._standing.get(tunnel_id)
 
-        Written under the tunnel's lock, after its connect, and what arrives
-        while a write is under way goes in the next one together: a hello and
-        its state come in the same breath, and two writes on two pooled
-        connections may land in either order. ``heard_at`` is when it was
-        heard, on the loop's clock, for what was held back until now.
-        """
-        tunnel_id = session.tunnel_id
-        if heard_at is None:
-            heard_at = asyncio.get_running_loop().time()
-        heard = (heard_at, message, session)
-        said = self._said.get(tunnel_id)
-        if said is not None:
-            said.append(heard)
-            del said[:-_SAID_MAX]
+    def sync(self, tunnel_id: str) -> None:
+        """Write the tunnel's row anew if it does not hold the word of the
+        login that speaks for the machine; called when a helper says
+        something, when dials move, and after a connect clears the row."""
+        session = self._standing_of(tunnel_id)
+        if tunnel_id in self._writing:
             return
-        self._said[tunnel_id] = [heard]
-        self._spawn(self._write_said(tunnel_id))
+        wanted = session.word_key() if session is not None else None
+        if wanted != self._written.get(tunnel_id):
+            self._writing.add(tunnel_id)
+            self._spawn(self._write(tunnel_id))
+        elif self._login_of(tunnel_id) is None:
+            # Nothing is up and the last word is written: nothing is kept.
+            self._standing.pop(tunnel_id, None)
+            self._written.pop(tunnel_id, None)
 
-    async def _write_said(self, tunnel_id: str) -> None:
-        """Write what the tunnel's helper said. A write that fails is kept,
-        ahead of what came since, and tried again after a pause with the
-        lock let go, while the tunnel still has a control channel: a hello
-        lost to a passing database error would leave a current helper read
-        as out of date until it next said anything."""
-        for pause in (*_SAID_RETRY_S, None):
-            async with self._lock(tunnel_id):
-                failed = await self._write_said_now(tunnel_id)
+    def connected(self, tunnel_id: str) -> None:
+        """A connect cleared the tunnel's row, under its lock: whatever was
+        written there is gone, so the word that speaks now is written again."""
+        self._written.pop(tunnel_id, None)
+        self.sync(tunnel_id)
+
+    async def _write(self, tunnel_id: str) -> None:
+        """Write the row until it holds the standing word, under the
+        tunnel's lock, its connect and liveness writes also taking it. A
+        failed write is tried again after a pause with the lock let go: a
+        hello lost to a passing database error would leave a current helper
+        read as out of date until it next said anything."""
+        tries = 0
+        try:
+            while True:
+                async with self._lock(tunnel_id):
+                    failed = await self._write_now(tunnel_id)
                 if failed is None:
-                    self._said.pop(tunnel_id, None)
+                    break
+                if self._login_of(tunnel_id) is None and tries >= len(_RETRY_S):
+                    logger.warning("Could not record what tunnel %s said: %r", tunnel_id, failed)
+                    self._standing.pop(tunnel_id, None)
+                    self._written.pop(tunnel_id, None)
                     return
-            if pause is None or self.session_of(tunnel_id) is None:
-                logger.warning("Could not record what tunnel %s said: %r", tunnel_id, failed)
-                self._said.pop(tunnel_id, None)
-                return
-            logger.info("Could not record what tunnel %s said yet: %r", tunnel_id, failed)
-            await asyncio.sleep(pause)
+                pause = _RETRY_S[min(tries, len(_RETRY_S) - 1)]
+                tries += 1
+                log = logger.warning if tries == len(_RETRY_S) else logger.info
+                log("Could not record what tunnel %s said yet: %r", tunnel_id, failed)
+                await asyncio.sleep(pause)
+        finally:
+            self._writing.discard(tunnel_id)
+        # Nothing it wrote is left to do; with nothing up, this lets it go.
+        self.sync(tunnel_id)
 
-    async def _write_said_now(self, tunnel_id: str) -> Optional[Exception]:
-        """Write what is waiting, under the tunnel's lock; the error a write
-        failed with, its messages put back first, or None."""
-        while said := self._said.get(tunnel_id):
-            self._said[tunnel_id] = []
-            # Only the login dials go to speaks for the machine, and with no
-            # login left what the last one said before it went still stands:
-            # what another login said before dials moved is not written.
-            dials_to = self._login_of(tunnel_id)
-            spoken = [(at, m) for at, m, s in said if dials_to is None or s.login is dials_to]
-            if not spoken:
-                continue
+    async def _write_now(self, tunnel_id: str) -> Optional[Exception]:
+        """Write the standing word until the row holds it; the error a write
+        failed with, or None."""
+        while True:
+            session = self._standing_of(tunnel_id)
+            wanted = session.word_key() if session is not None else None
+            written = self._written.get(tunnel_id)
+            if wanted == written:
+                return None
             try:
                 # Bounded and under the pool's share, since every machine
                 # says hello at once after a restart and this holds the
                 # tunnel's lock its liveness writes also take.
                 async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
-                    await health_db.record_control(tunnel_id, _aged(spoken))
+                    await health_db.record_control(
+                        tunnel_id,
+                        session.word() if session is not None else [],
+                        continues=written is not None and written[0] is session,
+                    )
             except Exception as e:
-                self._said[tunnel_id] = (said + self._said[tunnel_id])[-_SAID_MAX:]
                 return e
-        return None
+            self._written[tunnel_id] = wanted
 
     def hello(self, session: ControlSession) -> None:
         """Send a machine that said hello its settings, and its owner's ask
@@ -235,10 +250,10 @@ class Controls:
 
     def diagnostics_received(self, tunnel_id: str, message: dict) -> None:
         ask_id = message.get("id")
-        if not isinstance(ask_id, str) or tunnel_id in self._diagnosing:
+        if not isinstance(ask_id, str) or (tunnel_id, ask_id) in self._diagnosing:
             logger.info("Tunnel %s sent diagnostics nobody is waiting on", tunnel_id)
             return
-        self._diagnosing.add(tunnel_id)
+        self._diagnosing.add((tunnel_id, ask_id))
         self._spawn(self._write_diagnostics(tunnel_id, ask_id, message))
 
     async def _write_diagnostics(self, tunnel_id: str, ask_id: str, message: dict) -> None:
@@ -255,7 +270,7 @@ class Controls:
             self._spawn(self._collect_again(tunnel_id))
             return
         finally:
-            self._diagnosing.discard(tunnel_id)
+            self._diagnosing.discard((tunnel_id, ask_id))
         if not kept:
             logger.info("Tunnel %s sent diagnostics nobody asked for", tunnel_id)
 
@@ -271,10 +286,10 @@ class Controls:
         self, session: ControlSession, what: str, read: Callable[[str], Awaitable[Any]]
     ) -> Any:
         """*read* of the row of *session*'s tunnel, or ``_UNREAD`` once
-        *session* is no longer the channel its tunnel is told things on. A
-        failed read is tried again after a pause, for as long as it is: a
-        kick is taken once, so a read lost to a database error would leave
-        the owner's choice or ask unsent until the machine next said hello."""
+        *session* is closed or no longer the channel its tunnel is told
+        things on. A failed read is tried again after a pause, for as long as
+        it is: a kick is taken once, so a read lost to a database error would
+        leave the owner's choice or ask unsent until the machine next said hello."""
         tunnel_id = session.tunnel_id
         tries = 0
         while True:
@@ -283,12 +298,12 @@ class Controls:
                     return await read(tunnel_id)
             except Exception as e:
                 failed = e
-            if self.session_of(tunnel_id) is not session:
+            if not session.is_open or self.session_of(tunnel_id) is not session:
                 logger.warning("Could not read tunnel %s's %s: %r", tunnel_id, what, failed)
                 return _UNREAD
-            pause = _READ_RETRY_S[min(tries, len(_READ_RETRY_S) - 1)]
+            pause = _RETRY_S[min(tries, len(_RETRY_S) - 1)]
             tries += 1
-            log = logger.warning if tries == len(_READ_RETRY_S) else logger.info
+            log = logger.warning if tries == len(_RETRY_S) else logger.info
             log("Could not read tunnel %s's %s yet: %r", tunnel_id, what, failed)
             await asyncio.sleep(pause)
 
@@ -371,16 +386,6 @@ class Controls:
             self._spawn(self._send_settings(session))
             self._spawn(self._send_collect(session))
 
-    def took_over(self, tunnel_id: str) -> None:
-        """Dials to the tunnel came back to an older login whose channel is
-        open: the newer login's connect cleared what this one's helper said,
-        and a kick sent to the newer one is lost with it, so its word is
-        written again, as heard, and it is sent what a kick would."""
-        session = self.session_of(tunnel_id)
-        if session is not None:
-            session.speak_kept()
-        self.reconcile_tunnel(tunnel_id)
-
     async def listen(self) -> None:
         """Take the workers' kicks: they NOTIFY, and this process, which
         holds every machine's connection, sends what the row now says. A
@@ -401,9 +406,10 @@ class Controls:
 class ControlSession(asyncssh.SSHServerSession):
     """One machine login's control channel.
 
-    What the helper says of itself goes to :class:`Controls`, which writes it
-    as the tunnel's health, and why it is going to its login, which ends with
-    that cause; what the gateway sends reaches the helper through :meth:`send`.
+    What the helper says of itself is kept here as its word, which
+    :class:`Controls` writes as the tunnel's health while this login speaks
+    for the machine, and why it is going to its login, which ends with that
+    cause; what the gateway sends reaches the helper through :meth:`send`.
     """
 
     def __init__(self, controls: Controls, login: Login) -> None:
@@ -416,10 +422,11 @@ class ControlSession(asyncssh.SSHServerSession):
         # Set once the channel is gone, which a removed machine's close waits on.
         self.closed = asyncio.Event()
         self._greeted = False
-        # The latest hello and state its helper said, with when each was
-        # heard: written again when dials come back to this login, since a
-        # helper says its state again only when it changes.
-        self._kept: dict[str, tuple[float, dict]] = {}
+        # Its helper's latest hello, state and farewell, each with when it
+        # was heard (``_WORD``), and how many it has said: written whole, so
+        # this login's word never mixes with another's.
+        self._word: dict[str, dict] = {}
+        self._said = 0
         # A token bucket of lines: full at the start, refilled with time.
         self._tokens = float(_LINES_BURST)
         self._counted_at = asyncio.get_running_loop().time()
@@ -468,13 +475,20 @@ class ControlSession(asyncssh.SSHServerSession):
         self._buffer = b""
         self._chan.close()
 
-    def speak_kept(self) -> None:
-        """Write this login's latest hello and state again, as heard, the
-        hello first: when they were heard is where a run's start falls, so a
-        run is not counted twice."""
-        for kind in _KEPT:
-            if (held := self._kept.get(kind)) is not None:
-                self._controls.said(self, held[1], heard_at=held[0])
+    @property
+    def is_open(self) -> bool:
+        return self._open
+
+    def word(self) -> list[dict]:
+        """What its helper said of itself, as the tunnel's health is folded
+        from it: each with when it was heard (``heard_at``), where a run's
+        start falls however late the write."""
+        return [self._word[kind] for kind in _WORD if kind in self._word]
+
+    def word_key(self) -> Any:
+        """What tells one word of this login's from another; None before it
+        says anything."""
+        return (self, self._said) if self._said else None
 
     def _within_rate(self, count: int) -> bool:
         now = asyncio.get_running_loop().time()
@@ -494,19 +508,10 @@ class ControlSession(asyncssh.SSHServerSession):
                 return
             self._greeted = True
         if kind in HEALTH_MESSAGES:
-            # A tunnel may have overlapping logins, and only the one dials go
-            # to speaks for the machine: an older login's farewell would
-            # otherwise overwrite the newer one's connected health.
-            if kind in _KEPT:
-                self._kept[kind] = (asyncio.get_running_loop().time(), message)
-            if self._controls.session_of(self.tunnel_id) is self:
-                self._controls.said(self, message)
-            else:
-                logger.info(
-                    "Tunnel %s said %s on a login dials no longer go to",
-                    self.tunnel_id,
-                    kind,
-                )
+            heard = {**message, "heard_at": datetime.now(timezone.utc)}
+            self._word["farewell" if kind in FAREWELLS else kind] = heard
+            self._said += 1
+            self._controls.sync(self.tunnel_id)
         if kind == "hello":
             self._controls.hello(self)
         elif kind in FAREWELLS:

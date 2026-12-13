@@ -13,7 +13,7 @@ absence of any write.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, Literal, Mapping, Optional, Tuple
 
@@ -65,9 +65,9 @@ SILENT_AFTER = timedelta(minutes=15)
 _UNCLEAN_WINDOW = timedelta(hours=24)
 _UNCLEAN_MAX = 10
 # Every hello of one run names the same unclean end, so starts this close
-# are that one run: its uptime is whole seconds of the wall clock and its
-# wait to be written is taken off, leaving transit. Narrower than the five
-# seconds a service waits to restart a crashed helper, so a crash loop
+# are that one run: its uptime is whole seconds of the wall clock, taken
+# back from when the gateway heard it, leaving transit. Narrower than the
+# five seconds a service waits to restart a crashed helper, so a crash loop
 # counts each crash.
 _SAME_RUN = timedelta(seconds=3)
 
@@ -172,9 +172,10 @@ def fold(stored: Stored, messages: Iterable[Mapping[str, Any]], now: datetime) -
             run_start = None
             if message.get("last_run") == "unclean":
                 # Taken back from when the gateway heard it, not when the
-                # write landed, so every hello of one run lands on one start.
-                up = _seconds(message.get("uptime_s")) + _seconds(message.get("waited_s"))
-                run_start = now - timedelta(seconds=up)
+                # write landed, so every write of one hello, and every hello
+                # of one run, lands on one start.
+                heard = _aware(message.get("heard_at")) or now
+                run_start = heard - timedelta(seconds=_seconds(message.get("uptime_s")))
             stored = _set(
                 stored,
                 CONNECTED,
@@ -192,6 +193,27 @@ def fold(stored: Stored, messages: Iterable[Mapping[str, Any]], now: datetime) -
         elif (health := announced(message)) is not None:
             stored = _set(stored, health, {"cause": _text(message.get("cause"))}, now)
     return stored
+
+
+def spoken(
+    stored: Stored,
+    word: Iterable[Mapping[str, Any]],
+    now: datetime,
+    *,
+    continues: bool = False,
+) -> Stored:
+    """*stored* holding one login's whole *word* (its helper's latest hello,
+    state and farewell, in order) in place of whatever another login said:
+    folded from no health, so nothing of the other's detail is left, keeping
+    what outlives a connection (the helper's version and system, its unclean
+    runs). With nothing said, there is no health. When *stored* is this same
+    login's earlier word (``continues``), a health it already had keeps its
+    since, so a new state does not move when the helper connected."""
+    base = replace(stored, health=None, detail={}, since=None)
+    new = fold(base, word, now)
+    if continues and new.health is not None and new.health == stored.health and stored.since:
+        new = replace(new, since=stored.since)
+    return new
 
 
 def from_report(stored: Stored, report: Mapping[str, Any], now: datetime) -> Stored:

@@ -229,9 +229,15 @@ class Gateway:
                     e,
                 )
                 exists = None
+                # The write may have landed before it failed, clearing the
+                # row's health; writing the word again costs nothing.
+                self.controls.connected(tunnel_id)
             if exists:
                 self._marked_up.add(tunnel_id)
                 tunnel_event("connected", tunnel_id)
+                # The connect cleared the row's health, whichever login
+                # dials go to once this settles.
+                self.controls.connected(tunnel_id)
         if fwd not in self._forwards.get(tunnel_id, ()):
             return False  # its connection closed while the write was out
         if not exists:
@@ -242,6 +248,8 @@ class Gateway:
             self.forward_closed(fwd)
             return False
         fwd.ready = True
+        # Dials go to this login now, and its row is its own word, none yet.
+        self.controls.sync(tunnel_id)
         logger.info(
             "Tunnel %s up (%d connected)", tunnel_id, len(self._forwards[tunnel_id])
         )
@@ -267,10 +275,13 @@ class Gateway:
             logger.info("Tunnel %s down (%d connected)", tunnel_id, len(forwards))
         if not forwards:
             self._spawn(self._write_disconnected(tunnel_id, fwd.login))
-        elif self._control_of(tunnel_id) not in (None, told):
+        # The row holds the word of the login dials go to, which may have
+        # changed, or of this one's connect, which cleared it.
+        self.controls.sync(tunnel_id)
+        if forwards and self._control_of(tunnel_id) not in (None, told):
             # Dials go back to an older login, whose channel missed what was
             # sent to this one, or never had a channel to take it.
-            self.controls.took_over(tunnel_id)
+            self.controls.reconcile_tunnel(tunnel_id)
 
     async def _write_disconnected(self, tunnel_id: str, login: Login) -> None:
         """Mark the tunnel down, with why its last connection ended.

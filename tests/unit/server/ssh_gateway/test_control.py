@@ -9,14 +9,19 @@ the shape of one of its examples, so neither side can drift alone.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import asyncssh
 import pytest
 
 from harness.core.sandbox.providers.ssh import generate_client_key
+from src.server.contracts import tunnel_health
 from src.server.services.ssh_tunnels import GatewayAddress
 from src.server.ssh_gateway import control, endings
 from src.server.ssh_gateway.endings import Ending
@@ -58,7 +63,15 @@ class _HealthDb:
     tunnel's row holds the owner's choices and asks, and what came back."""
 
     def __init__(self) -> None:
-        self.said: list[list[dict]] = []
+        # Each write of a login's word, as the helper said it.
+        self.written: list[list[dict]] = []
+        # Whether each write continued the same login's earlier word.
+        self.continues: list[bool] = []
+        # The row's health as those writes left it, a connect clearing it
+        # where a test has its connects clear (``_connects_clear``).
+        self.stored = tunnel_health.Stored(None, {}, None)
+        # The writes and connects in the order they landed.
+        self.events: list[tuple] = []
         self.keep_awake: bool | None = None
         self.ask: dict | None = None
         self.diagnostics: list[dict] = []
@@ -67,15 +80,34 @@ class _HealthDb:
         # Writes of diagnostics that fail before one goes through.
         self.failing_diagnostics = 0
 
-    async def record_control(self, tunnel_id: str, messages) -> None:
+    @property
+    def word(self) -> list[dict] | None:
+        """What the row was last written with."""
+        return self.written[-1] if self.written else None
+
+    async def record_control(self, tunnel_id: str, word, *, continues: bool = False) -> None:
         assert tunnel_id == TUNNEL
         if self.failing_writes:
             self.failing_writes -= 1
             raise ConnectionError("server closed the connection unexpectedly")
-        # How long each waited to be written, which the fold takes off a
-        # run's start; kept apart so the messages compare as sent.
-        assert all(m["waited_s"] >= 0 for m in messages)
-        self.said.append([{k: v for k, v in m.items() if k != "waited_s"} for m in messages])
+        # When each was heard, where a run's start falls; kept apart so the
+        # word compares as sent.
+        assert all(
+            isinstance(m["heard_at"], datetime) and m["heard_at"].tzinfo is not None
+            for m in word
+        )
+        self.stored = tunnel_health.spoken(
+            self.stored, word, datetime.now(timezone.utc), continues=continues
+        )
+        self.continues.append(continues)
+        said = [{k: v for k, v in m.items() if k != "heard_at"} for m in word]
+        self.written.append(said)
+        self.events.append(("word", said))
+
+    def connected(self) -> None:
+        """A connect, which clears the row's health as ``mark_connected`` does."""
+        self.stored = replace(self.stored, health=None, detail={}, since=None)
+        self.events.append(("connect",))
 
     async def tunnel_keep_awake(self, tunnel_id: str) -> bool | None:
         return self.keep_awake
@@ -124,6 +156,27 @@ def events(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
         lambda stream, event, **fields: seen.append({"event": event, **fields}),
     )
     return seen
+
+
+def _connects_clear(tunnels: _TunnelsDb, health: _HealthDb, monkeypatch, gate=None) -> None:
+    """Each connect clears the row's health, as the database's does; with
+    *gate*, a connect waits on it, set once the connect is under way."""
+    mark_connected = tunnels.mark_connected
+
+    async def clearing(tunnel_id: str) -> bool:
+        if gate is not None:
+            gate.reached.set()
+            await gate.wait()
+        health.connected()
+        return await mark_connected(tunnel_id)
+
+    monkeypatch.setattr(tunnels, "mark_connected", clearing)
+
+
+class _Gate(asyncio.Event):
+    def __init__(self) -> None:
+        super().__init__()
+        self.reached = asyncio.Event()
 
 
 def _kick(gateway: Gateway, send: str) -> None:
@@ -227,12 +280,9 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
     ``control-from-gateway``'s lines, and each of those lines is one it sends."""
     of = lambda kind: [m for m in FROM_HELPER if m["type"] == kind]  # noqa: E731
     farewells = [m for m in FROM_HELPER if m["type"] in control.FAREWELLS]
-    # One hello a channel: the second example is the next connect's.
-    of_health = [
-        m
-        for m in FROM_HELPER
-        if m["type"] in control.HEALTH_MESSAGES and m is not of("hello")[1]
-    ]
+    # One hello a channel, the second example being the next connect's; the
+    # row holds the latest of each kind, a farewell standing for either.
+    word = [of("hello")[0], of("state")[-1], farewells[-1]]
     sent: list[dict] = []
     # The machine stays to hear the rest after its farewells.
     monkeypatch.setattr(control, "_TOLD_WAIT_S", 60)
@@ -259,9 +309,7 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
             sent += heard
             box.say({**of("diagnostics")[0], "id": heard[0]["id"]})
             await asyncio.wait_for(_until(lambda: health.ask is None), 2)
-        await asyncio.wait_for(
-            _until(lambda: sum(map(len, health.said)) == len(of_health)), 2
-        )
+        await asyncio.wait_for(_until(lambda: health.word == word), 2)
 
         gateway._drop(TUNNEL, "it was removed", Ending.REMOVED)
         sent += await box.heard()
@@ -270,7 +318,7 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
     assert all(_shape(m) in shapes for m in sent), sent
     assert {_shape(m) for m in sent} == shapes
     assert [m["of"] for m in sent if m["type"] == "ack"] == [m["type"] for m in farewells]
-    assert [m for batch in health.said for m in batch] == of_health
+    assert health.word == word
     with_logs, without = health.diagnostics
     assert with_logs["log_tail"] == of("diagnostics")[0]["log_tail"]
     assert with_logs["checks"] == of("diagnostics")[0]["checks"]
@@ -284,10 +332,10 @@ async def test_a_hello_and_its_state_are_written_together(tunnels, health, machi
     hello, state = FROM_HELPER[0], FROM_HELPER[2]
     async with _machine(machine) as (gateway, box):
         box.say(hello, state)
-        await asyncio.wait_for(_until(lambda: health.said), 2)
+        await asyncio.wait_for(_until(lambda: health.written), 2)
         await asyncio.sleep(0.05)
 
-    assert health.said == [[hello, state]]
+    assert health.written == [[hello, state]]
 
 
 @pytest.mark.needs_host("loopback")
@@ -298,16 +346,16 @@ async def test_a_hello_whose_write_failed_is_written_on_a_later_try(
 ):
     """A passing database error keeps what was said, and what came while it
     waited goes in the same write after it."""
-    monkeypatch.setattr(control, "_SAID_RETRY_S", (0.05, 0.05))
+    monkeypatch.setattr(control, "_RETRY_S", (0.05, 0.05))
     health.failing_writes = 2
     hello, state = FROM_HELPER[0], FROM_HELPER[2]
     async with _machine(machine) as (gateway, box):
         box.say(hello)
         await asyncio.sleep(0.02)
         box.say(state)
-        await asyncio.wait_for(_until(lambda: health.said), 2)
+        await asyncio.wait_for(_until(lambda: health.written), 2)
 
-    assert health.said == [[hello, state]]
+    assert health.written == [[hello, state]]
 
 
 @pytest.mark.needs_host("loopback")
@@ -317,13 +365,13 @@ async def test_a_channel_takes_one_hello_and_the_next_connect_its_own(tunnels, h
     first, second = [m for m in FROM_HELPER if m["type"] == "hello"]
     async with _machine(machine) as (gateway, box):
         box.say(first, second)
-        await asyncio.wait_for(_until(lambda: health.said), 2)
+        await asyncio.wait_for(_until(lambda: health.written), 2)
         await asyncio.sleep(0.05)
     async with _machine(machine) as (gateway, box):
         box.say(second)
-        await asyncio.wait_for(_until(lambda: len(health.said) == 2), 2)
+        await asyncio.wait_for(_until(lambda: len(health.written) == 2), 2)
 
-    assert health.said == [[first], [second]]
+    assert health.written == [[first], [second]]
 
 
 @pytest.mark.needs_host("loopback")
@@ -351,7 +399,7 @@ async def test_a_channel_past_its_rate_is_closed(tunnels, health, machine, monke
         box.say(*[state] * 4)
         await asyncio.wait_for(_until(lambda: gateway.controls.session_of(TUNNEL) is None or not gateway.controls.session_of(TUNNEL)._open), 2)
 
-    assert health.said == []
+    assert health.written == []
 
 
 @pytest.mark.needs_host("loopback")
@@ -375,7 +423,7 @@ async def test_no_settings_are_sent_with_nothing_to_tell(tunnels, health, machin
     sleeping = {"type": "sleeping", "cause": "system sleep"}
     async with _machine(machine) as (gateway, box):
         box.say(FROM_HELPER[0])
-        await asyncio.wait_for(_until(lambda: health.said), 2)
+        await asyncio.wait_for(_until(lambda: health.written), 2)
         _kick(gateway, "settings")
         await asyncio.sleep(0.05)
         box.say(sleeping)
@@ -531,6 +579,7 @@ class _Told:
     """A control channel as :class:`control.Controls` sends on it."""
 
     tunnel_id = TUNNEL
+    is_open = True
 
     def __init__(self) -> None:
         self.sent: list[dict] = []
@@ -559,7 +608,7 @@ async def test_a_kick_whose_read_failed_is_sent_once_a_later_read_succeeds(
 ):
     """A kick is taken once, so a passing database error must not leave the
     owner's choice or ask unsent while the channel stays open."""
-    monkeypatch.setattr(control, "_READ_RETRY_S", (0.01, 0.01))
+    monkeypatch.setattr(control, "_RETRY_S", (0.01, 0.01))
     failures = {"settings": 1, "collect": 1}
 
     async def tunnel_keep_awake(tunnel_id):
@@ -595,7 +644,7 @@ async def test_a_read_that_keeps_failing_stops_once_the_channel_is_not_current(
 ):
     """Settings missing the owner's choice are never sent for a failed read,
     and the retries end with the channel they were for."""
-    monkeypatch.setattr(control, "_READ_RETRY_S", (0.01,) * 50)
+    monkeypatch.setattr(control, "_RETRY_S", (0.01,) * 50)
     session = _Told()
     current: dict = {"session": session}
     reads = 0
@@ -623,7 +672,7 @@ async def test_a_read_that_fails_past_its_pauses_keeps_trying_while_current(
 ):
     """The last pause repeats while the channel stays current, so a longer
     outage still ends with the owner's choice sent."""
-    monkeypatch.setattr(control, "_READ_RETRY_S", (0.001,))
+    monkeypatch.setattr(control, "_RETRY_S", (0.001,))
     failures = 10
 
     async def tunnel_keep_awake(tunnel_id):
@@ -643,12 +692,87 @@ async def test_a_read_that_fails_past_its_pauses_keeps_trying_while_current(
     assert session.sent == [{"type": "settings", "keep_awake": False}]
 
 
+@pytest.mark.asyncio
+async def test_a_read_that_keeps_failing_stops_once_its_channel_closes(health, monkeypatch):
+    """A channel the machine closed takes nothing, though its login's forward
+    stays up and it is still the one the tunnel is told things on."""
+    monkeypatch.setattr(control, "_RETRY_S", (0.01,))
+    session = _Told()
+    reads = 0
+
+    async def tunnel_keep_awake(tunnel_id):
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            session.is_open = False
+        raise ConnectionError("server closed the connection unexpectedly")
+
+    health.tunnel_keep_awake = tunnel_keep_awake
+    controls, tasks = _controls(lambda _: session)
+
+    controls.kicked(json.dumps({"tunnel_id": TUNNEL, "send": "settings"}))
+    await asyncio.wait_for(asyncio.gather(*tasks), 2)
+
+    assert reads == 2
+    assert session.sent == []
+
+
+@pytest.mark.asyncio
+async def test_an_answer_to_the_current_ask_is_kept_while_an_older_answer_is_written(
+    health,
+):
+    """A late answer to an ask the owner has since replaced must not drop the
+    answer to the one that waits."""
+    older_written = asyncio.Event()
+    kept: list[str] = []
+
+    async def record_diagnostics(tunnel_id, ask_id, checks, log_tail):
+        if ask_id == "older":
+            await older_written.wait()
+            return False
+        kept.append(ask_id)
+        return True
+
+    health.record_diagnostics = record_diagnostics
+    controls, tasks = _controls(lambda _: None)
+    answer = FROM_HELPER[-1]
+
+    controls.diagnostics_received(TUNNEL, {**answer, "id": "older"})
+    await asyncio.sleep(0)
+    controls.diagnostics_received(TUNNEL, {**answer, "id": "current"})
+    await asyncio.wait_for(_until(lambda: kept), 2)
+    older_written.set()
+    await asyncio.wait_for(asyncio.gather(*tasks), 2)
+
+    assert kept == ["current"]
+
+
 class _Speaker:
-    """A control channel as the queue of what was said reads it."""
+    """A login's control channel as :class:`control.Controls` writes its
+    word: what its helper said is kept as a channel keeps it."""
+
+    word = control.ControlSession.word
+    word_key = control.ControlSession.word_key
+    is_open = True
 
     def __init__(self) -> None:
         self.tunnel_id = TUNNEL
-        self.login = object()
+        self.login = SimpleNamespace(control=self)
+        self._word: dict[str, dict] = {}
+        self._said = 0
+
+    def say(self, controls: control.Controls, message: dict) -> None:
+        kind = message["type"]
+        key = "farewell" if kind in control.FAREWELLS else kind
+        self._word[key] = {**message, "heard_at": datetime.now(timezone.utc)}
+        self._said += 1
+        controls.sync(self.tunnel_id)
+
+
+async def _drained(tasks: set[asyncio.Task]) -> None:
+    """Every task done, those the done ones spawned included."""
+    while not all(task.done() for task in tasks):
+        await asyncio.gather(*tasks)
 
 
 async def _said_while_locked(health, dials_to_after):
@@ -668,20 +792,20 @@ async def _said_while_locked(health, dials_to_after):
         tunnels=lambda: (TUNNEL,),
     )
     await lock.acquire()
-    controls.said(older, {"type": "sleeping", "cause": "system sleep"})  # type: ignore[arg-type]
+    older.say(controls, {"type": "sleeping", "cause": "system sleep"})
     await asyncio.sleep(0)
     dials["to"] = dials_to_after(newer)
     if dials["to"] is not None:
-        controls.said(newer, FROM_HELPER[0])  # type: ignore[arg-type]
+        newer.say(controls, FROM_HELPER[0])
     lock.release()
-    await asyncio.wait_for(asyncio.gather(*tasks), 2)
+    await asyncio.wait_for(_drained(tasks), 2)
 
 
 @pytest.mark.asyncio
-async def test_a_farewell_queued_before_dials_moved_is_not_written(health):
+async def test_a_farewell_said_before_dials_moved_is_not_written(health):
     await _said_while_locked(health, lambda newer: newer.login)
 
-    assert health.said == [[FROM_HELPER[0]]]
+    assert health.written == [[FROM_HELPER[0]]]
 
 
 @pytest.mark.asyncio
@@ -690,7 +814,31 @@ async def test_a_farewell_written_after_its_login_closed_still_stands(health):
     the machine's word: an announced sleep skips the grace."""
     await _said_while_locked(health, lambda newer: None)
 
-    assert health.said == [[{"type": "sleeping", "cause": "system sleep"}]]
+    assert health.written == [[{"type": "sleeping", "cause": "system sleep"}]]
+
+
+@pytest.mark.asyncio
+async def test_a_write_that_keeps_failing_is_tried_while_a_login_is_up(health, monkeypatch):
+    """The last pause repeats for as long as the machine is connected, so a
+    longer outage still ends with its hello written."""
+    monkeypatch.setattr(control, "_RETRY_S", (0.001,))
+    health.failing_writes = 10
+    speaker = _Speaker()
+    tasks: set[asyncio.Task] = set()
+    controls = control.Controls(
+        lock=lambda _: asyncio.Lock(),
+        spawn=lambda coro: tasks.add(asyncio.ensure_future(coro)),
+        lookups=asyncio.Semaphore(4),
+        session_of=lambda _: speaker,  # type: ignore[arg-type,return-value]
+        login_of=lambda _: speaker.login,  # type: ignore[arg-type,return-value]
+        tunnels=lambda: (TUNNEL,),
+    )
+
+    speaker.say(controls, FROM_HELPER[0])
+    await asyncio.wait_for(_drained(tasks), 2)
+
+    assert health.failing_writes == 0
+    assert health.written == [[FROM_HELPER[0]]]
 
 
 @pytest.mark.needs_host("loopback")
@@ -828,20 +976,19 @@ async def test_an_older_login_does_not_speak_for_the_machine(tunnels, health, ma
         await asyncio.wait_for(_until(lambda: _channel(gateway) is not None), 2)
         older, older_channel = _Machine(conn, writer, reader), _channel(gateway)
         older.say(hello)
-        await asyncio.wait_for(_until(lambda: health.said), 2)
+        await asyncio.wait_for(_until(lambda: health.written), 2)
 
         newer = await _second_login(gateway, port, machine, older_channel)
         newer.say(hello)
-        await asyncio.wait_for(_until(lambda: len(health.said) == 2), 2)
+        await asyncio.wait_for(_until(lambda: len(health.written) == 2), 2)
         older.say({"type": "sleeping", "cause": "system sleep"})
 
         assert await older.heard() == [{"type": "ack", "of": "sleeping"}]
         await asyncio.sleep(0.05)
         assert older_channel.login.ending.announced == "asleep"
+        assert health.written == [[hello], [hello]]
         newer.conn.close()
         older.conn.close()
-
-    assert health.said == [[hello], [hello]]
 
 
 @pytest.mark.needs_host("loopback")
@@ -894,14 +1041,14 @@ async def test_what_an_older_login_said_meanwhile_is_written_once_dials_return(
         )
         older.say(hello, state)
         await asyncio.sleep(0.05)
-        assert health.said == []
+        assert health.written == []
 
         newer.close()
-        await asyncio.wait_for(_until(lambda: health.said), 2)
+        await asyncio.wait_for(_until(lambda: health.written), 2)
         await asyncio.sleep(0.05)
         conn.close()
 
-    assert health.said == [[hello, state]]
+    assert health.written == [[hello, state]]
 
 
 @pytest.mark.needs_host("loopback")
@@ -920,7 +1067,7 @@ async def test_a_login_dials_return_to_says_again_what_it_said_before(
         await asyncio.wait_for(_until(lambda: _channel(gateway) is not None), 2)
         older = _Machine(conn, writer, reader)
         older.say(hello, state)
-        await asyncio.wait_for(_until(lambda: health.said), 2)
+        await asyncio.wait_for(_until(lambda: health.written), 2)
         newer = await _login(port, machine)
         await newer.create_server(lambda *_: _Session(), "langalpha", 22)
         await asyncio.wait_for(
@@ -928,10 +1075,150 @@ async def test_a_login_dials_return_to_says_again_what_it_said_before(
         )
 
         newer.close()
-        await asyncio.wait_for(_until(lambda: len(health.said) == 2), 2)
+        await asyncio.wait_for(_until(lambda: len(health.written) == 2), 2)
         conn.close()
 
-    assert health.said == [[hello, state], [hello, state]]
+    assert health.written == [[hello, state], [hello, state]]
+
+
+async def _first_login(gateway: Gateway, port: int, key: asyncssh.SSHKey) -> _Machine:
+    """A login of the tunnel, its forward up and its channel open."""
+    conn = await _forwarding(gateway, port, key)
+    writer, reader, _ = await conn.open_session(subsystem=control.SUBSYSTEM, encoding=None)
+    await asyncio.wait_for(_until(lambda: _channel(gateway) is not None), 2)
+    return _Machine(conn, writer, reader)
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_a_login_dials_return_to_leaves_nothing_of_the_newer_ones_word(
+    tunnels, health, machine, monkeypatch
+):
+    """The newer login's state was the row's; once dials come back to the
+    older one, the row is that one's word alone, the newer's state gone."""
+    _connects_clear(tunnels, health, monkeypatch)
+    older_hello, newer_hello = [m for m in FROM_HELPER if m["type"] == "hello"]
+    state = FROM_HELPER[3]
+    async with _gateway() as (gateway, port):
+        older = await _first_login(gateway, port, machine)
+        older.say(older_hello)
+        await asyncio.wait_for(_until(lambda: health.written), 2)
+        newer = await _second_login(gateway, port, machine, _channel(gateway))
+        newer.say(newer_hello, state)
+        await asyncio.wait_for(_until(lambda: health.word == [newer_hello, state]), 2)
+        assert health.stored.detail["attempts"] == state["attempts"]
+
+        newer.conn.close()
+        await asyncio.wait_for(_until(lambda: health.word == [older_hello]), 2)
+        older.conn.close()
+
+    assert health.stored.health == "connected"
+    assert not {"attempts", "last_error", "transport"} & set(health.stored.detail)
+    assert health.stored.detail["arch"] == older_hello["arch"]
+    # The older login's word replaced another's: it is connected from then.
+    assert health.continues[-1] is False
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_a_newer_login_gone_before_its_connect_landed_leaves_the_older_ones_word(
+    tunnels, health, machine, monkeypatch
+):
+    """The newer login's connect clears the row after its forward is gone,
+    so dials never went to it: the older login's word is written again."""
+    hello, state = FROM_HELPER[0], FROM_HELPER[2]
+    async with _gateway() as (gateway, port):
+        older = await _first_login(gateway, port, machine)
+        older.say(hello, state)
+        await asyncio.wait_for(_until(lambda: health.written), 2)
+        gate = _Gate()
+        _connects_clear(tunnels, health, monkeypatch, gate)
+        newer = await _login(port, machine)
+        forwarding = asyncio.ensure_future(
+            newer.create_server(lambda *_: _Session(), "langalpha", 22)
+        )
+        await asyncio.wait_for(gate.reached.wait(), 2)
+        newer.close()
+        await asyncio.wait_for(_until(lambda: len(gateway._forwards[TUNNEL]) == 1), 2)
+
+        gate.set()
+        await asyncio.wait_for(_until(lambda: health.events[-1][0] == "word"), 2)
+        await asyncio.sleep(0.05)
+        forwarding.cancel()
+        with contextlib.suppress(Exception, asyncio.CancelledError):
+            await forwarding
+        older.conn.close()
+
+    assert health.events == [
+        ("word", [hello, state]),
+        ("connect",),
+        ("word", [hello, state]),
+    ]
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_a_connect_that_failed_after_it_cleared_the_row_leaves_the_older_ones_word(
+    tunnels, health, machine, monkeypatch
+):
+    """A connect write can land and still fail, its answer lost: the newer
+    login is refused, and the older login's word is written again."""
+    hello, state = FROM_HELPER[0], FROM_HELPER[2]
+    async with _gateway() as (gateway, port):
+        older = await _first_login(gateway, port, machine)
+        older.say(hello, state)
+        await asyncio.wait_for(_until(lambda: health.written), 2)
+
+        async def landed_then_failed(tunnel_id: str) -> bool:
+            health.connected()
+            raise ConnectionError("server closed the connection unexpectedly")
+
+        monkeypatch.setattr(tunnels, "mark_connected", landed_then_failed)
+        newer = await _login(port, machine)
+        with pytest.raises(asyncssh.ChannelListenError):
+            await newer.create_server(lambda *_: _Session(), "langalpha", 22)
+        await asyncio.wait_for(_until(lambda: health.events[-1][0] == "word"), 2)
+        newer.close()
+        older.conn.close()
+
+    assert health.events == [
+        ("word", [hello, state]),
+        ("connect",),
+        ("word", [hello, state]),
+    ]
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_with_every_login_gone_the_row_holds_the_last_dialed_ones_word(
+    tunnels, health, machine
+):
+    """The older login went first, while dials went to the newer one, and
+    the newer said why it went: that farewell is the machine's last word."""
+    older_hello, newer_hello = [m for m in FROM_HELPER if m["type"] == "hello"]
+    sleeping = {"type": "sleeping", "cause": "system sleep"}
+    async with _gateway() as (gateway, port):
+        older = await _first_login(gateway, port, machine)
+        older.say(older_hello)
+        await asyncio.wait_for(_until(lambda: health.written), 2)
+        newer = await _second_login(gateway, port, machine, _channel(gateway))
+        newer.say(newer_hello)
+        await asyncio.wait_for(_until(lambda: health.word == [newer_hello]), 2)
+        older.conn.close()
+        await asyncio.wait_for(_until(lambda: len(gateway._forwards[TUNNEL]) == 1), 2)
+
+        newer.say(sleeping)
+        assert await newer.heard() == [{"type": "ack", "of": "sleeping"}]
+        await asyncio.wait_for(_until(lambda: health.word == [newer_hello, sleeping]), 2)
+        newer.conn.close()
+        await asyncio.wait_for(_until(lambda: TUNNEL not in gateway._forwards), 2)
+        await asyncio.sleep(0.05)
+
+    assert health.word == [newer_hello, sleeping]
 
 
 @pytest.mark.needs_host("loopback")
@@ -967,26 +1254,45 @@ class _Chan:
         self.closed = True
 
 
-@pytest.mark.asyncio
-async def test_what_arrives_after_a_hang_up_is_not_acted_on():
-    """asyncssh may hand over a chunk it already read after the channel was
-    closed: a machine cut off for a line too long must not get the next one
-    written."""
-    heard: list[dict] = []
+def _open_session() -> tuple[control.ControlSession, _Chan]:
+    """A control channel open on a login no dial goes to."""
     controls = Gateway(object()).controls  # type: ignore[arg-type]
-    controls.said = lambda session, message: heard.append(message)  # type: ignore[method-assign]
     login = Login.for_tunnel(Gateway(object()), object(), TUNNEL)  # type: ignore[arg-type]
     session = control.ControlSession(controls, login)
     chan = _Chan()
     session.connection_made(chan)  # type: ignore[arg-type]
     session.session_started()
+    return session, chan
+
+
+def _as_said(word: list[dict]) -> list[dict]:
+    return [{k: v for k, v in m.items() if k != "heard_at"} for m in word]
+
+
+@pytest.mark.asyncio
+async def test_what_an_open_channel_hears_is_kept_as_its_word():
+    session, _ = _open_session()
+    state = next(m for m in FROM_HELPER if m["type"] == "state")
+
+    session.data_received(control.encode(state), None)
+
+    assert _as_said(session.word()) == [state]
+
+
+@pytest.mark.asyncio
+async def test_what_arrives_after_a_hang_up_is_not_acted_on():
+    """asyncssh may hand over a chunk it already read after the channel was
+    closed: a machine cut off for a line too long must not have the next one
+    kept as its word."""
+    session, chan = _open_session()
     state = next(m for m in FROM_HELPER if m["type"] == "state")
 
     session.data_received(b"x" * (control.LINE_MAX + 1) + b"\n", None)
     assert chan.closed
     session.data_received(control.encode(state), None)
 
-    assert heard == []
+    assert session.word() == []
+    assert session.word_key() is None
 
 
 def test_diagnostics_keep_only_checks_as_a_report_reads_them():

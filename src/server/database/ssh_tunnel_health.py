@@ -97,12 +97,16 @@ async def _rewrite_health(
             return row["user_id"]
 
 
-async def record_control(tunnel_id: str, messages: List[Mapping[str, Any]]) -> None:
-    """Fold what a tunnel's helper said on its control channel into its
-    stored health, in one write."""
+async def record_control(
+    tunnel_id: str, word: List[Mapping[str, Any]], *, continues: bool = False
+) -> None:
+    """Write the word of the login that speaks for a tunnel's machine, what
+    its helper said on its control channel (``ControlSession.word``), as the
+    tunnel's stored health in place of any other login's; ``continues`` when
+    the row holds that login's earlier word (``tunnel_health.spoken``)."""
 
     def change(stored: tunnel_health.Stored, row: Mapping[str, Any]):
-        new = tunnel_health.fold(stored, messages, row["now"])
+        new = tunnel_health.spoken(stored, word, row["now"], continues=continues)
         return new if new != stored else None
 
     await _rewrite_health(tunnel_id, change)
