@@ -231,9 +231,12 @@ async def tunnel_keep_awake(tunnel_id: str) -> Optional[bool]:
             return None if row is None else row["keep_awake"]
 
 
-async def control_requests() -> AsyncIterator[str]:
+async def control_requests(listening: Callable[[], None]) -> AsyncIterator[str]:
     """What the workers ask the gateway to send (:data:`KICKS`), as they
-    come, on a connection of their own held for as long as they are read."""
+    come, on a connection of their own held for as long as they are read.
+
+    ``listening`` is called once the LISTEN is in place, so a reread of the
+    rows then misses no request made before it."""
     conn = await psycopg.AsyncConnection.connect(
         get_db_connection_string(),
         autocommit=True,
@@ -242,5 +245,6 @@ async def control_requests() -> AsyncIterator[str]:
     )
     async with conn:
         await conn.execute(f"LISTEN {GATEWAY_CONTROL_CHANNEL}")
+        listening()
         async for note in conn.notifies():
             yield note.payload

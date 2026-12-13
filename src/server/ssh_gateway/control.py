@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterable
 from typing import TYPE_CHECKING, Any, Optional
 
 import asyncssh
@@ -111,7 +111,7 @@ class Controls:
     Built with what it shares with the gateway: the per-tunnel lock its
     liveness writes take, its task set, the machines' share of the pool, and
     which channel a tunnel is told things on (``session_of``): that of the
-    login its dials go to.
+    login its dials go to, and the tunnels it holds a login of (``tunnels``).
     """
 
     def __init__(
@@ -121,11 +121,13 @@ class Controls:
         spawn: Callable[[Coroutine[Any, Any, None]], None],
         lookups: asyncio.Semaphore,
         session_of: Callable[[str], Optional[ControlSession]],
+        tunnels: Callable[[], Iterable[str]],
     ) -> None:
         self._lock = lock
         self._spawn = spawn
         self._lookups = lookups
         self.session_of = session_of
+        self._tunnels = tunnels
         # What each tunnel's helper said that is not written yet, with when it
         # came; a tunnel is listed while its write is under way, which takes
         # it all in one.
@@ -261,14 +263,26 @@ class Controls:
         else:
             self._spawn(self._send_collect(session))
 
+    def reconcile(self) -> None:
+        """Send every machine with a control channel what a kick would: its
+        settings and its owner's ask for diagnostics, as the rows now say.
+        A machine with nothing to be told is sent nothing, and one whose ask
+        it already has answers it once: the second answer finds no ask."""
+        for tunnel_id in list(self._tunnels()):
+            session = self.session_of(tunnel_id)
+            if session is not None:
+                self._spawn(self._send_settings(session))
+                self._spawn(self._send_collect(session))
+
     async def listen(self) -> None:
         """Take the workers' kicks: they NOTIFY, and this process, which
         holds every machine's connection, sends what the row now says. A
-        listener that loses its connection connects again; a kick meanwhile
-        is lost, and the machine gets its settings at its next hello."""
+        listener that loses its connection connects again, and once it is
+        listening rereads every connected machine's row, since a kick sent
+        while it was away is lost."""
         while True:
             try:
-                async for payload in health_db.control_requests():
+                async for payload in health_db.control_requests(listening=self.reconcile):
                     self.kicked(payload)
             except asyncio.CancelledError:
                 raise

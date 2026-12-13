@@ -73,7 +73,7 @@ class _TunnelsDb:
     async def get_tunnel(self, tunnel_id: str) -> dict | None:
         return self.tunnel_rows.get(tunnel_id)
 
-    async def control_requests(self):
+    async def control_requests(self, listening):
         await asyncio.Event().wait()
         yield ""  # pragma: no cover
 

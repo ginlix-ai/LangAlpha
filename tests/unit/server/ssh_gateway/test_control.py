@@ -357,6 +357,65 @@ async def test_diagnostics_nobody_asked_for_are_not_kept(tunnels, health, machin
 
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
+async def test_a_choice_and_an_ask_whose_kicks_were_lost_reach_the_machine(
+    tunnels, health, machine
+):
+    """What the owner chose while the listener was away is sent once it is
+    back, as each kick would have sent it."""
+    async with _machine(machine) as (gateway, box):
+        health.keep_awake = True
+        health.ask = {"id": "ask-1", "logs": False}
+        gateway.controls.reconcile()
+
+        heard = await box.heard(2)
+
+    assert sorted(heard, key=lambda m: m["type"]) == [
+        {"type": "collect", "id": "ask-1", "logs": False},
+        {"type": "settings", "keep_awake": True},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_listener_rereads_the_rows_each_time_it_is_listening(
+    health, monkeypatch
+):
+    """A listener that lost its connection rereads once it listens again,
+    since a kick sent meanwhile is gone; never before its LISTEN is in place."""
+    monkeypatch.setattr(control, "_LISTEN_RETRY_S", 0)
+    subscribed = 0
+    order: list[str] = []
+
+    async def control_requests(listening):
+        nonlocal subscribed
+        subscribed += 1
+        if subscribed == 1:
+            raise ConnectionError("server closed the connection unexpectedly")
+        order.append("listening")
+        listening()
+        if subscribed == 2:
+            raise ConnectionError("server closed the connection unexpectedly")
+        await asyncio.Event().wait()
+        yield ""  # pragma: no cover
+
+    health.control_requests = control_requests
+    controls = control.Controls(
+        lock=lambda _: asyncio.Lock(),
+        spawn=lambda coro: coro.close(),
+        lookups=asyncio.Semaphore(1),
+        session_of=lambda _: None,
+        tunnels=lambda: order.append("reread") or (),
+    )
+    listener = asyncio.create_task(controls.listen())
+    try:
+        await asyncio.wait_for(_until(lambda: subscribed == 3), 2)
+    finally:
+        listener.cancel()
+
+    assert order == ["listening", "reread", "listening", "reread"]
+
+
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
 async def test_a_kick_with_nothing_asked_sends_nothing(tunnels, machine):
     async with _machine(machine) as (gateway, box):
         _kick(gateway, "collect")

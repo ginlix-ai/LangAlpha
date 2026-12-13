@@ -113,6 +113,7 @@ class Gateway:
             # up another's login; sized as the dials', a share they also need.
             lookups=asyncio.Semaphore(admission.dial_lookup_slots()),
             session_of=self._control_of,
+            tunnels=lambda: self._forwards.keys(),
         )
 
     # -- Connections ----------------------------------------------------------
