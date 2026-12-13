@@ -72,6 +72,7 @@ as `SERVER_BASE_URL`). From the code, each call and what proves it:
 | Egress relay (connector tools) | `/v1/egress/{grant}` | `Authorization: Bearer` | a relay token signed with `EGRESS_RELAY_SECRET` |
 | `la` CLI | any route under `/api/v1/` | `Authorization: Bearer` | the computer's CLI token (`lac1.`) |
 | SSH pairing (a user's own machine) | `/api/v1/computers/ssh/pairings/{token}/{script,key,report,tunnel}` | none | the pairing token in the path |
+| SSH machine's helper, failure report | `/api/v1/computers/ssh/tunnels/{tunnel_id}/report` | `X-Helper-Timestamp`, `X-Helper-Signature` | a signature by the tunnel's own key |
 
 Every route under `/api/v1/livefs` and `/v1/egress` checks its own token and
 never takes the caller for the owner. The `la` CLI is different: it needs all
@@ -108,8 +109,9 @@ cannot reach the backend, so the work that uses it there fails (the Chief of
 Staff listing, creating and stopping workspaces and threads, an analyst reading
 another thread through `la`). Everything else in a turn works. If you also
 offer SSH computers and they use the public sandbox host, their pairing script
-needs the four pairing paths above, which a path prefix cannot select without
-also exposing routes that act as the owner; Traefik can (see
+needs the four pairing paths above, and a paired machine's helper sends its
+failure reports to the report path there too, which a path prefix cannot
+select without also exposing routes that act as the owner; Traefik can (see
 [Routing](#routing)), the generic manifests cannot.
 
 **The preview host** (`ingress/preview`, `gateway-api/preview`) sends every
@@ -346,7 +348,7 @@ them for the sandbox-facing host (`ingress/sandbox`) and, if you want it, the
 preview host, and give the app's host **no** Ingress there: reach the app
 through the `web` Service over a VPN into the cluster network, or a
 port-forward. For SSH machines pairing through the public sandbox host, the
-four pairing paths are a Traefik `IngressRoute` (Traefik's own resource, in
+four pairing paths and the helper's report path are a Traefik `IngressRoute` (Traefik's own resource, in
 Traefik 3's syntax; a regular expression is beyond a plain Ingress, and
 Gateway API's is an optional feature):
 
@@ -359,7 +361,7 @@ metadata:
 spec:
   entryPoints: [websecure]
   routes:
-    - match: Host(`sandbox.langalpha.example.com`) && PathRegexp(`^/api/v1/computers/ssh/pairings/[^/]+/(script|key|report|tunnel)$`)
+    - match: Host(`sandbox.langalpha.example.com`) && PathRegexp(`^/api/v1/computers/ssh/(pairings/[^/]+/(script|key|report|tunnel)|tunnels/[^/]+/report)$`)
       kind: Rule
       services:
         - name: backend
