@@ -13,6 +13,7 @@ import re
 import sys
 from types import TracebackType
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx2
 import structlog
@@ -44,6 +45,7 @@ from src.utils.egress_guard import (
     pin_public_url,
 )
 from src.observability.tracing import tracer as _otel_tracer
+from src.utils.refusals import refused
 
 from .mcp_composite import SchemaOnlyRegistry, build_composite_registry
 from .mcp_diagnostics import (
@@ -149,6 +151,59 @@ def _pinned(config: MCPServerConfig) -> bool:
     return _operator_declared(config) and config.relay_bound
 
 
+def _backend_url(config: MCPServerConfig) -> str | None:
+    """The address this process dials ``config`` at in place of its url
+    (``backend_url``), or None to dial the url.
+
+    Config load refuses it on any other server; one that carries it anyway
+    is dialled at its url, as every server was before there was one.
+    """
+    if not config.backend_url:
+        return None
+    if (
+        not _operator_declared(config)
+        or config.transport != "http"
+        or not config.url
+        or config.relay_bound
+    ):
+        refused(
+            logger, "mcp.backend_url",
+            "Ignored backend_url of MCP server %r (source %s, transport %s): only a "
+            "built-in http server with a url that computers dial may name one; "
+            "dialling its url",
+            config.name, config.source, config.transport, key=config.name,
+        )
+        return None
+    return config.backend_url
+
+
+def _where(url: str) -> dict[str, Any]:
+    """Which address ``url`` names, for a log line: never its userinfo,
+    path or query, and never a raise, whatever ``url`` holds."""
+    try:
+        parts = urlsplit(url)
+        return {"scheme": parts.scheme, "host": parts.hostname, "port": parts.port}
+    except Exception:  # noqa: BLE001 - a log line must not fail a connection
+        return {"scheme": None, "host": None, "port": None}
+
+
+# The backend_url each server was last said to be dialled at, by name, so a
+# registry built again (a session's own, a reload) does not say it again. A
+# log line's memory only: nothing decides by it.
+_said_backend_url: dict[str, str] = {}
+
+
+def _say_backend_url(name: str, url: str) -> None:
+    if _said_backend_url.get(name) == url:
+        return
+    _said_backend_url[name] = url
+    logger.info(
+        "MCP server dialled at its backend_url; computers dial its url",
+        server=name,
+        **_where(url),
+    )
+
+
 def _configured_headers(config: MCPServerConfig) -> dict[str, str] | None:
     """Config headers with ``${VAR}`` expanded; None when empty.
 
@@ -197,6 +252,9 @@ class MCPServerConnector:
         networks: tuple[Network, ...] = (),
     ) -> None:
         self.config = config
+        # The operator's address for this process to dial in place of the
+        # url computers dial; None dials the url.
+        self.backend_url = _backend_url(config)
         # Where the operator lets a relayed server sit off the public
         # internet (``MCPConfig.private_networks``); empty for any other.
         self.networks = networks
@@ -280,12 +338,13 @@ class MCPServerConnector:
         return base_env
 
     def _expand_url(self) -> str | None:
-        """The URL, or None if unconfigured.
+        """The URL this process dials (``backend_url`` when set), or None if
+        unconfigured.
 
         Config load expanded its ``${VAR}`` once; expanding again here could
         address another URL than the one a relay grant is written for.
         """
-        url = self.config.url
+        url = self.backend_url or self.config.url
         if not url:
             return None
         if "${" in url and self._operator_declared:
@@ -294,9 +353,17 @@ class MCPServerConnector:
             logger.warning(
                 "URL contains unexpanded environment variables - check if env var is set",
                 server=self.config.name,
+                **({"setting": "backend_url"} if self.backend_url else {}),
                 variables=re.findall(r"\$\{([^}]*)\}", url),
             )
         return url
+
+    def _at_address(self, reason: str) -> str:
+        """``reason``, naming ``backend_url`` when that is what was dialled,
+        so the operator is not sent to the url computers dial."""
+        if self.backend_url:
+            return f"{reason} (dialled at backend_url; computers dial url)"
+        return reason
 
     async def __aenter__(self) -> "MCPServerConnector":
         """Start the background connection task and wait for it to be ready."""
@@ -322,7 +389,7 @@ class MCPServerConnector:
         except TimeoutError:
             await self._abandon_connection()
             self._connection_error = TimeoutError(f"no answer within {timeout:.1f}s")
-            self.failure_reason = f"server did not answer within {timeout:.1f}s"
+            self.failure_reason = self._at_address(f"server did not answer within {timeout:.1f}s")
             self.failure_transient = True
             (logger.debug if self._quiet else logger.warning)(
                 "Failed to connect to MCP server",
@@ -403,17 +470,20 @@ class MCPServerConnector:
         pinned: PinnedTarget | None = None,
     ) -> httpx2.AsyncClient:
         """The SDK's client, with a hook keeping the status its errors drop;
-        for a ``pinned`` target, one that dials only that address."""
-        if pinned is None:
+        for a ``pinned`` target, one that dials only that address, and for a
+        ``backend_url``, one that follows no redirect and takes no proxy, so
+        the headers reach the operator's address alone."""
+        if pinned is None and not self.backend_url:
             client = create_mcp_http_client(headers=headers, timeout=timeout, auth=auth)
         else:
+            transport = self._dial_transport()
             client = httpx2.AsyncClient(
                 headers=headers,
                 timeout=timeout or httpx2.Timeout(MCP_DEFAULT_TIMEOUT, read=MCP_DEFAULT_SSE_READ_TIMEOUT),
                 auth=auth,
                 follow_redirects=False,
                 trust_env=False,
-                transport=_PinnedTransport(pinned, self._dial_transport()),
+                transport=transport if pinned is None else _PinnedTransport(pinned, transport),
             )
         client.event_hooks["request"].append(self._note_request)
         client.event_hooks["response"].append(self._note_response)
@@ -578,9 +648,10 @@ class MCPServerConnector:
                 self.failure_reason = f"address refused: {e}"
                 self.failure_transient = isinstance(e, EgressResolutionError)
             else:
-                self.failure_reason, self.failure_transient = classify_remote_failure(
+                reason, self.failure_transient = classify_remote_failure(
                     e, self._last_http_status
                 )
+                self.failure_reason = self._at_address(reason)
             self._ready.set()
 
             if self.failure_transient:
@@ -932,6 +1003,8 @@ class MCPRegistry:
                 server_config, networks=connector_networks(self.config, server_config)
             )
             self.connectors[server_config.name] = connector
+            if connector.backend_url:
+                _say_backend_url(server_config.name, connector.backend_url)
 
         connector_names = list(self.connectors.keys())
         results = await asyncio.gather(

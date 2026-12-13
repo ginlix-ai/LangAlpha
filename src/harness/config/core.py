@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -541,6 +542,44 @@ class MCPAudience(BaseModel):
         return self
 
 
+def _backend_url_refusal(url: str) -> str | None:
+    """Why ``url`` cannot be a server's ``backend_url``, or None.
+
+    One still holding an unexpanded ``${VAR}`` is left to the dial, which
+    warns of the variable and fails that server alone; what can be read
+    of it without the variable is still checked.
+    """
+    if not url.strip():
+        return "is empty, which would dial url; leave it out to dial url"
+    # urlsplit drops tabs and line breaks, and the client that dials does not.
+    if any(ord(char) <= 0x20 or ord(char) == 0x7F for char in url):
+        return "holds a space or a control character"
+    if "${" in url:
+        # A variable name holds no "@", so one in the authority is userinfo.
+        authority = re.split(r"[/?#]", url.partition("://")[2], maxsplit=1)[0]
+        if "@" in authority:
+            return "carries credentials; send them in headers"
+        return None
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 - raises on a port that is not one
+    except ValueError:
+        return "is not a URL"
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return "needs an http or https URL with a host"
+    if parts.username is not None or parts.password is not None:
+        return "carries credentials; send them in headers"
+    # The client that dials it parses more strictly (a dotted host that is
+    # no IPv4 address), so its reading is asked too.
+    import httpx2
+
+    try:
+        httpx2.URL(url)
+    except httpx2.InvalidURL:
+        return "is not a URL"
+    return None
+
+
 class MCPServerConfig(BaseModel):
     """Configuration for a single MCP server."""
 
@@ -553,6 +592,15 @@ class MCPServerConfig(BaseModel):
     args: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     url: str | None = None  # For SSE/HTTP transports
+    # Where this process dials a built-in http server, in place of ``url``,
+    # which computers keep: a server running beside the backend is reached at
+    # a private address while computers use the public one. Discovery sends
+    # the configured headers to it, and ``${VAR}`` expands as in ``url``.
+    # None dials ``url``. Empty is refused, since it would dial ``url`` with
+    # those headers unseen, and so is userinfo, which belongs in headers. Not
+    # on a server the relay dials (``relay_bound``): computers never dial that
+    # one, so its url is this process's already.
+    backend_url: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)  # For SSE/HTTP transports
     tool_exposure_mode: Literal["summary", "detailed"] | None = None  # Per-server override
     vault_blueprints: list[VaultBlueprint] = Field(default_factory=list)
@@ -821,6 +869,31 @@ class MCPServerConfig(BaseModel):
                 f"MCP server {self.name!r}: relay cannot go with auth {DATA_TOKEN_AUTH!r}, "
                 f"which the computer sends on a server it dials itself"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _backend_url_is_direct_builtin_http_only(self) -> Self:
+        # This process can reach addresses no user may make it dial, so only
+        # a server the operator declared names one; and only one a computer
+        # dials at its url, since the relay dials the url of any other,
+        # pinned to the addresses it allows.
+        if self.backend_url is None:
+            return self
+        if self.source != "builtin" or self.transport != "http" or not self.url:
+            raise ValueError(
+                f"MCP server {self.name!r}: backend_url needs a built-in http server with a url"
+            )
+        if self.relay_bound:
+            setting = "relay" if self.relay else f"auth {self.auth!r}"
+            raise ValueError(
+                f"MCP server {self.name!r}: backend_url cannot go with {setting}: the relay "
+                f"dials this server at its url and computers never do, so write the address "
+                f"the backend should dial as url (with relay, a private one is reached by "
+                f"listing its network in mcp.private_networks)"
+            )
+        refusal = _backend_url_refusal(self.backend_url)
+        if refusal is not None:
+            raise ValueError(f"MCP server {self.name!r}: backend_url {refusal}")
         return self
 
     @model_validator(mode="after")
