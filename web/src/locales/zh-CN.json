@@ -3459,36 +3459,7 @@
       "notSent": "这条消息未发送",
       "notSentBody": "暂时无法读取你所在组织的设置。问题在我们这边，请几分钟后再试。"
     },
-    "twoSentences": "{{first}}{{next}}",
-    "library": {
-      "loadMore": "加载更多",
-      "loading": "加载中…",
-      "byYou": "由你发布 · {{date}}",
-      "byName": "由 {{name}} 发布 · {{date}}",
-      "byUnnamed": "发布于 {{date}}",
-      "removeShort": "移除",
-      "remove": "从组织移除",
-      "removeConfirm": "从组织技能中移除「{{title}}」？已安装的成员会保留自己的副本。",
-      "removed": "已从组织技能中移除「{{title}}」",
-      "actions": "{{title}} 的操作",
-      "removeFailed": "移除失败，请重试。",
-      "sectionLabel": "资料库",
-      "publish": "发布到资料库",
-      "publishing": "发布中…",
-      "publishFailed": "发布失败，请重试。",
-      "inLibrary": "已在 {{organization}} 资料库中",
-      "publishNotAllowed": "{{who}}不允许你发布到资料库。",
-      "view": "在发现中查看",
-      "install": "安装",
-      "installing": "安装中…",
-      "update": "更新",
-      "installed": "已安装",
-      "installedToast": "已安装 {{name}}，你的 Agent 在每个工作区都能使用它。",
-      "updatedToast": "已更新 {{name}}",
-      "installFailed": "安装失败，请重试。",
-      "nameTaken": "你已经有一个名为 {{name}} 的技能。重命名或移除你的技能后才能安装这个。",
-      "publishSkillHint": "成员可以在插件的「发现」中找到它并安装自己的副本。修改后再发布一次即可更新。"
-    }
+    "twoSentences": "{{first}}{{next}}"
   },
   "sharedWorkspace": {
     "placeholder": "输入 / 使用命令，@ 引用文件",

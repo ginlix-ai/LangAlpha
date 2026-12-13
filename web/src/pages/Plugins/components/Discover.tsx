@@ -37,7 +37,7 @@ import { SectionLink, SurfaceGrid, SurfaceSection } from './surface/Surface';
 import { CatalogDetail } from './discover/CatalogDetail';
 import { CATEGORY_KEYS } from './discover/entryKeys';
 import { FeaturedRow } from './discover/FeaturedRow';
-import { OrgSkillsSection } from './discover/OrgSkillsSection';
+import { OrganizationSection } from './orgCatalog/OrganizationSection';
 import { CatalogInstallDialogs, useCatalogInstall } from './discover/useCatalogInstall';
 import './discover/discover.css';
 
@@ -123,7 +123,7 @@ export function Discover({ scope = 'plugins' }: { scope?: DiscoverScope }) {
           </button>
         </ListError>
         {/* The organization's skills do not come from the catalog. */}
-        {scope === 'skills' && <OrgSkillsSection />}
+        {scope === 'skills' && <OrganizationSection />}
       </>
     );
   }
@@ -321,7 +321,7 @@ export function Discover({ scope = 'plugins' }: { scope?: DiscoverScope }) {
           />
         )}
 
-        {scope === 'skills' && !narrowed && <OrgSkillsSection />}
+        {scope === 'skills' && !narrowed && <OrganizationSection />}
 
         {content}
 

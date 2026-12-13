@@ -24,6 +24,8 @@ export interface BulkSpec<T, R = unknown> {
   held?: (row: T) => boolean;
   /** Off in a way this surface cannot undo, which only the switch-on skips. */
   enableLocked?: (row: T) => boolean;
+  /** Has no switch here at all, so both switches skip it. */
+  noSwitch?: (row: T) => boolean;
   setEnabled: (row: T, on: boolean) => Promise<unknown>;
   remove: {
     verb: 'remove' | 'uninstall';
@@ -63,7 +65,7 @@ export function buildBulkActions<T, R = unknown>(
   });
   const isHeld = (row: T) => spec.held?.(row) ?? false;
   const held = selected.filter(isHeld);
-  const free = selected.filter((row) => !isHeld(row));
+  const free = selected.filter((row) => !isHeld(row) && !spec.noSwitch?.(row));
   const enableTargets = free
     .filter((row) => !spec.isOn(row) && !spec.enableLocked?.(row))
     .map((row) => target(row, () => spec.setEnabled(row, true)));

@@ -197,16 +197,12 @@ export function useChangeMembers(workspaceId: string) {
     onError: (err) => {
       if (sharedRefusal(err).kind === 'rule') rereadRules(queryClient);
     },
-    onSuccess: (view, change) => {
+    onSuccess: (view) => {
       if (view) queryClient.setQueryData(queryKeys.sharedWorkspaces.members(workspaceId), view);
       else void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.members(workspaceId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
       // Who is in the team, and which of them are also listed here.
       void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.team(workspaceId) });
-      // Who may publish from here may have moved.
-      if (change.kind === 'sharing' || change.kind === 'everyone' || change.kind === 'team') {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.orgLibrary.all });
-      }
     },
   });
 }

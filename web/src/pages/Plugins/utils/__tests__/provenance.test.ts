@@ -15,8 +15,13 @@ import {
   isEffectivelyEnabled,
   isPluginOwned,
   isPluginSuppressed,
+  resolveSkillLink,
+  skillScope,
+  skillScopeParam,
   type PluginProvenancedRow,
 } from '../provenance';
+import { skillRowKey } from '../rowKeys';
+import type { SkillInfo } from '@/pages/ChatAgent/utils/api';
 import { matchesStateFilter } from '../../components/ListControls';
 
 function row(fields: Partial<Record<string, unknown>>): PluginProvenancedRow {
@@ -109,5 +114,32 @@ describe('the state pills', () => {
   it('keeps every row under all', () => {
     expect(matchesStateFilter('all', false, false)).toBe(true);
     expect(matchesStateFilter('all', true, true)).toBe(true);
+  });
+});
+
+describe('a skill row by scope', () => {
+  const skill = (origin: SkillInfo['origin'], workspace_id: string | null = null) =>
+    ({ name: 'comps-screen', origin, workspace_id }) as SkillInfo;
+  const org = skill('org');
+  const own = { ...skill('user'), shadowed_by_org: true };
+  const ws = skill('workspace', 'ws-1');
+  const rows = [own, org, ws];
+
+  // An organization skill and the user's own by its name both have no
+  // workspace; keyed by workspace they were one row, and asking to remove
+  // the own one asked on the organization's too.
+  it('keeps an organization skill and the own one it shadows apart', () => {
+    expect(skillScope(org)).toBe('org');
+    expect(skillScope(own)).toBeNull();
+    expect(skillRowKey(org)).not.toBe(skillRowKey(own));
+  });
+
+  it('opens the row a link scopes, and with none the one the agent gets', () => {
+    expect(resolveSkillLink(rows, 'comps-screen', skillScopeParam(skillScope(own)))).toBe(own);
+    expect(resolveSkillLink(rows, 'comps-screen', skillScopeParam(skillScope(org)))).toBe(org);
+    expect(resolveSkillLink(rows, 'comps-screen', 'ws-1')).toBe(ws);
+    expect(resolveSkillLink(rows, 'comps-screen', null)).toBe(org);
+    expect(resolveSkillLink([own, ws], 'comps-screen', null)).toBe(own);
+    expect(resolveSkillLink(rows, 'comps-screen', 'ws-2')).toBeNull();
   });
 });
