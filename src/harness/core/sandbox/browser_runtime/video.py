@@ -67,6 +67,10 @@ _OPENING_MAX_S = 15.0
 _UNPLACED_S = 3.0
 _KEY_AGAIN_S = 0.25
 _CALL_S = 5.0
+# How long a viewer waits for a browser that is up to open its DevTools, well
+# inside the viewer's own wait for its first message, and how often it looks.
+_DEVTOOLS_WAIT_S = 5.0
+_DEVTOOLS_POLL_S = 0.1
 
 
 _hub: _Hub | None = None
@@ -273,6 +277,9 @@ class _Hub:
         """The hub *viewer* now watches, started for the first, or None when
         the browser cannot be followed."""
         global _hub
+        # From the viewer's arrival, so one queued behind a start that waited
+        # in vain does not wait as long again.
+        deadline = time.monotonic() + _DEVTOOLS_WAIT_S
         async with _joining:
             hub = _hub
             live = hub is not None and hub.cdp is not None and not hub.cdp.closed.is_set()
@@ -286,7 +293,7 @@ class _Hub:
                 if hub is not None:
                     await hub.stop()
                 hub = cls(launched)
-                if not await hub._start():
+                if not await hub._start(deadline):
                     await hub.stop()
                     return None
                 _hub = hub
@@ -299,15 +306,11 @@ class _Hub:
         the same screen or app, drawn at the same scale and bitrate."""
         return _browser_of(self.launched) == _browser_of(launched)
 
-    async def _start(self) -> bool:
-        address = await asyncio.to_thread(lambda: tabs.devtools_address(care.look()))
-        # The record read after the browser was: one started since the viewer
-        # read its launch may draw on a screen other than this hub reads.
-        now = await asyncio.to_thread(launch.current)
-        if address is None or now is None or not self._reads(now):
+    async def _start(self, deadline: float) -> bool:
+        self.cdp = await self._devtools(deadline)
+        if self.cdp is None:
             return False
         try:
-            self.cdp = await Cdp.connect(address, self._event)
             # Each tab already open is announced as if it opened, and attached so.
             await self.cdp.call("Target.setDiscoverTargets", {"discover": True})
             self.looked = True
@@ -318,6 +321,38 @@ class _Hub:
         self._spawn(self._end_with_browser())
         self._spawn(self._beat())
         return True
+
+    async def _devtools(self, deadline: float) -> Cdp | None:
+        """The browser's DevTools, connected, or None when this hub cannot
+        follow it by *deadline*.
+
+        A browser counts as up once Chrome runs and the engine's stream
+        listens, a moment before Chrome writes where its DevTools listen: the
+        view answers with video then, and a viewer dialing at once would be
+        refused, and keep the frames for its whole watch. So DevTools not yet
+        written, or a port file the Chrome before this one left that nothing
+        answers on, is waited out while the browser stays up.
+        """
+        while True:
+            seen = await asyncio.to_thread(care.look)
+            address = await asyncio.to_thread(tabs.devtools_address, seen)
+            if address is not None:
+                # The record read after the browser was: one started since the
+                # viewer read its launch may draw on a screen other than this
+                # hub reads.
+                now = await asyncio.to_thread(launch.current)
+                if now is None or not self._reads(now):
+                    return None
+                left = deadline - time.monotonic()
+                try:
+                    return await asyncio.wait_for(Cdp.connect(address, self._event), max(left, _DEVTOOLS_POLL_S))
+                except (CdpError, asyncio.TimeoutError):
+                    return None
+                except OSError:
+                    pass
+            if time.monotonic() >= deadline or not await asyncio.to_thread(seen.live):
+                return None
+            await asyncio.sleep(_DEVTOOLS_POLL_S)
 
     def retire(self) -> None:
         """Take this hub out of use at once: a viewer arriving while it stops
