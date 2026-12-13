@@ -135,6 +135,8 @@ class Controls:
         self._said: dict[str, list[tuple[float, dict]]] = {}
         # Tunnels with diagnostics being written; another meanwhile is dropped.
         self._diagnosing: set[str] = set()
+        # Channels with settings being read, and whether a kick came meanwhile.
+        self._settling: dict[ControlSession, bool] = {}
 
     # -- What a helper says ------------------------------------------------------
 
@@ -224,7 +226,21 @@ class Controls:
         return settings if len(settings) > 1 else None
 
     async def _send_settings(self, session: ControlSession) -> None:
-        settings = await self._settings(session.tunnel_id)
+        """Send a channel its settings, one read at a time: two reads in
+        flight could send in either order and leave the machine on the older
+        choice, so a kick during a read only has it read again."""
+        if session in self._settling:
+            self._settling[session] = True
+            return
+        self._settling[session] = False
+        try:
+            while True:
+                settings = await self._settings(session.tunnel_id)
+                if not self._settling[session]:
+                    break
+                self._settling[session] = False
+        finally:
+            del self._settling[session]
         if settings is not None:
             session.send(settings)
 

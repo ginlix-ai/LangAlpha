@@ -434,6 +434,53 @@ async def test_diagnostics_whose_checks_do_not_parse_leave_the_next_kept(
     assert health.diagnostics[1]["checks"]
 
 
+@pytest.mark.asyncio
+async def test_a_choice_changed_while_settings_are_read_is_sent_last(health):
+    """A kick that comes while a channel's settings are read has them read
+    again, and only what the last read found is sent."""
+    reads = [asyncio.Event(), asyncio.Event()]
+    answers = iter([True, False])
+    started = 0
+
+    async def tunnel_keep_awake(tunnel_id):
+        nonlocal started
+        started += 1
+        await reads[started - 1].wait()
+        return next(answers)
+
+    health.tunnel_keep_awake = tunnel_keep_awake
+
+    class _Session:
+        tunnel_id = TUNNEL
+
+        def __init__(self) -> None:
+            self.sent: list[dict] = []
+
+        def send(self, message: dict) -> bool:
+            self.sent.append(message)
+            return True
+
+    session = _Session()
+    tasks: set[asyncio.Task] = set()
+    controls = control.Controls(
+        lock=lambda _: asyncio.Lock(),
+        spawn=lambda coro: tasks.add(asyncio.ensure_future(coro)),
+        lookups=asyncio.Semaphore(4),
+        session_of=lambda _: session,
+        tunnels=lambda: (TUNNEL,),
+    )
+    controls.kicked(json.dumps({"tunnel_id": TUNNEL, "send": "settings"}))
+    await asyncio.wait_for(_until(lambda: started == 1), 2)
+    controls.kicked(json.dumps({"tunnel_id": TUNNEL, "send": "settings"}))
+    await asyncio.sleep(0)
+    reads[0].set()
+    await asyncio.wait_for(_until(lambda: started == 2), 2)
+    reads[1].set()
+    await asyncio.gather(*tasks)
+
+    assert session.sent == [{"type": "settings", "keep_awake": False}]
+
+
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_kick_with_nothing_asked_sends_nothing(tunnels, machine):
