@@ -3,8 +3,7 @@ import { SPRING_FOLD } from '@/lib/motion';
 import { motion } from '@/lib/framer';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { categorizeTool, getToolIcon, getCompletedRowTitle, getCompletedSummary, isFailedCall } from '../toolDisplayConfig';
-import { AGENT_PATH_TRAITS } from '../../utils/agentPathTraits';
+import { categorizeTool, getToolIcon, getCompletedRowTitle, getCompletedSummary, isFailedCall, isPlainFileToolPath } from '../toolDisplayConfig';
 import { classifyAgentPath, ranElsewhere } from '../../utils/agentPaths';
 import { driveDestination } from '../../utils/agentArtifactRouting';
 import { RunningLine } from './ToolCallRow';
@@ -67,7 +66,7 @@ export const FileToolGroupRow = memo(function FileToolGroupRow({ items, onOpenFi
     : category === 'memo' || (singlePath && inDrive(singlePath)) ? 'drive' : 'files';
   const openLabel = t('toolArtifact:a11y.openInTab', { tab: t(`filePanel:tabs.${tab}`) });
   const singleLabel = getCompletedSummary(toolName, item.toolCall, t, { root })
-    || (singlePath && AGENT_PATH_TRAITS[classifyAgentPath(singlePath, root).kind].plainFile ? singlePath.split('/').pop() : null);
+    || (singlePath && isPlainFileToolPath(toolName, singlePath, root) ? singlePath.split('/').pop() : null);
   // A run keeps to one computer. On another one the path is that machine's,
   // and the file panel would read it here, so the pill opens the call.
   const elsewhere = ranElsewhere(item.toolCall?.args);

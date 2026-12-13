@@ -141,6 +141,10 @@ function isPlainFile(info: CallInfo | null): boolean {
   return isPathInfo(info) && AGENT_PATH_TRAITS[info.kind].plainFile;
 }
 
+export function isPlainFileToolPath(toolName: string, filePath: string, root?: string | null): boolean {
+  return isPlainFile(classifyFromArgs(toolName, { file_path: filePath }, root));
+}
+
 /**
  * What a call's args make it: the path a Read/Write/Edit names, or the `la`
  * step or `la <app>` command a Bash call runs. Null for all other calls.
@@ -157,6 +161,8 @@ function classifyFromArgs(toolName: string, args: ToolCallArgs | undefined, root
   const fp = (args.file_path || args.filePath) as string | undefined;
   if (!fp) return null;
   const info = classifyAgentPath(fp, root);
+  // Only reading the skill's own SKILL.md activates it. Its references are ordinary files.
+  if (info.kind === 'skill' && (toolName !== 'Read' || !info.isEntry)) return { kind: 'file', rawPath: fp };
   // Memos are only ever read; a write to a memo path is an ordinary file write.
   return info.kind === 'memo' && FILE_WRITE_TOOLS.has(toolName) ? null : info;
 }

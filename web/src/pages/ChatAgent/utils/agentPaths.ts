@@ -687,6 +687,7 @@ export interface SkillPathInfo {
   kind: 'skill';
   /** Directory segment after `.agents/skills/`. */
   name: string;
+  isEntry: boolean;
   rawPath: string;
   /** Workspace id extracted from a `__wsref__/<wsid>/...` cross-workspace ref. */
   crossWorkspaceId?: string;
@@ -831,7 +832,7 @@ export function classifyAgentPath(rawPath: string, root?: string | null): AgentP
   if (norm.startsWith(`${SKILLS_DIR}/`)) {
     const tail = norm.slice(SKILLS_DIR.length + 1);
     const name = tail.split('/')[0] || '';
-    return { kind: 'skill', name, rawPath, crossWorkspaceId };
+    return { kind: 'skill', name, isEntry: tail === `${name}/SKILL.md`, rawPath, crossWorkspaceId };
   }
   // The Drive is linked into every workspace folder and the computer root
   // alike, so a `__wsref__` qualifier names nothing: the file is the user's.

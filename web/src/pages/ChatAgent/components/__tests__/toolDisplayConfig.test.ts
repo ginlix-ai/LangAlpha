@@ -16,6 +16,7 @@ import {
   getInProgressText,
   getPreparingText,
   getToolIcon,
+  isPlainFileToolPath,
 } from '../toolDisplayConfig';
 
 // Identity translator — surfaces the i18n key so we can assert which
@@ -30,6 +31,32 @@ const tIdentity = (key: string, opts?: Record<string, unknown>) => {
   }
   return key;
 };
+
+describe('skill activity', () => {
+  const entry = { args: { file_path: '.agents/skills/research/SKILL.md' } };
+
+  it('shows the skill name only when reading its entry file', () => {
+    expect(categorizeTool('Read', entry)).toBe('skill');
+    expect(getCompletedRowTitle('Read', entry)).toBe('Activated skill');
+    expect(getCompletedSummary('Read', entry)).toBe('research');
+    expect(categorizeTool('Write', entry)).toBe('fileEdit');
+    expect(categorizeTool('Edit', entry)).toBe('fileEdit');
+  });
+
+  it.each(['references/drive.md', 'facts/files.md', 'examples/SKILL.md', 'scripts/run.py'])(
+    'displays %s as an ordinary file throughout the read',
+    (path) => {
+      const file_path = `/home/daytona/.agents/skills/research/${path}`;
+      const read = { args: { file_path } };
+      expect(isPlainFileToolPath('Read', file_path)).toBe(true);
+      expect(categorizeTool('Read', read)).toBe('fileRead');
+      expect(getActiveLabel('Read', read)).toBe(getActiveLabel('Read', { args: { file_path: path } }));
+      expect(getToolIcon('Read', read.args)).toBe(getToolIcon('Read'));
+      expect(getCompletedRowTitle('Read', read)).toBe('Read');
+      expect(getCompletedSummary('Read', read)).toBe(path.split('/').pop());
+    },
+  );
+});
 
 describe('categorizeTool — memo classification', () => {
   it('keeps a Read on a memo path as memo (read bucket)', () => {

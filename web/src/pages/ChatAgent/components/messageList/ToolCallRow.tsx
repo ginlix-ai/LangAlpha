@@ -2,12 +2,10 @@ import React, { memo } from 'react';
 import { Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { categorizeTool, getDisplayName, getToolIcon, getPreparingText, isFailedCall } from '../toolDisplayConfig';
+import { categorizeTool, getDisplayName, getToolIcon, getPreparingText, isFailedCall, isPlainFileToolPath } from '../toolDisplayConfig';
 import { ToolIcon } from '../ToolIcon';
 import { completedToolTitle, completedToolSummary, liveToolLabel } from './activitySummary';
 import { filePathOf } from './groupFileToolRuns';
-import { AGENT_PATH_TRAITS } from '../../utils/agentPathTraits';
-import { classifyAgentPath } from '../../utils/agentPaths';
 import { RunningTitle, RowIcon, FailedIconBadge, MoreInFlight } from './ActivityRowParts';
 import { SwapCell } from '@/components/ui/crossfade';
 import type { ToolActivityItem, PreparingCall } from './activityTypes';
@@ -25,7 +23,7 @@ const RUNNING_VERB_KEY: Record<string, string> = { Read: 'read', Edit: 'edit', W
 function runningLine(item: ToolActivityItem, t: (key: string) => string): { verb: string; pill: string | null } {
   const verbKey = RUNNING_VERB_KEY[item.toolName || ''];
   const filePath = verbKey ? filePathOf(item) : null;
-  if (verbKey && filePath && AGENT_PATH_TRAITS[classifyAgentPath(filePath, item.root).kind].plainFile) {
+  if (verbKey && filePath && isPlainFileToolPath(item.toolName, filePath, item.root)) {
     return { verb: t(`toolArtifact:running.${verbKey}`), pill: completedToolSummary(item, t) || filePath.split('/').pop() || null };
   }
   return { verb: liveToolLabel(item, t), pill: null };
