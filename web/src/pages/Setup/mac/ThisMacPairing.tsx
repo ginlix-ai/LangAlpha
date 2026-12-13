@@ -8,6 +8,7 @@ import { BRAND_NAME } from '@/config/brand';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Check, Laptop } from 'lucide-react';
 import { CreateRefusal } from '@/pages/ChatAgent/components/addComputer';
+import { KeepAwakeQuestion } from '@/pages/ChatAgent/components/keepAwakeUi';
 import { ArtFrame } from '@/pages/ChatAgent/components/machineArt/ArtFrame';
 import { MachineArt } from '@/pages/ChatAgent/components/machineArt/MachineArt';
 import { Group, ROW_CARD } from '@/components/modelAccess/parts';
@@ -101,6 +102,7 @@ export function ThisMacPairingBody({ pairing, account }: { pairing: ThisMacPairi
               status="connected"
             />
           </Group>
+          {stage === 'paired' && <KeepAwakeQuestion computer={computer} className="mt-4" />}
         </div>
       )}
     </div>

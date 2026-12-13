@@ -85,10 +85,11 @@ impl Executable {
     }
 }
 
-/// Until it is time to exit for launchd to start the build an update put in
-/// this one's place: once the executable, looked at every `check`, was
-/// replaced, as soon as nothing is under way, looked for every `poll`, or
-/// `patience` later if something still is. Never, with no executable to watch.
+/// Until it is time to exit for the service manager to start the build an
+/// update put in this one's place: once the executable, looked at every
+/// `check`, was replaced, as soon as nothing is under way, looked for every
+/// `poll`, or `patience` later if something still is. Never, with no
+/// executable to watch.
 pub async fn restart_due(
     executable: Option<Executable>,
     busy: &Busy,

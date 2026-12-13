@@ -35,6 +35,11 @@ const SFTP_SERVERS: &[&str] = &[
     "/usr/lib/ssh/sftp-server",
 ];
 
+/// This machine's SFTP server, the one its sshd would run, if it has one.
+pub fn sftp_server() -> Option<PathBuf> {
+    SFTP_SERVERS.iter().map(PathBuf::from).find(|p| p.is_file())
+}
+
 // What the backend reads at its probe to know the helper, not an sshd,
 // answers for the machine.
 const SERVER_ID: &str = concat!("SSH-2.0-LangAlphaHelper_", env!("CARGO_PKG_VERSION"));
@@ -113,7 +118,7 @@ pub struct Machine {
 
 impl Machine {
     pub fn new(account: Account, host_key: PrivateKey, authorized: PublicKey, busy: Busy) -> Self {
-        let sftp_server = SFTP_SERVERS.iter().map(PathBuf::from).find(|p| p.is_file());
+        let sftp_server = sftp_server();
         if sftp_server.is_none() {
             warn!("No sftp-server on this machine; file transfer will be refused");
         }

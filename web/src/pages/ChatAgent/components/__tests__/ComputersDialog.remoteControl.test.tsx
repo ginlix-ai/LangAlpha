@@ -39,6 +39,7 @@ vi.mock('../../utils/api', async () => {
     getComputerProviders: vi.fn(),
     createComputer: vi.fn(),
     deleteComputer: vi.fn(),
+    setComputerKeepAwake: vi.fn(),
     getWorkspaceQuota: vi.fn(async () => ({ performance: null, max: null, always_on: null })),
     createSshPairing: vi.fn(),
     reconnectComputer: vi.fn(),
@@ -61,6 +62,7 @@ import {
   createComputer,
   createSshPairing,
   deleteComputer,
+  setComputerKeepAwake,
   getComputerProviders,
   getComputers,
   getSshPairing,
@@ -95,7 +97,7 @@ function sshRow(id: string, name: string, fingerprint: string, over: Partial<Com
   return row(id, name, {
     kind: 'ssh',
     root_dir: '/Users/alex/langalpha',
-    ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint, tunnel: true, tunnel_connected: true, helper: true },
+    ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint, tunnel: true, tunnel_connected: true, helper: true, os: 'Darwin' },
     ...over,
   });
 }
@@ -183,7 +185,7 @@ describe('the rows', () => {
   it('say this Mac is disconnected while its tunnel is down, offering no Start', async () => {
     const offline = sshRow('c-mac', 'alex-mac', MAC_KEY, {
       status: 'stopped',
-      ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false, helper: true },
+      ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Darwin' },
     });
     mockGetComputers.mockResolvedValue({ computers: [PRIMARY, offline, BOX], total: 3 });
     open();
@@ -201,7 +203,7 @@ describe('the rows', () => {
       status: 'stopped',
       ssh: {
         host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false,
-        paired_elsewhere: true, helper: true,
+        paired_elsewhere: true, helper: true, os: 'Darwin',
       },
     });
     mockGetComputers.mockResolvedValue({ computers: [PRIMARY, moved, BOX], total: 3 });
@@ -220,7 +222,7 @@ describe('the rows', () => {
       status: 'running',
       ssh: {
         host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false,
-        paired_elsewhere: true, helper: true,
+        paired_elsewhere: true, helper: true, os: 'Darwin',
       },
     });
     mockGetComputers.mockResolvedValue({ computers: [PRIMARY, moved, BOX], total: 3 });
@@ -237,7 +239,7 @@ describe('the rows', () => {
       status: 'stopped',
       ssh: {
         host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false,
-        paired_elsewhere: true, helper: true,
+        paired_elsewhere: true, helper: true, os: 'Darwin',
       },
       start_failure: {
         code: 'not_connected', message: 'alex-mac is not connected. Check that it is awake.', owner: null,
@@ -527,6 +529,72 @@ describe('adding a computer', () => {
     await act(async () => answer.resolve({ ok: false, error: 'cancelled', status: UNPAIRED }));
     await settle();
     expect(disable).not.toHaveBeenCalled();
+  });
+
+  // Asked once, with neither answer picked, and the answer is saved on the computer.
+  it('asks whether the Mac it added stays awake', async () => {
+    enable.mockImplementation(async (): Promise<RemoteControlResult> => {
+      getStatus.mockResolvedValue(STATUS);
+      return { ok: true, status: STATUS };
+    });
+    mockPairing.mockResolvedValue(MAC_READY);
+    const added = sshRow('c-mac', 'alex-mac', MAC_KEY, {
+      ssh: { ...MAC.ssh!, os: 'Darwin', keep_awake: null },
+    });
+    mockCreate.mockImplementation(async () => {
+      mockGetComputers.mockResolvedValue({ computers: [PRIMARY, added], total: 2 });
+      return added;
+    });
+    const save = setComputerKeepAwake as Mock;
+    save.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    await turnOnThisMac(user);
+    await screen.findByTestId('ssh-ready');
+    await user.click(screen.getByRole('button', { name: 'Add computer' }));
+
+    const question = await screen.findByRole('dialog', { name: /^Keep this Mac awake while it's plugged in/ });
+    const yes = within(question).getByRole('button', { name: 'Keep awake' });
+    const no = within(question).getByRole('button', { name: 'Let it sleep' });
+    expect(yes).not.toHaveFocus();
+    expect(no).not.toHaveFocus();
+    await user.click(yes);
+    await waitFor(() => expect(save).toHaveBeenCalledWith('c-mac', true));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Keep this Mac awake/ })).toBeNull());
+  });
+
+  // Within one opening, a plain open of the same Mac later does not land there again.
+  it('lands on keep awake once, for the opening that asked for it', async () => {
+    const asleep = sshRow('c-mac', 'alex-mac', MAC_KEY, {
+      status: 'stopped',
+      ssh: { ...MAC.ssh!, os: 'Darwin', tunnel_connected: false, keep_awake: null },
+    });
+    mockGetComputers.mockResolvedValue({ computers: [PRIMARY, asleep, BOX], total: 3 });
+    // Focus is not a fair witness here: the rail leaving drops it in jsdom.
+    const scrolled = vi.fn();
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    const landings = () => scrolled.mock.contexts.filter(
+      (el) => (el as Element).querySelector(':scope > [data-testid="keep-awake-question"]'),
+    ).length;
+    try {
+      const user = userEvent.setup();
+      renderWithProviders(
+        <ComputersDialog panel={{ view: 'details', computerId: 'c-mac', focus: 'keepAwake' }} onClose={() => {}} />,
+      );
+      const first = await screen.findByTestId('keep-awake-question');
+      await waitFor(() => expect(first.parentElement).toHaveFocus());
+      expect(landings()).toBe(1);
+
+      await user.click(screen.getByRole('button', { name: 'Computers' }));
+      // Gone, not leaving: a details still fading out is taken back as it was.
+      await waitFor(() => expect(screen.queryByTestId('keep-awake-question')).toBeNull());
+      await openDetails(user, 'alex-mac');
+      await waitFor(() => expect(screen.getAllByTestId('keep-awake-question')).toHaveLength(1));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(landings()).toBe(1);
+    } finally {
+      Element.prototype.scrollIntoView = scrollIntoView;
+    }
   });
 
   it('keeps remote control on when the dialog closes before the Mac it added is created', async () => {

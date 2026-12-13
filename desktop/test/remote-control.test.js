@@ -262,6 +262,16 @@ describe('reading the state file', () => {
       fingerprint: 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU',
       supersedes: '1',
       pid: '4242',
+      // What `langalpha-helper status` shows a person on the machine.
+      version: '0.2.0',
+      since: '2026-12-08T13:50:02Z',
+      attempts: '3',
+      last_error: 'connect to tunnel.example.com:2022 timed out',
+      waiting: '',
+      last_run: 'clean',
+      last_run_detail: '',
+      report: '',
+      log: '/Users/a/Library/Logs/LangAlpha/helper.log',
     })
     assert.deepEqual(state.toStatus('on', parsed, () => true), {
       supported: true, service: 'on', helper: 'connected', paired: true, fingerprint: parsed.fingerprint,
@@ -279,6 +289,15 @@ describe('reading the state file', () => {
       fingerprint: 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU',
       supersedes: '1',
       pid: '4242',
+      version: '0.2.0',
+      since: '2026-12-08T13:50:02Z',
+      attempts: '0',
+      last_error: '',
+      waiting: '',
+      last_run: 'unclean',
+      last_run_detail: 'panicked at src/tunnel.rs:212: no forward',
+      report: 'sent 2026-12-08T13:52:03Z',
+      log: '/Users/a/Library/Logs/LangAlpha/helper.log',
     })
     assert.equal(state.toStatus('on', parsed, () => true).paired, false)
   })

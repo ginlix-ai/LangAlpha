@@ -2,10 +2,12 @@
  * What a machine the user brings is doing about its connection, in a line:
  * since when it is disconnected, and what brings it back. Its status is the
  * connection (`statusIsConnection`), and nothing here starts or stops it, so
- * this line is the one thing the user can act on.
+ * this line is the one thing the user can act on; its words are
+ * `connectionLine.ts`'s. A helper that is out of date or keeps restarting is
+ * said beside it.
  */
 import { useTranslation } from 'react-i18next';
-import { Unplug } from 'lucide-react';
+import { Download, RotateCcw, Unplug } from 'lucide-react';
 
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
@@ -13,97 +15,57 @@ import { chatTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { Computer } from '@/types/api';
 
-import { connectionLineShows } from '../utils/computerStatus';
+import { lineSizers, lineWords, type LineWords } from '../utils/connectionLine';
+import {
+  connectionNotices,
+  ownConnection,
+  type HelperReading,
+  type OwnConnection,
+  type OwnMachineWay,
+} from '../utils/computerStatus';
 
-type Translate = ReturnType<typeof useTranslation>['t'];
-
-/** How a machine the user brings is reached, which decides what brings it back. */
-type OwnMachineWay = 'remoteControl' | 'tunnel' | 'direct';
-
-function ownMachineWay(computer: Pick<Computer, 'ssh'>): OwnMachineWay {
-  if (computer.ssh?.helper) return 'remoteControl';
-  return computer.ssh?.tunnel ? 'tunnel' : 'direct';
-}
-
-/** Where the connection is, as the line words it. */
-type ConnectionPhase = 'up' | 'down' | 'connecting' | 'disconnecting';
-
-const PHASES: readonly ConnectionPhase[] = ['up', 'down', 'connecting', 'disconnecting'];
-
-/** The phase a status reads as, or null where another line speaks (preparing, an error). */
-function connectionPhase(status: Computer['status']): ConnectionPhase | null {
-  switch (status) {
-    case 'running':
-      return 'up';
-    case 'stopped':
-      return 'down';
-    case 'starting':
-      return 'connecting';
-    case 'stopping':
-      return 'disconnecting';
-    default:
-      return null;
-  }
-}
-
-/** The line's lead; `when` is since when it is down, empty when not known. */
-function connectionLead(t: Translate, phase: ConnectionPhase, when: string): string {
-  switch (phase) {
-    case 'up':
-      return t('computer.connection.connected', 'Connected.');
-    case 'connecting':
-      return t('computer.connection.connecting', 'Connecting.');
-    case 'disconnecting':
-      return t('computer.connection.disconnecting', 'Disconnecting.');
-    case 'down':
-      return when
-        ? t('computer.connection.disconnectedSince', 'Disconnected since {{time}}.', { time: when })
-        : t('computer.connection.disconnected', 'Disconnected.');
-  }
-}
-
-/** What keeps it connected, or brings it back, by how it is reached. */
-function connectionDetail(t: Translate, phase: ConnectionPhase, way: OwnMachineWay, elsewhere: boolean): string {
-  if (elsewhere) {
-    return t('computer.connection.pairedElsewhere', 'It is connected to another account now. Reconnect it to use it here.');
-  }
-  const up = phase === 'up';
-  switch (way) {
-    case 'remoteControl':
-      return up
-        ? t('computer.connection.remoteControlUp', 'It stays connected while your Mac is awake and online, even with the app closed.')
-        : t('computer.connection.remoteControlDown', 'Wake your Mac and check that it\'s online. It connects by itself, even with the app closed.');
-    case 'tunnel':
-      return up
-        ? t('computer.connection.tunnelUp', "It stays connected while it's on and online.")
-        : t('computer.connection.tunnelDown', "It connects by itself whenever it's on and online.");
-    default:
-      return up
-        ? t('computer.connection.directUp', 'It is reached over SSH each time it is used.')
-        : t('computer.connection.directDown', "It's tried again the next time it's used. Check that it's on and online.");
-  }
+/** The line's words; inside an unseen sizing copy its button is inert, as nothing hidden takes focus or a click. */
+function Line({ words, onAction }: { words: LineWords; onAction?: () => void }) {
+  return (
+    <>
+      <span className="computer-card-failure-lead">{words.lead}</span> {words.detail}
+      {words.action && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="tap-target underline underline-offset-2 hover:text-(--color-text-primary)"
+            onClick={onAction}
+          >
+            {words.action}
+          </button>
+        </>
+      )}
+    </>
+  );
 }
 
 /**
  * The connection line, for a machine whose status is its connection, in a
  * settled or moving state; nothing otherwise. A change of state rewrites the
- * line in place rather than adding or taking one away.
+ * line in place rather than adding or taking one away. Disconnected with a
+ * word from its helper, the line leads with why (asleep, shut down, blocked)
+ * and says what brings it back, in place of the plain disconnected.
  */
-export function ConnectionNote({ computer, className }: { computer: Computer; className?: string }) {
+function ConnectionLine({ connection, state, className, onKeepAwake }: {
+  connection: OwnConnection;
+  state: string;
+  className?: string;
+  onKeepAwake?: () => void;
+}) {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
-  const phase = connectionLineShows(computer) ? connectionPhase(computer.status) : null;
-  if (!phase) return null;
-  const way = ownMachineWay(computer);
-  const elsewhere = !!computer.ssh?.paired_elsewhere;
-  const since = phase === 'down' && computer.stopped_at ? new Date(computer.stopped_at).getTime() : Number.NaN;
-  const when = Number.isNaN(since) ? '' : chatTime(since, locale, now);
-  const line = (p: ConnectionPhase, at: string) => (
-    <>
-      <span className="computer-card-failure-lead">{connectionLead(t, p, at)}</span> {connectionDetail(t, p, way, elsewhere)}
-    </>
-  );
+  const ms = connection.since ? new Date(connection.since).getTime() : Number.NaN;
+  const when = Number.isNaN(ms) ? '' : chatTime(ms, locale, now);
+  const shown = lineWords(t, connection, when, !!onKeepAwake);
+  if (!shown) return null;
+  const others = lineSizers(t, connection, when, chatTime(now, locale, now), !!onKeepAwake);
   // A live region: the machine connects and disconnects with nobody acting
   // here. The sizing copies below are hidden from it.
   return (
@@ -112,26 +74,97 @@ export function ConnectionNote({ computer, className }: { computer: Computer; cl
       role="status"
       aria-live="polite"
       data-testid="computer-connection"
-      data-state={computer.status}
+      data-state={state}
+      data-reason={connection.away?.reason}
     >
       <Unplug
         aria-hidden="true"
         className="computer-card-failure-glyph"
         // Held in place while connected, so the text never moves sideways.
-        style={{ color: 'var(--color-text-tertiary)', visibility: phase === 'up' ? 'hidden' : 'visible' }}
+        style={{ color: 'var(--color-text-tertiary)', visibility: connection.phase === 'up' ? 'hidden' : 'visible' }}
       />
       <span className="computer-card-failure-text grid min-w-0">
-        <span className="[grid-area:1/1]">{line(phase, when)}</span>
-        {/* The other phases, laid under the shown one unseen, so the line is
-            as tall as its longest wording at this width and nothing below it
-            moves as the machine comes and goes. A stop from now stands in for
-            the time a later one would name, and for this one's while unknown. */}
-        {PHASES.filter((p) => p !== phase || (p === 'down' && !when)).map((p) => (
-          <span key={p} aria-hidden="true" className="invisible [grid-area:1/1]">
-            {line(p, chatTime(now, locale, now))}
+        <span className="[grid-area:1/1]"><Line words={shown} onAction={onKeepAwake} /></span>
+        {/* The other wordings, laid under the shown one unseen, so the line is
+            as tall as its longest at this width and nothing below it moves as
+            the machine comes and goes. */}
+        {others.map((words, i) => (
+          <span key={i} aria-hidden="true" className="invisible [grid-area:1/1]">
+            <Line words={words} />
           </span>
         ))}
       </span>
     </p>
   );
+}
+
+/**
+ * A connected machine whose helper keeps stopping and starting again. Not a
+ * phase of its connection, which comes back each time, so it is a note of its
+ * own beside the line.
+ */
+export function HelperCrashNote({ crashes, className }: {
+  crashes: NonNullable<HelperReading['crashes']>;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <p className={cn('computer-card-failure', className)} data-testid="computer-helper-crashes">
+      <RotateCcw aria-hidden="true" className="computer-card-failure-glyph" style={{ color: 'var(--color-text-tertiary)' }} />
+      <span className="computer-card-failure-text">
+        {crashes.capped
+          ? t('computer.health.crashedAtLeast', { max: crashes.count })
+          : t('computer.health.crashed', { count: crashes.count })}
+      </span>
+    </p>
+  );
+}
+
+/**
+ * A connected machine whose helper is too old to talk to the server: it
+ * can't say why it goes away, keep the machine awake or run diagnostics until
+ * the app on that machine is updated. The app updates itself, so this mostly
+ * reaches someone who turned automatic updates off.
+ */
+function HelperOutdatedNote({ way, className }: { way: OwnMachineWay; className?: string }) {
+  const { t } = useTranslation();
+  return (
+    <p className={cn('computer-card-failure', className)} data-testid="computer-helper-outdated">
+      <Download aria-hidden="true" className="computer-card-failure-glyph" style={{ color: 'var(--color-text-tertiary)' }} />
+      <span className="computer-card-failure-text">
+        {way === 'remoteControl' ? t('computer.health.outdatedMac') : t('computer.health.outdated')}
+      </span>
+    </p>
+  );
+}
+
+/** Where a machine's connection is said in full: the line, and beside it a helper that is out of date or keeps restarting. */
+export function ConnectionNotes({ computer, className, onKeepAwake }: {
+  computer: Computer;
+  className?: string;
+  /** Where an asleep Mac's line takes the person to keep it awake; left out, it offers nothing. */
+  onKeepAwake?: () => void;
+}) {
+  const connection = ownConnection(computer);
+  if (!connection) return null;
+  return connectionNotices(connection).map((notice) => {
+    switch (notice) {
+      case 'line':
+        return (
+          <ConnectionLine
+            key={notice}
+            connection={connection}
+            state={computer.status}
+            className={className}
+            onKeepAwake={onKeepAwake}
+          />
+        );
+      case 'outdated':
+        return <HelperOutdatedNote key={notice} way={connection.way} className={className} />;
+      case 'crashes':
+        return connection.helper?.crashes && (
+          <HelperCrashNote key={notice} crashes={connection.helper.crashes} className={className} />
+        );
+    }
+  });
 }

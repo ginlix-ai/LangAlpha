@@ -19,6 +19,7 @@ import {
   isComputerInMotion,
   isComputerPreparing,
   isComputerStatusTransitional,
+  ownConnection,
   prepareStepLabel,
   statusIsConnection,
 } from '../utils/computerStatus';
@@ -33,7 +34,7 @@ import { ArtFrame } from './machineArt/ArtFrame';
 import { MachineArt } from './machineArt/MachineArt';
 import { machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
 import { railOrdinal } from './computerRailState';
-import { ConnectionNote } from './connectionNote';
+import { ConnectionNotes, HelperCrashNote } from './connectionNote';
 import { startFailureView } from './startFailure';
 import type { SheetAction } from '@/components/modelAccess/tokenTarget';
 
@@ -158,6 +159,8 @@ interface ComputerNotesProps {
   variant: 'card' | 'details';
   /** Ids the preparing note, for a control it explains. */
   prepareHintId?: string;
+  /** Where an asleep Mac's connection line takes the person to keep it awake; left out, it offers nothing. */
+  onKeepAwake?: () => void;
 }
 
 /**
@@ -200,7 +203,7 @@ function useOwnMachineHeld(computer: Pick<Computer, 'kind'>): { held: boolean; w
 }
 
 /** The lines under a machine's name that say why it is not doing more, most pressing first. */
-export function ComputerNotes({ computer, thisMac, variant, prepareHintId }: ComputerNotesProps) {
+export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKeepAwake }: ComputerNotesProps) {
   const { t } = useTranslation();
   const shown = startFailureView(computer);
   const own = useOwnMachineHeld(computer);
@@ -239,11 +242,18 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId }: Com
       </p>,
     );
   }
-  if (!details) return <>{notes[0]}</>;
+  if (!details) {
+    // The card's slot says the connection by its badge alone, so of the
+    // connection's notes it holds only a helper that keeps restarting, and
+    // that only when nothing more pressing is said there. An outdated helper
+    // waits for the details.
+    const crashes = ownConnection(computer)?.helper?.crashes;
+    return <>{notes[0] ?? (crashes && <HelperCrashNote crashes={crashes} className="computer-card-note" />)}</>;
+  }
   return (
     <>
       {notes}
-      <ConnectionNote computer={computer} className="computer-card-note" />
+      <ConnectionNotes computer={computer} className="computer-card-note" onKeepAwake={onKeepAwake} />
       {/* The server's own sentence: the machine cannot hold our key to what
           the service asks of it. */}
       {computer.ssh?.key_line_note && (

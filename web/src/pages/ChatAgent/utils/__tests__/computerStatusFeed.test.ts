@@ -7,7 +7,7 @@ import { QueryClient } from '@tanstack/react-query';
 
 import { queryKeys } from '@/lib/queryKeys';
 
-import { applyComputerStatusEvent, resyncComputers } from '../computerStatusFeed';
+import { applyComputerHealthEvent, applyComputerStatusEvent, resyncComputers } from '../computerStatusFeed';
 
 const ID = 'c1';
 const OTHER = 'c2';
@@ -33,6 +33,14 @@ describe('computer status from the user feed', () => {
     applyComputerStatusEvent(client, { computer_id: ID, status: 'running', stopped_at: null });
     for (const key of RUNNING_READS) expect(invalidated(client, key)).toBe(true);
     expect(invalidated(client, queryKeys.computers.storage(OTHER))).toBe(false);
+  });
+
+  it('reads the lists again for a report, and nothing a machine coming up changes', () => {
+    const client = seeded();
+    client.setQueryData(queryKeys.computers.lists(), []);
+    applyComputerHealthEvent(client);
+    expect(invalidated(client, queryKeys.computers.lists())).toBe(true);
+    for (const key of RUNNING_READS) expect(invalidated(client, key)).toBe(false);
   });
 
   it('reads all of it again on a resync, for every machine', () => {

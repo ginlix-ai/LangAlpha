@@ -464,7 +464,7 @@ describe('Reconnect of a Mac from a browser', () => {
       name: 'alex-mac',
       root_dir: '/Users/alex/langalpha',
       start_failure: { ...NOT_CONNECTED, code: 'not_connected', message: 'alex-mac is not connected.' },
-      ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true },
+      ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Darwin' },
     }));
     const user = userEvent.setup();
     open();

@@ -18,8 +18,9 @@ import { AlertCircle, CircleSlash } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { useTranslation } from 'react-i18next';
 
-import type { Computer, ComputerStatus } from '@/types/api';
+import type { Computer, ComputerSshHealth, ComputerStatus, HealthReason, HelperCheck } from '@/types/api';
 
+import { underRemoteControl } from './underRemoteControl';
 import { providerConnects, providerManagesSpec } from '../components/providerUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -27,7 +28,7 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 /** How a status is drawn. `live` is the only one that animates. */
 type Shape = 'live' | 'dot' | 'hollow' | 'icon';
 
-interface ComputerStatusUi {
+export interface ComputerStatusUi {
   labelKey: string;
   /** English default, so a missing translation still reads as words. */
   fallback: string;
@@ -131,8 +132,42 @@ export const OWN_MACHINE_STATUS_UI: Record<ComputerStatus, ComputerStatusUi> = {
   deleted: COMPUTER_STATUS_UI.deleted,
 };
 
-/** What a computer's status is read with: the kind picks the words, and `provider_ref` tells a first build apart. */
-export type StatusSubject = Pick<Computer, 'kind' | 'status' | 'provider_ref'>;
+/** Why a machine is away, as the app shows it: every reason but a hello. */
+export type AwayReason = Exclude<HealthReason, 'connected'>;
+
+const OFF = 'var(--color-text-tertiary)';
+const DANGER = 'var(--color-icon-danger)';
+
+/**
+ * A disconnected machine whose helper said why, drawn as that reason in
+ * place of Disconnected. The hollow, live and alert shapes match the hosted
+ * table's, so the glyph still says whether the machine can be used and
+ * whether it is coming back by itself.
+ */
+export const AWAY_STATUS_UI: Record<AwayReason, ComputerStatusUi> = {
+  asleep: { labelKey: 'computer.health.label.asleep', fallback: 'Asleep', shape: 'hollow', color: OFF },
+  shut_down: { labelKey: 'computer.health.label.shut_down', fallback: 'Shut down', shape: 'hollow', color: OFF },
+  // Also a Mac that shut down: macOS tells the helper no cause.
+  stopped: { labelKey: 'computer.health.label.stopped', fallback: 'Helper stopped', shape: 'hollow', color: OFF },
+  silent: { labelKey: 'computer.health.label.silent', fallback: 'Offline', shape: 'hollow', color: OFF },
+  updating: { labelKey: 'computer.health.label.updating', fallback: 'Updating', shape: 'live', color: 'var(--color-accent-primary)' },
+  removed: { labelKey: 'computer.health.label.removed', fallback: 'Helper removed', shape: 'icon', color: OFF, icon: CircleSlash },
+  blocked: { labelKey: 'computer.health.label.blocked', fallback: 'Blocked', shape: 'icon', color: DANGER, icon: AlertCircle },
+  failing: { labelKey: 'computer.health.label.failing', fallback: "Can't connect", shape: 'icon', color: DANGER, icon: AlertCircle },
+};
+
+export const AWAY_REASONS = Object.keys(AWAY_STATUS_UI) as readonly AwayReason[];
+
+function isAwayReason(reason: string): reason is AwayReason {
+  return Object.hasOwn(AWAY_STATUS_UI, reason);
+}
+
+/**
+ * What a computer's status is read with: the kind picks the words,
+ * `provider_ref` tells a first build apart, and on a machine the user brings
+ * `ssh` and `start_failure` say why it is disconnected.
+ */
+export type StatusSubject = Pick<Computer, 'kind' | 'status' | 'provider_ref' | 'ssh' | 'start_failure'>;
 
 /**
  * Whether this computer's status is its connection: a machine the user
@@ -169,7 +204,7 @@ export function heldStopped(computer: Pick<Computer, 'kind' | 'status'> & { star
 }
 
 /**
- * Whether a machine shows its connection line (`ConnectionNote`), which then
+ * Whether a machine shows its connection line (`ConnectionNotes`), which then
  * announces the connection for its surface: settled or moving, unless held
  * stopped, since a failure its connection does not explain is its line.
  */
@@ -177,6 +212,180 @@ export function connectionLineShows(computer: Pick<Computer, 'kind' | 'status'> 
   return statusIsConnection(computer)
     && !heldStopped(computer)
     && ['running', 'stopped', 'starting', 'stopping'].includes(computer.status);
+}
+
+/** Where a machine's connection is, as its line words it. */
+export type ConnectionPhase = 'up' | 'down' | 'connecting' | 'disconnecting';
+
+export const CONNECTION_PHASES: readonly ConnectionPhase[] = ['up', 'down', 'connecting', 'disconnecting'];
+
+/** The statuses a connection line shows (`connectionLineShows`), each as its phase. */
+const PHASE_OF: Record<'running' | 'stopped' | 'starting' | 'stopping', ConnectionPhase> = {
+  running: 'up',
+  stopped: 'down',
+  starting: 'connecting',
+  stopping: 'disconnecting',
+};
+
+/** How a machine the user brings is reached, which decides what brings it back. */
+export type OwnMachineWay = 'remoteControl' | 'tunnel' | 'direct';
+
+/**
+ * What the helper said of being away. A failing report says why where it
+ * can: the first check that failed, else its last error.
+ */
+export type ShownAway =
+  | { reason: Exclude<AwayReason, 'failing'>; since: string | null }
+  | { reason: 'failing'; since: string | null; why: { check: HelperCheck } | { error: string } | null };
+
+/** The reasons whose detail is the helper's failure report, with the checks it ran. */
+const REPORTS: ReadonlySet<string> = new Set<AwayReason>(['blocked', 'failing']);
+
+/**
+ * The checks of the failure report a health stands for; null for any other
+ * reason, whose detail may still hold an older report's. The server sends a
+ * blocked or failing reason only while the tunnel is down.
+ */
+export function reportedChecks(health: ComputerSshHealth | null | undefined): HelperCheck[] | null {
+  return health && REPORTS.has(health.reason) ? health.detail.checks ?? null : null;
+}
+
+/**
+ * What the helper said of being away, or null for a reason that says
+ * nothing more than disconnected (`connected`, or one this build does not
+ * know). Whether the machine is away at all is its status's to say.
+ */
+export function awayFromHealth(health: ComputerSshHealth | null | undefined): ShownAway | null {
+  if (!health || !isAwayReason(health.reason)) return null;
+  const since = health.since ?? null;
+  if (health.reason !== 'failing') return { reason: health.reason, since };
+  const check = reportedChecks(health)?.find((c) => !c.ok);
+  const error = health.detail.last_error;
+  return { reason: 'failing', since, why: check ? { check } : error ? { error } : null };
+}
+
+/**
+ * Whether a Mac stays awake on power, as its owner chose. `unoffered` where
+ * its helper can't keep it awake: only a Mac's does, reached through its
+ * tunnel and answered by the helper, either the desktop app's (remote
+ * control) or one whose hello names its version, which every helper that
+ * keeps a Mac awake sends; one too old to speak to the server can't hear it,
+ * and a server that leaves the choice out can't store an answer.
+ */
+export type KeepAwake = 'unoffered' | 'unasked' | 'on' | 'off';
+
+/** More unclean ends than this in a day is worth saying; one or two may be a force quit. */
+const CRASHES_SHOWN_ABOVE = 3;
+
+/** The server stops counting a helper's unclean ends at this many. */
+const CRASHES_COUNTED_UP_TO = 10;
+
+/** What the program holding a machine's tunnel said of itself; a tunnel script says nothing, so every field is empty. */
+export interface HelperReading {
+  version: string | null;
+  /** The transport its hello named, while that hello holds. */
+  transport: string | null;
+  /** Connected but too old to say why it goes away, keep the machine awake or run diagnostics. */
+  outdated: boolean;
+  /**
+   * How many times it stopped unexpectedly in the last day, once that is
+   * worth saying, while connected; `capped` where the server stopped
+   * counting, so there may be more. Not a state of the connection, since the
+   * helper restarts each time, so it is said in a note of its own.
+   */
+  crashes: { count: number; capped: boolean } | null;
+  /** The checks of its failure report, while it can't connect. */
+  reportedChecks: HelperCheck[] | null;
+  /** When it last sent a failure report. */
+  reportedAt: string | null;
+}
+
+/** One reading of a machine whose status is its connection, for every surface that shows it. */
+export interface OwnConnection {
+  /** The phase its connection line reads as; null where no line shows (preparing, an error, held stopped). */
+  phase: ConnectionPhase | null;
+  way: OwnMachineWay;
+  /** Paired again elsewhere, as with another account or server: its own words and fix. */
+  elsewhere: boolean;
+  /** Why it is disconnected, as its helper said; null where its status says it all. */
+  away: ShownAway | null;
+  /** Since when it is down: when its helper said so, else when it disconnected. */
+  since: string | null;
+  /** The helper's last word is a hello on the live tunnel: what it said holds, and it answers an ask. */
+  hello: boolean;
+  /** Its tunnel's holder, on a machine that connects out through one; null for a machine dialed directly. */
+  helper: HelperReading | null;
+  keepAwake: KeepAwake;
+}
+
+/** The notes that say a machine's connection in full, in the order they show. */
+export type ConnectionNotice = 'line' | 'outdated' | 'crashes';
+
+/** Which of a machine's connection notes apply now, in order. */
+export function connectionNotices(connection: OwnConnection | null): ConnectionNotice[] {
+  if (!connection) return [];
+  const notices: ConnectionNotice[] = [];
+  if (connection.phase) notices.push('line');
+  if (connection.helper?.outdated) notices.push('outdated');
+  if (connection.helper?.crashes) notices.push('crashes');
+  return notices;
+}
+
+type ConnectionSubject = Pick<Computer, 'kind' | 'status' | 'ssh' | 'start_failure' | 'stopped_at'>;
+
+function keepAwakeOf(ssh: NonNullable<Computer['ssh']>): KeepAwake {
+  const offered = ssh.tunnel
+    && ssh.os === 'Darwin'
+    && ssh.keep_awake !== undefined
+    && !ssh.helper_outdated
+    && (ssh.helper || !!ssh.health?.helper_version);
+  if (!offered) return 'unoffered';
+  return ssh.keep_awake == null ? 'unasked' : ssh.keep_awake ? 'on' : 'off';
+}
+
+function helperOf(computer: ConnectionSubject, hello: boolean): HelperReading | null {
+  const { ssh } = computer;
+  if (!ssh?.tunnel) return null;
+  const health = ssh.health ?? null;
+  const count = health?.crashes_24h ?? 0;
+  return {
+    version: health?.helper_version ?? null,
+    transport: hello ? health?.detail.transport || null : null,
+    outdated: !!ssh.helper_outdated,
+    crashes: computer.status === 'running' && count > CRASHES_SHOWN_ABOVE
+      ? { count, capped: count >= CRASHES_COUNTED_UP_TO }
+      : null,
+    reportedChecks: reportedChecks(health),
+    reportedAt: health?.reported_at ?? null,
+  };
+}
+
+/**
+ * How a machine whose status is its connection stands, or null for any other
+ * machine. The server keeps a helper's word to its state: a hello only while
+ * the tunnel is live, a reason for being away only while it is down, and
+ * none at all while the machine is paired elsewhere.
+ */
+export function ownConnection(computer: ConnectionSubject): OwnConnection | null {
+  if (!statusIsConnection(computer)) return null;
+  const { ssh } = computer;
+  const phase = connectionLineShows(computer) ? PHASE_OF[computer.status as keyof typeof PHASE_OF] : null;
+  const away = phase === 'down' ? awayFromHealth(ssh?.health) : null;
+  const hello = ssh?.health?.reason === 'connected';
+  return {
+    phase,
+    // The helper also answers for Linux, where it was paired by hand: only a
+    // Mac's runs inside the app, under Remote control. The server reads it
+    // the same way (`is_mac_under_remote_control`), and every pairing that
+    // records `helper` records the system too.
+    way: underRemoteControl(ssh) ? 'remoteControl' : ssh?.tunnel ? 'tunnel' : 'direct',
+    elsewhere: !!ssh?.paired_elsewhere,
+    away,
+    since: phase === 'down' ? away?.since || computer.stopped_at || null : null,
+    hello,
+    helper: helperOf(computer, hello),
+    keepAwake: ssh ? keepAwakeOf(ssh) : 'unoffered',
+  };
 }
 
 /** The table a kind's statuses are worded from. */
@@ -197,11 +406,15 @@ function isKnownStatus(status: string): status is ComputerStatus {
 
 /**
  * How a computer's state is drawn and worded: its first build as one state,
- * else its status in its kind's words. No computer reads as moving.
+ * else its status in its kind's words, and a disconnected machine whose
+ * helper said why as that reason ("Asleep" in place of "Disconnected").
+ * No computer reads as moving.
  */
 export function computerStatusUi(computer: StatusSubject | null | undefined): ComputerStatusUi {
   if (!computer) return UNKNOWN;
   if (isComputerPreparing(computer)) return statusIsConnection(computer) ? OWN_MACHINE_STATUS_UI.creating : PREPARING_UI;
+  const away = ownConnection(computer)?.away;
+  if (away) return AWAY_STATUS_UI[away.reason];
   return isKnownStatus(computer.status) ? statusTableFor(computer)[computer.status] : UNKNOWN;
 }
 

@@ -28,7 +28,8 @@ import { createValueStore } from '@/lib/valueStore';
 export type ComputersPanelView =
   // The list is the rail itself, so it has nothing to return to.
   | { view: 'list'; computerId?: string | null; returnTo?: never }
-  | { view: 'details'; computerId: string; returnTo?: ComputersReturn }
+  // `focus` lands on one setting rather than the way back, for a link that names it.
+  | { view: 'details'; computerId: string; returnTo?: ComputersReturn; focus?: 'keepAwake' }
   | { view: 'create'; pick?: 'thisMac'; returnTo?: ComputersReturn };
 
 /** Where the panel closes back to, in place of its rail. */

@@ -36,6 +36,19 @@ export interface ComputerSsh {
    *  held machine (`heldStopped`), whose status stays stopped whether or not
    *  its tunnel is up, reads this for whether it can be reached. */
   tunnel_connected: boolean | null;
+  /** Why the machine is or isn't reachable, as its helper last told the
+   *  server; null when nothing is known, and absent from an older server. */
+  health?: ComputerSshHealth | null;
+  /** Whether the machine stays awake on power so the agent can reach it,
+   *  which its helper carries out on a Mac. A server that keeps it always
+   *  sends the key: null while its owner was never asked. Absent (undefined)
+   *  only from an older server, which can't take an answer, so the choice is
+   *  not offered there (`KeepAwake`). */
+  keep_awake?: boolean | null;
+  /** Its helper is connected but too old to say why it goes away, keep the
+   *  machine awake or run diagnostics; updating the app on that machine
+   *  brings them. Absent from an older server. */
+  helper_outdated?: boolean;
   /** The tunnel is down because its machine paired again, as with another account or server. Reconnecting brings it back. */
   paired_elsewhere?: boolean;
   /** Answered by the app's helper (remote control of a Mac) rather than the machine's own sshd. */
@@ -56,6 +69,82 @@ export interface ComputerSsh {
    *  server words it: that it cannot carry a restriction the service asks of
    *  it. Null when there is nothing to say, and from an older server. */
   key_line_note?: string | null;
+}
+
+/**
+ * Why a machine the user brings is or isn't reachable. `silent` is the
+ * server's own reading of a tunnel that went quiet without a word; every other
+ * reason is what the helper said (or reported over HTTPS when its tunnel
+ * could not come up). Kept plain on the wire: a reason this build does not
+ * know leaves the plain connected or disconnected.
+ */
+export type HealthReason =
+  | 'connected'
+  | 'asleep'
+  | 'shut_down'
+  | 'stopped'
+  | 'updating'
+  | 'removed'
+  | 'blocked'
+  | 'failing'
+  | 'silent';
+
+export interface ComputerSshHealth {
+  /** A word this build does not know is kept as sent. */
+  reason: HealthReason | (string & {});
+  /** When the machine entered this state, where known. */
+  since: string | null;
+  /** The reason's facts: for `connected` the transport and the last run's
+   *  outcome, for `blocked` and `failing` the helper's report with its checks. */
+  detail: ComputerSshHealthDetail;
+  helper_version: string | null;
+  /** Unclean ends of the helper in the last 24 hours. */
+  crashes_24h: number;
+  /** When the helper last sent a failure report. */
+  reported_at: string | null;
+}
+
+/**
+ * What came with a machine's health, each field where the reason has it: a
+ * hello's and its state's while connected, an announcement's cause, or a
+ * signed failure report's body. The server reads it into this shape, so a
+ * field is absent or null, never of another type.
+ */
+export interface ComputerSshHealthDetail {
+  /** How the helper's previous run ended: clean, unclean, lost or first. */
+  last_run?: string | null;
+  /** Its panic message, when there was one. */
+  last_run_detail?: string | null;
+  wsl?: boolean | null;
+  arch?: string | null;
+  /** The port its tunnel goes over, as the helper names it. */
+  transport?: string | null;
+  attempts?: number | null;
+  last_error?: string | null;
+  /** As the helper announced it: system sleep, shutdown, stopped, update or uninstall. */
+  cause?: string | null;
+  version?: string | null;
+  os?: string | null;
+  failing_since?: string | null;
+  checks?: HelperCheck[] | null;
+}
+
+/** One of the helper's checks, as `langalpha-helper doctor` runs them. */
+export interface HelperCheck {
+  name: string;
+  ok: boolean;
+  /** A fixed kind, never free text; null when the check passed. */
+  failure: string | null;
+}
+
+/** What the helper sent back when asked for diagnostics. */
+export interface HelperDiagnostics {
+  /** The ask it answered; null when the helper sent it without one. */
+  id: string | null;
+  collected_at: string;
+  checks: HelperCheck[];
+  /** Only when the ask included logs. */
+  log_tail: string[] | null;
 }
 
 export interface Computer {

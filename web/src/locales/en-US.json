@@ -843,6 +843,123 @@
       "unreadable": "Couldn't be read in the sandbox. Check its permissions.",
       "failed": "Didn't upload. The next backup retries."
     },
+    "health": {
+      "lead": {
+        "asleep": "Asleep.",
+        "shut_down": "Shut down.",
+        "stopped": "Went offline.",
+        "silent": "No word from it.",
+        "updating": "Updating its helper.",
+        "removed": "Helper removed.",
+        "blocked": "Blocked.",
+        "failing": "Can't connect."
+      },
+      "leadAt": {
+        "asleep": "Asleep since {{time}}.",
+        "shut_down": "Shut down at {{time}}.",
+        "stopped": "Went offline at {{time}}.",
+        "silent": "No word since {{time}}."
+      },
+      "detail": {
+        "asleep": "It reconnects when it wakes.",
+        "shut_down": "It reconnects once it's turned on.",
+        "stopped": "Its helper stopped. It reconnects once the helper runs again.",
+        "silent": "It may be off or offline. If it's on, run {{command}} status there.",
+        "updating": "It reconnects once the update finishes.",
+        "removed": "Its helper was removed, so it can't connect.",
+        "blocked": "It can't reach the connection server, which the network may block. Run {{command}} doctor there.",
+        "failing": "Its helper says {{why}}. Run {{command}} doctor there.",
+        "failingError": "Its last try failed ({{error}}). Run {{command}} doctor there.",
+        "failingNoWhy": "Run {{command}} doctor there to see why."
+      },
+      "detailRemoteControl": {
+        "stopped": "Its helper stopped: the Mac restarted or shut down, or Remote control was turned off. It reconnects once someone logs in on the Mac and Remote control is on.",
+        "silent": "It may be off or offline. Check that it's on and online, and that {{brand}} is still installed there with Remote control on.",
+        "blocked": "It can't reach the connection server, which the network may block. See its checks in the computer's details.",
+        "failing": "Its helper says {{why}}. See its checks in the computer's details.",
+        "failingError": "Its last try failed ({{error}}). See its checks in the computer's details.",
+        "failingNoWhy": "See its checks in the computer's details to find out why."
+      },
+      "outdatedMac": "This Mac's {{brand}} app is out of date, so it can't say why it disconnects, stay awake or run diagnostics. Update {{brand}} on this Mac.",
+      "outdated": "Its helper is out of date, so it can't say why it disconnects or run diagnostics. Update the helper on that machine.",
+      "keepAwakeLink": "Keep it awake",
+      "crashed_one": "Its helper stopped unexpectedly {{count}} time in the last day and restarted.",
+      "crashed_other": "Its helper stopped unexpectedly {{count}} times in the last day and restarted.",
+      "crashedAtLeast": "Its helper stopped unexpectedly {{max}} or more times in the last day and restarted.",
+      "label": {
+        "asleep": "Asleep",
+        "shut_down": "Shut down",
+        "stopped": "Helper stopped",
+        "updating": "Updating",
+        "removed": "Helper removed",
+        "blocked": "Blocked",
+        "failing": "Can't connect",
+        "silent": "Offline"
+      },
+      "check": {
+        "dns_gateway": "Connection server's address",
+        "tcp_gateway": "Connection server",
+        "https_api": "{{brand}}'s server",
+        "gateway_host_key": "Connection server's key",
+        "clock": "Clock",
+        "service": "Helper service",
+        "sftp": "File transfer",
+        "xvfb": "Screen for the browser"
+      },
+      "failure": {
+        "timed_out": "Timed out",
+        "refused": "Refused",
+        "reset": "Connection reset",
+        "dns": "Name doesn't resolve",
+        "tls": "Secure connection failed",
+        "http": "Answered with HTTP {{status}}",
+        "mismatch": "Doesn't match the pairing",
+        "missing": "Not installed",
+        "skew": "Off from the server's time",
+        "error": "Failed"
+      },
+      "why": {
+        "dns_gateway": "the connection server's address doesn't resolve",
+        "tcp_gateway": "the connection server can't be reached",
+        "https_api": "{{brand}}'s server can't be reached",
+        "gateway_host_key": "the connection server's key doesn't match the pairing",
+        "clock": "its clock is off",
+        "service": "the helper's service isn't set up",
+        "sftp": "it has no SFTP server",
+        "xvfb": "it has no screen for the browser",
+        "other": "the {{check}} check failed ({{failure}})"
+      }
+    },
+    "connectionDetails": {
+      "title": "Connection",
+      "helper": "Helper",
+      "transport": "Transport",
+      "transportSsh": "SSH (port 2022)",
+      "transportHttps": "HTTPS (port 443)",
+      "diagnose": "Get diagnostics",
+      "diagnosing": "Asking {{name}}…",
+      "includeLogs": "Include recent log lines",
+      "logsHint": "Log lines stay on the machine unless this is checked.",
+      "needsConnection": "Diagnostics need {{name}} connected.",
+      "timedOut": "{{name}} didn't send diagnostics back. It may have just disconnected. Try again.",
+      "failed": "Couldn't get diagnostics.",
+      "collected": "Checked {{time}}",
+      "checks": "Checks",
+      "passed": "Passed",
+      "logLines_one": "{{count}} log line",
+      "logLines_other": "{{count}} log lines"
+    },
+    "keepAwake": {
+      "question": "Keep this Mac awake while it's plugged in, so the agent can reach it?",
+      "questionHint": "Closing the lid still puts it to sleep unless a display is attached.",
+      "changeLater": "You can change this later in the computer's details.",
+      "yes": "Keep awake",
+      "no": "Let it sleep",
+      "label": "Keep awake on power",
+      "onHint": "{{name}} stays awake while it's plugged in, so the agent can reach it. Closing the lid still puts it to sleep unless a display is attached.",
+      "offHint": "{{name}} sleeps when macOS decides, and the agent can't reach it while it does.",
+      "failed": "Couldn't change keep awake"
+    },
     "connection": {
       "connected": "Connected.",
       "connecting": "Connecting.",

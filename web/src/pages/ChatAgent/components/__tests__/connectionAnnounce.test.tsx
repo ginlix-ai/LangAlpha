@@ -9,7 +9,7 @@ import { renderWithProviders } from '@/test/utils';
 import type { Computer } from '@/types/api';
 
 import { ComputerStatusIndicator, ConnectionAnnouncements } from '../computerStatusUi';
-import { ConnectionNote } from '../connectionNote';
+import { ConnectionNotes } from '../connectionNote';
 
 function machine(over: Partial<Computer> = {}): Computer {
   return {
@@ -36,7 +36,7 @@ describe('announcing a connection', () => {
     renderWithProviders(
       <>
         <ComputerStatusIndicator computer={computer} connectionSpokenElsewhere />
-        <ConnectionNote computer={computer} />
+        <ConnectionNotes computer={computer} />
       </>,
     );
     const region = screen.getByRole('status');

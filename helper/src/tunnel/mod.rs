@@ -1,0 +1,422 @@
+//! The tunnel: one login to the gateway holding a `langalpha:22` forward and
+//! the control channel beside it, made again whenever it drops, with the waits
+//! `tunnel.sh`'s loop keeps, and not at all while the machine sleeps. And its
+//! end once this machine paired again: a login that tells the gateway a newer
+//! pairing superseded the tunnel.
+
+mod link;
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use russh::client::{self, ChannelOpenHandle, Handle};
+use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh::{Channel, ChannelMsg};
+use tokio::net::TcpStream;
+use tokio::sync::{oneshot, watch};
+use tracing::{info, warn};
+
+pub use link::{Link, Phase, Since, update};
+
+use crate::clock;
+use crate::control::{self, Parted, Settings, Standing};
+use crate::folder::{Paired, Target, Wait};
+use crate::keys::Pinned;
+use crate::marker::RunFacts;
+use crate::power::{Power, PowerHub};
+use crate::server::{self, Machine};
+use crate::socket::{WriteWatch, give_up_unacked};
+
+// The forward the gateway expects, the one `ssh -R langalpha:22:...` asks for.
+const FORWARD_HOST: &str = "langalpha";
+const FORWARD_PORT: u32 = 22;
+// What a tunnel's last login runs at the gateway once a newer pairing
+// superseded it.
+const SUPERSEDE: &str = "supersede";
+// It is told once, best effort: a gateway that never hears it reads the
+// tunnel as down, as it would have.
+const SUPERSEDE_TIMEOUT: Duration = Duration::from_secs(15);
+// How long the gateway may take to answer a login.
+const LOGIN_WAIT: Duration = Duration::from_secs(15);
+// How long the gateway may take none of what is sent before the connection
+// counts as dead. A live link, however saturated, acks within seconds; a
+// connection the gateway has left can otherwise hold until the kernel stops
+// retransmitting, about nine minutes on macOS.
+const STALL: Duration = Duration::from_secs(60);
+// How long the gateway may take to grant the forward.
+const FORWARD_WAIT: Duration = Duration::from_secs(15);
+// How long a login closed on purpose may take to end.
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
+// A connection that held this long starts the waits between logins over.
+const HELD: Duration = Duration::from_secs(60);
+
+pub struct Gateway {
+    target: Target,
+    login: String,
+    key: Arc<PrivateKey>,
+    // Set once a newer pairing superseded the tunnel, which is then not made
+    // again: one made after the gateway recorded that would clear it.
+    superseded: AtomicBool,
+    power: Arc<PowerHub>,
+    // What the control channel keeps across this tunnel's logins.
+    control: control::Context,
+}
+
+/// How one login to the gateway ended.
+pub enum Ended {
+    Dropped,
+    /// The gateway refused the login itself, which most likely means the
+    /// tunnel was removed.
+    Refused,
+    /// Closed on purpose, or for the machine's removal.
+    Parted(Parted),
+}
+
+/// The waits between logins, as `tunnel.sh`'s loop keeps them.
+struct Backoff {
+    step: u64,
+}
+
+impl Backoff {
+    const FIRST: u64 = 5;
+    const CAP: u64 = 30;
+    // Asked again now and then rather than never, in case a refusal was a
+    // mistake.
+    const REFUSED: u64 = 600;
+
+    fn new() -> Self {
+        Self { step: Self::FIRST }
+    }
+
+    fn reset(&mut self) {
+        self.step = Self::FIRST;
+    }
+
+    /// The wait after a login dropped or failed, each longer than the last up
+    /// to the cap.
+    fn after_drop(&mut self) -> Duration {
+        let wait = self.step;
+        self.step = (self.step * 2).min(Self::CAP);
+        jitter(wait)
+    }
+
+    fn after_refusal(&self) -> Duration {
+        jitter(Self::REFUSED)
+    }
+}
+
+/// Between half and one and a half times `secs`, so machines a gateway
+/// restart drops together come back spread out.
+fn jitter(secs: u64) -> Duration {
+    Duration::from_millis(rand::random_range(secs * 500..=secs * 1500))
+}
+
+impl Gateway {
+    pub fn new(
+        paired: &Paired,
+        key: PrivateKey,
+        power: Arc<PowerHub>,
+        facts: Arc<RunFacts>,
+    ) -> Result<Self> {
+        Ok(Self {
+            target: paired.target()?,
+            login: paired.tunnel_id.clone(),
+            key: Arc::new(key),
+            superseded: AtomicBool::new(false),
+            power,
+            control: control::Context::new(Settings::of(paired), facts),
+        })
+    }
+
+    /// The settings, as the gateway tells them.
+    pub fn settings(&self) -> watch::Receiver<Settings> {
+        self.control.settings()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn power(&self) -> &PowerHub {
+        &self.power
+    }
+
+    pub(crate) fn target(&self) -> &Target {
+        &self.target
+    }
+
+    pub(crate) fn tunnel_id(&self) -> &str {
+        &self.login
+    }
+
+    pub(crate) fn key(&self) -> &PrivateKey {
+        &self.key
+    }
+
+    /// Whether a newer pairing superseded the tunnel, which is then no
+    /// longer held.
+    fn superseded(&self) -> bool {
+        self.superseded.load(Ordering::Relaxed)
+    }
+
+    /// A login as the tunnel; None when the gateway refused it.
+    async fn log_in<H>(&self, config: client::Config, handler: H) -> Result<Option<Handle<H>>>
+    where
+        H: client::Handler<Error = anyhow::Error> + Send + 'static,
+    {
+        let mut handle = tokio::time::timeout(LOGIN_WAIT, async {
+            let socket = TcpStream::connect((self.target.host.as_str(), self.target.port)).await?;
+            if let Err(e) = give_up_unacked(&socket, STALL) {
+                warn!("Could not bound the tunnel's retransmissions: {e}");
+            }
+            client::connect_stream(Arc::new(config), WriteWatch::new(socket, STALL), handler).await
+        })
+        .await
+        .context("no answer from the gateway")??;
+        let key = PrivateKeyWithHashAlg::new(self.key.clone(), None);
+        let admitted = handle
+            .authenticate_publickey(&self.login, key)
+            .await?
+            .success();
+        Ok(admitted.then_some(handle))
+    }
+
+    /// One login, made in wake `woke`, held until it drops.
+    async fn hold_once(
+        &self,
+        machine: &Arc<Machine>,
+        link: &watch::Sender<Link>,
+        woke: u64,
+    ) -> Result<Ended> {
+        let config = client::Config {
+            keepalive_interval: Some(Duration::from_secs(15)),
+            keepalive_max: 3,
+            inactivity_timeout: None,
+            preferred: server::preferred(),
+            ..Default::default()
+        };
+        let (session, session_ended) = oneshot::channel::<()>();
+        let client = Client {
+            pin: Pinned::new(self.target.pin.clone()),
+            machine: machine.clone(),
+            _session: session,
+        };
+        let Some(mut handle) = self.log_in(config, client).await? else {
+            return Ok(Ended::Refused);
+        };
+        if self.superseded() {
+            return Ok(Ended::Dropped);
+        }
+        tokio::time::timeout(
+            FORWARD_WAIT,
+            handle.tcpip_forward(FORWARD_HOST, FORWARD_PORT),
+        )
+        .await
+        .context("no answer to the forward")?
+        .context("the gateway refused the forward")?;
+        info!("Tunnel up");
+        update(link, Link::up);
+        // Held until this login's close is sent, which a sleep and a stop
+        // wait for.
+        let latch = self.power.up();
+        let up = Instant::now();
+        let conversation = control::converse(
+            control::open(&handle),
+            &self.control,
+            &self.power,
+            &self.target,
+            woke,
+            link.subscribe(),
+        );
+        let parted = tokio::select! {
+            _ = session_ended => None,
+            parted = conversation => Some(parted),
+        };
+        let Some(parted) = parted else {
+            // An end without an error is the gateway's own close, as when it
+            // restarts; logged too, or the tunnel would go down without a
+            // word.
+            let held = clock::human(up.elapsed());
+            (&mut handle)
+                .await
+                .with_context(|| format!("the tunnel dropped after {held} up"))?;
+            info!("The gateway ended the tunnel after {held} up");
+            return Ok(Ended::Dropped);
+        };
+        let why = parted.word();
+        let _ = handle
+            .disconnect(russh::Disconnect::ByApplication, why, "")
+            .await;
+        // Let go before the wait for the gateway to end the session: the
+        // close is on its way, and a Mac's sleep waits only so long, which
+        // the farewell has used most of.
+        drop(latch);
+        let _ = tokio::time::timeout(CLOSE_WAIT, &mut handle).await;
+        info!(
+            why,
+            "Closed the tunnel after {} up",
+            clock::human(up.elapsed())
+        );
+        Ok(Ended::Parted(parted))
+    }
+
+    /// Tells the gateway a newer pairing superseded this tunnel, on a login of
+    /// its own with the tunnel's key, so the deployment can tell whoever still
+    /// has a computer on it that this machine moved, perhaps to another
+    /// account, instead of calling it away.
+    pub async fn supersede(&self) -> Result<()> {
+        self.superseded.store(true, Ordering::Relaxed);
+        let ran = async {
+            let pinned = Pinned::new(self.target.pin.clone());
+            let config = client::Config {
+                preferred: server::preferred(),
+                ..Default::default()
+            };
+            let Some(handle) = self.log_in(config, pinned).await? else {
+                bail!("the gateway refused the old tunnel's login");
+            };
+            let mut channel = handle.channel_open_session().await?;
+            channel.exec(true, SUPERSEDE).await?;
+            while let Some(msg) = channel.wait().await {
+                match msg {
+                    ChannelMsg::ExitStatus { exit_status: 0 } => return Ok(()),
+                    ChannelMsg::ExitStatus { exit_status } => {
+                        bail!("the gateway answered {exit_status}")
+                    }
+                    ChannelMsg::Failure => bail!("the gateway refused it"),
+                    _ => {}
+                }
+            }
+            bail!("the gateway closed it unanswered")
+        };
+        tokio::time::timeout(SUPERSEDE_TIMEOUT, ran)
+            .await
+            .context("no answer from the gateway")?
+    }
+}
+
+impl Standing for Link {
+    fn attempts(&self) -> u32 {
+        self.attempts
+    }
+
+    fn last_error(&self) -> Option<&str> {
+        self.last_error.as_deref()
+    }
+}
+
+/// Holds the tunnel until the task holding it is dropped, saying how it
+/// stands through `link`.
+pub async fn hold(gateway: Arc<Gateway>, machine: Arc<Machine>, link: watch::Sender<Link>) {
+    let mut backoff = Backoff::new();
+    let mut power = gateway.power.power.subscribe();
+    loop {
+        if gateway.superseded() {
+            break;
+        }
+        // Nothing is made while the machine sleeps or stops: a login in a
+        // dark wake would only drop again, or fail.
+        let now = *power.borrow_and_update();
+        let woke = match now {
+            Power::Awake { woke, .. } => woke,
+            asleep_or_stopping => {
+                let why = match asleep_or_stopping {
+                    Power::Sleeping => Wait::Asleep,
+                    _ => Wait::Stopping,
+                };
+                update(&link, |link| link.wait(why));
+                info!("Not connecting while {}", why.word());
+                if power.wait_for(Power::awake).await.is_err() {
+                    return;
+                }
+                info!("Awake; connecting");
+                backoff.reset();
+                continue;
+            }
+        };
+        let started = Instant::now();
+        update(&link, Link::log_in);
+        let attempt = link.borrow().attempts;
+        let ended = gateway
+            .hold_once(&machine, &link, woke)
+            .await
+            .unwrap_or_else(|e| {
+                warn!(attempt, "Tunnel down: {e:#}");
+                update(&link, |link| link.down(Some(format!("{e:#}"))));
+                Ended::Dropped
+            });
+        if gateway.superseded() {
+            break;
+        }
+        if started.elapsed() >= HELD {
+            backoff.reset();
+        }
+        let pause = match ended {
+            Ended::Parted(Parted::Closed(_)) => {
+                update(&link, |link| link.down(None));
+                continue;
+            }
+            Ended::Parted(Parted::Removed) => {
+                update(&link, |link| link.wait(Wait::Removed));
+                info!("No longer holding the tunnel: the deployment removed this machine");
+                return;
+            }
+            Ended::Dropped => {
+                update(&link, |link| link.down(None));
+                backoff.after_drop()
+            }
+            Ended::Refused => {
+                update(&link, |link| link.wait(Wait::Refused));
+                warn!(attempt, "The gateway refused this tunnel's login");
+                backoff.after_refusal()
+            }
+        };
+        // A wake or a sleep ends the wait: the one connects at once, the
+        // other not at all.
+        tokio::select! {
+            () = tokio::time::sleep(pause) => {}
+            Ok(()) = power.changed() => {}
+        }
+    }
+    info!("No longer holding the tunnel: a newer pairing superseded it");
+}
+
+struct Client {
+    pin: Pinned,
+    machine: Arc<Machine>,
+    // Dropped with the session once it ends: a wait on that while the
+    // control channel's open still borrows the session's handle.
+    _session: oneshot::Sender<()>,
+}
+
+impl client::Handler for Client {
+    type Error = anyhow::Error;
+
+    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool> {
+        Ok(self.pin.admits(key))
+    }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Channel<client::Msg>,
+        connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        originator_port: u32,
+        reply: ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<()> {
+        if connected_address != FORWARD_HOST || connected_port != FORWARD_PORT {
+            return Ok(()); // dropping the reply refuses the channel
+        }
+        reply.accept().await;
+        let machine = self.machine.clone();
+        tokio::spawn(async move {
+            if let Err(e) = machine.serve(channel.into_stream(), originator_port).await {
+                warn!("A login ended with an error: {e:#}");
+            }
+        });
+        Ok(())
+    }
+}

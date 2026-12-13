@@ -839,6 +839,121 @@
       "unreadable": "无法在沙箱中读取，请检查权限。",
       "failed": "上传失败，下次备份会重试。"
     },
+    "health": {
+      "lead": {
+        "asleep": "睡眠中。",
+        "shut_down": "已关机。",
+        "stopped": "已离线。",
+        "silent": "一直没有它的消息。",
+        "updating": "正在更新辅助程序。",
+        "removed": "辅助程序已移除。",
+        "blocked": "连接被拦截。",
+        "failing": "无法连接。"
+      },
+      "leadAt": {
+        "asleep": "自 {{time}} 起进入睡眠。",
+        "shut_down": "已于 {{time}} 关机。",
+        "stopped": "已于 {{time}} 离线。",
+        "silent": "自 {{time}} 起没有消息。"
+      },
+      "detail": {
+        "asleep": "唤醒后会自动重新连接。",
+        "shut_down": "开机后会自动重新连接。",
+        "stopped": "它的辅助程序停止了，辅助程序重新运行后会自动连接。",
+        "silent": "它可能已关机或离线。如果它开着，请在那台机器上运行 {{command}} status 查看。",
+        "updating": "更新完成后会自动重新连接。",
+        "removed": "它的辅助程序已被移除，所以无法连接。",
+        "blocked": "它连不上连接服务器，可能被网络拦截了。请在那台机器上运行 {{command}} doctor。",
+        "failing": "辅助程序报告：{{why}}。请在那台机器上运行 {{command}} doctor。",
+        "failingError": "上次尝试失败（{{error}}）。请在那台机器上运行 {{command}} doctor。",
+        "failingNoWhy": "请在那台机器上运行 {{command}} doctor 查看原因。"
+      },
+      "detailRemoteControl": {
+        "stopped": "它的辅助程序停止了：这台 Mac 重启或关机了，或者远程控制被关闭了。有人在这台 Mac 上登录且远程控制开启后，它会自动连接。",
+        "silent": "它可能已关机或离线。请确认它已开机联网，并且 {{brand}} 仍装在上面、远程控制已开启。",
+        "blocked": "它连不上连接服务器，可能被网络拦截了。可在这台计算机的详情中查看检查结果。",
+        "failing": "辅助程序报告：{{why}}。可在这台计算机的详情中查看检查结果。",
+        "failingError": "上次尝试失败（{{error}}）。可在这台计算机的详情中查看检查结果。",
+        "failingNoWhy": "可在这台计算机的详情中查看检查结果，找出原因。"
+      },
+      "outdatedMac": "这台 Mac 上的 {{brand}} 版本过旧，无法说明断开原因、保持唤醒或运行诊断。请在这台 Mac 上更新 {{brand}}。",
+      "outdated": "它的辅助程序版本过旧，无法说明断开原因或运行诊断。请在那台机器上更新辅助程序。",
+      "keepAwakeLink": "保持唤醒",
+      "crashed_other": "过去 24 小时内，它的辅助程序意外停止了 {{count}} 次，已自动重启。",
+      "crashedAtLeast": "过去 24 小时内，它的辅助程序意外停止了至少 {{max}} 次，已自动重启。",
+      "label": {
+        "asleep": "睡眠中",
+        "shut_down": "已关机",
+        "stopped": "辅助程序已停止",
+        "updating": "正在更新",
+        "removed": "辅助程序已移除",
+        "blocked": "连接被拦截",
+        "failing": "无法连接",
+        "silent": "离线"
+      },
+      "check": {
+        "dns_gateway": "连接服务器地址",
+        "tcp_gateway": "连接服务器",
+        "https_api": "{{brand}} 服务器",
+        "gateway_host_key": "连接服务器密钥",
+        "clock": "系统时钟",
+        "service": "辅助程序服务",
+        "sftp": "文件传输",
+        "xvfb": "浏览器显示环境"
+      },
+      "failure": {
+        "timed_out": "超时",
+        "refused": "被拒绝",
+        "reset": "连接被重置",
+        "dns": "无法解析域名",
+        "tls": "安全连接失败",
+        "http": "返回 HTTP {{status}}",
+        "mismatch": "与配对信息不符",
+        "missing": "未安装",
+        "skew": "与服务器时间不一致",
+        "error": "失败"
+      },
+      "why": {
+        "dns_gateway": "无法解析连接服务器的地址",
+        "tcp_gateway": "无法访问连接服务器",
+        "https_api": "无法访问 {{brand}} 服务器",
+        "gateway_host_key": "连接服务器的密钥与配对信息不符",
+        "clock": "系统时钟不准",
+        "service": "辅助程序服务未设置好",
+        "sftp": "没有 SFTP 服务",
+        "xvfb": "没有供浏览器使用的显示环境",
+        "other": "{{check}}检查未通过（{{failure}}）"
+      }
+    },
+    "connectionDetails": {
+      "title": "连接",
+      "helper": "辅助程序",
+      "transport": "连接方式",
+      "transportSsh": "SSH（端口 2022）",
+      "transportHttps": "HTTPS（端口 443）",
+      "diagnose": "获取诊断信息",
+      "diagnosing": "正在询问 {{name}}…",
+      "includeLogs": "附带最近的日志",
+      "logsHint": "不勾选时，日志只保留在那台机器上。",
+      "needsConnection": "{{name}} 连接后才能获取诊断信息。",
+      "timedOut": "{{name}} 没有返回诊断信息，可能刚刚断开了连接，请重试。",
+      "failed": "无法获取诊断信息。",
+      "collected": "检查于 {{time}}",
+      "checks": "检查项",
+      "passed": "通过",
+      "logLines_other": "{{count}} 行日志"
+    },
+    "keepAwake": {
+      "question": "接通电源时让这台 Mac 保持唤醒，以便 Agent 随时连接？",
+      "questionHint": "除非接了外接显示器，合上盖子仍会让它睡眠。",
+      "changeLater": "之后可以在这台计算机的详情中更改。",
+      "yes": "保持唤醒",
+      "no": "允许睡眠",
+      "label": "接通电源时保持唤醒",
+      "onHint": "{{name}} 接通电源时会保持唤醒，Agent 可以随时连接。除非接了外接显示器，合上盖子仍会让它睡眠。",
+      "offHint": "{{name}} 会按 macOS 的设置进入睡眠，睡眠期间 Agent 无法连接。",
+      "failed": "无法更改保持唤醒设置"
+    },
     "connection": {
       "connected": "已连接。",
       "connecting": "正在连接。",

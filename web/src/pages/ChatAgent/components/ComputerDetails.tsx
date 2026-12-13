@@ -5,7 +5,7 @@
  * dialog rather than on a page of its own, so managing a machine never takes
  * the reader away from their workspaces, and back is one step.
  */
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft, Pencil } from 'lucide-react';
 
@@ -40,6 +40,7 @@ import { providerIsOwnMachine, providerManagesSpec } from './providerUi';
 import { localMachine } from './machineArt/machine';
 import { ComputerFacts } from './computerFacts';
 import { ComputerClaudeCode } from './ComputerClaudeCode';
+import { ComputerConnection } from './ComputerConnection';
 import {
   ComputerNotes,
   ComputerSpecRows,
@@ -69,9 +70,20 @@ interface ComputerDetailsProps {
   thisMac: ThisMac | null;
   showProvider: boolean;
   actions: MachineActions;
+  /** A setting to land on in place of the way back. */
+  focus?: 'keepAwake';
 }
 
-function ComputerDetails({ computer, index, total, height, onBack, backLabel, thisMac, showProvider, actions }: ComputerDetailsProps) {
+/** Brings a setting drawn under `root` into view and focus; false where it is not drawn. */
+function reveal(root: HTMLElement | null, setting: 'keepAwake'): boolean {
+  const target = root?.querySelector<HTMLElement>(`[data-setting="${setting}"]`);
+  if (!target) return false;
+  target.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  target.focus({ preventScroll: true });
+  return true;
+}
+
+function ComputerDetails({ computer, index, total, height, onBack, backLabel, thisMac, showProvider, actions, focus }: ComputerDetailsProps) {
   const { t } = useTranslation();
   const prepareHintId = useId();
   const removeHintId = useId();
@@ -97,13 +109,19 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
   const primaryHintId = useId();
   const hasSettings = (managesSpec && computer.is_always_on) || !managesSpec;
 
-  // The view replaced the button that opened it, so focus starts on the way back.
-  useEffect(() => {
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // The view replaced the button that opened it, so focus starts on the way
+  // back, unless it was opened onto a setting that is drawn. Read as it
+  // opens: the panel holds `focus` for this opening only.
+  const land = useEffectEvent(() => {
+    if (focus && reveal(rootRef.current, focus)) return;
     backRef.current?.focus();
-  }, []);
+  });
+  useEffect(() => land(), []);
 
   return (
-    <div className="computer-details" style={height ? ({ '--computer-view-h': `${height}px` } as CSSProperties) : undefined}>
+    <div ref={rootRef} className="computer-details" style={height ? ({ '--computer-view-h': `${height}px` } as CSSProperties) : undefined}>
       <div className="computer-details-head">
         <button ref={backRef} type="button" className="computer-details-back" onClick={onBack}>
           <ChevronLeft className="h-3.5 w-3.5" />
@@ -179,7 +197,13 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
           <section className="computer-details-group">
             <EditableName name={computer.name} onCommit={actions.rename} />
             <ComputerFacts computer={computer} showProvider={showProvider} />
-            <ComputerNotes computer={computer} thisMac={thisMac} variant="details" prepareHintId={prepareHintId} />
+            <ComputerNotes
+              computer={computer}
+              thisMac={thisMac}
+              variant="details"
+              prepareHintId={prepareHintId}
+              onKeepAwake={() => reveal(rootRef.current, 'keepAwake')}
+            />
             <ComputerSpecRows computer={computer} spec={false}>
               {/* Where its workspaces are, on a machine the user brings. */}
               {!managesSpec && computer.root_dir && (
@@ -192,6 +216,8 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
               )}
             </ComputerSpecRows>
           </section>
+
+          <ComputerConnection computer={computer} />
 
           <ComputerClaudeCode computerId={computer.computer_id} actions={actions} />
 

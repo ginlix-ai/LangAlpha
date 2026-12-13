@@ -54,6 +54,7 @@ import { ComputerRail, type RailStart } from './computerRail';
 import type { MachineActions } from './computerParts';
 import './computerCards.css';
 import FilesBackupOffDialog from './FilesBackupOffDialog';
+import KeepAwakeDialog from './KeepAwakeDialog';
 import RemoveComputerDialog from './RemoveComputerDialog';
 import ReinstallDialog from './ReinstallDialog';
 import MakePrimaryDialog, { type MakePrimaryChoice } from './MakePrimaryDialog';
@@ -74,7 +75,7 @@ import { apiErrorObject, apiErrorReason, apiErrorStatus } from '../utils/api';
 import { denialMessage } from '../utils/denialMessage';
 import { folderMarkedOwner } from '../utils/sshLimit';
 import { computerNameTakenMessage } from '../utils/computerName';
-import { liveComputers, ownMachineOffline } from '../utils/computerStatus';
+import { liveComputers, ownConnection, ownMachineOffline } from '../utils/computerStatus';
 import { withCopy } from '@/i18n';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -136,6 +137,9 @@ function ComputersPanel({
   const returnTo = opened.returnTo ?? null;
   // The machine whose details have taken the rail's place.
   const [detailId, setDetailId] = useState<string | null>(opened.view === 'details' ? opened.computerId : null);
+  // The setting the opening's details land on, used once: opening a machine
+  // from the list later starts on the way back, as any plain open does.
+  const [landsOn, setLandsOn] = useState(opened.view === 'details' ? opened.focus : undefined);
   // The details take the rail's height, so the dialog keeps its size both ways.
   const railViewRef = useRef<HTMLDivElement>(null);
   const [viewHeight, setViewHeight] = useState<number | null>(null);
@@ -153,6 +157,8 @@ function ComputersPanel({
   const [removeTargetId, setRemoveTargetId] = useState<string | null>(null);
   const [primaryTargetId, setPrimaryTargetId] = useState<string | null>(null);
   const [backupOffTargetId, setBackupOffTargetId] = useState<string | null>(null);
+  // A Mac just added here, to ask whether it stays awake.
+  const [keepAwakeId, setKeepAwakeId] = useState<string | null>(null);
   const [reinstallTargetId, setReinstallTargetId] = useState<string | null>(null);
   const [reconnectTargetId, setReconnectTargetId] = useState<string | null>(null);
   // The machine whose Claude Code token a sheet adds or replaces, or a
@@ -185,6 +191,7 @@ function ComputersPanel({
   const removeTarget = find(removeTargetId);
   const primaryTarget = find(primaryTargetId);
   const backupOffTarget = find(backupOffTargetId);
+  const keepAwakeTarget = find(keepAwakeId);
   const reinstallTarget = find(reinstallTargetId);
   const reconnectTarget = find(reconnectTargetId);
   const claudeCodeComputer = find(claudeCodeDialog?.computerId ?? null);
@@ -319,6 +326,7 @@ function ComputersPanel({
     setViewHeight(shownHeight(railViewRef.current));
     setRailStart((last) => ({ id: computer.computer_id, index: 0, focus: true, visit: last.visit + 1 }));
     setArrivingId(null);
+    setLandsOn(undefined);
     setDetailId(computer.computer_id);
   };
 
@@ -330,9 +338,14 @@ function ComputersPanel({
   const submitCreate = (body: ComputerCreate) => {
     create.mutate(body, {
       onSuccess: (row) => {
-        // The place it returns to shows the new machine, preparing, as its own row.
+        // This Mac, just paired: asked once whether it stays awake.
+        const asks = ownConnection(row)?.keepAwake === 'unasked';
+        if (asks) setKeepAwakeId(row.computer_id);
+        // The place it returns to shows the new machine, preparing, as its
+        // own row; a question still to ask keeps the panel until it is answered.
         if (returnTo) {
-          onClose();
+          if (!asks) onClose();
+          else setCreateForm('closed');
           return;
         }
         setCreateForm('closed');
@@ -428,6 +441,7 @@ function ComputersPanel({
           !!removeTarget ||
           !!primaryTarget ||
           !!backupOffTarget ||
+          !!keepAwakeTarget ||
           !!reinstallTarget ||
           !!reconnectTarget ||
           !!claudeCodeComputer
@@ -451,6 +465,7 @@ function ComputersPanel({
                 thisMac={thisMac.of(detail)}
                 showProvider={showProvider}
                 actions={actionsFor(detail)}
+                focus={landsOn}
               />
             ) : returnTo ? null : (
               <div ref={railViewRef}>
@@ -582,6 +597,17 @@ function ComputersPanel({
               }}
             />
           </Suspense>
+        )}
+      </AnimatePresence>
+      <AnimatePresence propagate>
+        {keepAwakeTarget && (
+          <KeepAwakeDialog
+            computerId={keepAwakeTarget.computer_id}
+            onClose={() => {
+              setKeepAwakeId(null);
+              if (returnTo) onClose();
+            }}
+          />
         )}
       </AnimatePresence>
       <AnimatePresence propagate>

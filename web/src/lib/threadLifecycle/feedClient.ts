@@ -49,7 +49,7 @@ import {
 } from '@/pages/ChatAgent/utils/api/transport';
 import type { ArtifactCommentEvent, ArtifactRecordEvent, Thread } from '@/types/api';
 import { reconcilePendingApprovals, refreshPendingApprovals } from '@/lib/cliApprovals/reconcile';
-import { applyComputerStatusEvent, resyncComputers } from '@/pages/ChatAgent/utils/computerStatusFeed';
+import { applyComputerHealthEvent, applyComputerStatusEvent, resyncComputers } from '@/pages/ChatAgent/utils/computerStatusFeed';
 import { invalidateVaultFanout } from '@/hooks/mcpFanout';
 import { reconcilePendingVendorTerms, refreshPendingVendorTerms } from '@/lib/vendorTerms/reconcile';
 import {
@@ -525,6 +525,13 @@ function onFeedEvent(raw: Record<string, unknown>): void {
     case 'computer_status': {
       const qc = getLifecycleQueryClient();
       if (qc) applyComputerStatusEvent(qc, raw);
+      return;
+    }
+    // A machine's helper reported why it cannot connect, which leaves its
+    // status as it was: its reason and checks are read again.
+    case 'computer_health': {
+      const qc = getLifecycleQueryClient();
+      if (qc) applyComputerHealthEvent(qc);
       return;
     }
     // A secret was saved, replaced or deleted, here, in another tab or by a

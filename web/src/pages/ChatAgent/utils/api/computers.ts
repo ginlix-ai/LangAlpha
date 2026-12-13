@@ -5,7 +5,7 @@
  * the only one that can be refused for capacity; every other call is about a
  * machine the user already has.
  */
-import { api } from '@/api/client';
+import { api, type RequestConfig } from '@/api/client';
 import type {
   Computer,
   ComputerActionResponse,
@@ -18,6 +18,7 @@ import type {
   ComputerRemoveResponse,
   ComputerStorage,
   ComputersResponse,
+  HelperDiagnostics,
   MakePrimaryResponse,
   SshKeyResponse,
   SshPairing,
@@ -150,6 +151,39 @@ export async function stopComputer(computerId: string): Promise<ComputerActionRe
 export async function renameComputer(computerId: string, name: string): Promise<Computer> {
   if (!computerId) throw new Error('Computer ID is required');
   const { data } = await api.patch<Computer>(`/api/v1/computers/${computerId}`, { name });
+  return data;
+}
+
+/**
+ * Whether a Mac stays awake on power so the agent can reach it, read back as
+ * `ssh.keep_awake`. The server passes it on to the machine's helper; a 409
+ * says the computer has no tunnel to carry it.
+ */
+export async function setComputerKeepAwake(computerId: string, keepAwake: boolean): Promise<void> {
+  if (!computerId) throw new Error('Computer ID is required');
+  await api.put(`/api/v1/computers/${computerId}/ssh/keep-awake`, { keep_awake: keepAwake });
+}
+
+/**
+ * Ask a connected machine's helper to run its checks, and with `logs` to send
+ * its recent log lines too. The answer arrives later on
+ * {@link getHelperDiagnostics} under the returned id; a 409 says why the
+ * machine can't be asked now (its tunnel is down).
+ */
+export async function requestHelperDiagnostics(
+  computerId: string, logs: boolean, config: Pick<RequestConfig, 'signal'> = {},
+): Promise<{ id: string }> {
+  if (!computerId) throw new Error('Computer ID is required');
+  const { data } = await api.post<{ id: string }>(`/api/v1/computers/${computerId}/ssh/diagnostics`, { logs }, config);
+  return data;
+}
+
+/** The latest diagnostics the machine sent back; a 404 until it ever has. */
+export async function getHelperDiagnostics(
+  computerId: string, config: Pick<RequestConfig, 'signal'> = {},
+): Promise<HelperDiagnostics> {
+  if (!computerId) throw new Error('Computer ID is required');
+  const { data } = await api.get<HelperDiagnostics>(`/api/v1/computers/${computerId}/ssh/diagnostics`, config);
   return data;
 }
 

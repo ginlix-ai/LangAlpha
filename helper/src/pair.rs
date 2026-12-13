@@ -13,6 +13,7 @@ use tracing::{info, warn};
 
 use crate::address::{host, origin_of};
 use crate::folder::{Identity, Paired};
+use crate::http::{self, Redirects};
 use crate::keys;
 
 // How long telling the deployment a run stopped may take past the run's own
@@ -24,7 +25,7 @@ const TUNNEL_CUE: &str = "tunnel";
 // something like a proxy's error page.
 const SENTENCE_LIMIT: usize = 500;
 /// What a failure on this machine shows; its cause is in the log.
-pub const LOCAL_FAILURE: &str = "This Mac could not finish pairing. Its log has the details.";
+pub const LOCAL_FAILURE: &str = "This machine could not finish pairing. Its log has the details.";
 
 #[derive(Debug)]
 pub enum PairError {
@@ -81,6 +82,14 @@ pub async fn account_key(url: &str, by: Instant) -> Result<String, PairError> {
     authorized_key(code, &body)
 }
 
+/// The deployment's API a pairing script's URL is under, as
+/// `https://host/api/v1`: where the helper reports a tunnel that keeps
+/// failing.
+pub fn api_of(url: &str) -> Option<&str> {
+    url.split_once("/computers/ssh/pairings/")
+        .map(|(api, _)| api)
+}
+
 fn base(url: &str) -> Result<&str, PairError> {
     url.strip_suffix("/script")
         .ok_or_else(|| PairError::Local(anyhow!("{url} is not a pairing script's URL")))
@@ -115,7 +124,7 @@ pub async fn offer(
         let public_key = identity.tunnel_key_line().map_err(PairError::Local)?;
         let form = vec![("public_key", public_key), ("hostname", hostname)];
         let (code, answer) = run.post("tunnel", form).await?;
-        tunnel(code, &answer, authorized_key)
+        tunnel(code, &answer, authorized_key).map(|paired| paired.with_api(api_of(url)))
     }
     .await;
     match paired {
@@ -254,7 +263,7 @@ fn confirmed(code: u16, body: &str) -> Result<(), PairError> {
 /// The deployment's refusal in its own sentence, where it gave one.
 fn refused(code: u16, body: &str) -> PairError {
     PairError::Deployment(if body.is_empty() || body.len() > SENTENCE_LIMIT {
-        format!("LangAlpha could not pair this Mac (error {code}). Try again.")
+        format!("LangAlpha could not pair this machine (error {code}). Try again.")
     } else {
         body.into()
     })
@@ -268,32 +277,6 @@ fn hostname() -> String {
     }
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     String::from_utf8_lossy(&buf[..end]).into_owned()
-}
-
-fn agent(url: &str, within: Duration) -> ureq::Agent {
-    let config = ureq::Agent::config_builder().http_status_as_error(false);
-    // A plain-http address is this machine, and the request goes to it
-    // directly: no proxy from the environment carries the key or the pin.
-    let config = if url.starts_with("https://") {
-        config
-    } else {
-        config.proxy(None)
-    };
-    config
-        // A deployment reached over https is never left for http on a
-        // redirect, which would carry the key and the gateway's pin in clear.
-        .https_only(url.starts_with("https://"))
-        // Nor for anywhere else: the key a login is let in by and the gateway
-        // the tunnel trusts come only from the host the user agreed to, as
-        // the pairing script's own requests take them. A redirect is answered
-        // as the refusal it is.
-        .max_redirects(0)
-        // A report waits while the deployment dials the machine, within what
-        // is left of the run.
-        .timeout_global(Some(within))
-        .tls_config(crate::tls::config())
-        .build()
-        .into()
 }
 
 /// A redirect to `location`, which `agent` does not follow, as the refusal it
@@ -315,9 +298,15 @@ async fn call(
     within: Duration,
 ) -> Result<(u16, String), PairError> {
     let host = host(&url).to_string();
-    let answer = tokio::task::spawn_blocking(
+    let answer = http::blocking(
         move || -> Result<Result<(u16, String), PairError>, ureq::Error> {
-            let agent = agent(&url, within);
+            // The key a login is let in by and the gateway the tunnel trusts
+            // come only from the host the user agreed to, as the pairing
+            // script's own requests take them, so a redirect, to http or
+            // anywhere else, is answered as the refusal it is. A report waits
+            // while the deployment dials the machine, within what is left of
+            // the run.
+            let agent = http::agent(&url, within, Redirects::Refuse);
             let mut response = match form {
                 Some(form) => agent.post(&url).send_form(form)?,
                 None => agent.get(&url).call()?,
@@ -335,7 +324,7 @@ async fn call(
         },
     )
     .await
-    .map_err(|e| PairError::Local(e.into()))?;
+    .map_err(PairError::Local)?;
     answer.map_err(|e| {
         warn!("Could not reach {host}: {e}");
         PairError::Unreachable(host)
@@ -404,6 +393,9 @@ mod tests {
                 gateway_port: 2222,
                 gateway_pin: pin,
                 authorized_key: authorized.clone(),
+                api: None,
+                keep_awake: None,
+                removed: None,
             }
         );
         let taken = "This account already has 5 machines connecting out to LangAlpha.";
@@ -427,7 +419,7 @@ mod tests {
         let page = format!("<html>{}</html>", "x".repeat(SENTENCE_LIMIT));
         assert_eq!(
             refused(502, &page).user_message(),
-            "LangAlpha could not pair this Mac (error 502). Try again."
+            "LangAlpha could not pair this machine (error 502). Try again."
         );
         assert_eq!(
             PairError::Unreachable(host("https://example.com:8443/api/script").into())
@@ -523,6 +515,13 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_api_the_pairing_ran_against() {
+        let url = "https://example.com/api/v1/computers/ssh/pairings/0123456789abcdef/script";
+        assert_eq!(api_of(url), Some("https://example.com/api/v1"));
+        assert_eq!(api_of("https://example.com/script"), None);
+    }
+
+    #[test]
     fn stops_a_run_with_the_sentence_shown_here() {
         let local = PairError::Local(anyhow!("the deployment lost the tunnel"));
         assert_eq!(
@@ -532,17 +531,5 @@ mod tests {
                 ("run", "0123456789abcdef".to_string())
             ]
         );
-    }
-
-    #[test]
-    fn plain_http_ignores_an_environment_proxy_and_https_keeps_it() {
-        // SAFETY: only this test writes it, and the other tests do not depend on it.
-        unsafe { std::env::set_var("ALL_PROXY", "http://127.0.0.1:9") };
-        let within = Duration::from_secs(1);
-        let plain = agent("http://127.0.0.1:1/script", within);
-        let tls = agent("https://deployment.example/script", within);
-        unsafe { std::env::remove_var("ALL_PROXY") };
-        assert!(plain.config().proxy().is_none());
-        assert!(tls.config().proxy().is_some());
     }
 }
