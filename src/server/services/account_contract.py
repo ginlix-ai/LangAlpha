@@ -42,7 +42,8 @@ _EMPTY: Mapping[str, Any] = MappingProxyType({})
 #: feature.
 #: 4: the ``teams`` block, the account's teams in its organization.
 #: 5: the ``shared_workspaces_member_context`` feature.
-ACCOUNT_CONTRACT = 5
+#: 6: the org block's ``role``, which tells an organization's admins.
+ACCOUNT_CONTRACT = 6
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,16 @@ class Org:
     #: was removed or suspended, or the organization was. Its content stays
     #: for the organization, and the person can neither work in it nor read it.
     suspended: bool = False
+    #: The account owns or administers the organization. False when the auth
+    #: service sends no role, so a build ahead of it makes nobody an admin.
+    admin: bool = False
+
+
+#: The org block's keys this build reads, and the roles ``role`` may hold.
+_ORG_KEYS = frozenset({"id", "name", "suspended", "role"})
+OrgRole = Literal["owner", "admin", "member"]
+_ORG_ROLES = frozenset(get_args(OrgRole))
+_ORG_ADMIN_ROLES = frozenset({"owner", "admin"})
 
 
 @dataclass(frozen=True)
@@ -136,9 +147,16 @@ def _parse_org(raw: object) -> Org | None:
         and raw["id"]
         and isinstance(raw.get("name"), str)
         and isinstance(raw.get("suspended", False), bool)
+        and isinstance(raw.get("role", "member"), str)
+        and raw.get("role", "member") in _ORG_ROLES
     ):
         raise MalformedAccount(f"org: {raw!r}")
-    return Org(id=raw["id"], name=raw["name"], suspended=raw.get("suspended", False))
+    return Org(
+        id=raw["id"],
+        name=raw["name"],
+        suspended=raw.get("suspended", False),
+        admin=raw.get("role") in _ORG_ADMIN_ROLES,
+    )
 
 
 def _parse_groups(raw: object) -> tuple[Group, ...]:
@@ -269,7 +287,8 @@ def _parse_teams(raw: object) -> tuple[Team, ...]:
             and isinstance(item.get("id"), str)
             and item["id"]
             and isinstance(item.get("name"), str)
-            and item.get("role") in _TEAM_ROLES
+            and isinstance(item.get("role"), str)
+            and item["role"] in _TEAM_ROLES
         ):
             raise MalformedAccount(f"team: {item!r}")
         teams.append(Team(id=item["id"], name=item["name"], role=item["role"]))
