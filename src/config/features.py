@@ -220,6 +220,12 @@ _OWN: dict[str, FeatureSpec] = {
             ),
         ),
     ),
+    "finder_sync": FeatureSpec(
+        key="finder_sync",
+        label="Finder sync",
+        description="Allow a paired Mac to download and edit files in Finder.",
+        enabled=True,
+    ),
     # On for everyone, with no switch of the person's own: their memos live in
     # it. A deployment turns it off for all in ``config.yaml``.
     "drive": FeatureSpec(
