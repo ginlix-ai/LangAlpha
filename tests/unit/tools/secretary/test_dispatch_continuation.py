@@ -79,13 +79,18 @@ class _FakeSession:
 @pytest.mark.asyncio
 async def test_continuation_owner_match_reaches_dispatch():
     """A thread the user owns proceeds past the ownership check to dispatch."""
-    owner = AsyncMock(return_value={"user_id": USER_ID, "workspace_id": WORKSPACE_ID})
+    owner = AsyncMock(return_value={
+        "user_id": USER_ID,
+        "workspace_id": WORKSPACE_ID,
+        "llm_model": "deepseek-flash",
+        "reasoning_effort": "high",
+    })
 
     with patch(
         "src.server.database.conversation.threads_read.get_thread_auth_meta", owner
     ), patch(
         "src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})
-    ), patch(
+    ) as confirm, patch(
         "aiohttp.ClientSession", return_value=_FakeSession(_FakeResp())
     ):
         result = await delegate_to_analyst.ainvoke(
@@ -100,6 +105,9 @@ async def test_continuation_owner_match_reaches_dispatch():
     assert payload.get("thread_id") == ANALYST_THREAD_ID
     assert payload.get("workspace_id") == WORKSPACE_ID
     owner.assert_awaited_once_with(ANALYST_THREAD_ID)
+    card = confirm.call_args.args[1]
+    assert card["thread_settings"] == {"model": "deepseek-flash", "effort": "high"}
+    assert card["model"] is None and card["effort"] is None
 
 
 class _RecordingSession(_FakeSession):

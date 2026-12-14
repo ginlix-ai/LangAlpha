@@ -42,6 +42,10 @@ const interrupt = (h, turnIndex = 0) => ({
       workspace_name: h.workspace,
       question: `${h.workspace}: ${BRIEF}`,
       report_back: true,
+      thread_id: h.threadId,
+      thread_settings: h.threadSettings,
+      model: h.model,
+      effort: h.effort,
       tool_call_id: h.call,
     }],
   },
@@ -55,9 +59,10 @@ const dispatched = (h, turnIndex = 0) => sseEvents.toolCallResult(
 );
 
 /** The chat view on TH, with every handed-off run reading as just started. */
-async function openChat(page) {
+async function openChat(page, overrides = {}) {
   await mockAPI(page, {
     ...chatViewOverrides(),
+    ...overrides,
     'GET /threads/dispatches/liveness': { liveness: [], runs: [], steers: [] },
   });
 }
@@ -142,8 +147,8 @@ function expectOneGlide(frames, label) {
  * goes out once every card is answered; it reports the dispatches well after
  * the last answer has settled, so nothing it brings moves the run meanwhile.
  */
-async function askFor(page, asked) {
-  await openChat(page);
+async function askFor(page, asked, overrides) {
+  await openChat(page, overrides);
   await replayNothing();
   await configureSSE({
     method: 'POST',
@@ -294,5 +299,102 @@ test.describe('an analyst hand-off answered', () => {
     expect(frames.every((f) => f.cards === 0)).toBe(true);
     expect(frames.every((f) => f.slip && f.opacity === 1)).toBe(true);
     expect(Math.max(...frames.map((f) => f.height)) - Math.min(...frames.map((f) => f.height))).toBeLessThan(0.5);
+  });
+});
+
+const pickerModels = {
+  'GET /users/me/api-keys': { providers: [{ provider: 'deepseek', has_key: true }] },
+  'GET /models': {
+    models: { deepseek: { display_name: 'DeepSeek', models: ['deepseek-flash', 'deepseek-pro'] } },
+    model_metadata: {
+      'deepseek-flash': { display_name: 'DeepSeek-V4.1-Flash', provider: 'deepseek', reasoning_efforts: ['none', 'low', 'high', 'max'] },
+      'deepseek-pro': { display_name: 'DeepSeek Pro', provider: 'deepseek', reasoning_efforts: ['low', 'medium'] },
+    },
+  },
+};
+
+test('answers each hand-off with its own model, effort and report-back choice', async ({ page }) => {
+  const [a, b] = HANDOFFS;
+  await askFor(page, [{ ...a, model: 'deepseek-flash', effort: 'high' }, { ...b, threadId: 'existing-thread' }], pickerModels);
+  const first = card(page, a).getByRole('button', { name: /Analyst model/ });
+  const second = card(page, b).getByRole('button', { name: /Analyst model/ });
+  await expect(first).toContainText('DeepSeek-V4.1-Flash');
+  await expect(first).toContainText('High effort');
+  await expect(second).toContainText('Keep thread model');
+  const composer = page.locator('[data-pill="model"]').first();
+  const before = await composer.textContent();
+  await first.click();
+  const picker = page.getByRole('dialog', { name: 'Select model' });
+  await picker.getByPlaceholder('Search models').fill('Pro');
+  await picker.getByRole('row', { name: /DeepSeek Pro/ }).click();
+  await expect(first).toContainText('Medium effort');
+  await expect(picker.getByRole('menuitemradio')).toHaveText(['Default', 'Low', 'Medium']);
+  await picker.getByRole('menuitemradio', { name: 'Low' }).click();
+  await page.keyboard.press('Escape');
+  await expect(first).toContainText('Low effort');
+  await expect(picker).toBeHidden();
+  // An older card has no destination snapshot. It offers no invented levels.
+  await second.click();
+  await expect(picker).toBeVisible();
+  await expect(picker.getByRole('menuitemradio')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(second).toContainText('Keep thread model');
+  await expect(composer).toHaveText(before);
+  await card(page, a).getByText('Report back with a summary').click();
+  await press(page, a, 'Hand off')();
+  const resume = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/threads/' + TH + '/messages'));
+  await press(page, b, 'Hand off')();
+  expect((await resume).postDataJSON().hitl_response).toEqual({
+    [a.id]: { decisions: [{ type: 'approve', overrides: { model: 'deepseek-pro', effort: 'low', report_back: false } }] },
+    [b.id]: { decisions: [{ type: 'approve', overrides: { report_back: true } }] },
+  });
+});
+
+test('on mobile, keeping the thread model still allows an explicit reasoning override', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const [a] = HANDOFFS;
+  await askFor(page, [{
+    ...a, model: 'deepseek-pro', effort: 'high', threadId: 'existing-thread',
+    threadSettings: { model: 'deepseek-flash', effort: 'low' },
+  }], pickerModels);
+  const trigger = card(page, a).getByRole('button', { name: /Analyst model/ });
+  await trigger.click();
+  const picker = page.getByRole('dialog', { name: 'Select model' });
+  await picker.getByRole('button', { name: 'Keep thread model' }).click();
+  await expect(picker.getByRole('radiogroup', { name: 'Reasoning' }).getByRole('radio')).toHaveText(['Thread', 'Off', 'Low', 'High', 'Max']);
+  await picker.getByRole('radio', { name: 'Thread', exact: true }).click();
+  await expect(trigger).toContainText('DeepSeek-V4.1-Flash');
+  await expect(trigger).toContainText('Low effort');
+  await picker.getByRole('radio', { name: 'Off', exact: true }).click();
+  await expect(trigger).toContainText('Reasoning off');
+  await page.keyboard.press('Escape');
+  const resume = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/threads/' + TH + '/messages'));
+  await press(page, a, 'Hand off')();
+  expect((await resume).postDataJSON().hitl_response).toEqual({
+    [a.id]: { decisions: [{ type: 'approve', overrides: { model: '', effort: 'none', report_back: true } }] },
+  });
+});
+
+test('confirming a model or switching back does not overwrite the requested effort', async ({ page }) => {
+  const [a] = HANDOFFS;
+  await askFor(page, [{ ...a, model: 'deepseek-flash', effort: 'xhigh' }], pickerModels);
+  const trigger = card(page, a).getByRole('button', { name: /Analyst model/ });
+  const picker = page.getByRole('dialog', { name: 'Select model' });
+  await expect(trigger).toContainText('High effort');
+  await trigger.click();
+  await picker.getByRole('row', { name: /DeepSeek-V4.1-Flash/ }).click();
+  await expect(picker).toBeHidden();
+  await trigger.click();
+  await picker.getByPlaceholder('Search models').fill('Pro');
+  await picker.getByRole('row', { name: /DeepSeek Pro/ }).click();
+  await expect(trigger).toContainText('Medium effort');
+  await picker.getByPlaceholder('Search models').fill('Flash');
+  await picker.getByRole('row', { name: /DeepSeek-V4.1-Flash/ }).click();
+  await expect(trigger).toContainText('High effort');
+  await page.keyboard.press('Escape');
+  const resume = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/threads/' + TH + '/messages'));
+  await press(page, a, 'Hand off')();
+  expect((await resume).postDataJSON().hitl_response).toEqual({
+    [a.id]: { decisions: [{ type: 'approve', overrides: { report_back: true } }] },
   });
 });
