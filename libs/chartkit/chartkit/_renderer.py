@@ -150,8 +150,9 @@ def api(job: SnapshotJob, path: str, query: dict, unanswered: list[str]) -> tupl
         if kind in ("daily", "intraday"):
             daily = kind == "daily"
             timeframe = "1day" if daily else q.get("interval")
-            # Daily volume-profile candles request their own intraday detail.
-            detail = job.layout is not None and not daily and timeframe == "5min"
+            # Match useCandleProfiles without confusing detail with the main series.
+            fine = "5min" if job.timeframe in ("1day", "4hour") else "1min"
+            detail = job.layout is not None and timeframe == fine != job.timeframe
             if not detail and (daily != (job.timeframe == "1day") or timeframe != job.timeframe):
                 unanswered.append(f"bars at another timeframe ({path}?interval={q.get('interval')})")
                 return 404, {"detail": "Not Found"}

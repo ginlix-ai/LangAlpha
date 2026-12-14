@@ -31,5 +31,6 @@ export function LayoutSurface({ library, ...props }: Props & { library: Library 
   const identity = entry?.id ?? keyId ?? '';
   return <MarketLayout {...props} key={JSON.stringify([view.user, view.keyId, view.symbol])}
     viewId={view.id} identity={identity} entry={entry} layout={layout} feed={feed} onStyle={library.saving ? undefined : library.changeStyle}
+    onTimeframe={library.saving ? undefined : library.changeTimeframe}
     preview={<LayoutPreview key={`preview:${identity}`} library={library} />} />;
 }

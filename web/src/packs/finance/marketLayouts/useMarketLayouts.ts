@@ -97,15 +97,21 @@ export function useLayoutLibrary(key: string | null, onSelect: (id?: string) => 
     library.data?.find(row => row.id === entry.target_id)?.revision !== entry.base_revision;
   const conflict = staleTarget || (!!current && current.version !== version);
   const layout = current?.layout ?? original;
-  const changeStyle = useCallback((index: number, style: PriceStyle) => {
+  const edit = useCallback((apply: (layout: Layout) => Layout) => {
     if (!original) return;
     setDraft(prev => {
       const base = prev?.owner === owner ? prev : { owner, version, layout: original };
-      const panes = base.layout.panes.map((pane, i) =>
-        i === index && (pane.study === 'price' || pane.study === 'breakout') ? { ...pane, ...style } : pane);
-      return { ...base, layout: { ...base.layout, panes } };
+      const next = apply(base.layout);
+      return next === original ? null : { ...base, layout: next };
     });
   }, [original, owner, version]);
+  const changeStyle = useCallback((index: number, style: PriceStyle) => edit(layout => ({
+    ...layout, panes: layout.panes.map((pane, i) =>
+      i === index && (pane.study === 'price' || pane.study === 'breakout') ? { ...pane, ...style } : pane),
+  })), [edit]);
+  const changeTimeframe = useCallback((timeframe: NonNullable<Layout['timeframe']>) => edit(layout =>
+    original && original.panes === layout.panes && (original.timeframe ?? '1day') === timeframe
+      ? original : { ...layout, timeframe }), [edit, original]);
   const resetStyle = useCallback(() => setDraft(null), []);
   // A pending write may update the library, but must not undo a later
   // selection, route change or tab close.
@@ -226,8 +232,8 @@ export function useLayoutLibrary(key: string | null, onSelect: (id?: string) => 
   }, [local, user, select]);
 
   return useMemo(() => ({
-    user, keyId: key, saving, conflict, original, changeStyle, resetStyle, layout, entry, examples, local: local.items, entries,
+    user, keyId: key, saving, conflict, original, changeStyle, changeTimeframe, resetStyle, layout, entry, examples, local: local.items, entries,
     loading: library.isFetching, failed: library.isError, select, update, remove, refresh, forgetLocal,
-  }), [user, key, saving, conflict, original, changeStyle, resetStyle, layout, entry, local, entries, library.isFetching, library.isError, select, update, remove, refresh, forgetLocal]);
+  }), [user, key, saving, conflict, original, changeStyle, changeTimeframe, resetStyle, layout, entry, local, entries, library.isFetching, library.isError, select, update, remove, refresh, forgetLocal]);
 }
 export type Library = ReturnType<typeof useMarketLayouts>;

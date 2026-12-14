@@ -93,6 +93,10 @@
   .multi-chart .chart-bottom-bar { flex-wrap: wrap; }
   .layout-date { font-size: 10px; }
 }
+@container (max-width: 460px) {
+  .chart-bottom-bar .layout-sync { margin-right: auto; }
+  .layout-date.intraday { display: none; }
+}
 .layout-sync {
   display: inline-flex;
   align-items: center;

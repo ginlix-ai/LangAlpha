@@ -3,7 +3,7 @@ import { Pin } from 'lucide-react';
 import { usePaneDrawing } from './usePaneDrawing';
 import { useCandleProfiles } from './useCandleProfiles';
 import { useTranslation } from 'react-i18next';
-import { ColorType, createChart, CrosshairMode, HistogramSeries, LineSeries, type IChartApi, type LogicalRange, type UTCTimestamp } from 'lightweight-charts';
+import { ColorType, createChart, CrosshairMode, HistogramSeries, LineSeries, TickMarkType, type IChartApi, type LogicalRange, type Time, type UTCTimestamp } from 'lightweight-charts';
 import { chartPriceFormat, formatPrice } from '@/lib/bars';
 import { withAlpha } from '@/pages/MarketView/utils/canvasKit';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -27,10 +27,10 @@ const labels = {
 } as const;
 export const axisWidth = 58;
 const maColor = (n: number, i: number) => (MA_CONFIGS.find(c => c.period === n) ?? MA_CONFIGS[i]).color;
-export function LayoutPane({ spec, selected, history, end, cursor, inspecting, follower, onHover, onLatest, focus, rule,
+export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected, history, end, cursor, inspecting, follower, onHover, onLatest, focus, rule,
   index, view, driverRef, onNavigate, onStyle }: {
   onStyle?: (index: number, style: PriceStyle) => void;
-  spec: Pane; selected: string; history: History; end: number; onLatest?: () => void;
+  timeframe: string; timezone?: string; preferredStyle: PriceStyle; spec: Pane; selected: string; history: History; end: number; onLatest?: () => void;
   focus?: Selection; rule?: SelectionRule; inspecting: boolean; follower: boolean;
   index: number; view: Viewport; driverRef: RefObject<number | null>; onNavigate: (index: number, range: LogicalRange) => void;
   cursor: number | null; onHover: (index: number, time: number | null) => void;
@@ -38,6 +38,7 @@ export function LayoutPane({ spec, selected, history, end, cursor, inspecting, f
   const { theme } = useTheme();
   const { t } = useTranslation();
   const host = useRef<HTMLDivElement>(null);
+  const intraday = timeframe !== '1day';
   const { study, benchmark, period } = spec;
   const pinned = spec.symbol !== '$symbol';
   const symbol = pinned ? spec.symbol : selected;
@@ -46,11 +47,11 @@ export function LayoutPane({ spec, selected, history, end, cursor, inspecting, f
   const through = history.dates[end - 1];
   const since = study === 'index' || study === 'drawdown'
     ? history.dates[Math.min(end - 1, Math.max(0, Math.ceil(view.from)))] : history.dates[0];
-  const series = useMemo(() => paneSeries(spec, symbol, source, peer, through, since),
-    [spec, symbol, source, peer, through, since]);
+  const series = useMemo(() => paneSeries(spec, symbol, source, peer, through, since, intraday),
+    [spec, symbol, source, peer, through, since, intraday]);
   const { bars, rows, averages, baseline } = series;
   const dates = history.dates;
-  const drawn = usePaneDrawing(spec.draw, bars, symbol, theme === 'dark');
+  const drawn = usePaneDrawing(spec.draw, bars, symbol, theme === 'dark', timezone);
   const drawing = drawn?.drawing;
   const candles = isCandlePane(spec);
   const { code, decimals } = history.display[symbol];
@@ -66,11 +67,11 @@ export function LayoutPane({ spec, selected, history, end, cursor, inspecting, f
   const axis = useRef<((dates: number[]) => void) | null>(null);
   const draw = useRef<((candles: typeof bars, points: typeof rows, lines: typeof averages, spec: Pane, overlay: typeof drawing, focus?: Selection, rule?: SelectionRule) => void) | null>(null);
   // Use the same identity for the chart and everything attached to it.
-  const setup = useMemo(() => ({ study, candles, priceFormat, colors, ink, onHover, driverRef, index, periods: spec.ma }),
-    [study, candles, priceFormat, colors, ink, onHover, driverRef, index, spec.ma]);
+  const setup = useMemo(() => ({ study, candles, priceFormat, colors, ink, onHover, driverRef, index, periods: spec.ma, timezone }),
+    [study, candles, priceFormat, colors, ink, onHover, driverRef, index, spec.ma, timezone]);
   useEffect(() => {
     if (!host.current) return;
-    const { study, candles, priceFormat, colors, ink, onHover, driverRef, index, periods } = setup;
+    const { study, candles, priceFormat, colors, ink, onHover, driverRef, index, periods, timezone } = setup;
     const element = host.current;
     const chart = createChart(element, {
       autoSize: true,
@@ -85,7 +86,15 @@ export function LayoutPane({ spec, selected, history, end, cursor, inspecting, f
         borderColor: colors.grid, minimumWidth: axisWidth,
         scaleMargins: { top: 0.1, bottom: 0.1 },
       },
-      timeScale: { borderColor: colors.grid, minBarSpacing: 0.5, lockVisibleTimeRangeOnResize: true },
+      localization: timezone ? { timeFormatter: (time: Time) => day(Number(time), undefined, timezone).replace('T', ' ') } : {},
+      timeScale: {
+        timeVisible: intraday, secondsVisible: false, borderColor: colors.grid, minBarSpacing: 0.5, lockVisibleTimeRangeOnResize: true,
+        tickMarkFormatter: timezone ? (time: Time, type: TickMarkType) => {
+          const label = day(Number(time), undefined, timezone);
+          return type === TickMarkType.Year ? label.slice(0, 4)
+            : type === TickMarkType.Month || type === TickMarkType.DayOfMonth ? label.slice(5, 10) : label.slice(11);
+        } : undefined,
+      },
       crosshair: { mode: CrosshairMode.Normal },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
       handleScale: true,
@@ -198,7 +207,7 @@ export function LayoutPane({ spec, selected, history, end, cursor, inspecting, f
       draw.current = null;
       chart.remove();
     };
-  }, [setup]);
+  }, [setup, intraday]);
 
   useEffect(() => {
     axis.current?.(dates.slice(0, end));
@@ -228,7 +237,8 @@ export function LayoutPane({ spec, selected, history, end, cursor, inspecting, f
     else plot.style.setProperty('--guide', x + 'px');
   }, [cursor, follower, view.from, view.to, bars, setup]);
 
-  const profile = useCandleProfiles(chartRef, displayRef, bars, symbol, '1day', spec.candle === 'volume-profile', setup);
+  const stamp = (time: number) => day(time, source, timezone).replace('T', ' ');
+  const profile = useCandleProfiles(chartRef, displayRef, bars, symbol, timeframe, spec.candle === 'volume-profile', setup, intraday ? 'UTC' : undefined);
   const activate = () => { driverRef.current = index; };
   const { index: i, row } = paneReading(series, cursor);
   const format = (value: number | null | undefined) => {
@@ -241,20 +251,20 @@ export function LayoutPane({ spec, selected, history, end, cursor, inspecting, f
     <section className={candles ? 'layout-pane layout-candles' : 'layout-pane'}>
       <header data-drawing={spec.draw ? !drawn ? 'pending' : drawn.error ? 'error' : 'ready' : undefined}>
         {pinned && <Pin size={12} aria-label={t('marketView:layouts.pinned')} />}
-        {candles && onStyle && <PriceStylePicker compact style={spec} onChange={style => onStyle(index, style)} />}
+        {candles && onStyle && <PriceStylePicker compact allowProfile={timeframe !== '1min'} style={preferredStyle} onChange={style => onStyle(index, style)} />}
         <strong>{symbol}</strong>
         {drawn?.error && <span role="alert" title={drawn.error}>{drawn.error}</span>}
         <span className={profile ? 'profile-kind' : undefined}>{spec.candle && spec.candle !== 'standard'
-          ? t(`marketView:priceStyle.${spec.candle === 'heikin-ashi' ? 'actual' : spec.candle}`) : t(labels[study])}{period && ' · ' + period}{benchmark && ' / ' + benchmark}</span>
+          ? t(`marketView:priceStyle.${spec.candle === 'heikin-ashi' ? 'actual' : spec.candle}`) : t(intraday && study === 'volatility' ? 'marketView:layouts.barVolatility' : labels[study])}{period && ' · ' + period}{benchmark && ' / ' + benchmark}</span>
         {profile && <span data-profile={profile.status} title={t('marketView:priceStyle.volume-profileHint')}>{profile.label}</span>}
         {spec.ma?.map((n, j) => <span key={n} style={{ color: maColor(n, j) }}>MA{n}</span>)}
-        {(study === 'index' || study === 'drawdown') && <span>{t('marketView:layouts.since', { date: baseline == null ? '—' : day(baseline, source) })}</span>}
+        {(study === 'index' || study === 'drawdown') && <span>{t('marketView:layouts.since', { date: baseline == null ? '—' : stamp(baseline) })}</span>}
         {onLatest && focus && (
           <button type="button" className="history-return tap-target" onClick={onLatest} title={t('marketView:historyPanels.latestHint')}>
-            {day(focus.from, source)} – {day(focus.to, source)} · ↩ {t('marketView:historyPanels.latest')}
+            {stamp(focus.from)} – {stamp(focus.to)} · ↩ {t('marketView:historyPanels.latest')}
           </button>
         )}
-        {!onLatest && cursor != null && <span className="pane-date">{day(bars[i]?.tradeDay ?? cursor)}</span>}
+        {!onLatest && cursor != null && <span className="pane-date">{stamp(cursor)}</span>}
         <output style={{ color: candles ? undefined : ink }}>
           {format(row?.value)}
           {study === 'index' && <span style={{ color: colors.rsiLine }}> / {format(row?.other)}</span>}
@@ -262,7 +272,7 @@ export function LayoutPane({ spec, selected, history, end, cursor, inspecting, f
       </header>
       {candles && inspecting && i >= 0 && <div className="relative">
         <div className="layout-ohlc">
-          {day(bars[i].tradeDay ?? bars[i].time)} · O&nbsp;{format(bars[i].open)} H&nbsp;{format(bars[i].high)} L&nbsp;{format(bars[i].low)} C&nbsp;{format(bars[i].close)}
+          {stamp(bars[i].time)} · O&nbsp;{format(bars[i].open)} H&nbsp;{format(bars[i].high)} L&nbsp;{format(bars[i].low)} C&nbsp;{format(bars[i].close)}
         </div>
       </div>}
       {insufficient || missing ? <small className="layout-no-data">

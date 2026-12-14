@@ -20,7 +20,7 @@ export function buildMarketSendContexts(
   const name = layout === undefined ? 'chart-annotation' : 'chart-layout';
   const inspectable = chartViews.some(view => view.symbol === sym && view.layout?.id);
   const instruction = layout
-    ? `MarketView daily layout for ${sym}. Live inspection ${inspectable ? 'available' : 'unavailable'}. Visible data: ${layout}`
+    ? `MarketView ${interval} layout for ${sym}. Live inspection ${inspectable ? 'available' : 'unavailable'}. Visible data: ${layout}`
     : layout === undefined && sym ? marketViewAnnotationContext(sym, normalizeTimeframe(interval)) : undefined;
   const contexts: Record<string, unknown>[] = [{ type: 'skills', name, instruction }];
   for (const cmd of commands) {

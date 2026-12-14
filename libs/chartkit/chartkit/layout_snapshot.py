@@ -5,6 +5,7 @@ import re
 import sys
 from uuid import uuid4
 
+from .schema import TIMEFRAMES
 from ._bars_source import ChartBars
 from ._renderer import RENDERER, SnapshotJob, SnapshotUnavailable
 from ._snapshot import _out_path
@@ -22,7 +23,10 @@ def snapshot(
         symbol = views[-1].symbol
     if not symbol or not re.fullmatch(r"[A-Z0-9^][A-Z0-9.^=_:-]{0,39}", symbol):
         raise ValueError("Supply --symbol TICKER.")
-    user, others = user_view(symbol, "1day")
+    timeframe = layout.get("timeframe", "1day")
+    if timeframe not in TIMEFRAMES:
+        raise ValueError("Choose a supported chart timeframe.")
+    user, others = user_view(symbol, timeframe)
     if view == "mobile":
         width, height = width or 390, height or 500
     elif view == "desktop":
@@ -30,11 +34,11 @@ def snapshot(
     elif view == "user":
         if not user:
             raise ValueError(
-                "No daily view for this symbol. Omit --view or specify --width and --height."
+                f"No {timeframe} view for this symbol. Omit --view or specify --width and --height."
             )
     elif view is not None:
         raise ValueError("Choose --view user, desktop or mobile.")
-    look = choose_look("snapshot", symbol, "1day", user, others, theme, width, height)
+    look = choose_look("snapshot", symbol, timeframe, user, others, theme, width, height)
     window = None
     if view == "user" and user:
         window = user.layout or {"windows": [user.window], "linked": True}
@@ -49,7 +53,7 @@ def snapshot(
     tz = tz_for_symbol(symbol)
     job = SnapshotJob(
         symbol=symbol,
-        timeframe="1day",
+        timeframe=timeframe,
         tz=tz,
         layer=None,
         path=str(out),
@@ -57,7 +61,7 @@ def snapshot(
         width=look.width,
         height=look.height,
         locale=user_locale() or "en-US",
-        bars=ChartBars(symbol, "1day", tz, None),
+        bars=ChartBars(symbol, timeframe, tz, None),
         frame=Frame("default"),
         layout=layout,
         select=select,

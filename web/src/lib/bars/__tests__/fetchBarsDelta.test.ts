@@ -49,6 +49,15 @@ describe('fetchBarsDelta', () => {
     expect(cfg.params.after).toBe('1699999999999');
   });
 
+  it.each([
+    ['COMP', 'equity'],
+    ['^IXIC', 'index'],
+  ])('keeps the initial route for %s when polling by watermark', async (symbol, assetClass) => {
+    apiMock.get.mockResolvedValueOnce({ data: protocolResponse });
+    await fetchBarsDelta(symbol, '1min', 1700000000000);
+    expect(apiMock.get.mock.calls[0][1].params.asset_class).toBe(assetClass);
+  });
+
   it('falls back to one legacy full re-fetch on 404 (source=legacy)', async () => {
     apiMock.get
       .mockRejectedValueOnce({ response: { status: 404 } }) // protocol /bars/

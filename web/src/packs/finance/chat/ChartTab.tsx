@@ -36,11 +36,11 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
   // The chart is a live view, so the context it hands over is a pointer to
   // what the user is looking at, not a copy of the data behind it.
   const addToContext = useCallback(() => {
-    const added = layoutContext.current?.() ?? t('filePanel:chartContextHint', { symbol, timeframe: layoutId ? '1day' : timeframe });
+    const added = layoutContext.current?.() ?? t('filePanel:chartContextHint', { symbol, timeframe: layoutId ? t('marketView:layouts.picker') : timeframe });
     onAddContext?.({
       kind: 'chip',
       source: 'chart',
-      label: `${symbol} · ${layoutId ? '1day' : timeframe}`,
+      label: `${symbol} · ${layoutId ? t('marketView:layouts.picker') : timeframe}`,
       // The composer reads this when sending. Keep the original if the tab closed.
       get snippet() { return layoutContext.current?.() ?? added; },
     });

@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next';
 import type { IChartApi } from 'lightweight-charts';
 import {
   DELTA_POLL_CADENCE_MS, fetchStockData, INTERVAL_LABEL, INTERVAL_SECONDS,
-  RANGE_CHANGE_DEBOUNCE_MS, symbolTradeDateOfChartSec,
+  RANGE_CHANGE_DEBOUNCE_MS,
 } from '@/lib/bars';
+import { barRequestDate } from '@/lib/bars/chartDataLoaders';
 import { day } from './paneSeries';
 import { chartHistory } from './queryKeys';
 import { buildProfiles, MIN_PROFILE_SPACING } from './candleProfiles';
@@ -14,7 +15,7 @@ import type { PriceBar, PriceDisplay } from './priceDisplay';
 type Window = { symbol: string; interval: string; from: number; to: number; crowded: boolean };
 
 export function useCandleProfiles(chartRef: RefObject<IChartApi | null>, displayRef: RefObject<PriceDisplay | null>,
-  bars: readonly PriceBar[], symbol: string, interval: string, enabled: boolean, chartKey: object | null) {
+  bars: readonly PriceBar[], symbol: string, interval: string, enabled: boolean, chartKey: object | null, chartTz?: string) {
   const { t } = useTranslation('marketView', { keyPrefix: 'priceStyle' });
   const [viewport, setViewport] = useState<Window>();
   const [moving, setMoving] = useState(false);
@@ -52,20 +53,20 @@ export function useCandleProfiles(chartRef: RefObject<IChartApi | null>, display
     ? bars.filter(b => b.time >= view.from && b.time <= view.to) : [], [bars, view]);
   // The shared chart axis can end on a different venue's session.
   const date = (bar?: PriceBar) => !bar ? '' : bar.tradeDay != null
-    ? day(bar.tradeDay) : symbolTradeDateOfChartSec(bar.time, symbol);
+    ? day(bar.tradeDay) : barRequestDate(symbol, bar.time, chartTz);
   const from = date(visible[0]);
   const to = date(visible.at(-1));
   const cadence = DELTA_POLL_CADENCE_MS[interval];
   const { data, isPending, isError, isPlaceholderData } = useQuery({
-    queryKey: chartHistory.profileBars(symbol, fine, from, to),
+    queryKey: chartHistory.profileBars(symbol, fine, from, to, chartTz),
     enabled: visible.length > 0,
     queryFn: async ({ signal }) => {
-      const result = await fetchStockData(symbol, fine, from, to, { signal });
+      const result = await fetchStockData(symbol, fine, from, to, { signal, chartTz });
       if (result.error || result.meta?.truncated) throw new Error(result.error ?? 'Incomplete intraday history');
-      return { symbol, fine, bars: result.data };
+      return { symbol, fine, chartTz, bars: result.data };
     },
     // Keep overlapping profiles in place while a pan fetches the next window.
-    placeholderData: previous => previous?.symbol === symbol && previous.fine === fine ? previous : undefined,
+    placeholderData: previous => previous?.symbol === symbol && previous.fine === fine && previous.chartTz === chartTz ? previous : undefined,
     staleTime: cadence, retry: false,
     refetchInterval: view && view.to >= (bars.at(-1)?.time ?? Infinity) ? cadence : false,
   });

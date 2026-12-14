@@ -18,7 +18,7 @@ import type { ComposerScope, ComposerSend } from '../../components/ui/chat-input
 import MarketChatPanel from './components/MarketChatPanel';
 import { QuoteList } from './components/quoteList/QuoteList';
 import { QuoteListDrawer } from './components/quoteList/QuoteListDrawer';
-import { INTERVALS } from './utils/chartConstants';
+import { INTERVALS, INTERVAL_LABEL } from '@/lib/bars';
 import { MARKET_VIEW_ROUTE_PARAMS, readMarketViewRoute } from './utils/marketRoute';
 import { useEditSearchParams } from '@/hooks/useEditSearchParams';
 import { useWorkspaces } from '@/hooks/useWorkspaces';
@@ -157,7 +157,7 @@ function MarketViewInner() {
   });
   const layouts = useMarketLayouts(selectedStock);
   const { layout, select: selectLayout } = layouts;
-  const visibleInterval = layouts.keyId ? '1day' : selectedInterval;
+  const visibleInterval = layouts.keyId ? layout?.timeframe ?? '1day' : selectedInterval;
   const contextRef = useRef<(() => string) | null>(null);
   const readLayout = useCallback(() => layouts.keyId ? contextRef.current?.() ?? null : undefined, [layouts.keyId]);
   const layoutRef = useRef<HTMLDivElement>(null);
@@ -517,7 +517,7 @@ function MarketViewInner() {
         const image = await captureLayoutContext(target, readLayout);
         if (!image || request !== captureRequest.current || target !== layoutRef.current) return;
         setChartImage(image.png);
-        setChartImageDesc([selectedStock, layout.name, '1D'].join(' · ') + '\n' + image.context + '\n' + image.report);
+        setChartImageDesc([selectedStock, layout.name, INTERVAL_LABEL[layout.timeframe ?? '1day']].join(' · ') + '\n' + image.context + '\n' + image.report);
       } catch {
         if (request !== captureRequest.current || target !== layoutRef.current) return;
         toast({ variant: 'destructive', title: t('context.quote.imageFailed') });

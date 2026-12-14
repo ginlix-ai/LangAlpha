@@ -10,14 +10,14 @@ export const FOCUS_SPACING = TARGET_BAR_SPACING['1day'] * 2;
 
 // Share one session window across all panes. Studies such as drawdown and
 // indexed returns need to start at the first visible candle, too.
-export function layoutFrame(plotWidth: number, sessions: number, available: number, historical: boolean, profiles = false) {
+export function layoutFrame(plotWidth: number, sessions: number, available: number, historical: boolean, profiles = false, interval = '1day') {
   if (profiles) {
     const capacity = Math.max(3, Math.floor(plotWidth / PROFILE_SPACING) - 1);
     return { count: historical ? Math.max(sessions, Math.min(available, capacity)) : Math.min(available, sessions, capacity), right: 1 };
   }
-  const barSpacing = TARGET_BAR_SPACING['1day'];
+  const barSpacing = TARGET_BAR_SPACING[interval];
   const view = defaultBarsView({
-    defaultView: 'centered', chartWidth: Math.max(plotWidth, barSpacing * 2), barSpacing, dataLen: available,
+    defaultView: interval === '1day' ? 'centered' : 'fill', chartWidth: Math.max(plotWidth, barSpacing * 2), barSpacing, dataLen: available,
   });
   const capacity = available - view.from;
   // A panel can select a wider period than Auto. Keep the entire selection

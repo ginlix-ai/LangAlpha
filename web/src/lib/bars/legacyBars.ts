@@ -60,7 +60,7 @@ export async function fetchStockData(
   interval: string = '1hour',
   fromDate: string | undefined,
   toDate: string | undefined,
-  { signal }: { signal?: AbortSignal } = {},
+  { signal, chartTz }: { signal?: AbortSignal; chartTz?: string } = {},
 ): Promise<StockDataResult> {
   if (!symbol || !symbol.trim()) {
     return { data: [], error: 'Symbol is required' };
@@ -101,7 +101,7 @@ export async function fetchStockData(
 
     // Backend returns { time: <unix_ms>, open, high, low, close, volume } →
     // chart bars in the symbol's venue wall clock.
-    const chartData = rowsToChartBars(dataPoints, timezoneForSymbol(symbolUpper),
+    const chartData = rowsToChartBars(dataPoints, chartTz ?? timezoneForSymbol(symbolUpper),
       isDaily ? dailyCalendar(symbolUpper, data.timezone) : undefined);
 
     if (chartData.length === 0) {

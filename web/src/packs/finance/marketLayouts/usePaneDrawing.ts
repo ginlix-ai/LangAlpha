@@ -4,13 +4,13 @@ import type { ChartBar } from '@/lib/bars/marketProtocol';
 import { day } from './paneSeries';
 import template from './panels/drawing.html?raw';
 
-export function usePaneDrawing(program: string | undefined, bars: readonly ChartBar[], symbol: string, dark: boolean) {
+export function usePaneDrawing(program: string | undefined, bars: readonly ChartBar[], symbol: string, dark: boolean, timezone?: string) {
   const latest = useMemo(() => program && ({
     program, symbol, dark,
     bars: bars.map(({ time, tradeDay, open, high, low, close, volume }) => ({
-      date: day(tradeDay ?? time), open, high, low, close, volume,
+      date: day(tradeDay ?? time, undefined, timezone), open, high, low, close, volume,
     })),
-  }), [program, symbol, bars, dark]);
+  }), [program, symbol, bars, dark, timezone]);
   // A slower program must get to finish even if the next trade arrives.
   // Coalesce pending ticks and retain the last paint only on the same dates.
   const [input, setInput] = useState(latest);
